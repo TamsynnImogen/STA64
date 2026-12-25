@@ -647,18 +647,19 @@ fn the_guided_entry_inside_the_orbit_takes_over_from_mining() {
 }
 
 /// Armada II family: a freighter unloads at a refinery whose shield outline lies off its origin, its class radius above
-/// and below the hull circle, whichever side of it the moon is on.
+/// and below the hull circle, whichever side of it the moon is on. The far offset puts the approach behind the berth
+/// inside the outline unless it is moved clear.
 #[test]
 fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
     use sta_content::Profile;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for hull in [260, 110] {
+        for (hull, offset) in [(260, -60), (110, -60), (110, -260)] {
             for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
                 let mut port = sta_content::UnitDef::new("refinery", "mining");
                 (port.radius, port.build_radius) = (Fixed::from_int(hull), Fixed::from_int(200));
                 port.hull = Fixed::from_int(500);
                 port.shield_geometry = Some(sta_content::def::ShieldGeometry {
-                    centre: Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::from_int(-60) },
+                    centre: Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::from_int(offset) },
                     axes: Vec3 { x: Fixed::from_int(90), y: Fixed::from_int(60), z: Fixed::from_int(200) },
                 });
                 port.dock = Some(sta_content::def::LaunchPoint {
@@ -671,7 +672,7 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
                 let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * x + 200, 1200 * z));
                 sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: vec![miner], node: moon }) }]);
                 let delivered = (0..6000).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, crate::SimEvent::Delivered { .. })));
-                assert!(delivered, "{profile:?}, hull {hull}, moon at ({x}, {z})");
+                assert!(delivered, "{profile:?}, hull {hull}, offset {offset}, moon at ({x}, {z})");
             }
         }
     }

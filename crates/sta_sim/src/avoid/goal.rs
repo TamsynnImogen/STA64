@@ -144,8 +144,9 @@ impl Sim {
             || self.economy.trading(id)
             || self.economy.collision_dock_of(id).is_some()
             || self.colonies.process(id).is_some()
-            // From the order on, not only on the guided last leg: the yard must not push its own dock away.
-            || self.repairs.yard_of(id).is_some()
+            // From the order on, not only on the guided last leg: the yard must not push its own dock away
+            // (Armada II family).
+            || self.repairs.yard_of(id).is_some() && self.content.as_deref().is_some_and(|db| db.profile().is_armada2())
             || self.repairs.guided(id)
             || self.wormhole_transit.in_transit(id)
     }

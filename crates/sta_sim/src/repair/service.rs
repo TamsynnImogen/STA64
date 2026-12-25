@@ -43,7 +43,7 @@ use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
 use super::rules::{ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
-use crate::avoid::{has_reached_station, station_gap};
+use crate::avoid::{has_reached_station, surface_gap};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -342,14 +342,6 @@ fn mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(((i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-/// Centre distance minus both radii, in 128-bit arithmetic.
-pub(super) fn surface(a: &Entity, ra: Fixed, b: &Entity, rb: Fixed) -> Fixed {
-    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
-    let (dx, dz) = (d(a.pos.x, b.pos.x), d(a.pos.z, b.pos.z));
-    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
-    Fixed::from_bits(sq).sqrt() - ra - rb
-}
-
 /// `per_second / TICK_HZ`: one tick's share.
 fn per_tick(per_second: Fixed) -> Fixed {
     Fixed::from_bits(per_second.to_bits() / i64::from(TICK_HZ))
@@ -413,7 +405,7 @@ impl Sim {
             .filter(|y| self.repair_yard_ok(db, y.id, u.owner))
             .map(|y| YardCandidate {
                 id: y.id,
-                surface_distance: station_gap(db, u, y),
+                surface_distance: surface_gap(db, u, y),
                 queued: self.repairs.len_at(y.id),
             })
             .collect();
@@ -816,6 +808,5 @@ mod rows_tests;
 /// however far the entry stepped.
 pub(super) fn dock_frame(db: &ContentDb, yard: &crate::world::Entity, bay: &sta_content::UnitDef, craft: &sta_content::UnitDef, waiting: Fixed) -> Option<DockFrame> {
     let head = DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO)?;
-    let reach = craft.radius * Fixed::from_int(3) / Fixed::from_int(4) + crate::avoid::clearance_margin();
-    Some(head.clear_of(&crate::avoid::collision_shape(db, yard, bay), reach).behind(waiting))
+    Some(head.clear_of_station(db, yard, craft).behind(waiting))
 }
