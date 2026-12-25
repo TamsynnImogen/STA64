@@ -74,7 +74,8 @@ const MIN_SPACING: i32 = 30;
 /// The largest ring step (STA64's own choice, not measured), so a set-down stays close to the gate.
 const MAX_RING_STEP: i32 = 60;
 /// How many candidate exit spots are tried per craft: the ring spots 1 to this (STA64's own
-/// choice, not measured). With none free and inside the map, the craft does not travel.
+/// choice, not measured). With none free and inside the map, a craft does not travel through a temporary
+/// transwarp end, and comes out of an ordinary gate all the same ([`Sim::crowded_exit_spot`]).
 const EXIT_SPOTS: i32 = 64;
 
 const WORMHOLE_CLASS: &str = "wormhole_obj";
@@ -706,7 +707,7 @@ impl Sim {
         let dist = tangent * Fixed::from_int(2);
         let on_plane = Vec3 { y: plane, ..centre };
         let ahead = Vec3 { x: centre.x + heading.0 * dist, z: centre.z + heading.1 * dist, ..on_plane };
-        let to = self.free_exit_spot(id, on_plane, Some(ahead))?;
+        let to = self.free_exit_spot(id, on_plane, Some(ahead)).unwrap_or_else(|| self.crowded_exit_spot(on_plane, heading, dist));
         let heading = crate::world::unit_heading((to.x - centre.x, to.z - centre.z));
         Some((centre, Spline::a2_exit(centre, to, heading, tangent, gate + own), heading))
     }
@@ -874,6 +875,19 @@ impl Sim {
             })
             .collect();
         (gates, transits)
+    }
+
+    /// Where a craft comes out when every spot round the partner is taken: `dist` ahead of the gate on the map, or behind
+    /// it when the gate stands on the map's edge. The craft there push each other apart, so none waits in a gate for
+    /// ever. STA64's own choice; the original too always answers with a spot (read from the executable, static).
+    fn crowded_exit_spot(&self, centre: Vec3, heading: (Fixed, Fixed), dist: Fixed) -> Vec3 {
+        let on_map = |dist: Fixed| {
+            let (x, z) = (centre.x + heading.0 * dist, centre.z + heading.1 * dist);
+            let (x, z) = self.bounds.map_or((x, z), |(lo, hi)| (x.clamp(lo.x, hi.x), z.clamp(lo.z, hi.z)));
+            Vec3 { x, z, ..centre }
+        };
+        let ahead = on_map(dist);
+        if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) }
     }
 
     /// Pick a free endpoint for a stock exit spline or a ring exit.

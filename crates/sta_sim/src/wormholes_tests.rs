@@ -1507,3 +1507,49 @@ fn a_gate_is_entered_and_left_by_the_class_radii_from_every_side() {
         }
     }
 }
+
+/// Armada II family: nine craft ordered onto a gate all come out of its partner, also when every exit spot is taken.
+/// Before: a craft without a free exit spot stayed in the entry gate.
+#[test]
+fn no_craft_waits_in_a_gate_for_a_free_exit_spot() {
+    let far = (6000, 6000);
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let fake = db_of(profile, false);
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for w in fake.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for u in fake.units().cloned() {
+            b = b.unit(u);
+        }
+        // Its body covers every spot round the far gate.
+        let mut hulk = UnitDef::new("fx_hulk", "craft");
+        (hulk.hull, hulk.radius) = (Fixed::from_int(1000), Fixed::from_int(1400));
+        let db = Arc::new(b.unit(hulk).build().unwrap());
+        for parked in [false, true] {
+            let (mut sim, a, b) = world_of(&db, &[(0, 0), far], &[]);
+            for other in [a, b] {
+                sim.despawn(other, None);
+            }
+            if parked {
+                sim.spawn_def(db.key("fx_hulk").unwrap(), PlayerId(1), v(far.0 + 500, far.1), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            }
+            let cruiser = db.key("fx_cruiser").unwrap();
+            let ships: Vec<_> = (0..9).map(|i| sim.spawn_def(cruiser, PlayerId(1), v(-1200 - i / 3 * 100, i % 3 * 100 - 100), (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
+            sim.step(&[move_order(PlayerId(1), 1, ships.clone(), v(0, 0))]);
+            let mut through = std::collections::BTreeSet::new();
+            for _ in 0..120 * 60 {
+                let out = sim.step(&[]);
+                through.extend(out.events.iter().filter_map(|e| match e {
+                    SimEvent::WormholeTransported { craft, .. } => Some(*craft),
+                    _ => None,
+                }));
+                if through.len() == ships.len() && ships.iter().all(|&id| out.view.transit(id).is_none()) {
+                    break;
+                }
+            }
+            assert_eq!(through.len(), ships.len(), "{profile:?}, parked {parked}");
+            assert!(ships.iter().all(|&id| !sim.wormhole_transit.in_transit(id)), "{profile:?}, parked {parked}: one still in a gate");
+        }
+    }
+}
