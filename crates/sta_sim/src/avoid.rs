@@ -478,8 +478,12 @@ impl Sim {
                             || (away && legal_target(&volume, t, t, ur, &solids)))
                             .then_some(t)
                     })
+                    // In a curved gap no straight leg as long as a detour keeps clear of both sides.
+                    // Inside the map the craft flies it all the same, as one without a map edge
+                    // does, and separation lets it slide along the side it touches.
+                    .or_else(|| [a, b].into_iter().find(|&point| !volume.check(point, false).outside))
             } else { Some(preferred) };
-            // Otherwise no checked route serves the order: the craft holds
+            // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
             let Some(target) = target else {
                 hold(u, real, &mut held, &mut blocked);
