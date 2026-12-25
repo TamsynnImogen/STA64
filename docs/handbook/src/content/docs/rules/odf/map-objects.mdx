@@ -174,10 +174,15 @@ Part of [ODF files](../). The key table is on that page.
   `usePrimaryTarget` at its default of 1 it does not fire on a ball, and neither
   does a `cannon` or `launcher`: a ball has no primary target. In Roots a `cannonimp` whose ordnance
   has a negative `specialEnergyCost` also finds moons, wrecks and other objects;
-  the ball gains the energy and the object takes no damage. **Not in STA64 yet:**
-  ordnance that makes an object or drives another special effect does nothing
-  when a ball fires it, and a weapon with `targetLocation` that waits for a
-  primary target does not shoot at a point.
+  the ball gains the energy and the object takes no damage. A ball's ordnance of
+  class `deathchant`, `esconverter`, `temporal` or `utribeam` does what it does
+  from a ship: it chants at the target, charges its shields from the ball's
+  special energy, holds the ships around it, or makes `objectName` at its place.
+  It acts at once, without a flight, and its damage keys do nothing. A `myotron`
+  ordnance flies, and switches its target's weapons off when it hits. A made ball
+  fires from the next tick on. **Not in STA64 yet:** ordnance of a few other
+  special classes does nothing when a ball fires it, and a weapon with
+  `targetLocation` that waits for a primary target does not shoot at a point.
 
 ## Station clearance in Armada II
 

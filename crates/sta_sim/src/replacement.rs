@@ -3051,6 +3051,7 @@ CrewCost = -30
             let (mut sim, _, old, new) = fixture_in(profile, "");
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let until = sim.clock + 900;
+            // The hold keeps the other effects of its craft from running out.
             for kind in KINDS {
                 sim.specials.hold_effect_for_test(source, kind, until);
             }
@@ -3059,7 +3060,7 @@ CrewCost = -30
             let now = sim.clock;
             for kind in KINDS {
                 let left = sim.specials.effect_left_for_test(made, kind, now);
-                assert_eq!(left, hooked.then(|| until - now), "{profile:?} {kind}: remaining time kept, unscaled");
+                assert_eq!(left, hooked.then_some(900), "{profile:?} {kind}: remaining time kept, unscaled");
             }
             assert_eq!(sim.specials.stasis(made, now), hooked, "{profile:?}: stasis");
             assert_eq!(sim.specials.a2_invulnerable(made, now), hooked, "{profile:?}: invulnerable");

@@ -1006,7 +1006,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
         if d.a1_special.is_none() {
-            d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, profile.is_armada2(), &file, warnings);
+            // The stock engine has no `cannonimp` to fire an object-making beam.
+            if fo_hook || own != "cannonimp" || ord_class.as_deref() != Some("utribeam") {
+                d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, profile.is_armada2(), &file, warnings);
+            }
             if fo_hook && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
                 d.a2_special = fleet_special(&mut launch, &own, profile).or(d.a2_special);
@@ -2764,6 +2767,16 @@ mod look_tests {
         assert_eq!(field(crate::Profile::Sta2Classic, 2), Fixed::from_f64(3.5));
         assert_eq!(field(crate::Profile::Sta2Classic, 9), Fixed::from_f64(3.5));
         assert_eq!(field(crate::Profile::Sta1Classic, 2), Fixed::from_int(2));
+        // The Fleet Operations cannon makes the field too, at its ordnance's cost; the stock engine has no such class.
+        let cannon = "classLabel = \"cannonimp\"\nspecial = 1\ntargetLocation = 1\nneedTarget = 1\nAItargetLocation = 1\nordName = \"o\"\n";
+        for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let (w, rule) = special_for(profile, cannon, "classLabel = \"utribeam\"\nobjectName = \"thing\"\nspecialEnergyCost = 40\n");
+            assert!(matches!(rule.effect, A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. })), "{profile:?}");
+            assert_eq!((rule.target, w.stock_object.as_deref(), w.energy_cost), (A2Target::Point, Some("thing"), Fixed::from_int(40)), "{profile:?}");
+        }
+        let resolve = |text: &str| sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+        let stock = weapon_def_for_profile("w", &resolve(cannon), Some(&resolve("classLabel = \"utribeam\"\nobjectName = \"thing\"\n")), crate::Profile::Sta2Classic, false, &mut Vec::new()).0;
+        assert_eq!(stock.a2_special, None);
         let toggle = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
         let ordnance = "classLabel = \"resourceextractionbeam\"\ndrainRate = 4\nextractionInterval = 3\n";
         match special_for(crate::Profile::Sta2Classic, toggle, ordnance).1.effect {

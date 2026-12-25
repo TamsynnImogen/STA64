@@ -49,7 +49,7 @@ fn triggers(profile: Profile, w: &WeaponDef) -> bool {
 
 /// Does the ordnance of `w` do something STA64 knows when it hits? Another one would only count as an attack.
 pub(super) fn ordnance_acts(w: &WeaponDef) -> bool {
-    w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0
+    w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0 || w.ordnance_effect.is_some()
 }
 
 /// Is there anything to a shot of `w`? One that gains energy goes off for that alone.
@@ -61,6 +61,7 @@ pub(super) fn worth_firing(w: &WeaponDef) -> bool {
 pub(crate) fn fires(db: &ContentDb, def: &UnitDef, w: &WeaponDef) -> bool {
     // The shot of a special does what its ordnance does; the other effects of specials are not made here.
     let shoots = attacks_units(w)
+        || w.ordnance_effect.is_some() && w.replace.is_none()
         || w.base.special == Some(true) && w.a2_special.is_none_or(|s| s.effect == A2Effect::Damage) && w.replace.is_none() && fires_ordnance(w);
     is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && worth_firing(w) && triggers(db.profile(), w)
 }

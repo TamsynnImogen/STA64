@@ -52,11 +52,6 @@ impl Status {
     fn of_grant(self) -> bool {
         matches!(self, Status::GrantRunning | Status::GrantCycle(_))
     }
-
-    /// A weapon given for a while, or state that ends with it.
-    pub(super) fn is_or_follows_grant(self) -> bool {
-        matches!(self, Status::ExtraWeapon(_)) || self.of_grant()
-    }
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
