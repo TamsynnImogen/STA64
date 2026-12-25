@@ -2,6 +2,8 @@
 //! here; time is stepped by hand (one sim tick per frame), never read from the clock of the machine.
 use super::*;
 use crate::app::configure_sets;
+use crate::render::profile::RenderProfile;
+use crate::sim_link::SimEntities;
 use crate::sim_link::SimLinkPlugin;
 use bevy::time::TimeUpdateStrategy;
 use sta_content::{ContentBuilder, ContentDb, DefRef, Hardpoint, ShotCfg, ShotLook, UnitDef, WeaponKind};
