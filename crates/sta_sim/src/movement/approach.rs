@@ -946,7 +946,8 @@ impl Sim {
             } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
-                Some(Vec3 { x: t_at.x + ux * off, y: t.pos.y, z: t_at.z + uz * off })
+                // A place for the craft's origin: less how far its shape's middle lies from there.
+                Some(Vec3 { x: t_at.x + ux * off - (u_at.x - u.pos.x), y: t.pos.y, z: t_at.z + uz * off - (u_at.z - u.pos.z) })
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
