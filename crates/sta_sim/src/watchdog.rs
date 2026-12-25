@@ -15,6 +15,10 @@
 //!   what the craft flies in [`REPLAN`] at top speed when that is less)
 //!   below the last one. Pacing back and forth across a cell border is not
 //!   progress: only a new least counts.
+//! - **Leaving a file**: a craft filing past a solid in a group move ([`Sim::leave_stalled_files`])
+//!   leaves it after [`LEAVE_FILE`] (10 s) at a stand with no progress, before the replan; one that
+//!   still moves leaves it with the replan. Being held in the file is not excused, but its progress
+//!   is judged by the speed it is held to.
 //! - **Replan**: after [`REPLAN`] (20 s) with no progress the craft's route
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
@@ -97,6 +101,9 @@ pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
 /// How often one order's route is planned again: at the first place the craft is pinned, and at a
 /// second one after it got past the first (STA64's tuning).
 const REPLANS: u8 = 2;
+/// Ticks with no progress before a craft leaves its group's file past a solid (ADR 0011 G5): 10 s,
+/// so it is on its own way when the replan comes.
+pub(crate) const LEAVE_FILE: u64 = 10 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
 /// Ticks before a craft whose goal the planner's second look (`nav`, narrow ways) did not reach
@@ -383,6 +390,22 @@ impl Watchdog {
         }
     }
 
+    /// For how many ticks the order of `id` to `target` has made no progress.
+    pub(crate) fn idle(&self, id: EntityId, target: Vec3, tick: u64) -> u64 {
+        self.rows.get(id).filter(|r| r.target == target).map_or(0, |r| tick.saturating_sub(r.since))
+    }
+
+    /// The order of `id` goes on to `target`, a later point of the same move: the way left is
+    /// measured anew and a narrow way looked for anew, but the time without progress runs on.
+    pub(crate) fn carry_over(&mut self, id: EntityId, target: Vec3) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.target = target;
+            r.best = UNSET;
+            // The looks for a narrow way were for the old point.
+            r.look = Look::default();
+        }
+    }
+
     /// Whether the planner may look for a narrow way for `id` flying to `target` ([`LOOK_AGAIN`]).
     pub(crate) fn may_look(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
         self.rows.get(id).is_none_or(|r| tick >= r.look.after || !same_goal(r.target, target))
@@ -585,10 +608,13 @@ impl Sim {
         }
     }
 
-    /// The top speed the watch judges `id` by: its own, or its group's pace when slower.
+    /// The top speed the watch judges `id` by: its own, or its group's pace or the one it is held
+    /// to in file ([`Sim::file_pace`]) when slower. So a slow craft held in file makes progress
+    /// while it flies at that pace, and none when it crawls below it.
     fn watch_speed(&self, u: &crate::world::Entity) -> Fixed {
         let pace = self.groups.of_entity(u.id).map_or(u.stats.max_speed, |g| g.min_cruise_speed);
-        u.stats.max_speed.min(pace)
+        let file = self.nav.file_pace.binary_search_by_key(&u.id, |c| c.0).map_or(pace, |i| self.nav.file_pace[i].1);
+        u.stats.max_speed.min(pace).min(file)
     }
 
     /// The craft whose top speed a cap holds at [`HELD_SPEED`](crate::speed_override::HELD_SPEED)

@@ -11,7 +11,7 @@
 #   --gpu         also set STA64_GPU_TESTS=1 (the GPU opt-in tests; off unless asked)
 #   --group NAME  only this group (first-game, stock-second, mod-family, fo327, dominion-war, evolution); repeatable
 #   --dry-run     print the cargo command of each group and run nothing
-#   --client      also build and run the client's (`sta64`) gated tests; heavy: the default is the light crates only
+#   --client      also build and run the client's (`sta64*`) gated tests; heavy: the default is the light crates only
 #   --light       the default, accepted for clarity
 #
 # Each group runs `tools/agent-cargo test --workspace` once with only that group's variables set (through cargo's
@@ -146,7 +146,7 @@ for g in "${selected[@]}"; do
   for n in $(compgen -e | grep -E '^STA64_(TEST|GPU)'); do clean+=(-u "$n"); done
   scope=(--workspace)
   if [ $light -eq 1 ]; then
-    scope+=(--exclude sta64)
+    scope+=(--exclude sta64 --exclude sta64_shared)
   elif [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi

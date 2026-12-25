@@ -80,9 +80,10 @@ modifier key. `Order::Move` carries the mode.
 ### The route
 
 **G5. One route per group: only the leader plans.**
-The route is one the group's largest member can fly. In both modes every
-member passes an obstacle on the leader's side. The leader's route is not
-stored, so it goes round something built across the way at once.
+The route is one the group's largest member can fly, and in both modes every
+member passes an obstacle on the leader's side (Armada I: only in a formation
+move). The leader's route is not stored, so it goes round something built
+across the way at once.
 
 A member's place can still lead into something the leader passes beside. A
 place at the destination is never moved for that. On the way:
@@ -95,12 +96,9 @@ profile:
 
 - *Formation move.* The member follows the leader's track past the solid and
   then returns to its slot.
-- *Group move.* Only points on the way are left out: a shifted point on the
-  way (not the last one) within a member's body radius of a solid that the
-  leader's matching point is clear of is left out, as one in a hazard nebula
-  is, and the follower's own planning connects the points either side of
-  it. A straight leg past a narrow gap can still split the group; that is a
-  follow-up.
+- *Group move.* A follower whose shifted route would take another side of a
+  solid than the leader follows the leader's track past it, where the game's
+  rules allow it; not getting stuck comes before keeping the group together.
 
 The leader's clearance is not widened to the formation's width: a group takes
 a gap that a column of its members can fly.

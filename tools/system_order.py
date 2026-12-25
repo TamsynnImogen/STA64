@@ -12,7 +12,7 @@ for the rule in `tools/system_order_rules.toml` that says why their order does n
   removed is named with `--expect` (a regular expression for the whole name; what it excused is listed).
 
 `--rename` replaces the start of a path in the listing before, for systems and data: `--rename ui::sprite_font=render::sprite_font`.
-Names are without `sta64::`.
+Names are without the crate of the client they are in (`sta64::`, `sta64_shared::`, …).
 
 It only reports the pairs that got a declared order against the one they had, the rules no pair needs, and what is
 there for later systems when a match starts, loads, is saved or is left: Bevy applies queued commands at certain
@@ -33,7 +33,7 @@ RULES = Path(__file__).with_name("system_order_rules.toml")
 
 
 def short(name):
-    name = name.replace("sta64::", "")
+    name = re.sub(r"\bsta64(_[a-z]+)?::", "", name)
     return re.sub(r"^(?:\w+::)+(?=Messages<)", "", name) if "Messages<" in name else name
 
 

@@ -505,7 +505,7 @@ mod tests {
             let mut app = App::new();
             let mut data = ScreenData::fake();
             data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
-            app.insert_resource(data).init_resource::<graphics::GraphicsInfo>().add_systems(Update, super::super::read_graphics_info);
+            app.insert_resource(data).init_resource::<graphics::GraphicsInfo>().add_systems(Update, (super::super::offer_team_colors, super::super::read_graphics_info).chain());
             app.update();
             let info = app.world().resource::<graphics::GraphicsInfo>().clone();
             let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));

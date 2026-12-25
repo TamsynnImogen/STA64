@@ -844,7 +844,8 @@ fn sector_depletion_stops_old_and_new_plain_hits_and_only_the_paired_collapse() 
         scene.events.push((10, "ShieldsDown: { id: 2, facing: 0 }".into()));
         let mut app = scene.app(Some(look));
         tick_to(&mut app, 11);
-        assert_eq!(down_count(&mut app) + shells(&mut app), 1, "{look:?} standalone down");
+        // The other sectors still hold charge: the lasting effect needs all of them empty.
+        assert_eq!((down_count(&mut app), shells(&mut app)), (0, usize::from(look == RenderProfile::Refit)), "{look:?} standalone down");
     }
 }
 
@@ -921,21 +922,49 @@ fn sector_rule_requires_a_matching_weapon_hit_and_keeps_an_unrelated_down_event(
         scene.sides = Some([[0, 100], [0, 100], [50, 100], [100, 100]]);
         let mut app = scene.app(Some(RenderProfile::Stock));
         tick_to(&mut app, 6);
+        assert_eq!(down_count(&mut app), 0, "two sectors hold charge");
+        scene.sides = Some([[0, 100]; 4]);
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 6);
         assert_eq!(down_count(&mut app), 1);
         assert_eq!(caps(&mut app).len(), usize::from(by == 71));
     }
 }
 
+/// The sectors of unit 2 all empty from tick 0, so its effect runs from the first view.
+fn emptied(authored: bool) -> Scene {
+    let mut scene = sector_scene(authored, false);
+    scene.sides = Some([[0, 100]; 4]);
+    scene
+}
+
 #[test]
-fn a_hit_on_an_empty_authored_sector_starts_no_collapse_whoever_fired() {
-    for (authored, by, want) in [(true, 1, 0), (true, 71, 0), (false, 71, 1)] {
-        let mut scene = sector_scene(authored, false).hit(4, "w_torp", 0, 20);
-        scene.events[0].1 = scene.events[0].1.replace("by: 1", &format!("by: {by}"));
-        scene.sides = Some([[0, 100], [100, 100], [100, 100], [100, 100]]);
+fn a_shot_at_an_empty_authored_sector_ends_the_running_effect_and_starts_none() {
+    // `by` 71 is a shooter that is gone: its hit goes to the whole charge.
+    for (authored, by, want) in [(true, 1, 0), (true, 71, 1), (false, 1, 1)] {
+        let mut scene = emptied(authored).hit(8, "w_torp", 0, 20).hit(12, "w_torp", 0, 20);
+        for (_, ev) in &mut scene.events {
+            *ev = ev.replace("by: 1", &format!("by: {by}"));
+        }
         let mut app = scene.app(Some(RenderProfile::Stock));
-        tick_to(&mut app, 6);
-        assert_eq!(down_count(&mut app), want, "authored {authored}, by {by}");
+        tick_to(&mut app, 5);
+        assert_eq!(down_count(&mut app), 1, "authored {authored}: loaded with every sector empty");
+        for tick in [9, 13] {
+            tick_to(&mut app, tick);
+            assert_eq!(down_count(&mut app), want, "authored {authored}, by {by}, tick {tick}");
+        }
     }
+}
+
+#[test]
+fn an_effect_on_authored_sectors_ends_when_one_of_them_has_charge_again() {
+    let mut scene = emptied(true);
+    scene.pool_change = Some((10, [30, 100]));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 5);
+    assert_eq!(down_count(&mut app), 1);
+    tick_to(&mut app, 12);
+    assert_eq!(down_count(&mut app), 0);
 }
 
 #[test]

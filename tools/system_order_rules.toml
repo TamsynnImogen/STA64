@@ -1,5 +1,5 @@
 # Why the order of two systems that share data does not matter: the rules of tools/system_order.py
-# (docs/TESTBENCH.md, "Order of the systems"). Names are without `sta64::`; patterns match the whole name.
+# (docs/TESTBENCH.md, "Order of the systems"). Names are without the client crate (`sta64::`, `sta64_shared::`, …); patterns match the whole name.
 #
 # No rule may cover a click, a key, a save, an order or anything the simulation reads: declare those orders.
 
@@ -89,14 +89,14 @@ b = 'render::planet::tint_atmospheres'
 reason = "each writes its own part of the planet's material"
 
 [[harmless]]
-a = 'frontend::shell_art::paint_overlay_buttons'
+a = 'ui::shell_art::paint_overlay_buttons'
 b = 'frontend::shell_art::.*'
-data = ["frontend::shell_art::ShellArt"]
+data = ["ui::shell_art::ShellArt"]
 reason = "the menu's pictures are loaded once; a button gets its own a frame later"
 
 [[harmless]]
 a = 'ui::ingame_menu::rebuild'
-b = 'frontend::screens::on_settings|save::refresh_availability|game::mission_host::run_mission|ui::(save_menu::rebuild|admirals_log::input|profile::sync_profile)'
+b = 'ui::options::on_settings|save::refresh_availability|game::mission_host::run_mission|ui::(save_menu::rebuild|admirals_log::input|profile::sync_profile)'
 reason = "the menu is rebuilt when what it shows changed: a frame later, once"
 
 [[harmless]]
@@ -157,8 +157,8 @@ data = ["frontend::campaign::Campaigns", "frontend::screens::data::ScreenData", 
 reason = "the Save and Load screens cover the menu: under them nothing is clicked and no other files are mounted"
 
 [[harmless]]
-a = 'frontend::screens::stock::track_box'
-b = '(frontend::(screens|campaign|lobby)|ui::(ingame_menu|save_menu))::rebuild|frontend::screens::stock::track_box'
+a = 'ui::shell_layout::track_box'
+b = '(frontend::(screens|campaign|lobby)|ui::(ingame_menu|save_menu))::rebuild|ui::shell_layout::track_box'
 reason = "a screen is laid out again when the window's size changes: a frame later, once"
 
 [[harmless]]
@@ -221,11 +221,11 @@ reason = "the sprites change only when other files are mounted"
 
 [[harmless]]
 a = 'render::post::cycle_preset'
-b = 'frontend::screens::stock::read_graphics_info'
+b = 'ui::options::read_graphics_info'
 reason = "the options page shows the preset a frame later, once"
 
 [[harmless]]
-a = 'frontend::screens::stock::controls::update'
+a = 'ui::options::controls::update'
 b = 'capture::capture_hotkey|game::flow::leave_keys'
 data = ["shared::keys::KeyBindings"]
 reason = "a key bound in this frame was pressed for the binding, not for its action"
@@ -319,13 +319,13 @@ reason = "a cutscene starts or ends for the panels, the view distance and the Sa
 
 [[harmless]]
 a = 'game::mission_convert::start|game::mission_host::on_start_mission'
-b = 'frontend::(deployment::actions|lobby::on_buttons|screens::on_settings)'
+b = 'frontend::(deployment::actions|lobby::on_buttons)|ui::options::on_settings'
 data = ["shared::settings::Settings"]
 reason = "one click starts or converts, another changes the setting: never both in a frame"
 
 [[harmless]]
 a = 'frontend::deployment::actions'
-b = 'frontend::screens::(on_settings|rebuild|on_keys)|ui::ingame_menu::rebuild'
+b = 'frontend::screens::(rebuild|on_keys)|ui::options::on_settings|ui::ingame_menu::rebuild'
 reason = "the briefing's controls exist only while a match loads, these screens before or after it"
 
 [[harmless]]
@@ -382,7 +382,7 @@ reason = "a surface made ready is put on a frame later, once"
 [[harmless]]
 a = 'ui::(ingame_menu|save_menu)::rebuild'
 b = 'frontend::shell_art::.*'
-data = ["frontend::shell_art::ShellArt"]
+data = ["ui::shell_art::ShellArt"]
 reason = "the menu's pictures are loaded once; a menu drawn before gets its own when it is drawn"
 
 [[harmless]]
