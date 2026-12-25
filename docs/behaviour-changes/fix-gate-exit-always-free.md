@@ -1,4 +1,4 @@
-# PR #0: A ship always comes out of a wormhole
+# PR #2736: A ship always comes out of a wormhole
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
