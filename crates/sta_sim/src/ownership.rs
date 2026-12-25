@@ -208,6 +208,7 @@ impl Sim {
         // An ownership change clears the special-forces flag (SIM-58; read from the executable, static), and the
         // craft's scripted order goes with its old owner's.
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
+        self.watchdog.forget_enemy(id);
         self.colonies_craft_transferred(id);
         self.transports.end(id);
         self.recrew.remove(id);

@@ -683,6 +683,8 @@ pub(crate) struct NextTickRec {
     nebula_latch: Vec<EntityId>,
     /// The attacks without a target that close in on an enemy (`watchdog`).
     closing: Vec<(EntityId, crate::watchdog::Closing)>,
+    /// The enemies such attacks were ended on (`watchdog`).
+    given_up: Vec<(EntityId, EntityId)>,
 }
 
 impl EntityRec {
@@ -1079,6 +1081,7 @@ impl Sim {
             miners: self.economy.announce.clone(),
             nebula_latch: self.nav.nebula_latch.clone(),
             closing: self.watchdog.closing_rec(),
+            given_up: self.watchdog.given_up_rec(),
         }
     }
 
@@ -2139,7 +2142,10 @@ impl Sim {
         if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
             return Err(corrupt("closing watch rows"));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing).ok_or_else(|| corrupt("order watch rows"))?;
+        if next_tick.given_up.iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("given-up enemies"));
+        }
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }

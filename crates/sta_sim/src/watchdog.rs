@@ -49,7 +49,9 @@
 //! must gain on it as a move gains on its goal, though its goal shifts with the enemy
 //! ([`Closing`]): after both windows without progress on the way left it ends, be the enemy
 //! behind something the craft cannot pass or as fast as the craft. Without this such a craft would
-//! press on for as long as it sees the enemy. When the way left jumps up, as when the enemy slips
+//! press on for as long as it sees the enemy. The craft then leaves that enemy out of its own picks
+//! until its guns reach it or it gets another order ([`Watchdog::given_up`]); else its idle routine
+//! would take the same enemy up again at once. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
 //! An attack on the ordered target itself goes on.
@@ -144,6 +146,8 @@ pub(crate) struct Watchdog {
     rows: Table<Row>,
     /// The attacks without a target that are closing in.
     closing: Table<Closing>,
+    /// The enemy each craft's attack without a target was ended on.
+    given_up: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -170,10 +174,33 @@ impl Watchdog {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
         self.closing.remove(id);
+        self.given_up.remove(id);
+    }
+
+    /// `enemy` changed its owner: every craft may take it again.
+    pub(crate) fn forget_enemy(&mut self, enemy: EntityId) {
+        let on_it: Vec<EntityId> = self.given_up.iter().filter(|(_, e)| **e == enemy).map(|(id, _)| id).collect();
+        for id in on_it {
+            self.given_up.remove(id);
+        }
+    }
+
+    /// Whether `id` leaves `enemy` out of its own picks: it could not get at it.
+    pub(crate) fn given_up(&self, id: EntityId, enemy: EntityId) -> bool {
+        self.given_up.get(id) == Some(&enemy)
+    }
+
+    pub(crate) fn any_given_up(&self) -> bool {
+        !self.given_up.is_empty()
+    }
+
+    /// `id` got another order: it may take any enemy again.
+    pub(crate) fn forget_given_up(&mut self, id: EntityId) {
+        self.given_up.remove(id);
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, Row)> {
-        let Watchdog { rows, closing: _ /* `closing_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
+        let Watchdog { rows, closing: _ /* `closing_rec` */, given_up: _ /* `given_up_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
@@ -181,9 +208,13 @@ impl Watchdog {
         self.closing.iter().map(|(id, r)| (id, *r)).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>) -> Option<Watchdog> {
+    pub(crate) fn given_up_rec(&self) -> Vec<(EntityId, EntityId)> {
+        self.given_up.iter().map(|(id, enemy)| (id, *enemy)).collect()
+    }
+
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
-        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, keep_outs })
+        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, keep_outs })
     }
 
     /// `id`, attacking without a target, closes in on `enemy` this tick (`None`: it is in reach, or
@@ -364,8 +395,31 @@ impl Sim {
         }
     }
 
+    /// Forget the given-up enemies that are gone, that are enemies no more or that the craft's guns
+    /// now reach.
+    fn review_given_up(&mut self) {
+        let Some(db) = self.content.as_deref().filter(|_| !self.watchdog.given_up.is_empty()) else { return };
+        let planets = crate::combat::fire_node::Planets::of(db, &self.units);
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let over: Vec<EntityId> = self.watchdog.given_up.iter().filter(|&(id, enemy)| {
+            let (Some(u), Some(t)) = (self.units.get(id), self.units.get(*enemy)) else { return true };
+            let owner = self.perception.get(t.id).copied().unwrap_or(t.owner);
+            if t.hull[1] <= Fixed::ZERO || t.flags.contains(crate::view::UnitFlags::DYING)
+                || !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner))
+            {
+                return true;
+            }
+            let range = db.unit(u.def).and_then(|def| crate::movement::approach::attack_range(db, def));
+            range.is_some_and(|range| !crate::movement::approach::out_of_reach(db, u, t, range)) && !planets.block(u.pos, t.pos, t.id)
+        }).map(|(id, _)| id).collect();
+        for id in over {
+            self.watchdog.given_up.remove(id);
+        }
+    }
+
     /// Start of every tick: update the rows and end the orders that timed out.
     pub(crate) fn watch_orders(&mut self) {
+        self.review_given_up();
         let tick = self.clock;
         let mut ended = Vec::new();
         let ids: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
@@ -407,12 +461,16 @@ impl Sim {
         }
         for (id, reported) in ended {
             // An attack without a target that cannot get at its enemy is over.
-            if self.watchdog.closing.get(id).is_some() {
+            let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
+            if given_up.is_some() {
                 self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
                 self.scripted.remove(id);
                 self.approach_warp.end(id);
             }
             self.watchdog.remove(id);
+            if let Some(enemy) = given_up {
+                self.watchdog.given_up.insert(id, enemy);
+            }
             // A follower on its own way back to its slot (G6) would be given the same point
             // again next tick.
             if self.follows_idle_leader(id) {

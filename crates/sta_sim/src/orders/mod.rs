@@ -393,7 +393,7 @@ impl Sim {
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
         let ramming = self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
             && self.specials.has_fleet_ram();
-        if self.scripted.is_empty() && !ramming {
+        if self.scripted.is_empty() && !ramming && !self.watchdog.any_given_up() {
             return;
         }
         for &id in ids {
@@ -401,6 +401,7 @@ impl Sim {
                 continue;
             }
             if ramming { self.specials.cancel_fleet_ram(id); }
+            self.watchdog.forget_given_up(id);
             self.scripted.special_attacks.remove(id);
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);
@@ -781,7 +782,7 @@ impl Sim {
                         continue;
                     }
                     // A target marked invalid for the craft's team is no pick (`combat::invalid_target`).
-                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t);
+                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(id, t.id);
                     // The current target is kept within the same scan reach the picks test (3D in the
                     // Armada II family, `targeting::scan_distance`).
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && targeting::scan_distance(&db, u, t) <= reach).map(|t| t.id);

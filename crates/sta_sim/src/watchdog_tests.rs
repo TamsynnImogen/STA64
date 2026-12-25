@@ -542,6 +542,9 @@ fn an_attack_without_a_target_goes_on_after_the_way_left_jumps_up() {
     let hz = crate::TICK_HZ as u64;
     for profile in ARMADA_TWO {
         let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        // The enemy flees along +z for as long as the ship follows. At the map's edge it would be held
+        // there, the ship would catch up and the attack would rightly not end; so this map is wide.
+        sim.bounds = Some((v(-90_000, -90_000), v(90_000, 90_000)));
         let (ship, enemy) = chaser(&mut sim, 600);
         // Five seconds at 600, then 1050 and from there eight units nearer every second: over a
         // minute until it beats the 600.
@@ -563,6 +566,9 @@ fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
     let hz = crate::TICK_HZ as u64;
     for profile in ARMADA_TWO {
         let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        // The enemy flees along +z for as long as the ship follows. At the map's edge it would be held
+        // there, the ship would catch up and the attack would rightly not end; so this map is wide.
+        sim.bounds = Some((v(-90_000, -90_000), v(90_000, 90_000)));
         let (ship, enemy) = chaser(&mut sim, 600);
         // Between 600 and 1000 every 20 seconds.
         let at = |tick: u64, ship: Vec3| {
@@ -578,5 +584,45 @@ fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
         assert!(ticks + part <= (u64::from(JUMPS) + 1) * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
         assert!(sim.scripted.job(ship).is_none(), "{profile:?}: over");
         assert_eq!(chase(&mut back, ship, enemy, limit, later).0, ticks, "{profile:?}: restored");
+    }
+}
+
+/// A computer's ship at red picks its enemies itself: it leaves out the one it could not get at,
+/// also after a snapshot, until its guns reach it.
+#[test]
+fn a_computers_ship_does_not_take_up_again_the_enemy_it_gave_up() {
+    for profile in ARMADA_TWO {
+        let mut sim = wall_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        let (ticks, _) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        assert!(ticks < 2 * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert!(back.a2_computer_seat(PlayerId(1)));
+        let mut ordered = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert!(ordered.watchdog.given_up(ship, enemy), "{profile:?}: kept in the snapshot");
+        ordered.clear_scripted(PlayerId(1), &[ship]);
+        assert!(!ordered.watchdog.given_up(ship, enemy), "{profile:?}: another order lifts it");
+        let script = |edit| [Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(edit) }];
+        for edit in [Edit::Kill(enemy), Edit::Team(enemy, PlayerId(1))] {
+            let mut gone = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+            gone.step(&script(edit.clone()));
+            gone.step(&[]);
+            assert!(!gone.watchdog.any_given_up(), "{profile:?}: no row is left behind {edit:?}");
+        }
+        for sim in [&mut sim, &mut back] {
+            for _ in 0..10 * crate::TICK_HZ {
+                sim.step(&[]);
+                assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: stays off it");
+            }
+            let pos = sim.unit(ship).unwrap().pos;
+            sim.units.get_mut(enemy).unwrap().pos = Vec3 { z: pos.z - Fixed::from_int(200), ..pos };
+            for _ in 0..crate::TICK_HZ {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: takes it up in reach");
+        }
     }
 }
