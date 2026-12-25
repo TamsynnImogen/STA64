@@ -1061,6 +1061,7 @@ impl Sim {
         self.refresh_ship_upgrades();
         self.hold_welding_builders();
         self.constrain_targets();
+        self.leave_stalled_files();
         self.watch_orders();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the target
         // picks, which leave out what a nebula hides, and before the warp decisions: a cap that

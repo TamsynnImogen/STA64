@@ -455,3 +455,24 @@ fn a_file_goes_on_when_its_leader_dies() {
     assert!(late.is_empty(), "not there: {late:?}");
     assert!(outside.borrow().is_empty(), "round the outside: {outside:?}");
 }
+
+/// A gap plugged after the file was laid out, by a parked craft or a station the group cannot
+/// push away: no order ends as stuck, and the group arrives another way.
+#[test]
+fn a_blocked_file_frees_its_craft() {
+    for plug in ["fx_light", "fx_moon"] {
+        let (mut sim, ids) = before_gap(50, 9, 24, MoveMode::Group);
+        assert!(!sim.group_of(ids[0]).expect("group").files.is_empty(), "the group files");
+        spawn(&mut sim, plug, 1, v(24, 2200));
+        let mut ended = Vec::new();
+        for _ in 0..4500 {
+            let out = sim.step(&[]);
+            ended.extend(out.events.iter().filter_map(|e| match e {
+                SimEvent::OrderAbandoned { id } if ids.contains(id) => Some(*id),
+                _ => None,
+            }));
+        }
+        let late: Vec<_> = ids.iter().map(|&id| (id, sim.unit(id).unwrap().pos)).filter(|(_, p)| p.z < fx(4000)).map(|(id, p)| (id, p.to_f32())).collect();
+        assert!(ended.is_empty() && late.is_empty(), "{plug}: ended {ended:?}, not there {late:?}");
+    }
+}

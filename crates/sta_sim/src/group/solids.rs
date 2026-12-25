@@ -329,16 +329,34 @@ impl Lanes<'_> {
     }
 }
 
-/// How far from its next place in the file a craft may be and still count as on the track: the
-/// rounding of a point on it.
+/// How far from the track a point on it may lie: its rounding.
 const ON_TRACK: i32 = 1;
+
+impl Stretch {
+    fn dir(&self) -> Option<(Fixed, Fixed)> {
+        unit_vec_xz(self.to.x - self.from.x, self.to.z - self.from.z)
+    }
+
+    /// Whether `p` is a point of the file: on the leader's track from the stretch on.
+    fn has(&self, p: Vec3) -> bool {
+        self.dir().is_some_and(|dir| beside(p, self.from, dir) <= Fixed::from_int(ON_TRACK) && along(p, self.from, dir) >= Fixed::ZERO)
+    }
+}
+
+/// How far `p` lies beside the line from `from` in `dir`.
+fn beside(p: Vec3, from: Vec3, dir: (Fixed, Fixed)) -> Fixed {
+    ((p.x - from.x) * dir.1 - (p.z - from.z) * dir.0).abs()
+}
 
 impl Sim {
     /// The pace of a group move's file (ADR 0011 G5, the solids rule), from the targets before
     /// routing: `(craft, highest speed)` for each craft with another less than a file gap ahead
     /// of it on the same stretch. The craft behind gives way, so the foremost is never held, and
     /// no craft waits for one behind it. It never waits for one that is out of the move either
-    /// (dead, disabled, captured, under another order): that one is not in the file.
+    /// (dead, disabled, captured, under another order): that one is not in the file. Nor for one
+    /// that has come to a stand, under a tenth of its cruise speed (a held craft keeps a fifth): a
+    /// blocked file does not hold the craft behind. One the stuck-order watch has sent another
+    /// way is in no file.
     pub(crate) fn file_pace(&self, routed: &[(EntityId, Vec3)]) -> Vec<(EntityId, Fixed)> {
         let mut out = Vec::new();
         if self.groups.groups.iter().all(|g| g.files.is_empty()) {
@@ -354,30 +372,31 @@ impl Sim {
             let largest = g.members.iter().filter_map(|m| self.units.get(m.entity)).map(|u| self.full_radius(u.def)).fold(Fixed::ZERO, Fixed::max);
             let owner = self.units.get(g.leader).map(|u| u.owner);
             for file in &g.files {
-                let Some(dir) = unit_vec_xz(file.to.x - file.from.x, file.to.z - file.from.z) else { continue };
+                let Some(dir) = file.dir() else { continue };
                 let length = along(file.to, file.from, dir);
                 let gap = file.gap.max(largest * Fixed::from_int(2));
-                let beside = |p: Vec3| ((p.x - file.from.x) * dir.1 - (p.z - file.from.z) * dir.0).abs();
-                // Foremost first: how far along the stretch, and its cruise speed.
-                let mut line: Vec<(Fixed, EntityId, Fixed)> = g
+                let beside = |p: Vec3| beside(p, file.from, dir);
+                // Foremost first: how far along the stretch, its cruise speed, and whether it moves.
+                let mut line: Vec<(Fixed, EntityId, Fixed, bool)> = g
                     .members
                     .iter()
                     .filter_map(|m| self.units.get(m.entity))
                     .filter(|u| {
                         let goal = routed.binary_search_by_key(&u.id, |r| r.0).ok().map(|i| routed[i].1).or(u.target);
                         let bound = if u.id == g.leader { beside(u.pos) <= gap } else { goal.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)) };
-                        goal.is_some() && bound && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
+                        goal.is_some() && bound && self.watchdog.row(u.id).is_none_or(|r| r.replanned == 0) && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
                             && !self.specials.engines_held(u.id, self.clock) && !self.is_group_member_warping(u)
                     })
-                    .map(|u| (along(u.pos, file.from, dir), u.id, cruise(u)))
+                    .map(|u| (along(u.pos, file.from, dir), u.id, cruise(u), u.speed * Fixed::from_int(10) >= cruise(u)))
                     .filter(|(s, ..)| *s >= Fixed::ZERO && *s <= length)
                     .collect();
                 line.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-                for (i, &(s, id, speed)) in line.iter().enumerate() {
+                for (i, &(s, id, speed, _)) in line.iter().enumerate() {
                     let held = line[..i]
                         .iter()
                         .rev()
                         .take_while(|o| o.0 - s < gap)
+                        .filter(|o| o.3)
                         .map(|o| speed.min(o.2) * (Fixed::from_f64(0.2) + Fixed::from_f64(0.8) * ((o.0 - s) / gap)))
                         .min();
                     out.extend(held.map(|cap| (id, cap)));
@@ -385,6 +404,31 @@ impl Sim {
             }
         }
         out
+    }
+
+    /// A follower whose order has made no progress for [`LEAVE_FILE`](crate::watchdog::LEAVE_FILE)
+    /// leaves the file: its remaining points on the leader's track go, and it plans its own way to
+    /// the next point after them. So a blocked file frees its craft before the stuck-order watch
+    /// acts, and the watch, whose time runs on, replans them toward a point they can reach.
+    pub(crate) fn leave_stalled_files(&mut self) {
+        let mut leaving = Vec::new();
+        for g in self.groups.groups.iter().filter(|g| !g.files.is_empty()) {
+            let on_track = |p: &Vec3| g.files.iter().any(|f| f.has(*p));
+            for id in g.members.iter().map(|m| m.entity).filter(|&id| id != g.leader) {
+                let (Some(target), Some(course)) = (self.units.get(id).and_then(|u| u.target), self.movement.course(id)) else { continue };
+                if !on_track(&target) || !self.watchdog.stalled(id, target, self.clock) {
+                    continue;
+                }
+                let Some(last) = course.waypoints.len().checked_sub(1) else { continue };
+                let next = course.waypoints.iter().position(|p| !on_track(p)).unwrap_or(last);
+                leaving.push((id, course.waypoints[next], course.waypoints[next + 1..].to_vec()));
+            }
+        }
+        for (id, target, rest) in leaving {
+            self.set_target(id, Some(target));
+            self.movement.set_waypoints(id, rest);
+            self.watchdog.carry_over(id, target);
+        }
     }
 
     /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays. In Armada I the

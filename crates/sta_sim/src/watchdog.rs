@@ -15,6 +15,9 @@
 //!   what the craft flies in [`REPLAN`] at top speed when that is less)
 //!   below the last one. Pacing back and forth across a cell border is not
 //!   progress: only a new least counts.
+//! - **Leaving a file**: a craft filing past a solid in a group move ([`Sim::leave_stalled_files`])
+//!   leaves it after [`LEAVE_FILE`] (10 s) with no progress, before the replan. Being held in the
+//!   file is not excused.
 //! - **Replan**: after [`REPLAN`] (20 s) with no progress the craft's route
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
@@ -84,6 +87,9 @@ pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
 /// How often one order's route is planned again: at the first place the craft is pinned, and at a
 /// second one after it got past the first (STA64's tuning).
 const REPLANS: u8 = 2;
+/// Ticks with no progress before a craft leaves its group's file past a solid (ADR 0011 G5): 10 s,
+/// so it is on its own way when the replan comes.
+pub(crate) const LEAVE_FILE: u64 = 10 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
 /// Units nearer than the least way left so far that count as progress: the margin the
@@ -219,6 +225,20 @@ impl Watchdog {
     pub(crate) fn goal_displaced(&mut self, id: EntityId, from: Vec3, to: Vec3) {
         if let Some(r) = self.rows.get_mut(id).filter(|r| r.target == from) {
             r.target = to;
+        }
+    }
+
+    /// Whether the order of `id` to `target` has made no progress for [`LEAVE_FILE`].
+    pub(crate) fn stalled(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
+        self.rows.get(id).is_some_and(|r| r.target == target && tick.saturating_sub(r.since) >= LEAVE_FILE)
+    }
+
+    /// The order of `id` goes on to `target`, a later point of the same move: the way left is
+    /// measured anew, but the time without progress runs on.
+    pub(crate) fn carry_over(&mut self, id: EntityId, target: Vec3) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.target = target;
+            r.best = UNSET;
         }
     }
 

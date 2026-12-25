@@ -218,6 +218,11 @@ the solid, in both modes:
   not fit. It never slows below a fifth of the cruise speed of the slower of
   the two. The craft behind gives way, so none waits for one behind it, and
   never for one that is dead, disabled, captured or under another order.
+  No craft is stuck in a file: that comes before keeping the group together.
+  None waits for one that has come to a stand (under a tenth of its cruise
+  speed), and one that makes no progress for 10 s leaves the file and plans its
+  own way, before the stuck-order watch replans it at 20 s. Being held does not
+  excuse a craft from the watch.
   Craft on a warp move order are not held. A move queued behind another gets
   no file: it has no shared route, each craft plans its own legs. The file is
   fixed when the order is given: round a station built later each craft plans
