@@ -12,4 +12,5 @@ Evidence grade: read from the executable, static; the hooks of Fleet Operations 
 | Decommissioning at a yard: the reach | Sta2Classic, Fo3, FleetOps4, Fo4 | From the model origin, less both hull circles | From the middle of the shield ellipsoid, less both class radii | The reach itself stays STA64's own |
 | A repair ship's choice of a target and its beam | Sta2Classic, Fo3, FleetOps4, Fo4 | Hull circles | Class radii | The original's measure |
 | A ship as near to a yard without a berth as steering brings it | Sta2Classic, Fo3, FleetOps4, Fo4 | Could stop short of the reach and wait for ever | Counts as arrived once its body is at the yard's outline | STA64's own: no ship may wait for ever |
+| The goal of a ship on its way to a yard for repair (`avoidanceClass`) | Sta2Classic, Fo3, FleetOps4, Fo4 | Moved off standing objects like any move goal, off the yard itself as well: the ship could stop short of the line | Stays where the yard puts it | The original applies that rule to its move and stop orders only |
 | Queue positions a Roots mission reads (`OrientedQueue`) | Fo4 | Hull circles | Class radii | Follows the lines above |
