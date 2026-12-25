@@ -8,11 +8,14 @@ use sta_content::admirals_log::individual::{BuildRow, ShipClass, SortKey, filter
 use sta_content::def::LogOrigin;
 use sta_content::{ContentDb, ContentKey, RaceLogLabels};
 use sta_core::{EntityId, TeamId};
+use sta_sim::craft_names::CraftName;
 use sta_sim::event::{Removal, SimEvent};
 use sta_sim::replay::Replay;
 use sta_sim::view::{RefitRecord, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
+
+use crate::ui::hud::model::craft_names;
 
 use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 
@@ -102,6 +105,8 @@ struct Ship {
     /// The class the entry was opened with. A later craft that goes on under it does not change it, and
     /// its losses and kills count for this class (read from the executables and the hooks, static).
     def: ContentKey,
+    /// The ship's own name, empty when it has none.
+    name: String,
     class: ShipClass,
     /// Built in the match (the others stood in the world when the log began).
     built: bool,
@@ -114,6 +119,24 @@ struct Ship {
 /// A live ship and the entry it goes by.
 struct Holder {
     entry: EntityId,
+    /// The name the ship had when the log last looked; `None` before the first look.
+    seen: Option<OwnName>,
+}
+
+impl Holder {
+    fn of(entry: EntityId) -> Self {
+        Self { entry, seen: None }
+    }
+}
+
+/// What a ship is called.
+#[derive(PartialEq)]
+enum OwnName {
+    Unnamed,
+    /// Drawn from its class's list.
+    Drawn(CraftName),
+    /// Held as text.
+    Given(String),
 }
 
 /// A run of losses close in time.
@@ -228,7 +251,10 @@ fn sample_ticks(cfg: Option<&CfgH>) -> u64 {
 pub(super) struct ShipEntry {
     /// The unit's base ODF name.
     pub base: String,
+    /// The ship's own name, empty when it has none.
     pub name: String,
+    /// The class as its ODF names it: a string-table key or the text itself.
+    pub class: String,
     pub built: bool,
     pub origin: LogOrigin,
     pub born: u64,
@@ -267,7 +293,7 @@ impl ShipEntry {
         !matches!(self.origin, LogOrigin::Taken | LogOrigin::Assimilated)
     }
 
-    /// The entry's text lines: the name, how it came, and how it ended (a ship that was removed or
+    /// The entry's text lines: the names, how it came, and how it ended (a ship that was removed or
     /// replaced without a trace has no line for that).
     pub(super) fn line_count(&self) -> usize {
         1 + usize::from(self.says_origin()) + usize::from(!matches!(self.end, None | Some((_, ShipEnd::Gone))))
@@ -403,6 +429,7 @@ impl Report {
             if !present && let Some(ship) = ships.get_mut(&holder.entry) { ship.end = Some((view.tick, Fate::Recycled)); }
             present
         });
+        self.note_names(view, db);
         self.fill_labels(db);
         for seat in self.players.values_mut() {
             for (peak, group) in seat.peak.iter_mut().zip(&seat.fleet) { *peak = (*peak).max(group.active); }
@@ -493,7 +520,7 @@ impl Report {
                     if view.unit(new).is_some_and(|u| bucket(db, u.def).is_some())
                         && let Some(entry) = self.holders.get(&old).map(|h| h.entry)
                     {
-                        self.holders.insert(new, Holder { entry });
+                        self.holders.insert(new, Holder::of(entry));
                     }
                     replaced.push(old);
                     continue;
@@ -558,6 +585,7 @@ impl Report {
         // replacement that warped in and was not admitted).
         let players = &self.players;
         self.holders.retain(|&id, _| view.unit(id).is_some() || before.unit(id).is_some_and(|u| players.contains_key(&u.owner)));
+        self.note_names(view, db);
         for colony in &view.colonies {
             let Some(unit) = view.unit(colony.id) else { continue };
             let Some(previous) = before.unit(colony.id).filter(|p| p.owner != unit.owner) else { continue };
@@ -572,6 +600,33 @@ impl Report {
         if view.tick >= self.next_sample { self.refresh(view, db, true); }
     }
 
+    /// Writes the name of every ship that is new or was renamed since the last look into the entry it goes by: the
+    /// engine's name setter does, and so does a new craft, which renames the entry it took over (read from the
+    /// executable, static). Of two ships that share an entry the one named last counts.
+    fn note_names(&mut self, view: &WorldView, db: &ContentDb) {
+        for (&id, holder) in &mut self.holders {
+            let Some(unit) = view.unit(id) else { continue };
+            let given = craft_names::given(view, id);
+            let drawn = view.craft_name(id);
+            let same = match (&holder.seen, given, drawn) {
+                (Some(OwnName::Given(seen)), Some(name), _) => seen == name,
+                (Some(OwnName::Drawn(seen)), None, Some(name)) => *seen == name,
+                (Some(OwnName::Unnamed), None, None) => true,
+                _ => false,
+            };
+            if same { continue; }
+            holder.seen = Some(match (given, drawn) {
+                (Some(name), _) => OwnName::Given(name.to_owned()),
+                (None, Some(name)) => OwnName::Drawn(name),
+                (None, None) => OwnName::Unnamed,
+            });
+            if let Some(ship) = self.ships.get_mut(&holder.entry) {
+                ship.name = given.map(str::to_owned)
+                    .or_else(|| craft_names::pool_name(db.unit(unit.def)?, drawn)).unwrap_or_default();
+            }
+        }
+    }
+
     /// Reads the Ships screen label keys of every seat's race once.
     fn fill_labels(&mut self, db: &ContentDb) {
         for race in self.players.values().map(|s| s.race.as_str()).filter(|r| !r.is_empty()) {
@@ -584,7 +639,7 @@ impl Report {
     /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
     fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
         self.enter(db, unit.id, unit.owner, unit.def, built, LogOrigin::Built, tick);
-        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder { entry: unit.id }); }
+        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder::of(unit.id)); }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -599,7 +654,7 @@ impl Report {
             }
         }
         self.name_def(db, def);
-        self.ships.insert(id, Ship { owner, def, class, built, origin, born: tick, end: None });
+        self.ships.insert(id, Ship { owner, def, name: String::new(), class, built, origin, born: tick, end: None });
     }
 
     /// Opens the entry of a ship that came of others. The engine counts its built ships from the
@@ -607,7 +662,7 @@ impl Report {
     fn open(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, origin: LogOrigin, tick: u64) {
         let Some(group) = bucket(db, def) else { return };
         self.enter(db, id, owner, def, true, origin, tick);
-        self.holders.insert(id, Holder { entry: id });
+        self.holders.insert(id, Holder::of(id));
         let Some(seat) = self.players.get_mut(&owner) else { return };
         seat.fleet[group].built += 1;
         let class = seat.classes.entry(def).or_default();
@@ -622,7 +677,7 @@ impl Report {
             self.enter(db, row.log_id, row.owner, row.entry, own, row.origin, row.clock);
         }
         if self.ships.contains_key(&row.log_id) {
-            self.holders.insert(row.vessel, Holder { entry: row.log_id });
+            self.holders.insert(row.vessel, Holder::of(row.log_id));
         }
     }
 
@@ -828,7 +883,8 @@ impl Report {
         ships.sort_by_key(|(id, s)| (s.born, **id));
         ships.into_iter().map(|(_, s)| ShipEntry {
             base: self.bases.get(&s.def).cloned().unwrap_or_default(),
-            name: self.class_name(s.def),
+            name: s.name.clone(),
+            class: self.class_name(s.def),
             built: s.built,
             origin: s.origin,
             born: s.born,

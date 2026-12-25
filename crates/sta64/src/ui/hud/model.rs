@@ -108,12 +108,7 @@ impl HudFeed {
     /// The name a script gave the unit (`WorldView::attrs::names`), else the one its map gave
     /// it, as written; the ODF caption and craft-name pool apply when neither exists.
     pub(crate) fn given_name(&self, u: &UnitView) -> Option<&str> {
-        let set = &self.view.attrs.names;
-        set.binary_search_by_key(&u.id, |n| n.0)
-            .ok()
-            .map(|i| set[i].1.as_str())
-            .filter(|n| !n.trim().is_empty())
-            .or_else(|| self.names.get(u.id))
+        craft_names::given(&self.view, u.id).or_else(|| self.names.get(u.id))
     }
 
     pub(crate) fn name(&self, u: &UnitView) -> String {

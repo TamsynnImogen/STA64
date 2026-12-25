@@ -381,6 +381,7 @@ fn sync_listener(
     time: Option<Res<Time<Real>>>,
     clock: Option<Res<crate::clock::AnimClock>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
     resolver: Res<Resolver>,
     mut mixer: NonSendMut<Mixer>,
     mut last: Local<Option<[f32; 3]>>,
@@ -390,7 +391,8 @@ fn sync_listener(
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        let height = mixer::listener_height(resolver.0.profile(), p.y, crate::ui::presentation::cutscene_running(cine));
+        let normal_view = crate::render::units::overview_camera(tactical.as_deref(), cine.as_deref());
+        let height = mixer::listener_height(resolver.0.profile(), p.y, normal_view);
         mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
         let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
         let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
@@ -597,14 +599,19 @@ mod tests {
                 Some(self.0)
             }
         }
-        let heard = |profile, speed: f64, paused: bool, preset: bool| {
+        #[derive(Clone, Copy, PartialEq)]
+        enum View { Normal, Tactical, Cineractive }
+        let heard = |profile, speed: f64, paused: bool, view: View| {
             let (mut app, log) = app();
             app.insert_resource(Resolver(Box::new(Game(profile))));
             let mut clock = crate::clock::AnimClock::default();
             clock.set_game_speed(speed);
             clock.set_paused(paused);
             app.insert_resource(clock);
-            app.insert_resource(crate::ui::presentation::CineractiveState { on: preset, skippable: false });
+            app.insert_resource(crate::ui::presentation::CineractiveState { on: view == View::Cineractive, skippable: false });
+            if view == View::Tactical {
+                app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+            }
             let mut time = Time::<Real>::default();
             time.update_with_duration(std::time::Duration::from_millis(500));
             time.update_with_duration(std::time::Duration::from_millis(500));
@@ -620,16 +627,18 @@ mod tests {
             (velocity, height)
         };
         use sta_content::Profile;
-        let (one, height) = heard(Profile::Fo4, 1.0, false, false);
+        let (one, height) = heard(Profile::Fo4, 1.0, false, View::Normal);
         assert!((one[0] - 20.0).abs() < 1e-3 && (one[1] - 40.0).abs() < 1e-3, "the camera's own height moves: {one:?}");
         assert!((height - 36.0).abs() < 1e-3, "{height}");
         // The same sweep in a game twice as fast covers half the distance per game second.
-        assert!((heard(Profile::Fo4, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert!((heard(Profile::Fo3, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert_eq!(heard(Profile::Fo4, 1.0, true, false).0, [0.0; 3], "no game time passes while paused");
-        assert!((heard(Profile::Sta2Classic, 2.0, false, false).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
-        assert_eq!(heard(Profile::Fo4, 1.0, false, true).1, 120.0, "a preset view keeps the camera's height");
-        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, false).1, 120.0);
+        assert!((heard(Profile::Fo4, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert!((heard(Profile::Fo3, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert_eq!(heard(Profile::Fo4, 1.0, true, View::Normal).0, [0.0; 3], "no game time passes while paused");
+        assert!((heard(Profile::Sta2Classic, 2.0, false, View::Normal).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
+        for view in [View::Tactical, View::Cineractive] {
+            assert_eq!(heard(Profile::Fo4, 1.0, false, view).1, 120.0, "a preset view keeps the camera's height");
+        }
+        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, View::Normal).1, 120.0);
     }
 
     #[test]

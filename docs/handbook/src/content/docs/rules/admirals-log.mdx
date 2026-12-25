@@ -152,6 +152,14 @@ bottomY    = 540
 barHeight  = 8
 ```
 
+### Ship names
+
+Each entry of the Ships screen starts with the ship's own name, then its class in brackets. The name is
+the one the ship had last: drawn from `possibleCraftNames`, given by the map file or set by a
+mission. A ship without a name shows only the class in brackets. A replacement weapon with
+`replacementKeepName = 1` passes the old name on, so the log shows it; without the key the entry the new ship
+goes by has the new ship's name. See [Names for craft](../odf/units/#names-for-craft).
+
 ### Ships that change class
 
 A ship that turns into another is not listed as recycled.
