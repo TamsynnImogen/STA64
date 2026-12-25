@@ -1,7 +1,7 @@
 //! Shared UniBeam and UniTorpedo impact effects from the Fleet Ops 4 hook (static).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, WeaponDef, def::{FleetCloak, FleetSpecial, FleetSpecialKind}};
+use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, UnitDef, WeaponDef, def::{FleetCloak, FleetSpecial, FleetSpecialKind}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_ticks};
 
 use super::{Effect, Shot, Status as A2Status};
@@ -128,10 +128,11 @@ impl super::Specials {
 
     /// `transferExtraWeapons`: recreate `from`'s running extra-weapon effects on `to`, each with
     /// the time it has left (the hooks build each copy with the old effect's remaining time; read
-    /// from the hooks, static).
-    pub(crate) fn copy_fleet_extra_weapons(&mut self, from: EntityId, to: EntityId, now: Tick) {
+    /// from the hooks, static). One whose weapon class `to`, of the class `def`, is built with is left
+    /// out: the add routine never adds a class that is aboard (read from the executable, static).
+    pub(crate) fn copy_fleet_extra_weapons(&mut self, from: EntityId, to: EntityId, def: &UnitDef, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
-            .filter(|e| e.target == from && e.until > now && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_))))
+            .filter(|e| e.target == from && e.until > now && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(key)) if !built_with(def, key)))
             .map(|e| Effect { target: to, ..*e })
             .collect();
         for effect in copies {
@@ -187,6 +188,11 @@ impl super::Specials {
     pub(crate) fn has_fleet_ram(&self) -> bool {
         self.a2.effects.iter().any(|e| matches!(e.status, A2Status::Fleet(Status::Ramming(_))))
     }
+}
+
+/// Whether the class `def` carries a weapon of the class `weapon`.
+fn built_with(def: &UnitDef, weapon: ContentKey) -> bool {
+    def.hardpoints.iter().any(|hp| hp.weapon.key == weapon)
 }
 
 fn for_target(table: &Lookup, name: &str) -> Fixed {
@@ -464,7 +470,7 @@ impl Sim {
                         }
                         // The add routine adds only below the class's `maxExtraWeapons`, and never a weapon class
                         // the unit already has, built in or taken (read from the executable, static).
-                        let aboard = db.unit(ship_def).is_some_and(|def| def.hardpoints.iter().any(|hp| hp.weapon.key == key))
+                        let aboard = db.unit(ship_def).is_some_and(|def| built_with(def, key))
                             || self.specials.assimilated(target).any(|taken| taken == key);
                         if full || aboard { continue; }
                         self.start_granted_wait(db, target, key);
@@ -499,7 +505,8 @@ impl Sim {
             return self.step_ram(db, effect, target);
         }
         match status {
-            Status::ExtraWeapon(granted) => {
+            // A repair effect that ran out earlier in this pass may have taken the weapon.
+            Status::ExtraWeapon(granted) if self.specials.a2.effects.contains(&effect) => {
                 self.step_granted_regeneration(db, effect, granted);
                 None
             }
@@ -610,7 +617,7 @@ impl Sim {
 mod tests {
     use super::*;
     use sta_content::Profile;
-    use sta_content::{DefRef, Hardpoint, MapDef, UnitDef, WeaponKind, def::UniOrdnanceDef};
+    use sta_content::{DefRef, Hardpoint, MapDef, WeaponKind, def::UniOrdnanceDef};
     use sta_core::{TeamId, Vec3};
     use std::sync::Arc;
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -1038,6 +1045,20 @@ mod tests {
             let before = hull(&sim, target);
             run(&mut sim, &db, HZ);
             assert!(near(hull(&sim, target) - before, Fixed::from_int(60)), "{profile:?}: still on past the first grant's end");
+        }
+    }
+
+    /// A repair effect listed before the grant runs out on the same tick and takes the weapon.
+    #[test]
+    fn a_weapon_a_repair_takes_does_not_run_once_more() {
+        for profile in HOOKS {
+            let (mut sim, db, _, target, ray) = regeneration_sim(profile, 100, 0);
+            let repair = Effect { target, source: target, weapon: ray, until: sim.clock + 1, status: A2Status::Fleet(Status::Repair) };
+            sim.specials.a2.effects.insert(0, repair);
+            let before = hull(&sim, target);
+            run(&mut sim, &db, 1);
+            assert_eq!(statuses(&sim, target), vec![], "{profile:?}: nothing of the weapon is left");
+            assert_eq!(hull(&sim, target), before, "{profile:?}: and it healed nothing");
         }
     }
 

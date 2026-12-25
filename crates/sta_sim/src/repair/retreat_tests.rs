@@ -457,15 +457,13 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
 #[test]
 fn a_malformed_record_of_downed_shields_is_refused() {
     use crate::snapshot::chain;
-    // The last record but two before the build fingerprint.
-    const RECORD: usize = chain::LEN - 4;
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
         let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
         (sim.snapshot(), db, ids)
     };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
     let one = Fixed::ONE;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
@@ -689,10 +687,8 @@ fn a_parked_craft_follows_its_side_to_a_new_base() {
 fn a_malformed_record_of_retreat_spots_is_refused() {
     use super::retreat_spots::RetreatSpot;
     use crate::snapshot::chain;
-    // The last record before the build fingerprint.
-    const RECORD: usize = chain::LEN - 2;
     let spot = RetreatSpot { site: Vec3::ZERO, at: v(75, 0), start: Fixed::from_int(500), parked: false };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, chain::RETREAT_SPOTS, chain::enc(&rows));
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |_| {});
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());

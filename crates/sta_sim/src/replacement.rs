@@ -1037,8 +1037,8 @@ impl Sim {
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, heading) else { continue };
             first_spawned |= slot == 0;
             self.copy_preserved_weapons(db, &source, new);
-            if options.transfer_extra_weapons {
-                self.specials.copy_fleet_extra_weapons(id, new, self.clock);
+            if options.transfer_extra_weapons && let Some(def) = db.unit(key) {
+                self.specials.copy_fleet_extra_weapons(id, new, def, self.clock);
                 let gained: Vec<_> = self.specials.fleet_extra_weapons(new, self.clock).collect();
                 for weapon in gained {
                     self.start_granted_wait(db, new, weapon);
@@ -2355,6 +2355,28 @@ CrewCost = -30
             let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
             assert!(!sim.specials.fleet_extra_ready(output, gun, sim.clock + 90), "{profile:?}");
             assert!(sim.specials.fleet_extra_ready(output, gun, sim.clock + 100), "{profile:?}");
+        }
+    }
+
+    /// A given weapon the replacement is built with is not given to it a second time.
+    #[test]
+    fn a_granted_weapon_the_replacement_is_built_with_is_not_carried_over() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let guns = |builder: sta_content::ContentBuilder| ["granted_gun", "other_gun"].into_iter()
+                .fold(builder, |builder, name| builder.weapon(WeaponDef::new(name, "phaser", WeaponKind::Beam)));
+            let built_in = |unit: &mut UnitDef| if unit.odf == "replace_result" {
+                unit.hardpoints.push(Hardpoint { weapon: DefRef::new("granted_gun"), node: "hp01".into(), arc: None });
+            };
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", built_in, guns);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let [gun, other] = ["granted_gun", "other_gun"].map(|name| db.key(name).unwrap());
+            for weapon in [gun, other] {
+                sim.specials.add_fleet_extra_weapon(source, weapon, sim.clock + 300);
+            }
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.specials.fleet_extra_weapons(output, sim.clock).collect::<Vec<_>>(), [other], "{profile:?}");
         }
     }
 

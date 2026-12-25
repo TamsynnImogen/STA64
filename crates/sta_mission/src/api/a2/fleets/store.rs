@@ -227,13 +227,13 @@ pub(crate) fn tick(lua: &Lua, ctx: &Shared) {
     let mut store = st.borrow_mut();
     let mut c = ctx.borrow_mut();
     let now = c.view.clock;
-    // Only a registered hit by an enemy of the object's team counts (read from the executable, static); one whose
-    // attacker is already gone counts too, as the original's shot carries its team.
-    for (target, by) in c.events.iter().filter_map(|e| e.registered_hit(c.content.as_deref())) {
-        let owner = |id: EntityId| c.view.unit(id).map(|u| u.owner);
-        if owner(target).zip(owner(by)).is_none_or(|(of, from)| c.relation(of, from) == Relation::Enemy) {
-            store.hits.insert(target, (now, by));
-        }
+    // Only a registered hit by an enemy of the object's team counts (`SimEvent::enemy_hit`).
+    let enemies = |target: EntityId, by: EntityId| {
+        let (of, from) = c.view.unit(target).zip(c.view.unit(by))?;
+        Some(c.relation(of.owner, from.owner) == Relation::Enemy)
+    };
+    for (target, by) in c.events.iter().filter_map(|e| e.enemy_hit(c.content.as_deref(), enemies)) {
+        store.hits.insert(target, (now, by));
     }
     // Only the longest window is ever asked for.
     let keep = ticks(30.0);
