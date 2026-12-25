@@ -6,7 +6,8 @@ use bevy::state::app::StatesPlugin;
 use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
 use crate::app::configure_sets;
-use crate::frontend::screens::{ScreensPlugin, SettingKey};
+use crate::frontend::screens::ScreensPlugin;
+use crate::shared::settings::SettingKey;
 use crate::ui::theme::click;
 
 fn settle(app: &mut App, frames: usize) {
@@ -107,7 +108,8 @@ fn every_page_fits_every_window_shape_and_ui_scale() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn direct_match_graphics_options_apply_without_frontend_screens() {
-    use crate::frontend::screens::{WindowSize, view::{SettingToggle, WindowSizeSelect}};
+    use crate::frontend::screens::view::{SettingToggle, WindowSizeSelect};
+    use crate::shared::settings::WindowSize;
     use crate::ui::theme::{DropdownChanged, ToggleChanged};
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin));

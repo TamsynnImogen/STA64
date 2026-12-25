@@ -4,7 +4,7 @@
 //! The cost of the 3D view on a high-density display grows with its pixel count (transparent
 //! nebula layers drawn over each other, multisampled passes and their writeback). With a scale
 //! below 1 the map's two window cameras (the background camera and the scene camera,
-//! [`crate::map`]) draw into one shared offscreen image of the scaled size, and a composite camera
+//! the map (`map`)) draw into one shared offscreen image of the scaled size, and a composite camera
 //! lays that image over the window with a linear filter. The composite camera is the window's
 //! highest-order camera, so the UI (the HUD, text, menus, the strategic view's symbols) is drawn
 //! by it, at the window's resolution, over the scaled picture.

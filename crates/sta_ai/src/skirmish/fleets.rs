@@ -1,7 +1,7 @@
 //! The Armada II family computer player's fleets and strike forces (the fourth part of the
 //! strategic planner): they turn the goals the scheduler carries out ([`super::goals`]) into
 //! orders. Every rule here is read from the executable (stock Armada II), static, unless a line
-//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine (no patch site,
+//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine but who defends (`send_defenders`) (no patch site,
 //! static) and Roots changes a few constants and the explore order, as noted where they apply,
 //! and takes a colony ship out of its fleet when it accepts a colonize order.
 //!
@@ -73,7 +73,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Controller as UnitController, Profile, UnitDef};
+use sta_content::{ContentDb, Controller as UnitController, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::command::{Command, Order};
@@ -82,6 +82,7 @@ use sta_sim::world::EntityKind;
 
 use super::goals::{Execution, product};
 use super::plan::GoalKind;
+use super::rules::{Tuning, has_the_hooks_planner_changes};
 use super::strategic_map::{AI_STEP_TICKS, ROOT_CLASS_VALUE};
 use super::{OrderKey, SkirmishController};
 
@@ -417,7 +418,7 @@ struct Step<'a> {
     /// Units the seat's team sees.
     seen: BTreeSet<EntityId>,
     orders: &'a BTreeMap<EntityId, OrderKey>,
-    roots: bool,
+    tuning: Tuning,
     rng: &'a mut u64,
     acts: Vec<Act>,
 }
@@ -555,7 +556,7 @@ fn power(def: &UnitDef) -> Fixed {
 // --- the stage machines ---
 
 fn attack_fleet(fleet: &mut Fleet, fleets: &Fleets, s: &mut Step) {
-    let wait = if s.roots { ROOTS_ATTACK_RALLY_WAIT } else { ATTACK_RALLY_WAIT };
+    let wait = if s.tuning == Tuning::Roots { ROOTS_ATTACK_RALLY_WAIT } else { ATTACK_RALLY_WAIT };
     match fleet.stage {
         Stage::Idle => {
             if fleet.dest.is_some() {
@@ -722,7 +723,7 @@ fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], vi
     if !s.enemy(s.view.perceived_owner(attacker).unwrap_or(a.owner)) {
         return true;
     }
-    let hooks = s.db.profile().has_fo_hook();
+    let hooks = has_the_hooks_planner_changes(s.db.profile());
     let units: Vec<EntityId> = defenders.iter().copied().filter(|&d| {
         s.view.unit(d).is_some_and(|u| {
             !u.flags.contains(UnitFlags::DYING)
@@ -762,7 +763,7 @@ fn explore_fleet(fleet: &mut Fleet, s: &mut Step) {
             }
         }
         _ => {
-            let key = if s.roots { OrderKey::SearchAndDestroy } else { OrderKey::Scout };
+            let key = if s.tuning == Tuning::Roots { OrderKey::SearchAndDestroy } else { OrderKey::Scout };
             let idle: Vec<EntityId> = fleet.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&key)).collect();
             scout(idle, s);
         }
@@ -786,7 +787,7 @@ fn with_units(order: Order, units: Vec<EntityId>) -> Order {
 /// Send `units` scouting; Roots: searching and destroying (read from the Roots executable,
 /// static).
 fn scout(units: Vec<EntityId>, s: &mut Step) {
-    if s.roots {
+    if s.tuning == Tuning::Roots {
         s.act(units.clone(), Order::SearchAndDestroy { units }, Some(OrderKey::SearchAndDestroy));
     } else {
         s.act(units.clone(), Order::Scout { units }, Some(OrderKey::Scout));
@@ -795,7 +796,7 @@ fn scout(units: Vec<EntityId>, s: &mut Step) {
 
 fn siege_fleet(fleet: &mut Fleet, fleets: &Fleets, s: &mut Step) {
     let Some(dest) = fleet.dest else { return };
-    let (max_time, max_distance) = if s.roots {
+    let (max_time, max_distance) = if s.tuning == Tuning::Roots {
         (ROOTS_SIEGE_MAX_RALLY_TIME, ROOTS_SIEGE_MAX_RALLY_DISTANCE)
     } else {
         (SIEGE_MAX_RALLY_TIME, SIEGE_MAX_RALLY_DISTANCE)
@@ -855,7 +856,7 @@ fn rally_siege(fleet: &mut Fleet, dest: Vec3, s: &mut Step) {
 /// and so pass everything the square holds (bug-compatible). They ask the station's real owner, so a
 /// disguise does not spare it (read from the executable, static).
 fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
-    let recheck = if s.roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
+    let recheck = if s.tuning == Tuning::Roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
     if !force && s.clock.saturating_sub(fleet.listed_at) < recheck {
         return;
     }
@@ -953,7 +954,7 @@ impl SkirmishController {
             bounds: (min, max),
             seen: view.visible_to(seat).into_iter().map(|u| u.id).collect(),
             orders: &self.orders,
-            roots: self.cfg.content.profile() == Profile::Fo4,
+            tuning: Tuning::of(self.cfg.content.profile()),
             rng: &mut self.rng,
             acts: Vec::new(),
         };
@@ -977,7 +978,7 @@ impl SkirmishController {
         // colonize order, from whoever gave it. Stock and the Fleet Operations engines keep it in
         // the fleet (read from the executables, static). STA64 keeps a strike-force member's mark
         // (whether the engine's mark is more than the fleet was not read; interim).
-        if self.cfg.content.profile() == Profile::Fo4 {
+        if Tuning::of(self.cfg.content.profile()) == Tuning::Roots {
             for e in events {
                 let SimEvent::Ordered { units, kind: sta_sim::OrderedKind::Colonize, .. } = e else { continue };
                 for &id in units {

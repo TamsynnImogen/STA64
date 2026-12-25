@@ -234,31 +234,9 @@ impl Control {
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct SpecialControls(pub Vec<Control>);
 
-/// The keys that press an item of the selected producers this frame (Armada II family; `ui::hud::build_hotkeys`, which
-/// sets it before every `Update`). STA64's own fixed keys (formations, selection, the build page, F7 to F11) yield to
-/// it; a key the player bound under Controls is never in it.
-#[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct BuildKeys(pub Vec<KeyCode>);
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::keys::{BuildKeys, FunctionKeys};
 
-impl BuildKeys {
-    /// Whether one of `action`'s keys presses an item this frame.
-    pub fn take(&self, action: Action, bindings: &KeyBindings, profile: sta_content::Profile) -> bool {
-        !self.0.is_empty() && bindings.game_keys(action, profile).iter().any(|key| self.0.contains(key))
-    }
-}
-
-/// STA64's own function keys (F7 to F11), which yield to a selected producer's items ([`BuildKeys`]).
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct FunctionKeys<'w> {
-    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
-    build: Option<Res<'w, BuildKeys>>,
-}
-
-impl FunctionKeys<'_> {
-    pub fn just_pressed(&self, key: KeyCode) -> bool {
-        self.keys.as_ref().is_some_and(|keys| keys.just_pressed(key)) && !self.build.as_ref().is_some_and(|build| build.0.contains(&key))
-    }
-}
 
 /// The input map's controls that press the palette's cancel command (Armada II family; `ui::hud::cancel`), kept by
 /// the HUD while a match has them. Where one of them shares STA64's stop key, a producer with a build takes the

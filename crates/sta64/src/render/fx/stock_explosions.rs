@@ -572,7 +572,7 @@ fn ring_tint(wave: &ShockwaveDef, fade: f32) -> Vec4 {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn attach_visuals(
     mut cmds: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     tables: Res<SpriteTables>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -657,7 +657,7 @@ fn animate_sprites(
 /// Everything the drawing needs is there (a windowless app has none of it).
 #[allow(clippy::too_many_arguments)]
 fn visuals_ready(
-    vfs: Option<Res<crate::viewer::Mounted>>,
+    vfs: Option<Res<crate::shared::mounted::Mounted>>,
     tables: Option<Res<SpriteTables>>,
     cache: Option<Res<crate::render::textures::TextureCache>>,
     meshes: Option<Res<Assets<Mesh>>>,

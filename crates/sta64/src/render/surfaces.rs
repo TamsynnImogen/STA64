@@ -52,6 +52,15 @@ enum Entry {
 #[derive(Resource, Default)]
 pub struct Surfaces {
     entries: HashMap<String, Entry>,
+    /// Where baked surfaces are kept between runs, set by the client at the start; `None` keeps none.
+    pub cache_dir: Option<std::path::PathBuf>,
+}
+
+impl Surfaces {
+    /// Other files are mounted: every surface is asked for again.
+    pub fn forget(&mut self) {
+        self.entries.clear();
+    }
 }
 
 pub fn recipe_text(vfs: &sta_vfs::Vfs, name: &str) -> Option<String> {
@@ -182,7 +191,7 @@ impl Surfaces {
         let recipe = Recipe::parse(&text);
         let face = if recipe.face > 0 { recipe.face.min(face) } else { face };
         let id = fnv(format!("{CACHE_VERSION}|{face}|{CLOUD_FACE}|{text}").as_bytes());
-        let path = crate::platform::surface_cache_dir().map(|dir| dir.join(format!("{key}-{id:016x}.bin")));
+        let path = self.cache_dir.as_ref().map(|dir| dir.join(format!("{key}-{id:016x}.bin")));
         let slot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         std::thread::spawn(move || {

@@ -19,8 +19,8 @@ use crate::ui::i18n::{tr, trf, tooltip_key};
 use super::layout::{GRID_COLS, GRID_ROWS, InfoHeight};
 use super::commands;
 
-#[path = "craft_names.rs"]
-pub(crate) mod craft_names;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub(crate) use crate::shared::craft_names;
 #[path = "module_yard.rs"]
 pub(super) mod module_yard;
 pub use module_yard::ModulePage;
@@ -2130,7 +2130,6 @@ mod tests {
     /// blank one is ignored. Invented names only.
     #[test]
     fn a_map_instance_name_is_preferred_to_the_caption_and_a_script_name_to_both() {
-        use super::super::instance_names::InstanceNames;
         let db = sta_content::fake::db();
         let units = vec![unit(&db, 1, "fx_cruiser", 1, 80.0, None), unit(&db, 2, "fx_cruiser", 1, 80.0, None), unit(&db, 3, "fx_cruiser", 1, 80.0, None)];
         let mut f = feed(db, units, &[1]);
@@ -2142,7 +2141,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        f.names = InstanceNames::of(&map, [(EntityId(1), "obj_0"), (EntityId(2), "obj_1"), (EntityId(3), "obj_2")]);
+        f.names = super::super::instance_names::names_of(&map, [(EntityId(1), "obj_0"), (EntityId(2), "obj_1"), (EntityId(3), "obj_2")]);
         let one = |f: &HudFeed| match info(f) {
             Info::Single(c) => c.name,
             other => panic!("{other:?}"),

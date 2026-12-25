@@ -263,7 +263,7 @@ impl Plugin for HudPlugin {
                     .run_if(crate::ui::ingame_menu::menu_closed)
                     .run_if(crate::cheats::input::game_input_free)
                     .run_if(crate::editor::play_mode)
-                    .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
+                    .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                     .run_if(not(crate::ui::presentation::cutscene_running)),
             ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::cheats::input::handle_input))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
@@ -309,7 +309,7 @@ impl Plugin for HudPlugin {
                     ).chain().distributive_run_if(crate::ui::ingame_menu::menu_closed),
                     armed_cursor.run_if(resource_exists::<Aim>)
                         .run_if(not(crate::ui::presentation::cutscene_running))
-                        .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
+                        .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                         .run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free),
                     ghost::update_ghost.run_if(crate::ui::ingame_menu::menu_closed),
@@ -358,7 +358,7 @@ fn fit_screen(
     mut config: ResMut<HudConfig>,
     mut layout: ResMut<HudLayoutRes>,
     mut scale: ResMut<UiScale>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
 ) {
     if let Some(s) = settings
         && config.fit != s.hud_fit
@@ -591,7 +591,7 @@ fn press(
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
     (menu, scene, profile, windows, capture, doubles, withheld): (
         Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-        Option<Res<crate::frontend::scene::MenuScene>>,
+        Option<Res<crate::shared::run::MenuSceneOpen>>,
         Option<Res<crate::ui::profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,

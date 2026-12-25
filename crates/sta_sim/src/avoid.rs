@@ -809,11 +809,16 @@ fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option
 ///
 /// [`Entity::pos`]: crate::world::Entity::pos
 pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entity) -> Vec3 {
-    let shape = db.unit(e.def).and_then(|d| shield_shape(db, d));
-    let heading = if e.heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { e.heading };
-    shape.map_or(e.pos, |shape| {
+    centre_at(db, e.def, e.pos, e.heading)
+}
+
+/// [`object_centre`] of a unit of class `def` at `pos` with `heading`.
+pub(crate) fn centre_at(db: &sta_content::ContentDb, def: sta_core::ContentKey, pos: Vec3, heading: (Fixed, Fixed)) -> Vec3 {
+    let shape = db.unit(def).and_then(|d| shield_shape(db, d));
+    let heading = if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading };
+    shape.map_or(pos, |shape| {
         let offset = crate::group::rotate_offset(shape.centre, heading);
-        Vec3 { x: e.pos.x + offset.x, y: e.pos.y, z: e.pos.z + offset.z }
+        Vec3 { x: pos.x + offset.x, y: pos.y, z: pos.z + offset.z }
     })
 }
 
@@ -838,6 +843,25 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
         let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
             + crate::production::deploy_reach(&u.stats, Model::for_content(db));
         matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
+    })
+}
+
+/// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room
+/// there, and the craft is as near to that station as it gets, on whichever side: within `arrive` (how near counts as
+/// arrived at an open place), at least where steering and the flight models end an order beside a solid
+/// ([`crate::production::arrival_reach`]), so no craft stops in between. STA64's own rule for places in a dock line:
+/// ships of the original slide over stations and reach such a place, here nobody can.
+pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate::world::Entities, u: &crate::world::Entity, place: Vec3, own: EntityId, arrive: Fixed) -> bool {
+    let Some(craft) = db.unit(u.def) else { return false };
+    let room = three_quarters(craft.radius) + Fixed::from_int(MARGIN);
+    // The reach of a craft at rest, however fast this one comes.
+    let touch = room + Fixed::ONE + arrive.max(crate::production::arrival_reach(&u.stats, Model::for_content(db), Fixed::ZERO));
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own && s.id != u.id).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO).is_some_and(|d| {
+            let shape = collision_shape(db, s, d);
+            let within = |at: Vec3, reach: Fixed| push_from_shape(at, reach, &shape) != (Fixed::ZERO, Fixed::ZERO);
+            within(place, room) && within(u.pos, touch)
+        })
     })
 }
 

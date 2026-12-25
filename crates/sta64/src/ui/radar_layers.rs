@@ -2047,8 +2047,9 @@ mod tests {
 
     /// With an install variable (docs/GATED_TESTS.md): every `mapSprite` and `mapIcon` key of its
     /// definitions names a sprite of the install's sprite table whose texture decodes, and at
-    /// least one icon, one nebula with a sprite and one belt with a sprite (the map's static
-    /// layers) must have been seen. Skips without an install.
+    /// least one icon, one nebula with a sprite and one other object with a sprite (the map's static
+    /// layers) must have been seen. In the two Armada games that other object is an asteroid belt; the Fleet
+    /// Operations family draws its belts with other classes. Skips without an install.
     #[test]
     fn install_map_sprite_and_icon_keys_resolve_through_the_sprite_table() {
         let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
@@ -2079,8 +2080,9 @@ mod tests {
             }
         }
         assert!(icons > 0, "no definition with a map icon was seen");
-        assert!(nebulae > 0 && belts > 0, "a nebula and a belt with a map sprite must be seen (the map's static layers)");
-        assert!(sprites >= nebulae + belts);
-        eprintln!("{nebulae} nebula, {belts} belt, {icons} icon definitions resolved");
+        assert!(nebulae > 0, "no nebula with a map sprite was seen");
+        assert!(sprites > nebulae, "no other object with a map sprite was seen");
+        assert!(belts > 0 || !db.profile().is_stock_armada(), "no belt with a map sprite was seen");
+        eprintln!("{nebulae} nebula, {belts} belt, {sprites} sprite, {icons} icon definitions resolved");
     }
 }

@@ -755,7 +755,7 @@ fn update_impacts(
     seen: Res<Seen>,
     link: Res<SimLink>,
     mut q: Query<(Entity, &mut ImpactFx, &mut Transform, &mut FxAlpha, Option<&super::shield_sectors::Sector>)>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
 ) {
     let alpha = clock.alpha();
     let eye = camera.single().ok().map(|c| c.translation());
@@ -873,7 +873,7 @@ fn apply_shields(
     clock: Res<AnimClock>,
     seen: Res<Seen>,
     link: Res<SimLink>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mats: Option<ResMut<Assets<ShieldMaterial>>>,
     q: Query<(&ImpactFx, &MeshMaterial3d<ShieldMaterial>)>,
 ) {
@@ -905,7 +905,7 @@ fn apply_shields(
 
 fn apply_fire(
     clock: Res<AnimClock>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mats: Option<ResMut<Assets<FireMaterial>>>,
     q: Query<(&ImpactFx, &MeshMaterial3d<FireMaterial>)>,
 ) {

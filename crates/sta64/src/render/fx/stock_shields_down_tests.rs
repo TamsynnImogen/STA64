@@ -101,6 +101,28 @@ fn a_band_spins_in_steps_of_its_channel_evenly_over_the_period_and_loops() {
     assert_eq!(band_transform(&l.parent, &l.local, l.keys.as_ref(), 2.7).translation, Vec3::new(-30.0, -30.0, 0.0));
 }
 
+/// A node may have a size channel beside its transform channel, whichever the file names first: the size multiplies the
+/// pose, each channel on its own period. A size channel alone keeps the node's place.
+#[test]
+fn a_bands_size_channel_works_with_its_transform_channel_and_alone() {
+    let sizes = |node: &str| Channel { node: node.into(), period: 1.0, keys: Keys::Scale(vec![1.0, 0.25]) };
+    let base = authored_model();
+    let spin = base.channels[0].clone();
+    for channels in [vec![sizes("SPIN"), spin.clone(), sizes("left")], vec![spin.clone(), sizes("spin"), sizes("left")]] {
+        let geo = band_geometry(&Model { channels, ..authored_model() }).unwrap();
+        let at = |band: usize, t: f32| {
+            let b = &geo.bands[band];
+            band_transform(&b.parent, &b.local, b.keys.as_ref(), t)
+        };
+        // Half a second in: the second size key, and the quarter turn of the two-second spin.
+        assert!((at(2, 0.5).scale - Vec3::splat(0.25)).length() < 1e-4, "{:?}", at(2, 0.5));
+        assert!(at(2, 0.5).rotation.angle_between(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)) < 1e-3, "{:?}", at(2, 0.5));
+        assert!((at(2, 1.0).scale - Vec3::ONE).length() < 1e-4, "the size starts again after its own period");
+        assert!((at(0, 0.5).scale - Vec3::splat(0.25)).length() < 1e-4);
+        assert_eq!(at(0, 0.5).translation, Vec3::new(-30.0, -30.0, 0.0));
+    }
+}
+
 #[test]
 fn the_effect_is_wanted_only_with_the_hold_and_a_pool_at_zero() {
     assert!(wanted(true, 0.0, 100.0));
@@ -116,25 +138,42 @@ fn the_effect_is_wanted_only_with_the_hold_and_a_pool_at_zero() {
 /// A scripted source whose units 2 and above show pools that follow the tick: `now(tick)` per facing, 100 at most.
 struct Pools {
     inner: ScriptedSource,
-    now: fn(u64) -> [i32; 4],
-    /// Whether the view shows unit 2 cloaked at a tick.
-    cloak: fn(u64) -> bool,
-    /// Whether the view shows unit 2 dying at a tick.
-    dying: fn(u64) -> bool,
+    script: Script,
     tick: u64,
+}
+
+/// What unit 2 is at a tick.
+#[derive(Clone, Copy)]
+struct Script {
+    now: fn(u64) -> [i32; 4],
+    /// Whether the view shows it cloaked.
+    cloak: fn(u64) -> bool,
+    /// Whether the view shows it dying.
+    dying: fn(u64) -> bool,
+    /// Its crew of 100.
+    crew: fn(u64) -> i32,
+    /// The health of its shield generator while that is off.
+    generator_off: Option<Fixed>,
+}
+
+impl Script {
+    fn of(now: fn(u64) -> [i32; 4]) -> Script {
+        Script { now, cloak: |_| false, dying: |_| false, crew: |_| 100, generator_off: None }
+    }
 }
 
 impl Pools {
     fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
         let mut v = (*view).clone();
-        let now = (self.now)(self.tick);
+        let now = (self.script.now)(self.tick);
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
-            if (self.cloak)(self.tick) {
+            if (self.script.cloak)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::CLOAKED;
             }
-            if (self.dying)(self.tick) {
+            if (self.script.dying)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
             }
+            u.crew = Some([Fixed::from_int((self.script.crew)(self.tick)), Fixed::from_int(100)]);
             for (f, &value) in now.iter().enumerate() {
                 u.shields[f] = [Fixed::from_int(value), Fixed::from_int(100)];
             }
@@ -152,6 +191,10 @@ impl WorldSource for Pools {
     }
     fn view(&self) -> Arc<WorldView> {
         self.patch(self.inner.view())
+    }
+    fn system_view(&self) -> Vec<SystemView> {
+        let row = |health| SystemView { entity: EntityId(2), health: [Fixed::ONE, Fixed::ONE, health, Fixed::ONE, Fixed::ONE], on: [true, true, false, true, true] };
+        self.script.generator_off.map(row).into_iter().collect()
     }
 }
 
@@ -183,11 +226,16 @@ fn run_cloak(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4
 /// [`run_cloak`] with a dying flag per tick as well.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, dying: fn(u64) -> bool, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
-    let db = content(hold);
+    play(content(hold), profile, Script { cloak, dying, ..Script::of(now) }, 0, events, until, frames)
+}
+
+/// A world of `db` whose unit 2 enters the view at tick `from` and follows `script`.
+#[allow(clippy::type_complexity)]
+fn play(db: ContentDb, profile: Option<RenderProfile>, script: Script, from: u64, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
     let text = format!(
         "{{ units: [
             {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
-            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
+            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: {from}, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
         ], events: [{events}] }}",
         until.map_or(String::new(), |t| format!(", until: {t}"))
     );
@@ -203,7 +251,7 @@ fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4]
         .add_plugins(SimLinkPlugin)
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(SpriteTables(Arc::new(sheet_table())))
-        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, dying, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
+        .insert_resource(SimLink::new(Box::new(Pools { inner, script, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
     if let Some(p) = profile {
         app.insert_resource(p);
     }
@@ -239,6 +287,86 @@ fn the_effect_is_there_while_the_pool_is_at_zero_after_the_event_and_gone_when_i
     assert!((36..=40).contains(&last), "gone after frame {last}: the pool is above zero again from tick 40");
     assert!(rows[first..=last].iter().all(|r| r == &[2]), "one effect for the craft, all the while: {:?}", &rows[first..=last]);
     assert!(rows[last + 1..].iter().all(Vec::is_empty), "it does not come back");
+}
+
+/// Whether the effect is there, per frame of a Stock-look world whose unit 2 follows `script`.
+fn there(script: Script, events: &str) -> Vec<bool> {
+    let (rows, _, _) = play(content(true), Some(RenderProfile::Stock), script, 0, events, None, 60);
+    rows.iter().map(|r| r == &[2]).collect()
+}
+
+fn never(rows: Vec<bool>) -> bool {
+    rows.iter().all(|r| !r)
+}
+
+fn from_ten(tick: u64) -> [i32; 4] {
+    if tick < 10 { [60; 4] } else { [0; 4] }
+}
+
+fn hit_at(at: u64, hull: i32) -> String {
+    let weapon = content(true).key("w_x").unwrap().0;
+    format!("{{ at: {at}, event: {{ Hit: {{ target: 2, by: 1, weapon: {weapon}, facing: 0, shield: 0, hull: {hull}, at: {{ x: 0, y: 0, z: 600 }} }} }} }},")
+}
+
+#[test]
+fn a_craft_whose_shields_are_empty_in_the_first_view_shows_the_effect() {
+    // As after loading a save: no event, the pools at zero until tick 40.
+    fn saved(tick: u64) -> [i32; 4] {
+        if tick < 40 { [0; 4] } else { [60; 4] }
+    }
+    let script = Script::of(saved);
+    let rows = there(script, "");
+    assert!(rows[5..35].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[45..].iter().all(|r| !r), "{rows:?}");
+    assert!(never(there(Script { cloak: |_| true, ..script }, "")));
+    assert!(never(there(Script { crew: |_| 0, ..script }, "")));
+    assert!(never(there(Script::of(|_| [0, 60, 60, 60]), "")), "only one sector is empty");
+    // A generator that is switched off hides charged shields; a destroyed one does not.
+    assert!(never(there(Script { generator_off: Some(Fixed::ONE), ..script }, "")));
+    assert!(there(Script { generator_off: Some(Fixed::ZERO), ..script }, "")[5..35].iter().all(|r| *r));
+}
+
+#[test]
+fn a_side_without_a_pool_does_not_keep_the_others_from_being_empty() {
+    let pool = |now: i32, max: i32| [Fixed::from_int(now), Fixed::from_int(max)];
+    assert!(all_pools_down(&[pool(0, 0), pool(0, 100), pool(0, 100), pool(0, 100)]));
+    assert!(!all_pools_down(&[pool(0, 0), pool(0, 100), pool(5, 100), pool(0, 100)]));
+    assert!(!all_pools_down(&[pool(0, 0); 4]), "no shields at all");
+}
+
+#[test]
+fn a_new_craft_shows_the_effect_only_when_its_class_starts_without_shields() {
+    for (initial, wanted) in [(Some(0), true), (None, false)] {
+        let base = content(true);
+        let mut target = base.unit(base.key("t_target").unwrap()).unwrap().clone();
+        target.initial_shields = initial.map(Fixed::from_int);
+        let db = ContentBuilder::default().weapon(WeaponDef::new("w_x", "phaser", WeaponKind::Beam)).unit(UnitDef::new("t_ship", "cruiser")).unit(target).build().unwrap();
+        // It enters the view at tick 20 with its shields down: with `None` something else (a nebula) holds them there.
+        let (rows, _, _) = play(db, Some(RenderProfile::Stock), Script::of(|_| [0; 4]), 20, "", None, 40);
+        assert_eq!(rows.iter().any(|r| r == &[2]), wanted, "{initial:?}: {rows:?}");
+    }
+}
+
+#[test]
+fn a_hit_on_empty_shields_starts_the_effect_when_none_runs() {
+    // The pool goes to zero without an event, as in a nebula: nothing until the hit.
+    let script = Script::of(from_ten);
+    let rows = there(script, &hit_at(30, 5));
+    assert!(rows[..28].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[33..].iter().all(|r| *r), "{rows:?}");
+    assert!(never(there(script, &hit_at(30, 0))), "no damage");
+    assert!(never(there(Script::of(|_| [60; 4]), &hit_at(30, 5))), "charged shields");
+    assert!(never(there(Script { cloak: |t| (20..40).contains(&t), ..script }, &hit_at(30, 5))), "cloaked");
+    // Shields a special weapon switched off keep their charge, though the view shows them at zero.
+    assert!(never(there(Script { generator_off: Some(Fixed::ONE), ..script }, &hit_at(30, 5))));
+}
+
+#[test]
+fn the_effect_ends_when_the_craft_becomes_derelict_and_starts_again_when_it_is_crewed() {
+    let rows = there(Script { crew: |t| if (20..40).contains(&t) { 0 } else { 100 }, ..Script::of(from_ten) }, &down(10, 0));
+    assert!(rows[13..18].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[23..37].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[43..].iter().all(|r| *r), "{rows:?}");
 }
 
 #[test]
@@ -327,16 +455,16 @@ fn the_assets_are_dropped_and_loaded_again_when_the_mounted_files_change() {
     use crate::render::textures::TextureCache;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
         .init_resource::<DownLoadState>();
-    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
+    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>));
     app.update();
     app.insert_resource(ShieldsDownAssets { bands: Vec::new(), r_db: 5.0 });
     app.world_mut().resource_mut::<DownLoadState>().tried = true;
     app.update();
     assert!(app.world().get_resource::<ShieldsDownAssets>().is_some() && app.world().resource::<DownLoadState>().tried);
-    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().0 = sta_vfs::Vfs::default();
     app.update();
     assert!(app.world().get_resource::<ShieldsDownAssets>().is_none());
     assert!(!app.world().resource::<DownLoadState>().tried);
@@ -479,15 +607,17 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
 }
 
 /// With an install variable (docs/GATED_TESTS.md): the shields-down model resolves and loads, has bands, each band's
-/// texture is mounted and its flipbook is an animation of the sprite table, and the radius of its database is positive.
-/// Skips without an install.
+/// texture is mounted, each band moves or changes its size, and the radius of its database is positive. A band's
+/// flipbook is an animation of the sprite table: every band has one in the two Armada games, the Fleet Operations model
+/// also has a band without. Skips without an install.
 #[test]
 fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-    let default = default_model(sta_content::Profile::detect(&vfs));
+    let profile = sta_content::Profile::detect(&vfs);
+    let default = default_model(profile);
     let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, default, "test") else {
         panic!("the shields-down model {default} is not in the install at {root}");
     };
@@ -498,10 +628,15 @@ fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     for b in &geo.bands {
         let tex = b.texture.as_deref().unwrap_or_else(|| panic!("band {} names no texture", b.name));
         assert!(sta_assets::find_texture(&vfs, tex).is_some(), "band {}: the texture {tex} is not mounted", b.name);
-        let (anim, _) = b.flipbook.as_ref().unwrap_or_else(|| panic!("band {} names no flipbook", b.name));
-        assert!(table.animation(anim).is_some(), "band {}: the flipbook {anim} is in no sprite table", b.name);
-        assert!(b.keys.as_ref().is_some_and(|(period, k)| *period > 0.0 && k.len() > 1), "band {} has no channel", b.name);
+        match &b.flipbook {
+            Some((anim, _)) => assert!(table.animation(anim).is_some(), "band {}: the flipbook {anim} is in no sprite table", b.name),
+            None => assert!(!profile.is_stock_armada(), "band {} names no flipbook", b.name),
+        }
+        let keys = b.keys.as_ref().unwrap_or_else(|| panic!("band {} has no channel", b.name));
+        let poses: Vec<_> = (0..200).map(|i| band_transform(&b.parent, &b.local, Some(keys), keys.period * i as f32 / 200.0)).collect();
+        assert!(poses.iter().any(|p| *p != poses[0]), "band {} stands still", b.name);
     }
+    assert!(geo.bands.iter().any(|b| b.flipbook.is_some()), "no band has a flipbook");
 }
 
 /// Every band's mesh carries the attributes the stock shot material reads (#1418).
@@ -531,6 +666,16 @@ fn fleet_operations_crafts_name_their_own_shields_down_model() {
     let mut empty = UnitDef::new("empty", "cruiser");
     empty.raw = Arc::new(sta_odf::resolve("empty", &mut |_| Some("ShieldDown = \"\"".into())).unwrap());
     assert_eq!(down_model_name(Profile::Fo4, &empty), None);
+    // The engines read a string between its first two quotes: a value that lacks one is ignored, and a second key
+    // run into the same line does not become part of the name.
+    let read = |text: &str| {
+        let mut unit = UnitDef::new("fixture", "cruiser");
+        let odf = sta_odf::resolve("fixture", &mut |_| Some(text.to_owned())).unwrap();
+        unit.raw = Arc::new(odf.with_value_rules(sta_odf::ValueRules::Classic));
+        down_model_name(Profile::Fo4, &unit)
+    };
+    assert_eq!(read("ShieldDown = \"own_down\n"), None);
+    assert_eq!(read("ShieldDown = \"own_down\"other = \"thing\"\n").as_deref(), Some("own_down"));
 }
 
 #[test]

@@ -225,7 +225,7 @@ fn colony_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::
     (update_cities, tint_atmospheres.after_weak(crate::render::profile::ProfileKey))
         .chain()
         .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
-        .distributive_run_if(resource_exists::<crate::viewer::Mounted>)
+        .distributive_run_if(resource_exists::<crate::shared::mounted::Mounted>)
         .distributive_run_if(resource_exists::<crate::clock::AnimClock>)
 }
 
@@ -513,7 +513,7 @@ pub fn spawn(
 /// recipe draws both hemispheres from the cubes and leaves the shell only its limb
 /// glow; an atmosphere recipe (gas giants) draws the shell from the cubes, opaque.
 fn apply_surfaces(
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     mut surfaces: ResMut<crate::render::surfaces::Surfaces>,
     mut planets: Query<&mut PlanetBody>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
@@ -585,7 +585,7 @@ fn place_glows(
 
 #[allow(clippy::too_many_arguments)]
 fn update(
-    lights: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::map::MapLightSource>)>,
+    lights: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
     planets: Query<(&GlobalTransform, &PlanetBody, Option<&ChildOf>)>,
     out_of_sight: Query<(), With<crate::render::fog_objects::OutOfSight>>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
@@ -1065,7 +1065,7 @@ fn update_cities(
     link: Res<crate::sim_link::SimLink>,
     races: Res<CityRaces>,
     content: Option<Res<crate::sim_link::ContentRes>>,
-    vfs: Option<Res<crate::viewer::Mounted>>,
+    vfs: Option<Res<crate::shared::mounted::Mounted>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
     clock: Res<crate::clock::AnimClock>,
     mut cache: ResMut<crate::render::textures::TextureCache>,
@@ -1350,7 +1350,7 @@ mod tests {
         let b = app.world_mut().spawn(light(1500.0, Color::srgb(0.2, 0.4, 1.0), Vec3::NEG_Y)).id();
         if own {
             for e in [a, b] {
-                app.world_mut().entity_mut(e).insert(crate::map::MapLightSource(true));
+                app.world_mut().entity_mut(e).insert(crate::shared::match_markers::MapLightSource(true));
             }
             app.world_mut().spawn(light(9000.0, Color::WHITE, Vec3::X));
         }
@@ -1358,9 +1358,9 @@ mod tests {
             let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
             app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(content)));
             for direction in [Vec3::Z, Vec3::X, Vec3::NEG_X].into_iter().cycle().take(9) {
-                app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::map::MapLightSource(true)));
+                app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::shared::match_markers::MapLightSource(true)));
             }
-            app.world_mut().spawn((light(0.0, Color::BLACK, Vec3::NEG_Z), crate::map::MapLightSource(true)));
+            app.world_mut().spawn((light(0.0, Color::BLACK, Vec3::NEG_Z), crate::shared::match_markers::MapLightSource(true)));
         }
         app.world_mut().spawn((
             GlobalTransform::IDENTITY,
@@ -1685,7 +1685,7 @@ mod tests {
             .init_asset::<PlanetMaterial>()
             .init_resource::<crate::render::textures::TextureCache>()
             .insert_resource(test_races())
-            .insert_resource(crate::viewer::Mounted(city_mount(tag)))
+            .insert_resource(crate::shared::mounted::Mounted(city_mount(tag)))
             .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 1))
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(first))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, update_cities);
@@ -1715,7 +1715,7 @@ mod tests {
             .init_asset::<PlanetMaterial>()
             .init_resource::<crate::render::textures::TextureCache>()
             .insert_resource(test_races())
-            .insert_resource(crate::viewer::Mounted(city_mount("dropped-link")))
+            .insert_resource(crate::shared::mounted::Mounted(city_mount("dropped-link")))
             .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 1))
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(fx(2500)))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, colony_systems())
@@ -1892,7 +1892,7 @@ mod tests {
         let handle = layer_image(&mut app, 0).unwrap();
         let sentinel = vec![7u8; 16];
         app.world_mut().resource_mut::<Assets<Image>>().get_mut(&handle).unwrap().data = Some(sentinel);
-        app.world_mut().resource_mut::<crate::viewer::Mounted>().set_changed();
+        app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().set_changed();
         frame(&mut app, 0);
         assert_ne!(app.world().resource::<Assets<Image>>().get(&handle).unwrap().data.as_deref(), Some(&[7u8; 16][..]));
     }

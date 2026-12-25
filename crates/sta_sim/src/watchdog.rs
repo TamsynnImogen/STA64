@@ -36,8 +36,8 @@
 //!
 //! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
 //! is excused ([`Sim::excused_from_watch`], or [`Watchdog::excuse`] for a
-//! pass that holds a craft back later in the tick, as the wait for a moving field does) counts
-//! as progress. A new
+//! pass that holds a craft back later in the tick, as the wait for a moving field does, or that
+//! finds an attacker's guns in reach of its target) counts as progress. A new
 //! target restarts the row, so a craft chasing a moving target and a craft flying queued legs
 //! never trip it;
 //! so does every move, stop or formation order, even to the same point.
@@ -372,10 +372,11 @@ impl Watchdog {
         }
     }
 
-    /// `id`'s goal was moved from `from` to `to` off a stopped object (`avoid::goal`): the same
-    /// order, so its clock and replans go on. The rule keeps the distance to the goal; the way left
-    /// may read a little longer after a turn, which a replan resets before an order can end. A
-    /// row for another target than `from` belongs to an earlier order.
+    /// `id`'s goal was moved from `from` to `to` off a stopped object (`avoid::goal`) or back onto
+    /// the map (`Sim::constrain_targets`): the same order, so its clock and replans go on. The rule
+    /// keeps the distance to the goal; the way left may read a little longer after a turn, which a
+    /// replan resets before an order can end. A row for another target than `from` belongs to an
+    /// earlier order.
     pub(crate) fn goal_displaced(&mut self, id: EntityId, from: Vec3, to: Vec3) {
         if let Some(r) = self.rows.get_mut(id).filter(|r| r.target == from) {
             r.target = to;

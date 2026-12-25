@@ -74,6 +74,7 @@ use sta_sim::{SimEvent, Sim, TeamId, WorldView};
 
 use super::LocalRace;
 use super::flow::{ActiveMatch, LeaveMatch};
+use crate::shared::run::{MatchFogLifted, MissionRunning};
 use crate::app::{AppState, GameSet};
 use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
@@ -241,6 +242,7 @@ impl MissionLaunch {
         {
             browser.maps.push(self.map.clone());
         }
+        commands.insert_resource(MissionRunning);
         commands.insert_resource(MissionRun {
             campaign: self.campaign.clone(), mission: self.mission, began: false, outcome: None,
             close_at: None, leaving: false, errors_seen: 0, blocked: None,
@@ -420,6 +422,7 @@ fn on_start_mission(
         p.begin();
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
+    commands.insert_resource(MatchFogLifted::default());
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }
@@ -620,6 +623,7 @@ fn finish_mission(
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
+    commands.remove_resource::<MissionRunning>();
     commands.remove_resource::<MissionLaunch>();
     commands.remove_resource::<MissionHandle>();
     ended.write(MissionEnded);

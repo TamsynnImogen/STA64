@@ -230,7 +230,7 @@ type LoadedModels = std::collections::HashMap<String, Option<(String, std::sync:
 fn attach_models(
     mut commands: Commands,
     mut new: Query<(Entity, &OrdnanceModel, &mut Transform), Without<ModelAttached>>,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     tables: Res<SpriteTables>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -342,7 +342,7 @@ fn sync(
     clock: Res<AnimClock>,
     local: Option<Res<LocalPlayer>>,
     fog: Option<Res<FogState>>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<FxQuadMaterial>>>,
     stock: StockLook,

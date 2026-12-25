@@ -57,6 +57,7 @@ use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
+use crate::avoid::object_centre;
 use crate::kinematics::Plan;
 use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
@@ -569,12 +570,11 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
         .max()
 }
 
-/// Whether `t` lies beyond weapons of `range` on `u`: in 3D with both radii under `fire_reach_radii`,
-/// else centre to centre on the map plane.
+/// Whether `t` lies beyond weapons of `range` on `u`: the weapons' own reach under
+/// `fire_reach_radii`, else centre to centre on the map plane.
 pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
-    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
     if db.features().fire_reach_radii {
-        !crate::combat::weapons::within_3d(u.pos, t.pos, range + radius(u) + radius(t))
+        !crate::combat::weapons::in_fire_reach(db, u, t, range)
     } else {
         let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
         (dx * dx + dz * dz).sqrt() > range
@@ -875,11 +875,11 @@ impl Sim {
             let Some(def) = db.unit(u.def) else { continue };
             // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
             let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
-            let r_own = def.radius;
-            // Warp measures by the class radius (read from the executable, static).
-            let r_warp = def.class_radius();
-            let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-            let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+            // By the class radii about the objects' centres, as the weapons reach.
+            let r_own = def.class_radius();
+            let r_t = db.unit(t.def).map_or(Fixed::ZERO, UnitDef::class_radius);
+            let (u_at, t_at) = (object_centre(&db, u), object_centre(&db, t));
+            let (dx, dz) = (u_at.x - t_at.x, u_at.z - t_at.z);
             let centre = (dx * dx + dz * dz).sqrt();
             if self.directors_cut && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def) {
                 use crate::combat::ordnance_motion::{difference, length};
@@ -932,6 +932,10 @@ impl Sim {
             // but none whose guns reach the enemy from where the craft stands.
             let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
             self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
+            // Nor is a craft stuck that others keep from the last bit of its way, once its guns reach the target.
+            if !(out_of_reach || blocked || missile.is_some()) {
+                self.watchdog.excuse(id, self.clock);
+            }
             let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
@@ -942,7 +946,8 @@ impl Sim {
             } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
-                Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
+                // A place for the craft's origin: less how far its shape's middle lies from there.
+                Some(Vec3 { x: t_at.x + ux * off - (u_at.x - u.pos.x), y: t.pos.y, z: t_at.z + uz * off - (u_at.z - u.pos.z) })
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
@@ -978,7 +983,7 @@ impl Sim {
                 // from the executable, static; a craft at warp follows a new line at warp: measured).
                 let on_line = aligned || (shape && warp);
                 let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && plan.cap.is_none() && on_line
-                    && to_goal >= warp_lead(vw, vi, r_warp) && !gravity.suppresses(u.pos, r_warp) && self.warp_gates_pass(u, caps);
+                    && to_goal >= warp_lead(vw, vi, r_own) && !gravity.suppresses(u.pos, r_own) && self.warp_gates_pass(u, caps);
                 let still_braking = phase == Some(WARP_OUT) && (u.speed > vi || self.approach_warp.ramp(id).is_some());
                 warp = if warp { can } else { can && (far || missile_warp) && up_to_warp_speed(u) && !still_braking };
                 // LUA-31: a keyed craft's warp speed below impulse caps the aligned far leg.
@@ -1016,10 +1021,10 @@ impl Sim {
                     }
                     Some(match mode {
                         AttackMode::Cloverleaf if a2 => {
-                            cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                            cloverleaf_aim(u, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
                         }
                         AttackMode::Circle if a2 => keep_on_map(
-                            circle_aim(u, t.pos, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
+                            circle_aim(u, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
                             self.bounds,
                         ),
                         AttackMode::FlyBy if a2 => {
@@ -1027,7 +1032,7 @@ impl Sim {
                                 Some(run) if run.target == tid => *run,
                                 _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2) },
                             };
-                            let aim = flyby_aim(&mut run, u.pos, t.pos, flyby_radius(reach, r_t, r_own), reach.regular);
+                            let aim = flyby_aim(&mut run, u.pos, t_at, flyby_radius(reach, r_t, r_own), reach.regular);
                             self.flyby_runs.insert(id, run);
                             keep_on_map(aim, self.bounds)
                         }

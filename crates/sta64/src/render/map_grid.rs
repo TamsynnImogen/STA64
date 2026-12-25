@@ -37,7 +37,7 @@
 //! on screen and is not tuned here.
 
 use crate::app::GameSet;
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::render::fog::FogBounds;
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::RenderLayers;
@@ -188,7 +188,7 @@ fn toggle(
     mut modes: ResMut<GridModes>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Res<KeyBindings>,
-    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
 ) {
     let Some(keys) = keys else { return };
     if bindings.pressed(Action::RevealModifier, &keys) && bindings.just_pressed(Action::GridToggle, &keys) {
@@ -206,14 +206,14 @@ fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GridMaterial>>,
     mut grid: Query<(&mut MapGrid, &mut Mesh3d, &mut Visibility)>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
 ) {
     // Interim (grade: stated by a player; not measured, not read from the original): no grid while a cutscene
     // runs, in every look and whatever the mode. Whether the original does this by a general rule or by a mission
     // call is not established; that call stays unwired. The mode value is not touched.
     let mode = if tactical.as_ref().is_some_and(|view| view.is_active()) { modes.tactical } else { modes.rts };
-    let want = mode.shown() && bounds.is_some() && !crate::ui::presentation::cutscene_running(cine);
+    let want = mode.shown() && bounds.is_some() && !crate::shared::run::cutscene_running(cine);
     let Some(bounds) = bounds else { return };
     let now = (bounds.min, bounds.max);
     if let Ok((mut g, mut mesh, mut vis)) = grid.single_mut() {
@@ -241,9 +241,13 @@ fn update(
         bevy::camera::visibility::NoFrustumCulling,
         // Only the map's own background camera draws it, under the scene: not the action camera's window.
         RenderLayers::layer(crate::render::action_camera::GRID_LAYER),
-        crate::map::MatchEntity,
+        crate::shared::match_markers::MatchEntity,
     ));
 }
+
+/// The grid key. `cheats::input` keeps it still while its box takes the keys, as [`crate::app::InputStep::Reveal`].
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct GridKey;
 
 pub struct MapGridPlugin;
 
@@ -255,8 +259,8 @@ impl Plugin for MapGridPlugin {
         app.init_resource::<GridModes>().init_resource::<KeyBindings>().add_systems(
             Update,
             (
-                toggle.in_set(GameSet::Input).run_if(crate::game::flow::match_running).run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free).run_if(not(crate::ui::presentation::cutscene_running)),
-                update.in_set(GameSet::Render).run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<GridMaterial>>).run_if(crate::game::flow::match_running).run_if(not(resource_exists::<crate::frontend::scene::MenuScene>)),
+                toggle.in_set(GameSet::Input).in_set(GridKey).run_if(crate::shared::run::match_running).run_if(crate::shared::run::menu_closed).run_if(not(crate::shared::run::cutscene_running)),
+                update.in_set(GameSet::Render).run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<GridMaterial>>).run_if(crate::shared::run::match_running).run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>)),
             ),
         );
     }
@@ -383,7 +387,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .init_state::<AppState>()
-            .insert_resource(crate::game::flow::Flow)
+            .insert_resource(crate::shared::run::Flow)
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<GridMaterial>>()
             .insert_resource(GridModes { rts: GridMode::Grid, tactical: GridMode::None })
@@ -427,7 +431,7 @@ mod tests {
     #[test]
     fn a_running_cutscene_hides_the_grid_in_every_look_and_leaves_the_mode() {
         use crate::render::profile::RenderProfile;
-        use crate::ui::presentation::CineractiveState;
+        use crate::shared::run::CineractiveState;
         for look in [RenderProfile::Stock, RenderProfile::Refit] {
             for mode in [GridMode::Grid, GridMode::GridAndBars] {
                 let mut app = rig(GridModes { rts: mode, tactical: GridMode::None });

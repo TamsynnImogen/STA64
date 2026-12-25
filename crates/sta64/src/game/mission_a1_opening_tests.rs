@@ -149,8 +149,9 @@ fn install_gated_a1_fed1_opening_runs_in_the_original_order_and_hands_over_after
     assert!(log_at > 5.0, "the voice line comes after the first shot: {log_at}");
     let (music_len, log_len) = (f64::from(length("Mfed25.wav")), f64::from(length("F1PIC1.wav")));
     assert!(music_len > 1.0 && log_len > 1.0, "clip lengths {music_len} / {log_len}");
-    // The fade out the voice line scheduled begins while it plays and before the hand-over.
-    let fade_out = tick_of(&run, |p| matches!(p, Presentation::Fade { out: true, .. })).expect("fade out");
+    // The fade out the voice line scheduled begins while it plays and before the hand-over. (A fade in is presented
+    // as a fade out of no length and then the fade in, so only a fade that takes time counts.)
+    let fade_out = tick_of(&run, |p| matches!(p, Presentation::Fade { out: true, seconds, .. } if *seconds > sta_sim::Fixed::ZERO)).expect("fade out");
     assert!(secs(fade_out) > log_at && secs(fade_out) < log_at + log_len + 1.0, "fade out at {:.1} s, voice line {log_at:.1}..{:.1}", secs(fade_out), log_at + log_len);
     // Control stays with the script until the log is over and the zoom-out is done.
     let off = tick_of(&run, |p| matches!(p, Presentation::Cineractive { on: false, .. })).expect("the cineractive ends");

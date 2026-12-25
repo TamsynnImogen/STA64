@@ -446,7 +446,7 @@ pub(crate) fn update(
     clock: Option<Res<crate::clock::AnimClock>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    camera: Query<(&Frustum, &GlobalTransform), crate::map::MainCamera>,
+    camera: Query<(&Frustum, &GlobalTransform), crate::shared::camera::MainCamera>,
     mut glows: Query<Glow>,
     mut boards: Query<&mut Transform, Without<NebulaGlow>>,
     mut current: ResMut<NebulaLights>,

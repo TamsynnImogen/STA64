@@ -1,5 +1,6 @@
 //! Optional windowless, installed-model and placement-grid brightness check.
 use super::*;
+use crate::render::hulls::{HullMaterial, HullSource};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::render::RenderPlugin;
@@ -235,12 +236,7 @@ fn installed_ghost_is_readable_without_lights() {
         .collect();
     app.world_mut()
         .entity_mut(root)
-        .insert(Ghost {
-            def: def_key,
-            status: Some(Ok(())),
-            painted: None,
-            own: Vec::new(),
-        })
+        .insert(Ghost::new(def_key, Some(Ok(()))))
         .insert(Visibility::Inherited);
     let captures = Arc::new(Mutex::new(Vec::<Image>::new()));
     for (stage, status) in [Ok(()), Err(SiteError::Blocked), Ok(()), Ok(())]

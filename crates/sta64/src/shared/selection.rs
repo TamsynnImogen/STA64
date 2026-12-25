@@ -1,7 +1,10 @@
 //! What the player points at and has grouped. (`sim_link::Selection` is what is selected.)
 
+use std::collections::BTreeMap;
+
 use bevy::prelude::*;
-use sta_sim::EntityId;
+use sta_sim::view::Relation;
+use sta_sim::{EntityId, PlayerId, Vec3 as SimVec3, WorldView};
 
 /// The current live map hover, when one is valid. Written by `input::hover`.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,22 @@ pub struct ControlGroups {
 /// (`render::strategic`), which shares the key, reads it at the press.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PatrolPick(pub bool);
+
+/// Where each ship was last ordered to go, until it arrives or is stopped,
+/// for the waypoint line. The views do not carry a ship's target yet; RND-08
+/// and SIM-02 replace this. Written by `input::orders` and `save`.
+#[derive(Resource, Default)]
+pub struct OrderTargets(pub BTreeMap<EntityId, SimVec3>);
+
+/// The points of a move path laid while the waypoint key is held: each point and whether it was a warp move.
+/// Written by `input::orders`.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct WaypointPath {
+    pub points: Vec<(SimVec3, bool)>,
+    /// A point was laid since the waypoint key last went down: its release does not also cycle the strategic
+    /// icons, which share the key.
+    pub laid: bool,
+}
 
 /// Whether a unit can be picked at all: not while it is dying.
 pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
@@ -45,4 +64,35 @@ pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::Play
 pub(crate) fn own_unseen(view: &sta_sim::WorldView, content: Option<&sta_content::ContentDb>, player: sta_sim::PlayerId, id: EntityId) -> bool {
     view.unit(id).is_some_and(|u| u.owner == player && content.and_then(|db| db.unit(u.def)).is_some_and(|def| !def.clears_fog))
         && !target_seen(view, Some(player), id)
+}
+
+/// How the player stands toward a unit's owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Own,
+    Ally,
+    Neutral,
+    Enemy,
+}
+
+/// How `player` stands toward `owner`.
+pub fn standing(view: &WorldView, player: PlayerId, owner: PlayerId) -> Standing {
+    if owner == player {
+        return Standing::Own;
+    }
+    let Some(me) = view.player(player) else { return Standing::Neutral };
+    if let Some((_, r)) = me.relations.iter().find(|(p, _)| *p == owner) {
+        return match r {
+            Relation::Ally => Standing::Ally,
+            Relation::Enemy => Standing::Enemy,
+            _ => Standing::Neutral,
+        };
+    }
+    // No relation recorded (the bench's scenes): same team allies, another
+    // team's units are enemies, ownerless ones neutral.
+    match view.player(owner) {
+        Some(o) if o.team == me.team => Standing::Ally,
+        Some(_) => Standing::Enemy,
+        None => Standing::Neutral,
+    }
 }

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::prelude::*;
 
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The switch: set to `1` to let mounted files shadow embedded shaders.
 pub const ENV: &str = "STA64_DEV_SHADER_SHADOW";

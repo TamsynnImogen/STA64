@@ -23,7 +23,7 @@ use super::material::{SpriteLooks, SpriteMaterial, SpriteMaterialPlugin, SpriteS
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::render::storage::ShaderBuffer;
 use crate::render::fx::specials::{UnitFade, apply_fade};
-use crate::ui::hud::ghost::{Ghost, tint_ghost};
+use crate::render::ghost::{Ghost, tint_ghost};
 use sta_sim::ContentKey;
 use crate::clock::{AnimClock, ClockMode};
 use bevy::camera::RenderTarget;
