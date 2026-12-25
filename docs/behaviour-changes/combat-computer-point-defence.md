@@ -10,7 +10,8 @@ Evidence grade: read from the executables and the hooks, static; no hook changes
 | The same | Sta1Classic | As above | With at least three allies near: after such a hit, or else by half the summed `attackPower` of the enemies near | As above; Armada I has a score of its own |
 | When the computer switches it off | all | After three quiet seconds | Never; the empty special energy does | The original's choice stops at a special that is on. Native follows it |
 | Other specials of a craft whose point defence is on | Sta1Classic | Chosen all the same | None | As above; the Armada II family had this already |
-| A player's craft with medium or high special weapon autonomy | Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4 | Never switches point defence on | Switches it on by the same rules | The original asks the autonomy, not who owns the craft |
+| A player's craft with medium or high special weapon autonomy | Sta2Classic, Fo3, FleetOps4, Fo4 | Never switches point defence on | Switches it on by the same rules | The original asks the autonomy, not who owns the craft |
+| A player's craft sent out to attack anything it meets | Sta1Classic | Never switches point defence on | Switches it on by the same rules | It already chooses its other specials there |
 | An `OrdnanceDefenseWeapon` with a `specialEnergyCost` | Fo3, FleetOps4, Fo4 | The computer switched it on as a laser | Left to orders | Its score asks for a target, which it never gets |
 | An `OrdnanceDefenseWeapon` without one | Fo4 | As above | On as soon as the craft may choose, hit or not; the craft then chooses no other special | Roots gives it the full score |
 | The same | Fo3, FleetOps4 | As above | Left to orders | Its score asks for a target |
