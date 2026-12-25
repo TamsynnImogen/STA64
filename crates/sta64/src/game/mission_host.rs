@@ -65,7 +65,7 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;

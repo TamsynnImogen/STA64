@@ -1033,7 +1033,7 @@ f_bridgeBackground_2 = 213 240 427 240
     }
 
     #[test]
-    fn a_transient_failure_is_retried_and_a_data_failure_is_kept_and_the_art_resets_on_remount() {
+    fn a_transient_failure_is_retried_and_a_data_failure_is_kept() {
         let (vfs, _t) = mount(&[("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec()), ("textures/rgb/tile.tga", tga())]);
         let layout = gui(CFG);
         let mut images = Assets::<Image>::default();
@@ -1047,11 +1047,5 @@ f_bridgeBackground_2 = 213 240 427 240
         // A prefix the cfg lacks is a data failure: remembered.
         assert!(art.get("k_", Some(&layout), Some(&vfs), &mut images).is_none());
         assert!(art.by_prefix.contains_key("k_"));
-        // A remount puts an empty store in its place (`game::flow` does, with its own test).
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins).insert_resource(Mounted(vfs)).insert_resource(art);
-        app.add_systems(Update, |mut art: ResMut<BridgeArt>| *art = BridgeArt::default());
-        app.update();
-        assert!(app.world().resource::<BridgeArt>().by_prefix.is_empty());
     }
 }

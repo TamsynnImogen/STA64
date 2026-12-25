@@ -17,7 +17,7 @@ use crate::input::{
     orders::Aim,
     select::{AimState, SelectBox},
 };
-use crate::engine::lifecycle::foreground;
+use crate::shared::run::foreground;
 use crate::platform::lifecycle::AndroidLifecyclePlugin;
 use crate::sim_link::{CommandQueue, SimLink, SimLinkPlugin};
 use crate::ui::hud::{Armed, HudState, model::TargetMode};

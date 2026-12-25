@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 
 use crate::app::AppState;
+use crate::engine::lifecycle::Lifecycle;
 
 /// Present when the app runs the front end flow (the map view then waits for the
 /// loading screen instead of building at start). Written once, at the start, by `game::flow`.
@@ -124,4 +125,19 @@ pub struct MatchMap(pub String);
 pub struct NetSetup {
     pub map: String,
     pub races: Vec<(sta_sim::PlayerId, String)>,
+}
+
+/// Whether the client runs. Absent on desktop, so ordinary desktop scheduling is unchanged. Written by `platform`.
+#[derive(Resource)]
+pub struct LifecycleGate(pub Lifecycle);
+
+impl LifecycleGate {
+    pub fn is_foreground(&self) -> bool {
+        self.0 == Lifecycle::Running
+    }
+}
+
+/// Run condition: the client is not suspended.
+pub fn foreground(gate: Option<Res<LifecycleGate>>) -> bool {
+    gate.is_none_or(|gate| gate.is_foreground())
 }

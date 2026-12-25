@@ -1,8 +1,6 @@
 //! A suspended client drops pending inputs, including on the first frame
 //! back. This gate is independent of a player's pause or a network hold.
 
-use bevy::prelude::*;
-
 /// Whether the client runs, is suspended, or draws its first frame back. Written by `platform`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lifecycle {
@@ -25,21 +23,6 @@ impl Lifecycle {
             *self = Self::Running;
         }
     }
-}
-
-/// Whether the client runs. Absent on desktop, so ordinary desktop scheduling is unchanged. Written by `platform`.
-#[derive(Resource)]
-pub struct LifecycleGate(pub Lifecycle);
-
-impl LifecycleGate {
-    pub fn is_foreground(&self) -> bool {
-        self.0 == Lifecycle::Running
-    }
-}
-
-/// Run condition: the client is not suspended.
-pub fn foreground(gate: Option<Res<LifecycleGate>>) -> bool {
-    gate.is_none_or(|gate| gate.is_foreground())
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use sta_media::{AudioChunk, AudioInfo, Container, MediaError, MediaEvent, MediaS
 
 use super::locate::Opened;
 use super::*;
+use crate::shared::movies::PanelKind;
 use crate::audio::{AudioPlugin, Call, CallLog, NullAudio};
 
 const FPS: u32 = 30;
@@ -175,6 +176,7 @@ fn plays_a_movie_into_a_panel_in_step_with_its_sound_and_reports_done() {
         !finished(a).is_empty()
     });
     assert_eq!(finished(&app), [(id, "60f".to_owned(), MovieOutcome::Completed)]);
+    assert_eq!(*app.world().resource::<MoviesPlaying>(), MoviesPlaying::default(), "nothing plays or waits any more");
     assert!(log.calls().contains(&Call::PlayStream { sample_rate: RATE, bus: MOVIE_BUS }));
     // 60 frames at 30 fps from a sound consumed at the virtual rate: about 60 updates after the start.
     let played = started.unwrap();
@@ -279,19 +281,25 @@ fn entering_the_front_end_stops_panel_movies_and_leaves_fullscreen_ones() {
     let (mut app, _log) = app();
     app.add_plugins(bevy::state::app::StatesPlugin).init_state::<AppState>();
     app.update();
+    let playing = |a: &App| a.world().resource::<MoviesPlaying>().clone();
+    assert_eq!(playing(&app), MoviesPlaying::default());
     let h = panel(&mut app);
-    let in_panel = play(&mut app, "3000f", MovieTarget::Panel(h), false);
+    let in_panel = play(&mut app, "3000f", MovieTarget::Panel(h.clone()), false);
     let h2 = panel(&mut app);
-    let queued = play(&mut app, "3000f", MovieTarget::Panel(h2), false);
+    let queued = play(&mut app, "3000f", MovieTarget::Panel(h2.clone()), false);
+    app.update();
+    assert!(playing(&app).busy && playing(&app).panel_busy_for(&h) && playing(&app).panel_busy_for(&h2), "told in the frame that took the requests");
     let full = play(&mut app, "3000f", MovieTarget::Fullscreen, true);
     run_until(&mut app, "playing", |a| !a.world().resource::<Movies>().panels.is_empty() && a.world().resource::<Movies>().fullscreen.is_some());
     assert!(app.world().resource::<PanelMovie>().0, "the action view is told of the panel's movie");
+    assert!(playing(&app).busy && playing(&app).panel_busy_for(&h), "and so is the panel");
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::FrontEnd);
     run_until(&mut app, "stopped", |a| finished(a).len() >= 2);
     let f = finished(&app);
     assert!(f.iter().all(|x| x.2 == MovieOutcome::Stopped && (x.0 == in_panel || x.0 == queued)), "{f:?}");
     assert!(!app.world().resource::<Movies>().panel_busy());
     assert!(!app.world().resource::<PanelMovie>().0, "and of its end");
+    assert!(playing(&app).busy && !playing(&app).panel_busy_for(&h) && !playing(&app).panel_busy_for(&h2), "only the fullscreen movie is left");
     assert!(app.world().resource::<Movies>().fullscreen.is_some(), "an intro-style fullscreen movie plays on");
     let _ = full;
 }

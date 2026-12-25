@@ -79,7 +79,7 @@ pub(super) fn race_tiers(profile: Profile) -> bool {
 }
 
 /// The healthy colour of the crew, energy and system icons where no HUD sheet states one: the last
-/// resort after the mod's sheet and the base game's sheet of the same name (`game::gui_layout`).
+/// resort after the mod's sheet and the base game's sheet of the same name (`ui::hud::gui_sheet::gui_layout`).
 /// Green: the vanilla default, used only when no sheet in any layer states `systemIconHealthyColor`
 /// (stated by a maintainer, matching vanilla data, where no stock sheet sets the key). A game that sets
 /// the key, such as Roots per faction, supplies it through the sheet lookup.

@@ -15,7 +15,7 @@ use bevy::render::renderer::RenderDevice;
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
 pub use crate::shared::camera::{Orbit, OrbitButtons};
 pub use crate::shared::mounted::Mounted;
-pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
+pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
 
 #[derive(Resource)]
 pub struct Browser {
@@ -74,7 +74,7 @@ impl Plugin for ViewerPlugin {
                     crate::render::particles::draw,
                 )
                     .chain()
-                    .run_if(crate::platform::foreground),
+                    .run_if(crate::shared::run::foreground),
             );
     }
 }

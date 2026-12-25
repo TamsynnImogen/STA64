@@ -231,7 +231,7 @@ fn menu_screens_follow_authored_views_and_setup_subscreens_inherit_setup() {
 
 #[test]
 fn instant_action_applies_the_chosen_palette_and_restores_the_mount() {
-    use crate::viewer::{TeamColours, owner_hull_colour, owner_mark_colour};
+    use crate::shared::team_colours::{TeamColours, owner_hull_colour, owner_mark_colour};
     use sta_sim::PlayerId;
 
     let (mut app, _) = app();

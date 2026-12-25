@@ -15,7 +15,7 @@
 //! * [`MovieTarget::Panel`]: frames are written into the given image, for the
 //!   HUD's cinematic window or viewscreen (UI-39) or any UI panel to show.
 //!   [`PanelScreen`] holds the image a mission's in-panel movie goes to and the
-//!   [`PanelKind`] that shows it. A panel movie has no skip key (Space stops ships
+//!   `PanelKind` that shows it. A panel movie has no skip key (Space stops ships
 //!   and skips cineractives): it ends when it finishes or the script stops it, and
 //!   when the match ends.
 //!
@@ -56,7 +56,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::app::GameSet;
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::movies::{BridgeScreen, MovieFinished, MovieId, MovieOutcome, PanelKind, PanelScreen};
+pub use crate::shared::movies::{BridgeScreen, MovieFinished, MovieId, MovieOutcome, PanelScreen};
 use crate::shared::movies::MoviesPlaying;
 use crate::shared::run::PanelMovie;
 use crate::audio::{Mixer, Volumes};
@@ -184,6 +184,14 @@ impl Movies {
     pub(crate) fn set_panel_feather(&mut self, image: &Handle<Image>, edges: [bool; 4], margin: u32) {
         self.panel_feather.insert(image.id(), (edges, margin));
     }
+    /// A movie waiting for the screen, as a test of another module needs one without a file.
+    #[cfg(test)]
+    pub(crate) fn busy_for_test() -> Self {
+        let mut m = Self::default();
+        m.pending.push_back(PlayMovie { id: MovieId(1), name: String::new(), target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
+        m
+    }
+
     /// A movie is on screen or waiting for the screen.
     pub fn busy(&self) -> bool {
         self.fullscreen.is_some() || !self.pending.is_empty() || !self.panels.is_empty()

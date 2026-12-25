@@ -35,7 +35,7 @@ pub(super) struct QueueClick(Entity);
 pub(super) fn on_queue_click(
     mut click: On<PointerClick>,
     cells: Query<(), With<QueueCancel>>,
-    lifecycle: Option<Res<crate::engine::lifecycle::LifecycleGate>>,
+    lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
     mut clicks: MessageWriter<QueueClick>,
 ) {
     if cells.contains(click.entity) {

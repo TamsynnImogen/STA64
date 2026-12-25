@@ -217,7 +217,7 @@ pub fn run(mut cfg: LaunchConfig) {
     let mut app = App::new();
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
-        .init_resource::<diagnostics::Diagnostics>()
+        .init_resource::<shared::diagnostics::Diagnostics>()
         .add_systems(PreUpdate, diagnostics::refresh);
     let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: bench::perf::framelog::layer, ..default() }).set(ImagePlugin::default_linear());
     let frame_size = cfg.frame_size.unwrap_or((1280, 720));

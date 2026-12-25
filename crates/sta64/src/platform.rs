@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[cfg(any(target_os = "android", test))]
 use crate::engine::lifecycle::Lifecycle;
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::engine::lifecycle::LifecycleGate;
+pub use crate::shared::run::LifecycleGate;
 pub use crate::shared::user_dirs::{config_dir, data_dir};
 #[cfg(target_os = "android")]
 use crate::shared::user_dirs::private_data_dir;
@@ -87,7 +87,7 @@ pub fn converted_missions_dir(install_root: &std::path::Path, active_mod: Option
 pub mod lifecycle {
     use super::*;
     use crate::app::GameSet;
-    use crate::engine::lifecycle::foreground;
+    use crate::shared::run::foreground;
     use bevy::input::{
         InputSystems,
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseMotion, MouseWheel},

@@ -71,7 +71,7 @@ pub struct SoundStarted {
     pub script_id: Option<u32>,
 }
 
-/// Inserted by [`AudioPlugin`]: the audio layer reports [`SoundStarted`] for every request, so a
+/// Inserted by `audio::AudioPlugin`: the audio layer reports [`SoundStarted`] for every request, so a
 /// mission's message ends when its clip does. Without it (a build with no audio layer) a message
 /// ends at once.
 #[derive(Resource, Debug, Default)]

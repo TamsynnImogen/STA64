@@ -193,7 +193,7 @@ pub(super) fn key_events(mut keys: MessageReader<KeyboardInput>, held: Res<Butto
 /// Route a key press: Tab moves focus, everything else goes to the focused widget.
 /// Public so tests (and scripted input) press keys without a window.
 pub fn kit_key(w: &mut World, key: KitKey) {
-    if w.get_resource::<crate::engine::lifecycle::LifecycleGate>().is_some_and(|gate| !gate.is_foreground()) {
+    if w.get_resource::<crate::shared::run::LifecycleGate>().is_some_and(|gate| !gate.is_foreground()) {
         return;
     }
     let mut focused = w.get_resource::<KitFocus>().and_then(|f| f.0);
