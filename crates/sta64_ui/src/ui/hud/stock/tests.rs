@@ -778,6 +778,18 @@ fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
 }
 
 #[test]
+fn the_sheet_gives_the_system_icons_their_rectangles_and_colours() {
+    use crate::render::overlays::SystemIconStyle;
+    let mut app = populated_info_bar(false, "selectSystem_1=2 3 20 10\nsystemIconCriticalColor=0.25 0.5 0.75\n");
+    let style = app.world().resource::<SystemIconStyle>();
+    assert_eq!(style.rects[1], Rect::new(2.0, 3.0, 22.0, 13.0));
+    assert_eq!((style.critical, style.disabled), ([0.25, 0.5, 0.75], SystemIconStyle::default().disabled));
+    *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Lcars;
+    app.update();
+    assert_eq!(*app.world().resource::<SystemIconStyle>(), SystemIconStyle::default());
+}
+
+#[test]
 fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     use infobar::InfoBarField::{Name, Hull, Shields, Crew, Energy};
     let mut app = populated_info_bar(true, "hull_color = 0.2 0.4 0.6 0.8\ncrew_amt_color = 0 1 1 1\ninfoTextColor = 1 0 1 1\nshipNameColor = 1 1 0 1\n");

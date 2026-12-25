@@ -10,6 +10,7 @@ sources:
   - crates/sta64_render/src/render/overlays/readout.rs
   - crates/sta64_render/src/render/overlays/marker.rs
   - crates/sta64_render/src/render/overlays/extras.rs
+  - crates/sta64_render/src/render/overlays/systems.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64_ui/src/ui/hud/stock/layout.rs
   - crates/sta64_render/src/render/gui_sprites.rs
@@ -197,6 +198,25 @@ the A2FOExtensions tiers (healthy above half, low above a quarter, critical
 below, `systemIconDestroyedColor` at zero); a Roots layout that states
 `systemIconDestroyedColor` gets that tier at zero too. A tier whose key is
 absent keeps the faction palette.
+
+#### System icons under units
+
+Under a unit, a row of icons shows the systems that do not work: shields,
+engines, life support, sensors and weapons, from left to right. A damaged system
+that still works has no icon. In the Fleet Operations games every unit of the
+local player has its row all the time; in stock Armada II only the hovered ship.
+
+- **Red:** what is still to be repaired of a destroyed system. The red shrinks
+  clockwise from the top while the repair goes on.
+- **Yellow, blinking:** the system is switched off or disabled for a time.
+- **Dark grey:** the icon under the two colours.
+
+The pictures are the entries `select_system.0` to `select_system.4` of the global
+GUI sprite table, in the order shields, engines, weapons, life support, sensors.
+The layout's `selectSystem_0` to `selectSystem_4` give each picture its rectangle
+within its place in the row. In Roots `systemIconCriticalColor` replaces the red
+and `systemIconDisabledColor` the yellow; a colour left out or black keeps them.
+The other games always use red and yellow, at half the strength.
 
 Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
 Operations profiles and Roots only; stock Armada II and Armada I have no reader,
