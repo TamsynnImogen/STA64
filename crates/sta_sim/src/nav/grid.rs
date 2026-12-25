@@ -390,7 +390,9 @@ impl Grid {
         Grid::build_beside(spec, [])
     }
 
-    /// The grid of `spec`, taking the open costs from one of `others` that has the same.
+    /// The grid of `spec`. From `others` it takes the open costs where one has the same, and the
+    /// cells away from changed solids where one has the same body too. That saves work and changes
+    /// nothing.
     pub(crate) fn build_beside<'a>(spec: Spec, others: impl IntoIterator<Item = &'a Grid>) -> Grid {
         let mut open = None;
         let mut moved = None;
@@ -430,6 +432,7 @@ impl Grid {
     /// cells round those that moved, went or came are worked out again. `None` where so many did
     /// that all may as well be.
     fn costs_with(&self, spec: &Spec) -> Option<Vec<u32>> {
+        debug_assert!(self.openings.is_empty());
         let (gone, come) = changed(&self.spec.solids, &spec.solids);
         if 4 * (gone.len() + come.len()) > spec.solids.len() {
             return None;

@@ -2,4 +2,4 @@
 "sta64": patch
 ---
 
-Matches with many ships of different sizes run more evenly: when an asteroid or station moves, the pathfinder works out only the part of the map it moved through. Ships fly the same ways as before.
+Matches with many ships of different sizes run more evenly: when a station moves, is built or is lost, the pathfinder works out only that part of the map again. Ships fly the same ways as before.
