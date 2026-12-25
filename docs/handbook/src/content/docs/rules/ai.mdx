@@ -118,6 +118,10 @@ Read from an AIP by the skirmish and mission AI:
 
 {/* TODO: render from sta_ai::skirmish::params once the key list is data. */}
 
+A computer player orders only what it can start: the resources, in the Armada II
+family the team crew (`crewCost`), and free officers (`officerCost`) for it must
+be there. At the officer limit it goes on with things that cost no officers.
+
 ### The base plan and the plan model (Armada II family)
 
 Every plan file the Armada II family loads is laid over the base plan of
