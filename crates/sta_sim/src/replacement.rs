@@ -897,12 +897,10 @@ impl Sim {
         let race = self.attrs.player_race(owner)
             .or_else(|| db.unit(source).map(|def| def.race.as_str())).unwrap_or_default().to_owned();
         let source_name = db.name(source).unwrap_or_default();
-        let selected: Vec<_> = match rule.mode {
-            0 => rule.entries.iter().take(room).collect(),
-            1 => rule.entries.iter().find(|group| group.condition.as_deref() == Some(race.as_str())).into_iter().collect(),
-            2 => rule.entries.iter().find(|group| group.condition.as_deref() == Some(source_name)).into_iter().collect(),
-            _ => Vec::new(),
-        };
+        let mut selected = rule.chosen(&race, source_name);
+        if rule.mode == 0 {
+            selected.truncate(room);
+        }
         let mut out = Vec::new();
         for group in selected {
             let Some(option) = weighted(self, &group.classes) else { continue };
@@ -1103,8 +1101,7 @@ impl Sim {
             if !(matches!(rule.mode, 3 | 4) && db.profile().has_fo_hook()) && (!capacity || reversed == available) {
                 continue;
             }
-            let (hx, hz) = source.heading;
-            let mut at = Vec3 { x: aim.x + hz * x + hx * z, y: aim.y + y, z: aim.z - hx * x + hz * z };
+            let mut at = ReplaceClass::place(aim, source.heading, [x, y, z]);
             if warp_in {
                 // The offset in world axes, then the open-spot search with nothing left out.
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
@@ -1117,12 +1114,12 @@ impl Sim {
             // result that is not a craft, or a map without bounds, has no flight: it is built at
             // its destination (INTERIM: not read).
             let (entry, heading) = match off_map.filter(|_| craft) {
-                Some((start, (fx, fz))) => {
-                    let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
+                Some((start, facing)) => {
+                    let mut entry = ReplaceClass::place(start, facing, [x, y, z]);
                     if options.find_open_spot {
                         entry = self.open_spot(db, key, left_out, entry);
                     }
-                    (entry, (fx, fz))
+                    (entry, facing)
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
                     (self.open_spot(db, key, left_out, source.pos), source.heading)

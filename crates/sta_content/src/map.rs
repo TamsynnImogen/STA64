@@ -659,11 +659,12 @@ impl MapDef {
                 (!variants.is_empty()).then(|| variants[(o.entity_id as u64 % variants.len() as u64) as usize])
             });
             if let Some(def) = key.filter(|_| moon.is_some()).and_then(|k| db.unit(k)) {
+                let heading = unit_xz(t[6], t[8]);
                 companions.extend(marker_companions(db, def, o.entity_id as u64, odfs).into_iter().filter_map(|(k, offset)| Some(MapObject {
                     odf: db.unit(k)?.odf.clone(),
                     owner: None,
-                    pos: Vec3 { x: pos.x + offset[0], y: pos.y + offset[1], z: pos.z + offset[2] },
-                    heading: unit_xz(t[6], t[8]),
+                    pos: crate::lifecycle::ReplaceClass::place(pos, heading, offset),
+                    heading,
                     label: None,
                     initial: None,
                 })));
@@ -939,14 +940,15 @@ pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup)
 }
 
 /// What a resource marker's `replaceweapon`s make beside its moon, with the offset from the marker: one object for each
-/// further entry (`replacement<N>class*`, N from 1) that applies to the marker, in a weapon whose `replacementMode`
-/// makes every entry (0). Fleet Operations data puts a hidden craft on each moon this way, for weapons to find. `id`,
-/// the marker's own, picks among an entry's classes as it picks the moon. Read from the hooks, static.
+/// further entry (`replacement<N>class*`, N from 1) of a weapon in `replacementMode` 0, which makes every entry
+/// ([`crate::lifecycle::ReplaceDef::chosen`]). Fleet Operations data puts a hidden craft on each moon this way, for weapons
+/// to find. Read from the hooks, static. `id`, the marker's own, picks among an entry's classes as it picks the moon, where
+/// the original draws by weight.
 pub fn marker_companions(db: &ContentDb, def: &crate::UnitDef, id: u64, odfs: &mut OdfLookup) -> Vec<(crate::ContentKey, [Fixed; 3])> {
     let mut out = Vec::new();
     for weapon in replace_weapons(db, def, odfs) {
         let Some(replace) = crate::lifecycle::replace_def(&weapon).filter(|r| r.mode == 0) else { continue };
-        for entry in replace.entries.iter().skip(1).filter(|e| e.condition.as_ref().is_none_or(|c| c.eq_ignore_ascii_case(&def.odf))) {
+        for entry in replace.chosen("", &def.odf).into_iter().skip(1) {
             let class = &entry.classes[(id % entry.classes.len() as u64) as usize];
             out.extend(db.key(&class.odf).filter(|&k| db.unit(k).is_some()).map(|k| (k, class.offset)));
         }
@@ -1350,8 +1352,8 @@ mod tests {
         }
     }
 
-    /// A marker's further replacement entries stand beside its moon, unowned, after every object of the file; one for
-    /// another source or of a weapon that makes a single entry does not.
+    /// A marker's further replacement entries stand beside its moon, unowned, after every object of the file, whatever
+    /// condition they carry and turned with the marker; those of a weapon that makes a single entry do not.
     #[test]
     fn a_resource_marker_places_what_its_weapon_makes_beside_the_moon() {
         use crate::{Profile, UnitDef};
@@ -1361,18 +1363,18 @@ mod tests {
         moon.resource = Some(0);
         let units = [marker, moon, UnitDef::new("beacon", "craft"), UnitDef::new("other", "craft")];
         let db_for = |profile| units.iter().cloned().fold(ContentDb::builder().profile(profile), |b, u| b.unit(u)).build().unwrap();
-        let mut placed_marker = obj("marker", 0, "", [10.0, 0.0, 20.0], [0.0, 0.0, 1.0]);
+        let mut placed_marker = obj("marker", 0, "", [10.0, 0.0, 20.0], [1.0, 0.0, 0.0]);
         placed_marker.team = 1;
         let map = sta_bzn::Map { file_name: "m.bzn".into(), objects: vec![placed_marker, obj("other", 0, "", [50.0, 0.0, 0.0], [0.0, 0.0, 1.0])], ..Default::default() };
         let rows = "classLabel = \"replaceweapon\"\nreplacement0class0 = \"moon\"\nreplacement1class0 = \"beacon\"\nreplacement1class0position = \"5,0,-5\"\n\
             replacement2class0 = \"other\"\nreplacement2condition = \"stranger\"\n";
         let first_only = format!("{rows}replacementMode = 2\n");
         for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-            for (weapon, wanted) in [(rows, &["moon", "other", "beacon"][..]), (&first_only, &["moon", "other"])] {
+            for (weapon, wanted) in [(rows, &["moon", "other", "beacon", "other"][..]), (&first_only, &["moon", "other"])] {
                 let c = MapDef::convert_bzn(&map, &db_for(profile), &mut lookup(&[("swap", weapon)]));
                 assert_eq!(c.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), wanted, "{profile:?}");
                 if let Some(beacon) = c.map.objects.get(2) {
-                    assert_eq!((beacon.owner, beacon.pos), (None, Vec3::from_f32([15.0, 0.0, 15.0])), "{profile:?}");
+                    assert_eq!((beacon.owner, beacon.pos), (None, Vec3::from_f32([5.0, 0.0, 15.0])), "{profile:?}");
                 }
             }
         }
