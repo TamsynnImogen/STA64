@@ -2,4 +2,4 @@
 
 ## Follow-ups
 
-- [ ] Order of the client's systems: 325 pairs of systems share data, have no declared order and are covered by no rule in `tools/system_order_rules.toml`. Their order did not change here and nobody judged whether it matters. `tools/system_order.py` names a pair when a later change turns it; judge it then, or go through the rest from the `<mode>_pairs.txt` lists (docs/TESTBENCH.md, "Order of the systems").
+- [ ] The fire arc preview and the range rings are drawn before the HUD takes this frame's copy of the match and before the placement ghost moves (`ui/hud/mod.rs`), so they trail a moving ship or ghost by a frame. Draw them after `ghost::update_ghost`. The order is older than PR #2727, which left it as it was.

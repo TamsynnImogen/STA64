@@ -1613,6 +1613,10 @@ fn reset_presentation(
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MovieReplies;
 
+/// Systems by which a click or key shows, closes or scrolls the objectives.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ObjectivesInput;
+
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Titles>()
@@ -1649,7 +1653,7 @@ impl Plugin for PresentationPlugin {
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies.in_set(MovieReplies), (skip_cineractive, apply_replies).chain().in_set(crate::app::UiStep::CutsceneEnd), end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.after_weak(super::profile::ProfileSync).run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies.in_set(MovieReplies), (skip_cineractive, apply_replies).chain().in_set(crate::app::UiStep::CutsceneEnd), end_messages_on_skip, toggle_objectives.in_set(ObjectivesInput), queue_messages, ok_pressed.in_set(ObjectivesInput), draw_titles.after_weak(super::profile::ProfileSync).run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
             );
         // The script's overlay messages, `print` lines and team text.
         super::script_text::build(app);

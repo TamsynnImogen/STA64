@@ -69,7 +69,8 @@ impl Plugin for InputPlugin {
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>)
                 .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>)))
             .add_systems(Update, (
-                select::follow_focus,
+                // A key that asks for a place moves the camera in the next frame, after this frame's click was aimed.
+                select::follow_focus.before_weak(crate::app::InputStep::Orders),
                 orders::aim,
             ).in_set(crate::app::GameSet::Input))
             .add_systems(Update, select::inherit_built_ship_group.in_set(crate::app::GameSet::Input).in_set(crate::app::InputStep::Drag)

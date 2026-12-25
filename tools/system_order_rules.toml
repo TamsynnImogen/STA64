@@ -158,7 +158,7 @@ reason = "newly mounted files give the tooltip its delays a frame later, once"
 
 [[harmless]]
 a = 'frontend::screens::stock::track_box'
-b = '(frontend::screens|ui::ingame_menu)::rebuild'
+b = '(frontend::(screens|campaign|lobby)|ui::(ingame_menu|save_menu))::rebuild|frontend::screens::stock::track_box'
 reason = "a screen is laid out again when the window's size changes: a frame later, once"
 
 [[harmless]]
@@ -249,6 +249,294 @@ reason = "other files are mounted in the front end, where no log is open"
 a = 'ui::pause_box::draw'
 b = 'game::apply_race'
 reason = "the pause box takes the race's look a frame later, once"
+
+[[harmless]]
+a = 'render::(?!textures).*|frontend::.*|map::.*|editor::.*|game::flow::invalidate_mount_caches'
+b = '.*'
+data = ["render::textures::TextureCache", "render::model_scene::PartCache"]
+reason = "caches: whoever asks first loads the picture or model; a cache emptied for new files is filled again"
+
+[[harmless]]
+a = 'editor::(load_map|open_map)|game::flow::drive_load|game::mission_host::on_start_mission'
+b = 'frontend::loading::.*'
+reason = "the loading screen shows what was reached a frame later"
+
+[[harmless]]
+a = 'clock::advance_idle_clock|map::rebuild'
+b = 'render::.*'
+data = ["clock::AnimClock"]
+reason = "without a running match, or on the frame a map is built, an animation is drawn a frame's time earlier or later"
+
+[[harmless]]
+a = 'clock::advance_idle_clock|viewer::swing_light'
+b = 'sim_link::step_sim'
+data = ["clock::AnimClock"]
+reason = "the idle clock runs only while no match steps; the light swings only in the model viewer"
+
+[[harmless]]
+a = 'map::rebuild'
+b = 'render::.*'
+data = ["bevy_transform::components::transform::Transform", "bevy_light::directional_light::DirectionalLight", "shared::team_colours::TeamColours"]
+reason = "a new map replaces what these draw: shown a frame later, once"
+
+[[harmless]]
+a = 'render::planet::place_glows'
+b = 'map::follow_map_lights'
+reason = "the glow turns to a new map's sun a frame later, once"
+
+[[harmless]]
+a = 'render::fx::(a1::(sync|attach_models)|commando_fall::(spawn|update)|scaled_ordnance::sync|stock_bubbles::(animate|place)|stock_chunks::update_pieces|stock_shields_down::(animate|place)|impacts::update_impacts|specials::update_fx|stock_explosions::update_(explosions|rings)|stock_shield_hits::update_caps|stock_shots::pose_models|warp_flash::place|weapons::update_fx)'
+b = 'render::units::place|render::fx::.*'
+data = ["bevy_transform::components::transform::Transform"]
+reason = "each places only its own effects, from the match and not from a drawn ship"
+
+[[harmless]]
+a = 'render::units::sync_units'
+b = 'render::.*|ui::hud::stock::fire_arc_preview::draw'
+data = ["sim_link::SimEntities"]
+reason = "an effect or picture finds a new ship's model a frame later, once"
+
+[[harmless]]
+a = 'frontend::scene::open'
+b = 'frontend::scene::close'
+reason = "the front end's scene is opened and closed in different app states"
+
+[[harmless]]
+b = 'game::flow::remount'
+data = ["shared::mounted::Mounted", "render::surfaces::Surfaces", "Messages<media::PlayMovie>", "media::MovieIds"]
+reason = "other files are mounted in the front end; what reads them follows a frame later, once"
+
+[[harmless]]
+b = 'game::flow::invalidate_mount_caches'
+data = ["render::surfaces::Surfaces", "render::sprites::SpriteTables", "ui::bridge_scene::BridgeArt", "ui::objectives_panel::ObjectivesArt"]
+reason = "the caches are emptied once, after other files are mounted, and filled again by whoever asks next"
+
+[[harmless]]
+a = 'ui::.*|render::cull::apply_foreground_clip|game::(flow::show_match_ui|mission_host::open_objectives_panel)'
+b = 'ui::.*'
+data = ["ui::presentation::CineractiveState"]
+reason = "a cutscene starts or ends for the panels, the view distance and the Save screen's text a frame later, once; saving itself is declared"
+
+[[harmless]]
+a = 'game::mission_convert::start|game::mission_host::on_start_mission'
+b = 'frontend::(deployment::actions|lobby::on_buttons|screens::on_settings)'
+data = ["frontend::screens::data::Settings"]
+reason = "one click starts or converts, another changes the setting: never both in a frame"
+
+[[harmless]]
+a = 'frontend::deployment::actions'
+b = 'frontend::screens::(on_settings|rebuild|on_keys)|ui::ingame_menu::rebuild'
+reason = "the briefing's controls exist only while a match loads, these screens before or after it"
+
+[[harmless]]
+a = 'frontend::lobby::on_buttons'
+b = 'ui::hud::(fit_screen|stock::window::apply_switch)'
+data = ["frontend::screens::data::Settings"]
+reason = "the lobby has no HUD: it takes the setting when the match shows it"
+
+[[harmless]]
+a = 'frontend::.*restore_focus'
+b = 'ui::theme::stock::.*|frontend::(shell_art|screens::stock::main_menu)::.*'
+data = ["ui::theme::stock::focus::KitFocus"]
+reason = "the focus goes back to a control drawn anew, closed and without text: its frame is painted a frame later"
+
+[[harmless]]
+a = 'ui::bridge_scene::.*|media::.*|ui::hud::cinematic::show'
+b = 'media::.*|frontend::shell_art::sync_a2_hover_biks|ui::hud::cinematic::show'
+data = ["media::Movies"]
+reason = "a movie's picture appears or goes a frame later, once"
+
+[[harmless]]
+a = 'ui::bridge_scene::layers::animate'
+b = 'ui::radar_layers::.*'
+reason = "each changes its own pictures"
+
+[[harmless]]
+a = 'render::fx::.*'
+b = 'render::fx::.*'
+data = ["render::fx::stock_flares::NodeParticles"]
+reason = "each adds particles of its own"
+
+[[harmless]]
+b = 'ui::profile::sync_profile'
+data = ["ui::theme::tokens::Theme", "ui::profile::UiProfile"]
+reason = "another look is drawn a frame later, once"
+
+[[harmless]]
+a = 'frontend::screens::mod_actions::on_external_actions|game::flow::remount'
+b = 'frontend::(lobby::on_buttons|screens::(follow_data|on_lists))'
+data = ["frontend::screens::data::Browse"]
+reason = "the row was chosen in an earlier frame than the button is clicked"
+
+[[harmless]]
+b = 'render::(fog_objects|nebula|belts|stock::nebula)::.*'
+data = ["render::fog_objects::RegionSights", "render::fog_objects::FogRegions", "render::nebula::NoiseVolume", "render::nebula::NebulaField"]
+reason = "a field in or out of sight is drawn so a frame later, once"
+
+[[harmless]]
+a = 'render::(rock|planet|surfaces)::.*'
+b = 'render::(rock|planet|surfaces)::.*'
+data = ["render::surfaces::Surfaces", "render::planet::PlanetBody", "render::rock::RockMaterials"]
+reason = "a surface made ready is put on a frame later, once"
+
+[[harmless]]
+a = 'ui::(ingame_menu|save_menu)::rebuild'
+b = 'frontend::shell_art::.*'
+data = ["frontend::shell_art::ShellArt"]
+reason = "the menu's pictures are loaded once; a menu drawn before gets its own when it is drawn"
+
+[[harmless]]
+b = 'bevy_app::terminal_ctrl_c_handler::.*'
+data = ["Messages<bevy_app::app::AppExit>"]
+reason = "both only ask to quit"
+
+[[harmless]]
+a = 'editor::load_map|game::mission_host::on_start_mission'
+b = 'save::(request_load|begin_pending_load)'
+data = ["map::MapBrowser", "Messages<ui::notices::Notice>"]
+reason = "one frame starts a mission, opens a map in the editor or loads a save, never two of them"
+
+[[harmless]]
+a = 'game::flow::on_start|game::mission_host::on_start_mission'
+b = 'editor::open_map'
+reason = "one click starts a match or opens the editor, never both"
+
+[[harmless]]
+a = 'ui::(admirals_log::input|save_menu::clicks)'
+b = 'frontend::screens::(on_keys|on_buttons|rebuild)|frontend::campaign::on_buttons'
+data = ["Messages<ui::theme::systems::ButtonClicked>", "frontend::screens::data::ScreenData", "frontend::campaign::Campaigns", "ui::admirals_log::AdmiralsLog"]
+reason = "a key presses a button of the front end's own screens, which neither the log nor the Save screen takes"
+
+[[harmless]]
+a = 'save::cache_facts|game::convert_frontend::finished'
+b = 'frontend::campaign::on_buttons'
+data = ["frontend::campaign::Campaigns"]
+reason = "no match runs while the campaign screen is clicked; a finished conversion puts new lists in place between two frames"
+
+[[harmless]]
+a = 'ui::pause_box::draw|ui::tooltip_frame::draw_frame|game::apply_race'
+b = 'ui::(hud::fit_screen|notices::(draw_tip|tip_cfg_colours))'
+data = ["ui::hud::HudConfig", "bevy_ui::UiScale"]
+reason = "boxes and tips take a changed look or size a frame later, once"
+
+[[harmless]]
+a = 'game::mission_convert::(start|drain)'
+b = 'frontend::campaign::rebuild|game::convert_frontend::finished'
+data = ["game::mission_convert::ConversionState", "Messages<game::mission_convert::ConversionFinished>"]
+reason = "progress and end of a conversion are shown a frame later; the state stays until they are"
+
+[[harmless]]
+a = 'render::(fx::(a1|stock_shots)::.*|stock::object_lights::collect)'
+b = 'render::(fx::(a1|stock_shots)::.*|stock::object_lights::collect)'
+data = ["render::stock::nebula_light::PointLights"]
+reason = "each fills its own list of lights; they are read after all of them"
+
+[[harmless]]
+a = 'render::profile::toggle_key'
+b = 'render::.*|audio::sfx::run_sfx'
+data = ["render::profile::RenderProfile"]
+reason = "the look changes a frame later, once; the key is taken in either order"
+
+[[harmless]]
+a = 'ui::hud::stock::fire_arc_preview::draw'
+b = 'ui::hud::.*'
+data = ["ui::hud::stock::StockState", "ui::hud::model::HudFeed"]
+reason = "on main the arc is drawn before the HUD's copy of the match is renewed, a frame behind; the other order only ends that"
+
+[[harmless]]
+a = 'Pipe\(ui::hud::stock::range_rings::.*'
+b = 'ui::hud::.*'
+data = ["ui::hud::model::HudFeed", "ui::hud::ghost::Ghost", "bevy_transform::components::transform::Transform", "bevy_camera::visibility::Visibility"]
+reason = "on main the rings are drawn before the HUD's copy of the match and the ghost move, a frame behind; the other order only ends that"
+
+[[harmless]]
+a = 'editor::panel::inspector_grid::inspector_grid_update'
+b = 'ui::theme::stock::.*'
+data = ["ui::theme::stock::scroll::ScrollArea", "bevy_ui::ui_node::ScrollPosition"]
+reason = "the inspector only limits the scrolled place to its height; the wheel's step is kept either way"
+
+[[harmless]]
+a = 'frontend::loading::update_screen'
+b = 'ui::(hud::panels::update_values|theme::systems::fill_bars)'
+data = ["ui::theme::widgets::ProgressBar"]
+reason = "the loading bar fills a frame later; the HUD has bars of its own"
+
+[[harmless]]
+a = 'cheats::input::sync_overlay'
+b = 'ui::hud::press'
+data = ["cheats::input::CheatInput"]
+reason = "the input line opened by a button is drawn a frame later, once"
+
+[[harmless]]
+a = 'game::outcome'
+b = 'game::mission_host::run_mission'
+reason = "the end banner is shown a frame later, once"
+
+[[harmless]]
+a = 'render::fx::stock_shield_hits::collect_hits'
+b = 'render::(mining::(animate|track)|units::place)'
+data = ["render::mining::VisualOffsets", "render::units::DrawnScale"]
+reason = "reads the ship's place and size once, when a hit begins"
+
+[[harmless]]
+a = 'render::mining::animate'
+b = 'render::orbital_beam::fire'
+data = ["Messages<render::mining::MiningShot>"]
+reason = "each asks for its own shots"
+
+[[harmless]]
+a = 'render::fx::weapons::apply_alpha'
+b = 'render::fx::impacts::update_impacts'
+data = ["render::fx::weapons::FxAlpha"]
+reason = "an effect fades by its age; the last step shows a frame later"
+
+[[harmless]]
+a = 'render::(fog_objects::sync_ghost_team|hulls::fade::apply)'
+b = 'render::hulls::.*'
+data = ["render::hulls::HullView", "render::hulls::HullSource"]
+reason = "a hull takes its changed look a frame later, once"
+
+[[harmless]]
+a = 'render::cull::load'
+b = 'render::shared_team_colour::update'
+data = ["render::cull::CullParams"]
+reason = "the view distance is loaded once per mount"
+
+[[harmless]]
+a = 'render::fx::stock_bubbles::reset_on_remount'
+b = 'render::fx::stock_bubbles::place'
+data = ["render::fx::stock_bubbles::BubbleAssets"]
+reason = "other files are mounted in the front end, where no bubble is shown"
+
+[[harmless]]
+a = 'render::particles::update_latinum_sprays'
+b = 'render::particles::simulate'
+data = ["render::particles::LatinumSpray"]
+reason = "a spray's new particle moves a frame later, once"
+
+[[harmless]]
+a = 'render::rock::apply'
+b = 'render::fx::specials::apply_fade'
+data = ["bevy_pbr::mesh_material::MeshMaterial3d<bevy_pbr::pbr_material::StandardMaterial>"]
+reason = "a rock gets its material once; ships fade, not rocks"
+
+[[harmless]]
+a = 'render::rock::moon_nimbus'
+b = 'render::sprites::animate'
+data = ["render::rock::MoonNimbus"]
+reason = "the moon's nimbus is switched with the look, a frame later, once"
+
+[[harmless]]
+a = 'game::convert_frontend::auto_start|game::flow::remount'
+b = 'frontend::campaign::on_buttons'
+data = ["Messages<frontend::campaign::RequestConversion>", "frontend::campaign::Campaigns", "bevy_state::state::resources::NextState<frontend::screens::Screen>"]
+reason = "the automatic conversion starts and other files are mounted from other screens than the campaign's"
+
+[[harmless]]
+a = 'save::.*'
+b = 'frontend::campaign::on_buttons'
+data = ["frontend::campaign::Campaigns"]
+reason = "a click there changes only which mission is chosen; a save reads the list of campaigns"
 
 # Systems that start, load, save or leave a match, or mount other files, by queued commands.
 [commands]

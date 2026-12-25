@@ -166,10 +166,14 @@ impl Plugin for FlowPlugin {
                 Update,
                 (
                     on_start
+                        // The start asked for by a click is carried out in the next frame.
+                        .before_weak(crate::frontend::screens::on_buttons)
                         .before(crate::frontend::loading::LoadingScreen)
                         .run_if(in_state(AppState::FrontEnd)),
-                    remount.after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
-                    drive_load.run_if(in_state(AppState::Loading)),
+                    // A load sees the files that are mounted now, and is refused if they changed while it was checked.
+                    remount.after(crate::frontend::screens::on_buttons).before_weak(UiStep::SavePath).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
+                    // A save or a load sees the match as this frame's step of the load leaves it.
+                    drive_load.before_weak(UiStep::SavePath).run_if(in_state(AppState::Loading)),
                     (leave_keys, on_leave).chain().in_set(UiStep::MatchLeave).run_if(in_state(AppState::InGame)),
                     show_match_ui.after(crate::ui::presentation::consume),
                     apply_menu_music.after(remount),

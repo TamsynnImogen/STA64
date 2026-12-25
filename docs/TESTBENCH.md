@@ -1283,6 +1283,9 @@ To see what a change does to the order:
    where the launch modes disagree, the front end's order counts. If it does not, add the pair to the rules with the
    reason from the code; equal frames alone are no reason.
 
+Every pair of `main` has a declared order or a rule, so a pair that is left is one your change brought in: a new
+system, new shared data, or an order that used to follow from one you removed.
+
 The tool also prints which systems see the queued commands of a start, load, save or leave earlier or later than
 before. Prefer `.before_weak`, `.after_weak` and `.chain_weak`: they order only systems that really share data. If the
 first system queues commands, any order also applies them before the second one starts; the `_ignore_deferred` forms

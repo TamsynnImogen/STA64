@@ -683,6 +683,10 @@ pub fn head_waits_for_officers(
 /// Adds the select / order / alert voices and the race hook.
 pub struct VoicePlugin;
 
+/// Asks for the voices of this frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct VoiceRun;
+
 impl Plugin for VoicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SimMsg>()
@@ -693,7 +697,7 @@ impl Plugin for VoicePlugin {
             .init_resource::<VoiceConfig>()
             .init_resource::<VoiceState>()
             .init_resource::<Selection>()
-            .add_systems(Update, (sync_race.in_set(crate::app::AudioStep::Race), assess_combat, run_voices.in_set(crate::app::AudioStep::Play)).chain().in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, (sync_race.in_set(crate::app::AudioStep::Race), assess_combat, run_voices.in_set(crate::app::AudioStep::Play).in_set(VoiceRun)).chain().in_set(GameSet::Audio).before(play_sounds));
     }
 }
 

@@ -304,7 +304,11 @@ impl Plugin for CinematicCameraPlugin {
             .add_message::<ScriptReply>()
             // After the map's pan and orbit systems, so the shot, not the player's input
             // of this frame, is what is drawn.
-            .add_systems(Update, (consume, hold.after(crate::viewer::orbit_camera)).chain().after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
+            .add_systems(Update, (
+                // The camera's Home key and a new map's own view win over a script's shot of the same frame.
+                consume.before_weak(crate::map::input).before_weak(crate::map::MapRebuild),
+                hold.after(crate::viewer::orbit_camera),
+            ).chain().after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
     }
 }
 

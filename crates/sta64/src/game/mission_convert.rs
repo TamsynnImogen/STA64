@@ -613,7 +613,7 @@ fn finish(state: &mut ConversionState, fin: &mut MessageWriter<ConversionFinishe
     fin.write(ConversionFinished { outcome });
 }
 
-fn start(
+pub(super) fn start(
     mut requests: MessageReader<StartConversion>,
     ctx: Res<ConvertContext>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
@@ -734,7 +734,7 @@ impl Plugin for MissionConvertPlugin {
             .init_resource::<ConversionState>()
             .init_resource::<ActiveRun>()
             .init_resource::<ConvertContext>()
-            .add_systems(Update, (start, cancel, drain).chain());
+            .add_systems(Update, (start, cancel.before_weak(crate::frontend::campaign::on_buttons), drain).chain());
     }
 }
 

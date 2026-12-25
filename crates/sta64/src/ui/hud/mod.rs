@@ -247,7 +247,9 @@ impl Plugin for HudPlugin {
                         status_gpu::update_values,
                     ).chain(),
                     (avatar::refresh, stock::active, recharge_fill::update).chain(),
-                    (stock::navigate, stock::buttons::press, stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::editor::play_mode),
+                    (stock::navigate, stock::buttons::press.in_set(crate::ui::presentation::ObjectivesInput)
+                        // The last request in a frame moves the camera: a click wins over a spy's report.
+                        .after_weak(super::radar_ping::PingUpdate), stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::editor::play_mode),
                     panels::update_values.before(super::theme::WidgetPaint),
                     (avatar::press, host).chain().run_if(crate::editor::play_mode),
                     crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>)),

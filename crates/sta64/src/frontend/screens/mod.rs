@@ -221,7 +221,9 @@ impl Plugin for ScreensPlugin {
         if !app.is_plugin_added::<SettingsControlsPlugin>() {
             app.add_plugins(SettingsControlsPlugin);
         }
-        app.add_systems(Update, mod_actions::on_external_actions.in_set(GameSet::Ui).run_if(in_state(AppState::FrontEnd)));
+        app.add_systems(Update, mod_actions::on_external_actions.in_set(GameSet::Ui)
+            // A key's click reaches it in the next frame, as the row it was made on.
+            .before_weak(on_keys).run_if(in_state(AppState::FrontEnd)));
         app.init_state::<Screen>()
             .init_resource::<ScreensConfig>()
             .init_resource::<Settings>()
