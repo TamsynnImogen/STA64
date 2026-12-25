@@ -1,4 +1,4 @@
-# PR #0000: a planet's halo is always drawn over its clouds
+# PR #2791: a planet's halo is always drawn over its clouds
 
 The halo is STA64's own; the original games have none.
 
