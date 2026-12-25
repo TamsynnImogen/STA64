@@ -77,7 +77,7 @@ What this page is not:
 
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
-| A damaged computer ship with no yard to go to flies to a free spot at its base. By the code it then keeps moving from one free spot to the next for as long as it is damaged (read, not measured). | Fleet Operations, Roots | It stays on its spot. | Ships that keep changing places for no reason would look like a fault. | Proposed in #NUM, 2026-12-25 |
+| A damaged computer ship with no yard to go to flies to a free spot at its base. By the code it then keeps moving from one free spot to the next for as long as it is damaged (read, not measured). | Fleet Operations, Roots | It stays on its spot. | Ships that keep changing places for no reason would look like a fault. | Proposed in #2692, 2026-12-25 |
 | Scores a temporal weapon that is aimed at points but lacks `AItargetLocation` against units, and casts it at the unit it picked. | Armada II family | The computer player does not cast it. | No data combines the two. | Cedric, 2026-12-24 |
 | Without a positive `collisionRadius`, tests one byte of the model's own radius to decide whether a ship may join a computer player's fleets. | Roots | Lets every such ship join. | STA64's radius is not the same to the last bit, so the test would be chance. | Cedric, 2026-12-24 |
 | A computer player's first stance is whatever was in memory. | Armada II family | Starts without a stance, so the first step always loads one. | Garbage cannot be copied. | Cedric, 2026-12-24 |

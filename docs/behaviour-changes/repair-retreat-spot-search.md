@@ -1,4 +1,4 @@
-# PR #0: Computer ships and replacements look for a free spot as the original does
+# PR #2692: Computer ships and replacements look for a free spot as the original does
 
 Evidence grade: read from the executable and the hooks, static; not measured. The three hooks run the same search.
 
