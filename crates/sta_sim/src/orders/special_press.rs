@@ -29,7 +29,7 @@ impl Sim {
     /// [`crate::command::Order::SpecialPressed`]: the press of a special's button reached `units`,
     /// whose weapon in `slot` it leaves as it is. True when it changed what one of them does.
     pub(crate) fn apply_special_pressed(&mut self, player: PlayerId, units: &[EntityId], slot: u8) -> bool {
-        let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return false };
+        let Some(db) = self.content.clone().filter(|db| crate::specials::a_special_press_is_a_command(db.profile())) else { return false };
         let mut units = units.to_vec();
         units.sort_unstable();
         units.dedup();
@@ -63,7 +63,7 @@ impl Sim {
     /// Whether an order of `player` for a special of `id` is the engine's command: a computer
     /// player fires its specials directly.
     fn commands_specials(&self, db: &ContentDb, player: PlayerId, id: EntityId) -> bool {
-        db.profile().is_armada2()
+        crate::specials::a_special_press_is_a_command(db.profile())
             && !self.ai_seats.contains(&player)
             && self.units.get(id).is_some_and(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished())
     }

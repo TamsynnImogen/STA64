@@ -421,7 +421,7 @@ pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: Sp
 /// givers whose weapon it leaves as it is. The press is a command to them too (read from the executable, static).
 pub(crate) fn special_press_orders(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(CommandKind, Vec<EntityId>)> {
     let givers = special_givers(feed, special, press);
-    let rest: Vec<_> = if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    let rest: Vec<_> = if feed.content.as_deref().is_some_and(|db| sta_sim::specials::a_special_press_is_a_command(db.profile())) {
         special_giver_members(feed, special).into_iter().filter(|m| !givers.contains(m)).collect()
     } else {
         Vec::new()

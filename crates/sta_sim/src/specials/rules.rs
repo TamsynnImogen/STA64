@@ -89,6 +89,19 @@ pub(crate) fn special_gate(profile: Profile) -> SpecialGate {
     }
 }
 
+/// The press of a special's button is a command to every craft that may use the weapon: it clears the ordered target,
+/// a waiting special and the warp, also of craft whose weapon it leaves as it is (`orders::special_press`).
+pub fn a_special_press_is_a_command(profile: Profile) -> bool {
+    match profile {
+        // Ours: the press is only the weapon's.
+        Profile::Native => false,
+        // Not compared here.
+        Profile::Sta1Classic => false,
+        // Read from the executable, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// A mission's weapon switch and the hold a cloak has on the weapons are two things: weapons a script
 /// switched off under a cloak stay off when it lifts. Else the end of the cloak switches them on.
 pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {

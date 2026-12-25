@@ -404,7 +404,7 @@ impl Sim {
         };
         // The engine's attack routine turns the order into a stop while a cease-fire is on (read
         // from the executable, static). STA64 lets a weapon that overrides the cease-fire go on.
-        if db.profile().is_armada2() && self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
+        if self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
             self.finish_a1_special_attack(id);
             self.set_target(id, None);
             return;
