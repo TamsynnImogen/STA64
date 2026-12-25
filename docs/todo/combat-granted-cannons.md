@@ -1,0 +1,10 @@
+# Granted cannons and area launchers (combat/granted-cannons)
+
+## Follow-ups
+
+- [ ] `[FO3 FO4 Roots]` `targetLoop` on a granted cannon: STA64 keeps no memory of its last volley, so it does not turn to other targets (#2574).
+- [ ] `[FO3 FO4 Roots]` A granted `replaceweapon` that starts by itself (no button) does not start: the check for such weapons looks at built-in ones only. Found by reading the code, not tested.
+- [ ] `[FO3 FO4 Roots]` A granted area launcher whose ordnance does no damage and has no hit effect STA64 knows does nothing; it goes with the ordnance effects (#2573).
+- [ ] `[FO3 FO4 Roots]` A granted weapon was measured to be triggered on every update, in a fight or not, with a regeneration in Roots only. STA64 takes the same for a granted area launcher (inferred); a granted cannon fires only when the ship's built-in ones may, by its alert and orders. Measure both.
+- [ ] `[FO3 FO4 Roots]` A granted area launcher holds its fire under a cease-fire order and while its ship is ordered to fire at a point (inferred, not measured).
+- [ ] `[A2 FO3 FO4 Roots]` An area launcher without `special` that is built into a craft takes the ship's target like a gun; whether the original lets it search around the ship is not established.
