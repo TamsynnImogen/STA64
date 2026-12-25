@@ -341,7 +341,8 @@ fn beyond_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
 /// clear of the outer one, `Some(false)` within the inner one, `None` between the two. Both leave
 /// a unit to spare, more than the rounding of [`centre_line_contact`] comes to: its outline
 /// distance is off by at most about `r * r / (d * 2^30)` for a longer semi-axis `r` and a body at
-/// `d`, which the bounds on the two here keep below a quarter of a unit.
+/// `d`, which the bounds on the two here keep below a quarter of a unit. That takes a heading of
+/// length one, which every ellipse has.
 fn by_circles(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<bool> {
     let raw = |v: Fixed| i128::from(v.to_bits());
     let one = raw(Fixed::ONE);
@@ -837,8 +838,6 @@ mod tests {
         }
     }
 
-    /// A disc leaves an ellipse along the line from its centre, to the outline grown by its
-    /// radius; a turned ellipse is pushed in its own axes.
     /// The quick answers are those of the contact along the centre line, on long, short, small and
     /// large ellipses and close to their outlines above all.
     #[test]
@@ -879,6 +878,8 @@ mod tests {
         assert!(quick > 100_000 && (100_000..300_000).contains(&clear), "{quick} {clear}");
     }
 
+    /// A disc leaves an ellipse along the line from its centre, to the outline grown by its
+    /// radius; a turned ellipse is pushed in its own axes.
     #[test]
     fn ellipses_push_out_along_the_centre_line() {
         #![allow(clippy::disallowed_methods)] // the reference distance in floats

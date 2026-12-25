@@ -557,13 +557,15 @@ mod tests {
                 hazards: Hazards { shared: Default::default(), own },
                 area: (round % 3 == 0).then(|| Area { min: (edge(true), edge(true)), max: (edge(false), edge(false)), outside: [BLOCKED, 500][round % 2] }),
             });
-            let mut last: Option<(Spec, Option<Grid>)> = None;
-            // Then as solids move, go and come, with the answer before to build on.
+            let mut answers: Vec<(Spec, Option<Grid>)> = Vec::new();
+            // Then as solids move, go and come, with the answer before to build on; at last with
+            // the oldest one, when a solid also jumped across the grid.
             let mut plain = plain;
-            for step in 0..4 {
+            for step in 0..5 {
                 let (openings, component, sizes) = by_definition(&plain);
                 found += openings.len();
-                let before = last.as_ref().map(|(spec, open)| (spec, open.as_ref()));
+                let before = if step < 4 { answers.last() } else { answers.first() };
+                let before = before.map(|(spec, open)| (spec, open.as_ref()));
                 let open = plain.opened(&plain.spec, before);
                 match &open {
                     None => assert!(openings.is_empty(), "round {round}, step {step}: openings missed"),
@@ -574,7 +576,8 @@ mod tests {
                 }
                 let mut spec = plain.spec.clone();
                 let at = below(spec.solids.len() as i32) as usize;
-                let by = v(below(30) - 15, below(30) - 15);
+                let far = if step == 3 { side } else { 30 };
+                let by = v(below(far) - far / 2, below(far) - far / 2);
                 let shift = |p: Vec3| Vec3 { x: p.x + by.x, y: p.y, z: p.z + by.z };
                 let moved = match spec.solids[at] {
                     Shape::Solid(Solid::Sphere { centre, radius }) => Shape::Solid(Solid::Sphere { centre: shift(centre), radius }),
@@ -582,11 +585,11 @@ mod tests {
                     Shape::Ellipse(e) => Shape::Ellipse(crate::spatial::Ellipse { centre: shift(e.centre), ..e }),
                 };
                 match step {
-                    0 => spec.solids[at] = moved,
+                    0 | 3 => spec.solids[at] = moved,
                     1 => drop(spec.solids.remove(at)),
                     _ => spec.solids.insert(at, moved),
                 }
-                last = Some((std::mem::replace(&mut plain, Grid::build(spec)).spec.clone(), open));
+                answers.push((std::mem::replace(&mut plain, Grid::build(spec)).spec.clone(), open));
             }
         }
         assert!(found > 500, "too few openings to compare ({found})");
