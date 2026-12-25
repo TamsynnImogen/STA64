@@ -1,4 +1,4 @@
-# PR #0: An attack goes on without its target while another enemy is in reach (Armada II family)
+# PR #2721: An attack goes on without its target while another enemy is in reach (Armada II family)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
