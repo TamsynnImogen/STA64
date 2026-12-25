@@ -1,4 +1,4 @@
-# PR #0001: A granted replaceweapon starts by itself
+# PR #2746: A granted replaceweapon starts by itself
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
