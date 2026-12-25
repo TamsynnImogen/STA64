@@ -60,11 +60,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, FireArc, WeaponDef, WeaponKind};
+use sta_content::{ContentDb, FireArc, Profile, WeaponDef, WeaponKind};
 use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::{damage::Subsystems, pd::{Pd, PdRec}};
+use super::{damage::Subsystems, pd::{Pd, PdRec}, rules::{self, BeamRules, IdleFire, ShotDamage}};
 use crate::Rng;
 use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
@@ -156,7 +156,10 @@ pub fn can_attack(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// stock Armada II accepts the order and closes in (measured, #1766), so a game profile
 /// accepts it.
 pub(crate) fn class_refuses_attack_order(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    db.profile() == sta_content::Profile::Native && !crate::movement::approach::class_may_attack(def)
+    match db.profile() {
+        Profile::Native => !crate::movement::approach::class_may_attack(def),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
 }
 
 /// A hardpoint whose weapon [`attacks_units`].

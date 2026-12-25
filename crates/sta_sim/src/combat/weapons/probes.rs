@@ -15,8 +15,20 @@ fn probe_reach(d: (Fixed, Fixed, Fixed), radii: Fixed, range: Fixed) -> bool {
     bound >= 0 && (bound >= 1 << 60 || distance_sq <= bound * bound)
 }
 
+/// Whether a unit's probe launchers fire by themselves.
+pub(super) fn probe_launchers_fire(profile: Profile) -> bool {
+    match profile {
+        // Read from the executables and the hooks, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // No probe launchers.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 impl Weapons {
-    /// The probe launchers of `u` (Armada II family; [`crate::specials::probe`]): each ready one hits every craft
+    /// The probe launchers of `u` ([`probe_launchers_fire`]; [`crate::specials::probe`]): each ready one hits every craft
     /// and station in its reach but `u` itself, up to its `maxTargets` and past its `hitCondition` and `validTargets`, and puts a probe
     /// at `u` aimed at each; with none it fires one probe at a point its range away. A launcher is ready on its shot
     /// timer, as any weapon's; a unit that is dying, has its weapons off or is held fires none. The reach test is

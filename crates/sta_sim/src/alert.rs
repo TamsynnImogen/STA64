@@ -160,10 +160,10 @@ impl Alerts {
     }
 
     /// What `id` may fire at besides its ordered target at tick `now`.
-    pub(crate) fn opportunity(&self, id: EntityId, now: u64, armada1: bool) -> Opportunity {
+    pub(crate) fn opportunity(&self, id: EntityId, now: u64, returns_fire_only: bool) -> Opportunity {
         match self.level.get(id).copied() {
             None => Opportunity::Any,
-            Some(YELLOW) if armada1 => Opportunity::Attackers,
+            Some(YELLOW) if returns_fire_only => Opportunity::Attackers,
             Some(YELLOW) if self.since_hit(id, now).is_some_and(|age| age < YELLOW_WINDOW_TICKS) => Opportunity::Any,
             Some(_) => Opportunity::No,
         }
@@ -412,7 +412,7 @@ impl Sim {
     /// (`weapons` reads [`Alerts::opportunity`] directly; this is the test seam.)
     #[cfg(test)]
     pub(crate) fn opportunity_fire_allowed(&self, id: EntityId) -> bool {
-        self.alerts.opportunity(id, self.clock, self.armada1()) != Opportunity::No
+        self.alerts.opportunity(id, self.clock, self.content.as_deref().is_some_and(|db| rules::a_wary_unit_returns_fire_only(db.profile()))) != Opportunity::No
     }
 
     /// Idle-assist gate: true for a green unit (red and yellow assist alike).
