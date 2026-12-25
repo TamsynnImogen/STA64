@@ -919,3 +919,63 @@ fn the_speed_share_divides_by_the_combat_speed() {
         assert_eq!(chance, Some(Fixed::from_f64(want)), "{profile:?}");
     }
 }
+
+/// What each measure of speed makes of a moving and a fixed shooter, one that is no craft, and a moving target.
+/// Invented values.
+#[test]
+fn the_roll_takes_a_unit_s_share_of_its_impulse_or_of_its_combat_speed() {
+    use super::hit_roll::{TargetState, chance_by};
+    use super::rules::{HitRollRules, SpeedShare};
+    use crate::world::{Entity, EntityKind};
+    let db = db_with(
+        |f| f.weapon_hit_roll = true,
+        |w| {
+            w.base.hit_chance = Some(table(0.0, &[]));
+            w.base.to_hit.impulse_to_hit = Some(Fixed::ONE);
+            w.base.to_hit.to_hit_impulse = Some(Fixed::from_int(2));
+        },
+        |u| {
+            u.movement.max_speed = Fixed::from_int(40);
+            u.movement.combat_speed = Fixed::from_int(80);
+            u.movement_control = u.odf != "fx_station";
+        },
+    );
+    let at = |odf: &str, speed: i32| {
+        let def = db.unit(db.key(odf).unwrap()).unwrap();
+        let mut unit = Entity::from_def(def, db.features(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE));
+        unit.speed = Fixed::from_int(speed);
+        unit
+    };
+    let w = db.weapons().next().unwrap();
+    let chance = |speed, shooter: &Entity, target: &Entity| {
+        chance_by(&HitRollRules { speed, reads_hit_chance_mod: false }, &db, w, shooter, target, TargetState::default())
+    };
+    let (still, moving) = (at("fx_cruiser", 0), at("fx_cruiser", 40));
+    let mut no_craft = at("fx_cruiser", 40);
+    no_craft.kind = EntityKind::Resource;
+    let half = Fixed::from_f64(0.5);
+    for (shooter, target, of_impulse, of_combat_speed) in [
+        (&moving, &still, Some(Fixed::ONE), Some(half)),
+        (&still, &moving, Some(Fixed::from_int(2)), Some(Fixed::ONE)),
+        (&no_craft, &still, Some(Fixed::ONE), Some(Fixed::ZERO)),
+        (&at("fx_station", 0), &still, Some(Fixed::ZERO), None),
+    ] {
+        assert_eq!(chance(SpeedShare::OfImpulse, shooter, target), of_impulse);
+        assert_eq!(chance(SpeedShare::OfCombatSpeed, shooter, target), of_combat_speed);
+    }
+}
+
+#[test]
+fn a_hit_chance_mod_that_counts_rolls_a_target_with_its_engines_offline() {
+    use super::hit_roll::{TargetState, chance_by};
+    use super::rules::{HitRollRules, SpeedShare};
+    let db = db_with(|f| f.weapon_hit_roll = true, |w| w.base.hit_chance_mode = 1, |_| {});
+    let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+    let unit = crate::world::Entity::from_def(def, db.features(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE));
+    let w = db.weapons().next().unwrap();
+    let offline = TargetState { engines_online: false, derelict: false };
+    let rolled = |reads_hit_chance_mod| {
+        chance_by(&HitRollRules { speed: SpeedShare::OfImpulse, reads_hit_chance_mod }, &db, w, &unit, &unit, offline).is_some()
+    };
+    assert_eq!([false, true].map(rolled), [false, true]);
+}
