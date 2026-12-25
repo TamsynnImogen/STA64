@@ -300,6 +300,9 @@ pub struct Sim {
     /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
     /// the digest once any exists.
     downed_shields: repair::downed_shields::DownedShields,
+    /// The spots at their base computer craft without a yard retreat to (`repair::retreat_spots`). Saved; in the digest
+    /// once any exists.
+    retreat_spots: repair::retreat_spots::RetreatSpots,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -461,6 +464,7 @@ impl Sim {
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
             downed_shields: Default::default(),
+            retreat_spots: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -1661,6 +1665,7 @@ impl Sim {
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
         self.downed_shields.hash_into(&mut h);
+        self.retreat_spots.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

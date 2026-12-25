@@ -817,7 +817,7 @@ impl Sim {
             map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
             defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
-            downed_shields, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
+            downed_shields, retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
             engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
@@ -1043,6 +1043,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&downed_shields.rows()).expect("snapshot serialises"));
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
+        // Appended in the development format: the spots computer craft without a yard retreat to.
+        out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1827,6 +1829,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the spots computer craft without a yard retreat to.
+        let (retreat_spots, rest): (Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2265,6 +2273,7 @@ impl Sim {
             base_sites,
             threat_peaks,
             downed_shields: Default::default(),
+            retreat_spots: Default::default(),
             script_order: false,
             mine_cast: false,
             idle_seats,
@@ -2361,6 +2370,9 @@ impl Sim {
         sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;
+        sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
+            .filter(|rows| fo_hook || rows.is_empty())
+            .ok_or_else(|| corrupt("retreat spots"))?;
         if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
             return Err(corrupt("invalid Capture the Flag state"));
         }
@@ -3051,10 +3063,10 @@ mod tests {
         // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
         // script AI-team flags, the unowned scavengers on their way home with a tow, the computer
         // players' base sites, the teams' peak threats, the seats out once the match is decided, the
-        // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields
-        // and the orders replacements hand on (ten empty lists, the last record having two).
-        assert_eq!(body[body.len() - 31], 100);
-        let mut numbered = body[..body.len() - 48].to_vec();
+        // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields,
+        // the orders replacements hand on and the retreat spots (eleven empty lists, the orders having two).
+        assert_eq!(body[body.len() - 32], 100);
+        let mut numbered = body[..body.len() - 49].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
