@@ -244,9 +244,11 @@ pub(super) fn cap_surface(
     mut pos: Vec<[f32; 3]>, mut uv: Vec<[f32; 2]>, mut idx: Vec<u32>,
     texture: Option<String>, flipbook: Option<(String, f32)>, r_db: f32, profile: Profile,
 ) -> CapGeometry {
+    // STA64's own cap: rounded from the default model, and every cap fades toward its rim. The games' are as authored.
+    let own_cap = profile == Profile::Native;
     let axial = |p: &[f32; 3]| Vec3::from(*p).dot(POLE);
     let (mut rim, mut pole) = pos.iter().map(axial).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-    let smooth_ripple = profile == Profile::Native && pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
+    let smooth_ripple = own_cap && pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
         && texture.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(DEFAULT_MODEL))
         && flipbook.as_ref().is_some_and(|(name, _)| name.eq_ignore_ascii_case("tex4x4"));
     if smooth_ripple {
@@ -259,7 +261,7 @@ pub(super) fn cap_surface(
     let depth = pole - rim;
     let falloff: Vec<[f32; 4]> = pos.iter().map(|p| {
         let from_rim = if depth > 1e-4 { ((axial(p) - rim) / depth).clamp(0.0, 1.0) } else { 1.0 };
-        if profile == Profile::Native { [from_rim, 1.0, 1.0, 1.0] } else { [1.0; 4] }
+        if own_cap { [from_rim, 1.0, 1.0, 1.0] } else { [1.0; 4] }
     }).collect();
     let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from(*p).normalize_or(POLE).to_array()).collect();
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)

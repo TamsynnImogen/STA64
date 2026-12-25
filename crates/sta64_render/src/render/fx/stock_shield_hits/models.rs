@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 
+use super::rules::ShieldDrawing;
 use crate::render::fx::stock_shields_down;
 
 /// The shield-hit model STA64 looks up when an ordnance names no other type (no data key names this one; read from
@@ -15,7 +16,7 @@ pub(super) const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritica
 /// Every FO hook build picks a craft's `ShieldHit` / `ShieldHitCritical` model by the shield level
 /// (read from the hooks, static); the default cap stays per game.
 pub(super) fn reads_cap_keys(profile: Profile) -> bool {
-    profile.has_fo_hook()
+    ShieldDrawing::of(profile) == ShieldDrawing::Hooks
 }
 
 /// The plain hit's model: the first entry of the game's type list ([`shield_types`]).
@@ -27,7 +28,7 @@ pub(super) fn default_cap_model(profile: Profile) -> &'static str {
 /// FO 4, Roots) starts the animation of each shield effect it makes, which the stock engines do not (read from the hooks
 /// and the executable, static; the shared clock of Armada II measured).
 pub(super) fn flipbook_starts_at_hit(profile: Profile) -> bool {
-    profile.has_fo_hook()
+    ShieldDrawing::of(profile) == ShieldDrawing::Hooks
 }
 
 /// The model `def` names with `key`, read as the engines read a string: the text between the first two quotes.
@@ -67,11 +68,7 @@ pub(super) const FLEET_OPS_SHIELD_TYPES: [&str; 8] = [
 /// The game's shield-effect types by name: Armada I every stock type but the last, stock Armada II and Native the
 /// stock eight, the Fleet Operations hooks their renamed list (read from the executables and hooks, static).
 pub(super) fn shield_types(profile: Profile) -> &'static [&'static str] {
-    match profile {
-        Profile::Sta1Classic => &SHIELD_TYPES[..SHIELD_TYPES.len() - 1],
-        _ if profile.has_fo_hook() => &FLEET_OPS_SHIELD_TYPES,
-        _ => &SHIELD_TYPES,
-    }
+    ShieldDrawing::of(profile).types()
 }
 
 /// The craft key each type after the plain hit takes its model from under a Fleet Operations hook (read from the
@@ -109,7 +106,7 @@ pub(super) fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32,
     if ty == 0 {
         return impact_model(profile, def, fraction);
     }
-    let own = reads_cap_keys(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[ty - 1]))).flatten();
+    let own = def.and_then(|d| ShieldDrawing::of(profile).craft_model(d, FLEET_OPS_TYPE_KEYS[ty - 1]));
     Some(own.unwrap_or_else(|| shield_types(profile)[ty].to_ascii_lowercase()))
 }
 
@@ -137,11 +134,10 @@ pub(super) fn type_models(db: &ContentDb) -> BTreeSet<String> {
 }
 
 pub(super) fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
-    reads_cap_keys(profile).then_some(())?;
     // Roots: a class whose hit effects see full shields never shows its critical model.
     let fraction = if def.is_some_and(|d| d.hit_effects_see_full_shields(profile)) { 1.0 } else { fraction };
     // The original stores the fraction as a float and compares it to a
     // wider 0.2 constant. Widening here preserves the same boundary.
     let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];
-    cap_model_name(def?, key)
+    ShieldDrawing::of(profile).craft_model(def?, key)
 }

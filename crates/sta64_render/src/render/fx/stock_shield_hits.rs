@@ -88,6 +88,7 @@
 
 mod cap;
 mod models;
+mod rules;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -99,6 +100,7 @@ use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use self::cap::*;
 use self::models::*;
+pub(super) use self::rules::ShieldDrawing;
 pub use self::cap::{
     CapGeometry, DEFAULT_DURATION, GAIN, POLE, cap_colour, cap_frame, cap_life_ticks, cap_live, cap_scale, database_radius, dir_toward,
     flipbook_rect, shield_collision_scale, shield_draw_scale, shield_shell_scale,
@@ -735,7 +737,7 @@ pub(super) fn load_assets(
         let mut parts = textured(cap_parts(&model, profile), |texture| loader.loader().colour(texture, false), problems).into_iter();
         let (geo, texture) = parts.next()?;
         let layers = parts.map(|(g, t)| (meshes.add(g.mesh), t, g.flipbook)).collect();
-        let sprites = tables.as_ref().filter(|_| profile.has_fo_hook()).map_or_else(Vec::new, |tables| {
+        let sprites = tables.as_ref().filter(|_| ShieldDrawing::of(profile).cap_sprites()).map_or_else(Vec::new, |tables| {
             super::stock_explosions::cluster(&model, &tables.0, &mut sprite_cache, &mut loader)
         });
         let quad = (!sprites.is_empty()).then(|| quad.get_or_insert_with(|| meshes.add(super::stock_explosions::cluster_quad())).clone());
