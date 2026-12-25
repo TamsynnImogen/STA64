@@ -2526,6 +2526,9 @@ mod subsystem_tests;
 #[path = "snapshot/transport_tests.rs"]
 mod transport_tests;
 #[cfg(test)]
+#[path = "snapshot/every_tick_tests.rs"]
+mod every_tick_tests;
+#[cfg(test)]
 #[path = "snapshot/attrs_tests.rs"]
 mod attrs_tests;
 #[cfg(test)]
