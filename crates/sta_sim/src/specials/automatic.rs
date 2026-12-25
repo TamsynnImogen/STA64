@@ -162,7 +162,8 @@ impl Teams {
     }
 
     pub(crate) fn to_record(&self) -> Record {
-        Record(self.0.iter().map(|(&seat, &team)| (seat, team)).collect())
+        let Teams(teams) = self;
+        Record(teams.iter().map(|(&seat, &team)| (seat, team)).collect())
     }
 
     pub(crate) fn from_record(record: Record, db: Option<&ContentDb>) -> Option<Self> {

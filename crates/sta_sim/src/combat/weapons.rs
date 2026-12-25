@@ -1194,6 +1194,43 @@ impl Weapons {
         self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
     }
 
+    /// Every field is named here, without `..`: a new one does not compile until it is saved in a
+    /// record or listed with the reason it is not.
+    fn _every_field_is_saved_or_not(&self) {
+        let Weapons {
+            // `to_rec`.
+            attack: _,
+            mounts: _,
+            shots: _,
+            next_shot: _,
+            pd: _,
+            // Records of their own.
+            ammunition: _,
+            turret_angles: _,
+            cannon_cycles: _,
+            cannon_history: _,
+            shift_nodes: _,
+            beams: _,
+            legacy_damage_through: _,
+            // Set anew by every tick before it reads them.
+            held: _,
+            quiet: _,
+            sole: _,
+            attack_points: _,
+            hidden: _,
+            crew_delay: _,
+            invalid: _,
+            // Set anew by every tick, but `Sim::beneficial_picks` reads the last tick's rows first
+            // (`current_target`): a known gap, that one read finds nothing after a load (docs/todo).
+            beneficial_picks: _,
+            guard_fire: _,
+            special_fire: _,
+            // Empty between ticks.
+            ended: _,
+            first_waits: _,
+        } = self;
+    }
+
     /// The crafts that hold fire on the next step (ascending, deduplicated).
     pub(crate) fn set_guard_fire(&mut self, rows: Vec<(EntityId, EntityId)>) {
         self.guard_fire = rows;

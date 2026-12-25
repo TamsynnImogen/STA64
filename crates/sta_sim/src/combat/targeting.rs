@@ -131,7 +131,8 @@ impl Engagement {
     }
 
     pub(crate) fn to_rec(&self) -> EngagementRec {
-        (self.hit.iter().map(|(id, h)| (id, *h)).collect(), self.fired.iter().map(|(id, t)| (id, *t)).collect())
+        let Engagement { hit, fired } = self;
+        (hit.iter().map(|(id, h)| (id, *h)).collect(), fired.iter().map(|(id, t)| (id, *t)).collect())
     }
 
     /// `None` when rows do not ascend, a tick is after `now`, or a row's

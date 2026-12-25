@@ -119,7 +119,8 @@ impl Recycles {
     }
 
     pub(crate) fn to_rec(&self) -> RecyclesRec {
-        RecyclesRec { version: 1, jobs: self.jobs.clone() }
+        let Recycles { jobs } = self;
+        RecyclesRec { version: 1, jobs: jobs.clone() }
     }
 
     /// No unit twice, none its own yard, every id in the world.

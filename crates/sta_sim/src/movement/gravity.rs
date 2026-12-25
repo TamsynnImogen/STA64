@@ -50,7 +50,8 @@ impl BlackHoleDrift {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Vec3)> {
-        self.0.iter().map(|(id, velocity)| (id, *velocity)).collect()
+        let BlackHoleDrift(rows) = self;
+        rows.iter().map(|(id, velocity)| (id, *velocity)).collect()
     }
 
     pub(crate) fn from_rows(rows: Vec<(EntityId, Vec3)>, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {

@@ -109,7 +109,8 @@ impl Replacements {
     }
 
     pub(crate) fn record(&self) -> Record {
-        Record(self.actors.iter().map(|(id, actor)| (id, actor.clone())).collect())
+        let Replacements { actors, orders: _ /* `OrderRecords::saved` */ } = self;
+        Record(actors.iter().map(|(id, actor)| (id, actor.clone())).collect())
     }
 
     /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.

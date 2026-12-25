@@ -53,7 +53,8 @@ impl ScriptDraw {
     }
 
     pub(crate) fn rows(&self) -> ScriptDrawRows {
-        (self.scales.iter().map(|(&id, &s)| (id, s)).collect(), self.seat_colours.iter().map(|(&p, &c)| (p, c)).collect())
+        let ScriptDraw { scales, seat_colours } = self;
+        (scales.iter().map(|(&id, &s)| (id, s)).collect(), seat_colours.iter().map(|(&p, &c)| (p, c)).collect())
     }
 
     /// The scales, ascending unit.

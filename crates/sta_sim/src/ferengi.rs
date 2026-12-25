@@ -155,9 +155,20 @@ impl Ferengi {
     }
 
     pub(crate) fn record(&self) -> FerengiRec {
+        let Ferengi {
+            spawn,
+            visits,
+            // Every unowned unit with a role registers again (`restore`).
+            actors: _,
+            // Records of their own: the policy itself, `salvage_record`, `homebound_record`.
+            policy: _,
+            homes: _,
+            pursuits: _,
+            homebound: _,
+        } = self;
         (
-            self.spawn,
-            self.visits.iter().map(|(id, tick)| (id, *tick)).collect(),
+            *spawn,
+            visits.iter().map(|(id, tick)| (id, *tick)).collect(),
         )
     }
 

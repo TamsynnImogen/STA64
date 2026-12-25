@@ -153,7 +153,8 @@ impl SwitchTable {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Switches)> {
-        self.rows.iter().map(|(id, s)| (id, s.clone())).collect()
+        let SwitchTable { rows } = self;
+        rows.iter().map(|(id, s)| (id, s.clone())).collect()
     }
 
     pub(crate) fn from_rows(rows: Vec<(EntityId, Switches)>) -> Option<SwitchTable> {

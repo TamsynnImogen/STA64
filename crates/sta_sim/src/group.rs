@@ -500,6 +500,7 @@ impl Groups {
     }
 
     pub(crate) fn to_rec(&self) -> GroupsRec {
+        let Groups { groups: _ /* below */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
         GroupsRec {
             version: 2,
             groups: self.groups.clone(),

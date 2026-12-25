@@ -1306,38 +1306,43 @@ impl Production {
     }
 
     pub(crate) fn to_rec(&self) -> ProductionRec {
+        let Production {
+            rallies,
+            queues,
+            last_job_id,
+            deploys,
+            welds,
+            // Records of their own.
+            research: _,
+            officer_upgrades: _,
+            setup_build_time: _,
+            ai_build_time: _,
+        } = self;
         ProductionRec {
-            rallies: self.rallies.to_rec(),
-            last_job_id: self.last_job_id,
-            queues: self
-                .queues
+            rallies: rallies.to_rec(),
+            last_job_id: *last_job_id,
+            queues: queues
                 .iter()
                 .map(|(id, q)| {
                     (
                         id.0,
                         q.iter()
-                            .map(|i| (i.def.0, i.owner.0, i.done, i.started, i.paid, i.id.0))
+                            .map(|&Item { id, def, owner, done, started, paid, ticks: _ /* `set_build_time` */ }| {
+                                (def.0, owner.0, done, started, paid, id.0)
+                            })
                             .collect(),
                     )
                 })
                 .collect(),
-            deploys: self
-                .deploys
+            deploys: deploys
                 .iter()
-                .map(|(id, d)| {
-                    (
-                        id.0,
-                        d.def.0,
-                        d.owner.0,
-                        [d.at.x.to_bits(), d.at.y.to_bits(), d.at.z.to_bits()],
-                        d.paid,
-                    )
+                .map(|(id, &Deploy { def, owner, at, paid, turns: _ /* `rotation_rows` */ })| {
+                    (id.0, def.0, owner.0, [at.x.to_bits(), at.y.to_bits(), at.z.to_bits()], paid)
                 })
                 .collect(),
-            welds: self
-                .welds
+            welds: welds
                 .iter()
-                .map(|(id, w)| (id.0, w.builder.0, w.done, w.ticks))
+                .map(|(id, &Weld { builder, done, ticks })| (id.0, builder.0, done, ticks))
                 .collect(),
         }
     }

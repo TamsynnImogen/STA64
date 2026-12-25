@@ -192,7 +192,9 @@ impl Confinement {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, bool)> {
-        self.flags.iter().map(|(id, flag)| (id, *flag)).collect()
+        // All but the flags comes from the content and the map bounds (`prepare`).
+        let Confinement { active: _, profile: _, bounds: _, policies: _, flags } = self;
+        flags.iter().map(|(id, flag)| (id, *flag)).collect()
     }
 
     /// Restore exact flags, never derive them from a saved position.

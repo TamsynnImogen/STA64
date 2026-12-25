@@ -131,7 +131,8 @@ impl Watchdog {
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, Row)> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let Watchdog { rows, keep_outs: _ /* `from_rec` works it out */ } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
     pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>) -> Option<Watchdog> {

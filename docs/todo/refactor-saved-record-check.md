@@ -1,0 +1,10 @@
+# Every field of the match state is saved or named as not saved
+
+## Follow-ups
+
+Found by going through the fields that are not in the snapshot. Each needs an appended record. Read from
+STA64's code, not reproduced in a test yet.
+
+- [ ] Saves: a craft captured by boarding does not switch on its `activateOnTeamChange` weapons (a cloak, a point defence) when the match was saved on the tick of the capture and loaded. `Sim::team_changes` is filled by `step_transports` after the tick has drained it, so it is not empty between ticks as its comment says.
+- [ ] Saves (Roots): a craft that engages its cloak as a yard finishes it, or as a script places it, loses the start of the cloak when the match was saved on that tick and loaded: no cloak start sound or effect, its toggled weapons stay on (`Specials::started`, waiting for the next tick's `flush_started`).
+- [ ] Saves (Armada II family): after a beneficial special, a craft at yellow alert or cloaked can take another current target than its ordered one for the first tick after a load. `Sim::beneficial_picks` asks for the ordered target's own current target before the tick has set `Weapons::special_fire`, `guard_fire` and `beneficial_picks`, so it reads the last tick's rows, which are not saved. Setting them earlier in the tick would need no record but changes the order of the tick.
