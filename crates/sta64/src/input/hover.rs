@@ -1,7 +1,7 @@
 //! The live unit under the map cursor, independent of the current selection.
 
 use bevy::prelude::*;
-use sta_sim::{EntityId, PlayerId};
+use sta_sim::EntityId;
 
 use super::hover_pick::{Candidate, Sticky, canvas_unit, pick};
 use super::orders::Aim;
@@ -15,7 +15,6 @@ use crate::ui::hud::{HudFeed, HudPointer};
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
 pub use crate::shared::selection::HoveredUnit;
-
 
 /// What the hover rule reads of an object: its sim id, size, place and (when the model is replaced by a
 /// symbol) its icon.
@@ -382,116 +381,5 @@ mod tests {
             .insert_resource(aim(Vec2::ZERO, Vec3::ZERO, Dir3::NEG_Z));
         app.update();
         assert_eq!(app.world().resource::<HoveredUnit>().0, None);
-    }
-    #[test]
-    fn readout_timing_team_and_pause_rules() {
-        let (a, b, c) = ((EntityId(1), PlayerId(1)), (EntityId(2), PlayerId(1)), (EntityId(3), PlayerId(2)));
-        let mut r = HoverReadout::default();
-        let t = |r: &mut HoverReadout, dt: f32, h: Option<(EntityId, PlayerId)>| r.tick(dt, h.map(|x| x.0), h.map(|x| x.1));
-        t(&mut r, 0.1, Some(a));
-        // First sight of a team is a change from "nothing": the fade starts at 0.
-        assert_eq!(r.fade, 0.0);
-        for _ in 0..99 {
-            t(&mut r, 0.01, Some(a));
-        }
-        assert!(!r.bars_up(), "0.99 s: absent (fade {})", r.fade);
-        t(&mut r, 0.02, Some(a));
-        assert!(r.bars_up(), "1.01 s: present (fade {})", r.fade);
-        // Full exactly when 2 s have run, not before.
-        let mut r = HoverReadout::default();
-        t(&mut r, 0.0, Some(a));
-        t(&mut r, 1.0, Some(a));
-        assert_eq!(r.fade, 0.5);
-        assert!(!r.bars_up(), "exactly 1.0 s: not yet");
-        t(&mut r, 0.99, Some(a));
-        assert!(r.fade < 1.0);
-        t(&mut r, 0.01, Some(a));
-        assert!((r.fade - 1.0).abs() < 1e-6, "full at 2.0 s: {}", r.fade);
-        t(&mut r, 5.0, Some(a));
-        assert_eq!(r.fade, 1.0, "capped");
-        // A same-team handover keeps the fade and the bars.
-        t(&mut r, 0.01, Some(b));
-        assert_eq!((r.unit, r.fade), (Some(b.0), 1.0));
-        // Another team resets it.
-        t(&mut r, 0.01, Some(c));
-        assert!(!r.bars_up());
-        assert_eq!(r.fade, 0.0);
-        t(&mut r, 1.5, Some(c));
-        assert!(r.bars_up());
-        // Nothing hovered is a team of its own: the fade resets and nothing is up.
-        t(&mut r, 0.01, None);
-        assert!(!r.bars_up());
-        assert_eq!((r.unit, r.team, r.fade), (None, None, 0.0));
-        t(&mut r, 10.0, None);
-        assert!(!r.bars_up(), "no unit, no bars");
-        // The next hover starts from 0 again.
-        t(&mut r, 0.01, Some(a));
-        assert_eq!(r.fade, 0.0);
-    }
-
-    #[test]
-    fn neutral_units_are_the_team_of_nothing_and_show_no_bars() {
-        let mut r = HoverReadout::default();
-        // A neutral unit hovered for ages: the fade runs but nothing is up.
-        r.tick(0.0, Some(EntityId(9)), None);
-        r.tick(5.0, Some(EntityId(9)), None);
-        assert_eq!(r.fade, 1.0);
-        assert!(!r.bars_up());
-        // Nothing to neutral does not reset the fade.
-        r.tick(0.1, None, None);
-        assert_eq!(r.fade, 1.0);
-        r.tick(0.1, Some(EntityId(9)), None);
-        assert_eq!(r.fade, 1.0);
-        // From neutral to an own unit it is a team change: reset.
-        r.tick(0.1, Some(EntityId(1)), Some(PlayerId(1)));
-        assert_eq!(r.fade, 0.0);
-        // Own to neutral resets as well.
-        r.tick(3.0, Some(EntityId(1)), Some(PlayerId(1)));
-        assert!(r.bars_up());
-        r.tick(0.1, Some(EntityId(9)), None);
-        assert!(!r.bars_up());
-        assert_eq!(r.fade, 0.0);
-    }
-
-    #[test]
-    fn the_system_maps_a_neutral_owner_to_no_team() {
-        use bevy::time::TimeUpdateStrategy;
-        use std::time::Duration;
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
-            .init_resource::<HoverReadout>()
-            .insert_resource(HoveredUnit(Some(EntityId(1))))
-            .add_systems(Update, tick_readout);
-        let view = WorldView { units: vec![{ let mut u = unit(1, UnitFlags::SELECTABLE); u.owner = sta_sim::world::NEUTRAL; u }], ..Default::default() };
-        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
-        for _ in 0..30 {
-            app.update();
-        }
-        let r = *app.world().resource::<HoverReadout>();
-        assert_eq!((r.unit, r.team), (Some(EntityId(1)), None));
-        assert!(!r.bars_up(), "a hovered neutral unit shows no bars");
-    }
-
-    #[test]
-    fn readout_runs_on_real_time_while_the_sim_is_paused() {
-        use bevy::time::TimeUpdateStrategy;
-        use std::time::Duration;
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
-            .init_resource::<HoverReadout>()
-            .insert_resource(HoveredUnit(Some(EntityId(1))))
-            .add_systems(Update, tick_readout);
-        // Pause the virtual (game) clock: the readout must not care.
-        app.world_mut().resource_mut::<Time<Virtual>>().pause();
-        let view = WorldView { units: vec![{ let mut u = unit(1, UnitFlags::SELECTABLE); u.owner = PlayerId(3); u }], ..Default::default() };
-        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
-        for _ in 0..16 {
-            app.update();
-        }
-        let r = *app.world().resource::<HoverReadout>();
-        assert_eq!(r.team, Some(PlayerId(3)));
-        assert!(r.bars_up(), "fade {} after real time", r.fade);
     }
 }

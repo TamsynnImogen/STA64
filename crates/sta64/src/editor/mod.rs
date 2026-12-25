@@ -149,7 +149,7 @@ fn share_poses(editing: Option<Res<Editing>>, document: Option<Res<Document>>, i
         }
         return;
     };
-    poses.position = editing.gesture.as_ref().and_then(|gesture| Some((gesture.id, gesture.preview?)));
+    poses.position = editing.preview();
     poses.rotation.clear();
     let (Some(document), Some(ids)) = (document, ids) else { return };
     for (&unit, &object) in &ids.0 {
@@ -159,7 +159,7 @@ fn share_poses(editing: Option<Res<Editing>>, document: Option<Res<Document>>, i
     }
 }
 
-fn edited_rotation(object: &MapObject) -> Option<EditedRotation> {
+fn edited_rotation(object: &sta_bzn::MapObject) -> Option<EditedRotation> {
     let [_, pitch, roll] = inspector::angles(Some(object), (Fixed::ZERO, Fixed::ONE));
     if pitch.abs() < LEVEL_DEGREES && roll.abs() < LEVEL_DEGREES {
         return None;
@@ -176,8 +176,14 @@ fn edited_rotation(object: &MapObject) -> Option<EditedRotation> {
 const LEVEL_DEGREES: f32 = 0.01;
 
 impl Editing {
-    pub(crate) fn preview_position(&self, id: EntityId) -> Option<SimVec3> {
-        self.gesture.as_ref().filter(|gesture| gesture.id == id).and_then(|gesture| gesture.preview)
+    /// The unit being dragged, and where to.
+    fn preview(&self) -> Option<(EntityId, SimVec3)> {
+        self.gesture.as_ref().and_then(|gesture| Some((gesture.id, gesture.preview?)))
+    }
+
+    #[cfg(test)]
+    fn preview_position(&self, id: EntityId) -> Option<SimVec3> {
+        self.preview().filter(|(unit, _)| *unit == id).map(|(_, at)| at)
     }
 }
 

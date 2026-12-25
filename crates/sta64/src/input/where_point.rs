@@ -26,7 +26,7 @@
 //! No sim, replay or wire format changes: an order already carries its point.
 
 use bevy::prelude::*;
-use sta_sim::{EntityId, Vec3 as SimVec3};
+use sta_sim::EntityId;
 
 use super::keys::{Action, KeyBindings};
 use super::orders::{Aim, GroundAt, OrderTargets};

@@ -37,7 +37,7 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use sta_content::ContentDb;
-use sta_sim::view::{Relation, UnitFlags};
+use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, WorldView};
 
 use super::sprite_font::sprite_text;

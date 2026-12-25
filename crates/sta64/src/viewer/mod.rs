@@ -16,8 +16,6 @@ use bevy::render::renderer::RenderDevice;
 pub use crate::shared::camera::Orbit;
 pub use crate::shared::mounted::Mounted;
 pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
-#[cfg(test)]
-pub use crate::shared::team_colours::fallback_palette;
 
 #[derive(Resource)]
 pub struct Browser {

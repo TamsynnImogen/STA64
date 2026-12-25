@@ -4,8 +4,6 @@
 //! HUD's command hotkey table); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
-use std::collections::BTreeMap;
-
 use bevy::prelude::*;
 use sta_sim::command::{CommandKind, Order};
 use sta_sim::{EntityId, Vec3 as SimVec3};
@@ -15,7 +13,6 @@ use super::keys::{Action, KeyBindings};
 use super::select::{AimState, Targetable, own_selection, pickable, unit_under_where};
 use super::where_point::{WaypointPath, WherePoint, WhereRule};
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
-
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
 pub use crate::shared::selection::OrderTargets;

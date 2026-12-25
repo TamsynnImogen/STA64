@@ -11,7 +11,7 @@
 
 use bevy::prelude::*;
 use sta_sim::production::site::{self, SiteError};
-use sta_sim::{ContentKey, Vec3 as SimVec3};
+use sta_sim::Vec3 as SimVec3;
 
 use super::model::HudFeed;
 use super::{Armed, HudState, ground_point};
@@ -20,7 +20,7 @@ use crate::render::units::{NeedsModel, TeamColour, to_bevy};
 
 // Temporary, until INT-11: moved to `render/ghost.rs` (ADR 0016 K3, K5).
 pub(crate) use crate::render::ghost::PinnedBlueprint;
-pub use crate::render::ghost::{BLOCKED, CLEAR, FootprintGrid, Ghost, PINNED, tint_ghost};
+pub use crate::render::ghost::{BLOCKED, CLEAR, FootprintGrid, Ghost, tint_ghost};
 
 /// Live placement inputs outside WorldView; no simulation state is copied into
 /// the HUD feed or persisted by this presentation adapter.
@@ -384,6 +384,10 @@ pub fn refusal(e: SiteError) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_sim::ContentKey;
+    use crate::render::ghost::PINNED;
+    use crate::render::hulls::{HullMaterial, HullSource};
+    use crate::render::team_colour_option::PlainLook;
     use bevy::ecs::system::RunSystemOnce;
 
     fn placement_view(db: &sta_content::ContentDb) -> std::sync::Arc<sta_sim::WorldView> {

@@ -2130,7 +2130,6 @@ mod tests {
     /// blank one is ignored. Invented names only.
     #[test]
     fn a_map_instance_name_is_preferred_to_the_caption_and_a_script_name_to_both() {
-        use super::super::instance_names::InstanceNames;
         let db = sta_content::fake::db();
         let units = vec![unit(&db, 1, "fx_cruiser", 1, 80.0, None), unit(&db, 2, "fx_cruiser", 1, 80.0, None), unit(&db, 3, "fx_cruiser", 1, 80.0, None)];
         let mut f = feed(db, units, &[1]);
