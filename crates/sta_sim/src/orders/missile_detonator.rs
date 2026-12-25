@@ -26,6 +26,7 @@ use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::Sim;
+use crate::combat::weapons::sphere_gap;
 use crate::command::Target;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -110,14 +111,6 @@ pub(crate) fn missile_controller(db: &ContentDb, def: &UnitDef) -> bool {
     DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && def.stats.missile_controller && detonator(db, def).is_some()
 }
 
-/// The gap between the bounding spheres of `u` and `t`, in 3D (negative when they overlap),
-/// as the missile controller measures it.
-pub(crate) fn sphere_gap(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
-    use crate::combat::ordnance_motion::{difference, length};
-    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-    length(difference(t.pos, u.pos)) - radius(u) - radius(t)
-}
-
 /// Is `t` a planet as the engine's planet query answers it: the planet object type (class
 /// labels `planet` and `planet_obj`, a resource object here) and no other (read from the
 /// executables, static). Shared by the planet push and the missile controller.
@@ -137,8 +130,8 @@ pub(crate) fn missile_course(db: &ContentDb, u: &Entity, t: &Entity, weapons_off
         if gap <= Fixed::from_int(MISSILE_PLANET_FAR_GAP) {
             return MissileCourse::Move { goal: t.pos, warp: false };
         }
-        let r_own = db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius);
-        let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
+        let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, UnitDef::class_radius);
+        let (r_own, r_t) = (radius(u), radius(t));
         let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
         let flat = (dx * dx + dz * dz).sqrt();
         let off = r_own + r_t * Fixed::from_f64(MISSILE_PLANET_AIM_RADII);

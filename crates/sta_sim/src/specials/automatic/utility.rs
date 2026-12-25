@@ -4,6 +4,7 @@ use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponD
 use sta_content::stock_special::{Beam, FieldKind, StockSpecial};
 use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
 
+use crate::combat::weapons::sphere_gap;
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
 use crate::specials::rules::untargeted_special_asks_reach;
@@ -218,10 +219,7 @@ fn nearest_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, 
     if weapon.base.targets.allied_craft == Some(true) {
         return true;
     }
-    let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
-    closest.is_some_and(|enemy| {
-        distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius) <= weapon.range
-    })
+    closest.is_some_and(|enemy| sphere_gap(db, combat.caster, enemy) <= weapon.range)
 }
 
 pub(super) struct Situation<'a> {
@@ -261,11 +259,7 @@ impl<'a> Situation<'a> {
             (value, Reverse(enemy.id))
         });
         let shielded = enemies.clone().max_by_key(|enemy| (shield_points(enemy, armada_one).0, Reverse(enemy.id)));
-        let own_radius = db.unit(self.caster.def).map_or(Fixed::ZERO, |def| def.radius);
-        let closest = enemies.min_by_key(|enemy| {
-            let radius = db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius);
-            (distance(self.caster.pos, enemy.pos) - own_radius - radius, enemy.id)
-        });
+        let closest = enemies.min_by_key(|enemy| (sphere_gap(db, self.caster, enemy), enemy.id));
         [threat, shielded, closest]
     }
 

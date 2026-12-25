@@ -570,3 +570,78 @@ fn an_attack_approach_stops_within_the_reach_with_radii_and_in_three_dimensions(
         }
     }
 }
+
+/// The fake content under `profile`: the cruiser with a hull circle and a class radius of 40, the frigate with a hull
+/// circle of `hull`, a class radius of 200 and its shape 80 ahead of its origin.
+fn class_radius_content(profile: sta_content::Profile, hull: i32) -> sta_content::ContentDb {
+    let fake = sta_content::fake::db();
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+    for w in fake.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    let a2 = profile.is_armada2();
+    for mut u in fake.units().cloned() {
+        match u.odf.as_str() {
+            "fx_cruiser" => u.radius = Fixed::from_int(40),
+            "fx_frigate" => {
+                u.radius = Fixed::from_int(hull);
+                u.build_radius = Fixed::from_int(if a2 { 200 } else { 0 });
+                u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: v(0, 0, 80), axes: v(100, 60, 200) });
+            }
+            _ => {}
+        }
+        b = b.unit(u);
+    }
+    b.build().unwrap()
+}
+
+/// Armada II family: weapons reach by the class radii about the middle of the shape, whether the hull circle is wider or
+/// narrower; Armada I by neither radius, on the plane.
+#[test]
+fn weapons_reach_by_the_class_radii_about_the_shape() {
+    use sta_content::Profile;
+    let range = Fixed::from_int(600);
+    for hull in [330, 120] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            // The target faces +z, so its shape's middle is at 80 more: 600 + 40 + 200 from there.
+            for (z, near) in [(2759, true), (2761, false), (1081, true), (1079, false)] {
+                let (sim, s, t) = firing_in(class_radius_content(profile, hull), v(2000, 0, z));
+                let (u, t) = (sim.units.get(s).unwrap(), sim.units.get(t).unwrap());
+                let db = sim.content.as_deref().unwrap();
+                assert_eq!(in_fire_reach(db, u, t, range), near, "{profile:?}, hull {hull}, at {z}");
+                assert_eq!(sphere_gap(db, u, t) <= range, near, "{profile:?}, hull {hull}, at {z}: gap");
+            }
+        }
+        for (z, near) in [(2600, true), (2601, false)] {
+            let (sim, s, t) = firing_in(class_radius_content(Profile::Sta1Classic, hull), v(2000, 0, z));
+            let (u, t) = (sim.units.get(s).unwrap(), sim.units.get(t).unwrap());
+            assert_eq!(in_fire_reach(sim.content.as_deref().unwrap(), u, t, range), near, "Armada I, hull {hull}, at {z}");
+        }
+    }
+}
+
+/// Armada II family: a ship sent to attack stops within the reach of its weapons and fires, whichever side it comes from.
+#[test]
+fn an_attacker_stops_within_reach_from_every_side() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for hull in [330, 120] {
+            for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
+                let (mut sim, s, t) = firing_in(class_radius_content(profile, hull), v(2000 + 2500 * x, 0, 2000 + 2500 * z));
+                let db = sim.content.clone().unwrap();
+                let range = crate::movement::approach::attack_range(&db, db.unit(sim.units.get(s).unwrap().def).unwrap()).unwrap();
+                sim.units.get_mut(t).unwrap().hull = [Fixed::from_int(1_000_000); 2];
+                sim.step(&[attack(1, s, t)]);
+                let mut fired = 0;
+                for tick in 0..2400 {
+                    let out = sim.step(&[]);
+                    fired += u32::from(tick >= 1800 && out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == s)));
+                }
+                let (u, at) = (sim.units.get(s).unwrap(), sim.units.get(t).unwrap());
+                let tag = format!("{profile:?}, hull {hull}, from ({x}, {z}): {:?}", u.pos.to_f32());
+                assert!(in_fire_reach(&db, u, at, range), "{tag}: out of reach");
+                assert!(fired > 0, "{tag}: silent");
+            }
+        }
+    }
+}

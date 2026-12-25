@@ -214,14 +214,12 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
 /// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
 /// id: in the Armada II family an attack without a commanded target falls back to it when no
 /// candidate beats the [`score_floor`]. Nearest is from surface to surface: the 3D centre
-/// distance less both bounding radii, so a large craft can be nearer than a small one whose
+/// distance less both class radii, so a large craft can be nearer than a small one whose
 /// centre is closer (read from the executable, stock and the Roots engine alike, static).
 pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    let radius = |t: &Entity| db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
-    let own = radius(u);
     candidates
         .filter(|t| scan_distance(db, u, t) <= reach)
-        .map(|t| (distance_3d(u.pos, t.pos) - own - radius(t), t))
+        .map(|t| (super::weapons::sphere_gap(db, u, t), t))
         .min_by_key(|(d, t)| (*d, t.id))
         .map(|(_, t)| t)
 }

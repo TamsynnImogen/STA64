@@ -57,6 +57,7 @@ use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
+use crate::avoid::object_centre;
 use crate::kinematics::Plan;
 use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
@@ -856,9 +857,11 @@ impl Sim {
             let Some(def) = db.unit(u.def) else { continue };
             // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
             let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
-            let r_own = def.radius;
-            let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-            let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+            // By the class radii about the objects' centres, as the weapons reach.
+            let r_own = def.class_radius();
+            let r_t = db.unit(t.def).map_or(Fixed::ZERO, UnitDef::class_radius);
+            let (u_at, t_at) = (object_centre(&db, u), object_centre(&db, t));
+            let (dx, dz) = (u_at.x - t_at.x, u_at.z - t_at.z);
             let centre = (dx * dx + dz * dz).sqrt();
             if self.directors_cut && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def) {
                 use crate::combat::ordnance_motion::{difference, length};
@@ -899,7 +902,7 @@ impl Sim {
             // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
             // centre on the map plane.
             let out_of_reach = if f.fire_reach_radii {
-                !crate::combat::weapons::within_3d(u.pos, t.pos, range + r_own + r_t)
+                !crate::combat::weapons::in_fire_reach(&db, u, t, range)
             } else {
                 centre > range
             };
@@ -923,7 +926,7 @@ impl Sim {
             } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
-                Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
+                Some(Vec3 { x: t_at.x + ux * off, y: t.pos.y, z: t_at.z + uz * off })
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
@@ -997,10 +1000,10 @@ impl Sim {
                     }
                     Some(match mode {
                         AttackMode::Cloverleaf if a2 => {
-                            cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                            cloverleaf_aim(u, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
                         }
                         AttackMode::Circle if a2 => keep_on_map(
-                            circle_aim(u, t.pos, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
+                            circle_aim(u, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
                             self.bounds,
                         ),
                         AttackMode::FlyBy if a2 => {
@@ -1008,7 +1011,7 @@ impl Sim {
                                 Some(run) if run.target == tid => *run,
                                 _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2) },
                             };
-                            let aim = flyby_aim(&mut run, u.pos, t.pos, flyby_radius(reach, r_t, r_own), reach.regular);
+                            let aim = flyby_aim(&mut run, u.pos, t_at, flyby_radius(reach, r_t, r_own), reach.regular);
                             self.flyby_runs.insert(id, run);
                             keep_on_map(aim, self.bounds)
                         }

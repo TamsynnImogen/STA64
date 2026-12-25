@@ -87,6 +87,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::casualty::{Ctx, kill_crew};
 use super::rules::{Transporter, captured_starbase_shares_its_sight};
+use crate::avoid::object_centre;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -678,8 +679,12 @@ impl Sim {
         let (Some([cnow, cmax]), Some([tnow, tmax])) = (c.crew, t.crew) else { return false };
         let races_only = rules.transporter == Transporter::RacesOnly;
         // Centre to centre or surface to surface.
-        let reach = if races_only { rules.range } else { rules.range + cdef.radius + tdef.radius };
-        if tmax < Fixed::ONE || !within(c.pos, t.pos, reach) {
+        let near = if races_only {
+            within(c.pos, t.pos, rules.range)
+        } else {
+            within(object_centre(db, c), object_centre(db, t), rules.range + cdef.class_radius() + tdef.class_radius())
+        };
+        if tmax < Fixed::ONE || !near {
             return false;
         }
         let (owner, tshield, tpos_owner) = (c.owner, shield_total(t), t.owner);

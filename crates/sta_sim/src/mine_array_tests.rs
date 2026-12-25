@@ -160,6 +160,31 @@ fn a_mine_blast_kill_names_no_killer() {
     }
 }
 
+/// A mine notices a unit when their squared distance is at most the product of both class radii, each widened by
+/// `detectRange`; the hull circle has no part in it.
+#[test]
+fn a_mine_notices_by_the_product_of_the_widened_class_radii() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for hull in [5.0, 300.0] {
+            // The root of (30 + 100) * (80 + 100) is just under 153.
+            for (away, seen) in [(152, true), (154, false)] {
+                let base = content(profile, keys());
+                let mut b = ContentDb::builder().profile(profile).features(profile.features());
+                for mut u in base.units().cloned() {
+                    (u.radius, u.build_radius) = (f(hull), f(if u.odf == "mine" { 30.0 } else { 80.0 }));
+                    b = b.unit(u);
+                }
+                let mut sim = world_of(b.build().unwrap());
+                let mine = spawn(&mut sim, "mine", 0, at(0));
+                spawn(&mut sim, "ship", 1, at(away));
+                run(&mut sim, 1);
+                assert_eq!(matches!(sim.mine_arrays.rows()[0].1.mode, super::Mode::Chase(_)), seen, "{profile:?}, hull {hull}, {away} away");
+                assert!(sim.units.contains(mine));
+            }
+        }
+    }
+}
+
 /// A target that goes away sends the mine home at `returnSpeed`, slower within `slowdownDist`.
 #[test]
 fn without_a_target_the_mine_goes_home_and_slows_near_it() {
