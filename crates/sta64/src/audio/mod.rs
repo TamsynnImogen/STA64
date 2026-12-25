@@ -371,18 +371,30 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
     }
 }
 
+/// Which view the camera shows, for every system that places the listener.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraView<'w> {
+    cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    tactical: Option<Res<'w, crate::input::camera_tactical::TacticalView>>,
+}
+
+impl CameraView<'_> {
+    /// Neither the tactical view nor a cineractive.
+    fn is_normal(&self) -> bool {
+        crate::render::units::overview_camera(self.tactical.as_deref(), self.cine.as_deref())
+    }
+}
+
 /// The listener: the camera's position and right-hand direction, and its velocity, the camera's movement over the
 /// frame's time (zero on the first frame and on a frame with no time), as every game of the Armada II family sets it
 /// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
 /// ([`Doppler::in_game_time`]), so a camera sweep shifts more in a slower game and not at all in a paused one, and
 /// Fleet Operations 4 lowers the listener ([`mixer::listener_height`]); the velocity is the camera's own.
-#[allow(clippy::too_many_arguments)]
 fn sync_listener(
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     time: Option<Res<Time<Real>>>,
     clock: Option<Res<crate::clock::AnimClock>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
+    camera: CameraView,
     resolver: Res<Resolver>,
     mut mixer: NonSendMut<Mixer>,
     mut last: Local<Option<[f32; 3]>>,
@@ -392,8 +404,7 @@ fn sync_listener(
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        let normal_view = crate::render::units::overview_camera(tactical.as_deref(), cine.as_deref());
-        let height = mixer::listener_height(resolver.0.profile(), p.y, normal_view);
+        let height = mixer::listener_height(resolver.0.profile(), p.y, camera.is_normal());
         mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
         let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
         let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
@@ -413,7 +424,7 @@ fn move_sources(
     link: Option<Res<crate::sim_link::SimLink>>,
     content: Option<Res<crate::sim_link::ContentRes>>,
     local: Option<Res<crate::render::units::LocalPlayer>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: CameraView,
     cfg: Option<Res<sfx::SfxConfig>>,
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     mut mixer: NonSendMut<Mixer>,
@@ -430,7 +441,7 @@ fn move_sources(
         return;
     }
     let view = link.curr();
-    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), cine.as_deref(), sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
+    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), &camera, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
         let unit = view.unit(sta_sim::EntityId(source));
         let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));
