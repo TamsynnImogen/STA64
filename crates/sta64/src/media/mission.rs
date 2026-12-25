@@ -15,16 +15,9 @@ use sta_sim::SimEvent;
 use sta_sim::present::{Arg, Presentation};
 
 use super::{BridgeScreen, MovieFinished, MovieId, MovieIds, MovieOutcome, MovieTarget, PanelScreen, PlayMovie, StopMovie};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::movies::Requested;
 use crate::sim_link::SimMsg;
-
-/// A movie a mission asked for: its request id and the name the script used.
-#[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub struct Requested {
-    pub id: MovieId,
-    pub name: String,
-    /// Armada I clears its movie state immediately when the script calls StopMovie.
-    pub bridge: bool,
-}
 
 /// Place a generic panel movie or an Armada I bridge clip. Armada I HUD
 /// clips use the cinematic panel explicitly.

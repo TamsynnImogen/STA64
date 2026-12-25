@@ -20,8 +20,8 @@
 //!
 //! # Where the facts come from
 //!
-//! The list reads the headers only ([`container::store::list`]); each header is judged by
-//! [`ListEnv::header_refusal`](crate::save), which is what a load checks without reading the rest of the
+//! The screen asks for the list with [`ListSaves`] and `save` answers in the same frame. The list reads the
+//! headers only; each header is judged by what a load checks without reading the rest of the
 //! file (so the list greys out what a load would refuse for those reasons; damage deeper in a file is
 //! found when it is loaded). A map file is read and hashed once per list, however many saves name it.
 //!
@@ -47,22 +47,19 @@
 //! the answer acts on that file only (if the file has left the list, nothing is done and the status
 //! says so).
 
-use std::path::PathBuf;
-
 use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 
 use crate::app::{AppState, GameSet};
 use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
-use crate::game::flow::ActiveMatch;
-use crate::save::container::{self, Header};
-use crate::save::{ListEnv, LoadMatch, MapCache, LoadOutcome, PendingLoad, SaveAvailability, SaveMatch, SaveOutcome};
+use crate::shared::run::MatchMap;
+use crate::shared::saves::{ListSaves, ListedSave, LoadMatch, LoadOutcome, LoadPending, SaveAvailability, SaveMatch, SaveOutcome, SavesListed, SavesRead};
 use crate::sim_link::SimLink;
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, ThemePlugin, kit_button, kit_text, disabled_button};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Global z of the screens: over the in-game menu (960), under notices (1000).
 pub const SAVE_Z: i32 = 970;
@@ -117,32 +114,7 @@ impl Ask {
 }
 
 /// One save on disk, as the list shows it.
-#[derive(Debug, Clone)]
-pub struct Entry {
-    pub file_name: String,
-    pub path: PathBuf,
-    /// The header, when the file's start could be read.
-    pub header: Option<Header>,
-    /// Why this build cannot load it; `None` for a save that can be loaded as far as its header says.
-    pub refusal: Option<String>,
-}
-
-impl Entry {
-    pub fn loadable(&self) -> bool {
-        self.refusal.is_none()
-    }
-
-    /// Whether this row stands for a file of its own that can be deleted (the listing's "?" row for an
-    /// unreadable folder entry carries the folder's path).
-    pub fn deletable(&self) -> bool {
-        self.path.file_name().is_some_and(|n| n == self.file_name.as_str())
-    }
-
-    /// The description, else the file name.
-    pub fn title(&self) -> String {
-        self.header.as_ref().map(|h| h.description.trim()).filter(|d| !d.is_empty()).map_or_else(|| self.file_name.clone(), str::to_owned)
-    }
-}
+pub type Entry = ListedSave;
 
 /// The screen's state. Closed when `open` is false.
 #[derive(Resource, Debug, Clone, Default)]
@@ -312,7 +284,7 @@ pub fn date(unix: u64) -> String {
 }
 
 /// The map's name from a header's path.
-fn map_of(h: &Header) -> &str {
+fn map_of(h: &sta_sim::save::Header) -> &str {
     let file = h.map.path.rsplit(['/', '\\']).next().unwrap_or(&h.map.path);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
@@ -339,32 +311,6 @@ fn detail_text(e: Option<&Entry>, strings: Option<&Strings>) -> String {
         }
         (None, None) => String::new(),
     }
-}
-
-/// Reads the saves folder: every file listed, newest first, the ones this build cannot load with their
-/// reasons; and what went wrong with the folder itself, if anything.
-fn read_entries(env: &ListEnv<'_>) -> (Vec<Entry>, Option<String>) {
-    let Some(dir) = env.dir() else { return (Vec::new(), None) };
-    let (listed, error) = match container::store::list(&dir, None) {
-        Ok(l) => (l, None),
-        Err(e) => (Vec::new(), Some(format!("{}: {e}", tr("The saves folder cannot be read")))),
-    };
-    let mut maps = MapCache::new();
-    let mut entries: Vec<Entry> = listed
-        .into_iter()
-        .map(|l| match l.outcome {
-            Ok(h) => {
-                let refusal = env.header_refusal(&h, &mut maps);
-                Entry { file_name: l.file_name, path: l.path, header: Some(h), refusal }
-            }
-            Err(e) => Entry { file_name: l.file_name, path: l.path, header: None, refusal: Some(e.to_string()) },
-        })
-        .collect();
-    entries.sort_by(|x, y| {
-        let (a, b) = (x.header.as_ref().map(|h| h.made_at), y.header.as_ref().map(|h| h.made_at));
-        b.cmp(&a).then_with(|| x.file_name.cmp(&y.file_name))
-    });
-    (entries, error)
 }
 
 /// A list of rows as the kit's scrolling list draws them, each row in its own colour (a row that
@@ -669,14 +615,14 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
 }
 
 /// The name a new save is given when the field is empty: the map and the game time.
-fn default_name(active: Option<&ActiveMatch>, link: Option<&SimLink>) -> String {
-    let map = active.map_or_else(String::new, |a| a.setup.map.name.clone());
+fn default_name(map: Option<&MatchMap>, link: Option<&SimLink>) -> String {
+    let map = map.map_or("", |m| m.0.as_str());
     let time = link.map_or(0, |l| l.real_curr().tick / sta_sim::TICK_HZ as u64);
     format!("{map} {}", clock(time)).trim().to_owned()
 }
 
 /// A pending load (UI-55) keeps Load off; the flag is cleared by the load's outcome.
-fn track_pending(mut screen: ResMut<SaveScreen>, pending: Option<Res<PendingLoad>>) {
+fn track_pending(mut screen: ResMut<SaveScreen>, pending: Option<Res<LoadPending>>) {
     if pending.is_some() && !screen.loading {
         screen.loading = true;
     }
@@ -687,22 +633,22 @@ fn open_requests(
     mut requests: MessageReader<OpenSaveScreen>,
     mut screen: ResMut<SaveScreen>,
     state: Option<Res<State<AppState>>>,
-    env: ListEnv<'_>,
-    active: Option<Res<ActiveMatch>>,
+    mut list_saves: MessageWriter<ListSaves>,
+    map: Option<Res<MatchMap>>,
     link: Option<Res<SimLink>>,
-    pending: Option<Res<PendingLoad>>,
+    pending: Option<Res<LoadPending>>,
 ) {
     let Some(OpenSaveScreen(mode)) = requests.read().last().copied() else { return };
-    let (entries, status) = read_entries(&env);
-    let name = if mode == SaveMode::Save { default_name(active.as_deref(), link.as_deref()) } else { String::new() };
-    *screen = SaveScreen { open: true, mode, origin: state.map(|s| *s.get()), entries, selected: None, ask: None, status, loading: pending.is_some(), name };
+    list_saves.write(ListSaves);
+    let name = if mode == SaveMode::Save { default_name(map.as_deref(), link.as_deref()) } else { String::new() };
+    *screen = SaveScreen { open: true, mode, origin: state.map(|s| *s.get()), entries: Vec::new(), selected: None, ask: None, status: None, loading: pending.is_some(), name };
 }
 
-/// A refreshed list after a save or a delete; the choice is kept by file name.
-fn refresh(screen: &mut SaveScreen, env: &ListEnv<'_>) {
+/// The list, new or refreshed after a save or a delete; the choice is kept by file name.
+fn take_list(mut listed: MessageReader<SavesListed>, mut screen: ResMut<SaveScreen>) {
+    let Some(SavesListed { saves, error }) = listed.read().last().cloned() else { return };
     let keep = screen.selected.and_then(|i| screen.entries.get(i)).map(|e| e.file_name.clone());
-    let (entries, error) = read_entries(env);
-    screen.entries = entries;
+    screen.entries = saves;
     if error.is_some() {
         screen.status = error;
     }
@@ -719,8 +665,8 @@ fn clicks(
     list: Query<Entity, With<SaveList>>,
     fields: Query<&crate::ui::theme::TextField, With<SaveNameField>>,
     blocked: Option<Res<SaveAvailability>>,
-    env: ListEnv<'_>,
-    active: Option<Res<ActiveMatch>>,
+    mut list_saves: MessageWriter<ListSaves>,
+    map: Option<Res<MatchMap>>,
     link: Option<Res<SimLink>>,
     mut open: MessageWriter<OpenSaveScreen>,
     mut save: MessageWriter<SaveMatch>,
@@ -787,7 +733,7 @@ fn clicks(
                         continue;
                     }
                     let text = fields.iter().next().map(|f| f.text.trim().to_owned()).unwrap_or_default();
-                    let text = if text.is_empty() { default_name(active.as_deref(), link.as_deref()) } else { text };
+                    let text = if text.is_empty() { default_name(map.as_deref(), link.as_deref()) } else { text };
                     screen.name = text.clone();
                     // The row chosen with the same description is the save being replaced.
                     match chosen.filter(|i| screen.entries[*i].header.as_ref().is_some_and(|h| h.description.trim() == text)) {
@@ -812,7 +758,7 @@ fn clicks(
                             Err(e) => screen.status = Some(format!("{}: {e}", tr("The save could not be deleted"))),
                         }
                         screen.selected = None;
-                        refresh(&mut screen, &env);
+                        list_saves.write(ListSaves);
                     }
                     Ask::Overwrite { description, .. } => {
                         save.write(SaveMatch { description, overwrite: Some(entry.file_name.clone()) });
@@ -834,7 +780,7 @@ fn outcomes(
     mut saves: MessageReader<SaveOutcome>,
     mut loads: MessageReader<LoadOutcome>,
     mut screen: ResMut<SaveScreen>,
-    env: ListEnv<'_>,
+    mut list_saves: MessageWriter<ListSaves>,
     strings: Option<Res<Strings>>,
 ) {
     for o in saves.read() {
@@ -846,7 +792,7 @@ fn outcomes(
             SaveOutcome::NotAllowed(why) => screen.status = Some(format!("{}: {why}", caption(strings.as_deref(), "save_game_disallowed", "Save not allowed"))),
             SaveOutcome::Refused(e) => {
                 screen.status = Some(format!("{}: {e}", caption(strings.as_deref(), "save_game_failure", "The save failed")));
-                refresh(&mut screen, &env);
+                list_saves.write(ListSaves);
             }
         }
     }
@@ -948,7 +894,12 @@ impl Plugin for SaveMenuPlugin {
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
-            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), rebuild, crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
+            .add_message::<ListSaves>()
+            .add_message::<SavesListed>()
+            // Asked, answered, drawn in one frame: `save` answers in `SavesRead`, wherever its plugin was added.
+            // Before a save is written: both use the folder, which the scheduler does not see (a weak order would be dropped).
+            .configure_sets(Update, SavesRead.in_set(GameSet::Ui).after(crate::app::UiStep::SaveMenu).before(crate::app::UiStep::SavePath))
+            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), take_list.after(SavesRead), rebuild, crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }
 

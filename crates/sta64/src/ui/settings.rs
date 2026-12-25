@@ -1,7 +1,7 @@
 //! The settings file (UI-29): the player's UI and input choices, kept between runs.
 //!
 //! One plain-text file of `name = value` lines in the platform config folder
-//! ([`platform::config_dir`]): `<config>/settings.cfg`. It holds
+//! ([`user_dirs::config_dir`]): `<config>/settings.cfg`. It holds
 //!
 //! - the key bindings, as `action = Key, Key` lines in [`KeyBindings::to_text`]'s own
 //!   format (`select_type = KeyY`), and `shift_queues_orders = true | false` (default false: Shift lifts the
@@ -53,8 +53,8 @@ use bevy::prelude::*;
 
 use crate::input::keys::{Action, KeyBindings};
 use crate::input::select::MaxSelection;
-use crate::media::IntroSettings;
-use crate::platform;
+use crate::shared::movies::IntroSettings;
+use crate::shared::user_dirs;
 use crate::ui::profile::UiPreference;
 
 /// The file's name inside the config folder.
@@ -432,7 +432,7 @@ impl SettingsPlugin {
     pub fn from_cfg(cfg: &crate::app::LaunchConfig) -> Self {
         let persists = cfg.mode().has_window() && !matches!(cfg.mode(), crate::app::Mode::Bench { .. }) && cfg.mission_render.is_none();
         SettingsPlugin {
-            path: persists.then(platform::config_dir).flatten().map(|d| d.join(FILE_NAME)),
+            path: persists.then(user_dirs::config_dir).flatten().map(|d| d.join(FILE_NAME)),
             install_root: cfg.install_root.clone(),
             lcars_forced: cfg.lcars_ui,
             intro_forced: cfg.nointro,
@@ -582,7 +582,7 @@ fn save_on_exit(world: &mut World) {
 mod tests {
     use super::*;
     use crate::shared::settings::{SettingKey, Settings, WindowSize};
-    use crate::platform::{ConfigOs, config_dir_in};
+    use crate::shared::user_dirs::{ConfigOs, config_dir_in};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     fn temp_dir(tag: &str) -> PathBuf {

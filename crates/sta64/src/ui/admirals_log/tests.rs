@@ -203,8 +203,8 @@ fn completing_instant_action_opens_the_finished_report_in_frontend() {
     assert_eq!(report.tick, 1500);
 }
 
-fn mission_run(campaign: &str) -> crate::game::mission_host::MissionRun {
-    crate::game::mission_host::MissionRun {
+fn mission_run(campaign: &str) -> crate::shared::mission_run::MissionRun {
+    crate::shared::mission_run::MissionRun {
         campaign: campaign.into(),
         mission: 0,
         began: true,
@@ -373,17 +373,17 @@ interPlayerHeight = 4\ndialogWinRect = 100 40 300 200\nbetweenPlayerSpace = 3\n\
 gamePtsHeaderRect = 0 0 50 10\nsaveButtonRect = 200 260 40 10\ndoneButtonRect = 250 260 40 10\n";
 
 /// A mount whose only file is the invented layout, under a folder name of its own.
-fn layout_mount() -> crate::viewer::Mounted {
+fn layout_mount() -> crate::shared::mounted::Mounted {
     layout_mount_with(LAYOUT)
 }
 
-fn layout_mount_with(layout: &str) -> crate::viewer::Mounted {
+fn layout_mount_with(layout: &str) -> crate::shared::mounted::Mounted {
     let dir = std::env::temp_dir().join(format!("sta64_adlog_{}_{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, layout).unwrap();
-    crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
+    crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
 }
 
 fn open_with_look(profile: Profile, look: UiProfile) -> App {
@@ -643,7 +643,7 @@ fn installed_log_window_renders_on_gpu() {
     let mut report = Report::new(&before, &db, "Capture".into(), PlayerId(0), None, None);
     report.set_races(&names.iter().enumerate().map(|(i, n)| (PlayerId(i as u8), n.clone())).collect::<Vec<_>>());
     report.mark_winners(Some(true));
-    let colours = crate::viewer::TeamColours::load(&vfs);
+    let colours = crate::shared::team_colours::TeamColours::load(&vfs);
     let size = stock::canvas(profile).as_uvec2();
 
     let mut app = App::new();
@@ -660,7 +660,7 @@ fn installed_log_window_renders_on_gpu() {
         .insert_resource(UiProfile::Armada2)
         .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
         .insert_resource(colours)
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<ButtonInput<KeyCode>>()
         .add_plugins((crate::ui::theme::ThemePlugin, AdmiralsLogPlugin))
         .add_systems(Update, aim_log.before(GameSet::Ui));
@@ -1166,7 +1166,7 @@ fn build_rows_sort_and_battles_group_losses_close_in_time() {
 }
 
 /// A mount with the layout and the given pictures (each a plain picture of its size).
-fn layout_mount_with_art(layout: &str, art: &[(&str, u32, u32)]) -> crate::viewer::Mounted {
+fn layout_mount_with_art(layout: &str, art: &[(&str, u32, u32)]) -> crate::shared::mounted::Mounted {
     let dir = std::env::temp_dir().join(format!("sta64_adlog_art_{}_{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
@@ -1177,7 +1177,7 @@ fn layout_mount_with_art(layout: &str, art: &[(&str, u32, u32)]) -> crate::viewe
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         image::RgbaImage::from_pixel(*w, *h, image::Rgba([200, 150, 100, 255])).save(&path).unwrap();
     }
-    crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
+    crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
 }
 
 fn open_screen_with_art(profile: Profile, tab: Tab, layout: &str, art: &[(&str, u32, u32)]) -> App {

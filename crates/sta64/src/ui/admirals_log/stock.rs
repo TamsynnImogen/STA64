@@ -212,7 +212,7 @@ pub(super) fn press_art(mut buttons: Query<(&WidgetState, &PressArt, &mut ImageN
 pub(super) struct Frame<'a> {
     pub theme: &'a Theme,
     pub strings: Option<&'a Strings>,
-    pub colours: &'a crate::viewer::TeamColours,
+    pub colours: &'a crate::shared::team_colours::TeamColours,
     pub vfs: Option<&'a sta_vfs::Vfs>,
     pub images: Option<&'a mut Assets<Image>>,
     pub art: &'a mut LogArt,

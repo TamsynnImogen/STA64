@@ -4,7 +4,9 @@ use bevy::{prelude::*, ui::RelativeCursorPosition};
 use sta_content::fire_arcs::CustomArc;
 
 use super::{StockState, info::SystemIcon, weapon_icons::WeaponIcon};
-use crate::{render::units::to_bevy, sim_link::SimEntities, ui::hud::HudFeed};
+use crate::render::units::to_bevy;
+use crate::sim_link::SimEntities;
+use crate::ui::hud::HudFeed;
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(in crate::ui::hud) fn draw(

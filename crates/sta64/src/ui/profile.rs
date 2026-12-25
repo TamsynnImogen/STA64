@@ -8,7 +8,7 @@ use sta_content::Profile as GameProfile;
 use sta_vfs::Vfs;
 
 use crate::app::GameSet;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 use super::theme::{self, Theme};
 

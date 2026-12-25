@@ -60,9 +60,9 @@ use super::presentation::{BridgeState, CineractiveState, cutscene_running};
 use super::radar_layers::{AdditiveImage, AdditiveImagePlugin};
 use view::{BridgeLive, BridgeView};
 use crate::app::GameSet;
-use crate::media::{BridgeScreen, Movies};
+use crate::shared::movies::{BridgeScreen, MoviesPlaying};
 use crate::sim_link::ContentRes;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The canvas of the scene where the gui cfg sets none.
 pub const CANVAS: Vec2 = Vec2::new(640.0, 480.0);
@@ -364,7 +364,7 @@ pub fn drive(
     mut commands: Commands,
     screen: Option<Res<BridgeScreen>>,
     scene_view: Option<Res<BridgeView>>,
-    movies: Option<Res<Movies>>,
+    movies: Option<Res<MoviesPlaying>>,
     (state, cine): (Res<BridgeState>, Option<Res<CineractiveState>>),
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     hud: Option<Res<HudConfig>>,
@@ -528,8 +528,6 @@ mod tests {
     use super::*;
 
     mod gpu;
-    use crate::media::mission::target_for;
-    use crate::media::{MovieId, MovieTarget, PanelKind, PanelScreen, PlayMovie};
 
     fn gui(text: &str) -> sta_content::GuiLayout {
         let (cfg, warnings) = sta_content::GuiCfg::parse("synthetic.cfg", text);
@@ -681,21 +679,6 @@ f_bridgeBackground_1 = 320 0 320 480
     }
 
     #[test]
-    fn an_armada_i_bridge_movie_goes_to_the_bridge_screen_and_other_movies_keep_their_target() {
-        let mut images = Assets::<Image>::default();
-        let bridge = BridgeScreen { image: images.add(Image::default()) };
-        let panel = PanelScreen { image: images.add(Image::default()), kind: PanelKind::Cinematic };
-        // Armada I: the HUD's panel is not used for the call.
-        assert!(matches!(target_for(true, Some(&bridge), Some(&panel)), MovieTarget::Panel(h) if h.id() == bridge.image.id()));
-        assert!(matches!(target_for(true, Some(&bridge), None), MovieTarget::Panel(h) if h.id() == bridge.image.id()));
-        // Armada II: the HUD's panel, or full screen when it has none.
-        assert!(matches!(target_for(true, None, Some(&panel)), MovieTarget::Panel(h) if h.id() == panel.image.id()));
-        assert!(matches!(target_for(true, None, None), MovieTarget::Fullscreen));
-        // A full-screen request stays full screen (the bridge screen is for the bridge call only).
-        assert!(matches!(target_for(false, Some(&bridge), Some(&panel)), MovieTarget::Fullscreen));
-    }
-
-    #[test]
     fn the_mode_follows_the_scene_flag_and_the_art() {
         assert_eq!(mode(true, true), Mode::Framed);
         assert_eq!(mode(true, false), Mode::Fullscreen);
@@ -771,7 +754,7 @@ f_bridgeBackground_1 = 320 0 320 480
 
     fn app(shown: bool, race: Option<i32>) -> (App, Handle<Image>) {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<Movies>().init_resource::<BridgeArt>().init_resource::<BridgeOverlay>().init_resource::<BridgeLive>();
+        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<MoviesPlaying>().init_resource::<BridgeArt>().init_resource::<BridgeOverlay>().init_resource::<BridgeLive>();
         app.insert_resource(BridgeState { race, shown, ..default() });
         app.world_mut().spawn((Window { resolution: (1920u32, 1080u32).into(), ..default() }, PrimaryWindow));
         let handle = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
@@ -781,7 +764,7 @@ f_bridgeBackground_1 = 320 0 320 480
     }
 
     fn play(app: &mut App, image: &Handle<Image>) {
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(image.clone()), skippable: false, plays: 1 });
+        app.insert_resource(MoviesPlaying { busy: true, panels: vec![image.id()] });
         app.update();
     }
 
@@ -893,7 +876,7 @@ f_bridgeBackground_2 = 213 240 427 240
         assert_eq!(app.world().resource::<BridgeOverlay>().built.as_ref().map(|b| b.mode), Some(Mode::Fullscreen));
         assert_eq!(overlay_nodes(&mut app).len(), 1);
         // The clip ends: the overlay is gone.
-        app.world_mut().resource_mut::<Movies>().stop_for_test();
+        app.insert_resource(MoviesPlaying::default());
         app.update();
         assert!(app.world().resource::<BridgeOverlay>().entity.is_none());
     }
@@ -914,7 +897,7 @@ f_bridgeBackground_2 = 213 240 427 240
 
     /// An app with the frame art, the camera pair of the screen and the map's two cameras.
     fn scene(on_screen: bool, cineractive: bool) -> (App, Handle<Image>, Tmp) {
-        use crate::map::BackgroundCamera;
+        use crate::shared::camera::BackgroundCamera;
         use bevy::camera::visibility::RenderLayers;
         let (vfs, tmp) = mount(&[("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\n".to_vec()), ("textures/rgb/tile.tga", tga())]);
         let (mut app, clip) = app(true, Some(1));
@@ -966,7 +949,7 @@ f_bridgeBackground_2 = 213 240 427 240
             assert_eq!(target.as_image().map(Handle::id), Some(view_image(&app)));
         }
         // The screen's cameras are not taken for the player's.
-        assert_eq!(app.world_mut().query_filtered::<Entity, crate::map::MainCamera>().iter(app.world()).count(), 1);
+        assert_eq!(app.world_mut().query_filtered::<Entity, crate::shared::camera::MainCamera>().iter(app.world()).count(), 1);
         // `ShowBridgeScene(false)`: the cutscene fills the window again.
         app.world_mut().resource_mut::<BridgeState>().shown = false;
         app.update();
@@ -983,7 +966,7 @@ f_bridgeBackground_2 = 213 240 427 240
         app.update();
         assert_eq!(opening(&mut app), Some(clip.id()));
         assert_eq!(active(&mut app), [false, false]);
-        app.world_mut().resource_mut::<Movies>().stop_for_test();
+        app.insert_resource(MoviesPlaying::default());
         app.update();
         assert_eq!(opening(&mut app), Some(clip.id()), "the clip's last frame stays");
 
@@ -1050,7 +1033,7 @@ f_bridgeBackground_2 = 213 240 427 240
     }
 
     #[test]
-    fn a_transient_failure_is_retried_and_a_data_failure_is_kept_and_the_art_resets_on_remount() {
+    fn a_transient_failure_is_retried_and_a_data_failure_is_kept() {
         let (vfs, _t) = mount(&[("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec()), ("textures/rgb/tile.tga", tga())]);
         let layout = gui(CFG);
         let mut images = Assets::<Image>::default();
@@ -1064,11 +1047,5 @@ f_bridgeBackground_2 = 213 240 427 240
         // A prefix the cfg lacks is a data failure: remembered.
         assert!(art.get("k_", Some(&layout), Some(&vfs), &mut images).is_none());
         assert!(art.by_prefix.contains_key("k_"));
-        // A remount (the flow's cache invalidation) drops it all.
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins).insert_resource(Mounted(vfs)).insert_resource(art);
-        app.add_systems(Update, crate::game::flow::invalidate_mount_caches);
-        app.update();
-        assert!(app.world().resource::<BridgeArt>().by_prefix.is_empty());
     }
 }

@@ -65,7 +65,7 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
@@ -74,7 +74,9 @@ use sta_sim::{SimEvent, Sim, TeamId, WorldView};
 
 use super::LocalRace;
 use super::flow::{ActiveMatch, LeaveMatch};
-use crate::shared::run::{MatchFogLifted, MissionRunning};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::mission_run::MissionRun;
+use crate::shared::run::{MatchFogLifted, MatchMap, MissionRunning};
 use crate::app::{AppState, GameSet};
 use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
@@ -348,26 +350,6 @@ impl Shared {
     }
 }
 
-/// The running mission, from the start request to the debrief.
-#[derive(Resource, Debug, Clone, PartialEq)]
-pub struct MissionRun {
-    pub campaign: String,
-    pub mission: usize,
-    /// `InGame` was reached (a failed load never gets here, and records nothing).
-    pub began: bool,
-    /// What the script ended the mission with.
-    pub outcome: Option<MissionOutcome>,
-    /// The sim tick the mission closes at (the script's delay after its end).
-    pub close_at: Option<u64>,
-    /// `LeaveMatch` was written.
-    pub leaving: bool,
-    /// Script errors already looked at (see [`is_fault`]).
-    pub errors_seen: usize,
-    /// The names of the unbound and unsupported uses behind a loss, when the mission ended in a
-    /// loss after any: it is blocked, not lost (`sta_mission::blocked`).
-    pub blocked: Option<String>,
-}
-
 /// Whether a script error is a fault that ends the script's callback (so a cineractive it would
 /// have ended may never end): every error but an edit the sim rejected, which is reported and
 /// does not raise.
@@ -423,6 +405,7 @@ fn on_start_mission(
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
     commands.insert_resource(MatchFogLifted::default());
+    commands.insert_resource(MatchMap(launch.map.clone()));
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }

@@ -41,7 +41,7 @@ use sta_sim::present::{Arg, Presentation, Spot};
 
 use crate::sim_link::{SimLink, SimMsg};
 use crate::ui::presentation::{ScriptReply, Unhandled};
-use crate::viewer::Orbit;
+use crate::shared::camera::Orbit;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
 pub use crate::shared::camera::{CinematicCamera, Pose, camera_translation, pose_looking};
@@ -265,9 +265,10 @@ impl Plugin for CinematicCameraPlugin {
             // After the map's pan and orbit systems, so the shot, not the player's input
             // of this frame, is what is drawn.
             .add_systems(Update, (
-                // The camera's Home key and a new map's own view win over a script's shot of the same frame.
-                consume.before_weak(crate::map::input).before_weak(crate::map::MapRebuild),
-                hold.after(crate::viewer::orbit_camera),
+                // The map's own systems come after this one: its Home key and a new map's view win over a script's shot
+                // of the same frame (ordered in `map`).
+                consume,
+                hold.after(crate::shared::camera::OrbitCamera),
             ).chain().after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
     }
 }

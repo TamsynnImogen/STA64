@@ -268,7 +268,14 @@ impl Ellipse {
         let (lx, lz) = self.local((p.x - self.centre.x, p.z - self.centre.z))?;
         let scaled = |l: Fixed, a: Fixed| -> Option<i64> {
             (a > Fixed::ZERO).then_some(())?;
-            i64::try_from((i128::from(l.to_bits()) << 32) / i128::from(a.to_bits())).ok()
+            // The low zero bits a semi-axis has (a whole number has 32) spare shifting by them, and
+            // most quotients the 128-bit division.
+            let spare = a.to_bits().trailing_zeros().min(32);
+            let (l, a, shift) = (l.to_bits(), a.to_bits() >> spare, 32 - spare);
+            if (l << shift) >> shift == l {
+                return Some((l << shift) / a);
+            }
+            i64::try_from((i128::from(l) << shift) / i128::from(a)).ok()
         };
         Some((scaled(lx, self.radii.0)?, scaled(lz, self.radii.1)?))
     }
@@ -294,13 +301,31 @@ pub fn inside_unit((ux, uz): (i64, i64)) -> bool {
 /// coordinate does not fit (it touches nothing) or a semi-axis is not positive. At dead centre
 /// the direction is the ellipse's own x axis.
 fn centre_line_contact(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<(i128, i128)> {
+    let (distance, norm) = centre_line(p, ellipse)?;
+    // The outline's distance from the centre in `p`'s direction: |p - c| / |u|.
+    let outline = if norm == 0 { i128::from(ellipse.radii.0.to_bits()) } else { (distance << 32) / norm };
+    Some((distance, outline + i128::from(radius.to_bits())))
+}
+
+/// The distance of `p` from the centre and the length of [`Ellipse::unit`], raw 32.32 bits, for
+/// [`centre_line_contact`].
+fn centre_line(p: Vec3, ellipse: &Ellipse) -> Option<(i128, i128)> {
     let (wx, wz) = (i128::from((p.x - ellipse.centre.x).to_bits()), i128::from((p.z - ellipse.centre.z).to_bits()));
     let distance = i128::try_from((wx.unsigned_abs().pow(2).checked_add(wz.unsigned_abs().pow(2))?).isqrt()).ok()?;
     let (ux, uz) = ellipse.unit(p)?;
     let norm = i128::try_from((u128::from(ux.unsigned_abs()).pow(2) + u128::from(uz.unsigned_abs()).pow(2)).isqrt()).ok()?;
-    // The outline's distance from the centre in `p`'s direction: |p - c| / |u|.
-    let outline = if norm == 0 { i128::from(ellipse.radii.0.to_bits()) } else { (distance << 32) / norm };
-    Some((distance, outline + i128::from(radius.to_bits())))
+    Some((distance, norm))
+}
+
+/// Whether the distance [`centre_line_contact`] gives is at least its contact distance, without the
+/// division: `floor(a / n) <= g` is `a < (g + 1) * n`.
+fn clear_along_centre_line(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
+    let Some((distance, norm)) = centre_line(p, ellipse) else { return true };
+    let gap = distance - i128::from(radius.to_bits());
+    if norm == 0 {
+        return gap >= i128::from(ellipse.radii.0.to_bits());
+    }
+    gap >= 0 && (gap + 1).checked_mul(norm).is_none_or(|most| distance << 32 < most)
 }
 
 /// Whether a round body of `radius` at `p` lies beyond `ellipse`'s bounding circle along X or Z:
@@ -312,10 +337,35 @@ fn beyond_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
     off(p.x - ellipse.centre.x) || off(p.z - ellipse.centre.z)
 }
 
+/// What the circles round the ellipse and in it say of a body of `radius` at `p`: `Some(true)`
+/// clear of the outer one, `Some(false)` within the inner one, `None` between the two. Both leave
+/// a unit to spare, more than the rounding of [`centre_line_contact`] comes to: its outline
+/// distance is off by at most about `r * r / (d * 2^30)` for a longer semi-axis `r` and a body at
+/// `d`, which the bounds on the two here keep below a quarter of a unit. That takes a heading of
+/// length one, which every ellipse has.
+fn by_circles(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<bool> {
+    let raw = |v: Fixed| i128::from(v.to_bits());
+    let one = raw(Fixed::ONE);
+    let square = |v: i128| v.unsigned_abs().pow(2);
+    let (long, short) = (raw(ellipse.bounding_radius()), raw(ellipse.radii.0.min(ellipse.radii.1)));
+    if short < one || long > one << 16 || radius < Fixed::ZERO {
+        return None;
+    }
+    let distance2 = square(raw(p.x - ellipse.centre.x)).checked_add(square(raw(p.z - ellipse.centre.z)))?;
+    if distance2 < square(16 * one) {
+        return None;
+    }
+    if distance2 >= square(long + raw(radius) + one) {
+        return Some(true);
+    }
+    (distance2 < square(short + raw(radius) - one)).then_some(false)
+}
+
 /// Whether a round body of `radius` at `p` keeps clear of `ellipse` ([`push_from_ellipse`]'s
 /// contact): touching keeps clear.
 pub fn clear_of_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
-    beyond_ellipse(p, radius, ellipse) || centre_line_contact(p, radius, ellipse).is_none_or(|(distance, contact)| distance >= contact)
+    beyond_ellipse(p, radius, ellipse)
+        || by_circles(p, radius, ellipse).unwrap_or_else(|| clear_along_centre_line(p, radius, ellipse))
 }
 
 /// How far a disc of `radius` at `p` must move to clear `ellipse`, in XZ; zero when it does not
@@ -795,6 +845,46 @@ mod tests {
             }
             assert_eq!(beyond, 121 * 121 - 93 * 93);
         }
+    }
+
+    /// The quick answers are those of the contact along the centre line, on long, short, small and
+    /// large ellipses and close to their outlines above all.
+    #[test]
+    fn a_body_is_clear_of_an_ellipse_as_the_centre_line_says() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut below = |n: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 1) as i64 % n
+        };
+        let one = Fixed::ONE.to_bits();
+        let (mut quick, mut clear) = (0, 0);
+        for round in 0..200_000 {
+            let size = [40, 400, 4_000, 60_000][round % 4] * one;
+            let mut axis = || Fixed::from_bits(if round % 3 == 0 { below(size) >> 32 << 32 } else { below(size) });
+            let radii = (axis(), axis());
+            let turned = (Fixed::from_int(3) / f(5), Fixed::from_int(4) / f(5));
+            let e = Ellipse { centre: at(700, -300), radii, heading: [(Fixed::ZERO, Fixed::ONE), turned][round / 4 % 2] };
+            let radius = Fixed::from_bits(below(200 * one));
+            // Out from the centre to the contact, and up to two units to either side of it.
+            let (dx, dz) = (Fixed::from_bits(below(2 * size) - size), Fixed::from_bits(below(2 * size) - size));
+            let far = Vec3 { x: e.centre.x + dx, y: Fixed::ZERO, z: e.centre.z + dz };
+            let mut points = vec![far];
+            if let Some((distance, contact)) = centre_line_contact(far, radius, &e).filter(|c| c.0 > 0) {
+                let near = contact + i128::from(below(4 * one) - 2 * one);
+                let to = |d: Fixed| Fixed::from_bits((i128::from(d.to_bits()) * near / distance) as i64);
+                points.push(Vec3 { x: e.centre.x + to(dx), y: Fixed::ZERO, z: e.centre.z + to(dz) });
+            }
+            for p in points {
+                let exact = centre_line_contact(p, radius, &e).is_none_or(|(distance, contact)| distance >= contact);
+                assert_eq!(clear_of_ellipse(p, radius, &e), exact, "{p:?} {radius:?} {e:?}");
+                assert_eq!(clear_along_centre_line(p, radius, &e), exact, "{p:?} {radius:?} {e:?}");
+                quick += u32::from(by_circles(p, radius, &e).is_some());
+                clear += u32::from(exact);
+            }
+        }
+        assert!(quick > 100_000 && (100_000..300_000).contains(&clear), "{quick} {clear}");
     }
 
     /// A disc leaves an ellipse along the line from its centre, to the outline grown by its

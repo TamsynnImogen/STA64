@@ -85,7 +85,7 @@ fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image 
         .insert_resource(BridgeState { race: Some(1), shown: true, ..default() })
         .insert_resource(CineractiveState { on: live, skippable: false })
         .init_resource::<view::BridgeLive>()
-        .init_resource::<Movies>()
+        .init_resource::<MoviesPlaying>()
         .init_resource::<BridgeArt>()
         .init_resource::<BridgeOverlay>();
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
@@ -119,7 +119,7 @@ fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image 
     }
     app.world_mut().spawn((Camera2d, bevy::ui::IsDefaultUiCamera, Camera { clear_color: ClearColorConfig::Custom(Color::srgb(0.0, 0.0, 1.0)), ..default() }, RenderTarget::from(target.clone()), Msaa::Off));
     if !live {
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(handle), skippable: false, plays: 1 });
+        app.insert_resource(MoviesPlaying { busy: true, panels: vec![handle.id()] });
     }
     app.finish();
     app.cleanup();

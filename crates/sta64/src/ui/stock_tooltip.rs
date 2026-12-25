@@ -77,7 +77,7 @@ use super::profile::UiProfile;
 use super::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
 use super::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Widest line of the text, in virtual units. Read from the executable, static; measured at one window size.
 pub const TIP_WRAP_UNITS: f32 = 550.0;

@@ -211,6 +211,20 @@ fn near_leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
     }
 }
 
+/// [`leg_keeps_clear`] both ways between two points that keep clear of `shape` ([`keeps_clear`])
+/// themselves.
+pub(crate) fn leg_between_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    match *shape {
+        Shape::Solid(Solid::Sphere { centre, radius }) => {
+            leg_clear_of_circle((raw(a.x), raw(a.z)), (raw(b.x), raw(b.z)), (raw(centre.x), raw(centre.z)), raw(radius) + raw(reach)).unwrap_or(false)
+        }
+        // Exact arithmetic answers the same from either end.
+        Shape::Solid(Solid::Box { .. }) => near_leg_keeps_clear(a, b, shape, reach),
+        // An outline is tested at points along the leg, counted from its start.
+        Shape::Ellipse(_) => leg_keeps_clear(a, b, shape, reach) && leg_keeps_clear(b, a, shape, reach),
+    }
+}
+
 /// Stop a movement leg at its first obstacle contact. Existing overlaps are
 /// handled by separation, which also lets ships leave a spawn or berth.
 pub(crate) fn stop_at_solid(origin: Vec3, target: Vec3, solid: &Shape, radius: Fixed) -> Option<Vec3> {

@@ -60,16 +60,16 @@ pub const MENU_Z: i32 = 960;
 
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
-use crate::diagnostics::Diagnostics;
+use crate::shared::diagnostics::Diagnostics;
 use crate::shared::settings::Settings;
 use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
 use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
-use crate::game::flow::LeaveMatch;
+use crate::shared::run::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::theme::{ButtonClicked, Dropdown, KitFocus, Theme, ThemePlugin, kit_button, kit_text};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Open the in-game menu. The HUD's menu button (UI-20) writes this; so does Esc.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,10 +622,10 @@ fn rebuild(
     controls: Res<options::controls::ControlsDraft>,
     controls_render: Res<options::controls::ControlsRender>,
     strings: Option<Res<Strings>>,
-    mission: Option<Res<crate::game::mission_host::MissionRun>>,
+    mission: Option<Res<crate::shared::run::MissionRunning>>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
-    (availability, net, admirals_log): (Option<Res<crate::save::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
+    (availability, net, admirals_log): (Option<Res<crate::shared::saves::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
     (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<ScreensCamera>>),
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
@@ -679,7 +679,7 @@ fn keys_and_requests(
     bindings: Option<Res<KeyBindings>>,
     mut requests: MessageReader<OpenInGameMenu>,
     mut menu: ResMut<InGameMenu>,
-    outcome: crate::game::MatchOutcome,
+    outcome: crate::shared::outcome::MatchOutcome,
     (drag, hud, path): (Option<ResMut<crate::input::select::Drag>>, Option<ResMut<crate::ui::hud::HudState>>, Option<ResMut<crate::input::where_point::WaypointPath>>),
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
@@ -800,7 +800,7 @@ fn pause_key(
     bindings: Option<Res<KeyBindings>>,
     menu: Res<InGameMenu>,
     net: Option<Res<NetworkedMatch>>,
-    game: Option<Res<crate::game::net_match::NetGame>>,
+    game: Option<Res<crate::shared::run::NetGameRunning>>,
     mut paused: ResMut<PlayerPause>,
 ) {
     if menu.open || net.is_some() || game.is_some() {
@@ -815,7 +815,7 @@ fn pause_key(
     }
 }
 
-fn pause(menu: Res<InGameMenu>, player: Res<PlayerPause>, net: Option<Res<NetworkedMatch>>, game: Option<Res<crate::game::net_match::NetGame>>, clock: Option<ResMut<AnimClock>>) {
+fn pause(menu: Res<InGameMenu>, player: Res<PlayerPause>, net: Option<Res<NetworkedMatch>>, game: Option<Res<crate::shared::run::NetGameRunning>>, clock: Option<ResMut<AnimClock>>) {
     let Some(mut clock) = clock else { return };
     // A lockstep match (INT-M5's `NetGame`, or whoever inserts the marker) never waits for a menu.
     let want = (menu.open || player.0) && net.is_none() && game.is_none();
@@ -836,13 +836,13 @@ fn reset(mut menu: ResMut<InGameMenu>, clock: Option<ResMut<AnimClock>>, mut tab
 
 /// The options panel's volumes reach the mixer: `Settings` (0..=100) to `Volumes` (0..=1).
 /// The front end's sliders wrote to `Settings` and saved it, but nothing read it.
-pub(crate) fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::Volumes>>) {
+pub(crate) fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::shared::sound::Volumes>>) {
     let Some(mut v) = volumes else { return };
     if !settings.is_changed() {
         return;
     }
     let level = |n: f32| (n / 100.0).clamp(0.0, 1.0);
-    let want = crate::audio::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ui: level(settings.button_volume) };
+    let want = crate::shared::sound::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ui: level(settings.button_volume) };
     if *v != want {
         *v = want;
     }

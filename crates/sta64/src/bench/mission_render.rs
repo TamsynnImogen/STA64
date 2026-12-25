@@ -676,7 +676,7 @@ pub fn sample(world: &mut World) -> serde_json::Value {
     let bridge = world.get_resource::<BridgeState>().cloned().unwrap_or_default();
     let overlay = world.get_resource::<crate::ui::bridge_scene::BridgeOverlay>().and_then(|o| o.drawn());
     let movies = world.get_resource::<crate::media::Movies>().map(|m| {
-        let bridge_panel = world.get_resource::<crate::media::BridgeScreen>().is_some_and(|s| m.panel_busy_for(&s.image));
+        let bridge_panel = world.get_resource::<crate::media::BridgeScreen>().is_some_and(|s| world.resource::<crate::shared::movies::MoviesPlaying>().panel_busy_for(&s.image));
         json!({ "busy": m.busy(), "fullscreen": m.fullscreen_busy(), "panel": m.panel_busy(), "bridge_screen": bridge_panel })
     });
     let cam = world.get_resource::<crate::input::camera_cinematic::CinematicCamera>().map(|c| json!({ "locked": c.locked, "shots": c.shots, "shot_placed": c.model.shot_placed }));

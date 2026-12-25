@@ -40,6 +40,8 @@ pub use ui::{UiContext, UiSound, UiSoundPlugin, UiSounds};
 pub use voices::{VoiceConfig, VoiceNames, VoicePlugin};
 
 use crate::app::{GameSet, Mode};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::sound::{ReportsSoundLengths, SoundMute, SoundStarted};
 use crate::sim_link::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
 
 /// Turns a bare sound name into decoded audio.
@@ -107,25 +109,6 @@ pub struct AudioTestTones(pub bool);
 
 #[derive(Resource)]
 pub struct Resolver(pub Box<dyn SoundResolver>);
-
-/// What became of a sound request: the clip's length once it was resolved and handed to
-/// the backend, `None` when it resolved to nothing or the bus dropped it. A mission waiting for
-/// its message to end (`IsAudioMessageDone`) is answered from this (`ui::presentation`); the
-/// length is the clip's own (frames over sample rate), so it is the time the player hears.
-#[derive(Message, Debug, Clone, PartialEq)]
-pub struct SoundStarted {
-    pub name: String,
-    pub bus: Bus,
-    pub seconds: Option<f32>,
-    /// The stream's mission handle, for AudioMessage or script music.
-    pub script_id: Option<u32>,
-}
-
-/// Inserted by [`AudioPlugin`]: the audio layer reports [`SoundStarted`] for every request, so a
-/// mission's message ends when its clip does. Without it (a build with no audio layer) a message
-/// ends at once.
-#[derive(Resource, Debug, Default)]
-pub struct ReportsSoundLengths;
 
 /// The real resolver (CON-10): file names and event names through the install's
 /// sound tables, decoded once and cached. Owns its own mount of the install
@@ -305,41 +288,6 @@ fn remount_sound(mounted: Res<crate::viewer::Mounted>, mut resolver: ResMut<Reso
     fresh.race = resolver.0.race();
     commands.insert_resource(fresh.ui_sounds());
     resolver.0 = Box::new(fresh);
-}
-
-/// A mission script's `MuteSounds(f)`: a linear multiplier on every sound the game makes (world
-/// and effect sounds, event voices, the ambient music) except the script's own streams
-/// (`AudioMessage`, `PlayMusic`), which stay at full level. Read from the Armada II executable,
-/// static: every sound's volume is its class volume times this unless it is a script stream; the
-/// engine's only writer is the script call, which the stock scripts pair with an un-mute. STA64
-/// resets it when the front end is entered. A movie's sound is on the UI bus too and so exempt
-/// (inferred, not measured: the mute exists to make room for the narration and the movie). STA64
-/// deviation: the HUD's click and error sounds are on the UI bus as well and are not scaled either.
-/// Applied to Armada I and the Fleet Operations family
-/// as well: not established there. Not measured on the running original.
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct SoundMute(pub f32);
-
-impl Default for SoundMute {
-    fn default() -> Self {
-        Self(1.0)
-    }
-}
-
-impl SoundMute {
-    /// Sets the multiplier from a script's argument; a value that is not a number is ignored and
-    /// one outside 0 to 1 is held to it (a bus cannot be louder than the user set it).
-    pub fn set(&mut self, factor: f32) {
-        if factor.is_finite() {
-            self.0 = factor.clamp(0.0, 1.0);
-        }
-    }
-
-    /// The volumes the buses play at: the music, effect and voice buses carry the sounds the
-    /// multiplier applies to; the UI bus carries the script's streams (and menu clicks) and is exempt.
-    fn apply(self, v: &Volumes) -> Volumes {
-        Volumes { music: v.music * self.0, sfx: v.sfx * self.0, voice: v.voice * self.0, ..*v }
-    }
 }
 
 fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<Volumes>>) {

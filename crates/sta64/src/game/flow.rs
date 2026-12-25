@@ -33,7 +33,7 @@ use sta_sim::setup::{Control, GameSetup};
 
 use super::{LocalRace, MatchOutcome, SkirmishCfg};
 use crate::app::{AppState, GameSet, UiStep};
-use crate::shared::run::MatchFogLifted;
+use crate::shared::run::{MatchFogLifted, MatchMap};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::frontend::loading_stock::StockLoadScreen;
 use crate::frontend::scene::{MenuMap, MenuSceneConfig};
@@ -44,7 +44,7 @@ use crate::ui::notices::{Notice, Severity};
 use crate::viewer::{Mounted, TeamColours};
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::run::{Flow, match_running};
+pub use crate::shared::run::{Flow, LeaveMatch, match_running};
 
 /// The match being started or played, from the setup screen.
 #[derive(Resource, Debug, Clone)]
@@ -65,10 +65,6 @@ pub struct ActiveMatch {
 /// The mount's palette to restore after an Instant Action colour choice.
 #[derive(Resource)]
 struct MatchPaletteBackup(Option<TeamColours>);
-
-/// Leave the match for the front end.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LeaveMatch;
 
 /// The scene the front end opens each time it is entered.
 #[derive(Resource, Clone)]
@@ -283,6 +279,7 @@ fn on_start(
     commands.insert_resource(MapSeat(local.map(|p| p.0)));
     let (fog_lifted, shroud_lifted) = fog.lifted();
     commands.insert_resource(MatchFogLifted { fog: fog_lifted, shroud: shroud_lifted });
+    commands.insert_resource(MatchMap(setup.map.name.clone()));
     commands.insert_resource(ActiveMatch { setup, local, speed, fog, mcp_seat, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }
@@ -418,6 +415,7 @@ fn clear_match(
     }
     commands.remove_resource::<ActiveMatch>();
     commands.remove_resource::<MatchFogLifted>();
+    commands.remove_resource::<MatchMap>();
     if let Some(palette) = palette {
         if let Some(original) = &palette.0 {
             commands.insert_resource(original.clone());

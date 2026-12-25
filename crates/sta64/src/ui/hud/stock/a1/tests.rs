@@ -462,7 +462,7 @@ fn absent_identity_colours_use_black_and_the_class_has_its_panel_piece() {
 #[test]
 fn status_uses_authored_tracks_and_live_shield_and_team_tints() {
     use super::info::LiveTint;
-    use crate::viewer::TeamColours;
+    use crate::shared::team_colours::TeamColours;
 
     let mut app = app(4.0 / 3.0);
     let extras = "infoSingleRaceIconArea=34 13 60 13\ninfoSingleRaceIconDisplayArea=55 13 19 13\ninfoSingleShieldBarDisableColor=0.2 0.3 0.4\n";
@@ -568,8 +568,8 @@ fn menu_opens_the_in_game_menu_and_comm_does_nothing() {
 
 #[test]
 fn the_network_comm_button_can_change_diplomacy_and_gift_with_no_ship_selected() {
-    use crate::cheats::input::CheatInput;
-    use crate::game::net_match::ChatTarget;
+    use crate::shared::text_entry::CheatInput;
+    use crate::shared::text_entry::ChatTarget;
     use crate::ui::hud::stock::buttons::PanelButton;
     use crate::ui::ingame_menu::NetworkedMatch;
     use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
