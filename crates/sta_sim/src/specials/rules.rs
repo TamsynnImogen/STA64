@@ -166,3 +166,17 @@ pub(crate) fn untargeted_special_asks_reach(profile: Profile) -> bool {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }
+
+/// A paused craft's whole update is skipped: it neither moves nor turns and keeps its speed, and its special energy, its
+/// cloaking device, its repairs, its crew and its own work stand still ([`super::Specials::update_skipped`]).
+pub(crate) fn pause_skips_update(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen: the craft stops, and the rest runs on.
+        Profile::Native => false,
+        // INTERIM: the craft stops, and the rest runs on. The original skips the whole update here too (read from the
+        // executable, static).
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; Fleet Operations 3.x derived.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}

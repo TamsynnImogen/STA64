@@ -134,7 +134,7 @@ fn frame(name: &str, arrangement: Arrangement, tonemapping: Tonemapping, layers:
         .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return None;
     }
@@ -157,7 +157,7 @@ fn objects_cover_the_fog_and_shroud_layers_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let Some((under, pose)) = frame("under-the-scene", Arrangement::Ground, Tonemapping::None, true) else { return };
     let px = |img: &image::RgbaImage, p: Vec3| {
         let (x, y) = project(&pose, p);

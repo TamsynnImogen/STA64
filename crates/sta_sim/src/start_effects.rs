@@ -284,7 +284,10 @@ impl Sim {
         let mut first_pending: Vec<(EntityId, u8)> = self.start_effects.rows.iter()
             .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
         first_pending.sort_unstable();
+        let paused = self.specials.skipped_updates(db.profile(), self.clock);
         let off: Vec<bool> = self.start_effects.rows.iter().map(|r| {
+            // Put off already.
+            if paused.binary_search(&r.id).is_ok() { return false }
             let (Act::Replace(hp) | Act::ReplaceCycle(hp)) = r.act else { return false };
             if !self.hook_instant_rule(db, r.id, hp) || self.queue_holds_replacement(db, r.id, usize::from(hp)) {
                 return false;
@@ -304,6 +307,21 @@ impl Sim {
             }
             self.start_effects.rows.sort_unstable();
         }
+    }
+
+    /// The replacement weapons of a paused craft stand still like its others ([`Sim::hold_weapon_waits`]): their rows
+    /// are put off by the tick.
+    fn hold_paused_replacements(&mut self, profile: sta_content::Profile) {
+        let paused = self.specials.skipped_updates(profile, self.clock);
+        if paused.is_empty() {
+            return;
+        }
+        for row in &mut self.start_effects.rows {
+            if row.act != Act::Expire && paused.binary_search(&row.id).is_ok() {
+                row.at = row.at.max(self.clock).saturating_add(1);
+            }
+        }
+        self.start_effects.rows.sort_unstable();
     }
 
     /// Whether the replacement weapon at `hardpoint` of `id` runs under the hooks' instant rules
@@ -333,6 +351,7 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
+        self.hold_paused_replacements(db.profile());
         self.put_off_idle_instant_timers(&db);
         let due = self.start_effects.take_due(self.clock);
         // A 4.x cycle row due on the tick the first activation runs, or before it, waits for the

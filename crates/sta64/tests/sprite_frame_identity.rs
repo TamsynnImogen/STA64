@@ -22,8 +22,8 @@
 //! `at 30 cloak <object> on` or timed `camera` lines) and `<name>.ticks` (the frame ticks, comma
 //! separated). Cover a cloaking unit and a nebula seen from inside (the issue's *done when*).
 //!
-//! Opt-in: prints `SKIP` and passes unless `STA64_GPU_TESTS=1`, `STA64_TEST_INSTALL` (and optionally
-//! `STA64_TEST_MOD`) and `STA64_TEST_SPRITE_SCENES` are set; `sta64` exits 77 without a hardware
+//! Opt-in: prints `SKIP` and passes unless `STA64_GPU_TESTS=1`, an install variable
+//! (docs/GATED_TESTS.md) and `STA64_TEST_SPRITE_SCENES` are set; `sta64` exits 77 without a hardware
 //! adapter and the test skips. `STA64_TEST_SPRITE_SIZE` (`WxH`, default 960x540) sets the frame
 //! size; `STA64_TEST_SPRITE_PROFILES` (default `stock,refit`) the render profiles. Frames stay in a temporary directory (kept with `STA64_KEEP_FRAMES=1`, printed), never in
 //! the repository.
@@ -150,15 +150,12 @@ fn real_content_frames_are_byte_equal_through_the_shared_sprite_materials() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU frame tests");
         return;
     }
-    let Ok(install) = std::env::var("STA64_TEST_INSTALL") else {
-        eprintln!("SKIP: STA64_TEST_INSTALL names no install");
-        return;
-    };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let (install, active_mod) = (found.root_string(), found.active_mod);
     let Ok(dir) = std::env::var("STA64_TEST_SPRITE_SCENES") else {
         eprintln!("SKIP: STA64_TEST_SPRITE_SCENES names no directory of scenes");
         return;
     };
-    let active_mod = std::env::var("STA64_TEST_MOD").ok().filter(|m| !m.is_empty());
     let size = std::env::var("STA64_TEST_SPRITE_SIZE")
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))

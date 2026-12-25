@@ -62,7 +62,7 @@ measurement remain manual.
 The install audit is opt-in and ships no game assets:
 
 ```sh
-STA64_TEST_INSTALL=/path/to/install STA64_TEST_MOD='mod name' \
+STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD='mod name' \
   cargo test -p sta64 --lib ui::gui_sprites::tests::installed_button_atlases --jobs 2 -- --nocapture
 ```
 

@@ -1073,6 +1073,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         // Appended in the development format: the teams of effect objects that are gone.
         out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
+        // Appended in the development format: running shield charges.
+        out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1941,6 +1943,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: running shield charges.
+        let (ordnance_rows, rest): (crate::specials::ordnance_effects::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -2192,7 +2200,7 @@ impl Sim {
         if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, radius(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
-        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| crate::combat::invalid_target::units_get_marked(db.profile())) {
             return Err(corrupt("invalid-target marks outside the Armada II family"));
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
@@ -2223,6 +2231,8 @@ impl Sim {
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
         specials.restore_probes(probe_rows, content.as_deref()).ok_or_else(|| corrupt("probe torpedoes"))?;
+        specials.ordnance = crate::specials::ordnance_effects::State::from_rows(ordnance_rows, content.as_deref())
+            .ok_or_else(|| corrupt("ordnance effects"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))

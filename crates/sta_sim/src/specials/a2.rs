@@ -43,6 +43,7 @@ mod targets;
 
 use super::{authored_a1_gate_exit, cloak_lets_special, passes_cloak_hold, rules, weapon_hold};
 use area::area_search;
+pub(super) use channel::{give_shields, shield_room};
 use drain::add_capped;
 pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
@@ -211,6 +212,18 @@ struct Effect {
     weapon: ContentKey,
     status: Status,
     until: Tick,
+}
+
+impl State {
+    /// The waits of the specials and of the granted weapons, by owner: the tick each ends.
+    pub(super) fn weapon_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
+        let granted = self.effects.iter_mut().filter_map(|e| match &mut e.status {
+            Status::Fleet(fleet_ops4::Status::ExtraCooldown) => Some((e.target, &mut e.until)),
+            Status::Fleet(fleet_ops4::Status::GrantCycle(progress)) => Some((e.target, progress.reset_at.as_mut()?)),
+            _ => None,
+        });
+        self.cooling.iter_mut().map(|r| (r.0, &mut r.2)).chain(granted)
+    }
 }
 
 impl Effect {
@@ -459,6 +472,9 @@ impl State {
                     return units.contains(e.target) && e.until >= tick && team != from && e.weapon == ContentKey::NONE
                         && e.until <= tick.saturating_add(crate::combat::boarding::CAPTURE_VIEW);
                 }
+                if e.status == Status::Chant && db.and_then(|db| db.weapon(e.weapon)?.ordnance_effect.as_ref()?.chant()).is_some() {
+                    return units.contains(e.target) && e.until >= tick;
+                }
                 let Some(w) = by_key(e.weapon) else {
                     return false;
                 };
@@ -531,7 +547,13 @@ impl State {
     }
 
     fn record_effect(&mut self, effect: Effect) {
-        if let Some(e) = self.effects.iter_mut().find(|e| {
+        // Every chant on a craft runs its own time and only the oldest counts, so one of another weapon in between
+        // stays in between.
+        if effect.status == Status::Chant
+            && self.effects.iter().rfind(|e| e.target == effect.target && e.status == Status::Chant).is_some_and(|e| e.weapon != effect.weapon)
+        {
+            self.effects.push(effect);
+        } else if let Some(e) = self.effects.iter_mut().rfind(|e| {
             e.target == effect.target && e.status == effect.status && e.weapon == effect.weapon
         }) {
             e.until = e.until.max(effect.until);

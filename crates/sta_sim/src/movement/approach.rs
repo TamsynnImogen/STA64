@@ -441,6 +441,13 @@ impl Warp {
         }
     }
 
+    /// The ramp of `id` stands still for a tick.
+    pub(crate) fn hold_ramp(&mut self, id: EntityId) {
+        if let Some(ramp) = self.ramps.get_mut(id) {
+            ramp.start += 1;
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.on.remove(id);
         self.ramps.remove(id);

@@ -291,7 +291,10 @@ impl<'a> Diplomacy<'a> {
 
     /// `a` may pick `b` on its own: both are seats and a's view of b is Enemy.
     pub fn is_enemy(&self, a: PlayerId, b: PlayerId) -> bool {
-        self.is_seat(a) && self.is_seat(b) && self.view(a, b) == Relation::Enemy
+        match (team_of(self.players, a), team_of(self.players, b)) {
+            (Some(x), Some(y)) => a != b && self.rel.get(a, b).map_or(x != y, |view| view == Relation::Enemy),
+            _ => false,
+        }
     }
 
     /// Unit `a` may pick unit `b` on its own: when either carries the enemy-of-all-unlike flag and
@@ -302,6 +305,17 @@ impl<'a> Diplomacy<'a> {
             return a.class != b.class;
         }
         self.is_enemy(a.owner, b.owner)
+    }
+
+    /// May a unit of `a` be the enemy of one whose owner it takes for `b`, as far as the owners decide it? While any
+    /// unit carries the enemy-of-all-unlike flag they decide nothing.
+    pub(crate) fn owners_may_be_enemies(&self, a: PlayerId, b: PlayerId) -> bool {
+        !self.owners_decide_enemies() || self.is_enemy(a, b)
+    }
+
+    /// Does no unit carry the enemy-of-all-unlike flag, so [`Self::units_enemy`] is [`Self::is_enemy`] of the owners?
+    pub(crate) fn owners_decide_enemies(&self) -> bool {
+        self.unlike.is_empty()
     }
 
     /// Unit `b` counts as unit `a`'s ally: when `a` carries the enemy-of-all-unlike flag and `b`'s

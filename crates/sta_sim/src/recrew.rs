@@ -282,6 +282,12 @@ impl Sim {
                 self.recrew.cancel(id, self.clock);
                 continue;
             }
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                if let Some(row) = self.recrew.rows.get_mut(id).filter(|r| r.resume_at > self.clock) {
+                    row.resume_at += 1;
+                }
+                continue;
+            }
             if !row.on {
                 if self.clock >= row.resume_at {
                     self.recrew.remove(id);

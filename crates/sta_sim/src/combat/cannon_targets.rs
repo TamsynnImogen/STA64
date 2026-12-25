@@ -17,8 +17,9 @@
 use sta_content::{ContentDb, WeaponDef};
 use sta_core::{EntityId, Fixed, PlayerId, Tick};
 
-use crate::{Rng, relations::Diplomacy, view::{Relation, UnitFlags}, world::{Entities, Entity, EntityKind}};
+use crate::{Rng, view::UnitFlags, world::{Entities, Entity, EntityKind}};
 
+use super::target_lists::{TargetLists, findable, names_a_relation};
 use super::weapons::{ArcGate, Weapons, in_fire_reach, squared_3d};
 
 pub(crate) type Record = Vec<((EntityId, u8), Vec<EntityId>)>;
@@ -40,15 +41,14 @@ pub(super) fn spares(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> boo
 
 impl Weapons {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, units: &'a Entities, owner: &'a Entity,
+    pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, lists: &mut TargetLists<'a>, owner: &'a Entity,
         weapon: &WeaponDef,
         // The hardpoint, which `targetLoop` keeps its list under. A weapon without one (a granted weapon) has no such memory.
         mount: Option<u8>, arc: ArcGate, primary: Option<&'a Entity>,
         // Whether a node of the mount can fire at the candidate (`validTargets` and the line of fire): one it cannot
         // fire at takes no place in the count (read from the hooks, static).
         clear: &dyn Fn(&Entity) -> bool,
-        (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
-        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<PlayerId>, seen: Option<&[EntityId]>,
+        derelicts: super::targeting::Derelicts<'_>, seen: Option<&[EntityId]>,
         // Whether a unit's cloak is engaging or disengaging.
         cloak_changes: &dyn Fn(EntityId) -> bool, range: Fixed, affordable: usize, rng: &mut Rng) -> Vec<&'a Entity> {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
@@ -66,38 +66,37 @@ impl Weapons {
         let quota = count - selected.len();
         let changing_counts = super::rules::cannon_counts_a_changing_cloak(db.profile());
         let any_object = finds_any_object(db, weapon);
-        let mut candidates: Vec<_> = units.iter().filter_map(|candidate| {
-            if candidate.id == owner.id || selected.iter().any(|unit| unit.id == candidate.id)
-                || !(is_unit(candidate) && candidate.hull[0] > Fixed::ZERO || any_object && !is_unit(candidate) && candidate.kind != EntityKind::Projectile)
-                || candidate.flags.contains(UnitFlags::DYING) || candidate.is_unfinished()
-                || !arc.allows(owner, candidate.pos)
-            { return None; }
+        let (units, teams, perception) = (lists.units, lists.teams, lists.perception);
+        // What the owner decides about each unit is asked in the lists, the rest here: every test is a pure read, so
+        // the order only sets the cost.
+        let everything: Vec<&'a Entity>;
+        let found: &[&'a Entity] = if any_object {
+            everything = units.iter().filter(|candidate| findable(db, candidate, true) && if names_a_relation(rule.relation) {
+                lists.has_relation(owner.owner, candidate, rule.relation)
+            } else {
+                super::targeting::owner_may_pick(db, owner.owner, candidate, teams, perception, seen, Some(lists.switches))
+            }).collect();
+            &everything
+        } else {
+            lists.for_cannon(owner.owner, rule.relation, seen)
+        };
+        let mut candidates: Vec<_> = found.iter().copied().filter_map(|candidate| {
+            if candidate.id == owner.id || selected.iter().any(|unit| unit.id == candidate.id) || !in_fire_reach(db, owner, candidate, range) {
+                return None;
+            }
             let def = db.unit(candidate.def)?;
-            if def.hidden || def.fleet_policy.ignored_target { return None; }
-            let takes = match rule.relation {
-                mode @ 1..=6 => {
-                    let perceived = perception.get(candidate.id).copied().unwrap_or(candidate.owner);
-                    let relation = diplomacy.view(owner.owner, perceived);
-                    let relation_ok = match mode {
-                        1 => true,
-                        2 => relation != Relation::Ally,
-                        3 => relation != Relation::Enemy,
-                        5 => relation == Relation::Ally,
-                        6 => candidate.owner == owner.owner && relation == Relation::Ally,
-                        _ => relation == Relation::Enemy,
-                    };
-                    let marked = def.invalid_as_target || self.area_marked(candidate.id, owner.owner);
-                    let invalid_ok = match rule.invalid { 1 => true, 2 => marked, _ => !marked };
-                    let cloaked = candidate.flags.contains(UnitFlags::CLOAKED) && !crate::specials::fires_from_full_cloak(db, def)
-                        || changing_counts && cloak_changes(candidate.id);
-                    let cloak_ok = match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked };
-                    relation_ok && invalid_ok && cloak_ok
-                }
-                _ => super::targeting::visible_enemy(db, owner, candidate, diplomacy, perception, seen, Some(switches), derelicts)
+            let takes = if names_a_relation(rule.relation) {
+                let marked = def.invalid_as_target || self.area_marked(candidate.id, owner.owner);
+                let invalid_ok = match rule.invalid { 1 => true, 2 => marked, _ => !marked };
+                let cloaked = candidate.flags.contains(UnitFlags::CLOAKED) && !crate::specials::fires_from_full_cloak(db, def)
+                    || changing_counts && cloak_changes(candidate.id);
+                invalid_ok && match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked }
+            } else {
+                super::targeting::unit_may_pick(db, owner, candidate, teams, perception, derelicts)
                     && !self.screened(owner.id, candidate.id)
-                    && (weapon.base.ignore_valid_as_target == Some(true) || !def.invalid_as_target && !self.invalid_for(candidate.id, owner.owner)),
+                    && (weapon.base.ignore_valid_as_target == Some(true) || !def.invalid_as_target && !self.invalid_for(candidate.id, owner.owner))
             };
-            (takes && in_fire_reach(db, owner, candidate, range) && clear(candidate)).then(|| (candidate, squared_3d(owner.pos, candidate.pos)))
+            (takes && arc.allows(owner, candidate.pos) && clear(candidate)).then(|| (candidate, squared_3d(owner.pos, candidate.pos)))
         }).collect();
         if rule.closest { candidates.sort_unstable_by_key(|(entity, distance)| (*distance, entity.id)); }
         let Some(key) = key.filter(|_| rule.repeat_targets) else {
@@ -157,6 +156,7 @@ mod tests {
     use sta_core::{TeamId, Vec3};
 
     use crate::combat::{damage::Subsystems, targeting::Derelicts};
+    use crate::relations::Diplomacy;
     use crate::switches::SwitchTable;
 
     /// Every profile with the Fleet Operations hooks.
@@ -233,8 +233,10 @@ mod tests {
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let (relations, rows) = (Default::default(), Subsystems::default());
         let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
-        let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
-            (&switches, no_derelicts(&rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen), &|_| meets.changing,
+        let perception = Default::default();
+        let mut lists = TargetLists::new(&db, &units, Diplomacy::new(&seats, &relations).with_unlike(&unlike), &perception, &switches);
+        let hit = weapons.cannon_targets(0, &db, &mut lists, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
+            no_derelicts(&rows), Some(&seen), &|_| meets.changing,
             Fixed::from_int(30), usize::MAX, &mut Rng::new(3));
         !hit.is_empty()
     }
@@ -404,8 +406,8 @@ mod tests {
             spawn(1, 65_536, 0, 0);
             let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
             let relations = Default::default();
-            let hit: Vec<_> = Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
-                (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false,
+            let hit: Vec<_> = Weapons::default().cannon_targets(0, &db, &mut TargetLists::new(&db, &units, Diplomacy::new(&seats, &relations), &Default::default(), &Default::default()), units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
+                no_derelicts(&Default::default()), None, &|_| false,
                 Fixed::from_int(30), usize::MAX, &mut Rng::new(3)).iter().map(|u| u.id).collect();
             assert_eq!(hit, [above, edge], "{profile:?}");
         }
@@ -447,8 +449,8 @@ mod tests {
             let relations = Default::default();
             let mut weapons = Weapons::default();
             for _ in 0..2 {
-                let hit: Vec<_> = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, None, Default::default(), None, &|_| true,
-                    (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false,
+                let hit: Vec<_> = weapons.cannon_targets(0, &db, &mut TargetLists::new(&db, &units, Diplomacy::new(&seats, &relations), &Default::default(), &Default::default()), units.get(source).unwrap(), armament, None, Default::default(), None, &|_| true,
+                    no_derelicts(&Default::default()), None, &|_| false,
                     Fixed::from_int(30), usize::MAX, &mut Rng::new(3)).iter().map(|u| u.id).collect();
                 assert_eq!(hit, [near], "{profile:?}");
             }
@@ -487,8 +489,8 @@ mod tests {
         let diplomacy = Diplomacy::new(&seats, &relations);
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
-        let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, Some(0),
-            Default::default(), None, &|_| true, (&Default::default(), no_derelicts(&Default::default())), diplomacy, &Default::default(), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+        let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &mut TargetLists::new(&db, &units, diplomacy, &Default::default(), &Default::default()), units.get(source).unwrap(), armament, Some(0),
+            Default::default(), None, &|_| true, no_derelicts(&Default::default()), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(&mut weapons, 0), [near]);
         assert_eq!(fire(&mut weapons, 1), [distant]);
         // Visited near first, then distant: the rows are kept sorted by id, which is the reverse.
@@ -524,10 +526,45 @@ mod tests {
         let (source, near, distant) = (spawn(0, 0), spawn(1, 10), spawn(1, 20));
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let relations = Default::default();
-        let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0),
-            Default::default(), None, clear, (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
+        let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &mut TargetLists::new(&db, &units, Diplomacy::new(&seats, &relations), &Default::default(), &Default::default()), units.get(source).unwrap(), armament, Some(0),
+            Default::default(), None, clear, no_derelicts(&Default::default()), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
             .iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(pick(&|_| true), [near]);
         assert_eq!(pick(&|unit| unit.id != near), [distant]);
+    }
+
+    /// An owner without any enemy has no target of its own, but its cannons still find own and allied ships.
+    #[test]
+    fn a_seat_without_an_enemy_still_finds_its_friends() {
+        for profile in HOOKS {
+            let cannon = |mode| {
+                let mut armament = WeaponDef::new(&format!("fixture_mode{mode}"), "cannonimp", WeaponKind::Beam);
+                armament.cannon_targets = Some(CannonTargets { base: 9, extra: 0, primary: false, repeat_targets: false,
+                    self_target: false, closest: false, relation: mode, invalid: 0, cloaked: 0 });
+                armament
+            };
+            let mut craft = UnitDef::new("fighter_fixture", "craft");
+            craft.hull = Fixed::from_int(40);
+            let db = (0..=7).fold(ContentDb::builder(), |db, mode| db.weapon(cannon(mode)))
+                .profile(profile).features(profile.features()).unit(craft).build().unwrap();
+            let craft = db.unit(db.key("fighter_fixture").unwrap()).unwrap();
+            let mut units = Entities::default();
+            let mut spawn = |owner, x| units.spawn(Entity::from_def(craft, db.features(), owner,
+                Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO }, (Fixed::ZERO, Fixed::ONE)));
+            let source = spawn(PlayerId(0), 0);
+            let (own, ally, nobody) = (spawn(PlayerId(0), 5), spawn(PlayerId(1), 10), spawn(crate::world::NEUTRAL, 15));
+            let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0))];
+            let (relations, perception, switches, rows) = (Default::default(), Default::default(), Default::default(), Subsystems::default());
+            let mut lists = TargetLists::new(&db, &units, Diplomacy::new(&seats, &relations), &perception, &switches);
+            assert!(lists.enemies(PlayerId(0), None).is_empty());
+            let expected: [(u8, &[EntityId]); 8] = [(0, &[]), (1, &[own, ally, nobody]), (2, &[nobody]), (3, &[own, ally, nobody]), (4, &[]),
+                (5, &[own, ally]), (6, &[own]), (7, &[])];
+            for (mode, expected) in expected {
+                let armament = db.weapon(db.key(&format!("fixture_mode{mode}")).unwrap()).unwrap();
+                let hit: Vec<_> = Weapons::default().cannon_targets(0, &db, &mut lists, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
+                    no_derelicts(&rows), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut Rng::new(3)).iter().map(|u| u.id).collect();
+                assert_eq!(hit, expected, "{profile:?} hitMode {mode}");
+            }
+        }
     }
 }

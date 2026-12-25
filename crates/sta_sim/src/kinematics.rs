@@ -684,9 +684,15 @@ impl Sim {
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
         let combat_band = self.combat_band();
+        let profile = db.map_or(Profile::default(), |db| db.profile());
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| !self.dying.contains(u.id)) {
+            // It keeps its speed, its turn and its place in a warp entry or exit.
+            if self.specials.update_skipped(profile, u.id, self.clock) {
+                self.approach_warp.hold_ramp(u.id);
+                continue;
+            }
             let a1_mover = armada_one && u.kind == crate::world::EntityKind::Craft
                 && u.stats.max_speed > Fixed::ZERO;
             if !a1_mover && !u.mobile() && !drifts(db, u) {

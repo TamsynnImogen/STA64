@@ -79,9 +79,12 @@ impl Sim {
     /// Engines-off craft keep turning at their rate, without decay.
     pub(crate) fn step_drifting_spin(&mut self) {
         let dt = dt();
-        let armada_one = self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic);
+        let profile = self.content.as_deref().map_or(Profile::default(), |db| db.profile());
+        let armada_one = profile == Profile::Sta1Classic;
         for u in self.units.iter_mut() {
-            if u.kind == EntityKind::Craft && u.flags.contains(UnitFlags::ENGINES_OFF) && u.omega != Fixed::ZERO {
+            if u.kind == EntityKind::Craft && u.flags.contains(UnitFlags::ENGINES_OFF) && u.omega != Fixed::ZERO
+                && !self.specials.update_skipped(profile, u.id, self.clock)
+            {
                 let velocity = armada_one.then(|| self.black_hole_drift.velocity(u));
                 u.heading = rotate_by(u.heading, u.omega * dt);
                 if let Some(velocity) = velocity {

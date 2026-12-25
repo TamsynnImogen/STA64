@@ -573,7 +573,7 @@ fn gpu_a_stock_explosion_draws_through_the_real_pipeline_without_a_render_error(
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the explosion through the real pipeline");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -584,7 +584,7 @@ fn gpu_a_stock_explosion_draws_through_the_real_pipeline_without_a_render_error(
             .disable::<bevy::winit::WinitPlugin>(),
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-        && crate::bench::frames::is_software_adapter(info.device_type, &info.name)
+        && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
     {
         eprintln!("SKIP: only a software adapter is available ({})", info.name);
         return;

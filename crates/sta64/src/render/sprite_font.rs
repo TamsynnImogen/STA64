@@ -2202,7 +2202,7 @@ mod tests {
                 None,
             ),
         ];
-        if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+        if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
             v.push(("env".into(), found.root, found.active_mod));
         }
         v

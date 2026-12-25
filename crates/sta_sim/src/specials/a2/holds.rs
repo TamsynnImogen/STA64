@@ -230,13 +230,21 @@ impl Specials {
             )
     }
 
+    /// A chant ordnance landed on `target`: its factors hold until `until`.
+    pub(in crate::specials) fn begin_chant(&mut self, target: EntityId, source: EntityId, weapon: ContentKey, until: Tick) {
+        self.a2.record_effect(Effect { target, source, weapon, status: Status::Chant, until });
+    }
+
+    /// The chant that counts on `id`: with several, the oldest gives every factor until its time is up (read from the
+    /// executables, static).
     pub(crate) fn a2_chant(&self, db: &ContentDb, id: EntityId, tick: Tick) -> Option<A2Effect> {
         let e = self
             .a2
             .effects
             .iter()
             .find(|e| e.target == id && e.status == Status::Chant && e.until > tick)?;
-        Some(db.weapon(e.weapon)?.a2_special?.effect)
+        let w = db.weapon(e.weapon)?;
+        w.ordnance_effect.as_ref().and_then(|effect| effect.chant()).or_else(|| Some(w.a2_special?.effect))
     }
 
     pub(crate) fn effect_view(

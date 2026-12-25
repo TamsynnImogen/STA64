@@ -40,8 +40,10 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, TICK_HZ};
 
+use super::rules::ComputerAtRed;
 use crate::Sim;
-use crate::combat::targeting::{Derelicts, best, candidate, scan_radius};
+use crate::combat::target_lists::TargetLists;
+use crate::combat::targeting::{Derelicts, best, candidate, in_scan_reach, scan_radius, unit_may_pick};
 use crate::command::AlertState;
 use crate::view::UnitFlags;
 
@@ -49,11 +51,15 @@ impl Sim {
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
     /// the idle assist, as in the engine's idle routine.
     pub(crate) fn step_computer_pursuit(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return };
+        let Some(db) = self.content.clone() else { return };
+        let cloaked_and_scouts_too = match ComputerAtRed::of(db.profile()) {
+            ComputerAtRed::Nothing | ComputerAtRed::Engages => return,
+            ComputerAtRed::Pursues => false,
+            ComputerAtRed::PursuesCloakedToo => true,
+        };
         if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;
         }
-        let roots = db.profile() == sta_content::Profile::Fo4;
         let stock_gates = self.a2_gate_transit();
         let ready: Vec<EntityId> = self
             .units
@@ -62,7 +68,7 @@ impl Sim {
                 self.a2_computer_seat(u.owner)
                     && !u.is_unfinished()
                     && !u.flags.contains(UnitFlags::DYING)
-                    && (roots || !u.flags.contains(UnitFlags::CLOAKED))
+                    && (cloaked_and_scouts_too || !u.flags.contains(UnitFlags::CLOAKED))
                     && self.alerts.state(u.id) == AlertState::Red
                     && u.target.is_none()
                     && self.weapons.attack_of(u.id).is_none()
@@ -84,7 +90,7 @@ impl Sim {
                         && crate::combat::weapons::armed(&db, def)
                         && !def.mines()
                         && !crate::colony::is_colony_ship(&db, def)
-                        && (roots || !def.scout || self.scout_plans.roam(u.owner).is_none())
+                        && (cloaked_and_scouts_too || !def.scout || self.scout_plans.roam(u.owner).is_none())
                 })
             })
             .map(|u| u.id)
@@ -124,13 +130,17 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let mut lists = TargetLists::new(db, &self.units, dip, &self.perception, &self.switches);
         let pick = |id: EntityId| {
             let u = self.units.get(id)?;
             let def = db.unit(u.def).filter(|def| crate::combat::weapons::armed(db, def))?;
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
             let reach = scan_radius(def, crate::movement::approach::attack_range(db, def).unwrap_or(def.sensor));
-            let enemies = self.units.iter().filter(|t| {
-                candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+            // With the owner's list: `targeting::candidate`.
+            let enemies = lists.enemies(u.owner, seen).iter().copied().filter(|t| {
+                in_scan_reach(db, u, t, reach)
+                    && unit_may_pick(db, u, t, dip, &self.perception, derelicts)
+                    && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
                     && !self.weapons.screened(u.id, t.id)
                     && !self.marked_for(u, t)
                     && !self.watchdog.given_up(u.id, t.id)
