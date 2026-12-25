@@ -419,8 +419,8 @@ fn a_shot_of_an_object_without_a_hull_takes_the_teams_upgrade() {
     assert_eq!(ordnance_damage_multiplier(&sim.units, &upgrades, wreck), Fixed::ONE, "destroyed");
 }
 
-/// Each installed game's own ultritium burst, cast by a ship that carries it: its ball damages a ship beside it, once
-/// for each shot that hits, and the caster itself does none of it.
+/// Each installed game's own ultritium burst, cast by a ship that carries it: its ball damages a ship beside it, at
+/// most once for each of its shots, with the caster gone as well.
 ///
 /// Install-gated (docs/GATED_TESTS.md), over every game of the family that is set.
 #[test]
@@ -468,6 +468,10 @@ fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
             let out = sim.step(&std::mem::take(&mut cast));
             balls.extend(out.view.units.iter().filter(|u| u.def == ball).map(|u| u.id));
             balls.dedup();
+            if !balls.is_empty() && out.view.unit(ship).is_some() {
+                // The caster's own weapons would join in.
+                cast.push(Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Remove(ship)) });
+            }
             for event in &out.events {
                 match event {
                     SimEvent::Fired { shooter, target: Target::Entity(t), .. } if balls.contains(shooter) && *t == victim => shots += 1,
