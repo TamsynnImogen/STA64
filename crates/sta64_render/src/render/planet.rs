@@ -161,10 +161,16 @@ impl Material for PlanetMaterial {
     fn enable_shadows() -> bool {
         false
     }
-    /// The city layer (mode.z 3) shares its planet's origin with the cloud shell, so the sort would tie: it is
-    /// pushed back so the shell's clouds are drawn over the lights, as the engine draws them after the ground.
+    /// A planet's layers share its origin, so the sort would tie and the entities' numbers would decide. The city
+    /// layer (mode.z 3) is pushed back so the shell's clouds are drawn over the lights, as the engine draws them after
+    /// the ground. The halo (mode.z 2), which the engine does not have, comes last: the light of the air is added over
+    /// the clouds.
     fn depth_bias(&self) -> f32 {
-        if self.params.mode.z > 2.5 { -4.0 } else { 0.0 }
+        match self.params.mode.z {
+            z if z > 2.5 => -4.0,
+            z if z > 1.5 => 2.0,
+            _ => 0.0,
+        }
     }
 }
 
@@ -1601,22 +1607,31 @@ mod tests {
         assert_eq!((a1.get("alpha"), a1.get("beta")), (None, None), "Armada I has no city layer");
     }
 
-    /// The city layer is a third mesh per hemisphere (mode.z 3) in both looks, sorted behind the clouds.
+    /// The city layer is a third mesh per hemisphere (mode.z 3) in both looks.
     #[test]
     fn city_shader_has_both_looks() {
         let src = include_str!("planet.wesl");
         assert!(src.contains("fn stock_city") && src.contains("fn city_night") && src.contains("if p.mode.z > 2.5"));
-        let m = super::PlanetMaterial {
-            params: super::PlanetParams { mode: Vec4::new(0.0, 0.0, 3.0, 0.0), ..default() },
-            texture: None,
-            albedo: None,
-            relief: None,
-            clouds: None,
-            city: None,
-            bump: None, light: None, emission: None, specular: None,
-            alpha: AlphaMode::Blend,
+    }
+
+    /// City lights, cloud shell and halo share the planet's centre: each has its own place in the order.
+    #[test]
+    fn a_planets_layers_are_drawn_in_a_fixed_order() {
+        let bias = |layer: f32| {
+            let m = super::PlanetMaterial {
+                params: super::PlanetParams { mode: Vec4::new(layer, 0.0, layer, 0.0), ..default() },
+                texture: None,
+                albedo: None,
+                relief: None,
+                clouds: None,
+                city: None,
+                bump: None, light: None, emission: None, specular: None,
+                alpha: AlphaMode::Blend,
+            };
+            <super::PlanetMaterial as bevy::pbr::Material>::depth_bias(&m)
         };
-        assert!(<super::PlanetMaterial as bevy::pbr::Material>::depth_bias(&m) < 0.0);
+        let (shell, halo, city) = (bias(1.0), bias(2.0), bias(3.0));
+        assert!(city < shell && shell < halo, "{city} {shell} {halo}");
     }
 
     // ---- The city layers in a running app (RND-12) ----
