@@ -17,7 +17,7 @@
 ## Context
 
 Sprite nodes (nebula puffs, glows, flat sprites, moon nimbi; the code is
-`crates/sta64/src/render/sprites.rs`) are billboard quads, each with its own
+`crates/sta64_render/src/render/sprites.rs`) are billboard quads, each with its own
 `StandardMaterial` asset. The material's `base_color` is the look's animated
 sRGB colour multiplied by the node's `SpriteFade`, and `animate` writes it
 whenever it changes. Because the fade lives in the material colour, faded nodes of a look cannot
@@ -130,7 +130,7 @@ STA64, one machine and adapter (an AMD RX 5700 XT under RADV), on the invented
 scene of the GPU test.*
 
 **S3. A forked copy of Bevy's forward PBR fragment shader with one added
-multiply.** `crates/sta64/src/render/sprites/sprite.wesl` is a verbatim copy of
+multiply.** `crates/sta64_render/src/render/sprites/sprite.wesl` is a verbatim copy of
 the forward path of the `bevy_pbr` 0.20.1 fragment shader, plus one line after
 the standard-material input is built that multiplies the base colour by the
 node's slot in the colour buffer, indexed by its mesh tag. Main multiplies the

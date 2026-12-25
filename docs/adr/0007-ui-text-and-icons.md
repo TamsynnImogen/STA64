@@ -12,7 +12,7 @@ STA64 draws two kinds of text and has two ways of drawing it.
 
 - Game and mod text is drawn with the mod's own SPR fonts, resolved through
   the mod chain; each font's byte → glyph table is read, not assumed (UI-12,
-  UI-16, `sta64/src/ui/sprite_font.rs`).
+  UI-16, `sta64_render/src/render/sprite_font.rs`).
 - Roots writes its tooltips in its fonts' own codes: figures, resource symbols
   and unit classes are single bytes the font draws as pictures (for example
   0x85 for dilithium). Evidence: measured on Roots with the Refit bench. Mods
