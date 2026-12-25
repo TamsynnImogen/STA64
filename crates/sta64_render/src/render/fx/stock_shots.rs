@@ -103,6 +103,7 @@ use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
 mod geometry;
+mod rules;
 mod spawn;
 mod spec;
 
@@ -973,7 +974,7 @@ pub const STORED_TINT: f32 = 3.0;
 /// (Armada II) or its unchanged draw routines are used (Fleet Operations and Roots, static), else the plain linear
 /// product (Armada I, not measured: INTERIM; Native, STA64's own).
 pub(super) fn shield_tint_style(profile: sta_content::Profile) -> f32 {
-    if profile == sta_content::Profile::Sta2Classic || profile.has_fo_hook() { STORED_TINT } else { 0.0 }
+    if profile.is_armada2() { STORED_TINT } else { 0.0 }
 }
 
 #[derive(Clone, Copy, ShaderType, Debug, PartialEq)]

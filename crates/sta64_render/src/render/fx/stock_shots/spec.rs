@@ -7,6 +7,7 @@ use sta_assets::spr_anim::{self, SpriteBlend};
 use sta_content::WeaponDef;
 use sta_sim::{TICK_HZ, Tick};
 
+use super::rules::special_classes_have_looks;
 use crate::render::profile::RenderProfile;
 
 // ---------------------------------------------------------------------------------------------
@@ -172,7 +173,7 @@ pub(super) const OVERRIDE_CLASS: &str = "override";
 /// - a screen-aligned square of half size `Radius` while it flies: the override shot.
 pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<SpecialLook> {
     use BeamTimeline::{Constant, Phaser, Toggled};
-    if !profile.is_armada2() {
+    if !special_classes_have_looks(profile) {
         return None;
     }
     let ribbon = |timeline| SpecialLook::new(ShotPath::Ribbon, timeline);
@@ -297,7 +298,7 @@ pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 ///   object's place when there is one, else the target point; stock Armada II faces the world origin for an object
 ///   launch (read from the executable and the hooks, static).
 pub fn model_spec(profile: sta_content::Profile, def: &WeaponDef) -> Option<ShotSpec> {
-    if !profile.is_armada2() {
+    if !special_classes_have_looks(profile) {
         return None;
     }
     let class = drawing_class(def);
