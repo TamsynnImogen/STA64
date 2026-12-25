@@ -6,7 +6,9 @@ use sta_assets::cfg_h::CfgH;
 use sta_sim::{EntityId, Fixed};
 use super::{info::{chosen_rect, node}, layout::StockLayout};
 use super::super::{layout::R, model::HudFeed};
-use crate::ui::{gui_sprites::GuiImage, i18n::Strings, notices::Tooltip};
+use crate::ui::notices::Tooltip;
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::i18n::Strings;
 use crate::shared::mounted::Mounted;
 
 const FACES: [&str; 4] = ["Forward", "Aft", "Port", "Starboard"];
@@ -148,14 +150,14 @@ fn hint(face: usize, [now, cap]: [i32; 2], strings: Option<&Strings>) -> Tooltip
     let lookup = |key: &str, fallback: &str| strings.and_then(|s| s.native_text(key))
         .filter(|s| !s.trim().is_empty())
         .map(std::borrow::Cow::Borrowed)
-        .unwrap_or_else(|| std::borrow::Cow::Owned(crate::ui::i18n::tr(fallback)));
+        .unwrap_or_else(|| std::borrow::Cow::Owned(crate::shared::i18n::tr(fallback)));
     let label = lookup(&format!("{key}_TOOLTIP"), FACES[face]);
     let fallback = ["Protection at the bow", "Protection at the stern", "Protection on the port side", "Protection on the starboard side"];
     let detail = lookup(&format!("{key}_VTOOLTIP"), fallback[face]);
     let strength = lookup("GUI_SD_DIRSHIELD_STRENGTH", "Shield strength");
     let amount = format!("{now} / {cap}");
-    Tooltip::new(crate::ui::i18n::trf("{0}: {1}", &[&label, &amount]))
-        .verbose(crate::ui::i18n::trf("{0}\n{1}: {2}", &[&detail, &strength, &amount]))
+    Tooltip::new(crate::shared::i18n::trf("{0}: {1}", &[&label, &amount]))
+        .verbose(crate::shared::i18n::trf("{0}\n{1}: {2}", &[&detail, &strength, &amount]))
 }
 
 pub(super) fn spawn(
@@ -340,7 +342,7 @@ mod tests {
                 assert_eq!(tip.text_at(0.), None);
                 assert_eq!(tip.text_at(60.), tip.verbose.as_deref());
             }
-            app.insert_resource(Strings::from_game("test", r#"
+            app.insert_resource(crate::shared::i18n::Strings::from_game("test", r#"
                 "GUI_SD_DIRSHIELD_FORWARD_TOOLTIP", "Bug"
                 "GUI_SD_DIRSHIELD_FORWARD_VTOOLTIP", "Vorderer Schild"
                 "GUI_SD_DIRSHIELD_STRENGTH", "Stärke"

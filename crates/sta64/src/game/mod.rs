@@ -30,18 +30,16 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::local_player::LocalRace;
+use crate::shared::local_player::LocalRace;
 use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TeamId};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
 use crate::app::{LaunchConfig, Opponent};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::outcome::{MatchOutcome, Verdict, verdict};
+use crate::shared::outcome::{MatchOutcome, Verdict, verdict};
 use crate::sim_link::SimLink;
 use crate::ui::hud::gui_sheet::{gui_layout, gui_names};
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 
 /// What the command line asked of the match.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -193,10 +191,10 @@ fn closest_gui(layouts: &[(String, sta_content::GuiLayout)], aspect: f32) -> Opt
 /// Point the HUD and the music at the local race, when the match is (re)built.
 pub fn apply_race(
     race: Option<Res<LocalRace>>,
-    vfs: Option<Res<crate::viewer::Mounted>>,
+    vfs: Option<Res<crate::shared::mounted::Mounted>>,
     hud: Option<ResMut<crate::ui::hud::HudConfig>>,
     music: Option<ResMut<crate::audio::MusicConfig>>,
-    skin: Option<ResMut<crate::ui::gui_sprites::GuiSkin>>,
+    skin: Option<ResMut<crate::render::gui_sprites::GuiSkin>>,
     mut candidates: Local<GuiCandidates>,
 ) {
     let Some(race) = race else {
@@ -326,7 +324,7 @@ pub(crate) fn outcome(
         ))
         .with_children(|p| {
             // UI-16: the mod's sprite font, the baked TTF where it has none.
-            use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+            use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
             p.spawn(sprite_text_styled(title, 72.0, colour, SpriteTextStyle::default().centered()));
             p.spawn(sprite_text_styled(line, 24.0, Color::WHITE, SpriteTextStyle::default().centered()));
         });
@@ -344,9 +342,9 @@ struct TradeAmounts;
 fn trade_panel(
     mut commands: Commands,
     link: Option<Res<SimLink>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
-    teams: Option<Res<crate::viewer::TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
+    teams: Option<Res<crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     mut panels: Query<(Entity, &mut Text, &mut TextColor), With<TradePanel>>,
     mut amounts: Query<&mut TextSpan, With<TradeAmounts>>,
 ) {
@@ -364,7 +362,7 @@ fn trade_panel(
             label("TRADE_LATINUM_AMOUNT", "Latinum: %d", round(totals[1])),
             label("TRADE_METAL_AMOUNT", "Metal: %d", round(totals[2])),
         ];
-        let colour = crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), trade.to)
+        let colour = crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), trade.to)
             .unwrap_or(Color::WHITE);
         Some((heading, format!("\n{}", rows.join("\n")), colour))
     });
@@ -380,7 +378,7 @@ fn trade_panel(
         }
         (Some((heading, totals, colour)), None) => {
             commands.spawn((
-                TradePanel, crate::map::MatchEntity, Text::new(heading), TextFont::from_font_size(15.0), TextColor(colour),
+                TradePanel, crate::shared::match_markers::MatchEntity, Text::new(heading), TextFont::from_font_size(15.0), TextColor(colour),
                 Node { position_type: PositionType::Absolute, top: Val::Percent(8.0), right: Val::Percent(3.0), ..default() },
                 GlobalZIndex(49), bevy::picking::Pickable::IGNORE,
             )).with_child((TradeAmounts, TextSpan::new(totals), TextColor(Color::WHITE)));
@@ -393,7 +391,7 @@ fn trade_panel(
 fn assault_clock(
     mut commands: Commands,
     link: Option<Res<SimLink>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mut labels: Query<(Entity, &mut Text), With<AssaultClock>>,
 ) {
     let clock = link.as_ref().and_then(|link| {
@@ -442,7 +440,7 @@ impl Plugin for GamePlugin {
         // Headless frame runs have no notice plugin; the match still posts its notices.
         app.add_message::<Notice>()
             .add_plugins((mission_convert::MissionConvertPlugin, convert_frontend::ConvertFrontendPlugin))
-            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome, assault_clock, trade_panel).in_set(crate::app::GameSet::Ui));
+            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::render::gui_sprites::paint), outcome, assault_clock, trade_panel).in_set(crate::app::GameSet::Ui));
     }
 }
 
@@ -464,9 +462,9 @@ mod gui_selection_tests {
 
     #[test]
     fn race_cfg_tracks_canvas_aspect_mount_and_absence() {
-        use crate::ui::gui_sprites::GuiSkin;
+        use crate::render::gui_sprites::GuiSkin;
         use crate::ui::hud::HudConfig;
-        use crate::viewer::Mounted;
+        use crate::shared::mounted::Mounted;
         use std::fs;
 
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

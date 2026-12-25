@@ -2,7 +2,7 @@
 
 use super::{AuthoredIds, Document};
 use crate::sim_link::{ContentRes, Selection, SimLink};
-use crate::ui::hud::instance_names::InstanceNames;
+use crate::shared::instance_names::InstanceNames;
 use sta_sim::EntityId;
 
 const LIMIT: usize = 16;

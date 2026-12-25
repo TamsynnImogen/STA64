@@ -24,7 +24,7 @@
 //!   campaign is complete and what it opened), lost or abandoned (retry, mission list). The
 //!   result is recorded before the screen shows ([`Campaigns::finish`]) and saved.
 //! - **Progress** is [`CampaignProgress::save`]'s text in the platform config directory
-//!   ([`platform::config_dir`]), one file per campaign book (`campaign-<book digest>.txt`),
+//!   ([`crate::shared::user_dirs::config_dir`]), one file per campaign book (`campaign-<book digest>.txt`),
 //!   written atomically after every recorded result and read when the front end starts.
 //!
 //! Regions: [`layout`] (each marked measured or arranged). Nothing here changes
@@ -40,13 +40,13 @@ use bevy::ui::UiTargetCamera;
 use sta_mission::campaign::{Blocked, Campaign, CampaignBook, CampaignMission, CampaignProgress, CampaignRunner, MissionHost, MissionScript, Transition};
 
 use crate::app::AppState;
-use crate::frontend::screens::stock::{StockBox, StockBoxNode};
+use crate::frontend::screens::stock::StockBoxNode;
+use crate::ui::shell_layout::StockBox;
 use crate::frontend::screens::{Screen, ScreenRoot};
-use crate::frontend::shell_art::ShellButton;
+use crate::ui::shell_art::ShellButton;
 use crate::media::campaign::MissionMovieLog;
-use crate::platform;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::shared::i18n::{tr, trf};
+use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, disabled_button, font_role, kit_button, kit_text, list};
 
 pub mod layout;
@@ -109,9 +109,9 @@ impl ProgressStore {
         ProgressStore { path: Some(dir.join(format!("campaign-{:016x}.txt", book.digest()))) }
     }
 
-    /// In the platform's config directory (`platform::config_dir`); none without one.
+    /// In the platform's config directory (`shared::user_dirs::config_dir`); none without one.
     pub fn platform(book: &CampaignBook) -> ProgressStore {
-        platform::config_dir().map_or_else(ProgressStore::none, |d| ProgressStore::in_dir(&d, book))
+        crate::shared::user_dirs::config_dir().map_or_else(ProgressStore::none, |d| ProgressStore::in_dir(&d, book))
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -498,11 +498,11 @@ pub(crate) fn rebuild(
     campaigns: Option<Res<Campaigns>>,
     log: Option<Res<MissionMovieLog>>,
     stock_box: Res<StockBox>,
-    camera: Option<Res<crate::frontend::screens::ScreensCamera>>,
+    camera: Option<Res<crate::ui::shell_layout::ScreensCamera>>,
     convert: Option<Res<crate::game::mission_convert::ConversionState>>,
     mut busy: Local<bool>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     config: Option<Res<crate::frontend::screens::ScreensConfig>>,
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
@@ -524,7 +524,7 @@ pub(crate) fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
+    let armada1 = profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1);
     spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1 }, camera.map(|c| c.0));
 }
 
@@ -550,7 +550,7 @@ pub struct Ctx<'a> {
 }
 
 /// Whether the mission list is the stock modal: a stock-drawn profile under the stock layout.
-pub fn stock_modal(profile: Option<&crate::ui::profile::UiProfile>, layout: crate::frontend::screens::stock::ScreenLayout) -> bool {
+pub fn stock_modal(profile: Option<&crate::shared::ui_profile::UiProfile>, layout: crate::frontend::screens::stock::ScreenLayout) -> bool {
     layout == crate::frontend::screens::stock::ScreenLayout::Stock && crate::frontend::shell_art::drawn_under(profile)
 }
 

@@ -26,7 +26,7 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, PlayerId, WorldView};
 
 use crate::app::GameSet;
-pub(crate) use crate::engine::presentation::drawn_units;
+use crate::engine::presentation::drawn_units;
 use crate::clock::AnimClock;
 use crate::render::fx::impacts::ShieldHull;
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
@@ -37,8 +37,7 @@ use crate::sim_link::{SimEntity, SimLink};
 use crate::shared::mounted::Mounted;
 use crate::shared::team_colours::TeamColours;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::local_player::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 
 mod diagnostics;
 mod swarm;

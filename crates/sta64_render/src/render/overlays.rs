@@ -552,7 +552,8 @@ mod tests {
     use super::*;
     use crate::render::sprite_font::SpriteText;
     use crate::app::configure_sets;
-    use crate::render::units::{LocalPlayer, add_view_systems};
+    use crate::render::units::add_view_systems;
+    use crate::shared::local_player::LocalPlayer;
     use crate::sim_link::SimLinkPlugin;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::time::TimeUpdateStrategy;

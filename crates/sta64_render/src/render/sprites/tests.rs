@@ -1184,7 +1184,7 @@ fn a_node_under_a_fog_gate_is_marked_only_in_frames_a_view_sees_it() {
     let mut app = game_app(true);
     app.init_resource::<Requeued>()
         .init_resource::<RegionSights>()
-        .insert_resource(crate::render::units::LocalPlayer(Some(sta_sim::PlayerId(1))))
+        .insert_resource(crate::shared::local_player::LocalPlayer(Some(sta_sim::PlayerId(1))))
         .add_systems(Last, collect_requeued)
         .add_systems(Update, apply_gates.before(animate));
     let gate = app.world_mut().spawn((SightGate { pos: Vec2::new(0.0, 0.0), radius: 50.0, region: None, ghost: 1.0 }, Visibility::Inherited)).id();

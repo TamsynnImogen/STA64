@@ -34,17 +34,18 @@ use sta_sim::view::UnitFlags;
 
 use super::layout::StockLayout;
 use crate::ui::hud::layout::R;
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use bevy::picking::Pickable;
 use super::node;
 use crate::input::select::CameraFocus;
-use crate::ui::gui_sprites::{GuiButton, GuiButtonColors};
+use crate::render::gui_sprites::{GuiButton, GuiButtonColors};
 use crate::ui::hud::button_face::StandardFace;
 use crate::ui::hud::HudFeed;
 use crate::ui::ingame_menu::OpenInGameMenu;
 use crate::ui::notices::Tooltip;
 use crate::ui::presentation::ObjectivesView;
-use crate::ui::theme::{ButtonClicked, Theme, UiButton, WidgetState};
+use crate::ui::theme::{ButtonClicked, Theme};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// What a panel button does.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,7 +238,7 @@ pub(in crate::ui::hud) fn press(
     mut last: Local<Option<sta_sim::EntityId>>,
     mut more: ResMut<ShowMore>,
     mut hud: Option<ResMut<crate::ui::hud::HudState>>,
-    tactical: Option<ResMut<crate::input::camera_tactical::TacticalView>>,
+    tactical: Option<ResMut<crate::shared::camera::TacticalView>>,
     (time, mut last_picture_click, a2_window): (Res<Time>, Local<Option<f64>>, Query<(), With<super::window::CinematicSwitch>>),
     tip_mode: Option<ResMut<crate::ui::tooltip_frame::TooltipMode>>,
 ) {

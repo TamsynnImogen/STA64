@@ -35,7 +35,8 @@ use super::buttons::PanelButton;
 use super::layout::StockLayout;
 use super::{a1::frame_pieces, a1::node, a1::panel_origin};
 use crate::render::action_camera::{ActionPicture, ActionView};
-use crate::ui::{gui_sprites::GuiImage, theme::{UiButton, WidgetState}};
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// Spawn the window's shared parts under `root`. Returns the panel's origin (for the caller's
 /// own pieces), or `None` when the layout declares no window: then nothing was spawned.

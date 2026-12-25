@@ -129,10 +129,10 @@ fn run_ambient(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     scene: Option<Res<crate::frontend::scene::MenuScene>>,
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     resolver: Option<ResMut<Resolver>>,
     mixer: Option<NonSendMut<Mixer>>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     camera: super::CameraView,
     mut st: ResMut<AmbientState>,
 ) {

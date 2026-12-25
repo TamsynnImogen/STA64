@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 
 use super::{Act, InspectorField};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{
     ButtonClicked, DropdownChanged, ScrollArea, TextFilter, Theme, checkbox, dropdown, kit_button,
     kit_text, text_field,

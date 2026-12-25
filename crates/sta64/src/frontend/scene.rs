@@ -50,7 +50,7 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{EntityId, Fixed, PlayerId, Sim, TICK_HZ, TeamId, Tick, WorldSource};
 
 use crate::app::GameSet;
-use crate::bench::marks::RenderMarks;
+use crate::render::marks::RenderMarks;
 use crate::clock::AnimClock;
 use crate::shared::run::MenuSceneOpen;
 use crate::render::fx::specials::{CLOAKED_ALPHA, ManualFade, UnitFade};
@@ -58,9 +58,10 @@ use crate::render::planet::{KEY_LUX, PlanetMaterial};
 use crate::render::model_scene::PartCache;
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
-use crate::render::units::{FromView, LocalPlayer, NeedsModel, to_bevy};
+use crate::render::units::{FromView, NeedsModel, to_bevy};
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The built-in map: Refit's `render3d/content/menu/map.ini`, unchanged.
 pub const BUILTIN_MAP: &str = include_str!("../../../../assets/menu/map.ini");
@@ -1640,7 +1641,8 @@ mod tests {
         use bevy::window::ExitCondition;
         use crate::app::AppState;
         use crate::frontend::shell_art::{AdvancedBackdrop, OptionsDropdown, OptionsSlider, ShellBackdrop};
-        use crate::frontend::screens::{OptionsPage, Screen, ScreensConfig, ScreensPlugin};
+        use crate::frontend::screens::{Screen, ScreensConfig, ScreensPlugin};
+        use crate::ui::options::OptionsPage;
         use crate::ui::profile::UiProfilePlugin;
 
         if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
@@ -1670,7 +1672,7 @@ mod tests {
             .insert_resource(Mounted(vfs))
             .insert_resource(FrameTarget(target.clone()))
             .insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(crate::frontend::screens::stock::StockBox(Vec2::new(1280.0, 720.0)))
+            .insert_resource(crate::ui::shell_layout::StockBox(Vec2::new(1280.0, 720.0)))
             .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, start: Screen::Setup, ..default() })
             .add_plugins((crate::sim_link::SimLinkPlugin, UiProfilePlugin, ScreensPlugin))
             .add_plugins((crate::render::fx::FxMaterialsPlugin, crate::render::fx::specials::SpecialsFxPlugin, crate::render::hulls::HullPlugin, MenuScenePlugin));

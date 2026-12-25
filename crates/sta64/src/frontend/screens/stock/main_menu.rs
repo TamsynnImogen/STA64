@@ -8,9 +8,11 @@ use super::layout::{Slot, contain_fit, region};
 use super::screens::{Placed, cap};
 use crate::frontend::screens::view::Ctx;
 use crate::frontend::screens::{Act, Screen};
-use crate::frontend::shell_art::{ShellButton, ShellFallbackFrame};
-use crate::ui::sprite_font::{FontRole, ScalableText, SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::ui::theme::{Focusable, KitFocus, UiButton, WidgetState};
+use crate::frontend::shell_art::ShellFallbackFrame;
+use crate::ui::shell_art::ShellButton;
+use crate::render::sprite_font::{FontRole, ScalableText, SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::ui::theme::{Focusable, KitFocus};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 const WHITE: Color = Color::srgb(231.0 / 255.0, 236.0 / 255.0, 242.0 / 255.0);
 const GOLD: Color = Color::srgb(244.0 / 255.0, 185.0 / 255.0, 67.0 / 255.0);
@@ -550,7 +552,7 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
         (Slot::MainOptions, label(ctx, cap(ctx, "options", "Options")), Some(Act::Goto(Screen::Settings))),
         (Slot::MainMapEditor, label(ctx, cap(ctx, "map_editor", map_editor)), Some(Act::PickEditorMap)),
         (Slot::MainCredits, label(ctx, cap(ctx, "credits", "Credits")), None),
-        (Slot::MainExit, label(ctx, crate::ui::i18n::tr("Exit")), Some(Act::Exit)),
+        (Slot::MainExit, label(ctx, crate::shared::i18n::tr("Exit")), Some(Act::Exit)),
     ];
     let pic = picture_rect(b);
     let Some(form) = form else {
@@ -675,8 +677,8 @@ mod tests {
 
     #[test]
     fn the_3x_and_4_0_form_uses_the_small_pill_and_roots_the_wide_one() {
-        assert_eq!(FLEET_OPS_FORM.art, ShellButton::MainNarrow);
-        assert_eq!(ROOTS_FORM.art, ShellButton::Main);
+        assert_eq!(FLEET_OPS_FORM.art, crate::ui::shell_art::ShellButton::MainNarrow);
+        assert_eq!(ROOTS_FORM.art, crate::ui::shell_art::ShellButton::Main);
     }
 
     #[test]

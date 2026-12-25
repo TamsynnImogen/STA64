@@ -1,7 +1,7 @@
 //! Windowless check using asymmetric synthetic masks. Each bright mark
 //! must land in the correct sector even after the painter changes tint.
 use super::*;
-use crate::ui::gui_sprites::{GuiSkin, GuiSprites, paint};
+use crate::render::gui_sprites::{GuiSkin, GuiSprites, paint};
 use bevy::camera::RenderTarget;
 use bevy::render::RenderPlugin;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};

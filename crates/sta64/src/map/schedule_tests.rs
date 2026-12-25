@@ -17,7 +17,7 @@ fn build_game_update_schedule(contradiction: Option<&str>) -> Result<(), String>
         .add_plugins((crate::sim_link::SimLinkPlugin, crate::map::MapPlugin, crate::render::fx::specials::SpecialsFxPlugin, crate::ui::hud::HudPlugin));
     match contradiction {
         Some("apply_fade") => app.add_systems(Update, crate::render::fx::specials::apply_fade.before(animate)),
-        Some("tint_ghost") => app.add_systems(Update, crate::ui::hud::ghost::tint_ghost.before(animate)),
+        Some("tint_ghost") => app.add_systems(Update, crate::render::ghost::tint_ghost.before(animate)),
         _ => &mut app,
     };
     match app.world_mut().try_schedule_scope(Update, |world, schedule| schedule.initialize(world).map(|_| ())) {

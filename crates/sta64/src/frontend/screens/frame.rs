@@ -13,9 +13,11 @@
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 
-use super::{MapEntry, OptionsPage, Screen, ScreenData, ScreenRoot, ScreensCamera, ScreensConfig, ScreensPlugin};
+use super::{MapEntry, Screen, ScreenData, ScreenRoot, ScreensConfig, ScreensPlugin};
+use crate::ui::{options::OptionsPage, shell_layout::ScreensCamera};
 use crate::app::{AppState, GameSet};
-use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuPage};
+use crate::ui::ingame_menu::InGameMenuPlugin;
+use crate::shared::run::{InGameMenu, MenuPage};
 use crate::ui::save_menu::{Ask, Entry, SaveMenuPlugin, SaveMode, SaveScreen};
 
 /// Which UI screen or overlay `STA64_UI_SCREEN` requested.
@@ -71,7 +73,7 @@ pub fn add_overlay(app: &mut App, what: Target, target: Handle<Image>, frame_siz
     let scale = frame_height as f32 / 1080.0;
     let stock_box = super::stock::layout::fit_box(Vec2::new(frame_width as f32 / scale, frame_height as f32 / scale));
     app.insert_resource(UiScale(scale))
-        .insert_resource(super::stock::StockBox(stock_box))
+        .insert_resource(crate::ui::shell_layout::StockBox(stock_box))
         .insert_resource(FrameInstallRoot(cfg.install_root.clone(), cfg.active_mod.clone()))
         .add_systems(PreStartup, use_installed_preview_fixture)
         .add_systems(Startup, move |mut commands: Commands| {
@@ -137,7 +139,7 @@ struct FrameInstallRoot(Option<std::path::PathBuf>, Option<String>);
 
 fn use_installed_preview_fixture(
     mut commands: Commands,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     mut data: Option<ResMut<ScreenData>>,
     install: Option<Res<FrameInstallRoot>>,
 ) {
@@ -145,7 +147,7 @@ fn use_installed_preview_fixture(
     let profile = crate::ui::profile::resolve_profile(Some(&mounted.0), Default::default(), &Default::default());
     commands.insert_resource(crate::ui::theme::Theme::from(profile));
     commands.insert_resource(profile);
-    commands.insert_resource(crate::ui::i18n::Strings::load(&mounted.0, "english"));
+    commands.insert_resource(crate::shared::i18n::Strings::load(&mounted.0, "english"));
     let Some(data) = data.as_deref_mut() else { return };
     let game = sta_content::Profile::detect(&mounted.0);
     if data.content.profile() != game {
@@ -162,7 +164,7 @@ fn use_installed_preview_fixture(
             data.content = std::sync::Arc::new(db);
         }
     }
-    data.colours = crate::viewer::TeamColours::load(&mounted.0);
+    data.colours = crate::shared::team_colours::TeamColours::load(&mounted.0);
     data.base_version = ScreenData::version_in(&mounted.0);
     if matches!(std::env::var("STA64_UI_SCREEN").ok().as_deref(), Some("missions" | "single"))
         && let Some(install) = install.as_deref()

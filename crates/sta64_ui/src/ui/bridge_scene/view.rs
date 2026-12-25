@@ -16,8 +16,7 @@ use crate::shared::camera::{BackgroundCamera, MainCamera};
 use crate::shared::match_markers::MatchEntity;
 use crate::render::nebula_lowres::NebulaLowRes;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::BridgeCamera;
+use crate::shared::camera::BridgeCamera;
 
 /// The picture the bridge's cameras render into. It keeps what they last drew while they are off.
 #[derive(Resource, Clone)]

@@ -41,10 +41,10 @@ pub(super) fn on_click(
     portraits: Query<(&FocusPortrait, &Pickable)>,
     feed: Res<HudFeed>,
     lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
-    menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     avatar: Res<ChoiceState>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     cheat: Option<Res<crate::shared::text_entry::CheatInput>>,
     mut focus: MessageWriter<CameraFocus>,
 ) {
@@ -60,7 +60,7 @@ pub(super) fn on_click(
         || menu.is_some_and(|m| m.open)
         || scene.is_some()
         || avatar.is_open()
-        || crate::ui::presentation::cutscene_running(cine)
+        || crate::shared::run::cutscene_running(cine)
         || cheat.is_some_and(|c| c.open || c.blocked_this_frame)
         || feed.selected.as_slice() != [id]
     {

@@ -12,7 +12,9 @@ use bevy::ui::widget::NodeImageMode;
 use sta_assets::Rgba;
 use sta_vfs::Vfs;
 
-use crate::ui::{gui_sprites::GuiButton, profile::UiProfile, theme::{DropdownSkin, WidgetState}};
+use crate::ui::theme::DropdownSkin;
+use crate::render::gui_sprites::GuiButton;
+use crate::shared::{ui_profile::UiProfile, widgets::WidgetState};
 use crate::shared::mounted::Mounted;
 
 pub const A1_LOAD_PICTURE: &str = "bitmaps/misc/loadbg";

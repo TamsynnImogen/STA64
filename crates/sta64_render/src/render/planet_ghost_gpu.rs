@@ -88,7 +88,7 @@ fn fixture(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping
         Transform::from_xyz(0.0, 0.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     )).id();
     if let Some(eye) = main_eye {
-        app.world_mut().entity_mut(captured).insert(crate::render::action_camera::ActionCamera);
+        app.world_mut().entity_mut(captured).insert(crate::shared::camera::ActionCamera);
         let target = app.world_mut().resource_mut::<Assets<Image>>().add(
             Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None),
         );

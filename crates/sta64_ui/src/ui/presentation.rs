@@ -40,14 +40,14 @@ use crate::app::{AppState, GameSet};
 use crate::shared::run::Flow;
 use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome, MoviesPlaying, Requested};
 use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
-use crate::ui::i18n::Strings;
+use crate::shared::i18n::Strings;
 use crate::ui::notices::{ChatRoot, NoticeRoot};
-use crate::ui::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
-use crate::ui::stock_font::{HAlign, StockRole, VAlign};
-use crate::ui::theme::{ButtonClicked, Theme, UiButton, button, font_role};
+use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
+use crate::render::stock_font::{HAlign, StockRole, VAlign};
+use crate::ui::theme::{ButtonClicked, Theme, button, font_role};
+use crate::shared::widgets::UiButton;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::run::{CineractiveState, cutscene_running};
+use crate::shared::run::{CineractiveState, cutscene_running};
 
 /// A1's bridge-scene calls as typed events (the sim raises them as untyped `Presentation::Call`s).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
@@ -1183,7 +1183,7 @@ impl ObjectivesLayout {
 struct StockKey {
     art: Option<u32>,
     aspect_bits: u32,
-    fit: crate::ui::hud::stock::layout::HudFit,
+    fit: crate::shared::settings::HudFit,
 }
 
 /// The panel on the cfg's rectangles (see [`ObjectivesLayout`]). Text blocks are placed at
@@ -1203,7 +1203,7 @@ fn draw_panel(
     queue: Res<MessageQueue>,
     roots: Query<Entity, With<PanelRoot>>,
     mut shown: Local<Option<(PanelContent, ObjectivesLayout, StockKey)>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
@@ -1248,7 +1248,7 @@ fn draw_panel(
     let stock_text = stock.is_some() && !single;
     // The Armada II family's list, heading and colour rules ([`crate::ui::objectives_panel`]); Armada I's single
     // text block and STA64's own panel keep STA64's rules.
-    let a2_stock = stock_text && matches!(profile.as_deref(), Some(crate::ui::profile::UiProfile::Armada2 | crate::ui::profile::UiProfile::FleetOps));
+    let a2_stock = stock_text && matches!(profile.as_deref(), Some(crate::shared::ui_profile::UiProfile::Armada2 | crate::shared::ui_profile::UiProfile::FleetOps));
     // The group is what is drawn, panel-relative: the pieces, the black area, the text and OK rectangles; without
     // art, the pieces' extent. Placed at the panel area's corner and clipped to the canvas.
     let drawn = match &stock {
@@ -1449,7 +1449,7 @@ fn draw_panel(
                 });
             }
             if let Some(img) = &l.ok_image {
-                e.insert((crate::ui::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true }, crate::ui::hud::button_face::StandardFace));
+                e.insert((crate::render::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true }, crate::ui::hud::button_face::StandardFace));
             }
             // A border name no sprite table defines draws nothing and logs nothing, as in the original (read from
             // the executable, static).
@@ -1644,7 +1644,7 @@ impl Plugin for PresentationPlugin {
 mod tests {
     use super::*;
     use crate::sim_link::Bus;
-    use crate::ui::sprite_font::SpriteText;
+    use crate::render::sprite_font::SpriteText;
     use sta_core::Fixed;
 
     fn app() -> App {
@@ -2697,15 +2697,15 @@ mod tests {
 
     #[test]
     fn the_briefing_heading_is_drawn_only_when_the_game_has_a_string_for_it() {
-        let a2 = Strings::from_game("en", "\"GUI_OD_BRIEFING_SUMMARY\", \"SUMMARY:\",\n\"GUI_OD_OBJECTIVES\", \"GOALS:\"");
-        let a1 = Strings::from_game("en", "\"GUI_POP_OBJ_BUTTON\", \"Close\"");
+        let a2 = crate::shared::i18n::Strings::from_game("en", "\"GUI_OD_BRIEFING_SUMMARY\", \"SUMMARY:\",\n\"GUI_OD_OBJECTIVES\", \"GOALS:\"");
+        let a1 = crate::shared::i18n::Strings::from_game("en", "\"GUI_POP_OBJ_BUTTON\", \"Close\"");
         assert_eq!(heading_text(Some(&a2), "GUI_OD_BRIEFING_SUMMARY", "X"), Some("SUMMARY:".into()));
         assert_eq!(heading_text(Some(&a1), "GUI_OD_BRIEFING_SUMMARY", "X"), None);
         assert_eq!(heading_text(None, "GUI_OD_BRIEFING_SUMMARY", "X"), Some("X".into()));
-        assert_eq!(heading_text(Some(&Strings::default()), "GUI_OD_BRIEFING_SUMMARY", "BRIEFING SUMMARY:"), Some("BRIEFING SUMMARY:".into()), "an empty table is no table");
+        assert_eq!(heading_text(Some(&crate::shared::i18n::Strings::default()), "GUI_OD_BRIEFING_SUMMARY", "BRIEFING SUMMARY:"), Some("BRIEFING SUMMARY:".into()), "an empty table is no table");
         let texts = |app: &mut App| app.world_mut().query::<&SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect::<Vec<_>>();
         let obj = [Objective { id: 1, title: "Find".into(), description: String::new(), state: ObjectiveState::Active }];
-        for (strings, summary) in [(a2, true), (a1, false), (Strings::default(), false)] {
+        for (strings, summary) in [(a2, true), (a1, false), (crate::shared::i18n::Strings::default(), false)] {
             let strings_is_empty = !strings.has_game_table();
             let mut app = app();
             app.insert_resource(Theme::default());
@@ -2783,7 +2783,7 @@ mod tests {
         send(&mut app, Presentation::Title { id: 2, text: "Sub".into(), subtitle: true, seconds: None });
         app.update();
         let marks: Vec<(String, Option<StockRole>)> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
-        assert!(marks.contains(&("Hello".to_owned(), Some(StockRole::Title))), "{marks:?}");
+        assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::Title))), "{marks:?}");
         assert!(marks.contains(&("Sub".to_owned(), None)), "{marks:?}");
     }
 
@@ -2791,7 +2791,7 @@ mod tests {
         use super::*;
         use crate::ui::hud::HudConfig;
         use crate::ui::objectives_panel::fixtures::{CFG, CFG_OVERSIZE, CFG_SINGLE, art_install, gui, mount};
-        use crate::ui::profile::UiProfile;
+        use crate::shared::ui_profile::UiProfile;
 
         fn stock_app(cfg: &str, aspect: f32, profile: UiProfile, install: Option<sta_vfs::Vfs>) -> App {
             let mut app = app();
@@ -2861,11 +2861,11 @@ mod tests {
             open(&mut app, "");
             let marks: Vec<(String, StockRoleMark)> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), *m)).collect();
             let mark = |text: &str| marks.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text}: {marks:?}")).1;
-            assert_eq!(mark("Mission 1"), StockRoleMark::placed(StockRole::Title, HAlign::Centre, VAlign::Centre, [20.0, 10.0, 360.0, 40.0], (800.0, 600.0)));
-            assert_eq!(mark("BRIEFING SUMMARY:"), StockRoleMark::placed(StockRole::Title, HAlign::Left, VAlign::Top, [20.0, 60.0, 360.0, 30.0], (800.0, 600.0)));
-            assert_eq!(mark("OBJECTIVES:"), StockRoleMark::placed(StockRole::Title, HAlign::Left, VAlign::Top, [20.0, 200.0, 360.0, 30.0], (800.0, 600.0)));
+            assert_eq!(mark("Mission 1"), crate::render::sprite_font::StockRoleMark::placed(crate::render::stock_font::StockRole::Title, crate::render::stock_font::HAlign::Centre, crate::render::stock_font::VAlign::Centre, [20.0, 10.0, 360.0, 40.0], (800.0, 600.0)));
+            assert_eq!(mark("BRIEFING SUMMARY:"), crate::render::sprite_font::StockRoleMark::placed(crate::render::stock_font::StockRole::Title, crate::render::stock_font::HAlign::Left, crate::render::stock_font::VAlign::Top, [20.0, 60.0, 360.0, 30.0], (800.0, 600.0)));
+            assert_eq!(mark("OBJECTIVES:"), crate::render::sprite_font::StockRoleMark::placed(crate::render::stock_font::StockRole::Title, crate::render::stock_font::HAlign::Left, crate::render::stock_font::VAlign::Top, [20.0, 200.0, 360.0, 30.0], (800.0, 600.0)));
             for body in ["Go.", "Find", "Hold"] {
-                assert_eq!(mark(body), StockRoleMark::new(StockRole::Default), "{body}");
+                assert_eq!(mark(body), crate::render::sprite_font::StockRoleMark::new(crate::render::stock_font::StockRole::Default), "{body}");
             }
         }
 
@@ -2882,7 +2882,7 @@ mod tests {
             let margin = (1.0 - 0.75) / 2.0;
             assert!((pct(n.left) / 100.0 - (margin + 0.125 * 0.75)).abs() < 1e-2, "{n:?}");
             // A player who chose the stretched layout gets the sheet over the whole window.
-            app.world_mut().resource_mut::<HudConfig>().fit = crate::ui::hud::stock::layout::HudFit::Stretched;
+            app.world_mut().resource_mut::<HudConfig>().fit = crate::shared::settings::HudFit::Stretched;
             app.update();
             let (n, _) = root(&mut app);
             assert!((pct(n.width) - 50.0).abs() < 0.1, "{n:?}");
@@ -3157,9 +3157,9 @@ mod tests {
         fn a_missing_ok_border_picture_draws_nothing() {
             let (vfs, _t) = art_install();
             let mut app = stock_app(&format!("{CFG}objectivesOkayBorderImage = \"no_such_border\"\nobjectivesOkayButtonImage = \"ok_face\"\n"), 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
-            app.init_resource::<crate::ui::gui_sprites::GuiSprites>()
-                .insert_resource(crate::ui::gui_sprites::GuiSkin::default())
-                .add_systems(Update, crate::ui::gui_sprites::paint.after(draw_panel));
+            app.init_resource::<crate::render::gui_sprites::GuiSprites>()
+                .insert_resource(crate::render::gui_sprites::GuiSkin::default())
+                .add_systems(Update, crate::render::gui_sprites::paint.after(draw_panel));
             open(&mut app, "");
             app.update();
             let borders: Vec<bool> = app.world_mut().query_filtered::<Option<&ImageNode>, With<crate::ui::hud::button_border::ButtonBorder>>().iter(app.world()).map(|i| i.is_some()).collect();

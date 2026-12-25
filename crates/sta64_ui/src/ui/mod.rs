@@ -33,5 +33,3 @@ pub mod shell_layout;
 pub mod stock_tooltip;
 pub mod tooltip_frame;
 
-// Temporary, until INT-11: moved to `render/` (ADR 0016 K3, K5).
-pub use crate::render::{gui_sprites, sprite_font, stock_font};

@@ -16,8 +16,7 @@ use std::collections::HashMap;
 
 use sta_sim::EntityId;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::instance_names::InstanceNames;
+use crate::shared::instance_names::InstanceNames;
 
 /// The names of `map`'s objects joined to the sim's `labels` (entity id, label). A label
 /// is matched trimmed; a label shared by objects that disagree (a different name, or one

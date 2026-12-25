@@ -31,7 +31,8 @@ use sta_sim::EntityId;
 use super::ActionSubject;
 use crate::clock::AnimClock;
 use crate::render::shot_director::{self as director, Director, Ordnance, Shot, ShotSize};
-use crate::render::units::{LocalPlayer, SelectRadius, to_bevy};
+use crate::render::units::{SelectRadius, to_bevy};
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
 /// The picture is the Armada II window's: a picture exists and the mounted content is Armada II's. Every other

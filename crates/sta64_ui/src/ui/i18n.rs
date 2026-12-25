@@ -3,8 +3,7 @@
 
 use bevy::prelude::*;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::i18n::{Language, Strings, tooltip_key, tr, trf};
+use crate::shared::i18n::{Language, Strings};
 
 /// Reloads the table when [`Language`] or the mounted install changes.
 /// With no install the table stays empty.
@@ -109,10 +108,6 @@ mod tests {
         // No install: the table reloads empty for the new language.
         app.update();
         assert_eq!(app.world().resource::<Strings>().language, "german");
-        Strings::from_pairs("german", &[("Hold", "Halten")]).activate();
-        assert_eq!(tr("Hold"), "Halten");
-        Strings::default().activate();
-        assert_eq!(tr("Hold"), "Hold");
     }
 
     /// Helpers whose string arguments are shown to the player. A literal (or a

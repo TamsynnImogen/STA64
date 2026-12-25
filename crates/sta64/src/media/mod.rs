@@ -55,15 +55,18 @@ use bevy::ui::FocusPolicy;
 use bevy::window::PrimaryWindow;
 
 use crate::app::GameSet;
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::movies::{BridgeScreen, MovieFinished, MovieId, MovieOutcome, PanelScreen};
-use crate::shared::movies::MoviesPlaying;
+#[cfg(test)]
+use crate::shared::movies::{BridgeScreen, PanelScreen};
+use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome, MoviesPlaying};
 use crate::shared::run::PanelMovie;
-use crate::audio::{Mixer, Volumes};
+use crate::audio::Mixer;
+use crate::shared::sound::Volumes;
 use crate::sim_link::Bus;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use decoder::{Decoder, Frame, Msg};
-pub use intro::{IntroPlugin, IntroSettings};
+pub use intro::IntroPlugin;
+#[cfg(test)]
+use crate::shared::movies::IntroSettings;
 pub use pcm::PcmStream;
 
 /// The bus movie sound plays on: the UI bus, which a script's `MuteSounds` does not scale (a script
@@ -229,7 +232,7 @@ impl Plugin for MediaPlugin {
         app.add_message::<PlayMovie>()
             .add_message::<StopMovie>()
             .add_message::<MovieFinished>()
-            .add_message::<mission::Requested>()
+            .add_message::<crate::shared::movies::Requested>()
             .add_message::<crate::sim_link::SimMsg>()
             .add_plugins(campaign::CampaignMoviesPlugin)
             .init_resource::<Movies>()

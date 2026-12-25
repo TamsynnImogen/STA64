@@ -73,7 +73,7 @@ fn image_node(handle: &Handle<Image>) -> ImageNode {
 /// A button of the layout: its art (pressed art optional), its text centred, its action.
 fn button(s: &mut ChildSpawnerCommands, r: Rect, art: &[Option<Art>], label: Option<(String, Color)>, action: Action, k: f32, f: &Frame) {
     if r.w <= 0 || r.h <= 0 { return; }
-    let mut node = s.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, action));
+    let mut node = s.spawn((at(r, Vec2::ZERO, k), UiButton, crate::shared::widgets::WidgetState::Normal, action));
     if let Some((normal, _)) = art.first().and_then(Option::as_ref) {
         node.insert(image_node(normal));
         let handle = |i: usize| art.get(i).and_then(Option::as_ref).map(|a| a.0.clone());

@@ -15,13 +15,15 @@ pub const PAUSE_BOX_Z: i32 = 930;
 const PAUSE_BORDER: &str = "pause_standard_border";
 
 use super::hud::HudConfig;
-use super::hud::stock::layout::HudFit;
+use crate::shared::settings::HudFit;
 use super::objectives_panel::panel_fractions;
-use super::profile::UiProfile;
-use super::i18n::Strings;
-use super::ingame_menu::{InGameMenu, PlayerPause};
-use super::sprite_font::{SpriteTextStyle, sprite_text_styled};
-use super::theme::{ButtonClicked, Theme, UiButton, button, font_role};
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::i18n::Strings;
+use super::ingame_menu::PlayerPause;
+use crate::shared::run::InGameMenu;
+use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use super::theme::{ButtonClicked, Theme, button, font_role};
+use crate::shared::widgets::UiButton;
 
 #[derive(Component)]
 pub(crate) struct PauseBoxRoot;
@@ -166,7 +168,7 @@ pub(crate) fn draw(
         .with_children(|p| {
             if let Some(name) = &l.background {
                 for (frame, r) in &l.pieces {
-                    p.spawn((at(*r), Pickable::IGNORE, super::gui_sprites::GuiImage::new(name.clone()).with_frame(*frame)));
+                    p.spawn((at(*r), Pickable::IGNORE, crate::render::gui_sprites::GuiImage::new(name.clone()).with_frame(*frame)));
                 }
             }
             // The button first, so the label is drawn over a button that fills the box (Roots).
@@ -175,7 +177,7 @@ pub(crate) fn draw(
                 if let Some(img) = &l.button_image {
                     // The authored image at the authored size, not the theme's pill.
                     e.insert((
-                        super::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true },
+                        crate::render::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true },
                         super::hud::button_face::StandardFace,
                         Node { width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::End, ..default() },
                         BackgroundColor(Color::NONE),
@@ -230,11 +232,11 @@ mod tests {
         let (cfg, warnings) = sta_content::GuiCfg::parse("p.cfg", text);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(PauseLayout::from_cfg(Some(&cfg.layout_auto())).button_border, "go_frame");
-        let (mut app, _) = app_on(text, UiProfile::Armada2, 1600, 1200);
+        let (mut app, _) = app_on(text, crate::shared::ui_profile::UiProfile::Armada2, 1600, 1200);
         app.update();
         let button = app.world_mut().query_filtered::<Entity, With<UnpauseButton>>().single(app.world()).unwrap();
         let first = app.world().get::<Children>(button).unwrap()[0];
-        let image = app.world().get::<super::super::gui_sprites::GuiImage>(first).expect("the border is the button's first child");
+        let image = app.world().get::<crate::render::gui_sprites::GuiImage>(first).expect("the border is the button's first child");
         assert_eq!(image.names, vec!["go_frame".to_owned()]);
         assert!(app.world().get::<super::super::hud::button_border::ButtonBorder>(first).is_some());
         assert!(app.world().get::<super::super::hud::button_face::StandardFace>(button).is_some(), "its face takes the shared button colours");
@@ -278,7 +280,7 @@ mod tests {
         for (name, text) in SHEETS {
             let l = sheet(text);
             for aspect in ASPECTS {
-                let f = box_fractions(&l, true, aspect, HudFit::Centred);
+                let f = box_fractions(&l, true, aspect, crate::shared::settings::HudFit::Centred);
                 let h = hud_rect(&l, aspect);
                 let eps = 2e-3;
                 // Inside the HUD rect.
@@ -303,7 +305,7 @@ mod tests {
             let l = sheet(text);
             let plain = [l.panel[0] / l.canvas.0, l.panel[1] / l.canvas.1, l.panel[2] / l.canvas.0, l.panel[3] / l.canvas.1];
             for aspect in ASPECTS {
-                for (stock, fit) in [(true, HudFit::Stretched), (false, HudFit::Stretched), (false, HudFit::Centred)] {
+                for (stock, fit) in [(true, crate::shared::settings::HudFit::Stretched), (false, crate::shared::settings::HudFit::Stretched), (false, crate::shared::settings::HudFit::Centred)] {
                     let f = box_fractions(&l, stock, aspect, fit);
                     for (g, w) in f.iter().zip(plain) {
                         assert!((g - w).abs() < 1e-5, "{name} {aspect} stock {stock} {fit:?}: {f:?} vs {plain:?}");
@@ -346,28 +348,28 @@ mod tests {
     fn the_drawn_box_carries_the_computed_rect_and_follows_the_window_aspect_and_the_fit() {
         let text = SHEETS[1].1;
         let l = sheet(text);
-        let (mut app, window) = app_on(text, UiProfile::Armada2, 1920, 1080);
+        let (mut app, window) = app_on(text, crate::shared::ui_profile::UiProfile::Armada2, 1920, 1080);
         app.update();
         let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
-        assert!(near(root_rect(&mut app).unwrap(), box_fractions(&l, true, 16.0 / 9.0, HudFit::Centred)));
+        assert!(near(root_rect(&mut app).unwrap(), box_fractions(&l, true, 16.0 / 9.0, crate::shared::settings::HudFit::Centred)));
         resize(&mut app, window, 3200, 1000);
         app.update();
         let wide = root_rect(&mut app).unwrap();
-        assert!(near(wide, box_fractions(&l, true, 3.2, HudFit::Centred)), "{wide:?}");
+        assert!(near(wide, box_fractions(&l, true, 3.2, crate::shared::settings::HudFit::Centred)), "{wide:?}");
         assert_eq!(app.world_mut().query_filtered::<(), With<PauseBoxRoot>>().iter(app.world()).count(), 1);
-        app.world_mut().resource_mut::<HudConfig>().fit = HudFit::Stretched;
+        app.world_mut().resource_mut::<HudConfig>().fit = crate::shared::settings::HudFit::Stretched;
         app.update();
         let stretched = root_rect(&mut app).unwrap();
-        assert!(near(stretched, box_fractions(&l, true, 3.2, HudFit::Stretched)) && !near(stretched, wide), "{stretched:?}");
+        assert!(near(stretched, box_fractions(&l, true, 3.2, crate::shared::settings::HudFit::Stretched)) && !near(stretched, wide), "{stretched:?}");
     }
 
     #[test]
     fn the_non_stock_hud_draws_the_box_as_percentages_of_the_window() {
         let text = SHEETS[0].1;
         let l = sheet(text);
-        let (mut app, window) = app_on(text, UiProfile::Lcars, 1600, 1000);
+        let (mut app, window) = app_on(text, crate::shared::ui_profile::UiProfile::Lcars, 1600, 1000);
         app.update();
-        let plain = box_fractions(&l, false, 1.6, HudFit::Centred);
+        let plain = box_fractions(&l, false, 1.6, crate::shared::settings::HudFit::Centred);
         assert_eq!(root_rect(&mut app), Some(plain));
         resize(&mut app, window, 3200, 1000);
         app.update();

@@ -54,14 +54,12 @@ use sta_sim::world::EntityKind;
 use sta_sim::{ContentKey, EntityId};
 
 use super::orders::Aim;
-use super::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::render::strategic::Strategic;
 use crate::render::units::{DrawnScale, SelectRadius};
 use crate::sim_link::{ContentRes, Selection, SelectionChanged, SimEntity, SimLink, SimMsg};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::selection::ControlGroups;
-pub(crate) use crate::shared::selection::{own_unseen, selectable, target_seen};
+use crate::shared::selection::{ControlGroups, own_unseen, selectable, target_seen};
 
 /// Seconds within which a second click counts as a double click.
 pub(crate) const DOUBLE: f64 = 0.4;
@@ -123,10 +121,10 @@ pub struct CameraFocus(pub Vec3);
 pub(crate) fn follow_focus(
     mut requests: MessageReader<CameraFocus>,
     mut cams: Query<&mut crate::shared::camera::Orbit>,
-    mode: Option<Res<super::camera_tactical::TacticalView>>,
+    mode: Option<Res<crate::shared::camera::TacticalView>>,
 ) {
     let Some(CameraFocus(p)) = requests.read().last().copied() else { return };
-    if !super::camera_tactical::overview_active(mode) { return; }
+    if !crate::shared::camera::overview_active(mode) { return; }
     for mut o in &mut cams {
         o.focus = Vec3::new(p.x, o.focus.y, p.z);
     }
@@ -498,7 +496,7 @@ pub(crate) fn select_keys(
     aim: Option<Res<Aim>>,
     units: DrawnUnits,
     content: Option<Res<ContentRes>>,
-    build_keys: Option<Res<super::input_map::BuildKeys>>,
+    build_keys: Option<Res<crate::shared::keys::BuildKeys>>,
 ) {
     let now = time.elapsed_secs_f64();
     let before = selection.0.clone();
@@ -606,13 +604,13 @@ fn bulk_centre(link: &SimLink, ids: &[EntityId]) -> Option<Vec3> {
 /// and an armed build placement or target mode is disarmed (its ghost goes). Runs on the start
 /// edge only; the selection itself is kept, inert.
 pub fn cancel_on_cutscene_start(
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut was: Local<bool>,
     mut drag: ResMut<Drag>,
     mut boxes: Query<&mut Visibility, With<SelectBox>>,
     hud: Option<ResMut<crate::ui::hud::HudState>>,
 ) {
-    let now = crate::ui::presentation::cutscene_running(cine);
+    let now = crate::shared::run::cutscene_running(cine);
     let started = now && !*was;
     *was = now;
     if !started {
@@ -682,7 +680,7 @@ pub fn select(
     content: Option<Res<ContentRes>>,
     ui_scale: Option<Res<UiScale>>,
     (hud_pointer, hud_state): (Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>),
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
     mut drag: ResMut<Drag>,
@@ -1058,13 +1056,13 @@ mod tests {
     #[test]
     fn a_click_on_an_unseen_neutral_selects_nothing_and_a_seen_one_is_inspected() {
         let mut app = app();
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
         hide_from_player(&mut app, &[E], true);
         click(&mut app, 100.0, 300.0);
         assert!(sel(&app).is_empty(), "an unseen neutral was clicked through the fog");
 
         let mut app = app_seen_neutral();
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
         click(&mut app, 100.0, 300.0);
         assert_eq!(sel(&app), [E]);
     }
@@ -1072,7 +1070,7 @@ mod tests {
     #[test]
     fn click_reaches_visible_unit_behind_unseen_sphere() {
         let mut app = app();
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
         hide_from_player(&mut app, &[A], false);
         let entity = app.world_mut().query::<(Entity, &SimEntity)>().iter(app.world()).find(|(_, id)| id.0 == A).unwrap().0;
         app.world_mut().entity_mut(entity).insert(GlobalTransform::from(Transform::from_xyz(300.0, 100.0, 100.0)));
@@ -1156,7 +1154,7 @@ mod tests {
     }
 
     fn cutscene(app: &mut App, on: bool) {
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on, skippable: false });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on, skippable: false });
     }
 
     fn queued_orders(app: &mut App) -> usize {
@@ -1921,7 +1919,7 @@ mod tests {
     #[test]
     fn rebinding_moves_the_action_to_another_key() {
         let mut app = app();
-        app.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
+        app.world_mut().resource_mut::<KeyBindings>().rebind(crate::shared::keys::Action::SelectType, KeyCode::KeyQ);
         click(&mut app, 100.0, 100.0);
         tap(&mut app, KeyCode::KeyY);
         assert_eq!(sel(&app), [A]);

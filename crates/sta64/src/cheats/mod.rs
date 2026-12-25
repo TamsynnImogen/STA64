@@ -13,7 +13,7 @@ use crate::game::mission_host::MissionHandle;
 use crate::game::net_match::NetGame;
 use crate::sim_link::{ContentRes, Selection, SimLink};
 use crate::ui::ingame_menu::NetworkedMatch;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::theme::{Theme, kit_text};
 use input::CheatSubmitted;
 
@@ -209,11 +209,11 @@ fn dispatch(
     content: Option<Res<ContentRes>>,
     selection: Option<Res<Selection>>,
     net: Option<Res<NetGame>>,
-    input: Option<Res<input::CheatInput>>,
+    input: Option<Res<crate::shared::text_entry::CheatInput>>,
     network: Option<Res<NetworkedMatch>>,
     scene: Option<Res<crate::frontend::scene::MenuScene>>,
     mission: Option<Res<MissionHandle>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut display: ResMut<DebugDisplay>,
     mut notices: MessageWriter<Notice>,
     mut exit: MessageWriter<AppExit>,
@@ -288,7 +288,7 @@ fn fps_overlay(
     display: Res<DebugDisplay>,
     theme: Res<Theme>,
     time: Option<Res<Time<Real>>>,
-    mut texts: Query<(Entity, &mut crate::ui::sprite_font::SpriteText), With<FpsText>>,
+    mut texts: Query<(Entity, &mut crate::render::sprite_font::SpriteText), With<FpsText>>,
 ) {
     if !display.fps {
         for (entity, _) in &mut texts {

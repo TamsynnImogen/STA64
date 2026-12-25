@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use sta_content::setup_sliders::{self, Slider};
 use sta_content::{Profile, build_time};
 
-use crate::ui::i18n::{tr, trf};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{Theme, disabled_button, kit_button, kit_text};
 
 /// A bounded stepper, with a read-only view for guests. Rebuilding the screen

@@ -9,9 +9,9 @@ use bevy::prelude::*;
 use crate::shared::settings::WindowSize;
 use super::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle, WindowSizeSelect, WindowedMode};
 use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings};
-use crate::ui::i18n::{tr, trf};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{Theme, checkbox, dropdown, slider_focusable};
-use crate::ui::sprite_font::{FontRole, SpriteTextStyle, sprite_text};
+use crate::render::sprite_font::{FontRole, SpriteTextStyle, sprite_text};
 
 /// Live renderer information supplied by the options screen.
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -141,14 +141,14 @@ pub fn anti_aliasing(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
 }
 
 pub fn hud_layout(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
-    let fits = crate::ui::hud::stock::layout::HudFit::ALL.map(|fit| trf("HUD layout: {0}", &[&tr(fit.label())]));
+    let fits = crate::shared::settings::HudFit::ALL.map(|fit| trf("HUD layout: {0}", &[&tr(fit.label())]));
     let refs: Vec<_> = fits.iter().map(String::as_str).collect();
-    let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
+    let picked = crate::shared::settings::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
     (dropdown(t, &refs, picked, width), HudFitSelect)
 }
 
 pub fn render_scale(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
-    use crate::render::render_scale::RenderScale;
+    use crate::shared::settings::RenderScale;
     let scales = RenderScale::ALL.map(|scale| trf("3D scale: {0}", &[&tr(scale.label())]));
     let refs: Vec<_> = scales.iter().map(String::as_str).collect();
     let picked = RenderScale::ALL.iter().position(|&scale| scale == s.render_scale).unwrap_or(0);

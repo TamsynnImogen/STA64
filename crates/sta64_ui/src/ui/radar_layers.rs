@@ -39,7 +39,8 @@ use sta_content::{ContentDb, UnitDef};
 use sta_odf::Odf;
 use sta_sim::{EntityId, PlayerId};
 
-use super::radar::{Kind, RadarFeed, RadarMap, RadarSquare, RadarState, StockRadar, kind, passes_filters, standing};
+use super::radar::{Kind, RadarFeed, RadarMap, RadarSquare, RadarState, StockRadar, kind, passes_filters};
+use crate::shared::selection::standing;
 use crate::render::sprites::SpriteTables;
 use crate::shared::mounted::Mounted;
 
@@ -1872,7 +1873,7 @@ mod tests {
         use super::super::radar::{RadarBlip, RadarPlugin, blips};
         use crate::render::fog::{FogGrid, FogState};
         use crate::ui::hud::HudConfig;
-        use crate::ui::profile::UiProfile;
+        use crate::shared::ui_profile::UiProfile;
         for stock in [false, true] {
             let mut s = scene();
             let planet = s.spawn(s.planet, sta_sim::world::NEUTRAL.0, 3200.0, 1600.0);

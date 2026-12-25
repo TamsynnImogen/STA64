@@ -54,7 +54,8 @@ use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::units::to_bevy;
-use crate::render::{fog::FogState, units::LocalPlayer};
+use crate::render::fog::FogState;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink};
 
 /// Specials whose lifetime and position are present in `SpecialView.effects`.

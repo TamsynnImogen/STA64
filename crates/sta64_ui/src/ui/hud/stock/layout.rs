@@ -5,10 +5,9 @@ use sta_content::gui_cfg::{GuiLayout, Rect};
 
 use super::super::layout::R;
 use super::super::model::{Info, Single};
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::settings::HudFit;
+use crate::shared::settings::HudFit;
 
 /// A configured background piece, with its native SPR frame index.
 #[derive(Clone, Debug, PartialEq)]

@@ -417,7 +417,7 @@ fn armada_one_makes_a_piece_of_each_face_by_the_density_with_its_own_keys() {
 fn the_pieces_are_cut_before_the_unit_sync_removes_the_unit() {
     use crate::app::GameSet;
     let mut app = Scene { until: ", until: 8", ..Scene::new(exploded(8)) }.build();
-    app.init_resource::<crate::render::units::LocalPlayer>().add_systems(Update, crate::render::units::sync_units.in_set(GameSet::Interpolate));
+    app.init_resource::<crate::shared::local_player::LocalPlayer>().add_systems(Update, crate::render::units::sync_units.in_set(GameSet::Interpolate));
     let most = most_pieces(&mut app, 20);
     assert!(most > 0, "pieces were cut although the sync removed the unit in the same frame");
     // The unit really did leave: its entity is gone from the table.

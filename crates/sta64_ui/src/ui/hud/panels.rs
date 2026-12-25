@@ -9,10 +9,11 @@ use sta_sim::EntityId;
 use super::layout::{CELL, CELL_GAP, GRID_COLS, GRID_PAD, GRID_ROWS, HudLayout, InfoHeight};
 use super::model::{self, Act, Button, HudFeed, Info, Look, ResEntry, Single, Tile};
 use super::readouts::{self, Readout, ReadoutTarget};
-use crate::ui::gui_sprites::{GuiButton, GuiButtonLabel};
-use crate::ui::i18n::{tr, trf};
+use crate::render::gui_sprites::{GuiButton, GuiButtonLabel};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::notices::Tooltip;
-use crate::ui::theme::{Theme, UiButton, WidgetState, progress_bar};
+use crate::ui::theme::{Theme, progress_bar};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// The one root every HUD node of ours hangs on.
 #[derive(Component)]
@@ -58,7 +59,7 @@ pub(super) fn update_values(
     layout: Res<super::HudLayoutRes>,
     theme: Res<Theme>,
     status: Res<super::status::StatusFeed>,
-    mut texts: Query<(&ValueText, &mut crate::ui::sprite_font::SpriteText)>,
+    mut texts: Query<(&ValueText, &mut crate::render::sprite_font::SpriteText)>,
     mut bars: Query<(&ValueBar, Option<&mut crate::ui::theme::ProgressBar>, Option<&mut Node>, Option<&mut BackgroundColor>)>,
 ) {
     let resources = super::model::resources(&feed, layout.0.no_resource, layout.0.no_personnel);
@@ -113,17 +114,17 @@ const TILE_GAP: f32 = 4.0;
 
 fn text(s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     // The mod's own sprite font where it has one, the TTF otherwise (UI-12).
-    crate::ui::sprite_font::sprite_text(s, size, color)
+    crate::render::sprite_font::sprite_text(s, size, color)
 }
 
 /// A cell's label: small, centred, wrapped to the cell (a word wider than the cell breaks).
 fn cell_label(s: String, theme: &Theme) -> impl Bundle {
     (
-        crate::ui::sprite_font::sprite_text_styled(
+        crate::render::sprite_font::sprite_text_styled(
             s,
             theme.micro_size - 2.0,
             theme.text_on,
-            crate::ui::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0),
+            crate::render::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0),
         ),
     )
 }
@@ -159,7 +160,7 @@ pub(super) fn spawn_root(
     existing: Query<Entity, With<HudRoot>>,
     bodies: Query<Entity, With<HudBody>>,
     config: Res<super::HudConfig>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
     // Retain the root and its camera/hosting metadata while replacing chrome.
     let root = existing.single().unwrap_or_else(|_| commands.spawn((

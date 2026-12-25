@@ -84,8 +84,7 @@ use crate::frontend::campaign::{Campaigns, StartMission};
 use crate::game::mission_host::{MissionHandle, MissionLaunch};
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::launch_options::{MissionRenderOpts as Opts, Triggers};
+use crate::shared::launch_options::{MissionRenderOpts as Opts, Triggers};
 
 /// Sim ticks a frame runs before `--fast-until` (the clock's own cap per frame).
 pub const FAST_TICKS: u32 = AnimClock::MAX_TICKS_PER_FRAME;
@@ -103,7 +102,7 @@ const START_FRAMES: u64 = 20_000;
 /// in the user data directory.
 pub fn default_dir(opts: &Opts) -> Option<PathBuf> {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    crate::platform::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", opts.mission)))
+    crate::shared::user_dirs::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", opts.mission)))
 }
 
 
@@ -237,7 +236,7 @@ impl Plugin for MissionRenderPlugin {
         .insert_non_send(PlanRun { source, plan: None, last: None, resumes: Vec::new(), aided: Default::default(), warned: Default::default() })
         // Read whether or not the app plays movies (a test app may have no media plugin).
         .add_message::<crate::media::PlayMovie>()
-        .add_message::<crate::media::MovieFinished>()
+        .add_message::<crate::shared::movies::MovieFinished>()
         .add_message::<StartMission>()
         .add_message::<SimMsg>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(step_of(1)))
@@ -304,7 +303,7 @@ fn launch(
     mut run: ResMut<Run>,
     state: Res<State<AppState>>,
     campaigns: Option<Res<Campaigns>>,
-    settings: Option<ResMut<crate::frontend::screens::Settings>>,
+    settings: Option<ResMut<crate::shared::settings::Settings>>,
     mut start: MessageWriter<StartMission>,
 ) {
     run.frames += 1;
@@ -383,7 +382,7 @@ fn drive_plan(
     handle: Option<Res<MissionHandle>>,
     content: Option<Res<ContentRes>>,
     launch: Option<Res<MissionLaunch>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
 ) {
     let (Some(mut link), Some(handle), Some(content)) = (link, handle, content) else { return };
     if *state.get() != AppState::InGame || run.holding() {
@@ -486,7 +485,7 @@ fn watch(
     mut run: ResMut<Run>,
     mut msgs: MessageReader<SimMsg>,
     mut plays: MessageReader<crate::media::PlayMovie>,
-    mut finished: MessageReader<crate::media::MovieFinished>,
+    mut finished: MessageReader<crate::shared::movies::MovieFinished>,
     link: Option<Res<SimLink>>,
     fade: Option<Res<crate::ui::presentation::FadeState>>,
     state: Res<State<AppState>>,
@@ -649,15 +648,15 @@ fn finish(mut run: ResMut<Run>, state: Res<State<AppState>>, link: Option<Res<Si
 fn kind_of(world: &World, e: Entity) -> &'static str {
     let has = |id: Option<bevy::ecs::component::ComponentId>| id.is_some_and(|id| world.entity(e).contains_id(id));
     let c = world.components();
-    if has(c.component_id::<crate::map::BackgroundCamera>()) {
+    if has(c.component_id::<crate::shared::camera::BackgroundCamera>()) {
         "background"
-    } else if has(c.component_id::<crate::ui::bridge_scene::view::BridgeCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::BridgeCamera>()) {
         "bridge"
     } else if has(c.component_id::<crate::render::render_scale::CompositeCamera>()) {
         "composite"
-    } else if has(c.component_id::<crate::render::action_camera::ActionCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::ActionCamera>()) {
         "action"
-    } else if has(c.component_id::<crate::frontend::loading::LoadingCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::LoadingCamera>()) {
         "loading"
     } else if has(c.component_id::<Camera3d>()) {
         "3d"
@@ -668,7 +667,8 @@ fn kind_of(world: &World, e: Entity) -> &'static str {
 
 /// The presentation state as drawn: one JSON object.
 pub fn sample(world: &mut World) -> serde_json::Value {
-    use crate::ui::presentation::{BridgeState, CineractiveState, FadeState};
+    use crate::ui::presentation::{BridgeState, FadeState};
+    use crate::shared::run::CineractiveState;
     use serde_json::json;
     let tick = world.get_resource::<SimLink>().map_or(0, |l| l.real_curr().tick);
     let fade = world.get_resource::<FadeState>().copied().unwrap_or_default();
@@ -676,10 +676,10 @@ pub fn sample(world: &mut World) -> serde_json::Value {
     let bridge = world.get_resource::<BridgeState>().cloned().unwrap_or_default();
     let overlay = world.get_resource::<crate::ui::bridge_scene::BridgeOverlay>().and_then(|o| o.drawn());
     let movies = world.get_resource::<crate::media::Movies>().map(|m| {
-        let bridge_panel = world.get_resource::<crate::media::BridgeScreen>().is_some_and(|s| world.resource::<crate::shared::movies::MoviesPlaying>().panel_busy_for(&s.image));
+        let bridge_panel = world.get_resource::<crate::shared::movies::BridgeScreen>().is_some_and(|s| world.resource::<crate::shared::movies::MoviesPlaying>().panel_busy_for(&s.image));
         json!({ "busy": m.busy(), "fullscreen": m.fullscreen_busy(), "panel": m.panel_busy(), "bridge_screen": bridge_panel })
     });
-    let cam = world.get_resource::<crate::input::camera_cinematic::CinematicCamera>().map(|c| json!({ "locked": c.locked, "shots": c.shots, "shot_placed": c.model.shot_placed }));
+    let cam = world.get_resource::<crate::shared::camera::CinematicCamera>().map(|c| json!({ "locked": c.locked, "shots": c.shots, "shot_placed": c.model.shot_placed }));
     let frame = world.get_resource::<FrameTarget>().map(|t| t.0.id());
     let mut cameras = Vec::new();
     let mut q = world.query::<(Entity, &Camera, &RenderTarget, Option<&GlobalTransform>)>();

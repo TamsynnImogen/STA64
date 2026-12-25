@@ -3,7 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::mixer::{AudioBackend, MixBus, Sound};
+use super::mixer::{AudioBackend, Sound};
+use crate::shared::sound::MixBus;
 use crate::media::PcmStream;
 use crate::sim_link::Bus;
 

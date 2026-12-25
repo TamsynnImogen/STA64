@@ -40,9 +40,10 @@ use sta_content::admirals_log::{LABEL_SECTION, LogLayout, Rect, TABLE_LABELS};
 
 use super::report::{Report, Tab};
 use super::{Action, Dialog, LogRoot};
-use crate::ui::i18n::{Strings, tr};
-use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
-use crate::ui::theme::{Theme, UiButton, WidgetState, font_role};
+use crate::shared::i18n::{Strings, tr};
+use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::ui::theme::{Theme, font_role};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// The shell canvas the log is laid out on, in pixels: the Armada II family's 800x600, and Roots'
 /// larger shell canvas, whose layout file is authored for it (read from data and the Roots engine's

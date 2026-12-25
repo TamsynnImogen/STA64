@@ -4,7 +4,7 @@
 //! no stock art.
 //!
 //! **Look.** Every colour and size comes from the [`Theme`] resource, which the active
-//! [`UiProfile`](crate::ui::profile::UiProfile) fills: LCARS, or the neutral skin of
+//! [`UiProfile`](crate::shared::ui_profile::UiProfile) fills: LCARS, or the neutral skin of
 //! Armada II / Fleet Operations (`UiProfile::theme`). Switching the profile switches
 //! the theme; builders read it when they spawn, the paint systems when state changes.
 //! **Text** is drawn with [`kit_text`]: the mod's own sprite font for the role the size
@@ -51,9 +51,10 @@ pub use scroll::{ScrollArea, SliderStep, scroll_list, scroll_to_row, slider_focu
 pub use tabs::{Tab, TabBar, TabChanged, TabPanel, tab_bar, tab_panel};
 pub use text_field::{TextChanged, TextField, TextFilter, TextSubmitted, text_field};
 
-use super::{Theme, WidgetPaint, WidgetState};
+use super::{Theme, WidgetPaint};
+use crate::shared::widgets::WidgetState;
 use crate::app::GameSet;
-use crate::ui::sprite_font::{FontRole, SpriteTextStyle, sprite_text_styled};
+use crate::render::sprite_font::{FontRole, SpriteTextStyle, sprite_text_styled};
 
 /// The game's named font a text of `size` px stands for in this theme: the small
 /// tokens use `FontSmall`, body text `FontMedium`, titles `FontLarge`, display text

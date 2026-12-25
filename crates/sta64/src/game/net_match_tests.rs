@@ -35,8 +35,7 @@ use super::net_overlay::NetStatus;
 use crate::app::{AppState, configure_sets};
 use crate::clock::{AnimClock, ClockMode};
 use crate::frontend::lobby::tests::*;
-use crate::frontend::lobby::MpAct;
-use crate::frontend::lobby::Multiplayer;
+use crate::frontend::lobby::{MpAct, Multiplayer};
 use crate::frontend::screens::{Screen, ScreenData, ScreensConfig, ScreensPlugin};
 use crate::map::{MapBrowser, MapSeat};
 use crate::sim_link::{CommandQueue, SimLink, SimLinkPlugin};
@@ -370,7 +369,7 @@ fn two_clients_play_three_thousand_ticks_in_step_with_scripted_orders() {
     for (i, a) in apps.iter().enumerate() {
         assert_eq!(a.world().resource::<MapSeat>().0, Some(i as u8));
         assert_eq!(a.world().resource::<SimLink>().player(), PlayerId(i as u8));
-        assert!(a.world().contains_resource::<crate::game::LocalRace>());
+        assert!(a.world().contains_resource::<crate::shared::local_player::LocalRace>());
         let setup = &a.world().resource::<ActiveMatch>().setup;
         assert_eq!(setup.players.iter().filter(|p| p.control == Control::Human).count(), 1);
     }

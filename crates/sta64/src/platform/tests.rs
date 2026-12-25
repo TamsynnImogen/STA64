@@ -21,7 +21,8 @@ use crate::shared::run::foreground;
 use crate::platform::lifecycle::AndroidLifecyclePlugin;
 use crate::sim_link::{CommandQueue, SimLink, SimLinkPlugin};
 use crate::ui::hud::{Armed, HudState, model::TargetMode};
-use crate::ui::theme::{ButtonClicked, Toggle, ToggleChanged, UiButton, WidgetState, click};
+use crate::ui::theme::{ButtonClicked, Toggle, ToggleChanged, click};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 fn headless() -> (App, EntityId) {
     let mut sim = Sim::new(17);

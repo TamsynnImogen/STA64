@@ -18,9 +18,9 @@ use super::{Armed, HudState, ground_point};
 use crate::input::orders::Aim;
 use crate::render::units::{NeedsModel, TeamColour, to_bevy};
 
-// Temporary, until INT-11: moved to `render/ghost.rs` (ADR 0016 K3, K5).
-pub(crate) use crate::render::ghost::PinnedBlueprint;
-pub use crate::render::ghost::{BLOCKED, CLEAR, FootprintGrid, Ghost, tint_ghost};
+use crate::render::ghost::{PinnedBlueprint, BLOCKED, CLEAR, FootprintGrid, Ghost};
+#[cfg(test)]
+use crate::render::ghost::tint_ghost;
 
 /// Live placement inputs outside WorldView; no simulation state is copied into
 /// the HUD feed or persisted by this presentation adapter.

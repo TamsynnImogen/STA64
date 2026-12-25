@@ -223,7 +223,7 @@ fn decide_mod(install_root: &Path, name: &str, data: &Path, env: &Env, stock_fol
 
 /// Where the settings file is, as the player is told: its full path when the platform's config folder is known.
 fn settings_file_text() -> String {
-    crate::platform::config_dir().map_or_else(|| crate::ui::settings::FILE_NAME.to_owned(), |d| d.join(crate::ui::settings::FILE_NAME).display().to_string())
+    crate::shared::user_dirs::config_dir().map_or_else(|| crate::ui::settings::FILE_NAME.to_owned(), |d| d.join(crate::ui::settings::FILE_NAME).display().to_string())
 }
 
 /// The engine files an Armada II conversion reads, as the player is told about them.
@@ -584,7 +584,7 @@ pub struct ConvertContext {
 
 impl Default for ConvertContext {
     fn default() -> Self {
-        ConvertContext { data_dir: crate::platform::data_dir(), env: Env::from_process(), converter: Arc::new(real_converter) }
+        ConvertContext { data_dir: crate::shared::user_dirs::data_dir(), env: Env::from_process(), converter: Arc::new(real_converter) }
     }
 }
 
@@ -616,7 +616,7 @@ fn finish(state: &mut ConversionState, fin: &mut MessageWriter<ConversionFinishe
 pub(super) fn start(
     mut requests: MessageReader<StartConversion>,
     ctx: Res<ConvertContext>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
     mut state: ResMut<ConversionState>,
     mut active: ResMut<ActiveRun>,
     mut fin: MessageWriter<ConversionFinished>,
@@ -968,7 +968,7 @@ mod tests {
         });
         // with the setting: the run goes on with the stock folder
         let mut app1 = app(&data, converter.clone());
-        let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
+        let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app1.insert_resource(settings);
         app1.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
         finish_run(&mut app1);
@@ -1004,7 +1004,7 @@ mod tests {
         app.update();
         assert!(matches!(&seen(&app)[..], [Outcome::Refused(Refusal::NoEngine(_))]), "{:?}", seen(&app));
         assert!(engine.lock().unwrap().is_none(), "nothing ran");
-        let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
+        let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app.insert_resource(settings);
         app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
         finish_run(&mut app);
@@ -1043,7 +1043,7 @@ mod tests {
         }
         let mut app = app(&data, Arc::new(real_converter));
         if let Some(stock) = stock {
-            let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
+            let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
             app.insert_resource(settings);
         }
         app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some(name.clone()), forced: false, replace_edited: false });

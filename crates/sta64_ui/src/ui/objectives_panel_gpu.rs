@@ -15,11 +15,11 @@ use bevy::ui::UiScale;
 use bevy::window::ExitCondition;
 use sta_mission::api::{Objective, ObjectiveBriefing, ObjectiveState};
 
-use super::gui_sprites::{GuiSkin, GuiSprites};
+use crate::render::gui_sprites::{GuiSkin, GuiSprites};
 use super::hud::HudConfig;
 use super::objectives_panel::{extent, load_art, panel_area};
 use super::presentation::{ObjectivesView, PresentationPlugin};
-use super::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use crate::app::{GameSet, configure_sets};
 use crate::shared::mounted::Mounted;
 
@@ -128,7 +128,7 @@ fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: 
         .init_resource::<GuiSprites>()
         .add_plugins(super::theme::ThemePlugin)
         .add_plugins(PresentationPlugin)
-        .add_systems(Update, super::gui_sprites::paint.in_set(GameSet::Ui).after(super::theme::WidgetPaint));
+        .add_systems(Update, crate::render::gui_sprites::paint.in_set(GameSet::Ui).after(super::theme::WidgetPaint));
     let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);

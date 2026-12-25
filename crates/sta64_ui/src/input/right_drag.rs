@@ -97,19 +97,19 @@ pub(super) fn collect(
     window: Query<&Window, With<PrimaryWindow>>,
     link: Option<Res<crate::sim_link::SimLink>>,
     (pointer, hud, menu, cheat): (
-        Option<Res<HudPointer>>, Option<Res<HudState>>, Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+        Option<Res<HudPointer>>, Option<Res<HudState>>, Option<Res<crate::shared::run::InGameMenu>>,
         Option<Res<crate::shared::text_entry::CheatInput>>,
     ),
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    tactical: Option<Res<super::camera_tactical::TacticalView>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
 ) {
     let focused = window.single().ok().is_some_and(|window| window.focused);
     let active = drag.coefficient.is_some() && focused && link.is_some() && scene.is_none()
-        && crate::ui::ingame_menu::menu_closed(menu)
+        && crate::shared::run::menu_closed(menu)
         && crate::shared::text_entry::game_input_free(cheat)
-        && !crate::ui::presentation::cutscene_running(cine)
-        && super::camera_tactical::overview_active(tactical);
+        && !crate::shared::run::cutscene_running(cine)
+        && crate::shared::camera::overview_active(tactical);
     let on_map = crate::ui::hud::map_input_free(pointer, hud);
     if let Some(buttons) = buttons {
         drag.update(active, on_map, &buttons, motion.map_or(Vec2::ZERO, |motion| motion.delta));

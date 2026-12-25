@@ -50,7 +50,7 @@ pub(super) fn node_fraction(feed: Option<&StatusFeed>, id: sta_sim::EntityId) ->
 }
 
 pub(super) fn population_text(feed: &HudFeed, id: sta_sim::EntityId) -> Option<String> {
-    if !crate::input::select::target_seen(&feed.view, Some(feed.player), id) {
+    if !crate::shared::selection::target_seen(&feed.view, Some(feed.player), id) {
         return None;
     }
     let db = feed.content.as_deref()?;
@@ -67,7 +67,7 @@ pub(super) fn population_text(feed: &HudFeed, id: sta_sim::EntityId) -> Option<S
         Err(_) => (Fixed::ZERO, db.rules().population()?.cap(def.planet_max_population)),
     };
     let whole = |n: Fixed| n.to_bits() / Fixed::ONE.to_bits();
-    Some(crate::ui::i18n::trf("Population {0}/{1}", &[&whole(current), &whole(cap)]))
+    Some(crate::shared::i18n::trf("Population {0}/{1}", &[&whole(current), &whole(cap)]))
 }
 
 /// Keep optional status at the same simulation tick as the regular HUD feed.
@@ -216,7 +216,7 @@ pub(crate) fn selected(feed: &HudFeed, source: &StatusFeed) -> SelectedStatus {
                     name: def.map_or_else(
                         || format!("#{}", job.def.0),
                         |d| {
-                            super::model::craft_names::localized(d, &feed.texts, &d.odf).to_owned()
+                            crate::shared::craft_names::localized(d, &feed.texts, &d.odf).to_owned()
                         },
                     ),
                     state: if active {

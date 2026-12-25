@@ -42,9 +42,9 @@ use super::frames::{Capture, View};
 use super::{BenchRes, bench_frame};
 use crate::app::{FrameCamera, GameSet, LaunchConfig};
 use crate::clock::AnimClock;
-use crate::map::MatchEntity;
+use crate::shared::match_markers::MatchEntity;
 use crate::sim_link::{BenchDriven, SimEntities, SimLink};
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::{mounted::Mounted, team_colours::TeamColours};
 
 /// The bench's run config on the install `--install-root`/`--mod` name, with the
 /// scene's `Map=` loaded.
@@ -264,7 +264,7 @@ fn replaced(map: &WorldView, bench: &WorldView) -> Vec<EntityId> {
 
 /// The scene's camera as the map view's own orbit (focus, yaw, pitch, distance in render
 /// space), so its camera system and the sky that follows the camera both use it.
-fn aim_orbit(bench: ResMut<BenchRes>, view: Res<View>, run: Option<Res<FrameCameraRun>>, clock: Res<AnimClock>, mut orbit: Query<&mut crate::viewer::Orbit>) {
+fn aim_orbit(bench: ResMut<BenchRes>, view: Res<View>, run: Option<Res<FrameCameraRun>>, clock: Res<AnimClock>, mut orbit: Query<&mut crate::shared::camera::Orbit>) {
     let mut bench = bench;
     let Some((eye, look)) = frame_pose(&view, bench.0.get(), run.as_deref(), &clock) else { return };
     let d = eye - look;
