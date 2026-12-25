@@ -257,3 +257,32 @@ fn an_orbital_mining_station_ward_is_not_circled() {
     let s = (Fixed::from_bits(5 << 30) * n(72)).max(sim.group_rules().formation_spacing);
     assert_eq!(sim.unit(guard).unwrap().target, Some(Vec3 { x: s, y: Fixed::ZERO, z: Fixed::ZERO }));
 }
+
+/// Radii and distances of a guard are the engine's: the class radius (`shieldPad` included), about the middle of
+/// the shape it is measured about, not the hull circle about the model's origin.
+#[test]
+fn the_station_and_the_far_point_use_the_class_radius_about_the_middle_of_the_shape() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (_, base) = scene(profile);
+        let mut wide = base.unit(base.key("st_target").unwrap()).unwrap().clone();
+        wide.odf = "st_wide".into();
+        wide.build_radius = n(300);
+        wide.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: v(0, 40), axes: Vec3 { x: n(80), y: n(80), z: n(300) } });
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            builder = builder.unit(unit.clone());
+        }
+        let db = Arc::new(builder.unit(wide).build().unwrap());
+        let mut sim = approach_tests::sim_with(Arc::clone(&db));
+        // Both face the forward axis, so both middles lie 40 ahead of the origins.
+        let ward = spawn(&mut sim, &db, "st_wide", 1, v(0, 0));
+        let guard = spawn(&mut sim, &db, "st_wide", 1, v(0, -4000));
+        run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
+        let Some(Job::Guard { offset, .. }) = sim.scripted.job(guard).cloned() else { panic!("no guard row") };
+        assert_eq!(offset, v(0, -750), "{profile:?}: 1.25 times the two class radii");
+        assert_eq!(sim.unit(guard).unwrap().target, Some(v(0, 40 - 600 - FAR_MARGIN)), "{profile:?}: from the ward's middle");
+    }
+}

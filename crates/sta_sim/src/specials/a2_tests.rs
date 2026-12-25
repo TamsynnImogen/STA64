@@ -3634,7 +3634,8 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
                 (sim, caster, aim)
             };
             let label = format!("{profile:?} {name}");
-            let fired = |sim: &Sim, id| sim.specials.has_fleet_ram() || sim.specials.energy_of(id).is_some_and(|e| e < fixed(200));
+            // A ram that strikes takes its craft with it.
+            let fired = |sim: &Sim, id| sim.unit(id).is_none() || sim.specials.has_fleet_ram() || sim.specials.energy_of(id).is_some_and(|e| e < fixed(200));
             let refill = |sim: &mut Sim, id, energy| { let db = sim.content.clone().unwrap(); sim.specials.set_energy(&sim.units, &db, id, fixed(energy)); };
 
             let (mut sim, caster, aim) = scene(100);
@@ -3662,6 +3663,35 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
             for _ in 0..20 { sim.step(&[]); }
             assert!(!sim.scripted.a1_special_pending(caster) && fired(&sim, caster), "{label}: fires");
         }
+    }
+}
+
+/// A ram strikes as soon as its target is in the weapon's reach, the `range` and both class radii, as any other
+/// special does (read from the hooks, static): not when the hulls touch.
+#[test]
+fn a_ram_strikes_at_its_weapons_reach() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let kind = FleetSpecialKind::Ram { probability: Fixed::ONE };
+        let mut ram = special("ram", A2Effect::FleetOps(FleetSpecial { kind, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO }), A2Target::Entity, true);
+        ram.range = fixed(70);
+        let (mut caster, mut target) = (ship("caster", &["ram"]), ship("target", &[]));
+        (caster.radius, target.radius) = (fixed(10), fixed(10));
+        (caster.build_radius, target.build_radius) = (fixed(30), fixed(100));
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(caster).unit(target).weapon(ram).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 900);
+        assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Entity(target))])), "{profile:?}");
+        let mut last = Fixed::ZERO;
+        for _ in 0..1200 {
+            let Some(unit) = sim.unit(caster) else { break };
+            last = sim.unit(target).unwrap().pos.x - unit.pos.x;
+            sim.step(&[]);
+        }
+        assert!(sim.unit(caster).is_none(), "{profile:?}: the ram struck");
+        assert!(last > fixed(190) && last < fixed(210), "{profile:?}: struck from {last:?}, the reach is 200");
     }
 }
 

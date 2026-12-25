@@ -130,8 +130,9 @@ beside its ward. In Armada II and the Fleet Operations profiles it follows the
 original:
 
 - When the order is given, the guard takes an offset from the ward toward where
-  it stands, as long as the larger of a multiple of the two bounding radii and
-  the rules file's `FORMATION_SPACING`.
+  it stands, as long as the larger of 1.25 times the two class radii (the
+  largest radius of the shield ellipsoid, `shieldPad` included) and the rules
+  file's `FORMATION_SPACING`.
 - Its enemy is the ward's attacker when the ward was hit very recently, else
   what an idle craft would pick in its weapon reach. It fires at that enemy
   without an attack order, so it never chases it.

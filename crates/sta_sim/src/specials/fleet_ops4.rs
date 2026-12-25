@@ -636,6 +636,8 @@ impl Sim {
         }
     }
 
+    /// One tick of a ram's run at `target`. It strikes as soon as the target is in the weapon's reach, as any
+    /// special shot: the hooks' ram has no test of contact of its own (read from the hooks, static).
     fn step_ram(&mut self, db: &ContentDb, effect: Effect, target: EntityId) -> Option<PlayerId> {
         let w = db.weapon(effect.weapon)?;
         let ability = match w.a2_special?.effect { A2Effect::FleetOps(ability) => ability, _ => return None };
@@ -645,9 +647,7 @@ impl Sim {
             self.stop_order(effect.source);
             return None;
         };
-        let distance = crate::combat::weapons::flat(caster.pos, victim.pos).1;
-        let radius = |unit: &Entity| db.unit(unit.def).map_or(Fixed::ZERO, |def| def.radius);
-        if distance > (radius(&caster) + radius(victim)).max(Fixed::ONE) + Fixed::from_int(2) {
+        if !super::special_in_reach(db, &caster, victim, w.range) {
             self.set_target(effect.source, Some(victim.pos));
             return None;
         }

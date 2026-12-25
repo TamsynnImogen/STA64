@@ -256,6 +256,7 @@ fn a_ram_keeps_its_run_after_the_follow_up() {
             w.a2_special.as_mut().unwrap().effect = A2Effect::FleetOps(FleetSpecial {
                 kind: FleetSpecialKind::Ram { probability: Fixed::ONE }, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO,
             });
+            w.range = Fixed::ONE; // the target is out of reach: the run goes on
             w.base.switch_to_attack = switch;
             w.base.need_target = need;
         });
