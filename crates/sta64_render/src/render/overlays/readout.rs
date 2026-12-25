@@ -22,6 +22,13 @@
 //!   is UV-cropped to its share, the others are narrowed. A missing sprite leaves that bar untextured.
 //! - Interim: no readout bars while a cineractive runs (hover tracking goes on then); whether the
 //!   original draws them there is not established.
+//!
+//! The Fleet Operations games (3.x, 4 and Roots, [`fleet_ops_look`]) draw the same bars by another rule, [`FleetOpsUnit`]
+//! [measured in Fleet Operations 4 and Roots; the three games' code agrees, static; 3.x not measured]:
+//! - A selected unit and the hovered one show bars, whoever owns them; so does a damaged unit of the local player.
+//! - No delay and no fade; no special-energy bar; stations are treated like ships.
+//! - A planet shows neither bars nor a marker in Fleet Operations 4 and Roots ([`plain_planet`]).
+//!
 //! - The control-group number is in [`super::extras`], the system icons in [`super::systems`]. Not implemented: the original's pick rules.
 
 use sta_content::ContentKey;
@@ -41,27 +48,62 @@ pub const MAX_ABOVE: f32 = 0.1;
 pub const BACKGROUND: f32 = 0.2;
 
 /// The one gate for "the Armada II look" in the selection overlays: the hover readout and the
-/// selection bubble share it. Fleet Operations 4 (Roots), Armada I and the Remaster look are outside
-/// it. Fleet Operations 3.x runs under this profile today (`UiProfile::from_game`), so it is inside
-/// it until its own look is checked.
+/// selection bubble share it. Armada I, the Remaster look and all three Fleet Operations games
+/// (`UiProfile::from_game`; see [`fleet_ops_look`]) are outside it.
 pub fn armada2_look(profile: Option<&UiProfile>) -> bool {
     profile.is_some_and(|p| *p == UiProfile::Armada2)
 }
 
-/// Whether the hover readout's bars (not the bubble, icons or group number) are drawn: the Armada II
-/// look, and the Fleet Operations / Roots look, which runs the same engine family and reads the same bar
-/// sprites. Roots also shows a selected unit's shield and hull bars without a hover (measured, in `sync_overlays`).
-pub fn bars_look(profile: Option<&UiProfile>) -> bool {
-    armada2_look(profile) || profile.is_some_and(|p| *p == UiProfile::FleetOps)
-}
-
-/// Whether damaged units show bars all the time, hovered or not. Interim, Fleet Operations / Roots only
-/// (evidence grade: not measured; stated by a player, #1629); Armada II shows bars on hover only [measured].
-pub fn damage_bars(profile: Option<&UiProfile>) -> bool {
+/// The look the three Fleet Operations games share (3.x, 4 and Roots).
+pub fn fleet_ops_look(profile: Option<&UiProfile>) -> bool {
     profile.is_some_and(|p| *p == UiProfile::FleetOps)
 }
 
-/// Whether a unit has lost shield or hull, the condition of [`damage_bars`].
+/// Whether the bars are drawn from the install's bar sprites in the readout's colours: the Armada II look and the
+/// Fleet Operations look, which runs the same engine family and reads the same sprites. When they show differs:
+/// [`shows`] and [`FleetOpsUnit::bars`].
+pub fn bars_look(profile: Option<&UiProfile>) -> bool {
+    armada2_look(profile) || fleet_ops_look(profile)
+}
+
+/// What the Fleet Operations rule asks of a unit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FleetOpsUnit {
+    pub hovered: bool,
+    pub selected: bool,
+    /// Owned by the local player; an ally's unit is not.
+    pub own: bool,
+    /// See [`damaged`].
+    pub damaged: bool,
+    /// See [`plain_planet`].
+    pub plain_planet: bool,
+}
+
+impl FleetOpsUnit {
+    /// Whether the unit shows its shield and hull bars [measured in Fleet Operations 4 and Roots; 3.x static].
+    pub fn bars(self) -> bool {
+        !self.plain_planet && (self.hovered || self.selected || (self.own && self.damaged))
+    }
+
+    /// Whether the unit shows the selection marker: only while hovered, selected or not [measured in Fleet
+    /// Operations 4 and Roots; 3.x inferred from its data, which holds the same marker models].
+    pub fn marker(self) -> bool {
+        !self.plain_planet && self.hovered
+    }
+}
+
+/// The strength of a bar in the Fleet Operations look, the `f` of the fill colours [static].
+pub fn fleet_ops_strength(hovered: bool) -> f32 {
+    if hovered { 1.0 } else { 0.9 }
+}
+
+/// Whether `def` is a planet that shows neither bars nor marker: any planet in Fleet Operations 4 and Roots [measured in
+/// Roots; 4 static]. Fleet Operations 3.x makes no exception for planets [static].
+pub fn plain_planet(content: Option<&ContentRes>, def: ContentKey) -> bool {
+    content.is_some_and(|c| c.0.profile() != sta_content::Profile::Fo3 && c.0.unit(def).is_some_and(|d| d.planet_role.is_some()))
+}
+
+/// Whether a unit has lost shield or hull.
 pub fn damaged(u: &UnitView) -> bool {
     let [shield, hull, _] = shares(u);
     shield.is_some_and(|s| s < 1.0) || hull.is_some_and(|h| h < 1.0)
@@ -351,14 +393,12 @@ select_energy_bar bars 0 2 8 2
     }
 
     #[test]
-    fn roots_takes_the_bars_and_shows_them_for_damage_only_there() {
+    fn the_armada_ii_and_fleet_operations_looks_take_the_bar_sprites() {
         assert!(bars_look(Some(&UiProfile::Armada2)) && bars_look(Some(&UiProfile::FleetOps)));
         for p in [UiProfile::Lcars, UiProfile::Armada1] {
             assert!(!bars_look(Some(&p)));
         }
         assert!(!bars_look(None));
-        assert!(damage_bars(Some(&UiProfile::FleetOps)));
-        assert!(!damage_bars(Some(&UiProfile::Armada2)) && !damage_bars(None));
     }
 
     #[test]
@@ -394,5 +434,20 @@ select_energy_bar bars 0 2 8 2
             assert!(!armada2_look(Some(&p)), "{p:?} keeps today's bars");
         }
         assert!(!armada2_look(None));
+    }
+
+    #[test]
+    fn the_fleet_operations_rule_for_every_state() {
+        for bits in 0..32u8 {
+            let on = |n: u8| bits & (1 << n) != 0;
+            let u = FleetOpsUnit { hovered: on(0), selected: on(1), own: on(2), damaged: on(3), plain_planet: on(4) };
+            let bars = match (u.hovered || u.selected, u.own, u.damaged) {
+                (true, _, _) | (false, true, true) => !u.plain_planet,
+                _ => false,
+            };
+            assert_eq!(u.bars(), bars, "{u:?}");
+            assert_eq!(u.marker(), u.hovered && !u.plain_planet, "{u:?}");
+        }
+        assert_eq!((fleet_ops_strength(true), fleet_ops_strength(false)), (1.0, 0.9));
     }
 }
