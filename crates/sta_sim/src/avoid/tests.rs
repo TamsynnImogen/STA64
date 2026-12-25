@@ -403,6 +403,44 @@ fn a_craft_with_a_leg_queued_goes_round_a_field_before_it_turns_to_that_leg() {
     }
 }
 
+/// Order a craft that stops far from its point (`tooCloseToTurn` above the rigs' reach) to a point
+/// at the edge of a field, with `legs` queued behind it. Its speed when the point counted as reached.
+fn speed_at_a_point_at_a_field(legs: &[Vec3]) -> f64 {
+    let mut sim = confined_sim(vec![field(2000, 3000)]);
+    let id = put(&mut sim, "craft", 1, v(600, 3000));
+    assert_eq!(sim.force_onto_map(id), Some(true));
+    let obstacles = sim.obstacles();
+    sim.movement.set_waypoints(id, legs.to_vec());
+    let u = sim.units.get_mut(id).unwrap();
+    u.stats.too_close_to_turn = Fixed::from_int(200);
+    assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < u.stats.too_close_to_turn);
+    // Clear of the hull (475 from the centre), within the steering margin of it.
+    (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(1519, 3000)));
+    for _ in 0..1000 {
+        let held = sim.steer_around(&obstacles, &[], &[], &[]);
+        let u = sim.unit(id).unwrap();
+        if u.target.is_none() {
+            return f64::from(u.speed.to_f32());
+        }
+        sim.step_kinematics(&[], &[], &held, &obstacles);
+        sim.restore_targets(held);
+    }
+    panic!("stands at {:?} with its order kept", sim.unit(id).unwrap().pos)
+}
+
+/// The flight model stops a craft within `tooCloseToTurn` of its point; at the edge of a solid that
+/// is an arrival as well.
+#[test]
+fn a_craft_that_stops_short_of_a_point_at_a_field_has_arrived() {
+    assert!(speed_at_a_point_at_a_field(&[]) < 76.0);
+}
+
+/// A waypoint at the edge of a solid is flown through at cruise speed, like any other.
+#[test]
+fn a_waypoint_at_a_field_is_flown_through() {
+    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)]) > 140.0);
+}
+
 /// Whatever a player orders across and into a field of obstacles, the order
 /// ends (arrival, or the sim ending it) within a bound: a craft never keeps a
 /// move order it makes no progress on. Own deterministic generator, so the

@@ -111,6 +111,18 @@ pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -
     orbit + orbit / Fixed::from_int(4) + crate::arrive_distance()
 }
 
+/// How close a craft must come to a point beside a solid for it to count as arrived there:
+/// [`deploy_reach`], and never less than where its own movement `model` stops it. The smooth model
+/// (SIM-15) and Armada I's stop a craft anywhere within `tooCloseToTurn` of its point; one that
+/// had to come nearer would stand there for good.
+pub(crate) fn arrival_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -> Fixed {
+    let reach = deploy_reach(stats, model);
+    match model {
+        crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => reach.max(stats.too_close_to_turn + crate::arrive_distance()),
+        crate::kinematics::Model::Native => reach,
+    }
+}
+
 /// Gap kept between a rig and the footprint of the structure it builds, units.
 pub const STAND_GAP: i32 = 10;
 
@@ -1181,13 +1193,7 @@ impl Production {
             };
             let evolves = db.unit(r.def).is_some_and(sta_content::UnitDef::is_evolver);
             let (dx, dz) = (d.at.x - r.pos.x, d.at.z - r.pos.z);
-            // The smooth model (SIM-15) stops a craft anywhere within
-            // `tooCloseToTurn` of its point, so a rig there must be in reach.
-            let model = crate::kinematics::Model::for_content(db);
-            let reach = match model {
-                crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => deploy_reach(&r.stats, model).max(r.stats.too_close_to_turn + crate::arrive_distance()),
-                crate::kinematics::Model::Native => deploy_reach(&r.stats, model),
-            };
+            let reach = arrival_reach(&r.stats, crate::kinematics::Model::for_content(db));
             // The rig stops beside the structure's footprint (SIM-21).
             let reach = if evolves {
                 r.stats.too_close_to_turn + crate::arrive_distance()

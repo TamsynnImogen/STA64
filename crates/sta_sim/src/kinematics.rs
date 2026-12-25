@@ -721,6 +721,8 @@ impl Sim {
                 Some(c) if flows && !on_detour => c.waypoints.as_slice(),
                 _ => &[],
             };
+            // The length of its course still decides whether Armada I flies it at warp.
+            let end = if on_detour { self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()) } else { None };
             let previous = u.pos;
             let target = u.target;
             let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
@@ -808,7 +810,7 @@ impl Sim {
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.
-                (Some(p), plan) => a1::step(u, p, queued, plan, pace),
+                (Some(p), plan) => a1::step(u, p, queued, end, plan, pace),
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
@@ -846,7 +848,7 @@ pub fn step(model: Model, u: &mut Unit, leg: Leg) {
             None => smooth::step(u, leg),
         },
         Model::A1 => match leg.a1 {
-            Some(p) => a1::step(u, p, leg.queued, None, None),
+            Some(p) => a1::step(u, p, leg.queued, None, None, None),
             None => native::step(u),
         },
     }

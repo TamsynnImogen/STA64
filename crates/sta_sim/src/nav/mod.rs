@@ -1250,7 +1250,7 @@ impl Sim {
                 }
                 continue;
             };
-            let reach = crate::production::deploy_reach(&u.stats, model);
+            let reach = crate::production::arrival_reach(&u.stats, model);
             let queued = flows
                 && self
                     .movement

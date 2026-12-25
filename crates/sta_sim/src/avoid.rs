@@ -316,9 +316,17 @@ impl Sim {
             }
             if t != real {
                 // A craft cannot always land on a point it must approach
-                // along an arc: the order is done within the craft's own
-                // deploy reach of the edge (the same reach rigs use).
-                let reach = crate::production::deploy_reach(&u.stats, model);
+                // along an arc: the order is done within the craft's own arrival
+                // reach of the edge (the same reach rigs use). A waypoint with more legs
+                // behind it is passed a lead distance before it, as one clear of solids is.
+                // A point of the planner is only on the way: the target comes back after the tick.
+                let planned = on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real);
+                let more_legs = flows && self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty());
+                let reach = match (planned, more_legs) {
+                    (true, _) => crate::production::deploy_reach(&u.stats, model),
+                    (false, true) => crate::production::arrival_reach(&u.stats, model).max(u.stats.path_lead),
+                    (false, false) => crate::production::arrival_reach(&u.stats, model),
+                };
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {
                     u.target = None;
