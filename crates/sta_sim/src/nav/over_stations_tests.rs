@@ -3,6 +3,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, Profile, Region, RegionKind};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
+use crate::command::{Command, CommandKind, MoveMode, Order};
 use super::tests::{content_as, gap, go, put, sim_with, sphere, v};
 use crate::snapshot::chain;
 use crate::{Sim, WorldSource};
@@ -122,24 +123,36 @@ fn a_craft_squeezed_between_stations_flies_out() {
 }
 
 /// A base and two posts beside it. The gap between them holds a cruiser that is pushed into it, free cells lie all round.
-fn base_and_posts(profile: Profile) -> Sim {
+/// Ship and stations at `percent` of their size: the smaller, the nearer the planner's free cells.
+fn base_and_posts(profile: Profile, percent: i32) -> Sim {
+    let scaled = |v: Fixed| v * Fixed::from_int(percent) / Fixed::from_int(100);
     let base = content(profile);
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for w in base.weapons() {
         b = b.weapon(w.clone());
     }
     for u in base.units() {
-        b = b.unit(u.clone());
+        let mut u = u.clone();
+        let round = |u: &mut sta_content::UnitDef, body: i32| {
+            let body = scaled(Fixed::from_int(body));
+            u.radius = body * Fixed::from_int(4) / Fixed::from_int(3);
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3 { x: body, y: scaled(Fixed::from_int(80)), z: body } });
+        };
+        if u.odf == "fx_cruiser" {
+            u.radius = scaled(u.radius);
+        }
         if u.odf == "fx_station" {
             let mut post = u.clone();
             post.odf = "fx_post".into();
-            post.radius = Fixed::from_f64(80.0 / 0.75);
-            post.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([80.0, 80.0, 80.0]) });
+            round(&mut post, 80);
             b = b.unit(post);
+            round(&mut u, 150);
         }
+        b = b.unit(u);
     }
     let mut sim = sim_with(Vec::new(), Arc::new(b.build().unwrap()));
-    for (odf, at) in [("fx_station", v(-178, 0)), ("fx_post", v(122, 96)), ("fx_post", v(122, -96))] {
+    let at = |x, z| Vec3 { x: scaled(Fixed::from_int(x)), y: Fixed::ZERO, z: scaled(Fixed::from_int(z)) };
+    for (odf, at) in [("fx_station", at(-178, 0)), ("fx_post", at(122, 96)), ("fx_post", at(122, -96))] {
         let key = sim.content().unwrap().key(odf).unwrap();
         sim.spawn_def(key, PlayerId(2), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
     }
@@ -151,16 +164,19 @@ fn base_and_posts(profile: Profile) -> Sim {
 #[test]
 fn a_craft_wedged_in_a_gap_narrower_than_itself_flies_out() {
     for profile in PROFILES {
-        for (x, z) in SIDES {
-            let mut sim = base_and_posts(profile);
-            let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
-            let to = v(x * 5, z * 5);
-            go(&mut sim, ship, to);
-            let mut over = false;
-            fly(&mut sim, ship, 6000, |sim| over |= !sim.over_stations.is_empty());
-            let left = gap(pos(&sim, ship), to);
-            assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
-            assert!(over && sim.over_stations.is_empty(), "{profile:?} to {x},{z}: over and down again");
+        for percent in [100, 75, 50] {
+            for (x, z) in SIDES {
+                let mut sim = base_and_posts(profile, percent);
+                let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+                let to = v(x * 5, z * 5);
+                go(&mut sim, ship, to);
+                let mut over = false;
+                fly(&mut sim, ship, 6000, |sim| over |= !sim.over_stations.is_empty());
+                let left = gap(pos(&sim, ship), to);
+                let what = format!("{profile:?} at {percent} percent to {x},{z}");
+                assert!(left < 150.0, "{what}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
+                assert!(over && sim.over_stations.is_empty(), "{what}: over and down again");
+            }
         }
     }
 }
@@ -170,7 +186,7 @@ fn a_craft_wedged_in_a_gap_narrower_than_itself_flies_out() {
 fn a_craft_that_touches_two_stations_leaves_on_the_ground() {
     for profile in PROFILES {
         for (x, z) in SIDES {
-            let mut sim = base_and_posts(profile);
+            let mut sim = base_and_posts(profile, 100);
             let ship = put(&mut sim, "fx_cruiser", v(-19, 160));
             let to = v(x * 5, z * 5);
             go(&mut sim, ship, to);
@@ -179,6 +195,76 @@ fn a_craft_that_touches_two_stations_leaves_on_the_ground() {
             assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
         }
     }
+}
+
+/// A craft in a gap between two stations narrower than itself, but not in its middle, is pushed out of it: it keeps to
+/// the ground.
+#[test]
+fn a_craft_off_the_middle_of_a_narrow_gap_leaves_on_the_ground() {
+    for profile in PROFILES {
+        for (x, z) in SIDES {
+            let mut sim = sim_with(Vec::new(), content(profile));
+            let key = sim.content().unwrap().key("fx_station").unwrap();
+            for z in [-210, 210] {
+                sim.spawn_def(key, PlayerId(2), v(0, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            }
+            let ship = put(&mut sim, "fx_cruiser", v(40, 0));
+            let to = v(x * 5, z * 5);
+            go(&mut sim, ship, to);
+            fly(&mut sim, ship, 9000, |sim| assert!(sim.over_stations.is_empty(), "{profile:?} to {x},{z}: at {:?}", pos(sim, ship).to_f32()));
+            let left = gap(pos(&sim, ship), to);
+            assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
+        }
+    }
+}
+
+/// Craft that leave a ring in formation fly over its stations only, not over one they meet later: a follower back in its
+/// place plans no way of its own, and is let go as soon as it is clear.
+#[test]
+fn a_formation_out_of_a_ring_goes_round_the_next_station() {
+    for profile in PROFILES {
+        let mut sim = ringed(profile, Vec::new());
+        let key = sim.content().unwrap().key("fx_station").unwrap();
+        for z in [-350, 0, 350] {
+            sim.spawn_def(key, PlayerId(2), v(2500, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        }
+        let ships = [(-90, 0), (90, 0), (0, 170)].map(|(x, z)| put(&mut sim, "fx_cruiser", v(x, z)));
+        let to = v(5000, 0);
+        let order = Order::Move { units: ships.to_vec(), to, queue: false, mode: Some(MoveMode::Formation) };
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) }]);
+        let mut over = false;
+        for _ in 0..9000 {
+            sim.step(&[]);
+            for id in sim.over_stations.rows() {
+                over = true;
+                assert!(from_middle(&sim, id) < 1200.0, "{profile:?}: {id:?} at {:?}", pos(&sim, id).to_f32());
+            }
+        }
+        assert!(over, "{profile:?}");
+        for id in ships {
+            assert!(gap(pos(&sim, id), to) < 700.0, "{profile:?}: {id:?} at {:?}", pos(&sim, id).to_f32());
+        }
+    }
+}
+
+/// With path planning switched off by a mission, a craft flying over stations is let go once it is clear of them too.
+#[test]
+fn a_craft_over_stations_is_let_go_without_path_planning() {
+    let mut sim = ringed(Profile::Fo4, Vec::new());
+    let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+    go(&mut sim, ship, v(2500, 0));
+    for _ in 0..3000 {
+        sim.step(&[]);
+        if !sim.over_stations.is_empty() {
+            break;
+        }
+    }
+    sim.mission_switches.path_planning = Some(false);
+    for _ in 0..3000 {
+        sim.step(&[]);
+        assert!(sim.over_stations.is_empty() || from_middle(&sim, ship) < 900.0, "at {:?}", pos(&sim, ship).to_f32());
+    }
+    assert!(sim.over_stations.is_empty());
 }
 
 /// [`content`] with stations of a square building footprint, `half` from its middle to its edge.

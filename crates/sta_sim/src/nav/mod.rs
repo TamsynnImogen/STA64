@@ -1306,7 +1306,12 @@ impl Sim {
         let watch = followers.is_none();
         let resolution = ceil_units(rules.resolution).max(1);
         let cell = Fixed::from_int(resolution.min(i32::MAX as i64) as i32);
-        if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+        let planning = self.mission_switches.path_planning.unwrap_or(rules.enabled);
+        if watch && !self.over_stations.is_empty() {
+            let bodies = self.planner_obstacles(&rules, false).0;
+            self.settle_over_stations(&bodies, planning);
+        }
+        if !planning {
             if watch {
                 self.watch_flat(None);
             }
@@ -1314,10 +1319,6 @@ impl Sim {
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
-        if watch && !self.over_stations.is_empty() {
-            let bodies = self.planner_obstacles(&rules, false).0;
-            self.settle_over_stations(&bodies);
-        }
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
             None => self
@@ -1417,17 +1418,21 @@ impl Sim {
             let mut over = false;
             // How that look went, for a craft that then plans on another grid.
             let mut judged = None;
-            if was_over || on_grid != Some(false) {
+            let own = whole(self.body_radius(u.def));
+            // The grid takes a craft on a blocked cell to a free one near it, which a craft hung in a gap cannot get to.
+            let off_cell = round.as_ref().is_some_and(|(spec, _)| !stands_free(&mut self.nav, spec, p));
+            if was_over || on_grid != Some(false) || off_cell {
                 let bodies: &Vec<_> = bodies.get_or_insert_with(|| self.planner_obstacles(&rules, false).0);
                 over = was_over && !self.clear_of_stations(id, bodies);
-                if on_grid != Some(false) && !over {
+                let hung = on_grid == Some(false) && !over && spec_among(self, bodies, &black_holes, false).is_some_and(|(spec, _)| wedged(&mut self.nav, &spec, p, own));
+                if (on_grid != Some(false) || hung) && !over {
                     self.nav.looked = None;
                     let alone = spec_among(self, bodies, &black_holes, false);
-                    let walled = alone.as_ref().map_or(Some(false), |(spec, goal)| walled_in(&mut self.nav, spec, p, *goal));
+                    let walled = alone.as_ref().map_or(Some(false), |(spec, goal)| walled_in(&mut self.nav, spec, p, *goal, own));
                     over = match walled {
                         Some(false) => false,
                         None => was_over,
-                        Some(true) => spec_among(self, bodies, &black_holes, true).is_none_or(|(spec, goal)| !wedged(&spec, p) && reaches_from(&mut self.nav, &spec, p, goal)),
+                        Some(true) => spec_among(self, bodies, &black_holes, true).is_none_or(|(spec, goal)| !wedged(&mut self.nav, &spec, p, own) && reaches_from(&mut self.nav, &spec, p, goal)),
                     };
                     if over {
                         judged = self.nav.looked;
@@ -1709,12 +1714,23 @@ fn pushed_out(spec: &Spec, mut p: Vec3, room: Fixed, passes: usize) -> Vec3 {
     p
 }
 
-/// Whether the solids of `spec` push a craft at `p` back and forth between them: it stands in a gap narrower than its
-/// body, and collision never lets it out. One inside a single body, or that touches some, is pushed clear.
-fn wedged(spec: &Spec, p: Vec3) -> bool {
+/// Whether `p` lies on a free cell of the grid `spec` builds.
+fn stands_free(cache: &mut Cache, spec: &Spec, p: Vec3) -> bool {
+    let grid = cache.grid_for(spec).1;
+    grid.passable(grid.cell_of(p))
+}
+
+/// Whether a craft at `p` with the body `own` hangs in a gap narrower than itself: the solids of `spec` push it back and
+/// forth between them, and it gets to no free cell without pressing into one of them ([`Grid::open_entry`]). One inside a
+/// single body, or that touches some, is pushed clear. `spec` holds the largest body of the craft's group; a smaller one
+/// that leads it is judged by its own.
+fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
     let inside = |p: Vec3, room: Fixed| spec.solids.iter().any(|s| crate::spatial::push_from_shape(p, room, s) != (Fixed::ZERO, Fixed::ZERO));
     // A unit of tolerance: in a corner of two outlines the pushes only come nearer and nearer to the clear point.
-    inside(p, spec.body - Fixed::ONE) && inside(pushed_out(spec, p, spec.body, WEDGE_PUSHES), spec.body - Fixed::ONE)
+    if !inside(p, own - Fixed::ONE) || !inside(pushed_out(spec, p, own, WEDGE_PUSHES), own - Fixed::ONE) {
+        return false;
+    }
+    cache.grid_for(&Spec { body: own, ..spec.clone() }).1.open_entry(p).is_none()
 }
 
 /// [`shut_in`] on a grid of the bodies alone, narrow ways included ([`Cache::grid_to`]), where a craft without a free cell,
@@ -1723,8 +1739,8 @@ fn wedged(spec: &Spec, p: Vec3) -> bool {
 /// one it does not find, as a long curve with hardly more room than the craft needs, counts as none, and the craft
 /// flies over. Better that than a craft that never gets out.
 /// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap.
-fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
-    if wedged(spec, p) {
+fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed) -> Option<bool> {
+    if wedged(cache, spec, p, own) {
         return Some(true);
     }
     let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);

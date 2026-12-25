@@ -80,19 +80,23 @@ impl OverStations {
 }
 
 impl Sim {
-    /// Whether craft `id` stands clear of every station of `obstacles`, with the room steering keeps.
+    /// Whether craft `id` stands clear of every station of `obstacles` but the one it docks at, with the room steering
+    /// keeps.
     pub(crate) fn clear_of_stations(&self, id: EntityId, obstacles: &[Obstacle]) -> bool {
         self.units.get(id).is_none_or(|u| {
             let room = self.body_radius(u.def) + super::clearance_margin();
-            obstacles.iter().filter(|o| o.station && o.source != Some(id)).all(|o| keeps_clear(u.pos, &o.shape(), room))
+            let dock = self.economy.collision_dock_of(id);
+            obstacles.iter().filter(|o| o.station && o.source != Some(id) && (dock.is_none() || o.source != dock)).all(|o| keeps_clear(u.pos, &o.shape(), room))
         })
     }
 
-    /// Craft flying over stations that have come to rest clear of them are done. One still under
-    /// way is judged where its route is planned.
-    pub(crate) fn settle_over_stations(&mut self, obstacles: &[Obstacle]) {
+    /// Craft flying over stations that are clear of them and that nobody judges on the way are done: those at rest, the
+    /// followers of a formation, which plan no way of their own, and all of them while path planning is off (`planning`).
+    /// Any other is judged where its route is planned.
+    pub(crate) fn settle_over_stations(&mut self, obstacles: &[Obstacle], planning: bool) {
         for id in self.over_stations.rows() {
-            if self.units.get(id).is_none_or(|u| u.target.is_none()) && self.clear_of_stations(id, obstacles) {
+            let judged = planning && self.units.get(id).is_some_and(|u| u.target.is_some()) && !self.is_formation_follower_following(id);
+            if !judged && self.clear_of_stations(id, obstacles) {
                 self.over_stations.remove(id);
             }
         }
@@ -107,12 +111,17 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         for id in self.over_stations.rows() {
+            // A dock's guide sets the height of the craft it leads in, holds and leads out.
+            if self.repairs.guided(id) || self.economy.guiding_miner(id) {
+                continue;
+            }
+            let dock = self.economy.collision_dock_of(id);
             let Some(u) = self.units.get(id) else { continue };
             let (y, body) = (u.pos.y, self.body_radius(u.def));
             let step = u.stats.max_speed * Fixed::from_int(2) / Fixed::from_int(TICK_HZ as i32);
             // The height that clears each station met, on the craft's side of it.
             let (mut over, mut under): (Option<Fixed>, Option<Fixed>) = (None, None);
-            for e in self.units.iter().filter(|e| e.kind == EntityKind::Station && e.id != id) {
+            for e in self.units.iter().filter(|e| e.kind == EntityKind::Station && e.id != id && Some(e.id) != dock) {
                 let Some(def) = db.unit(e.def).filter(|def| def.radius > Fixed::ZERO && !EntityKind::never_blocks(db.profile(), def)) else { continue };
                 let shape = super::collision_shape(&db, e, def);
                 if keeps_clear(u.pos, &shape, body) {
