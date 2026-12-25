@@ -48,11 +48,9 @@ impl Weapons {
         arc: ArcGate,
         // Whether a node of the mount can fire at the target (`fire_node`).
         clear: &dyn Fn(&Entity) -> bool,
-        units: &'a Entities,
-        teams: crate::relations::Diplomacy<'_>,
-        perception: &Table<PlayerId>,
+        lists: &mut crate::combat::target_lists::TargetLists<'a>,
         seen: Option<&[EntityId]>,
-        (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
+        derelicts: super::targeting::Derelicts<'_>,
         (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
         primary_only: bool,
@@ -60,6 +58,7 @@ impl Weapons {
         // depends on the unit and the reach only, not on the mount.
         scored: &mut Option<(Fixed, Option<EntityId>)>,
     ) -> Option<&'a Entity> {
+        let (units, teams, perception) = (lists.units, lists.teams, lists.perception);
         // A cloaked unit is only a target for mutual allies (SIM-63).
         let unseen = |t: &Entity| seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !teams.confirmed_ally(t.owner, u.owner);
         // A craft fires its regular weapons at the target of its attack order whoever owns it or seems to,
@@ -122,6 +121,10 @@ impl Weapons {
         }
         // Armada I yellow (and a cloaked red) returns fire only.
         let returns = |t: &Entity| opportunity != Opportunity::Attackers || self.fires_at(db, t, u, alerts);
+        // With the owner's list of enemies: `targeting::candidate`.
+        let may_pick = |t: &Entity| {
+            super::targeting::unit_may_pick(db, u, t, teams, perception, derelicts) && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
+        };
         // SIM-36 `target_score`: one target per craft, the best-scoring enemy
         // within its longest regular weapon range; this weapon fires at it
         // when it can (see `targeting`). Armada II family: the best-scoring enemy within the
@@ -139,7 +142,14 @@ impl Weapons {
                     // reach): when it scores best, the fire is held (read from the executable,
                     // static). Armada I and Native leave it out.
                     let left_out = |t: &Entity| !db.profile().is_armada2() && Some(t.id) == ordered;
-                    let candidates = units.iter().filter(|t| !left_out(t) && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t));
+                    let candidates = lists.enemies(u.owner, seen).iter().copied().filter(|t| {
+                        (fire || super::targeting::in_scan_reach(db, u, t, reach))
+                            && !left_out(t)
+                            && may_pick(t)
+                            && !self.screened(u.id, t.id)
+                            && returns(t)
+                            && !invalid(t)
+                    });
                     let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
@@ -148,9 +158,8 @@ impl Weapons {
             return best.filter(|t| hittable(t));
         }
         let mut best: Option<(Fixed, &Entity)> = None;
-        for t in units.iter() {
-            let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.units_enemy(Side::of(u, u.owner), Side::of(t, perceived)) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(db, u, t.id) || !returns(t) || invalid(t) {
+        for &t in lists.enemies(u.owner, seen) {
+            if !may_pick(t) || !hittable(t) || !returns(t) || invalid(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;
