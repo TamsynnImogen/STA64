@@ -211,6 +211,7 @@ fn forged_groups_records_are_refused_through_the_chain() {
         min_cruise_speed: Fixed::from_int(100),
         min_warp_speed: Fixed::ZERO,
         script_fleet: false,
+        files: Vec::new(),
     };
     let m = |entity, slot| Member {
         entity,
@@ -236,6 +237,23 @@ fn forged_groups_records_are_refused_through_the_chain() {
     for g in cases {
         let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 2, groups: vec![g] }));
         assert!(!chain::corrupt(&bad, content.clone()).is_empty());
+    }
+}
+
+#[test]
+fn forged_points_in_a_file_are_refused() {
+    let sim = guarded();
+    let (bytes, content) = (sim.snapshot(), sim.content.clone());
+    let ids: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+    let with = |rows: Vec<(EntityId, Vec<Vec3>)>| chain::with(&bytes, chain::LEN - 2, chain::enc(&rows));
+    let some = vec![Vec3::ZERO];
+    assert!(Sim::from_snapshot(&with(vec![(ids[0], some.clone()), (ids[1], some.clone())]), content.clone()).is_ok());
+    for (why, rows) in [
+        ("no craft", vec![(EntityId(u32::MAX), some.clone())]),
+        ("no points", vec![(ids[0], Vec::new())]),
+        ("out of order", vec![(ids[1], some.clone()), (ids[0], some)]),
+    ] {
+        assert!(!chain::corrupt(&with(rows), content.clone()).is_empty(), "{why}");
     }
 }
 

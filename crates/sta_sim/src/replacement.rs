@@ -1180,6 +1180,7 @@ impl Sim {
                     if let Some(course) = course {
                         self.movement.set_waypoints(new, course.waypoints.clone());
                     }
+                    self.groups.hand_on_file(id, new);
                 }
             }
             spawned.push(new);
@@ -2249,10 +2250,12 @@ CrewCost = -30
         let queued = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
         sim.set_target(source, Some(goal));
         sim.movement.set_waypoints(source, vec![queued]);
+        sim.groups.restore_filed(vec![(source, vec![goal])], &sim.units).unwrap();
         sim.step(&[use_weapon(source, Target::None)]);
         let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
         assert_eq!(sim.units.get(result).unwrap().target, Some(goal));
         assert_eq!(sim.movement.course(result).map(|c| c.waypoints.clone()), Some(vec![queued]), "the queued waypoint");
+        assert_eq!(sim.groups.filed().collect::<Vec<_>>(), [(result, &[goal][..])], "the point in a file, which it can leave");
     }
 
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the
