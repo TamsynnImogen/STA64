@@ -295,12 +295,9 @@ impl Sim {
                 self.black_holes(db).map(move |(id, centre, hole)| (id, centre, safety_radius(hole.event_radius, safety)))
             })
             .filter(|(_, _, radius)| *radius > Fixed::ZERO)
-            .map(|(id, centre, radius)| crate::avoid::Obstacle {
-                solid: crate::spatial::Solid::Sphere { centre, radius },
-                ellipse: None,
-                source: Some(id),
-                station: false,
-                misc: false,
+            .map(|(id, centre, radius)| {
+                let hole = crate::spatial::Shape::Solid(crate::spatial::Solid::Sphere { centre, radius });
+                crate::avoid::Obstacle::of(hole, Some(id), false)
             })
     }
 

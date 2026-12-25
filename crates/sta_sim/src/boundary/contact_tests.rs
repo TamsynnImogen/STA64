@@ -360,7 +360,7 @@ fn exact_products_and_distance_keys_cover_widest_raw_values() {
 }
 
 /// The shortcut for far solids only ever answers where the checked tests answer true:
-/// random legs round random spheres and boxes, near and far, a few touching.
+/// random legs round random spheres, boxes and ellipses, near and far, a few touching.
 #[test]
 fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
     let mut s = 0x9e37_79b9_7f4a_7c15u64;
@@ -380,6 +380,10 @@ fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
         let solid = if next(3) == 0 {
             let d = point(&mut next);
             Shape::Solid(Solid::Box { min: Vec3 { x: c.x.min(d.x), y: Fixed::ZERO, z: c.z.min(d.z) }, max: Vec3 { x: c.x.max(d.x), y: Fixed::ZERO, z: c.z.max(d.z) } })
+        } else if next(3) == 0 {
+            let semi = |v: u64| Fixed::from_bits((v + (1 << 32)) as i64);
+            let k = Fixed::ONE / Fixed::from_int(5);
+            Shape::Ellipse(crate::spatial::Ellipse { centre: c, radii: (semi(next(800 << 32)), semi(next(800 << 32))), heading: (k * Fixed::from_int(3), k * Fixed::from_int(4)) })
         } else {
             Shape::Solid(Solid::Sphere { centre: c, radius: Fixed::from_bits(next(800 << 32) as i64) })
         };
