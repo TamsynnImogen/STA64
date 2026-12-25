@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{GIVE_UP, REPLAN};
+use super::{GIVE_UP, JUMPS, REPLAN};
 use crate::command::{Command, CommandKind, Edit, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
@@ -532,5 +532,51 @@ fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
         let limit = REPLAN + GIVE_UP + 10 * crate::TICK_HZ as u64;
         let (ticks, _) = chase(&mut sim, ship, enemy, limit, |tick, ship| away(ship, 900 - (tick * 8 / crate::TICK_HZ as u64).min(600) as i32));
         assert_eq!(ticks, limit, "{profile:?}: goes on");
+    }
+}
+
+/// An enemy that gets away once, as by slipping behind something, does not hold the craft to the
+/// way left before: it goes on while it makes headway from there, and arrives.
+#[test]
+fn an_attack_without_a_target_goes_on_after_the_way_left_jumps_up() {
+    let hz = crate::TICK_HZ as u64;
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 600);
+        // Five seconds at 600, then 1050 and from there eight units nearer every second: over a
+        // minute until it beats the 600.
+        let at = |tick: u64, ship: Vec3| {
+            let far = if tick < 5 * hz { 600 } else { 1050 - ((tick - 5 * hz) * 8 / hz).min(850) as i32 };
+            Vec3 { z: ship.z + Fixed::from_int(far), ..ship }
+        };
+        let limit = 5 * hz + 110 * hz;
+        let (ticks, events) = chase(&mut sim, ship, enemy, limit, at);
+        assert_eq!(ticks, limit, "{profile:?}: goes on");
+        assert_eq!(abandoned(&events), 0, "{profile:?}");
+        assert!(sim.attacks_without_a_target(ship) && sim.watchdog.closing_rec().is_empty(), "{profile:?}: in reach");
+    }
+}
+
+/// One that keeps getting away ends the attack all the same, also over a snapshot.
+#[test]
+fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
+    let hz = crate::TICK_HZ as u64;
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 600);
+        // Between 600 and 1000 every 20 seconds.
+        let at = |tick: u64, ship: Vec3| {
+            let far = if (tick / (20 * hz)).is_multiple_of(2) { 600 } else { 1000 };
+            Vec3 { z: ship.z + Fixed::from_int(far), ..ship }
+        };
+        let limit = 30 * (REPLAN + GIVE_UP);
+        let part = 30 * hz;
+        assert_eq!(chase(&mut sim, ship, enemy, part, at).0, part, "{profile:?}: not yet over");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let later = |tick: u64, ship: Vec3| at(tick + part, ship);
+        let (ticks, _) = chase(&mut sim, ship, enemy, limit, later);
+        assert!(ticks + part <= (u64::from(JUMPS) + 1) * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        assert!(sim.scripted.job(ship).is_none(), "{profile:?}: over");
+        assert_eq!(chase(&mut back, ship, enemy, limit, later).0, ticks, "{profile:?}: restored");
     }
 }

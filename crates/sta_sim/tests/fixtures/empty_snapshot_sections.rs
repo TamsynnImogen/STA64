@@ -97,7 +97,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the shield points of craft whose shield generator is off
     0, 0, // the orders `replacementMaintainOrders` hands on and the ends of queued moves
     0, // the open spots damaged craft without a yard fly to
-    0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (nine empty lists)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (ten empty lists)
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

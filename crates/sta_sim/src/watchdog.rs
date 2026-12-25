@@ -49,7 +49,10 @@
 //! must gain on it as a move gains on its goal, though its goal shifts with the enemy
 //! ([`Closing`]): after both windows without progress on the way left it ends, be the enemy
 //! behind something the craft cannot pass or as fast as the craft. Without this such a craft would
-//! press on for as long as it sees the enemy. An attack on the ordered target itself goes on.
+//! press on for as long as it sees the enemy. When the way left jumps up, as when the enemy slips
+//! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
+//! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
+//! An attack on the ordered target itself goes on.
 //!
 //! Welding builders, deploying rigs and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
@@ -91,6 +94,10 @@ const GAIN: i32 = 8;
 /// The least radius of a replan's keep-out (the craft's body comes on top): wide enough to
 /// close a gap a craft was pinned in, so the planner takes another.
 const KEEP_OUT: i32 = 400;
+/// Units above the least way left that make a jump of it ([`Closing`]): twice what progress asks at most.
+const JUMP: i32 = 2 * PROGRESS;
+/// How often the watch on one enemy starts over at a jump.
+const JUMPS: u32 = 3;
 /// How far the slot of a waiting follower may shift in one tick, in units, and still be the same
 /// place to the watch.
 const SLOT_SHIFT: i32 = 100;
@@ -126,8 +133,10 @@ pub(crate) struct Closing {
     enemy: EntityId,
     /// The least way left so far ([`UNSET`] until measured, and after a replan).
     best: Fixed,
-    /// The tick of the last progress (or excuse).
+    /// The tick of the last progress (or excuse, or counted jump).
     pub since: u64,
+    /// The jumps of the way left that started the watch over, up to [`JUMPS`].
+    jumps: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -183,7 +192,7 @@ impl Watchdog {
         match enemy {
             None => { self.closing.remove(id); }
             Some(enemy) if self.closing.get(id).is_some_and(|c| c.enemy == enemy) => {}
-            Some(enemy) => { self.closing.insert(id, Closing { enemy, best: UNSET, since: tick }); }
+            Some(enemy) => { self.closing.insert(id, Closing { enemy, best: UNSET, since: tick, jumps: 0 }); }
         }
     }
 
@@ -247,6 +256,10 @@ impl Watchdog {
             } else if way + threshold(speed) <= c.best {
                 c.best = way;
                 c.since = tick;
+            } else if c.jumps < JUMPS && way >= c.best + Fixed::from_int(JUMP) {
+                c.best = way;
+                c.since = tick;
+                c.jumps += 1;
             }
         }
         let Some(r) = self.rows.get_mut(id).filter(|r| r.target == target) else {
