@@ -59,6 +59,15 @@ expect tdir-unset "$o" "unset CARGO_TARGET_DIR"; refute tdir-not-env "$o" "env: 
 o=$(CARGO_TARGET_DIR=rel/x dry check -p sta_sim); expect tdir-relative "$o" "build.target-dir=\\\"$PWD/rel/x\\\""
 o=$(CARGO_TARGET_DIR=/b/one dry +nightly check -p sta_sim); expect tdir-toolchain "$o" "cargo +nightly --config build.target-dir="
 o=$(dry check -p sta_sim); expect tdir-none "$o" "cmd:    cargo check -p sta_sim"; expect tdir-none-unset "$o" "unset CARGO_TARGET_DIR"
+# clippy does not hand --config on to its inner check: it gets the folder as a flag too, unless the caller gave one.
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim); expect tdir-clippy "$o" "build.target-dir=\\\"/b/one\\\" clippy --target-dir /b/one -p sta_sim"
+o=$(CARGO_TARGET_DIR=/b/one dry +nightly clippy -p sta_sim); expect tdir-clippy-toolchain "$o" "clippy --target-dir /b/one -p sta_sim"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim --target-dir /b/flag); expect tdir-clippy-flag "$o" "clippy -p sta_sim --target-dir /b/flag"; refute tdir-clippy-flag-once "$o" "--target-dir /b/one"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy --target-dir=/b/flag -p sta_sim); expect tdir-clippy-flag-eq "$o" "clippy --target-dir=/b/flag -p sta_sim"; refute tdir-clippy-flag-eq-once "$o" "--target-dir /b/one"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim -- --target-dir /b/arg); expect tdir-clippy-dashdash "$o" "clippy --target-dir /b/one -p sta_sim -- --target-dir /b/arg"
+o=$(CARGO_TARGET_DIR=/b/one dry test -p sta_sim -- clippy); expect tdir-clippy-arg "$o" "test -p sta_sim -- clippy"; refute tdir-clippy-arg-unchanged "$o" "--target-dir"
+o=$(CARGO_TARGET_DIR=/b/one dry check -p sta_sim); refute tdir-other-unchanged "$o" "--target-dir"
+o=$(dry clippy -p sta_sim); expect tdir-clippy-none "$o" "cmd:    cargo clippy -p sta_sim"
 o=$(CARGO_TARGET_DIR=/b/one dry --bench ./a2test run hud); refute tdir-bench "$o" "target-dir"; refute tdir-bench-unset "$o" "unset CARGO_TARGET_DIR"; expect tdir-bench-cmd "$o" "cmd:    ./a2test run hud"
 
 # Incremental knob (opt-in): default keeps CARGO_INCREMENTAL=0; the knob leaves it unset.

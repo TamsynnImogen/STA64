@@ -21,7 +21,9 @@ members = [
     "crates/sta_tools",
     "crates/sta_testkit",
     "crates/sta64",
+    "crates/sta64_render",
     "crates/sta64_shared",
+    "crates/sta64_ui",
     "crates/sta_maintenance",
 ]
 # `cargo run` (and bare `cargo build`/`cargo test`) target the game; use
@@ -57,7 +59,9 @@ sta_fontbake = { path = "crates/sta_fontbake" }
 sta_media = { path = "crates/sta_media" }
 sta_tools = { path = "crates/sta_tools" }
 sta_testkit = { path = "crates/sta_testkit" }
+sta64_render = { path = "crates/sta64_render" }
 sta64_shared = { path = "crates/sta64_shared" }
+sta64_ui = { path = "crates/sta64_ui" }
 # No `audio` feature (bevy_audio -> rodio): sound is `kira` (crates/sta64/src/audio), and a second
 # rodio output stream next to it is unused and flooded the log on a device error.
 # Changing the version: see "Bevy upgrade checklist" in docs/ARCHITECTURE.md.

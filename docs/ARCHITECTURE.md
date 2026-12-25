@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_shared`, the state its parts share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_ui`, the HUD, the menus' widgets and the input, `sta64_render`, what is drawn on the map, and `sta64_shared`, the state they share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
 
 ## Engine choice
 
@@ -30,7 +30,7 @@ The game backend is confined to the `sta64*` crates. The optional tool shell has
 
 Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
 
-- Re-diff `crates/sta64/src/render/sprites/sprite.wesl` against the new
+- Re-diff `crates/sta64_render/src/render/sprites/sprite.wesl` against the new
   `bevy_pbr` `src/render/pbr.wesl` and carry the upstream changes into it,
   keeping only the additions its header lists (ADR 0009, S3). Update the
   version and line range in its header and in `sprite.NOTICE.md`, then run the
@@ -67,8 +67,12 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                 \          |           |            /
                      sta64_shared (Bevy: shared client state, sim link)
                                  |
+                     sta64_render (Bevy: what is drawn on the map)
+                                 |
+                     sta64_ui (Bevy: HUD, menus' widgets, input)
+                                 |
                      sta64 client (Bevy)
-                     render / UI / audio / input
+                     menus / match / saves / audio
 ```
 
 `sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and

@@ -451,6 +451,33 @@ fn a_location_special_is_cast_at_the_mean_enemy_position() {
     }
 }
 
+/// A Fleet Operations cannon with an object-making beam, read from its files, is cast so too, and its object stands there.
+#[test]
+fn a_fleet_operations_cannon_makes_its_object_amid_the_enemies() {
+    let files = [("automatic.odf", "classLabel = \"cannonimp\"\nspecial = 1\ntargetLocation = 1\nneedTarget = 1\nAItargetLocation = 1\n\
+        range = 360\nshotDelay = 20\ninitialShotDelayModifier = 0\nordName = \"beam\"\n"),
+        ("beam.odf", "classLabel = \"utribeam\"\nobjectName = \"field_fixture\"\nspecialEnergyCost = 40\nlifeSpan = 1\n")];
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["automatic".to_owned()], &mut |file, layer| {
+            files.iter().find(|(name, _)| layer == 0 && name.eq_ignore_ascii_case(file)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let cannon = loaded.weapon(loaded.key("automatic").unwrap()).unwrap().clone();
+        let (mut sim, db, [first, second], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point,
+            |w| { *w = cannon; w.initial_shot_delay_modifier = Some(Fixed::ZERO); },
+        );
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos.x).fold(Fixed::ZERO, |a, b| a + b);
+        let cast = point_casts(&sim.step(&[]));
+        assert_eq!(cast.iter().map(|(id, at)| (*id, at.x)).collect::<Vec<_>>(), [first, second].map(|id| (id, sum / Fixed::from_int(3))), "{profile:?}");
+        sim.step(&[]);
+        let made: Vec<_> = sim.units.iter().filter(|u| Some(u.def) == db.key("field_fixture")).map(|u| (u.owner, u.pos.x)).collect();
+        assert_eq!(made, vec![(sim.units.get(first).unwrap().owner, cast[0].1.x); 2], "{profile:?}");
+        let def = db.unit(sim.units.get(first).unwrap().def).unwrap();
+        assert_eq!(sim.specials.energy_left(first, def), Fixed::from_int(60), "{profile:?}: paid");
+    }
+}
+
 /// The location score needs at least three assessed enemies, and the nearest of them within the
 /// weapon's range, surface to surface.
 #[test]

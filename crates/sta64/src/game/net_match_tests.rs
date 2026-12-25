@@ -409,9 +409,10 @@ fn a_networked_link_has_no_replay_but_the_log_gets_the_map_and_seat_races() {
         let want: Vec<_> = setup.players.iter().map(|p| (p.id, p.race.clone())).collect();
         assert!(!want.is_empty() && want.iter().all(|(_, race)| !race.is_empty()));
         assert_eq!(game(a).read(|s| s.races.clone()), want);
+        assert_eq!(a.world().resource::<crate::shared::run::NetSetup>().races, want);
         let link = a.world().resource::<SimLink>();
         assert!(!setup.map.name.is_empty() && setup.map.name != "Match");
-        assert_eq!(crate::ui::admirals_log::match_title(link, Some(&game(a))), setup.map.name);
+        assert_eq!(crate::ui::admirals_log::match_title(link, Some(a.world().resource::<crate::shared::run::NetSetup>())), setup.map.name);
         assert_eq!(crate::ui::admirals_log::match_title(link, None), "Match");
     }
 }

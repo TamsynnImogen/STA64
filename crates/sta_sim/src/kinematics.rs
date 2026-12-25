@@ -318,6 +318,14 @@ pub(crate) fn cruise_turn_rate(db: Option<&sta_content::ContentDb>, u: &Unit, mo
 /// it is not facing (native model).
 pub(crate) const MIN_ALIGN: f64 = 0.1;
 
+/// How far `u` is from resting at `point`, as its flight model measures its arrival there (`step`): in three
+/// dimensions for Borg flight control and with a pitch servo, else on the plane.
+pub(crate) fn way_to_rest(u: &Unit, point: Vec3) -> Fixed {
+    let (dx, dy, dz) = (point.x - u.pos.x, point.y - u.pos.y, point.z - u.pos.z);
+    let climbs = borg::params(u).is_some() || attitude::pitches(u);
+    (dx * dx + dz * dz + if climbs { dy * dy } else { Fixed::ZERO }).sqrt()
+}
+
 /// Distance at which a unit counts as arrived (native model; the smooth
 /// model's floor for `tooCloseToTurn`).
 pub(crate) fn arrive_distance() -> Fixed {

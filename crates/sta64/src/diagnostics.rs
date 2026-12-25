@@ -14,28 +14,9 @@ use bevy::log::tracing_subscriber::layer::Context;
 use bevy::log::{BoxedLayer, Level};
 use bevy::prelude::*;
 
+use crate::shared::diagnostics::Diagnostics;
+
 const RECENT_LIMIT: usize = 4;
-
-#[derive(Resource, Default)]
-pub(crate) struct Diagnostics {
-    lines: Vec<String>,
-    path: Option<PathBuf>,
-    revision: usize,
-}
-
-impl Diagnostics {
-    pub(crate) fn lines(&self) -> &[String] {
-        &self.lines
-    }
-
-    pub(crate) fn report_path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    pub(crate) fn total(&self) -> usize {
-        self.revision
-    }
-}
 
 #[derive(Default)]
 struct Session {

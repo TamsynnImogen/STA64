@@ -76,6 +76,7 @@ pub(super) fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchC
         .insert_resource(TeamColours::load(&vfs))
         .insert_resource(crate::map::MapSeat(None))
         .insert_resource(crate::map::CameraLimits::from_cfg(rts.as_ref()))
+        .insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
         .insert_resource(Mounted(vfs))
         .insert_resource(maps)
         // The bench steps its own sim; the link only holds the views it is fed.

@@ -17,7 +17,10 @@
 # cargo as `--config 'build.target-dir="<absolute dir>"'`, put after a leading
 # `+toolchain`, and CARGO_TARGET_DIR is unset in the child. A `--target-dir` of
 # the caller still wins (a flag outranks configuration), and a `--config
-# build.target-dir=...` of the caller, written later, outranks ours. Whatever
+# build.target-dir=...` of the caller, written later, outranks ours. `clippy`
+# is the exception: it does not hand `--config` on to the `cargo check` it runs
+# inside, so it also gets the folder as `--target-dir`, unless the caller gave
+# that flag; a caller's `--config build.target-dir=...` has no effect there. Whatever
 # the child (a test binary, a build script) reads of CARGO_TARGET_DIR is empty
 # then. The bench class (not cargo) keeps its environment as it is. The other
 # CARGO_* variables set here are the same in every worktree, so they do not
@@ -267,6 +270,19 @@ if [ -n "$tdir" ]; then
   cfg="build.target-dir=\"$q\""
   if [[ "${args[0]}" == +* ]]; then cargs=("${args[0]}" --config "$cfg" "${args[@]:1}")
   else cargs=(--config "$cfg" "${args[@]}"); fi
+  # `cargo clippy` runs an inner `cargo check` that does not get --config, so it would
+  # build into the worktree's own target/. A --target-dir flag is handed on.
+  hasdir=0; clip=-1
+  for i in "${!cargs[@]}"; do
+    case "${cargs[$i]}" in
+      --) break ;;
+      --target-dir|--target-dir=*) hasdir=1 ;;
+      clippy) [ "$clip" = -1 ] && clip=$i ;;
+    esac
+  done
+  if [ "$clip" != -1 ] && [ "$hasdir" = 0 ]; then
+    cargs=("${cargs[@]:0:$((clip + 1))}" --target-dir "$tdir" "${cargs[@]:$((clip + 1))}")
+  fi
 fi
 
 have_flock=0; command -v flock >/dev/null 2>&1 && have_flock=1

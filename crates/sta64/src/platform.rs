@@ -1,8 +1,15 @@
 //! The few launch, storage and lifecycle boundaries that differ by platform.
 
 use bevy::prelude::*;
-use crate::engine::lifecycle::Lifecycle;
 use std::path::PathBuf;
+
+#[cfg(any(target_os = "android", test))]
+use crate::engine::lifecycle::Lifecycle;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::run::LifecycleGate;
+pub use crate::shared::user_dirs::{config_dir, data_dir};
+#[cfg(target_os = "android")]
+use crate::shared::user_dirs::private_data_dir;
 
 #[cfg(not(target_os = "android"))]
 pub fn default_install_root() -> Option<PathBuf> {
@@ -14,13 +21,6 @@ pub fn default_install_root() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
-}
-
-#[cfg(target_os = "android")]
-fn private_data_dir() -> Option<PathBuf> {
-    bevy::android::ANDROID_APP
-        .get()
-        .and_then(|app| app.internal_data_path())
 }
 
 #[cfg(target_os = "android")]
@@ -53,86 +53,6 @@ fn surface_cache_dir() -> Option<PathBuf> {
     Some(base.join("sta64").join("surfaces"))
 }
 
-/// Which platform's conventions [`config_dir_in`] follows (a parameter so every
-/// platform's path is tested on any host).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigOs {
-    Linux,
-    Windows,
-    MacOs,
-}
-
-impl ConfigOs {
-    pub const HOST: ConfigOs = if cfg!(target_os = "windows") {
-        ConfigOs::Windows
-    } else if cfg!(target_os = "macos") {
-        ConfigOs::MacOs
-    } else {
-        ConfigOs::Linux
-    };
-}
-
-/// The folder of STA64's own settings file, from the environment `var` reads:
-/// `$STA64_CONFIG_DIR` (the folder itself), else `$XDG_CONFIG_HOME/sta64`, then
-/// `%APPDATA%\sta64` on Windows, `~/Library/Application Support/sta64` on macOS and
-/// `~/.config/sta64` elsewhere (the capture folder's convention in `sta_bench`,
-/// with the config rather than the data base). `None` when no base is known: the
-/// caller then does not persist, rather than writing into the working directory.
-pub fn config_dir_in(os: ConfigOs, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let var = |k: &str| var(k).filter(|v| !v.as_os_str().is_empty());
-    if let Some(dir) = var("STA64_CONFIG_DIR") {
-        return Some(dir);
-    }
-    let home = || var("HOME").or_else(|| var("USERPROFILE"));
-    let base = var("XDG_CONFIG_HOME")
-        .or_else(|| if os == ConfigOs::Windows { var("APPDATA") } else { None })
-        .or_else(|| {
-            home().map(|h| match os {
-                ConfigOs::MacOs => h.join("Library/Application Support"),
-                ConfigOs::Windows => h.join("AppData/Roaming"),
-                ConfigOs::Linux => h.join(".config"),
-            })
-        })?;
-    Some(base.join("sta64"))
-}
-
-/// [`config_dir_in`] for this host and environment (the app's private files on Android).
-pub fn config_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "android")]
-    return private_data_dir().map(|dir| dir.join("config"));
-    #[cfg(not(target_os = "android"))]
-    config_dir_in(ConfigOs::HOST, |k| std::env::var_os(k).map(PathBuf::from))
-}
-
-/// The folder of STA64's own user data (derived content such as converted missions):
-/// `$STA64_DATA_DIR` (the folder itself), else `$XDG_DATA_HOME/sta64`, `%LOCALAPPDATA%\sta64`,
-/// `~/Library/Application Support/sta64` or `~/.local/share/sta64` (the capture folder's
-/// convention in `sta_bench`). `None` when no base is known. Never inside an install.
-pub fn data_dir_in(os: ConfigOs, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let var = |k: &str| var(k).filter(|v| !v.as_os_str().is_empty());
-    if let Some(dir) = var("STA64_DATA_DIR") {
-        return Some(dir);
-    }
-    let base = var("XDG_DATA_HOME")
-        .or_else(|| if os == ConfigOs::Windows { var("LOCALAPPDATA") } else { None })
-        .or_else(|| {
-            var("HOME").or_else(|| var("USERPROFILE")).map(|h| match os {
-                ConfigOs::MacOs => h.join("Library/Application Support"),
-                ConfigOs::Windows => h.join("AppData/Local"),
-                ConfigOs::Linux => h.join(".local/share"),
-            })
-        })?;
-    Some(base.join("sta64"))
-}
-
-/// [`data_dir_in`] for this host and environment (none on Android: no converter runs there).
-pub fn data_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "android")]
-    return None;
-    #[cfg(not(target_os = "android"))]
-    data_dir_in(ConfigOs::HOST, |k| std::env::var_os(k).map(PathBuf::from))
-}
-
 /// Local session logs and crash reports. Keep diagnostics outside mod content.
 pub(crate) fn diagnostics_dir() -> PathBuf {
     #[cfg(target_os = "android")]
@@ -163,24 +83,11 @@ pub fn converted_missions_dir(install_root: &std::path::Path, active_mod: Option
     data_dir().map(|d| sta_mission::converted::dir_in(&d, install_root, active_mod))
 }
 
-/// Absent on desktop, so ordinary desktop scheduling is unchanged.
-#[derive(Resource)]
-pub struct LifecycleGate(Lifecycle);
-
-impl LifecycleGate {
-    pub fn is_foreground(&self) -> bool {
-        self.0 == Lifecycle::Running
-    }
-}
-
-pub fn foreground(gate: Option<Res<LifecycleGate>>) -> bool {
-    gate.is_none_or(|gate| gate.is_foreground())
-}
-
 #[cfg(any(target_os = "android", test))]
 pub mod lifecycle {
     use super::*;
     use crate::app::GameSet;
+    use crate::shared::run::foreground;
     use bevy::input::{
         InputSystems,
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseMotion, MouseWheel},

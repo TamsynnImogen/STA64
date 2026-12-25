@@ -1,0 +1,412 @@
+//! The order point of the main view and its height (the goal height of a move).
+//!
+//! Rule STA64 follows (grades: read from the Armada II executable and the Fleet Operations hook, static; the
+//! per-install values are read from data; nothing here was measured on the bench):
+//! - Each frame the point is where the pointer's ray meets a horizontal plane. That plane's height comes from
+//!   `cfgTACTICAL_WHERE_MODE` ([`sta_content::OverviewCfg::where_mode`]): 1 the camera's look-at height (INTERIM:
+//!   the original reads its tactical camera's point of interest, which STA64's orbit camera stands in for), 2 the
+//!   live mean height of the selection, 3 a height kept until the selection changes, then reset to the mean of
+//!   each selected craft's destination height (its position's where it has none; INTERIM: the destination the
+//!   client last ordered stands in for the end of the craft's path), any other value the zero plane.
+//! - Holding the height key ([`KeyBindings::height_action`]: Shift, as in Armada II) with no left button held
+//!   freezes the point's x and z; its height is where the ray meets the vertical plane through the point that
+//!   faces the camera (the camera's forward vector, flattened, is its normal), clamped to the header's combat
+//!   floor and ceiling. Mode 3 keeps that height after the key is let go, until the selection changes.
+//! - Armada I has no such gesture and no where mode: every point order sits on the plane midway between its combat
+//!   floor and ceiling. The Fleet Operations family turns the gesture off with `DISABLE_HEIGHT_CHANGE = 1`.
+//! - Moves, warp moves, patrols and rally points given in the main view go to this point, and each waypoint
+//!   ([`Action::EnterWaypoint`] held) keeps the height it was laid at. The minimap's warp move takes this height;
+//!   its other orders go to the middle of the combat floor and ceiling.
+//! - Feedback ([`draw`]): while the cursor's action is a move, warp move, patrol or rally, with an own selection,
+//!   nothing hovered and no selection band, a white square at the point (a quarter of `GRID_FX_MAX_SIZE` each
+//!   side) and a vertical post from the point to the zero plane, green above it and red at or below. The hovered
+//!   unit gets a post too. The posts follow the gesture's switch (Fleet Operations with the switch on keeps the
+//!   square and loses the posts); Armada I draws neither.
+//!
+//! No sim, replay or wire format changes: an order already carries its point.
+
+use bevy::prelude::*;
+use sta_sim::EntityId;
+
+use super::keys::{Action, KeyBindings};
+use super::orders::{Aim, GroundAt, OrderTargets};
+use super::select::own_selection;
+use crate::sim_link::{ContentRes, Selection, SimLink};
+
+/// What decides the order point for the mounted content.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WhereRule {
+    /// `cfgTACTICAL_WHERE_MODE`.
+    pub mode: i64,
+    /// The player may lift the point (and the height posts are drawn).
+    pub lift: bool,
+    /// Armada I: every point order on this plane, whatever else holds.
+    pub fixed: Option<f32>,
+    /// The combat floor and ceiling.
+    pub bounds: (f32, f32),
+    /// Half the side of the order point's square; `None`: no square (Armada I).
+    pub square: Option<f32>,
+}
+
+/// `GRID_FX_MAX_SIZE` where the header sets none (INTERIM: the executable's default for an absent key was not
+/// read).
+const GRID_FX_MAX_SIZE_FALLBACK: f32 = 40.0;
+/// The order point's square is this share of `GRID_FX_MAX_SIZE` on each side of the point (read from the
+/// executable, static).
+const SQUARE_SHARE: f32 = 0.25;
+
+impl WhereRule {
+    /// The rule of `db` for a match of map depth `depth` (no content: STA64's own, which follows Armada II).
+    pub fn of(db: Option<&sta_content::ContentDb>, depth: sta_content::MapDepth) -> WhereRule {
+        let profile = db.map_or(sta_content::Profile::Native, sta_content::ContentDb::profile);
+        let cfg = db.map(|d| d.rules().overview).unwrap_or_default();
+        let bounds = cfg.match_height_bounds(profile, depth);
+        let a1 = profile == sta_content::Profile::Sta1Classic;
+        let grid_fx = cfg.grid_fx_max_size.map_or(GRID_FX_MAX_SIZE_FALLBACK, sta_sim::Fixed::to_f32);
+        WhereRule {
+            mode: cfg.where_mode(),
+            lift: cfg.height_change(profile),
+            fixed: a1.then_some((bounds.0 + bounds.1) * 0.5),
+            bounds,
+            square: (!a1).then_some(grid_fx * SQUARE_SHARE),
+        }
+    }
+
+    /// The middle of the combat floor and ceiling: the minimap's height for every order but a warp move.
+    pub fn middle(&self) -> f32 {
+        (self.bounds.0 + self.bounds.1) * 0.5
+    }
+
+    /// The height of a minimap order: the main view's order height for a warp move, else the middle of the
+    /// combat floor and ceiling (read from the Armada II executable, static; the Fleet Operations family runs
+    /// the same code). Armada I's fixed plane is that middle too.
+    pub fn minimap_height(&self, where_y: f32, warp: bool) -> f32 {
+        match self.fixed {
+            Some(y) => y,
+            None if warp => where_y,
+            None => self.middle(),
+        }
+    }
+
+    /// Whether the add modifier (Shift) held at a click queues the move: always where the content has no
+    /// height gesture (STA64's own rule, #1173), else only while the player chose "Shift queues orders
+    /// (legacy)" (in Armada II Shift lifts the point and does not queue: read from the executable, static).
+    pub fn queue_held(&self, bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> bool {
+        (bindings.shift_queues || !self.lift) && bindings.pressed(Action::AddModifier, keys)
+    }
+
+    /// Whether the height key is held for a lift: the gesture is on and no left button is held (a band drag
+    /// with Shift never lifts the point).
+    pub fn lifting(&self, bindings: &KeyBindings, keys: &ButtonInput<KeyCode>, buttons: &ButtonInput<MouseButton>) -> bool {
+        self.lift && bindings.pressed(bindings.height_action(), keys) && !buttons.pressed(MouseButton::Left)
+    }
+}
+
+/// The order point this frame and the height it is kept at.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct WherePoint {
+    /// The point's height (the where height).
+    pub y: f32,
+    /// The point in sim space, when the pointer's ray finds one.
+    pub point: Option<Vec3>,
+    /// The height key is lifting the point this frame.
+    pub lifting: bool,
+    /// The selection the kept height was taken for.
+    selection: Vec<EntityId>,
+}
+
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::WaypointPath;
+
+/// The height of a lift: where `ray` (render space) meets the vertical plane through `anchor` (sim space) whose
+/// normal is the camera's `forward` (render space) without its vertical part, clamped to `bounds`. `None` when
+/// the camera looks straight down or the ray runs parallel to the plane or away from it.
+pub fn lift_height(ray: Ray3d, anchor: Vec3, forward: Vec3, bounds: (f32, f32)) -> Option<f32> {
+    let normal = Vec3::new(forward.x, 0.0, forward.z).try_normalize()?;
+    let anchor = Vec3::new(anchor.x, anchor.y, -anchor.z);
+    let dir = *ray.direction;
+    let denom = dir.dot(normal);
+    if denom.abs() < 1e-6 {
+        return None;
+    }
+    let t = (anchor - ray.origin).dot(normal) / denom;
+    if t <= 0.0 {
+        return None;
+    }
+    Some((ray.origin.y + dir.y * t).clamp(bounds.0, bounds.1))
+}
+
+/// Mode 3's height on a selection change: the mean over `own` of each unit's destination height where the client
+/// ordered one, else its position's; 0 for no unit.
+pub fn kept_height(view: &sta_sim::WorldView, own: &[EntityId], targets: &OrderTargets) -> f32 {
+    let heights: Vec<f32> = own
+        .iter()
+        .filter_map(|id| targets.0.get(id).map(|to| to.y.to_f32()).or_else(|| view.unit(*id).map(|u| u.pos.y.to_f32())))
+        .collect();
+    mean(&heights)
+}
+
+/// Mode 2's height: the live mean height of `own`; 0 for no unit.
+pub fn live_height(view: &sta_sim::WorldView, own: &[EntityId]) -> f32 {
+    let heights: Vec<f32> = own.iter().filter_map(|id| view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
+    mean(&heights)
+}
+
+fn mean(v: &[f32]) -> f32 {
+    if v.is_empty() { 0.0 } else { v.iter().sum::<f32>() / v.len() as f32 }
+}
+
+/// The height of the plane the point sits on while it is not lifted, for `mode` (see the module docs).
+fn plane_height(rule: &WhereRule, kept: f32, camera_y: Option<f32>, live: impl FnOnce() -> f32) -> f32 {
+    if let Some(y) = rule.fixed {
+        return y;
+    }
+    match rule.mode {
+        1 => camera_y.unwrap_or(0.0),
+        2 => live(),
+        3 => kept,
+        _ => 0.0,
+    }
+}
+
+/// Place the order point for this frame (see the module docs). Runs after the selection and before the orders.
+#[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
+pub fn track(
+    aim: Res<Aim>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<KeyBindings>,
+    selection: Res<Selection>,
+    link: Res<SimLink>,
+    content: Option<Res<ContentRes>>,
+    targets: Res<OrderTargets>,
+    camera: Query<(&GlobalTransform, Option<&crate::shared::camera::Orbit>), crate::shared::camera::MainCamera>,
+    mut point: ResMut<WherePoint>,
+    (special, doubles): (Option<Res<super::input_map::SpecialControls>>, Option<Res<super::input_map::DoubleClicks>>),
+) {
+    let view = link.curr();
+    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), view.attrs.map_depth);
+    if point.selection != selection.0 {
+        point.selection.clone_from(&selection.0);
+        point.y = kept_height(view, &own_selection(&selection, &link), &targets);
+    }
+    let cam = camera.single().ok();
+    // A key the input map gives a special-weapon control does not lift the point while that control holds.
+    let no_doubles = super::input_map::DoubleClicks::default();
+    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
+    let claimed = special.as_deref().is_some_and(|special| bindings.keys(bindings.height_action()).iter()
+        .any(|&key| keys.pressed(key) && special.holds_key(key, &keys, &buttons, doubles)));
+    if rule.lifting(&bindings, &keys, &buttons)
+        && !claimed
+        && let (Some(a), Some(anchor), Some((gt, _))) = (aim.0, point.point, cam)
+    {
+        point.lifting = true;
+        if let Some(y) = lift_height(a.ray, anchor, *gt.forward(), rule.bounds) {
+            point.y = y;
+            point.point = Some(Vec3::new(anchor.x, y, anchor.z));
+        }
+        return;
+    }
+    point.lifting = false;
+    let camera_y = cam.and_then(|(_, orbit)| orbit.map(|o| o.focus.y));
+    let y = plane_height(&rule, point.y, camera_y, || live_height(view, &own_selection(&selection, &link)));
+    point.y = y;
+    point.point = aim.0.and_then(|a| GroundAt::Ray(a.ray).on_plane(y));
+}
+
+/// The post colour of a point at height `y`: green above the zero plane, red at or below it (read from the
+/// executable, static).
+pub fn post_colour(y: f32) -> Color {
+    if y > 0.0 { Color::srgb(0.0, 1.0, 0.0) } else { Color::srgb(1.0, 0.0, 0.0) }
+}
+
+/// Whether the square is drawn: the cursor's action is a move, warp move, patrol or rally, there is an own
+/// selection, nothing is hovered and no band is being dragged.
+pub fn shows_marker(cursor: &str, own_selected: bool, hovered: bool, banding: bool) -> bool {
+    matches!(cursor, "c_move" | "c_warp" | "c_patrol" | "c_rally") && own_selected && !hovered && !banding
+}
+
+fn to_render(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, -p.z)
+}
+
+/// Draw the order point's square and posts, the hovered unit's post and the waypoints laid (see the module docs).
+#[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
+pub fn draw(
+    point: Option<Res<WherePoint>>,
+    path: Option<Res<WaypointPath>>,
+    link: Option<Res<SimLink>>,
+    selection: Option<Res<Selection>>,
+    content: Option<Res<ContentRes>>,
+    wanted: Option<Res<crate::ui::cursor::WantedCursor>>,
+    hovered: Option<Res<super::hover::HoveredUnit>>,
+    drag: Option<Res<super::select::Drag>>,
+    mut gizmos: Gizmos,
+) {
+    let (Some(point), Some(link), Some(selection)) = (point, link, selection) else { return };
+    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), link.curr().attrs.map_depth);
+    let Some(half) = rule.square else { return };
+    let hovered = hovered.and_then(|h| h.0);
+    if rule.lift
+        && let Some(u) = hovered.and_then(|id| link.curr().unit(id))
+    {
+        let p = Vec3::from(u.pos.to_f32());
+        gizmos.line(to_render(p), to_render(Vec3::new(p.x, 0.0, p.z)), post_colour(p.y));
+    }
+    if let Some(path) = path {
+        let points: Vec<Vec3> = path.points.iter().map(|(p, _)| to_render(Vec3::from(p.to_f32()))).collect();
+        for pair in points.windows(2) {
+            gizmos.line(pair[0], pair[1], Color::srgb(0.0, 1.0, 0.0));
+        }
+    }
+    let own = !own_selection(&selection, &link).is_empty();
+    let cursor = wanted.map_or(crate::ui::cursor::DEFAULT, |w| w.0);
+    let banding = drag.is_some_and(|d| d.banding());
+    let Some(p) = point.point.filter(|_| shows_marker(cursor, own, hovered.is_some(), banding)) else { return };
+    let c = to_render(p);
+    let corners = [(-half, -half), (half, -half), (half, half), (-half, half)].map(|(dx, dz)| c + Vec3::new(dx, 0.0, dz));
+    for i in 0..4 {
+        gizmos.line(corners[i], corners[(i + 1) % 4], Color::WHITE);
+    }
+    if rule.lift {
+        gizmos.line(c, Vec3::new(c.x, 0.0, c.z), post_colour(p.y));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sta_content::{ContentDb, Profile};
+
+    fn db(profile: Profile, header: &str) -> ContentDb {
+        let fake = sta_content::fake::db();
+        let rules = sta_content::Rules::from_header(header).0;
+        ContentDb::builder().profile(profile).features(fake.features().clone()).build().unwrap().with_rules(rules)
+    }
+
+    /// A camera at height 100 looking along render -z (sim +z), level; the point at sim (0, 0, 500).
+    #[test]
+    fn the_lift_is_where_the_ray_meets_the_camera_facing_vertical_plane_and_is_clamped() {
+        let forward = Vec3::NEG_Z;
+        let anchor = Vec3::new(0.0, 0.0, 500.0);
+        // A ray from (0, 100, 0) down to (0, 40, -500) in render space meets the plane z = -500 at y = 40.
+        let ray = Ray3d::new(Vec3::new(0.0, 100.0, 0.0), Dir3::new(Vec3::new(0.0, -60.0, -500.0)).unwrap());
+        assert!((lift_height(ray, anchor, forward, (-100.0, 100.0)).unwrap() - 40.0).abs() < 1e-3);
+        // Clamped to the floor and ceiling.
+        assert_eq!(lift_height(ray, anchor, forward, (-10.0, 30.0)), Some(30.0));
+        let low = Ray3d::new(Vec3::new(0.0, 100.0, 0.0), Dir3::new(Vec3::new(0.0, -300.0, -500.0)).unwrap());
+        assert_eq!(lift_height(low, anchor, forward, (-10.0, 30.0)), Some(-10.0));
+        // A tilted camera: only its flattened forward counts.
+        let tilted = Vec3::new(0.0, -0.8, -0.6);
+        assert!((lift_height(ray, anchor, tilted, (-100.0, 100.0)).unwrap() - 40.0).abs() < 1e-3);
+        // Straight down, or a ray away from the plane: no lift.
+        assert_eq!(lift_height(ray, anchor, Vec3::NEG_Y, (-100.0, 100.0)), None);
+        let away = Ray3d::new(Vec3::new(0.0, 100.0, 0.0), Dir3::Z);
+        assert_eq!(lift_height(away, anchor, forward, (-100.0, 100.0)), None);
+    }
+
+    #[test]
+    fn the_where_mode_table_gives_the_plane_height() {
+        let rule = |mode| WhereRule { mode, ..WhereRule::of(None, sta_content::MapDepth::Normal) };
+        assert_eq!(plane_height(&rule(0), 7.0, Some(12.0), || 3.0), 0.0);
+        assert_eq!(plane_height(&rule(4), 7.0, Some(12.0), || 3.0), 0.0);
+        assert_eq!(plane_height(&rule(1), 7.0, Some(12.0), || 3.0), 12.0);
+        assert_eq!(plane_height(&rule(2), 7.0, Some(12.0), || 3.0), 3.0);
+        assert_eq!(plane_height(&rule(3), 7.0, Some(12.0), || 3.0), 7.0);
+        // Armada I: the fixed mid plane, whatever the mode.
+        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")), sta_content::MapDepth::Normal);
+        assert_eq!(a1.fixed, Some(30.0));
+        assert_eq!(plane_height(&a1, 7.0, Some(12.0), || 3.0), 30.0);
+    }
+
+    /// Each profile's gate: Armada II and STA64's own content lift and draw posts; the Fleet Operations family
+    /// reads its switch (the square stays); Armada I has neither, and no square.
+    #[test]
+    fn the_gesture_follows_each_profile_and_its_switch() {
+        let off = "int DISABLE_HEIGHT_CHANGE = 1;\n";
+        for (profile, header, lift, square) in [
+            (Profile::Sta2Classic, off, true, true),
+            (Profile::Native, "", true, true),
+            (Profile::Fo3, off, false, true),
+            (Profile::FleetOps4, off, false, true),
+            (Profile::Fo4, off, false, true),
+            (Profile::Fo4, "", true, true),
+            (Profile::Sta1Classic, "", false, false),
+        ] {
+            let rule = WhereRule::of(Some(&db(profile, header)), sta_content::MapDepth::Normal);
+            assert_eq!((rule.lift, rule.square.is_some()), (lift, square), "{profile:?} {header:?}");
+        }
+        // Roots' shipped where mode 0: every manual point order on the zero plane.
+        let roots = WhereRule::of(Some(&db(Profile::Fo4, "int cfgTACTICAL_WHERE_MODE = 0;\nint DISABLE_HEIGHT_CHANGE = 1;\n")), sta_content::MapDepth::Normal);
+        assert_eq!(plane_height(&roots, 25.0, Some(12.0), || 3.0), 0.0);
+    }
+
+    #[test]
+    fn shift_lifts_in_armada_two_and_queues_only_with_the_legacy_choice_or_without_the_gesture() {
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "")), sta_content::MapDepth::Normal);
+        let fo = WhereRule::of(Some(&db(Profile::Fo3, "int DISABLE_HEIGHT_CHANGE = 1;\n")), sta_content::MapDepth::Normal);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut buttons = ButtonInput::<MouseButton>::default();
+        keys.press(KeyCode::ShiftLeft);
+        let mut bindings = KeyBindings::default();
+        assert!(a2.lifting(&bindings, &keys, &buttons) && !a2.queue_held(&bindings, &keys));
+        assert!(!fo.lifting(&bindings, &keys, &buttons) && fo.queue_held(&bindings, &keys));
+        // A left button held (a band drag): no lift.
+        buttons.press(MouseButton::Left);
+        assert!(!a2.lifting(&bindings, &keys, &buttons));
+        buttons.release(MouseButton::Left);
+        // Legacy: Shift queues, the height key lifts.
+        bindings.shift_queues = true;
+        assert!(!a2.lifting(&bindings, &keys, &buttons) && a2.queue_held(&bindings, &keys));
+        keys.press(KeyCode::Backquote);
+        assert!(a2.lifting(&bindings, &keys, &buttons));
+    }
+
+    /// The order point's bounds and the minimap's middle height follow the match's map depth in the Armada II
+    /// family; a missing entry takes the Armada II executable's own value, not Armada I's; Armada I and STA64's
+    /// own content keep the plain pair.
+    #[test]
+    fn the_order_height_bounds_follow_the_map_depth() {
+        use sta_content::MapDepth::{Deep, Normal, Skinny};
+        let header = "float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\nfloat DEEP_SPACE_SHIP_COMBAT_FLOOR = -90.0;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = 150.0;\n";
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let at = |depth| WhereRule::of(Some(&db(profile, header)), depth);
+            assert_eq!(at(Skinny).bounds, (-5.0, 25.0), "{profile:?}");
+            assert_eq!(at(Normal).bounds, (-20.0, 60.0), "{profile:?}");
+            assert_eq!(at(Deep).bounds, (-90.0, 150.0), "{profile:?}");
+            assert_eq!(at(Deep).minimap_height(0.0, false), 30.0, "{profile:?}");
+            // A header without the entries: the executable's own bands.
+            let bare = |depth| WhereRule::of(Some(&db(profile, "")), depth).bounds;
+            assert_eq!((bare(Skinny), bare(Normal), bare(Deep)), ((-400.0, 400.0), (-1250.0, 1250.0), (-3000.0, 3000.0)), "{profile:?}");
+        }
+        // Armada I and STA64's own content: the plain pair whatever the depth.
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            let at = |depth| WhereRule::of(Some(&db(profile, header)), depth).bounds;
+            assert_eq!((at(Skinny), at(Deep)), ((-20.0, 60.0), (-20.0, 60.0)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_minimap_warp_takes_the_where_height_and_the_rest_the_middle() {
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n")), sta_content::MapDepth::Normal);
+        assert_eq!(a2.minimap_height(35.0, true), 35.0);
+        assert_eq!(a2.minimap_height(35.0, false), 20.0);
+        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")), sta_content::MapDepth::Normal);
+        assert_eq!((a1.minimap_height(35.0, true), a1.minimap_height(35.0, false)), (30.0, 30.0));
+    }
+
+    #[test]
+    fn the_post_is_green_above_the_plane_and_red_at_or_below_and_the_square_needs_a_point_order_cursor() {
+        assert_eq!(post_colour(0.5), Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(post_colour(0.0), Color::srgb(1.0, 0.0, 0.0));
+        assert_eq!(post_colour(-3.0), Color::srgb(1.0, 0.0, 0.0));
+        for c in ["c_move", "c_warp", "c_patrol", "c_rally"] {
+            assert!(shows_marker(c, true, false, false), "{c}");
+            assert!(!shows_marker(c, false, false, false) && !shows_marker(c, true, true, false) && !shows_marker(c, true, false, true));
+        }
+        assert!(!shows_marker("c_attack", true, false, false) && !shows_marker("c_select", true, false, false));
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float GRID_FX_MAX_SIZE = 12.0;\n")), sta_content::MapDepth::Normal);
+        assert_eq!(a2.square, Some(3.0));
+    }
+}

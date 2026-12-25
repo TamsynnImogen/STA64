@@ -1,7 +1,7 @@
 //! What an ordnance does when it lands, for the classes whose effect is the ordnance's own: it is the same whatever
 //! launcher fired it, `special` or not. An effect object's weapons are such launchers.
 //!
-//! The four classes are identical in every Armada II family game (read from the executables, static).
+//! The classes are identical in every Armada II family game (read from the executables, static).
 
 use sta_core::{Fixed, Tick};
 use sta_odf::Odf;
@@ -22,6 +22,9 @@ pub enum OrdnanceEffect {
     Pause { radius: Fixed, duration: Tick },
     /// `utribeam`: makes an object of class `objectName` at the place. Its damage keys do nothing.
     MakeObject { object: String },
+    /// `myotron`: a flown shot that switches its target's weapons off for `duration` ticks (`specialValue`) when it
+    /// hits. The others act at once, without a flight.
+    DisableWeapons { duration: Tick },
 }
 
 impl OrdnanceEffect {
@@ -35,8 +38,14 @@ impl OrdnanceEffect {
             "esconverter" => OrdnanceEffect::ShieldCharge { rate: o.fixed("specialValue").max(Fixed::ZERO) },
             "temporal" => OrdnanceEffect::Pause { radius: o.fixed("Radius").max(Fixed::ZERO), duration: o.ticks("lifeSpan") },
             "utribeam" => OrdnanceEffect::MakeObject { object: ordnance.str("objectName").map(stem).filter(|name| !name.is_empty())? },
+            "myotron" => OrdnanceEffect::DisableWeapons { duration: o.ticks("specialValue") },
             _ => return None,
         })
+    }
+
+    /// Does it act in the tick of the shot, and not when the shot hits?
+    pub fn at_once(&self) -> bool {
+        !matches!(self, OrdnanceEffect::DisableWeapons { .. })
     }
 
     /// The factors of a chant, as the special weapon's rule has them.
@@ -81,6 +90,7 @@ mod tests {
                 radius: Fixed::from_int(90), duration: sta_core::seconds_to_ticks(3.0),
             }),
             ("classLabel = \"utribeam\"\nobjectName = \"thing.odf\"\ndamageBase = 50\n", OrdnanceEffect::MakeObject { object: "thing".into() }),
+            ("classLabel = \"myotron\"\nspecialValue = 6\n", OrdnanceEffect::DisableWeapons { duration: sta_core::seconds_to_ticks(6.0) }),
         ];
         for profile in FAMILY {
             for (ordnance, expected) in &cases {

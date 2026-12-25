@@ -88,7 +88,7 @@ Of the v1 pieces above, as found in the code:
 4. **Self-include inheritance** for `.h` and `.tt`: see
    `sta_content`'s include handling (CON-33 area; not re-verified here).
 5. **Render:** recipes are VFS-first (D12): `surfaces/<texture>.ini`
-   (`crates/sta64/src/render/surfaces.rs`), `nebulae/<odf>.ini`
+   (`crates/sta64_render/src/render/surfaces.rs`), `nebulae/<odf>.ini`
    (`render/nebula.rs`) and ordnance recipes; dev-only `.wesl` shadowing sits
    behind `STA64_DEV_SHADER_SHADOW=1` (`render/shader_shadow.rs`).
 6. **Lua restriction:** done (D13). `crates/sta_mission/src/sandbox.rs` opens an

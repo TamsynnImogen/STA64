@@ -1,6 +1,6 @@
 # Per-instance hull customization (RND-33)
 
-Status: implemented in `crates/sta64/src/render/appearance` and `render/decals` (with `sta_sim/src/appearance.rs` for the shared data).
+Status: implemented in `crates/sta64_render/src/render/appearance` and `render/decals` (with `sta_sim/src/appearance.rs` for the shared data).
 
 This package implements A2FO authoring keys as native presentation (D1, D2,
 D9, D10). Source/documentation is the evidence grade; native visual parity is

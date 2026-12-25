@@ -2,7 +2,7 @@
 
 - [ ] Script requests Music (looped) and `StopMusic` (Media:`playMusic` / `stopMusic`) are ignored: play them on the music bus and hold the race playlist meanwhile. Armada I: find which data selects battle music against ambient, and the menu track.
 - [ ] Let a mod or profile choose the health model (single pool, or shields plus hull) as declared content; Armada I repair-facility regeneration and target-score rule are not read.
-- [ ] Armada I stock HUD: draw the Transport Special, Upgrade and Research Upgrade buttons (`crates/sta64/src/ui/hud/stock/a1/control.rs`).
+- [ ] Armada I stock HUD: draw the Transport Special, Upgrade and Research Upgrade buttons (`crates/sta64_ui/src/ui/hud/stock/a1/control.rs`).
 - [ ] Compare the Armada I resource readout text position with one frame of the original (STA64 centres it, measured on Armada II only).
 - [ ] `BridgeScene::from_call` still runs twice per call (`ui/presentation.rs`); tidy when touching the file.
 - [ ] Clips (#815, #1548): check in a playtest that the wide shot after the first Federation mission's wormhole exit and its clip follow without a pause.
