@@ -481,6 +481,33 @@ mod tests {
         assert_eq!(NativeCommands::load(&fo.mount(None)).get("attack").unwrap().button, "second");
     }
 
+    /// What each game takes from the command files: which of two definitions of a key wins, and whether `isToggle`,
+    /// the hotkey table and the input map are read.
+    #[test]
+    fn the_command_files_per_game() {
+        for profile in Profile::ALL {
+            let (name, expected) = match profile {
+                Profile::Native => ("native", ("second", true)),
+                Profile::Sta1Classic => ("sta1classic", ("second", false)),
+                Profile::Sta2Classic => ("sta2classic", ("first", true)),
+                Profile::Fo3 => ("fo3", ("second", true)),
+                Profile::FleetOps4 => ("fleetops4", ("second", true)),
+                Profile::Fo4 => ("fo4", ("second", true)),
+            };
+            let install = Install::new(&format!("per_game_{name}"));
+            install.file("Data/info.ini", &format!("[Mod]\nProfile={name}\n"))
+                .file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_beam.odf\"\ncommandHotkeys = \"zz_key\" \"zz_beam.odf\"\n")
+                .file("Data/odf/commands/zz_beam.odf", "commandName = \"TRANSPORT\"\nisToggle = 1\nbuttonName = first\nBUTTONNAME = second\n")
+                .file("Data/Input.map", "zz_key {\n+ keyboard Q\n}\n");
+            let vfs = install.mount(None);
+            assert_eq!(Profile::detect(&vfs), profile);
+            let loaded = NativeCommands::load(&vfs);
+            let beam = loaded.get("zz_beam").unwrap();
+            assert_eq!((beam.button.as_str(), beam.is_toggle), expected, "{profile:?}");
+            assert_eq!((loaded.hotkeys.is_some(), loaded.input_map.is_some()), (expected.1, expected.1), "{profile:?}");
+        }
+    }
+
     #[test]
     fn formation_records_follow_registered_odfs_across_mods() {
         let first = Install::new("formations_first");
