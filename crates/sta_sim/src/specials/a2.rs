@@ -2554,6 +2554,7 @@ impl Sim {
 
     fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ticks = Fixed::from_int(TICK_HZ as i32);
+        let ring = super::rules::ring_hits(db.profile());
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
             let rule = if let Some(weapon) = artillery {
@@ -2564,20 +2565,16 @@ impl Sim {
             let Some(rule) = rule else { continue; };
             let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
-            // What the hit names, as the engines' damage record and hit registration have it (read from
-            // the executables, static, Armada I and the Armada II family alike; Native: ours, the same):
-            // never a weapon, and a shooter only for an artillery round's ring. The ring of a
-            // self-destruct, a latinum load or a mine array registers with nobody.
-            let by = if artillery.is_some() { blast.source } else { EntityId::NONE };
+            // The hit never names a weapon, and a shooter only where `RingHits` says so.
+            let names_source = if artillery.is_some() { ring.artillery_names_shooter } else { ring.others_name_exploder };
+            let by = if names_source { blast.source } else { EntityId::NONE };
             let credit = self.blast_credit(db, &blast);
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                // A phase-cloaked craft is neither hurt nor told of the hit (read from the executables,
-                // static).
-                if self.specials.phased(db, target) {
+                if ring.skips_phased && self.specials.phased(db, target) {
                     continue;
                 }
                 // The distance is the one in space (read from the executables, static).

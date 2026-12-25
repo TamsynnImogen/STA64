@@ -405,11 +405,11 @@ fn a_torpedo_in_flight_lands_on_a_dying_unit_and_shortens_its_phase_by_the_step(
     assert_eq!(removed, k + phase - DYING_HIT_STEP_TICKS);
 }
 
-/// Armada II family: a hit that can do no damage, a zero-damage one or any on a unit nothing can hurt, takes nothing
-/// off the phase, as the damage routine returns before it gets there (read from the executable, static). Armada I (not
-/// read) and Native count every hit. Before: every hit counted everywhere.
+/// A hit that can do no damage, a zero-damage one or any on a unit nothing can hurt, takes nothing off the phase, as the
+/// damage routine returns before it gets there (read from the executables, static). Native counts every hit. Before:
+/// every hit counted everywhere.
 #[test]
-fn a_harmless_hit_shortens_the_phase_outside_the_armada_two_family_only() {
+fn a_harmless_hit_shortens_the_phase_in_native_only() {
     for profile in Profile::ALL {
         let mut ship = UnitDef::new("ship", "craft");
         ship.hull = Fixed::from_int(80);
@@ -436,7 +436,7 @@ fn a_harmless_hit_shortens_the_phase_outside_the_armada_two_family_only() {
             ends - g.sim.dying_ends(id).unwrap()
         };
         assert_eq!(off("ship", 5), DYING_HIT_STEP_TICKS, "{profile:?}: a hit that hurts");
-        let harmless = if profile.is_armada2() { 0 } else { DYING_HIT_STEP_TICKS };
+        let harmless = if profile == Profile::Native { DYING_HIT_STEP_TICKS } else { 0 };
         assert_eq!(off("ship", 0), harmless, "{profile:?}: no damage");
         assert_eq!(off("solid", 5), harmless, "{profile:?}: nothing can hurt it");
     }

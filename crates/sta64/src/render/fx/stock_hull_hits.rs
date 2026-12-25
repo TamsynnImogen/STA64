@@ -25,6 +25,8 @@
 //!   and the shot is drawn on to the node (INTERIM).
 //! - **Other mods' families** draw their own per-ordnance hit effects through their own hook (not read): under
 //!   Stock they get this family for now (INTERIM).
+//! - **A hit by an explosion's ring draws none** (read from the executables, static, Armada I and the Armada II family:
+//!   its damage comes without a hit node, and the spark needs one).
 //! - **A hit on a unit already dying draws none** (read from the executable, static; not measured).
 //! - **A dying hull** (`SimEvent::Dying` until `Destroyed`): one spark of the same family every
 //!   [`stock_flares::DEATH_SPARK_INTERVAL`] seconds, living as long as a hit's, sharing the cap, so a few are

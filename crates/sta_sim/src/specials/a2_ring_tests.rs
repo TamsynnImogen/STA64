@@ -30,6 +30,12 @@ fn blast() -> SelfDestructBlast {
 /// `bomb`: a craft whose self-destruct explosion has `rule`; `ship`, `soft` and the phase-cloaking
 /// `ghost`: craft without shields; `shell`: artillery whose explosion has `rule`, with `edit` applied.
 fn world(profile: Profile, rule: &SelfDestructBlast, edit: impl Fn(&mut WeaponDef)) -> Sim {
+    world_with(profile, rule, edit, |_| {})
+}
+
+fn world_with(profile: Profile, rule: &SelfDestructBlast, edit: impl Fn(&mut WeaponDef), switch: impl Fn(&mut sta_content::Features)) -> Sim {
+    let mut features = profile.features();
+    switch(&mut features);
     let craft = |name: &str| {
         let mut u = UnitDef::new(name, "craft");
         u.hull = n(1000);
@@ -42,12 +48,14 @@ fn world(profile: Profile, rule: &SelfDestructBlast, edit: impl Fn(&mut WeaponDe
     bomb.self_destruct_blast = Some(rule.clone());
     let mut ghost = craft("ghost");
     ghost.hardpoints = vec![Hardpoint { weapon: DefRef::new("phase"), node: "hp01".into(), arc: None }];
+    let mut shielded = craft("shielded");
+    shielded.shields = sta_content::ShieldDef { max: n(5000), ..Default::default() };
     let mut shell = WeaponDef::new("shell", "artillery", WeaponKind::Projectile);
     shell.ground_ordnance = Some(GroundOrdnance { explosion: "boom".into(), radius: n(200), life: 180, blast: Some(rule.clone()) });
     edit(&mut shell);
-    let db = ContentDb::builder().profile(profile).features(profile.features())
+    let db = ContentDb::builder().profile(profile).features(features)
         .weapon(shell).weapon(WeaponDef::new("phase", "phasecloakdevice", WeaponKind::Beam))
-        .unit(bomb).unit(ghost).unit(craft("ship")).unit(craft("soft")).build().unwrap();
+        .unit(bomb).unit(ghost).unit(shielded).unit(craft("ship")).unit(craft("soft")).build().unwrap();
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3,
@@ -155,6 +163,77 @@ fn a_launchers_damage_channels_do_not_reach_its_ring() {
     }
 }
 
+/// Nor does its shield bypass: the ring's damage meets the shields. Before: a launcher whose shots pass the shields
+/// left a ring that passed them too.
+#[test]
+fn a_launchers_shield_bypass_does_not_reach_its_ring() {
+    for profile in ARMADA2.into_iter().chain([Profile::Native]) {
+        let mut sim = world(profile, &blast(), |shell| {
+            shell.uni_ordnance = Some(Box::new(sta_content::def::UniOrdnanceDef {
+                damage_mode: 1, rolls: 0, effects: Default::default(), drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
+                extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
+            }));
+        });
+        let gun = put(&mut sim, "ship", 0, at(3000, 0));
+        let enemy = put(&mut sim, "shielded", 1, at(50, 0));
+        let before = sim.unit(enemy).unwrap().shields.now;
+        ring(&mut sim, true, gun);
+        hits(&mut sim);
+        let after = sim.unit(enemy).unwrap().shields.now;
+        assert!(after.iter().zip(&before).any(|(a, b)| a < b), "{profile:?}: the shields take it");
+        assert_eq!(hull_lost(&sim, enemy), Fixed::ZERO, "{profile:?}");
+    }
+}
+
+/// A repulsion wave is an explosion without a team: the craft it reaches register no attack (read from the executable,
+/// static). Before: they answered its caster.
+#[test]
+fn a_repulsion_wave_registers_with_nobody() {
+    use sta_content::{A2Effect, A2SpecialDef, A2Target, stock_special::StockSpecial};
+    for profile in ARMADA2 {
+        let mut wave = WeaponDef::new("push", "push", WeaponKind::Beam);
+        wave.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::Stock(StockSpecial::Repulsion { force: n(60), cone_cos: Some(Fixed::ZERO) }),
+            target: A2Target::Point, duration: 7, flight: 1, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let plain = WeaponDef::new("plain", "phaser", WeaponKind::Beam);
+        let db = ContentDb::builder().profile(profile).weapon(wave).weapon(plain).build().unwrap();
+        let hit = |weapon: &str| SimEvent::Hit {
+            target: EntityId(1), by: EntityId(2), weapon: db.key(weapon).unwrap(), facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO,
+        };
+        assert_eq!(hit("push").registered_hit(Some(&db)), None, "{profile:?}");
+        assert_eq!(hit("plain").registered_hit(Some(&db)), Some((EntityId(1), EntityId(2))), "{profile:?}");
+    }
+}
+
+/// A hit on a phase-cloaked craft in its dying phase takes nothing off the phase, as the damage routine returns first
+/// (read from the executables, static); Native counts it. Before: it counted everywhere.
+#[test]
+fn a_hit_on_a_phase_cloaked_dying_craft_shortens_nothing_outside_native() {
+    use crate::command::Edit;
+    use crate::specials::CloakState;
+    for profile in Profile::ALL {
+        for cloaked in [false, true] {
+            let mut sim = world_with(profile, &blast(), |_| {}, |features| features.dying_phase = true);
+            let db = sim.content.clone().unwrap();
+            let ghost = put(&mut sim, "ghost", 1, at(50, 0));
+            let kill = Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Damage(ghost, n(1_000_000))) };
+            sim.step(&[kill]);
+            assert!(sim.is_dying(ghost), "{profile:?}");
+            if cloaked {
+                sim.specials.cloak.insert(ghost, CloakState::Cloaked);
+            }
+            assert_eq!(sim.specials.phased(&db, sim.units.get(ghost).unwrap()), cloaked, "{profile:?}");
+            let from = sim.events.len();
+            sim.events.push(SimEvent::Hit {
+                target: ghost, by: EntityId::NONE, weapon: ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO,
+            });
+            let counts = !cloaked || profile == Profile::Native;
+            assert_eq!(sim.hits_on_dying(&db, from), if counts { vec![ghost] } else { Vec::new() }, "{profile:?}, cloaked {cloaked}");
+        }
+    }
+}
+
 /// The distance to a ring's middle is the one in space, for every ring: a craft high above it takes less, and one
 /// higher than the ring reaches nothing. Before: only an artillery ring looked at the height.
 #[test]
@@ -183,7 +262,7 @@ fn height_counts_for_every_ring() {
 /// static). Before: the hit was sent, without damage, and stamped the craft.
 #[test]
 fn a_ring_passes_a_phase_cloaked_craft_over() {
-    for profile in ARMADA2 {
+    for profile in Profile::ALL {
         let mut sim = world(profile, &blast(), |_| {});
         let gun = put(&mut sim, "ship", 0, at(3000, 0));
         let ghost = put(&mut sim, "ghost", 1, at(50, 0));

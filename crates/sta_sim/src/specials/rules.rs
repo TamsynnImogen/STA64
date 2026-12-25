@@ -3,6 +3,30 @@
 
 use sta_content::{ContentDb, Profile};
 
+/// What the ring of an explosion does with a craft it reaches.
+pub(crate) struct RingHits {
+    /// An artillery round's ring names its shooter, so the craft hit registers an attack.
+    pub artillery_names_shooter: bool,
+    /// So does the ring of a self-destruct, a latinum load or a mine array.
+    pub others_name_exploder: bool,
+    /// It passes a phase-cloaked craft over: neither hurt nor told of the hit.
+    pub skips_phased: bool,
+}
+
+pub(crate) fn ring_hits(profile: Profile) -> RingHits {
+    match profile {
+        // Read from the executables, static; the hooks leave the ring alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true }
+        }
+        // Read from the executable, static: a ring registers only when something gave it a team. That the artillery
+        // round is what does is inferred from the likeness to Armada II's code.
+        Profile::Sta1Classic => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
+        // Ours: as the originals.
+        Profile::Native => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
+    }
+}
+
 pub(crate) struct WeaponStart {
     /// A special or replacement weapon of a new craft starts on the initial reload of its mount.
     pub specials_wait: bool,

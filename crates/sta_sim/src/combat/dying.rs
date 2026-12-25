@@ -16,7 +16,7 @@
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
-//!   repeated). In the Armada II family only a hit that would do damage counts
+//!   repeated). Outside Native only a hit that would do damage counts
 //!   ([`Sim::hits_on_dying`]). A hit that lands on the tick the hull reaches zero does not shorten the phase
 //!   (read from the executable, static; not measured).
 //! - The unit is flagged `DYING` at once and [`SimEvent::Dying`] is sent with the first lethal
@@ -232,12 +232,10 @@ fn actors(order: &mut Order) -> Actors<'_> {
 fn harmless_hits_shorten(profile: sta_content::Profile) -> bool {
     use sta_content::Profile::*;
     match profile {
-        // The damage routine returns before its dying branch (read from the executable, static; the
+        // The damage routine returns before its dying branch (read from the executables, static; the
         // hooks leave the routine unchanged).
-        Sta2Classic | Fo3 | FleetOps4 | Fo4 => false,
-        // Not read: STA64's earlier rule.
-        Sta1Classic => true,
-        // Ours: as Armada I.
+        Sta1Classic | Sta2Classic | Fo3 | FleetOps4 | Fo4 => false,
+        // Ours: STA64's earlier rule.
         Native => true,
     }
 }
