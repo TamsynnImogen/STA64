@@ -478,7 +478,7 @@ mod tests {
         let diplomacy = Diplomacy::new(&seats, &relations);
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
-        let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
+        let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, Some(0),
             Default::default(), None, &|_| true, (&Default::default(), no_derelicts(&Default::default())), diplomacy, &Default::default(), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(&mut weapons, 0), [near]);
         assert_eq!(fire(&mut weapons, 1), [distant]);
@@ -515,7 +515,7 @@ mod tests {
         let (source, near, distant) = (spawn(0, 0), spawn(1, 10), spawn(1, 20));
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let relations = Default::default();
-        let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0,
+        let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0),
             Default::default(), None, clear, (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
             .iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(pick(&|_| true), [near]);
