@@ -71,7 +71,7 @@ impl Weapons {
         // the order only sets the cost.
         let everything: Vec<&'a Entity>;
         let found: &[&'a Entity] = if any_object {
-            everything = units.iter().filter(|candidate| findable(db, candidate, true) && if names_a_relation(rule.relation) {
+            everything = units.iter().filter(|candidate| findable(db, candidate, rule.relation, true) && if names_a_relation(rule.relation) {
                 lists.has_relation(owner.owner, candidate, rule.relation)
             } else {
                 super::targeting::owner_may_pick(db, owner.owner, candidate, teams, perception, seen, Some(lists.switches))

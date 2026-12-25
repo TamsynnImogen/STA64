@@ -58,10 +58,10 @@ impl<'a> TargetLists<'a> {
         let key = if named { (owner, mode, false) } else { (owner, 0, seen.is_some()) };
         let i = self.cannon.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
             let list = if named {
-                self.units.iter().filter(|t| findable(self.db, t, false) && self.has_relation(owner, t, mode)).collect()
+                self.units.iter().filter(|t| findable(self.db, t, mode, false) && self.has_relation(owner, t, mode)).collect()
             } else {
                 let db = self.db;
-                self.enemies(owner, seen).iter().copied().filter(|t| findable(db, t, false)).collect()
+                self.enemies(owner, seen).iter().copied().filter(|t| findable(db, t, 0, false)).collect()
             };
             self.cannon.push((key, list));
             self.cannon.len() - 1
@@ -89,11 +89,13 @@ pub(super) fn names_a_relation(mode: u8) -> bool {
     matches!(mode, 1..=6)
 }
 
-/// May a cannon's search find `target` at all, whoever fires? `any_object`: it takes what is no craft or station too.
-pub(super) fn findable(db: &ContentDb, target: &Entity, any_object: bool) -> bool {
+/// May a cannon's search with this `hitMode` find `target` at all, whoever fires? `any_object`: it takes what is no
+/// craft or station too. A `hitMode` that names a relation finds a `hidden = 1` object as any other (read from the
+/// Fleet Operations hooks, static).
+pub(super) fn findable(db: &ContentDb, target: &Entity, mode: u8, any_object: bool) -> bool {
     let unit = super::cannon_targets::is_unit(target);
     (unit && target.hull[0] > Fixed::ZERO || any_object && !unit && target.kind != crate::world::EntityKind::Projectile)
         && !target.flags.contains(UnitFlags::DYING)
         && !target.is_unfinished()
-        && db.unit(target.def).is_some_and(|def| !def.hidden && !def.fleet_policy.ignored_target)
+        && db.unit(target.def).is_some_and(|def| (names_a_relation(mode) || !def.hidden) && !def.fleet_policy.ignored_target)
 }
