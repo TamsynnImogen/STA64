@@ -97,7 +97,7 @@ pub fn kit_click(w: &mut World, e: Entity) {
 #[allow(clippy::type_complexity)]
 fn on_click(
     mut ev: On<PointerClick>,
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     kit: Query<(), Or<(With<Checkbox>, With<Dropdown>, With<DropdownOption>, With<Tab>)>>,
     mut commands: Commands,
 ) {

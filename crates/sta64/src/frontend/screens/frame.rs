@@ -143,7 +143,7 @@ fn use_installed_preview_fixture(
 ) {
     let Some(mounted) = mounted else { return };
     let profile = crate::ui::profile::resolve_profile(Some(&mounted.0), Default::default(), &Default::default());
-    commands.insert_resource(profile.theme());
+    commands.insert_resource(crate::ui::theme::Theme::from(profile));
     commands.insert_resource(profile);
     commands.insert_resource(crate::ui::i18n::Strings::load(&mounted.0, "english"));
     let Some(data) = data.as_deref_mut() else { return };

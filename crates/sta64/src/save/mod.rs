@@ -201,7 +201,7 @@ pub(crate) struct Env<'w> {
     mission_launch: Option<Res<'w, MissionLaunch>>,
     mission_handle: Option<Res<'w, MissionHandle>>,
     campaigns: Option<Res<'w, crate::frontend::campaign::Campaigns>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
     cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
     movies: Option<Res<'w, crate::media::Movies>>,

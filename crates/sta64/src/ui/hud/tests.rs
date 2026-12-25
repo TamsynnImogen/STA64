@@ -566,7 +566,7 @@ fn theme_switch_rebuilds_hud_chrome_but_preserves_selection_and_command_page() {
     let camera = app.world_mut().spawn_empty().id();
     app.world_mut().entity_mut(old_root).insert(UiTargetCamera(camera));
     let selected = app.world().resource::<Selection>().0.clone();
-    let stock = crate::ui::profile::UiProfile::FleetOps.theme();
+    let stock = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
     *app.world_mut().resource_mut::<Theme>() = stock.clone();
     app.update();
     let root = one::<HudRoot>(&mut app);

@@ -1,7 +1,7 @@
 //! A unit in its dying phase leaves the local selection and the control groups (#1100, client side).
 
 use super::*;
-use crate::input::select::ControlGroups;
+use crate::shared::selection::ControlGroups;
 use bevy::ecs::system::RunSystemOnce;
 use sta_sim::command::LocalRouter;
 use sta_sim::view::UnitFlags;

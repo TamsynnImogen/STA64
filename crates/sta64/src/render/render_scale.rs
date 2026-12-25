@@ -36,61 +36,8 @@ pub const COMPOSITE_LAYER: usize = 28;
 /// The composite camera's order: above the map's scene camera (1), so the UI is drawn by it.
 pub const COMPOSITE_ORDER: isize = 2;
 
-/// The player's choice: the resolution the 3D view is drawn at.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RenderScale {
-    /// The display's logical resolution on a high-density display (one 3D pixel per point, as a
-    /// display at scale 1 draws), the window's own resolution otherwise.
-    #[default]
-    Automatic,
-    /// This percentage of the window's resolution per axis (100: the window's own).
-    Percent(u8),
-}
-
-impl RenderScale {
-    /// The choices the options screen offers, in its order.
-    pub const ALL: [RenderScale; 4] = [RenderScale::Automatic, RenderScale::Percent(100), RenderScale::Percent(75), RenderScale::Percent(50)];
-
-    /// The settings file's value.
-    pub fn key(self) -> String {
-        match self {
-            RenderScale::Automatic => "auto".to_owned(),
-            RenderScale::Percent(p) => p.to_string(),
-        }
-    }
-
-    /// The settings file's value read back: `auto` or a percentage the screen offers.
-    pub fn from_key(key: &str) -> Option<RenderScale> {
-        Self::ALL.into_iter().find(|s| s.key().eq_ignore_ascii_case(key.trim()))
-    }
-
-    /// The options screen's text for the choice (translated by the caller).
-    pub fn label(self) -> &'static str {
-        match self {
-            RenderScale::Automatic => "Automatic",
-            RenderScale::Percent(100) => "Native",
-            RenderScale::Percent(75) => "75%",
-            RenderScale::Percent(50) => "50%",
-            RenderScale::Percent(_) => "Custom",
-        }
-    }
-
-    /// The fraction of the output's physical resolution (per axis) the 3D view is drawn at, for
-    /// an output of this scale factor.
-    pub fn factor(self, scale_factor: f32) -> f32 {
-        match self {
-            RenderScale::Automatic if scale_factor > 1.0 => 1.0 / scale_factor,
-            RenderScale::Automatic => 1.0,
-            RenderScale::Percent(p) => f32::from(p.clamp(10, 100)) / 100.0,
-        }
-    }
-
-    /// The startup choice from the environment (`STA64_RENDER_SCALE=auto|100|75|50`), for runs
-    /// with no settings file (the performance runs); unset or unknown: automatic.
-    pub fn from_env() -> RenderScale {
-        std::env::var("STA64_RENDER_SCALE").ok().and_then(|v| RenderScale::from_key(&v)).unwrap_or_default()
-    }
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::settings::RenderScale;
 
 /// The scaled picture for an output of `physical` pixels at `scale_factor`: its size, and the
 /// scale factor of its render target that gives it the output's logical size. `None` when the

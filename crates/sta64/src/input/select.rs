@@ -59,6 +59,10 @@ use crate::render::strategic::Strategic;
 use crate::render::units::{DrawnScale, SelectRadius};
 use crate::sim_link::{ContentRes, Selection, SelectionChanged, SimEntity, SimLink, SimMsg};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::ControlGroups;
+pub(crate) use crate::shared::selection::selectable;
+
 /// Seconds within which a second click counts as a double click.
 pub(crate) const DOUBLE: f64 = 0.4;
 /// Seconds within which a second group tap centres the camera (stock: 750 ms).
@@ -107,13 +111,6 @@ impl Default for MaxSelection {
 /// Keep the first `max` units.
 fn cap(v: &mut Vec<EntityId>, max: MaxSelection) {
     v.truncate(max.0);
-}
-
-/// Control groups 1..=9 and the last recall, for the double tap.
-#[derive(Resource, Default, Debug)]
-pub struct ControlGroups {
-    pub groups: [Vec<EntityId>; 9],
-    last_tap: Option<(f64, usize)>,
 }
 
 /// Ask the camera to centre on this map-space point (a double-tapped group).
@@ -185,11 +182,6 @@ pub fn own_selection(selection: &Selection, link: &SimLink) -> Vec<EntityId> {
 /// hull reaches zero, measured once).
 fn is_own(link: &SimLink, id: EntityId) -> bool {
     link.curr().unit(id).is_some_and(|u| u.owner == link.player() && selectable(u))
-}
-
-pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
-    let flags = unit.flags;
-    flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
 }
 
 /// Whether `id` is a ship: a craft by its definition's class. Without content

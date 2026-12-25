@@ -258,7 +258,7 @@ pub(crate) fn update(
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
     script: Option<Res<camera_cinematic::CinematicCamera>>,
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     mut focus_events: MessageReader<CameraFocus>,
     mut radar_events: MessageReader<crate::ui::radar::RadarClick>,
     mut events: MessageReader<SimMsg>,

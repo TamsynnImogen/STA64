@@ -43,56 +43,16 @@ use crate::sim_link::{SimLink, SimMsg};
 use crate::ui::presentation::{ScriptReply, Unhandled};
 use crate::viewer::Orbit;
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::camera::{CinematicCamera, Pose, camera_translation, pose_looking};
+use crate::shared::camera::Place;
+
 /// The map's named paths in game space, file order (the mission's `A2.paths` / `A1` paths).
 #[derive(Resource, Default, Debug, Clone)]
 pub struct ScenePaths(pub Vec<(String, Vec<[f32; 3]>)>);
 
-/// A camera pose, as the map's `Orbit` holds it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pose {
-    pub focus: Vec3,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub dist: f32,
-}
-
-/// The pose that looks from `from` at `at` (Bevy space), as `Orbit` places the camera:
-/// `from = focus + R(yaw, pitch) * (0, 0, dist)`.
-pub fn pose_looking(from: Vec3, at: Vec3) -> Pose {
-    let d = from - at;
-    let flat = d.x.hypot(d.z);
-    Pose { focus: at, yaw: d.x.atan2(d.z), pitch: d.y.atan2(flat).clamp(-1.5, 1.5), dist: d.length().max(0.01) }
-}
-
-/// Where `pose` puts the camera.
-pub fn camera_translation(p: &Pose) -> Vec3 {
-    p.focus + Quat::from_euler(EulerRot::YXZ, p.yaw, -p.pitch, 0.0) * Vec3::new(0.0, 0.0, p.dist)
-}
-
 fn of(o: &Orbit) -> Pose {
     Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist }
-}
-
-/// Where a unit is and the way it faces, in the shot model's space.
-type Place = (V3, V3);
-
-/// The scripted camera's state.
-#[derive(Resource, Default, Debug, Clone)]
-pub struct CinematicCamera {
-    /// Cineractive mode is on: the shot, not the player, has the camera.
-    pub locked: bool,
-    /// The pose to give back when it ends.
-    saved: Option<Pose>,
-    /// The pose the camera is held at (the last one the shots gave).
-    pub target: Option<Pose>,
-    /// Shots placed (cuts and moves), for tests and the bench.
-    pub shots: u32,
-    /// When (real seconds) the last shot outside a cineractive moved the camera.
-    loose_at: Option<f32>,
-    /// The shot model, fed the same requests as the mission's.
-    pub model: Cineractive,
-    /// The last place of each unit the running shot follows.
-    last: Vec<(EntityId, Place)>,
 }
 
 /// A shot outside a cineractive moves the camera at most this often (real seconds): a script that

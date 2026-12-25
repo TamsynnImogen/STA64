@@ -15,6 +15,15 @@ fn setup(opponent: Opponent) -> (GameSetup, Races) {
 }
 
 #[test]
+fn noai_is_a_local_skirmish_launch_option() {
+    for flag in ["--noai", "-noai"] {
+        let cfg = LaunchConfig::parse([flag.to_owned()]);
+        assert!(cfg.noai && cfg.unknown.is_empty());
+        assert_eq!(SkirmishCfg::from_launch(&cfg).opponent, Opponent::Idle);
+    }
+}
+
+#[test]
 fn seats_are_the_local_player_and_one_opponent() {
     let (map, db) = (fake::two_bases(), fake::db());
     let s = seats(&map, &cfg(Opponent::Skirmish), &Races::default(), &db).unwrap();
