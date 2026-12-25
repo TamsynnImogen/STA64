@@ -1,4 +1,4 @@
-# PR #0: Shots at directional shields end the shields-down effect
+# PR #2779: Shots at directional shields end the shields-down effect
 
 Evidence grade: read from the source of A2FOExtensions and from the library as installed, static. Not measured in the game.
 
