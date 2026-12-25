@@ -209,11 +209,16 @@ impl Spec {
     /// the exact test string pulling adds to the per-cell one, which lets a leg cut the
     /// corner of a passable cell up to half its diagonal inside a solid's reach.
     pub(crate) fn leg_keeps_clear(&self, a: Vec3, b: Vec3) -> bool {
+        self.leg_keeps_clear_of(&self.solids, a, b)
+    }
+
+    /// [`Spec::leg_keeps_clear`], asked of `solids` only.
+    fn leg_keeps_clear_of<'a>(&self, solids: impl IntoIterator<Item = &'a Shape>, a: Vec3, b: Vec3) -> bool {
         use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
         let clearance = self.clearance();
         let (lo_x, hi_x) = (a.x.to_bits().min(b.x.to_bits()), a.x.to_bits().max(b.x.to_bits()));
         let (lo_z, hi_z) = (a.z.to_bits().min(b.z.to_bits()), a.z.to_bits().max(b.z.to_bits()));
-        self.solids.iter().all(|s| {
+        solids.into_iter().all(|s| {
             let (x0, z0, x1, z1) = shape_extent(s, self.reach(s));
             hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1
                 || !keeps_clear(a, s, clearance)
@@ -318,6 +323,11 @@ impl Spec {
                 Some(c) => c,
             })
             .collect()
+    }
+
+    /// Whether `other` differs at most in where the solids are.
+    pub(crate) fn same_but_solids(&self, other: &Spec) -> bool {
+        self.body == other.body && self.same_open_costs(other)
     }
 
     /// Whether `other` has the same [`Spec::open_costs`]: everything but the body and the solids.

@@ -343,7 +343,9 @@ impl Cache {
             self.opened[..=i].rotate_right(1);
             return self.opened[0].1.clone();
         }
-        let made = grid.opened(spec).map(|g| {
+        // Near solids that are where they were for the last answer, the search is not repeated.
+        let last = self.opened.iter().find(|(s, _)| s.same_but_solids(spec)).map(|(s, o)| (s, o.as_ref().map(|(_, g)| &**g)));
+        let made = grid.opened(spec, last).map(|g| {
             // A solid that creeps leaves most openings as they were: the same cells keep their fields.
             let same = self.opened.iter().filter_map(|(_, o)| o.as_ref()).find(|(_, o)| o.same_opened(&g)).map(|(id, _)| *id);
             let id = same.unwrap_or_else(|| {
