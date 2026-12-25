@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Replacement vessel keeps the original's name"
 
 [support]
-status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
+status = "partial"
 note = "Each new craft or station takes the name the old one shows, drawn, given by the map file or set by a mission, through the engine's name setter (read from the hooks, static): an entry of the new class's `possibleCraftNames` that matches it (any case) is taken, with a letter by its count, and other text is kept as written and uses up no entry; in the old class's list the name is free again (all measured, Roots). With the key a tactical camera on the old craft goes on with the first new one; without it that camera follows nothing (measured, Roots). A mission's cineractive shot stays at the old craft's last place with the key or without (measured, Roots). Limit: the original also renames the ship's entry in the after-match log; STA64's Admiral's Log lists classes, not the ships' names, so the key does not show there (docs/todo/admirals-log-layout.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
