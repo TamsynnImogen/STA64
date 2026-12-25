@@ -267,6 +267,20 @@ scores its ordnance's `damageBase` divided by the `specialEnergyCost`. One
 that costs nothing comes before every other special, so give a strong damage
 special a cost if the ship should keep using its other specials.
 
+A `special` point defence is one of these choices. It is switched on only with
+at least three allies near, and:
+
+- in Armada II and the Fleet Operations profiles after an enemy hit in the last
+  second, with a drawn score between a half and one;
+- in Armada I after such a hit, or else by half the summed `attackPower` of the
+  enemies near.
+
+Nobody switches it off again but the empty special energy, and while it is on
+the ship chooses no other special. An `OrdnanceDefenseWeapon` is left to
+orders, with one exception: in Roots one without a `specialEnergyCost` is
+switched on as soon as the ship may choose. Give it a cost if the ship should
+use its other specials.
+
 ### Several ships selected
 
 The palette has its own special list, twelve places in stock Armada II and

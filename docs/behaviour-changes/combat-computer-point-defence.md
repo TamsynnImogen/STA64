@@ -1,0 +1,16 @@
+# PR #0: The computer switches point defence on as the original does
+
+Until now the computer player of STA64 followed a rule of its own for point defence, in every game. In the originals it is one of the specials a craft chooses for itself, and STA64 now has it there too.
+
+Evidence grade: read from the executables and the hooks, static; no hook changes the laser's choice. That a Roots craft with high special weapon autonomy fires its free ordnance defence without an order is measured. The rest is not measured. Native keeps STA64's own rule and loses only the switching off.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| When the computer switches a `special` point defence laser on | Sta2Classic, Fo3, FleetOps4, Fo4 | On a registered enemy hit, with twice the cost in the pool | On a registered enemy hit in the last second with at least three allies near and the cost in the pool, when the draw makes it the best special of the craft and its team's turn has come | The original's choice |
+| The same | Sta1Classic | As above | With at least three allies near: after such a hit, or else by half the summed `attackPower` of the enemies near | As above; Armada I has a score of its own |
+| When the computer switches it off | all | After three quiet seconds | Never; the empty special energy does | The original's choice stops at a special that is on. Native follows it |
+| Other specials of a craft whose point defence is on | Sta1Classic | Chosen all the same | None | As above; the Armada II family had this already |
+| A player's craft with medium or high special weapon autonomy | Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4 | Never switches point defence on | Switches it on by the same rules | The original asks the autonomy, not who owns the craft |
+| An `OrdnanceDefenseWeapon` with a `specialEnergyCost` | Fo3, FleetOps4, Fo4 | The computer switched it on as a laser | Left to orders | Its score asks for a target, which it never gets |
+| An `OrdnanceDefenseWeapon` without one | Fo4 | As above | On as soon as the craft may choose, hit or not; the craft then chooses no other special | Roots gives it the full score |
+| The same | Fo3, FleetOps4 | As above | Left to orders | Its score asks for a target |

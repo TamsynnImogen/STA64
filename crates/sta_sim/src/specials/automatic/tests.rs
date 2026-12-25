@@ -1197,4 +1197,5 @@ fn a_zero_life_micro_drain_cast_automatically_leaves_a_snapshot_that_loads() {
 
 mod area;
 mod damage;
+mod point_defence;
 mod threat_peak;
