@@ -36,8 +36,8 @@
 //!
 //! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
 //! is excused ([`Sim::excused_from_watch`], or [`Watchdog::excuse`] for a
-//! pass that holds a craft back later in the tick, as the wait for a moving field does) counts
-//! as progress. A new
+//! pass that holds a craft back later in the tick, as the wait for a moving field does, or that
+//! finds an attacker's guns in reach of its target) counts as progress. A new
 //! target restarts the row, so a craft chasing a moving target and a craft flying queued legs
 //! never trip it;
 //! so does every move, stop or formation order, even to the same point.

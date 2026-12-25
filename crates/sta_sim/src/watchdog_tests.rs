@@ -639,6 +639,33 @@ fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
     }
 }
 
+/// An attacker that cannot close the last of its way, but whose guns reach the target from where it stands, keeps its
+/// order; held out of reach, the order ends. (The guns reach 400 between the edges, the ship wants to get within 350.)
+#[test]
+fn an_attacker_held_within_its_reach_is_not_stuck() {
+    for profile in ARMADA_TWO {
+        for (between_edges, ends) in [(375, false), (425, true)] {
+            let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let (held, place) = (v(0, 0), v(0, 12 + 12 + between_edges));
+            let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), held, ahead).unwrap();
+            let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), place, ahead).unwrap();
+            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+            let mut events = Vec::new();
+            for _ in 0..2 * (REPLAN + GIVE_UP) {
+                // Its neighbours give it no room.
+                sim.units.get_mut(ship).unwrap().pos = held;
+                sim.units.get_mut(enemy).unwrap().pos = place;
+                events.extend(sim.step(&[]).events);
+            }
+            let what = format!("{profile:?}, {between_edges} between the edges");
+            assert_eq!(abandoned(&events) > 0, ends, "{what}");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship)), !ends, "{what}");
+        }
+    }
+}
+
 /// So does the chase of an enemy as fast as the ship; one it gains on goes on.
 #[test]
 fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {

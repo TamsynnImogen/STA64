@@ -417,7 +417,7 @@ impl Weapons {
                     // alone, once the bounding-sphere gap is below the range (`orders::missile_detonator`).
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && !target.flags.contains(UnitFlags::DYING)
-                            && crate::orders::missile_detonator::sphere_gap(db, u, target) < w.range
+                            && sphere_gap(db, u, target) < w.range
                             && arc.allows(u, target.pos))
                 } else if resupply {
                     self.ammunition.marker_target(u.id, i as u8).and_then(|target| units.get(target))

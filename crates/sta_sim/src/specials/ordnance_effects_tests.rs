@@ -49,15 +49,18 @@ fn sim(profile: Profile) -> (Sim, Arc<ContentDb>) {
     })
     .unwrap();
     let db = Arc::new(db);
+    (sim_on(&db), db)
+}
+
+fn sim_on(db: &Arc<ContentDb>) -> Sim {
     let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
-    let sim = Sim::from_setup(&GameSetup {
+    Sim::from_setup(&GameSetup {
         seed: 3,
         map: Arc::new(sta_content::MapDef::empty()),
-        content: Arc::clone(&db),
+        content: Arc::clone(db),
         players: vec![seat(1, 1), seat(2, 2), seat(3, 1)],
         options: GameOptions::default(),
-    });
-    (sim, db)
+    })
 }
 
 fn at(x: i32) -> Vec3 {
@@ -158,6 +161,32 @@ fn a_shield_charge_ends_with_its_shooter_and_out_of_reach() {
         steps(&mut sim, 5);
         assert_eq!(sim.units.get(b).unwrap().shields.now[0], had, "gone: {gone}");
         assert!(sim.specials.ordnance.is_empty(), "gone: {gone}");
+    }
+}
+
+/// The charge reaches one and a half times its range between the class radii, not the hull circles.
+#[test]
+fn a_shield_charge_reaches_by_the_class_radii() {
+    for profile in FAMILY {
+        let (_, db) = sim(profile);
+        let mut wide = db.unit(db.key("ship").unwrap()).unwrap().clone();
+        wide.odf = "wide".into();
+        wide.build_radius = wide.radius + Fixed::from_int(100);
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in db.weapons() { b = b.weapon(w.clone()); }
+        for u in db.units() { b = b.unit(u.clone()); }
+        let db = Arc::new(b.unit(wide.clone()).build().unwrap());
+        let (reach, own) = (db.weapon(db.key("charge").unwrap()).unwrap().range * Fixed::from_f64(1.5), wide.class_radius());
+        for (beyond, holds) in [(-2, true), (2, false)] {
+            let mut sim = sim_on(&db);
+            let place = |x: Fixed| Vec3 { x, y: Fixed::ZERO, z: Fixed::ZERO };
+            let a = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(Fixed::ZERO), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let t = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(reach + own + own + Fixed::from_int(beyond)), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            sim.units.get_mut(t).unwrap().shields.now[0] = Fixed::ZERO;
+            assert_eq!(land(&mut sim, &db, "charge", a, Landing::On(t)), holds, "{profile:?}, {beyond} beyond");
+            steps(&mut sim, 5);
+            assert_eq!(sim.specials.ordnance.is_empty(), !holds, "{profile:?}, {beyond} beyond");
+        }
     }
 }
 

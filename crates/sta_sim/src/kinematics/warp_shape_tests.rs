@@ -297,8 +297,10 @@ fn warp_is_measured_by_the_class_radius() {
     }
 }
 
-/// An attack approach leaves warp the earlier the larger the class radius is, with one and the same hull, where the
-/// lead ends it (Roots). In stock Armada II the combat speed cap ends it before that, at the same place for both.
+/// An attack approach leaves warp the earlier the larger the class radius is, with one and the same hull. The goal in
+/// front of the target and the distance at which combat speed starts both count the attacker's class radius. Where the
+/// lead ends the warp (Roots), its own share by the class radius comes on top; in stock Armada II combat speed ends it
+/// before that.
 #[test]
 fn an_attack_approach_leaves_warp_by_the_class_radius() {
     let leaves_at = |profile: Profile, class: i32| {
@@ -310,7 +312,8 @@ fn an_attack_approach_leaves_warp_by_the_class_radius() {
         until(&mut sim, s, Some(WARP_OUT), 60 * HZ).pos.z
     };
     let lead = warp_lead(n(900), n(60), n(240)) - warp_lead(n(900), n(60), n(40));
-    for (profile, apart) in [(Profile::Fo4, lead), (Profile::Sta2Classic, Fixed::ZERO)] {
+    let radii = n(240 - 40);
+    for (profile, apart) in [(Profile::Fo4, radii + lead), (Profile::Sta2Classic, radii)] {
         let (large, small) = (leaves_at(profile, 240), leaves_at(profile, 40));
         // to a tick of travel at warp, for either
         assert!((small - large - apart).abs() < n(900) / hz() * n(2), "{profile:?}: {small:?} and {large:?}, expected {apart:?} apart");
