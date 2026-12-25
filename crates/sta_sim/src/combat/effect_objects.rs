@@ -6,7 +6,8 @@
 //! search around the object, pay and reload before they know whether anybody is there. The Fleet Operations cannon
 //! searches by its own keys ([`super::cannon_targets`]) and pays and reloads only for a shot, or with
 //! `alwaysDeductValues`; one that uses its primary target (the default) has none here and does nothing, as every other
-//! launcher (read from the hooks and the executables, static). An object goes at the start of the
+//! launcher (read from the hooks and the executables, static). With `targetLocation` such a weapon shoots at a stored
+//! point in the original; which point that is on an object is not established, and STA64 fires nothing. An object goes at the start of the
 //! update its life ends in, so it does not fire in that one, and one without a life never fires (read from the
 //! executables, static; the Fleet Operations hooks keep it).
 //!

@@ -164,9 +164,20 @@ Part of [ODF files](../). The key table is on that page.
   (`phaser` ordnance) does its damage at the end of its own `lifeSpan` and ends
   with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
   flies on. What the ball destroys counts for its team. Its
-  own `damageValue` and `effectRadius` do nothing. **Not in STA64 yet:** the
-  ball's other launchers (`cannonimp`, `cannon`, `launcher`) and its `special`
-  weapons fire nothing.
+  own `damageValue` and `effectRadius` do nothing.
+- **Cannons of a utritium ball** (Fleet Operations 3.x, 4 and Roots). A
+  `cannonimp` with `usePrimaryTarget = 0` finds its own targets on the ball, by
+  the same keys as on a ship (`hitMode`, `baseTargets`, `hitCloaked`,
+  `hitInvalid`, `autoTargetClosest`, `targetLoop`). `hitMode = 0` takes only what
+  the ball's team sees, 1 to 6 ask no sight. With nobody to hit it pays nothing
+  and searches again on the next update, unless `alwaysDeductValues` is set. With
+  `usePrimaryTarget` at its default of 1 it does not fire on a ball, and neither
+  does a `cannon` or `launcher`: a ball has no primary target. In Roots a `cannonimp` whose ordnance
+  has a negative `specialEnergyCost` also finds moons, wrecks and other objects;
+  the ball gains the energy and the object takes no damage. **Not in STA64 yet:**
+  ordnance that makes an object or drives another special effect does nothing
+  when a ball fires it, and a weapon with `targetLocation` that waits for a
+  primary target does not shoot at a point.
 
 ## Station clearance in Armada II
 

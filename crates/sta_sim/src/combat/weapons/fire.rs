@@ -229,7 +229,7 @@ impl Weapons {
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
-                let scene = super::effect_objects::Scene { teams, switches, derelicts, perception, seen };
+                let scene = crate::combat::effect_objects::Scene { teams, switches, derelicts, perception, seen };
                 for (i, volley) in self.object_volleys(tick, db, units, u, def, &scene, &planets, specials, rng) {
                     let Some(w) = db.weapon(def.hardpoints[i].weapon.key) else { continue };
                     let targets = match volley {
@@ -242,7 +242,7 @@ impl Weapons {
                     let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
-                        if !super::cannon_targets::is_unit(t) {
+                        if !crate::combat::cannon_targets::is_unit(t) {
                             // Damage is for craft and stations: a moon or a wreck is only shot at.
                             events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Entity(t.id) });
                             continue;
