@@ -832,7 +832,7 @@ fn an_own_pick_stays_watched_when_only_its_way_point_times_out() {
         assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: in reach");
         let target = v(900, 0);
         sim.units.get_mut(ship).unwrap().target = Some(target);
-        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
         sim.watchdog.rows.insert(ship, row);
         let events = sim.step(&[]).events;
         assert_eq!(abandoned(&events), 1, "{profile:?}: the way point timed out");
