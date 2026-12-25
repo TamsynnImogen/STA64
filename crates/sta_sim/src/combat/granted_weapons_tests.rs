@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use sta_content::def::{AreaVolley, CannonCycleDef, CannonTargets};
-use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, MapDef, Profile, UnitDef, UniOrdnanceDef, WeaponDef, WeaponKind};
+use sta_content::def::{AreaVolley, CannonCycleDef, CannonTargets, UniOrdnanceDef};
+use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, MapDef, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Edit, Order};
@@ -41,7 +41,7 @@ fn scene(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scen
     let none = || (Lookup::default(), Lookup::default());
     giver.uni_ordnance = Some(Box::new(UniOrdnanceDef {
         damage_mode: 0, rolls: 0, effects: std::array::from_fn(|_| none()), drain_rates: [Fixed::ZERO; 4],
-        extra_weapon: Some("fx_gift".into()), ..Default::default()
+        extra_weapon: Some("fx_gift".into()), extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
     }));
     let mut other = UnitDef::new("fx_other", "craft");
     other.race = "fx".into();
