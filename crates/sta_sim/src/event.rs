@@ -4,7 +4,7 @@
 //!   mission triggers can key on them. Not hashed separately: they follow
 //!   from state.
 //! - Client-side events the sim never sees (`OrderIssued`,
-//!   `SelectionChanged`) are Bevy messages in `sta64::sim_link`.
+//!   `SelectionChanged`) are Bevy messages in `sta64_shared::sim_link`.
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
