@@ -13,8 +13,11 @@ impl Weapons {
     ///
     /// After a beneficial special the attack order's target may be replaced
     /// ([`Weapons::beneficial_pick`]); the replacement is fired at only while opportunity fire
-    /// is allowed.
+    /// is allowed. The same holds for the enemy an attack without a target took (`Weapons::unordered`).
     pub(super) fn ordered_target(&self, id: EntityId, opportunity: Opportunity) -> Option<EntityId> {
+        if opportunity == Opportunity::No && self.unordered.binary_search(&id).is_ok() {
+            return None;
+        }
         if let Some(&t) = self.attack.get(id) {
             return match self.beneficial_pick(id) {
                 None => Some(t),

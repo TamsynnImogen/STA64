@@ -74,6 +74,7 @@ impl Weapons {
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
             quiet: Vec::new(),
+            unordered: Vec::new(),
             sole: Vec::new(),
             attack_points: Vec::new(),
             hidden: Vec::new(),

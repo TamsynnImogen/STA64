@@ -346,7 +346,7 @@ impl Sim {
                 })
                 .map(|(shooter, _)| shooter)
                 .collect();
-            self.end_attacks(&dropped);
+            self.lose_targets(&dropped);
         }
         true
     }
@@ -360,12 +360,12 @@ impl Sim {
             .collect()
     }
 
-    /// After `target` shows another owner: the attacks on it end whose craft now sees it otherwise than in
+    /// After `target` shows another owner: the attacks on it let go of it whose craft now sees it otherwise than in
     /// `before` ([`Self::views_of_target`] from before the change).
     pub(crate) fn end_attacks_under_a_new_view(&mut self, target: EntityId, before: &[(EntityId, Relation)]) {
         let after = self.views_of_target(target);
         let ended: Vec<_> = before.iter().filter(|row| !after.contains(row)).map(|row| row.0).collect();
-        self.end_attacks(&ended);
+        self.lose_targets(&ended);
     }
 
     pub(crate) fn end_attacks(&mut self, ids: &[EntityId]) {

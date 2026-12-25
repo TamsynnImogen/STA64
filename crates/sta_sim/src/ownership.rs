@@ -236,6 +236,7 @@ impl Sim {
     /// two sides.
     fn leave_old_side(&mut self, id: EntityId) {
         self.weapons.ammunition.forget_markers(id);
+        self.watchdog.forget_enemy(id);
         self.economy.remove_docks(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.transports.end(id);

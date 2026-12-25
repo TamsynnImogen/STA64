@@ -103,14 +103,14 @@ impl Sim {
             let answer = || {
                 let hit = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
                 let (_, by) = self.engagement.hit_of(u.id).filter(|_| hit)?;
-                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t)).map(|t| t.id)
+                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id)).map(|t| t.id)
             };
             if let Some(t) = pick.or_else(answer) {
                 orders.push((u.id, t));
             }
         }
         for (u, t) in orders {
-            self.weapons.set_attack(u, t);
+            self.attack_own_pick(u, t);
         }
     }
 
@@ -133,6 +133,7 @@ impl Sim {
                 candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                     && !self.weapons.screened(u.id, t.id)
                     && !self.marked_for(u, t)
+                    && !self.watchdog.given_up(u.id, t.id)
             });
             best(db, u, reach, false, enemies).map(|t| (id, t.id))
         };

@@ -759,3 +759,54 @@ fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
         assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
     }
 }
+
+/// A computer's ship whose fleet sends it at an enemy it cannot get at: once the sim has ended that
+/// attack, neither the planner nor the ship itself starts it again and again.
+#[test]
+fn a_fleet_does_not_start_an_attack_it_cannot_carry_out_over_and_over() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    use sta_sim::command::{AlertState, Command, Edit};
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, WorldSource};
+    const MINUTE: u64 = 60 * sta_core::TICK_HZ as u64;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let mut map = MapDef::empty();
+        map.bounds = BOUNDS;
+        // The enemy stands in the middle of a field wider than the guns reach.
+        map.regions = vec![Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: at(0, 0), radius: n(900) } }];
+        let seat = |id: PlayerId, control| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control };
+        let setup = GameSetup {
+            seed: 5, map: Arc::new(map), content: Arc::clone(&db),
+            players: vec![seat(ME, Control::Ai(crate::skirmish::SKIRMISH.into())), seat(FOE, Control::Idle)],
+            options: GameOptions::default(),
+        };
+        let mut sim = Sim::from_setup(&setup);
+        let ahead = (Fixed::ONE, Fixed::ZERO);
+        let ship = sim.spawn_def(db.key("fx_frigate").unwrap(), ME, at(-1100, 0), ahead).unwrap();
+        let foe = sim.spawn_def(db.key("fx_miner").unwrap(), FOE, at(0, 0), ahead).unwrap();
+        sim.step(&[Edit::Alert(ship, AlertState::Red), Edit::Engines(foe, false)]
+            .map(|edit| Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }));
+        let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, ME).unwrap());
+        found(&mut ai, FleetKind::Attack, &[ship.0], at(-1100, 0));
+        ai.fleets.as_mut().unwrap().fleets[0].stage = Stage::MoveIn;
+        let (mut events, mut orders, mut attacked) = (Vec::new(), Vec::new(), Vec::new());
+        for tick in 0..8 * MINUTE {
+            let view = sim.view();
+            let mut out = Vec::new();
+            ai.think(&view, &events, &mut out);
+            orders.extend(out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(o @ (Order::Attack { .. } | Order::AttackAny { .. })) if mentions(o, ship) => Some(tick),
+                _ => None,
+            }));
+            events = sim.step(&out).events;
+            if view.attrs.order_rows.iter().any(|row| row.unit == ship && row.attack.is_some()) {
+                attacked.push(tick);
+            }
+        }
+        let starts = attacked.windows(2).filter(|w| w[1] != w[0] + 1).count() + 1;
+        assert!(!orders.is_empty() && !attacked.is_empty(), "{profile:?}: the fleet attacks");
+        assert!(starts <= orders.len(), "{profile:?}: {starts} attacks on {} orders", orders.len());
+        assert!(attacked.last().is_some_and(|&t| t < 3 * MINUTE), "{profile:?}: attacks still at {:?}", attacked.last());
+    }
+}
