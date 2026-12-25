@@ -1,0 +1,48 @@
+//! How far a weapon reaches: distances on the plane and in space, with or without the two radii.
+
+use super::*;
+
+/// The XZ-plane direction from `from` to `to`, normalised, and the distance.
+pub(crate) fn flat(from: Vec3, to: Vec3) -> ((Fixed, Fixed), Fixed) {
+    let (dx, dz) = (to.x - from.x, to.z - from.z);
+    let d = (dx * dx + dz * dz).sqrt();
+    if d == Fixed::ZERO {
+        ((Fixed::ZERO, Fixed::ZERO), d)
+    } else {
+        ((dx / d, dz / d), d)
+    }
+}
+
+/// What a weapon's reach against unit `t` adds to its range, for shooter `u`: under
+/// `fire_reach_radii` both bounding radii, otherwise nothing.
+pub(crate) fn reach_radii(db: &ContentDb, u: ContentKey, t: ContentKey) -> Fixed {
+    if !db.features().fire_reach_radii {
+        return Fixed::ZERO;
+    }
+    let radius = |key| db.unit(key).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
+    radius(u) + radius(t)
+}
+
+/// Whether unit `t` is within `range` of shooter `u`. Under `fire_reach_radii` (the Armada II
+/// family, #883): the 3D centre distance against range plus both bounding radii (measured on
+/// stock Armada II with parked shooters at stepped distances against a small and a large
+/// target and with a small and a large shooter; the test itself read from the executables,
+/// static). Otherwise `flat` decides, centre to centre on the map plane.
+pub(crate) fn in_fire_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        within_3d(u.pos, t.pos, range + reach_radii(db, u.def, t.def))
+    } else {
+        flat(u.pos, t.pos).1 <= range
+    }
+}
+
+/// Whether `b` lies within `reach` of `a` in 3D, squared in a wide integer so far points cannot wrap.
+pub(crate) fn within_3d(a: Vec3, b: Vec3, reach: Fixed) -> bool {
+    if reach < Fixed::ZERO {
+        return false;
+    }
+    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
+    let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
+    let r = i128::from(reach.to_bits());
+    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)).saturating_add(dz.saturating_mul(dz)) <= r * r
+}
