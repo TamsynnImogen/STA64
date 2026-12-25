@@ -7,7 +7,6 @@
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 #![allow(unused_imports)]
 
-pub mod font;
 mod gallery;
 mod stock;
 mod systems;

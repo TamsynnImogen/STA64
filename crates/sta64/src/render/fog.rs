@@ -61,7 +61,7 @@ use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
 use crate::render::units::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
-use crate::ui::radar_fog::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
+use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
 use crate::viewer::Mounted;
 
 /// World units per grid cell, unless the map is big enough to need [`MAX_CELLS`].
@@ -609,7 +609,7 @@ pub struct FogLayer {
 }
 
 /// The layers' art: `Gfog` and `Gshroud` of the mounted mod (decoded by
-/// `ui::radar_fog::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
+/// `fog_pattern::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
 /// colour where the data has none. `size` is the textures' sides in texels.
 #[derive(Resource, Debug, Clone)]
 pub struct FogPatterns {
@@ -1246,7 +1246,7 @@ mod tests {
         let Ok(vfs) = sta_vfs::Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else { return };
         let (img, size) = pattern_image(Some(&vfs), "Gshroud", [255, 0, 255]);
         assert_ne!(texel(&img), [255, 0, 255], "the fallback colour is not used when the mod has the texture");
-        let mean = crate::ui::radar_fog::mean_colour(img.data.as_ref().unwrap()).unwrap();
+        let mean = crate::render::fog_pattern::mean_colour(img.data.as_ref().unwrap()).unwrap();
         assert_eq!(mean, [30, 36, 50]);
         assert!(size.x >= 1.0 && size.y >= 1.0);
     }

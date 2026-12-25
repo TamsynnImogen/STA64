@@ -7,17 +7,20 @@
 //! client; the test below keeps it so.
 
 pub mod camera;
+pub mod i18n;
 pub mod keys;
 pub mod launch_options;
 pub mod local_player;
 pub mod match_markers;
 pub(crate) mod mcp_seat;
 pub mod mounted;
+pub mod notices;
 pub mod run;
 pub mod selection;
 pub mod settings;
 pub mod team_colours;
 pub mod ui_profile;
+pub mod widgets;
 
 #[cfg(test)]
 mod import_guard;

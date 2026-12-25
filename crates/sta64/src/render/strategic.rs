@@ -301,7 +301,7 @@ impl Plugin for StrategicPlugin {
             .add_systems(Startup, make_masks)
             // After the units view's set: `ensure_icons` sizes an arrow from the entity's `SelectRadius`,
             // which `sync_units`, `attach_models` and `pick_bodies` (GameSet::Interpolate) settle.
-            .add_systems(Update, (toggle, ensure_icons, attach).chain().after(crate::app::GameSet::Interpolate).run_if(in_match))
+            .add_systems(Update, (toggle.in_set(IconKey), ensure_icons, attach).chain().after(crate::app::GameSet::Interpolate).run_if(in_match))
             .add_systems(PostUpdate, draw.run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>).run_if(in_match).after(update))
             // The handoff precedes both model visibility propagation and UI layout.
             .add_systems(
@@ -409,11 +409,14 @@ fn effective_mode(mode: Mode, icons: bool, model_view: bool) -> Mode {
     if model_view || !icons { Mode::Off } else { mode }
 }
 
+/// The set of [`toggle`] alone, for whoever hands it the facts it reads.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IconKey;
+
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<Mode>,
-    hud: Option<Res<crate::ui::hud::HudState>>,
-    feed: Option<Res<crate::ui::hud::model::HudFeed>>,
+    patrol: Option<Res<crate::shared::selection::PatrolPick>>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
     path: Option<Res<crate::input::where_point::WaypointPath>>,
     mut press: Local<Option<bool>>,
@@ -423,7 +426,7 @@ fn toggle(
     // this system saw counts: a handler that took the press (the editor's Back key clears it) keeps the release
     // from cycling. `press` holds whether the patrol pick was armed at that press.
     if keys.just_pressed(KeyCode::Tab) {
-        *press = Some(hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting)));
+        *press = Some(patrol.is_some_and(|p| p.0));
     }
     // With icons off there is no icon mode to cycle.
     if keys.just_released(KeyCode::Tab)
