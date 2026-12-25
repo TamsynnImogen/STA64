@@ -25,7 +25,7 @@ impl Sim {
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let wells = self.gravity_wells();
         let Some(u) = self.units.get(id) else { return Vec::new() };
         let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -54,7 +54,7 @@ impl Sim {
     pub(crate) fn debug_planner_map(&mut self, ids: &[EntityId]) -> PlannerMap {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let cloaked = ids.iter().any(|&id| self.routes_cloaked(id));
         let cloak_off: Vec<super::Hazard> = if cloaked { nebulae.cloak_off().iter().map(|n| n.hazard).collect() } else { Vec::new() };
         let hazard = |h: &super::Hazard| PlannerHazard { shape: h.shape, cost: h.cost, blocked: h.cost == BLOCKED };

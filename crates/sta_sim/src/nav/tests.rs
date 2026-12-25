@@ -155,7 +155,7 @@ fn armada_one_black_hole_path_cost_controls_the_planner_layer() {
         let key = db.key("well").unwrap();
         let mut sim = sim_with(Vec::new(), Arc::new(db));
         sim.spawn_def(key, PlayerId::BENCH, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules());
+        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules(), true);
         assert_eq!(hazards.first().map(|h| h.cost), expected);
         assert_eq!(solids.len(), usize::from(expected.is_none()));
 

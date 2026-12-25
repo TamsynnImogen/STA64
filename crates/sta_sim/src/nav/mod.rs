@@ -721,7 +721,7 @@ impl Sim {
         let rules = self.pathing_rules();
         let default = cell_cost(rules.default_cost, &rules).max(1);
         let plan = self.nebula_plan(&rules);
-        let (solids, black_holes) = self.planner_obstacles(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules, true);
         ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
             plan.hazards.iter().chain(&black_holes)
                 .filter(|hazard| hazard.cost == BLOCKED || hazard.cost > default)
@@ -734,7 +734,7 @@ impl Sim {
     pub(crate) fn pathing_target_terrain(&mut self) -> ScoutTerrain {
         let rules = self.pathing_rules();
         let plan = self.nebula_plan(&rules);
-        let (solids, black_holes) = self.planner_obstacles(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules, true);
         ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
             plan.hazards.iter().chain(&black_holes)
                 .filter(|hazard| hazard.cost == BLOCKED)
@@ -823,7 +823,8 @@ impl Sim {
         plan
     }
 
-    fn planner_obstacles(&self, rules: &PathingRules) -> (Vec<crate::avoid::Obstacle>, Vec<Hazard>) {
+    /// The solids craft plan round, with or without the stations' building `footprints`, and the black holes that only cost.
+    fn planner_obstacles(&self, rules: &PathingRules, footprints: bool) -> (Vec<crate::avoid::Obstacle>, Vec<Hazard>) {
         let db = self.content.as_deref();
         let native_asteroids = self.a1_asteroid_routing();
         let planned = |o: &crate::avoid::Obstacle| {
@@ -836,7 +837,7 @@ impl Sim {
                 .and_then(|e| db.and_then(|db| db.unit(e.def)))
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
-        let mut solids: Vec<_> = self.obstacles_with_planner_bounds(true).into_iter().filter(planned).collect();
+        let mut solids: Vec<_> = self.obstacles_with_planner_bounds(footprints).into_iter().filter(planned).collect();
         let holes = self.black_hole_navigation().filter(|o| planned(o) && added(o));
         let cost = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
             .and_then(|db| db.rules().a1_black_hole_pathing().cost)
@@ -867,7 +868,7 @@ impl Sim {
     pub(crate) fn plans_flat(&mut self) -> bool {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let wells = self.gravity_wells();
         let movers: Vec<EntityId> = self.units.iter().filter(|u| u.target.is_some()).map(|u| u.id).collect();
         self.flat_planning(&nebulae, &obstacles, &black_holes, &wells, &movers)
@@ -1062,7 +1063,7 @@ impl Sim {
         };
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         if nebulae.hazards.is_empty() && (!cloaked || nebulae.cloak_off().is_empty()) && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
@@ -1156,7 +1157,7 @@ impl Sim {
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         if watch {
             self.settle_over_stations(&obstacles);
         }
@@ -1185,6 +1186,8 @@ impl Sim {
         let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         let mut held = Vec::new();
+        // What stops craft, without the planner's building footprints; asked for a craft in a pocket only.
+        let mut bodies: Option<Vec<crate::avoid::Obstacle>> = None;
         for id in movers {
             // ADR 0011 G5: in a formation move only the leader plans (unless a
             // follower is in G6 solo-plan mode), on the grid of the largest
@@ -1221,7 +1224,7 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| sim.unit_nav_spec(
+            let spec_among = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool| sim.unit_nav_spec(
                 u,
                 t,
                 body,
@@ -1231,7 +1234,7 @@ impl Sim {
                 cloaked,
                 &rules,
                 &nebulae,
-                &obstacles,
+                obstacles,
                 fields,
                 wells,
                 &routing,
@@ -1239,13 +1242,25 @@ impl Sim {
                 off_map,
                 resolution,
             );
+            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| spec_among(sim, &obstacles, fields, over);
             // A craft that stations alone wall in flies over them (`avoid::over_stations`), until it
             // is clear of them and no longer walled in.
             let was_over = self.over_stations.contains(id);
             // Judged without a keep-out, which is no wall.
             let round = spec_with(self, &black_holes, false);
+            let mut shut = false;
+            if let Some((spec, goal)) = &round {
+                shut = match shut_in(&mut self.nav, spec, p, *goal) {
+                    Some(shut) => shut,
+                    None => {
+                        let bodies = bodies.get_or_insert_with(|| self.planner_obstacles(&rules, false).0);
+                        let alone = spec_among(self, bodies, &black_holes, false);
+                        alone.is_some_and(|(spec, goal)| walled_in(&mut self.nav, &spec, p, goal))
+                    }
+                };
+            }
             let over = was_over && !self.clear_of_stations(id, &obstacles)
-                || round.as_ref().is_some_and(|(spec, goal)| shut_in(&mut self.nav, spec, p, *goal)) && {
+                || shut && {
                     let open = spec_with(self, &black_holes, true);
                     open.is_none_or(|(spec, goal)| reaches_from(&mut self.nav, &spec, p, goal))
                 };
@@ -1499,12 +1514,21 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
 }
 
 /// Whether a craft at `p` is shut in on the grid `spec` builds: `t` is out of reach of its region,
-/// which is not the largest ([`crate::avoid::over_stations`]).
-fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell or sits in a pocket, as a
+/// ship in the footprint of the yard that built it does: the grid does not tell whether it can leave.
+fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
+    let (id, grid) = cache.grid_for(spec);
+    let start = grid.entry(p)?;
+    let region = grid.component(start)?;
+    (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
+}
+
+/// [`shut_in`] on a grid of the bodies alone, where a craft without a free cell, or in a pocket, is shut in.
+fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
     let (id, grid) = cache.grid_for(spec);
     grid.entry(p)
         .and_then(|start| Some((start, grid.component(start)?)))
-        .is_some_and(|(start, region)| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
+        .is_none_or(|(start, region)| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
 }
 
 /// Whether the region of a craft at `p` on the grid `spec` builds reaches `t`.

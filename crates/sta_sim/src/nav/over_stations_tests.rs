@@ -101,12 +101,63 @@ fn a_craft_lower_than_the_stations_flies_out_under_them() {
     }
 }
 
+/// Four stations so near that the planner has no free cell between them.
+#[test]
+fn a_craft_squeezed_between_stations_flies_out() {
+    for profile in PROFILES {
+        for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+            let mut sim = sim_with(Vec::new(), content(profile));
+            let key = sim.content().unwrap().key("fx_station").unwrap();
+            for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                sim.spawn_def(key, PlayerId(2), v(x * 190, z * 190), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            }
+            let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+            let to = v(x * 2500, z * 2500);
+            go(&mut sim, ship, to);
+            fly(&mut sim, ship, 6000, |_| {});
+            let left = gap(pos(&sim, ship), to);
+            assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
+        }
+    }
+}
+
+/// A station's building footprint, which only the planner keeps craft out of, walls nobody in: a craft in it flies off as
+/// before.
+#[test]
+fn a_craft_in_a_footprint_does_not_fly_over_the_station() {
+    let half = Fixed::from_int(450);
+    for profile in PROFILES {
+        let base = content(profile);
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_station" {
+                u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+                    min: Vec3 { x: -half, y: Fixed::ZERO, z: -half },
+                    max: Vec3 { x: half, y: Fixed::ZERO, z: half },
+                });
+            }
+            b = b.unit(u);
+        }
+        let mut sim = sim_with(Vec::new(), Arc::new(b.build().unwrap()));
+        let key = sim.content().unwrap().key("fx_station").unwrap();
+        sim.spawn_def(key, PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let ship = put(&mut sim, "fx_cruiser", v(230, 0));
+        go(&mut sim, ship, v(-2500, 0));
+        fly(&mut sim, ship, 6000, |sim| assert!(sim.over_stations.is_empty(), "{profile:?}: at {:?}", pos(sim, ship).to_f32()));
+        assert!(gap(pos(&sim, ship), v(-2500, 0)) < 150.0, "{profile:?}: {:?}", pos(&sim, ship).to_f32());
+    }
+}
+
 /// The craft outside, the one with its goal in the ring with it, and the one that something other
 /// than stations holds, keep to the ground.
 #[test]
 fn only_a_craft_that_stations_alone_wall_in_flies_over_them() {
-    let never_over = |sim: &Sim| assert!(sim.over_stations.is_empty());
     for profile in PROFILES {
+        let never_over = |sim: &Sim| assert!(sim.over_stations.is_empty(), "{profile:?}: {:?}", sim.over_stations.rows().iter().map(|&id| pos(sim, id).to_f32()).collect::<Vec<_>>());
         let mut sim = ringed(profile, Vec::new());
         let ship = put(&mut sim, "fx_cruiser", v(2500, 0));
         go(&mut sim, ship, Vec3::ZERO);
@@ -120,7 +171,7 @@ fn only_a_craft_that_stations_alone_wall_in_flies_over_them() {
         assert!(from_middle(&sim, ship) < f64::from(RING), "{profile:?}: inside");
 
         // Fields close the ring a second time.
-        let fields = SIDES.map(|(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x * 2, z * 2, 420));
+        let fields = SIDES.map(|(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x * 5 / 2, z * 5 / 2, 700));
         let mut sim = ringed(profile, fields.to_vec());
         let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
         go(&mut sim, ship, v(4000, 0));
