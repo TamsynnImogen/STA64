@@ -1189,13 +1189,18 @@ fn a_planet_is_colonized_by_its_class_radius_from_every_side() {
                 }
                 builder = builder.weapon(weapon);
             }
+            let mut ion = WeaponDef::new("fx_ion", "phaser", WeaponKind::Beam);
+            ion.range = n(600);
+            builder = builder.weapon(ion);
             for mut unit in fixture.units().cloned() {
                 match unit.odf.as_str() {
                     "fx_pl_h" => unit.build_radius = n(planet_class),
                     "fx_colony" => unit.build_radius = n(ship_class),
                     "fx_borg_colony" => {
                         unit.build_radius = n(ship_class);
+                        unit.cleansing_weapon = Some("fx_ion".into());
                         unit.special_energy_max = n(50);
+                        unit.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_ion"), node: "hp02".into(), arc: None });
                     }
                     _ => {}
                 }
@@ -1203,9 +1208,11 @@ fn a_planet_is_colonized_by_its_class_radius_from_every_side() {
             }
             let db = Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()));
             let or = |class, hull| if class > 0 { class } else { hull };
-            // Both ways to colonize start at the same range of 150.
-            let reach = (150 + 2 * or(planet_class, 100) + or(ship_class, 10) - 15) as f32;
-            for odf in ["fx_colony", "fx_borg_colony"] {
+            // The pod's range is in the fixture, the beam's in the rule.
+            let reach = |range| (range + 2 * or(planet_class, 100) + or(ship_class, 10) - 15) as f32;
+            // Only the family colonizes by beam.
+            for &odf in if family { ["fx_colony", "fx_borg_colony"].as_slice() } else { &["fx_colony"] } {
+                let reach = reach(if odf == "fx_colony" { 150 } else { 200 });
                 for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
                     let what = format!("{profile:?}, {odf}, class radii {planet_class} and {ship_class}, from ({x}, {z})");
                     let mut sim = game(db.clone());

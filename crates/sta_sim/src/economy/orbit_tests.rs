@@ -702,7 +702,7 @@ fn a_node_is_mined_by_its_class_radius_from_every_side() {
     use sta_content::Profile;
     for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let family = !matches!(profile, Profile::Native | Profile::Sta1Classic);
-        for (class, hull, build) in [("moon", 40, 100), ("moon", 60, 20), ("latinum", 0, 230)] {
+        for (class, hull, build) in [("planet", 40, 100), ("planet", 60, 20), ("latinum", 0, 230)] {
             // Only the content of the Armada II family sets a class radius.
             let build = if family { build } else { 0 };
             let mut builder = orbit_builder(Some(profile), RANGE, Some(25));
@@ -710,6 +710,7 @@ fn a_node_is_mined_by_its_class_radius_from_every_side() {
             let mut node = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
             (node.odf, node.radius, node.build_radius) = ("fx_node".into(), Fixed::from_int(hull), Fixed::from_int(build));
             node.class = sta_content::def::ClassLabel::new(class);
+            node.resource = Some(sta_content::resources::DILITHIUM as u8);
             builder = builder.unit(node);
             let radius = if build > 0 { build } else { hull };
             for (x, z) in SIDES {
