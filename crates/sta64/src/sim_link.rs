@@ -858,6 +858,9 @@ fn step_sim(
 /// keeps no dying member (the original's handling of both is not read). With the switch off no unit is ever
 /// flagged dying, so nothing here runs on any other profile.
 ///
+/// An own unit that is the whole selection leaves it too when the player no longer sees it, which only an object with
+/// `clearsFog = 0` can come to; one of several stays (Fleet Operations hooks and executable, static).
+///
 /// No `SelectionChanged` is sent: its reader plays the first selected unit's select voice, which a death must
 /// not trigger. The interface follows the `Selection` resource itself.
 ///
@@ -872,6 +875,12 @@ fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Se
     let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
     if selection.0.iter().copied().any(unavailable) {
         selection.0.retain(|id| !unavailable(*id));
+    }
+    if let [id] = selection.0[..]
+        && view.unit(id).is_some_and(|unit| unit.owner == link.player())
+        && !crate::input::select::target_seen(view, Some(link.player()), id)
+    {
+        selection.0.clear();
     }
     if let Some(mut groups) = groups
         && groups.groups.iter().flatten().any(|id| is_dying(view, *id))

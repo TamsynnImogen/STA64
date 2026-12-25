@@ -155,7 +155,7 @@ fn run_ambient(
     let db = &content.0;
     let profile = db.profile();
     // The Armada II family counts only the objects the player sees (read from the executable and the hook, static).
-    let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref())));
+    let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), db, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref())));
     let sources: Vec<AmbientSource> = link
         .curr()
         .units

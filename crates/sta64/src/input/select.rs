@@ -187,6 +187,12 @@ fn is_own(link: &SimLink, id: EntityId) -> bool {
     link.curr().unit(id).is_some_and(|u| u.owner == link.player() && selectable(u))
 }
 
+/// [`is_own`] and seen by the player: what a key may pick. Only an own object with `clearsFog = 0` can be unseen, and the
+/// engine selects nothing its user does not see (Fleet Operations hooks and executable, static).
+fn is_own_seen(link: &SimLink, id: EntityId) -> bool {
+    is_own(link, id) && target_seen(link.curr(), Some(link.player()), id)
+}
+
 pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
     let flags = unit.flags;
     flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
@@ -494,7 +500,7 @@ fn roots_damaged(u: &sta_sim::UnitView) -> bool {
 /// static; `sta_sim::controller`).
 fn next_own_ship(link: &SimLink, content: Option<&ContentRes>, current: &[EntityId]) -> Option<EntityId> {
     let controlled = |u: &sta_sim::UnitView| content.is_none_or(|c| c.0.unit(u.def).is_none_or(|d| sta_sim::controller::acts_on_its_own(&c.0, d)));
-    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && selectable(u) && is_ship(link, content, u.id) && controlled(u)).map(|u| u.id).collect();
+    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| is_own_seen(link, u.id) && is_ship(link, content, u.id) && controlled(u)).map(|u| u.id).collect();
     ships.sort();
     let after = current.iter().copied().max();
     ships.iter().copied().find(|&id| after.is_none_or(|a| id > a)).or_else(|| ships.first().copied())
@@ -544,7 +550,7 @@ pub fn select_keys(
                 .curr()
                 .units
                 .iter()
-                .filter(|u| u.owner == link.player() && selectable(u) && defs.contains(&u.def))
+                .filter(|u| is_own_seen(&link, u.id) && defs.contains(&u.def))
                 .map(|u| u.id)
                 .collect();
             cap(&mut selection.0, *max);
@@ -559,6 +565,7 @@ pub fn select_keys(
         } else {
             let alive: Vec<EntityId> = groups.groups[n].iter().copied().filter(|&id| is_own(&link, id)).collect();
             groups.groups[n] = alive.clone();
+            let alive: Vec<EntityId> = alive.into_iter().filter(|&id| is_own_seen(&link, id)).collect();
             if !alive.is_empty() {
                 let stations: Vec<EntityId> = if let Some(c) = content.as_deref().filter(|c| alt && c.0.profile() == sta_content::Profile::Fo4) {
                     alive.iter().copied().filter(|&id| is_station(&link, c, id)).collect()
@@ -1895,6 +1902,20 @@ mod tests {
         app.world_mut().resource_mut::<ControlGroups>().groups[0] = vec![A, B];
         tap(&mut app, KeyCode::Digit1);
         assert_eq!(sel(&app), [A], "a group recall leaves it out");
+    }
+
+    /// A key picks no own unit the player does not see (`clearsFog = 0`); it stays in its group.
+    #[test]
+    fn keys_do_not_pick_an_own_unit_out_of_sight() {
+        let mut app = app();
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        view.visibility = vec![(PlayerId(0), view.units.iter().map(|u| u.id).filter(|&id| id != B).collect())];
+        let source = Frozen(Arc::new(view));
+        app.insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)));
+        app.world_mut().resource_mut::<ControlGroups>().groups[0] = vec![A, B];
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(sel(&app), [A]);
+        assert_eq!(group(&app, 0), [A, B]);
     }
 
     #[test]

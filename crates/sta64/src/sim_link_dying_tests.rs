@@ -77,6 +77,24 @@ fn a_dying_unit_leaves_the_selection_and_the_groups_without_a_select_voice_trigg
     assert_eq!(changes(&mut app), 0);
 }
 
+/// The player's own unit 1 is out of its sight (`clearsFog = 0` with no scanner near), 3 is in sight.
+#[test]
+fn an_own_unit_alone_in_the_selection_leaves_it_when_the_player_no_longer_sees_it() {
+    for (selected, left) in [(&[1][..], &[][..]), (&[3], &[3]), (&[1, 3], &[1, 3])] {
+        let mut app = app_with(selected, [&[1], &[3]]);
+        let view = Arc::new(WorldView {
+            units: vec![unit(1, UnitFlags::SELECTABLE), unit(3, UnitFlags::SELECTABLE)],
+            visibility: vec![(PlayerId(0), ids(&[3]))],
+            ..Default::default()
+        });
+        app.insert_resource(SimLink::new(Box::new(Frozen(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+        app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
+        assert_eq!(app.world().resource::<Selection>().0, ids(left), "{selected:?}");
+        assert_eq!(app.world().resource::<ControlGroups>().groups[0], ids(&[1]), "it stays in its group");
+        assert_eq!(changes(&mut app), 0);
+    }
+}
+
 #[derive(Resource, Default)]
 struct Saw(Vec<(&'static str, Vec<EntityId>)>);
 
