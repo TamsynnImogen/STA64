@@ -511,6 +511,7 @@ impl Sim {
         self.automatic_specials.forget(id);
         self.ranks.remove(id);
         self.downed_shields.remove(id);
+        self.retreat_spots.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);

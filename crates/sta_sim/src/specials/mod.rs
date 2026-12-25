@@ -155,6 +155,25 @@ pub struct CloakDef {
     pub recloak_crew: bool,
 }
 
+/// A cloak that began to engage (`on`) or disengage and was not said yet ([`SimEvent::CloakStarted`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CloakStart {
+    id: EntityId,
+    on: bool,
+    weapon: sta_core::ContentKey,
+    ticks: Tick,
+}
+
+/// A recloak wait to be timed: the device's wait, and whether the craft's crew factor scales it
+/// ([`CloakDef::recloak`], [`CloakDef::recloak_crew`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecloakDue {
+    id: EntityId,
+    weapon: sta_core::ContentKey,
+    ticks: Tick,
+    crew: bool,
+}
+
 /// The unit's specials in hardpoint order.
 pub fn specials_of<'a>(
     db: &'a ContentDb,
@@ -276,14 +295,16 @@ pub struct Specials {
     recloak: Table<Tick>,
     /// Recloak timers started since the sim last timed them ([`crate::Sim::time_recloaks`]): the
     /// wait takes the team's reload modifier and a draw from the sim RNG, which this module does
-    /// not hold. Timed before the cloak step and after the tick's reactions, so never carried over
-    /// a tick boundary (neither hashed nor saved).
-    recloak_due: Vec<(EntityId, CloakDef)>,
+    /// not hold. Timed before the cloak step and after the tick's reactions; a decloak ordered in
+    /// the step in which a script pauses the match waits for the end of the pause, so they are
+    /// saved (`snapshot::NextTickRec`).
+    pub(crate) recloak_due: Vec<RecloakDue>,
     /// Units whose `WEAPONS_OFF` this module set.
     muted: Table<()>,
     /// State changes of a cloak not yet said as [`SimEvent::CloakStarted`]; flushed by the step
-    /// that follows (never carried over a tick boundary, so neither hashed nor saved).
-    started: Vec<(EntityId, bool, CloakDef)>,
+    /// that follows. A craft that engages as it is built waits for the next tick's, so they are
+    /// saved (`snapshot::NextTickRec`).
+    pub(crate) started: Vec<CloakStart>,
     /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
     /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
     crew_delay: Vec<(EntityId, Fixed)>,
@@ -652,9 +673,7 @@ impl Specials {
             invincible: _,
             probes: _,
             weapons_dropped: _,
-            // Known gaps (docs/todo): a cloak order in the step in which a script pauses the match
-            // keeps both rows until the pause ends, and a craft that engages as a yard finishes it
-            // keeps `started` until the next tick; a save made in between loses them.
+            // `snapshot::NextTickRec`.
             recloak_due: _,
             started: _,
             // Set anew by every tick before it reads them.
@@ -824,7 +843,7 @@ impl Specials {
             *e = *e - def.cost;
         }
         self.cloak.insert(id, CloakState::Engaging(def.ticks));
-        self.started.push((id, true, def));
+        self.started.push(CloakStart { id, on: true, weapon: def.weapon, ticks: def.ticks });
         if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
             self.muted.insert(id, ());
         }
@@ -875,15 +894,15 @@ impl Specials {
             Some(state) => { self.cloak.insert(new, state); }
             None => { self.cloak.remove(new); }
         }
-        self.started.retain(|s| s.0 != new);
+        self.started.retain(|s| s.id != new);
         match self.recloak.get(old.id).copied() {
             Some(n) => { self.recloak.insert(new, n); }
             None => { self.recloak.remove(new); }
         }
         // A recloak wait started in this step and not yet timed moves with the cloak.
-        self.recloak_due.retain(|r| r.0 != new);
-        for row in self.recloak_due.iter_mut().filter(|r| r.0 == old.id) {
-            row.0 = new;
+        self.recloak_due.retain(|r| r.id != new);
+        for row in self.recloak_due.iter_mut().filter(|r| r.id == old.id) {
+            row.id = new;
         }
         if self.pending.get(old.id).is_some() { self.pending.insert(new, ()); } else { self.pending.remove(new); }
         if state.is_some() && def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
@@ -936,7 +955,7 @@ impl Specials {
     fn start_decloak(&mut self, id: EntityId, def: CloakDef) {
         self.pending.remove(id);
         self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-        self.started.push((id, false, def));
+        self.started.push(CloakStart { id, on: false, weapon: def.weapon, ticks: def.ticks });
         self.start_recloak(id, def);
     }
 
@@ -944,14 +963,14 @@ impl Specials {
     /// it ([`crate::Sim::time_recloaks`]) before anything reads it.
     fn start_recloak(&mut self, id: EntityId, def: CloakDef) {
         if def.recloak > 0 {
-            self.recloak_due.retain(|r| r.0 != id);
-            self.recloak_due.push((id, def));
+            self.recloak_due.retain(|r| r.id != id);
+            self.recloak_due.push(RecloakDue { id, weapon: def.weapon, ticks: def.recloak, crew: def.recloak_crew });
         }
     }
 
     /// The Fleet Operations cloak's recloak wait runs, or was started this tick.
     fn recloak_running(&self, id: EntityId) -> bool {
-        self.recloak.get(id).is_some() || self.recloak_due.iter().any(|r| r.0 == id)
+        self.recloak.get(id).is_some() || self.recloak_due.iter().any(|r| r.id == id)
     }
 
     /// The craft a cloak enhancer covers during this tick's orders (see [`Specials::enhanced_for_orders`]).
@@ -976,7 +995,7 @@ impl Specials {
     }
 
     /// The recloak timers started since the last call, for [`crate::Sim::time_recloaks`].
-    pub(crate) fn take_recloaks(&mut self) -> Vec<(EntityId, CloakDef)> {
+    pub(crate) fn take_recloaks(&mut self) -> Vec<RecloakDue> {
         std::mem::take(&mut self.recloak_due)
     }
 
@@ -1192,8 +1211,8 @@ impl Specials {
 
     /// Say the cloak state changes made since the last flush, in the order they happened.
     fn flush_started(&mut self, events: &mut Vec<SimEvent>) {
-        for (id, on, def) in std::mem::take(&mut self.started) {
-            events.push(SimEvent::CloakStarted { id, on, weapon: def.weapon, ticks: def.ticks });
+        for CloakStart { id, on, weapon, ticks } in std::mem::take(&mut self.started) {
+            events.push(SimEvent::CloakStarted { id, on, weapon, ticks });
         }
     }
 
@@ -1353,12 +1372,12 @@ impl crate::Sim {
             return;
         }
         let upgrades = crate::ship_upgrades::ShipUpgrades::collect(db, &self.units);
-        for (id, def) in due {
+        for RecloakDue { id, weapon, ticks, crew } in due {
             let Some(unit) = self.units.get(id) else { continue };
-            let crew = if def.recloak_crew { self.specials.crew_delay_of(id) } else { Fixed::ONE };
+            let crew = if crew { self.specials.crew_delay_of(id) } else { Fixed::ONE };
             let team = upgrades.multiplier(unit.owner, crate::ship_upgrades::Effect::WeaponReload);
-            let timing = db.weapon(def.weapon).is_some_and(|w| db.weapon_features(w).weapon_shot_timing);
-            let ticks = crate::combat::weapons::reload_delay(def.recloak, timing, crew * team, &mut self.rng);
+            let timing = db.weapon(weapon).is_some_and(|w| db.weapon_features(w).weapon_shot_timing);
+            let ticks = crate::combat::weapons::reload_delay(ticks, timing, crew * team, &mut self.rng);
             self.specials.set_recloak(id, ticks);
         }
     }

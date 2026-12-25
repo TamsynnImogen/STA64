@@ -99,7 +99,11 @@ impl World {
     }
 
     fn hit(&mut self, target: u32, by: u32) {
-        self.events.push(SimEvent::Hit { target: EntityId(target), by: EntityId(by), weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO });
+        self.hit_with(target, by, sta_core::ContentKey::NONE);
+    }
+
+    fn hit_with(&mut self, target: u32, by: u32, weapon: sta_core::ContentKey) {
+        self.events.push(SimEvent::Hit { target: EntityId(target), by: EntityId(by), weapon, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO });
     }
 }
 
@@ -466,12 +470,13 @@ fn an_attack_fleet_attacks_once_under_a_quarter_is_far_and_one_is_close_then_for
     assert!(w.ticks(10 * HZ).is_empty());
 }
 
-/// Only an enemy's hit keeps an attack fleet fighting, and a blast that names no shooter is nobody's hit. Before: every
+/// Only an enemy's hit keeps an attack fleet fighting. A blast that names no shooter is nobody's hit, and of a shooter
+/// that is gone only an artillery ring counts, which names no weapon. Before: every
 /// hit did.
 #[test]
 fn an_attack_fleet_counts_only_enemy_hits() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for (by, counts) in [(6, true), (1, false), (EntityId::NONE.0, false)] {
+        for (by, shot, counts) in [(6, true, true), (6, false, true), (1, true, false), (99, true, false), (99, false, true), (EntityId::NONE.0, false, false)] {
             let mut w = attack(profile);
             let enemy = unit(&w.db.clone(), "fx_cruiser", 6, 1, p(9000.0, 0.0));
             w.view.units.push(enemy);
@@ -482,9 +487,10 @@ fn an_attack_fleet_counts_only_enemy_hits() {
             assert!(attacks_any(&w.ticks(3)), "{profile:?}: fighting");
             // Without a hit it forms up once its shortest attack is over; one that counts keeps it on longer.
             assert!(!w.ticks(5 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. })), "{profile:?}: too early");
-            w.hit(2, by);
+            let weapon = if shot { w.db.key("fx_beam").unwrap() } else { sta_core::ContentKey::NONE };
+            w.hit_with(2, by, weapon);
             let formed = w.ticks(13 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. }));
-            assert_eq!(!formed, counts, "{profile:?}: by {by}");
+            assert_eq!(!formed, counts, "{profile:?}: by {by}, a shot: {shot}");
         }
     }
 }

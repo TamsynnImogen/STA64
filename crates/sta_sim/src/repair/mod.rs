@@ -4,6 +4,7 @@ pub mod dock;
 pub(crate) mod downed_shields;
 mod passive;
 mod retreat;
+pub(crate) mod retreat_spots;
 pub(crate) mod rules;
 pub mod service;
 pub mod ship;

@@ -658,6 +658,33 @@ impl Production {
         })
     }
 
+    /// Everything that holds ground against a new site or an open spot: the units and the sites of rigs on their way,
+    /// but the ones `skipped`, evolving units, `regions` and the `retained` footprints.
+    pub(crate) fn site_obstacles<'r>(
+        &self, db: &ContentDb, units: &Entities, skipped: impl Fn(EntityId) -> bool,
+        regions: impl Iterator<Item = &'r sta_content::Region>, retained: &[site::Bounds], depth: sta_content::MapDepth,
+    ) -> Vec<site::Obstacle> {
+        let standing = units
+            .iter()
+            .filter(|u| !skipped(u.id) && u.kind != EntityKind::Projectile)
+            .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
+        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
+            let heading = site::cardinal_heading(d.turns);
+            site::obstacle(db, d.def, d.at, heading, depth)
+                .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
+        });
+        let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
+            let job = self.queues.get(id)?.first()?;
+            Some(site::Obstacle::from(site::unit_bounds(db, job.def, units.get(id)?.pos)))
+        });
+        standing
+            .chain(reserved)
+            .chain(cocoons)
+            .chain(regions.filter_map(|region| site::region_obstacle(db, region)))
+            .chain(retained.iter().copied().map(site::Obstacle::from))
+            .collect()
+    }
+
     /// Builders flying to a build site or building there, ascending
     /// (SIM-36: stock construction ships hold fire meanwhile).
     pub(crate) fn builders_at_work(&self) -> Vec<EntityId> {
@@ -767,27 +794,8 @@ impl Production {
                 } else {
                     site::aligned(db, what, at)
                 };
-                let obstacles = units
-                    .iter()
-                    .filter(|u| {
-                        u.id != builder
-                            && Some(u.id) != parent_planet
-                            && u.kind != EntityKind::Projectile
-                    })
-                    .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
-                let reserved = self
-                    .deploys
-                    .iter()
-                    .filter(|(id, _)| *id != builder)
-                    .map(|(_, d)| {
-                        let heading = site::cardinal_heading(d.turns);
-                        site::obstacle(db, d.def, d.at, heading, depth)
-                            .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
-                    });
-                let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
-                    let job = self.queues.get(id)?.first()?;
-                    Some(site::Obstacle::from(site::unit_bounds(db, job.def, units.get(id)?.pos)))
-                });
+                let skipped = |id| id == builder || Some(id) == parent_planet;
+                let obstacles = self.site_obstacles(db, units, skipped, regions.iter(), retained, depth);
                 // An orbital station must overlap its attachment planet. It
                 // still cannot encroach on another object, region or site.
                 let limits = if parent_planet.is_some() {
@@ -798,11 +806,7 @@ impl Production {
                 if site::check_candidate(
                     limits,
                     site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns)), depth),
-                    obstacles
-                        .chain(reserved)
-                        .chain(cocoons)
-                        .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
-                        .chain(retained.iter().copied().map(site::Obstacle::from)),
+                    obstacles,
                 )
                 .is_err()
                 {

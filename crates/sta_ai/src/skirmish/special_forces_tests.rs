@@ -227,7 +227,12 @@ fn fo_warp_fallback_craft_reaches_base_while_skirmish_controller_runs() {
         Command { player: PlayerId(0), seq: 0, kind: CommandKind::BaseSite(base_pos) },
         Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Damage(ship, Fixed::from_int(800))) },
     ]);
-    sim.step(&[]);
+    // A craft looks for its spot once a second.
+    for _ in 0..TICK_HZ {
+        if !sim.view().is_retreating(ship) {
+            sim.step(&[]);
+        }
+    }
     assert!(sim.view().is_retreating(ship), "view reports FO warp-fallback craft as retreating");
 
     let mut ctl = Registry::builtin().create_for_seat(super::SKIRMISH, &setup, PlayerId(0)).unwrap();
@@ -257,7 +262,8 @@ fn fo_warp_fallback_craft_reaches_base_while_skirmish_controller_runs() {
         if let Some(u) = sim.unit(ship) {
             let dx = (u.pos.x - base_pos.x).abs();
             let dz = (u.pos.z - base_pos.z).abs();
-            if dx < Fixed::from_int(200) && dz < Fixed::from_int(200) {
+            // The nearest spot clear of the station and its footprint buffer.
+            if dx < Fixed::from_int(300) && dz < Fixed::from_int(300) {
                 arrived = true;
                 break;
             }
