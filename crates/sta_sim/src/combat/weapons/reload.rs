@@ -143,6 +143,16 @@ impl Weapons {
         self.crew_delay = rows;
     }
 
+    /// Has `id` its shot timers yet?
+    pub(in crate::combat) fn has_mounts(&self, id: EntityId) -> bool {
+        self.mounts.get(id).is_some()
+    }
+
+    /// Is a projectile `id` fired still in flight?
+    pub(crate) fn has_shot_by(&self, id: EntityId) -> bool {
+        self.shots.iter().any(|s| s.shooter == id)
+    }
+
     /// Make a unit's mounts with their initial reload when any of its weapons
     /// uses `weapon_shot_timing` and it has none yet.
     pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
@@ -176,6 +186,21 @@ impl Weapons {
 
     pub(crate) fn delay_point_defence(&mut self, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         self.pd.delay(id, mount_count, index, delay);
+    }
+
+    /// May the weapon at hardpoint `index` of `id` fire this tick?
+    pub(in crate::combat) fn may_fire(&self, id: EntityId, index: usize, tick: u64) -> bool {
+        self.mounts.get(id).and_then(|m| m.get(index)).is_none_or(|m| m.ready <= tick)
+    }
+
+    /// The weapon at hardpoint `index` of `id`, which has `count` of them, may fire again at tick `ready`.
+    pub(in crate::combat) fn set_mount_ready(&mut self, id: EntityId, count: usize, index: usize, ready: u64) {
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|m| m.get_mut(index)) {
+            mount.ready = ready;
+        }
     }
 
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {

@@ -577,6 +577,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let class = ord_class.as_deref().filter(|c| !c.is_empty()).unwrap_or(&own).to_owned();
     let mut d = WeaponDef::new(name.trim().trim_end_matches(".odf"), &class, kind);
     d.class = ClassLabel::new(&class);
+    d.launcher = ClassLabel::new(&own);
     d.raw = std::sync::Arc::new(odf.clone());
     // The replacement weapon class exists in the Fleet Operations hooks only: Armada I and stock
     // Armada II have no such class and read none of its `replacement*` keys, so they are ignored on
@@ -795,6 +796,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.ignore_valid_as_target = None;
     }
     d.area_launcher = is_area_launcher(&own);
+    let max_targets = |r: &mut Reader| r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32);
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
     // into its scanner (read from the executables, static).
@@ -812,9 +814,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
-            max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
+            max_targets: max_targets(&mut r),
             hit_condition: hit_condition(&mut r, &own),
         });
+    } else if profile.is_armada2() && d.area_launcher && d.base.special != Some(true) {
+        d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
@@ -2343,6 +2347,21 @@ mod look_tests {
             // A negative value is one the area cannon does not know; for the missile it is 0.
             assert_eq!(rule("areacannon", "hitCondition = -1\n", profile).1, Some((20, u32::MAX)), "{profile:?}");
             assert_eq!(rule("areamissile", "hitCondition = -1\n", profile).1, Some((20, 0)), "{profile:?}");
+        }
+    }
+
+    /// `class` is the ordnance's and `launcher` the weapon's own, so the two area launchers stay apart whatever they fire.
+    #[test]
+    fn a_weapon_keeps_its_launchers_class_beside_its_ordnances() {
+        let ordnance = sta_odf::resolve("bolt", &mut |_| Some("classLabel = \"phaser\"\n".to_owned())).unwrap();
+        for (class, missile) in [("areacannon", false), ("areamissile", true), ("cannon", false)] {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\n"))).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let read = |ordnance| weapon_def_for_profile("fixture", &launcher, ordnance, profile, false, &mut Vec::new()).0;
+                let w = read(Some(&ordnance));
+                assert_eq!((w.class.0.as_str(), w.launcher_in(&["cannon", class]), w.launcher_in(&["phaser"]), w.is_area_missile()), ("phaser", true, false, missile), "{profile:?}");
+                assert_eq!((read(None).class.0.as_str(), read(None).launcher.0.as_str()), (class, class), "{profile:?}: without ordnance");
+            }
         }
     }
 
