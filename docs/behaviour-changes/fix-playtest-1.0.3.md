@@ -10,3 +10,4 @@ Evidence for the originals' side: read from the executables of Armada I and Arma
 | Refusal of a save another version or build of STA64 made | All | The technical reason, with format numbers or the build's fingerprint. | One plain sentence; the numbers are in the log. | STA64's own text. |
 | A caption of the install that ends in a full stop, before a reason on the save screens | All | Followed by ": " and the reason. | The reason starts a new sentence. | STA64's own text. |
 | Ships of the scene behind the menus that the game or mod does not have | All | Another large ship or station of the race in its place, or a grey box where that one had no model. | Left out. | STA64's own scene; the originals have none. |
+| The planet of that scene when the game or mod lacks its textures | All | A plain pale ball. | Left out; the stars remain. | STA64's own scene; the originals have none. |

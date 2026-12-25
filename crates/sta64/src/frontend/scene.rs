@@ -1302,13 +1302,20 @@ fn spawn_visuals(
             orbit: 0.004,
         })
     });
-    if let Some(p) = planet {
+    let empty = sta_vfs::Vfs::default();
+    let mut loader = Loader { vfs: vfs.as_deref().map_or(&empty, |m| &m.0), cache: &mut cache, images: &mut images, formats };
+    let planet = planet.map(|p| (planet_keys(&p, vfs.as_deref()), p)).filter(|(keys, p)| {
+        // Without an install the bare ball stands in, as the boxes do for the ships.
+        let drawn = vfs.is_none() || planet_has_textures(keys, p.radius, |name| loader.colour(name, false).is_some());
+        if !drawn {
+            info!("menu scene: the planet is left out (the content has no texture for it)");
+        }
+        drawn
+    });
+    if let Some((keys, p)) = planet {
         let body = commands
             .spawn((SceneEntity, PlanetBody, Transform::from_translation(to_bevy(p.at.to_array())).with_rotation(planet_rotation(&p, 0.0)), Visibility::default()))
             .id();
-        let keys = planet_keys(&p, vfs.as_deref());
-        let empty = sta_vfs::Vfs::default();
-        let mut loader = Loader { vfs: vfs.as_deref().map_or(&empty, |m| &m.0), cache: &mut cache, images: &mut images, formats };
         let missing = crate::render::planet::spawn(&mut commands, &mut meshes, &mut planets, &mut loader, &keys, p.radius, None, body);
         if !missing.is_empty() {
             debug!("menu scene: planet textures not found: {}", missing.join(", "));
@@ -1332,6 +1339,16 @@ fn planet_keys(p: &PlanetDef, vfs: Option<&Mounted>) -> crate::render::planet_ru
     let mut legacy = sta_content::legacy::Legacy::default();
     let db = legacy.db(&v.0, [p.class.as_str()]);
     db.key(&p.class).and_then(|k| db.unit(k)).map_or_else(PlanetKeys::clouds_only, |d| PlanetKeys::from_odf(&d.raw))
+}
+
+/// Whether the textures of the planet's body are there: both halves of its ground, or for a body without ground
+/// its cloud shell.
+fn planet_has_textures(keys: &crate::render::planet_rules::PlanetKeys, radius: f32, mut found: impl FnMut(&str) -> bool) -> bool {
+    if keys.layers(radius).ground.is_some() {
+        (1..=2).all(|half| found(&format!("{}{half}", keys.ground_texture)))
+    } else {
+        found(&keys.atmosphere_texture)
+    }
 }
 
 /// The planet's pole along its axis, and the ground turned about it by `turn` radians.
@@ -2009,6 +2026,18 @@ mod tests {
             assert_eq!(app.world_mut().query::<&StandIn>().iter(app.world()).count(), boxes, "install: {install}");
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_planet_needs_the_textures_of_its_body() {
+        use crate::render::planet_rules::PlanetKeys;
+        let has = |keys: &PlanetKeys, files: &[&str]| planet_has_textures(keys, 1000.0, |name| files.contains(&name));
+        let ground = PlanetKeys { ground_texture: "fx_ground".into(), atmosphere_texture: "fx_air".into(), ground_distance: 5.0, ..PlanetKeys::clouds_only() };
+        assert!(has(&ground, &["fx_ground1", "fx_ground2"]), "clouds are optional over ground");
+        assert!(!has(&ground, &["fx_ground1", "fx_air"]));
+        let clouds = PlanetKeys { atmosphere_texture: "fx_air".into(), ..PlanetKeys::clouds_only() };
+        assert!(has(&clouds, &["fx_air"]));
+        assert!(!has(&clouds, &[]));
     }
 
     #[test]
