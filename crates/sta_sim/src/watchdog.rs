@@ -39,7 +39,9 @@
 //! **Formation followers** (ADR 0011 G5) are excused while their leader has somewhere to go: the
 //! slot moves with it, and G6 sees to a follower far behind. Once the leader has arrived the slot
 //! stands still and a follower short of it is watched like any craft
-//! ([`Sim::watch_waiting_followers`]). With no progress for [`REPLAN`] it leaves the formation and
+//! ([`Sim::watch_waiting_followers`]). The slot still shifts when something nudges the leader, the
+//! follower itself perhaps: the row goes along ([`Watchdog::follow_slot`]) and its clock runs on.
+//! With no progress for [`REPLAN`] it leaves the formation and
 //! flies on by itself, planning its own way; a stall after that ends its order as any other. (A
 //! wide formation may never dissolve, G10, so without this it could stand there for good.)
 //!
@@ -83,6 +85,9 @@ const GAIN: i32 = 8;
 /// The least radius of a replan's keep-out (the craft's body comes on top): wide enough to
 /// close a gap a craft was pinned in, so the planner takes another.
 const KEEP_OUT: i32 = 400;
+/// How far the slot of a waiting follower may shift in one tick, in units, and still be the same
+/// place to the watch.
+const SLOT_SHIFT: i32 = 100;
 /// `best` before the way left was first measured.
 const UNSET: Fixed = Fixed::from_bits(i64::MAX);
 
@@ -170,6 +175,16 @@ impl Watchdog {
     /// The watch on `id`'s order, read-only (the path debug overlay shows it).
     pub(crate) fn row(&self, id: EntityId) -> Option<Row> {
         self.rows.get(id).copied()
+    }
+
+    /// `id`'s slot shifted to `target` with its idle leader: the row goes on for the new place,
+    /// and only headway resets its clock. A larger step is another place.
+    fn follow_slot(&mut self, id: EntityId, target: Vec3) {
+        if let Some(r) = self.rows.get_mut(id)
+            && distance(r.target, target) <= Fixed::from_int(SLOT_SHIFT)
+        {
+            r.target = target;
+        }
     }
 
     /// Whether some craft plans round a replan's keep-out.
@@ -295,6 +310,9 @@ impl Sim {
                 continue;
             };
             let excused = self.excused_from_watch(id);
+            if self.follows_idle_leader(id) {
+                self.watchdog.follow_slot(id, target);
+            }
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 _ => {
@@ -344,6 +362,10 @@ impl Sim {
     pub(crate) fn watch_progress(&mut self, id: EntityId, target: Vec3, way: Fixed, aim: Vec3, body: Fixed, cell: Option<Fixed>) {
         let Some(u) = self.units.get(id) else { return };
         let (pos, speed) = (u.pos, self.watch_speed(u));
+        // The slot may have shifted since the tick began.
+        if self.follows_idle_leader(id) {
+            self.watchdog.follow_slot(id, target);
+        }
         if !self.watchdog.progress(id, target, way, speed, self.clock) {
             return;
         }
