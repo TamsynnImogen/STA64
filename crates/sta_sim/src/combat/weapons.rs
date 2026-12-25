@@ -93,7 +93,7 @@ pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
 pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
-pub(crate) use save::{CannonProgressRec, HitLocationsRec, ShiftNodesRec, WeaponsRec};
+pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
 pub(super) use reload::draw;
 #[cfg(test)]
@@ -278,8 +278,8 @@ pub struct Weapons {
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
     /// Transient: the mounts made since [`Weapons::take_first_waits`] that are not ready at once, as (unit,
-    /// hardpoint, ready tick). Empty between ticks.
-    first_waits: Vec<(EntityId, usize, u64)>,
+    /// hardpoint, ready tick). A script pause keeps them until it ends (`snapshot::NextTickRec`).
+    pub(crate) first_waits: Vec<(EntityId, usize, u64)>,
 }
 
 impl Weapons {
@@ -392,16 +392,13 @@ impl Weapons {
             hidden: _,
             crew_delay: _,
             invalid: _,
-            // Set anew by every tick, but `Sim::beneficial_picks` reads the last tick's rows first
-            // (`current_target`): a known gap, that one read finds nothing after a load (docs/todo).
+            // `last_targets`.
             beneficial_picks: _,
             guard_fire: _,
             special_fire: _,
             // Empty between ticks.
             ended: _,
-            // A known gap (docs/todo): a special ordered in the step in which a script pauses the
-            // match keeps its row until the pause ends, and a save made in between loses it.
-            first_waits: _,
+            first_waits: _, // `snapshot::NextTickRec`
         } = self;
     }
 

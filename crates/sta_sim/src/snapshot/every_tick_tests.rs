@@ -127,8 +127,8 @@ fn saved_on_every_tick(mut live: Sim, script: &[(u64, Command)], ticks: u64) -> 
         let want = live.step(&commands);
         let got = loaded.step(&commands);
         assert!(!want.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "tick {t}: {:?}", want.events);
-        assert_eq!(got.events, want.events, "events of tick {t}");
         assert_eq!(got.view.digest, want.view.digest, "digest of tick {t}");
+        assert_eq!(got.events, want.events, "events of tick {t}");
         assert!(got == want, "view of tick {t}");
         events.extend(want.events);
         loaded = reload(&loaded);
@@ -166,7 +166,7 @@ fn a_craft_built_cloaked_says_that_its_cloak_starts() {
     let yard = put(&mut sim, "fx_yard", 0, at(0, 0));
     let what = sim.content().unwrap().key("fx_new").unwrap();
     let (_, events) = saved_on_every_tick(sim, &[order(0, 0, Order::Build { builder: yard, what, at: None })], 60);
-    let built = events.iter().find_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).expect("built");
+    let built = events.iter().find_map(|e| match e { SimEvent::Built { id, .. } => Some(*id), _ => None }).expect("built");
     assert!(cloaks(&events, built));
 }
 
