@@ -1,4 +1,4 @@
-# PR #0: The computer switches point defence on as the original does
+# PR #2720: The computer switches point defence on as the original does
 
 Until now the computer player of STA64 followed a rule of its own for point defence, in every game. In the originals it is one of the specials a craft chooses for itself, and STA64 now has it there too.
 
