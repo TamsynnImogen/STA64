@@ -556,10 +556,10 @@ impl State {
 
     /// Forgets the wait of `id`'s special in slot `gone` and switches it off; later slots move along.
     pub(super) fn vacate_slot(&mut self, id: EntityId, gone: u8) {
-        self.ready.retain_mut(|r| r.0 != id || a2::close_gap(&mut r.1, gone));
+        self.ready.retain_mut(|r| r.0 != id || super::a2::close_gap(&mut r.1, gone));
         if self.reflector_of(id).is_some() {
             self.edit_hold(id, |hold| {
-                hold.reflector = hold.reflector.and_then(|(slot, key)| Some((a2::slot_without(slot, gone)?, key)));
+                hold.reflector = hold.reflector.and_then(|(slot, key)| Some((super::a2::slot_without(slot, gone)?, key)));
             });
         }
     }
