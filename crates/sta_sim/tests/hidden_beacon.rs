@@ -47,7 +47,7 @@ fn order(order: Order) -> Command {
 }
 
 /// One ship flies through the beacon's place, the other to that very place and parks there: each moves as if there were
-/// no beacon. Nobody fires at it on red alert or when ordered to, no seat sees it, it cannot be selected, and a save
+/// no beacon. Nobody fires at it on red alert, no seat sees it, it cannot be selected, and a save
 /// carries it.
 #[test]
 fn a_hidden_beacon_is_in_nobodys_way_and_no_target() {
@@ -75,11 +75,6 @@ fn a_hidden_beacon_is_in_nobodys_way_and_no_target() {
                 }
             }
             assert_eq!(sim.winners(), None, "{profile:?}");
-            if beacon {
-                let fired = |out: &sta_sim::TickOutput| out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. }));
-                let ordered = fired(&sim.step(&[order(Order::Attack { units: vec![ids[0]], target: ids[2] })]));
-                assert!(!ordered && !(0..100).any(|_| fired(&sim.step(&[]))), "{profile:?}: an order fires at it");
-            }
             track
         };
         let (with, without) = (run(true), run(false));

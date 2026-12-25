@@ -519,7 +519,9 @@ fn only_hit_mode_zero_passes_over_a_hidden_craft() {
                 let shooter_id = spawn(&mut sim, shooter, 0, 0);
                 // Modes 3, 5 and 6 want the owner's own side, the others take an enemy.
                 let hidden = spawn(&mut sim, "beacon", u8::from(!matches!(mode, 3 | 5 | 6)), 100);
-                let shots = fired(&mut sim, shooter_id, 5).concat();
+                // A ship searches while its alert lets it fire.
+                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Alert(shooter_id, crate::command::AlertState::Red)) }]);
+                let shots = fired(&mut sim, shooter_id, 12).concat();
                 assert_eq!(shots.contains(&Target::Entity(hidden)), mode != 0, "{profile:?} {shooter} hitMode {mode}: {shots:?}");
             }
         }
