@@ -89,7 +89,7 @@
 //! `CheckDerelict`, S; M on the original), with its single health pool emptied
 //! in place of the shields ([`a1_empty_health`]).
 
-use sta_content::{ContentDb, UnitDef, WeaponDef};
+use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
 use super::damage::{SubsystemRow, Subsystems};
@@ -118,7 +118,15 @@ pub(crate) struct Ctx<'a> {
 /// `timed` `None` no hold is looked at (a mine's aim roll, see
 /// `docs/todo/mission-roots-engines-final.md`). Other profiles: none weighs.
 pub(crate) fn zero_weighs(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, id: EntityId) -> u8 {
-    if !db.profile().is_armada2() {
+    let one_at_zero_weighs = match db.profile() {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // It rolls its own locations (`a1_locate`).
+        Profile::Sta1Classic => false,
+        // Ours.
+        Profile::Native => false,
+    };
+    if !one_at_zero_weighs {
         return 0;
     }
     (0..5).filter(|&n| !timed.is_some_and(|(s, now)| match n {
@@ -467,7 +475,12 @@ impl crate::Sim {
     /// honor CraftCannotDie (read from the executable, static).
     pub(crate) fn a1_script_destroy(&mut self, id: sta_core::EntityId, system: Option<crate::command::Subsystem>) -> bool {
         use crate::command::Subsystem;
-        let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return false };
+        let Some(db) = self.content.as_deref() else { return false };
+        match db.profile() {
+            Profile::Sta1Classic => {}
+            // Their missions have no such call.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => return false,
+        }
         let Some(unit) = self.units.get_mut(id).filter(|unit| {
             matches!(unit.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
                 && !unit.flags.contains(UnitFlags::DYING)
@@ -723,12 +736,17 @@ pub(crate) fn armada_one_hit(
 /// Armada II-family engines drain only when the team-scaled `lifeSupportLoss` is positive;
 /// Armada I has no rate test, so its craft lose the flat part even at a rate of zero, and its
 /// crew stays fractional (read from the executables, static). Native follows Armada I.
-fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, profile: sta_content::Profile) {
+fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, profile: Profile) {
     let rate = def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport);
-    let no_rate_test = matches!(profile, sta_content::Profile::Native | sta_content::Profile::Sta1Classic);
-    if rate > Fixed::ZERO || no_rate_test {
+    if rate > Fixed::ZERO || super::system_rules::life_support_drains_at_a_zero_rate(profile) {
         let loss = percent_of(mul(rate, dt), now) + dt.min(Fixed::ONE);
-        if kill_crew(t, ctx, loss) && profile == sta_content::Profile::Sta1Classic && t.shields.max == Fixed::ZERO {
+        let empties_the_pool = match profile {
+            // Measured (`a1_empty_health`).
+            Profile::Sta1Classic => true,
+            // They have no such pool.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+        };
+        if kill_crew(t, ctx, loss) && empties_the_pool && t.shields.max == Fixed::ZERO {
             a1_empty_health(t);
         }
     }
@@ -802,7 +820,13 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
                     // Hazards also reach this path in Armada I. Like a weapon hit,
                     // destruction must be distinguished from a scripted switch-off
                     // so the system comes back online when fully repaired.
-                    if db.profile().is_original_game() {
+                    let remembered = match db.profile() {
+                        // Read from the executables, static.
+                        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+                        // Ours: such a system goes back on with its first mended point.
+                        Profile::Native => false,
+                    };
+                    if remembered {
                         ctx.subsystems.edit(t.id, |r| r.set_destroyed(n, true));
                     }
                     hull = now - hp;
