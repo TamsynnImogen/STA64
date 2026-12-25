@@ -3,13 +3,14 @@
 
 use super::{BTreeSet, Command, DEFEND_RADIUS, EntityId, Fixed, Foe, Order, OrderKey, Own, Role, SkirmishController, Tick, dist};
 use super::a1_goals::Geography;
+use super::rules::Planner;
 
 impl SkirmishController {
     pub(super) fn assign_a1_support(
         &mut self, tick: Tick, own: &[Own], foes: &[Foe], spare: &[Own], geography: &Geography, out: &mut Vec<Command>,
     ) -> BTreeSet<EntityId> {
         let mut assigned = BTreeSet::new();
-        if self.cfg.content.profile() != sta_content::Profile::Sta1Classic || spare.is_empty() {
+        if Planner::of(self.cfg.content.profile()) != Planner::ArmadaOne || spare.is_empty() {
             return assigned;
         }
         let (explore, escort) = (self.cfg.params.exploration, self.cfg.params.escorts);

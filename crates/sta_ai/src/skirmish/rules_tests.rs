@@ -1,0 +1,23 @@
+//! What each game gets. What a rule does in a running match is tested beside the code that asks for it.
+
+use sta_content::Profile::{self, *};
+
+use super::*;
+
+/// The games that pass `test`, in the order of [`Profile::ALL`].
+fn games(test: impl Fn(Profile) -> bool) -> Vec<Profile> {
+    Profile::ALL.into_iter().filter(|&p| test(p)).collect()
+}
+
+#[test]
+fn each_engine_runs_its_own_planner() {
+    assert_eq!(games(|p| Planner::of(p) == Planner::Plain), [Native]);
+    assert_eq!(games(|p| Planner::of(p) == Planner::ArmadaOne), [Sta1Classic]);
+    assert_eq!(games(|p| Planner::of(p) == Planner::Strategic), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+}
+
+#[test]
+fn the_hooks_and_roots_change_the_strategic_planner() {
+    assert_eq!(games(has_the_hooks_planner_changes), [Fo4, FleetOps4, Fo3]);
+    assert_eq!(games(|p| Tuning::of(p) == Tuning::Roots), [Fo4]);
+}
