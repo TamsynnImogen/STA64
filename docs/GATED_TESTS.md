@@ -28,7 +28,8 @@ SKIP: set STA64_TEST_ROOTS_INSTALL (needs a mod-family (Roots) install)
 map takes one the install has (`sta_testkit::a_map`) and skips when it has none. `STA64_GPU_TESTS=1` is the
 separate opt-in of the GPU tests; they stay off unless asked.
 
-The client's tests (`sta64`) take these variables only. The tests of other crates that have not moved to `sta_testkit`
+The client's tests (`sta64`) take these variables only, and fail when an old general one is set, so that a skip
+is not taken for a pass. The tests of other crates that have not moved to `sta_testkit`
 still read the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` themselves.
 
 ## Running the whole set before a release

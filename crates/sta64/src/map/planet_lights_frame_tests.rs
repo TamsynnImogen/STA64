@@ -56,7 +56,7 @@ fn drive(
         let want = std::env::var("STA64_TEST_PLANET").unwrap_or_default().to_ascii_lowercase();
         scenario.planet = planets
             .iter()
-            .find(|(c, b)| b.ground.len() == 2 && b.radius > 0.0 && view.unit(c.0).is_some() && b.ground_name.to_ascii_lowercase().contains(&want))
+            .find(|(c, b)| b.hemispheres() == 2 && b.radius() > 0.0 && view.unit(c.0).is_some() && b.ground_name().to_ascii_lowercase().contains(&want))
             .map(|(c, _)| c.0);
     }
     let Some(id) = scenario.planet else { return };
@@ -116,7 +116,7 @@ fn place_camera(
     let Some(id) = scenario.planet else { return };
     let Some((_, body, gt)) = planets.iter().find(|(c, _, _)| c.0 == id) else { return };
     let Some(key) = lights.iter().max_by(|a, b| a.1.illuminance.total_cmp(&b.1.illuminance)).map(|(t, _)| t.back().as_vec3()) else { return };
-    let radius = body.radius * gt.compute_transform().scale.x;
+    let radius = body.radius() * gt.compute_transform().scale.x;
     let centre = gt.translation();
     let eye = centre + key * scenario.side * radius * scenario.dist;
     let up = if key.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
@@ -212,7 +212,7 @@ fn colony_lights_frames_on_a_stock_map() {
     // The race to give the planet: the first with a `cityTextureName` (by ODF stem).
     let races = app.world().resource::<CityRaces>().clone();
     let want = std::env::var("STA64_TEST_RACE").unwrap_or_default().to_ascii_lowercase();
-    let race = races.by_stem.keys().find(|k| k.contains(&want)).cloned().expect("the install's races have a cityTextureName");
+    let race = races.stems().find(|k| k.contains(&want)).map(str::to_owned).expect("the install's races have a cityTextureName");
     app.world_mut().resource_mut::<Scenario>().race = race.clone();
     for _ in 0..120 {
         app.update();
@@ -270,7 +270,7 @@ fn colony_lights_frames_on_a_stock_map() {
                 app.update();
             }
             app.world_mut().resource_mut::<Scenario>().ticks = 0;
-            let drawn = app.world_mut().query::<&PlanetCities>().iter(app.world()).map(|c| c.drawn.pop).fold(f32::NAN, f32::max);
+            let drawn = app.world_mut().query::<&PlanetCities>().iter(app.world()).map(|c| c.drawn_population()).fold(f32::NAN, f32::max);
             eprintln!("{name} {pname}: drawn population {drawn}");
             // The camera on the key light's side sees the lit hemisphere, on the far side the dark one.
             for (side, sname) in [(1.0, "lit"), (-1.0, "dark")] {

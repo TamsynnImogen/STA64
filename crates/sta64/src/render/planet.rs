@@ -173,14 +173,32 @@ impl Material for PlanetMaterial {
 pub struct PlanetBody {
     materials: Vec<Handle<PlanetMaterial>>,
     /// The ground hemispheres' and the shell's materials, for recipe surfaces.
-    pub ground: Vec<Handle<PlanetMaterial>>,
+    ground: Vec<Handle<PlanetMaterial>>,
     shell: Option<Handle<PlanetMaterial>>,
-    pub ground_name: String,
+    ground_name: String,
     atmo_name: String,
     /// A recipe surface was applied: (ground has one, atmosphere has one, drift rad/s).
     applied: Option<(bool, bool, f32)>,
     /// The ground's radius, for the city layer (RND-12).
-    pub radius: f32,
+    radius: f32,
+}
+
+#[allow(dead_code)] // Read by `map`'s frame test only.
+impl PlanetBody {
+    /// How many ground hemispheres it has.
+    pub fn hemispheres(&self) -> usize {
+        self.ground.len()
+    }
+
+    /// The name of its ground texture.
+    pub fn ground_name(&self) -> &str {
+        &self.ground_name
+    }
+
+    /// The ground's radius.
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
 }
 
 /// Whether the Stock look is the one drawing planets. Apps without the profile resources (the front end's
@@ -791,7 +809,7 @@ pub struct CityRace {
 #[derive(Resource, Debug, Default, Clone)]
 pub struct CityRaces {
     by_key: std::collections::BTreeMap<String, CityRace>,
-    pub by_stem: std::collections::BTreeMap<String, CityRace>,
+    by_stem: std::collections::BTreeMap<String, CityRace>,
     /// `atmosphereTint` of the races that set it, by the same keys.
     tint_by_key: std::collections::BTreeMap<String, [f32; 3]>,
     tint_by_stem: std::collections::BTreeMap<String, [f32; 3]>,
@@ -847,6 +865,12 @@ impl CityRaces {
 
     pub fn load(vfs: &sta_vfs::Vfs, index: &sta_content::OdfIndex, races: &sta_content::Races) -> Self {
         Self::from_loader(races, sta_content::Profile::detect(vfs), &mut |name, version| index.load(vfs, name, version))
+    }
+
+    /// The ODF stems of the races with cities, in name order.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn stems(&self) -> impl Iterator<Item = &str> {
+        self.by_stem.keys().map(String::as_str)
     }
 
     pub fn get(&self, race: &str) -> Option<&CityRace> {
@@ -981,11 +1005,19 @@ struct CityLayer {
 #[derive(Component)]
 pub struct PlanetCities {
     layers: Vec<CityLayer>,
-    pub drawn: Drawn,
+    drawn: Drawn,
     /// The colony state has been seen once (the first sight snaps, see [`Drawn::snap`]).
     seen: bool,
     /// What the layers show now: race and the population's bits.
     painted: Option<(String, u32)>,
+}
+
+impl PlanetCities {
+    /// The population the lights are drawn at.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn drawn_population(&self) -> f32 {
+        self.drawn.pop
+    }
 }
 
 /// Alloc arrays by texture name (`PD_ECFRalloc1`), `None` for a miss. Cleared when the mount changes.

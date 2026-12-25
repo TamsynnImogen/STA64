@@ -105,9 +105,21 @@ pub fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// The old general variable that is set although the tests of `package` no longer read it: the client's crates. Other
+/// crates still have tests that do.
+fn old_variable(package: &str, set: impl Fn(&str) -> bool) -> Option<&'static str> {
+    ["STA64_TEST_INSTALL", "STA64_TEST_MOD"].into_iter().find(|v| package.starts_with("sta64") && set(v))
+}
+
 /// The install of `kind`, if the machine has one: the kind's variable. Prints nothing; [`install_with_mod`] and
-/// [`install`] print the skip line.
+/// [`install`] print the skip line. Fails in a client's test when an old general variable is set, so that nobody
+/// takes the skip for a pass.
 pub fn find(kind: Kind) -> Option<Found> {
+    // Cargo gives a test the name of its package.
+    let package = var("CARGO_PKG_NAME").unwrap_or_default();
+    if let Some(old) = old_variable(&package, |v| var(v).is_some()) {
+        panic!("{old} is not read by the client's tests any more: unset it and set {} (docs/GATED_TESTS.md)", kind.variable());
+    }
     if kind == Kind::Any {
         return Kind::ANY.iter().find_map(|k| find(*k));
     }
@@ -317,6 +329,14 @@ mod tests {
             assert_eq!(find(Kind::Evolution), None);
             assert_eq!(install(Kind::Evolution), None);
         }
+    }
+
+    #[test]
+    fn an_old_general_variable_is_reported_for_the_client_only() {
+        assert_eq!(old_variable("sta64", |v| v == "STA64_TEST_INSTALL"), Some("STA64_TEST_INSTALL"));
+        assert_eq!(old_variable("sta64_render", |v| v == "STA64_TEST_MOD"), Some("STA64_TEST_MOD"));
+        assert_eq!(old_variable("sta64", |_| false), None);
+        assert_eq!(old_variable("sta_content", |_| true), None);
     }
 
     #[test]

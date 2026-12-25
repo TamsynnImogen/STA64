@@ -649,6 +649,7 @@ fn switching_mod_after_exiting_a_match_and_starting_another_works() {
     assert!(!menu(&app).open);
 }
 
+/// The stock button panel's second row can be hidden with its "more" button; Esc (the menu key) opens
 /// the menu all the same, so the player never loses it.
 #[test]
 fn escape_opens_the_menu_while_the_button_panels_second_row_is_hidden() {
