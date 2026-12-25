@@ -73,6 +73,14 @@ impl SpecialAttack {
 }
 
 impl Scripted {
+    /// `id`'s special in slot `gone` has left: an ordered later one moves along. An order of the
+    /// special itself finds another weapon there and ends.
+    pub(crate) fn vacate_special_slot(&mut self, id: EntityId, gone: u8) {
+        if let Some(process) = self.special_attacks.get_mut(id) && process.slot > gone {
+            process.slot -= 1;
+        }
+    }
+
     pub(crate) fn a1_special_pending(&self, id: EntityId) -> bool {
         self.special_attacks.get(id).is_some()
     }

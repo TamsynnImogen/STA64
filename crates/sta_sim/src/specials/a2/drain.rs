@@ -149,12 +149,19 @@ impl Sim {
             }
             *energy = (*energy - cost).max(Fixed::ZERO);
         }
+        let full = self.regenerate_once(db, id, rate / ticks);
+        !full
+            && (cost == Fixed::ZERO || self.specials.energy_of(id).is_some_and(|e| e > Fixed::ZERO))
+    }
+
+    /// One tick of a regeneration weapon on the live unit `id`: its systems are repaired, and the hull and each
+    /// shield gain `gain`. Whether nothing is missing after it.
+    pub(in crate::specials) fn regenerate_once(&mut self, db: &ContentDb, id: EntityId, gain: Fixed) -> bool {
         self.a1_engineering(db, id, Fixed::ZERO);
         let u = self
             .units
             .get_mut(id)
             .expect("engineering repairs a live unit");
-        let gain = rate / ticks;
         u.hull[0] = add_capped(u.hull[0], gain, u.hull[1]);
         let count = if u.shields.directional { 4 } else { 1 };
         let caps = u.shields.caps();
@@ -162,9 +169,7 @@ impl Sim {
         for (now, cap) in pools.iter_mut().zip(caps) {
             *now = add_capped(*now, gain, cap);
         }
-        let full = u.hull[0] == u.hull[1] && pools.iter().zip(caps).all(|(&now, cap)| now == cap);
-        !full
-            && (cost == Fixed::ZERO || self.specials.energy_of(id).is_some_and(|e| e > Fixed::ZERO))
+        u.hull[0] == u.hull[1] && pools.iter().zip(caps).all(|(&now, cap)| now == cap)
     }
 }
 
