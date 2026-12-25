@@ -19,10 +19,16 @@
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
 //!   route needs another obstacle). The planner then takes the other side or
-//!   another route; one replan per order. A keep-out that would cut the goal
+//!   another route. A keep-out that would cut the goal
 //!   off where the plain route does not is dropped (it would close the only
 //!   way), and the craft keeps its route.
-//! - **End**: after a further [`GIVE_UP`] (40 s) with no progress the order
+//! - **Second replan**: a craft that made progress after its replan and is then pinned at another
+//!   place replans once more, after [`REPLAN`] again, round a keep-out there; it takes the place
+//!   of the first one. [`REPLANS`] per order, so two places that send a craft back and forth
+//!   cannot keep an order alive.
+//! - **Shared keep-outs**: craft held up at the same place plan round one keep-out
+//!   ([`Watchdog::shared_keep_out`]), so a crowd at a gap costs a grid or a few, not one each.
+//! - **End**: [`GIVE_UP`] (40 s) after the last replan with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
 //!   unless it already was). A craft the planner never measured ends after
@@ -86,6 +92,9 @@ use crate::{Sim, SimEvent, TICK_HZ};
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
+/// How often one order's route is planned again: at the first place the craft is pinned, and at a
+/// second one after it got past the first (STA64's tuning).
+const REPLANS: u8 = 2;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
 /// Units nearer than the least way left so far that count as progress: the margin the
@@ -120,12 +129,27 @@ pub(crate) struct Row {
     pub reported: bool,
     /// The centre of the replan's keep-out.
     pub keep_out: Vec3,
-    /// The tick of the replan; 0 before it (no order replans on tick 0).
+    /// The tick of the last replan; 0 before the first (no order replans on tick 0).
     pub replanned: u64,
     /// The keep-out's radius, the craft's body included (zero: none).
     pub keep_out_radius: Fixed,
     /// The tick the order began.
     pub born: u64,
+    /// The replans so far, at most [`REPLANS`].
+    pub replans: u8,
+    /// The centre of the craft's own keep-out, where it plans round another craft's
+    /// ([`Watchdog::shared_keep_out`]); the same as `keep_out` otherwise.
+    pub own_keep_out: Vec3,
+    /// The craft made progress of its own since the last replan (an excuse is none).
+    pub headway: bool,
+}
+
+/// A replan's keep-out: the one planned round and the centre of the craft's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeepOut {
+    centre: Vec3,
+    radius: Fixed,
+    own: Vec3,
 }
 
 /// The watch on a craft that closes in on `enemy` in an attack without a target. (The field order
@@ -265,6 +289,16 @@ impl Watchdog {
         }
     }
 
+    /// `id`'s goal was moved from `from` to `to` off a stopped object (`avoid::goal`): the same
+    /// order, so its clock and replans go on. The rule keeps the distance to the goal; the way left
+    /// may read a little longer after a turn, which a replan resets before an order can end. A
+    /// row for another target than `from` belongs to an earlier order.
+    pub(crate) fn goal_displaced(&mut self, id: EntityId, from: Vec3, to: Vec3) {
+        if let Some(r) = self.rows.get_mut(id).filter(|r| r.target == from) {
+            r.target = to;
+        }
+    }
+
     /// Whether some craft plans round a replan's keep-out.
     pub(crate) fn any_keep_out(&self) -> bool {
         self.keep_outs
@@ -279,7 +313,8 @@ impl Watchdog {
     }
 
     /// Note the way left for `id` flying to `target` at top speed `speed`. True when the
-    /// craft has made no progress for [`REPLAN`] and has not replanned yet.
+    /// craft has made no progress for [`REPLAN`] and may replan: for the first time, or again
+    /// after progress since the last replan.
     fn progress(&mut self, id: EntityId, target: Vec3, way: Fixed, speed: Fixed, tick: u64) -> bool {
         if let Some(c) = self.closing.get_mut(id) {
             if c.best == UNSET {
@@ -301,29 +336,56 @@ impl Watchdog {
         } else if way + threshold(speed) <= r.best {
             r.best = way;
             r.since = tick;
+            r.headway = true;
         }
-        r.replanned == 0 && tick.saturating_sub(r.since) >= REPLAN
+        let may = r.replans == 0 || (r.replans < REPLANS && r.headway);
+        may && tick.saturating_sub(r.since) >= REPLAN
     }
 
-    fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
+    fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<KeepOut>) {
         // The closing watch keeps its least way: a longer route is a jump of the way left, and
         // counted as one. Forgotten here, it would start over at every replan.
         if let Some(r) = self.rows.get_mut(id) {
             r.replanned = tick.max(1);
+            r.replans = r.replans.saturating_add(1);
+            r.headway = false;
             r.best = UNSET;
             r.since = tick;
-            if let Some((c, radius)) = keep_out {
-                r.keep_out = c;
-                r.keep_out_radius = radius;
+            // Without a new one the last stays: the way round it is the way the craft is on.
+            if let Some(k) = keep_out {
+                r.keep_out = k.centre;
+                r.own_keep_out = k.own;
+                r.keep_out_radius = k.radius;
                 self.keep_outs = true;
             }
         }
     }
 
+    /// The keep-out for `id` at `pos`, flying to `target`: `own`, or the one another craft already
+    /// plans round at the same place (within a quarter of its radius, so it covers nearly the same).
+    /// Craft held up together so share one planner grid, of which the cache holds a few only,
+    /// instead of one each. Never the one `id` planned round until now: that did not free it.
+    fn shared_keep_out(&self, id: EntityId, pos: Vec3, target: Vec3, own: (Vec3, Fixed), cell: Fixed) -> KeepOut {
+        let (centre, radius) = own;
+        let last = self.rows.get(id).filter(|r| r.replans > 0).map(|r| r.keep_out);
+        let shared = self
+            .rows
+            .iter()
+            .filter(|(other, r)| *other != id && r.keep_out_radius == radius && Some(r.keep_out) != last)
+            .map(|(_, r)| r.keep_out)
+            .find(|&c| flat_dist_xz(c, centre) <= radius / Fixed::from_int(4) && flat_dist_xz(c, pos) > radius + cell && flat_dist_xz(c, target) > radius + cell);
+        KeepOut { centre: shared.unwrap_or(centre), radius, own: centre }
+    }
+
     /// Drop the keep-out of `id` (it would close the only way to the goal); the replan stands.
+    /// Another craft's gives way to the craft's own first, which the next tick tries.
     pub(crate) fn drop_keep_out(&mut self, id: EntityId) {
         if let Some(r) = self.rows.get_mut(id) {
-            r.keep_out_radius = Fixed::ZERO;
+            if r.keep_out == r.own_keep_out {
+                r.keep_out_radius = Fixed::ZERO;
+            } else {
+                r.keep_out = r.own_keep_out;
+            }
         }
         self.refresh_keep_outs();
     }
@@ -449,7 +511,7 @@ impl Sim {
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 _ => {
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick };
+                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
@@ -509,7 +571,7 @@ impl Sim {
         if !self.watchdog.progress(id, target, way, speed, self.clock) {
             return;
         }
-        let keep_out = cell.and_then(|cell| keep_out(pos, aim, target, body, cell));
+        let keep_out = cell.and_then(|cell| Some(self.watchdog.shared_keep_out(id, pos, target, keep_out(pos, aim, target, body, cell)?, cell)));
         self.watchdog.replan(id, self.clock, keep_out);
     }
 }

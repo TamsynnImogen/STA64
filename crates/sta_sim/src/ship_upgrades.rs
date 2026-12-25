@@ -75,6 +75,13 @@ impl ShipUpgrades {
         upgrades
     }
 
+    #[cfg(test)]
+    pub(crate) fn of_team(owner: PlayerId, effect: Effect, multiplier: Fixed) -> Self {
+        let mut upgrades = Self::default();
+        upgrades.set(owner, effect, 1, multiplier);
+        upgrades
+    }
+
     fn set(&mut self, owner: PlayerId, effect: Effect, tier: u32, multiplier: Fixed) {
         let value = &mut self.0.entry(owner).or_default()[effect as usize];
         // Stock applies the latest constructed pod at a tier. Some Fleet

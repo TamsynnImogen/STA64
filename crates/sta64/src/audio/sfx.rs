@@ -237,7 +237,7 @@ impl Hearing {
 /// sight each frame only; stock Armada II starts none then and ends a running one (both read, static). Armada I and
 /// Native keep STA64's rule: none starts.
 pub(super) fn plays_on_unheard(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// One sound wanted this frame.
@@ -275,7 +275,7 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
         return None;
     }
     old.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| {
-        w.class.0 == "fusingweapon"
+        w.launcher_in(&["fusingweapon"])
             && (w.stock_object.as_deref().is_some_and(|fused| fused.eq_ignore_ascii_case(&new.odf))
                 || matches!(&w.federation, Some(sta_content::def::FederationWeaponDef::Integrate { combined, .. })
                     if combined.eq_ignore_ascii_case(&new.odf)))
@@ -839,7 +839,8 @@ mod tests {
             for w in fake.weapons() {
                 b = b.weapon(w.clone());
             }
-            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "fusingweapon", sta_content::WeaponKind::Beam);
+            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "phaser", sta_content::WeaponKind::Beam);
+            fuse.launcher = sta_content::ClassLabel::new("fusingweapon");
             fuse.stock_object = Some(fused.to_owned());
             fuse.sounds.off = Some("fuse_off.wav".to_owned());
             b = b.weapon(fuse);

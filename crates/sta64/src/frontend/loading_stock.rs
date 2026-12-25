@@ -88,8 +88,7 @@ const DEFAULT_BAR_ALPHA: f32 = 1.0;
 /// Armada II opens it, so under their profiles a mounted copy is ignored (read from the
 /// executables, static).
 pub fn profile_reads_loadscreen(profile: sta_content::Profile) -> bool {
-    use sta_content::Profile;
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// The bar's look and place.

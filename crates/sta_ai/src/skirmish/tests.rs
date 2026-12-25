@@ -1697,50 +1697,84 @@ fn a_saved_stall_count_carries_on_after_loading() {
     assert_eq!(restored.plan_cursor.floor, 2);
 }
 
+/// The craft the yard is ordered to build with this team crew, these officers (`[used, limit]`) and this build list.
+/// A cruiser takes 10 officers, a frigate 5, each 100 crew.
+fn craft_ordered(profile: Profile, crew: i32, officers: [i32; 2], list: &[&str]) -> Vec<String> {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+    for mut unit in fake.units().cloned() {
+        if unit.odf == "fx_frigate" || unit.odf == "fx_cruiser" {
+            unit.crew = Fixed::from_int(100);
+            unit.build.officers = Fixed::from_int(if unit.odf == "fx_cruiser" { 10 } else { 5 });
+        }
+        b = b.unit(unit);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let key = |name| db.key(name).unwrap();
+    let mut cfg = SkirmishConfig {
+        player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
+        enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
+    };
+    cfg.params.miners = 1;
+    cfg.params.build_list = list.iter()
+        .map(|unit| BuildItem { unit: unit.to_string(), count: Fixed::ONE, base: None, max: None, tech_level: None })
+        .collect();
+    let me = PlayerView {
+        crew: Some(Fixed::from_int(crew)), id: P0, team: TeamId(0), resources: vec![Fixed::from_int(10_000); 4],
+        officers: officers.map(Fixed::from_int), eliminated: false, relations: Vec::new(),
+    };
+    let unit = |id, def| sta_sim::view::UnitView {
+        id: EntityId(id), def, owner: P0, pos: Vec3::ZERO,
+        heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        crew: None, energy: None, autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+    };
+    let units = vec![unit(1, key("fx_station")), unit(4, key("fx_miner")), unit(5, key("fx_yard"))];
+    let mut ai = SkirmishController::new(cfg);
+    let mut out = Vec::new();
+    ai.plan(&WorldView { units, ..WorldView::default() }, &me, &mut out, true);
+    out.iter().filter_map(|c| match c.kind {
+        CommandKind::Order(Order::Build { builder: EntityId(5), what, .. }) => db.name(what).map(str::to_string),
+        _ => None,
+    }).collect()
+}
+
 /// The Armada II family's builds take the team crew with the other costs, so a yard does not order
 /// a craft whose `crewCost` the team crew (less what waiting jobs hold back) cannot cover. Native
 /// takes no crew for a build.
 #[test]
 fn a_yard_orders_no_craft_the_team_crew_cannot_cover() {
-    let ordered = |profile: Profile, crew: i32| {
-        let fake = sta_content::fake::db();
-        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
-        for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
-        for mut unit in fake.units().cloned() {
-            if unit.odf == "fx_frigate" || unit.odf == "fx_cruiser" {
-                unit.crew = Fixed::from_int(100);
-            }
-            b = b.unit(unit);
-        }
-        let db = Arc::new(b.build().unwrap());
-        let key = |name| db.key(name).unwrap();
-        let mut cfg = SkirmishConfig {
-            player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
-            enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
-        };
-        cfg.params.miners = 1;
-        let me = PlayerView {
-            crew: Some(Fixed::from_int(crew)), id: P0, team: TeamId(0), resources: vec![Fixed::from_int(10_000); 4],
-            officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
-        };
-        let unit = |id, def| sta_sim::view::UnitView {
-            id: EntityId(id), def, owner: P0, pos: Vec3::ZERO,
-            heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO,
-            hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
-            crew: None, energy: None, autonomy: None,
-            flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
-        };
-        let units = vec![unit(1, key("fx_station")), unit(4, key("fx_miner")), unit(5, key("fx_yard"))];
-        let mut ai = SkirmishController::new(cfg);
-        let mut out = Vec::new();
-        ai.plan(&WorldView { units, ..WorldView::default() }, &me, &mut out, true);
-        out.iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Build { builder: EntityId(5), .. }))).count()
-    };
+    let ordered = |profile, crew| craft_ordered(profile, crew, [0; 2], &[]).len();
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert_eq!(ordered(profile, 50), 0, "{profile:?}: 50 crew cover no 100-crew craft");
         assert!(ordered(profile, 1_000) > 0, "{profile:?}");
     }
     assert!(ordered(Profile::Native, 50) > 0, "Native builds take no crew");
+}
+
+/// What needs more officers than are free is not ordered, so the seat does not repeat an order the match refuses.
+#[test]
+fn a_yard_orders_no_craft_the_officers_cannot_cover() {
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let ordered = |used| craft_ordered(profile, 1_000, [used, 100], &[]).len();
+        assert!(ordered(95) > 0, "{profile:?}: five officers are free");
+        assert_eq!(ordered(96), 0, "{profile:?}: four officers are free");
+        assert_eq!(ordered(100), 0, "{profile:?}: none is free");
+        assert!(!craft_ordered(profile, 1_000, [0; 2], &[]).is_empty(), "{profile:?}: no limit");
+    }
+}
+
+/// With a build list the yard waits for the row it works on, as for one it cannot pay (read from the executable,
+/// static, for the Armada II family): it does not go on to a later row that has room.
+#[test]
+fn a_yard_waits_with_its_list_until_officers_are_free() {
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let ordered = |used| craft_ordered(profile, 1_000, [used, 100], &["fx_cruiser", "fx_frigate"]);
+        assert!(ordered(94).is_empty(), "{profile:?}: room for the frigate alone");
+        assert_eq!(ordered(90), ["fx_cruiser"], "{profile:?}");
+    }
 }
 
 #[test]
@@ -1808,6 +1842,57 @@ fn check_last_socket(profile: sta_content::Profile, first: &str) {
     let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(setup.content.clone())).unwrap();
     let b = lab(&mut loaded, 1400.);
     assert_eq!(plan(&mut ai, &mut loaded, &events).0, [(b, key("second"))]);
+}
+
+/// A planet a construction ship is on its way to is taken: the next one goes to the other planet, and a third to none.
+#[test]
+fn construction_ships_go_to_a_planet_each_for_an_orbital_station() {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(fake.features().clone());
+    for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in fake.units().cloned() { b = b.unit(unit); }
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.race = "fx".into();
+    rig.build.list = vec![DefRef::new("fx_orbital")];
+    let mut orbital = sta_content::UnitDef::new("fx_orbital", "p_mining");
+    orbital.orbit_time = Some(Fixed::from_int(120));
+    let mut world = sta_content::UnitDef::new("fx_world", "planet");
+    world.radius = Fixed::from_int(200);
+    world.can_have_orbital_station = true;
+    let db = Arc::new(b.unit(rig).unit(orbital).unit(world).build().unwrap());
+    let key = |name| db.key(name).unwrap();
+    let mut cfg = SkirmishConfig {
+        player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
+        enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
+    };
+    cfg.params.miners = 0;
+    cfg.params.build_list = vec![BuildItem { unit: "fx_orbital".into(), count: Fixed::from_int(3), base: None, max: None, tech_level: None }];
+    let me = PlayerView {
+        crew: None, id: P0, team: TeamId(0), resources: vec![Fixed::from_int(10_000); 4],
+        officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
+    };
+    let unit = |id, def, owner, x: i32| sta_sim::view::UnitView {
+        id: EntityId(id), def, owner, pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        crew: None, energy: None, autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+    };
+    let mut units = vec![
+        unit(1, key("fx_station"), P0, 0), unit(2, key("fx_world"), sta_sim::world::NEUTRAL, 1000), unit(3, key("fx_world"), sta_sim::world::NEUTRAL, 3000),
+    ];
+    let mut ai = SkirmishController::new(cfg);
+    // One construction ship more at every plan.
+    let sent: Vec<Vec<i32>> = (4..7).map(|id| {
+        units.push(unit(id, key("fx_rig"), P0, 0));
+        let mut out = Vec::new();
+        ai.plan(&WorldView { units: units.clone(), ..WorldView::default() }, &me, &mut out, true);
+        out.iter().filter_map(|c| match c.kind {
+            CommandKind::Order(Order::Build { builder, at: Some(at), .. }) if builder == EntityId(id) => Some(at.x.to_f32().round() as i32),
+            _ => None,
+        }).collect()
+    }).collect();
+    assert_eq!(sent, [vec![1000], vec![3000], vec![]]);
 }
 
 /// The AI build step of the Armada II family (computer players only): a craft class with

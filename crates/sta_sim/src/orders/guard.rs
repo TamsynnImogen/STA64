@@ -328,6 +328,13 @@ impl Sim {
         }
     }
 
+    /// The object `ward` left the world: its guards end now, so none is saved with a ward that is gone.
+    pub(crate) fn end_guards_of(&mut self, ward: EntityId) {
+        for (guard, _) in self.scripted.guards().into_iter().filter(|&(_, of)| of == ward) {
+            self.end_guard(guard);
+        }
+    }
+
     /// The ward is gone: the guard stops where it is.
     fn end_guard(&mut self, id: EntityId) {
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);

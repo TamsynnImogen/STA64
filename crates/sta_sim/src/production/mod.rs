@@ -111,6 +111,19 @@ pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -
     orbit + orbit / Fixed::from_int(4) + crate::arrive_distance()
 }
 
+/// How close a craft flying at `speed` must come to a point beside a solid for it to count as
+/// arrived there: [`deploy_reach`], or where its own movement `model` stops it. The smooth model
+/// (SIM-15) and Armada I's end an order within `tooCloseToTurn` of its point once the craft is slow
+/// enough; one that had to come nearer would stand there for good. A faster craft is still braking
+/// and flies on, so that it ends no farther from its point than in open space.
+pub(crate) fn arrival_reach(stats: &crate::MoveStats, model: crate::kinematics::Model, speed: Fixed) -> Fixed {
+    let reach = deploy_reach(stats, model);
+    match model.arrival_speed(stats) {
+        Some(slow) if speed < slow => reach.max(stats.too_close_to_turn),
+        _ => reach,
+    }
+}
+
 /// Gap kept between a rig and the footprint of the structure it builds, units.
 pub const STAND_GAP: i32 = 10;
 
@@ -768,7 +781,6 @@ impl Production {
                 // An orbital station replaces the site rule with the orbit's:
                 // the sim snaps the cursor point to the planet's slot.
                 let mut outward = None;
-                let mut parent_planet = None;
                 let at = if db.unit(what).is_some_and(orbit::is_orbital) {
                     let (planets, mut orbiters) = orbit::from_entities(db, units);
                     orbiters.extend(
@@ -786,7 +798,6 @@ impl Production {
                     match orbit::snap(&planets, &orbiters, at) {
                         Ok(slot) => {
                             outward = Some(slot.heading);
-                            parent_planet = Some(slot.planet);
                             slot.at
                         }
                         Err(_) => return false,
@@ -794,21 +805,14 @@ impl Production {
                 } else {
                     site::aligned(db, what, at)
                 };
-                let skipped = |id| id == builder || Some(id) == parent_planet;
-                let obstacles = self.site_obstacles(db, units, skipped, regions.iter(), retained, depth);
-                // An orbital station must overlap its attachment planet. It
-                // still cannot encroach on another object, region or site.
-                let limits = if parent_planet.is_some() {
-                    None
-                } else {
-                    bounds
-                };
-                if site::check_candidate(
-                    limits,
-                    site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns)), depth),
-                    obstacles,
-                )
-                .is_err()
+                // The orbit asks for nothing but a free slot: no object, region or map edge refuses it.
+                if outward.is_none()
+                    && site::check_candidate(
+                        bounds,
+                        site::candidate(db, what, at, site::cardinal_heading(turns), depth),
+                        self.site_obstacles(db, units, |id| id == builder, regions.iter(), retained, depth),
+                    )
+                    .is_err()
                 {
                     return false;
                 }

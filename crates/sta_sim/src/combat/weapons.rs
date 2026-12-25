@@ -83,7 +83,7 @@ mod reach;
 mod reload;
 mod save;
 
-use super::{a1_area_cannon, a1_beam, casualty, damage, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
+use super::{a1_area_cannon, a1_beam, casualty, damage, effect_objects, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
 use arcs::projectile_facing;
 use beams::beam_holds;
 use reload::{fleet_ops_cycle, scaled};
@@ -91,8 +91,9 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
+pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
-pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
+pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
 pub(super) use reload::draw;
@@ -169,8 +170,10 @@ pub fn armed(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// measured: Armada I, point defence and specials, which keep their rules).
 pub const START_HOLD_TICKS: u64 = 2 * TICK_HZ as u64;
 
+/// The team upgrade on a shot that lands: the shooter's, while it is in the world. An effect object has no hull and
+/// counts all the same (the engine asks for the object and its team only; read from the executables, static).
 pub(crate) fn ordnance_damage_multiplier(units: &Entities, upgrades: &ShipUpgrades, shooter: EntityId) -> Fixed {
-    units.get(shooter).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
+    units.get(shooter).filter(|u| (u.hull[0] > Fixed::ZERO || u.hull[1] <= Fixed::ZERO) && !u.flags.contains(UnitFlags::DYING))
         .map_or(Fixed::ONE, |u| upgrades.multiplier(u.owner, Effect::WeaponDamage))
 }
 

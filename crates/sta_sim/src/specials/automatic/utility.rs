@@ -6,13 +6,13 @@ use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
 
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
-use crate::specials::rules::untargeted_area_launcher_asks_reach;
+use crate::specials::rules::untargeted_special_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
-use super::rules::scores_damage_specials;
+use super::rules::{POINT_DEFENCE_ALLIES, PointDefenceScore, free_ordnance_defence_always_on, point_defence_score, scores_damage_specials};
 
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
@@ -290,6 +290,29 @@ impl Sim {
         self.alerts.since_hit(unit.id, self.clock).is_some_and(|ticks| ticks < u64::from(TICK_HZ))
     }
 
+    /// The score of switching the point defence `weapon` of the caster on ([`point_defence_score`]).
+    ///
+    /// The Fleet Operations hooks' ordnance defence has a score of its own, which asks for a target (read from the
+    /// hooks, static). Such a weapon needs none, so the computer does not switch it on, but for one that costs nothing
+    /// in Roots ([`free_ordnance_defence_always_on`]); one that needs a target is not modelled.
+    pub(super) fn point_defence_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rng: &mut crate::Rng) -> Option<Fixed> {
+        if weapon.ordnance_defence {
+            return (weapon.energy_cost == Fixed::ZERO && free_ordnance_defence_always_on(db.profile())).then_some(Fixed::ONE);
+        }
+        if combat.allies.len() < POINT_DEFENCE_ALLIES {
+            return None;
+        }
+        let hit = self.recently_attacked_for_special(combat.caster);
+        match point_defence_score(db.profile()) {
+            PointDefenceScore::NotChosen => None,
+            PointDefenceScore::HitOrEnemyPower if hit => Some(Fixed::from_f64(0.75)),
+            PointDefenceScore::HitOrEnemyPower => {
+                Some(combat.enemies.iter().fold(Fixed::ZERO, |sum, enemy| sum + attack_power(db, enemy)) / Fixed::from_int(2))
+            }
+            PointDefenceScore::DrawnAfterHit => hit.then(|| Fixed::from_f64(0.5) + score_draw(rng, 2)),
+        }
+    }
+
     /// The threatening, the shielded and the nearest enemy among those `keep` lets through. In the Armada II
     /// family no slot holds a derelict, unless the caster is on search and destroy or of the exempt race.
     fn enemy_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
@@ -298,6 +321,18 @@ impl Sim {
         let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
         let asked = crate::combat::rules::derelict_picks(db.profile()).specials_leave;
         combat.enemy_candidates_where(db, |enemy| keep(enemy) && !(asked && derelicts.spares(db, caster, enemy.id)))
+    }
+
+    /// [`Self::enemy_picks`] among the enemies not marked invalid for the caster's team, where the original measures
+    /// the nearest enemy's distance (read from the executable, static).
+    fn unmarked_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>) -> [Option<&'a Entity>; 3] {
+        self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, combat.caster.owner))
+    }
+
+    /// Whether the automatic choice may score `weapon`, which needs no target ([`untargeted_special_asks_reach`]).
+    fn untargeted_in_reach(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
+        !untargeted_special_asks_reach(db.profile())
+            || nearest_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2])
     }
 
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
@@ -310,6 +345,7 @@ impl Sim {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
         match data.kind {
+            Mines if !self.untargeted_in_reach(db, combat, weapon) => None,
             Mines if armada_one => Some((Fixed::ONE / Fixed::from_int(2), Target::None)),
             Mines if combat.allies.len() < combat.enemies.len() => Some((Fixed::ONE, Target::None)),
             Mines => Some(((enemy_count() / Fixed::from_int(4)).min(Fixed::ONE), Target::None)),
@@ -353,9 +389,7 @@ impl Sim {
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
-            if weapon.area_launcher && untargeted_area_launcher_asks_reach(db.profile())
-                && !nearest_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2])
-            {
+            if !matches!(rule.effect, A2Effect::Regeneration(_)) && !self.untargeted_in_reach(db, combat, weapon) {
                 return None;
             }
             return self.immediate_utility(db, combat, weapon, rule.effect, energy, rng).map(|score| (score, Target::None));
@@ -508,7 +542,7 @@ impl Sim {
         let energy_fraction = if max_energy > Fixed::ZERO { energy / max_energy } else { Fixed::ZERO };
         let min_energy = Fixed::from_f64(HOLDING_BEAM_MIN_ENERGY);
         let red = crate::combat::boarding::crew_red_status(db, self.unit_race(caster.id).unwrap_or(""));
-        if !matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
+        if !db.profile().is_fleet_ops4_family() {
             if energy_fraction < min_energy {
                 return None;
             }
@@ -554,7 +588,7 @@ impl Sim {
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
     fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         if let A2Effect::Stock(StockSpecial::NebulaFlux { .. }) = effect {
@@ -584,13 +618,13 @@ impl Sim {
     /// `threat /` [`THREAT_PEAK_DIVISOR`] once it is at least [`MIN_THREAT_PEAK`], and the weapon is cast
     /// there, at the map's middle height.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         let caster = combat.caster;
         let power = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
         let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
-        let [_, shielded, _] = self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
+        let [_, shielded, _] = self.unmarked_picks(db, combat);
         if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
             let peak = self.threat_peaks.of(caster.owner).filter(|peak| peak.threat >= Fixed::from_int(MIN_THREAT_PEAK))?;
             return Some((peak.threat / Fixed::from_int(THREAT_PEAK_DIVISOR), Target::Point(self.threat_peak_point(peak))));
@@ -638,7 +672,7 @@ impl Sim {
                 if enemy_power() <= allied_power() {
                     Fixed::from_f64(0.1)
                 } else {
-                    if self.enemy_picks(db, combat, |_| true)[1].is_some_and(|enemy| {
+                    if self.unmarked_picks(db, combat)[1].is_some_and(|enemy| {
                         self.is_derelict(enemy.id) == Some(true) || db.unit(enemy.def).is_some_and(|def| def.is_starbase)
                     }) {
                         return None;

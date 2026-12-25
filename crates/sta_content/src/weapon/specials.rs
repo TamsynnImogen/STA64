@@ -83,6 +83,11 @@ pub(super) const AREA_LAUNCHER_TARGETS: u32 = 20;
 /// with it in every game (read from the executables, static).
 const TRACTOR_TOW_DISTANCE: f64 = 60.0;
 
+/// A regeneration weapon's `regenModifier`: hull and shield points a second.
+pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {
+    Fixed::from_f64(r.num("regenModifier").unwrap_or(10.0).max(0.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn a2_special(
     launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, armada2: bool, file: &str,
@@ -110,9 +115,7 @@ pub(super) fn a2_special(
         ("hologen_weapon", Some("hologenerator")) if !a1 => A2Effect::HoloGenerator,
         ("toggleweapon", Some("tractor_bm")) => A2Effect::TractorBeam(Fixed::ZERO),
         ("selfdestruct", _) => A2Effect::SelfDestruct(l.fixed("radius").max(Fixed::ZERO)),
-        ("regeneration", _) => A2Effect::Regeneration(Fixed::from_f64(
-            l.num("regenModifier").unwrap_or(10.0).max(0.0),
-        )),
+        ("regeneration", _) => A2Effect::Regeneration(regeneration_rate(&mut l)),
         (_, Some("klingoncommandoteam")) => A2Effect::Commando(Fixed::ZERO),
         (_, Some("plasmacannon")) => A2Effect::Plasma,
         ("cannon", Some("phaser")) if l.flag("needTarget") == Some(true) => A2Effect::Damage,

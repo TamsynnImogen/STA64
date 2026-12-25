@@ -469,6 +469,13 @@ struct Foe {
     strength: Fixed,
 }
 
+/// What the planner holds back from the seat's means: stock per resource, team crew and officers.
+struct Reserve {
+    stock: Vec<Fixed>,
+    crew: Fixed,
+    officers: Fixed,
+}
+
 /// The skirmish AI of one seat.
 #[derive(Debug)]
 pub struct SkirmishController {
@@ -955,22 +962,23 @@ impl SkirmishController {
             total.iter().filter(|(k, _)| role_of(&db, **k) == role).map(|(_, n)| *n).sum()
         };
 
-        // What is held back: each resource, then the team crew. The Armada II family's builds take
+        // What is held back: each resource, the team crew and the officers. The Armada II family's builds take
         // the built class's `crewCost` from the team crew with the other costs, and start only when
         // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
         let seat = self.cfg.player;
         let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
-        let mut reserve = (vec![Fixed::ZERO; me.resources.len().max(4)], Fixed::ZERO);
-        let add = |reserve: &mut (Vec<Fixed>, Fixed), d: &sta_content::UnitDef| {
+        let mut reserve = Reserve { stock: vec![Fixed::ZERO; me.resources.len().max(4)], crew: Fixed::ZERO, officers: Fixed::ZERO };
+        let add = |reserve: &mut Reserve, d: &sta_content::UnitDef| {
             for (i, &c) in view.build_cost(seat, &d.build.cost).iter().enumerate() {
-                if i >= reserve.0.len() {
-                    reserve.0.resize(i + 1, Fixed::ZERO);
+                if i >= reserve.stock.len() {
+                    reserve.stock.resize(i + 1, Fixed::ZERO);
                 }
-                reserve.0[i] = reserve.0[i] + c;
+                reserve.stock[i] = reserve.stock[i] + c;
             }
             if let Some(crew) = crew_cost(d) {
-                reserve.1 = reserve.1 + crew;
+                reserve.crew = reserve.crew + crew;
             }
+            reserve.officers = reserve.officers + d.build.officers.max(Fixed::ZERO);
         };
         // Unless the game charges on queueing, what waits behind a yard's head
         // item is not paid for yet: keep that money out of reach.
@@ -983,17 +991,24 @@ impl SkirmishController {
                 }
             }
         }
-        let affordable = |def: ContentKey, reserve: &(Vec<Fixed>, Fixed)| -> bool {
+        // The planner counts officers like a resource: what needs more than are free waits (read from the
+        // executable, static, for the Armada II family; in the other games because the sim refuses it as well).
+        // `[0, 0]`: the match sets no limit (a limit of 0 with none in use looks the same). What needs none is never held up, as in the sim.
+        let officers_free = |d: &sta_content::UnitDef, reserve: &Reserve| {
+            let [used, limit] = me.officers;
+            d.build.officers <= Fixed::ZERO || me.officers == [Fixed::ZERO; 2] || d.build.officers <= limit - used - reserve.officers
+        };
+        let affordable = |def: ContentKey, reserve: &Reserve| -> bool {
             db.unit(def).is_some_and(|d| {
                 // The seat's handicapped cost, as the original's AI reads its needs (read from the
                 // executables, static).
                 view.build_cost(seat, &d.build.cost).iter().enumerate().all(|(i, &c)| {
                     c <= Fixed::ZERO
-                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.0.get(i).copied().unwrap_or(Fixed::ZERO) >= c
-                }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.1))
+                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.stock.get(i).copied().unwrap_or(Fixed::ZERO) >= c
+                }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.crew)) && officers_free(d, reserve)
             })
         };
-        let spend = |def: ContentKey, reserve: &mut (Vec<Fixed>, Fixed)| {
+        let spend = |def: ContentKey, reserve: &mut Reserve| {
             if let Some(d) = db.unit(def) {
                 add(reserve, d);
             }
@@ -1190,8 +1205,10 @@ impl SkirmishController {
             .filter(|o| matches!(o.role, Role::Rig | Role::Evolver) && o.finished && !o.welding
                 && !self.rig_jobs.contains_key(&o.id) && !self.queued.contains_key(&o.id))
             .collect();
-        // Orbit slots of planets, nearest to a rig first; each is used once.
+        // Orbit slots of planets, nearest to a rig first; each is used once. A rig on its way holds its slot, as in the
+        // match.
         let (planets, mut taken) = sta_sim::production::orbit::from_view(&db, view);
+        taken.extend(self.rig_jobs.values().filter(|(def, ..)| db.unit(*def).is_some_and(sta_sim::production::orbit::is_orbital)).map(|&(_, _, at)| at));
         let orbit_site = |taken: &[Vec3], from: Vec3| -> Option<Vec3> {
             let mut order: Vec<_> = planets.iter().collect();
             order.sort_by_key(|p| {
@@ -1277,7 +1294,7 @@ impl SkirmishController {
 
         let db = &self.cfg.content;
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
-            db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
+            db.profile().is_original_game()
         }) else {
             return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
@@ -1308,7 +1325,7 @@ impl SkirmishController {
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
-        let Some(rig) = view.unit(builder).filter(|_| matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)) else {
+        let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);
         };
         let radius = db.unit(rig.def).map_or(Fixed::ZERO, |def| def.radius);

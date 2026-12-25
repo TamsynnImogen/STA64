@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, FederationWeaponDef, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
-use super::weapon_at;
+use super::{close_gap, weapon_at_with};
 use crate::Sim;
 use crate::command::{Command, CommandKind, Order, Target};
 use crate::event::SimEvent;
@@ -106,11 +106,8 @@ impl Federation {
         self.fusions.iter().any(|f| f.ships.contains(&id))
     }
 
-    pub(super) fn valid(&self, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> bool {
-        let effect = |id, slot| {
-            let db = db?;
-            Some(weapon_at(db, db.unit(units.get(id)?.def)?, slot)?.2.effect)
-        };
+    /// `effect`: what the special in a unit's slot does.
+    pub(super) fn valid(&self, tick: Tick, units: &Entities, db: Option<&ContentDb>, effect: impl Fn(EntityId, u8) -> Option<A2Effect>) -> bool {
         self.gates.iter().all(|g| {
             g.until >= tick
                 && g.ends[0] != g.ends[1]
@@ -223,6 +220,24 @@ impl Sim {
             }
         }
         for fusion in removed_fusions {
+            self.clear_fusion_goals(fusion);
+        }
+    }
+
+    /// Closes the gate and ends the projection and the fusion `id` runs from its special in slot `gone`;
+    /// those of later slots move along.
+    pub(super) fn vacate_federation_slot(&mut self, id: EntityId, gone: u8) {
+        let state = &mut self.specials.a2.federation;
+        let gates: Vec<_> = state.gates.extract_if(.., |g| g.source == id && !close_gap(&mut g.slot, gone)).collect();
+        let projections: Vec<_> = state.projections.extract_if(.., |p| p.source == id && !close_gap(&mut p.slot, gone)).collect();
+        let fusions: Vec<_> = state.fusions.extract_if(.., |f| f.source == id && !close_gap(&mut f.slot, gone)).collect();
+        for end in gates.into_iter().flat_map(|gate| gate.ends) {
+            self.retire(end);
+        }
+        for projection in projections {
+            self.clear_projection(projection);
+        }
+        for fusion in fusions {
             self.clear_fusion_goals(fusion);
         }
     }
@@ -629,7 +644,7 @@ impl Sim {
     fn pay_gate_drain(&mut self, db: &ContentDb, gate: Gate) -> bool {
         let drain = self.units.get(gate.source)
             .and_then(|u| db.unit(u.def))
-            .and_then(|def| weapon_at(db, def, gate.slot))
+            .and_then(|def| weapon_at_with(db, def, gate.slot, self.specials.assimilated(gate.source)))
             .and_then(|(_, w, _)| match &w.federation {
                 Some(FederationWeaponDef::Gate { drain, .. }) => Some(*drain),
                 _ => None,
@@ -670,7 +685,7 @@ impl Sim {
         let Some((_, _, rule)) = self
             .units
             .get(fusion.source)
-            .and_then(|u| weapon_at(db, db.unit(u.def)?, fusion.slot))
+            .and_then(|u| weapon_at_with(db, db.unit(u.def)?, fusion.slot, self.specials.assimilated(u.id)))
         else {
             return false;
         };

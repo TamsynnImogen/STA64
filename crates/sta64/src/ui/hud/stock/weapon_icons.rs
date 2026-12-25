@@ -108,8 +108,7 @@ fn icon_rect(
 /// hooks read the key (Roots included); stock Armada II, Armada I and Native have no reader (read from
 /// the executable and the hooks, static).
 fn reads_icon_positions(profile: sta_content::Profile) -> bool {
-    use sta_content::Profile;
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 pub(super) fn weapon_stem(name: &str) -> &str {

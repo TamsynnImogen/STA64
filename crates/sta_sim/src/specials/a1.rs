@@ -2,7 +2,7 @@
 //! dispatch also covers the stock campaign variants and inherited definitions.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
+use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
@@ -552,6 +552,16 @@ impl State {
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
         self.holds.remove(id);
         self.ready.retain(|r| r.0 != id);
+    }
+
+    /// Forgets the wait of `id`'s special in slot `gone` and switches it off; later slots move along.
+    pub(super) fn vacate_slot(&mut self, id: EntityId, gone: u8) {
+        self.ready.retain_mut(|r| r.0 != id || super::a2::close_gap(&mut r.1, gone));
+        if self.reflector_of(id).is_some() {
+            self.edit_hold(id, |hold| {
+                hold.reflector = hold.reflector.and_then(|(slot, key)| Some((super::a2::slot_without(slot, gone)?, key)));
+            });
+        }
     }
 
     pub(crate) fn disabled_units(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -1169,7 +1179,7 @@ impl Sim {
         };
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
-        let goal = if data.kind == Kind::Mines && matches!(db.profile(), Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+        let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
             let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {

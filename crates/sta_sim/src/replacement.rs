@@ -896,7 +896,7 @@ impl Sim {
         // A manual activation the team cannot pay says its first lack under the Fleet Operations 4
         // and Roots hooks, and nothing is charged (read from the hooks, static; the 3.x hook is not
         // read). INTERIM: STA64 tests the free children before the costs, the hooks after them.
-        let says_refusal = manual && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
         let costs = self.economy.scaled_cost(source.owner, &options.cost);
@@ -975,7 +975,7 @@ impl Sim {
         // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
         // stock engine has the weapon or the key (read from the executables, static).
         let keeps_name = options.keep_name
-            && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
+            && !db.profile().is_stock_armada();
         let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
         // The first ship or station that takes the name.
         let mut named = None;
@@ -1037,8 +1037,12 @@ impl Sim {
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, heading) else { continue };
             first_spawned |= slot == 0;
             self.copy_preserved_weapons(db, &source, new);
-            if options.transfer_extra_weapons {
-                self.specials.copy_fleet_extra_weapons(id, new, self.clock);
+            if options.transfer_extra_weapons && let Some(def) = db.unit(key) {
+                self.specials.copy_fleet_extra_weapons(id, new, def, self.clock);
+                let gained: Vec<_> = self.specials.fleet_extra_weapons(new, self.clock).collect();
+                for weapon in gained {
+                    self.start_granted_wait(db, new, weapon);
+                }
             }
             self.link_replacement(new, source.def, original);
             let new_vessel = self.units.get(new).is_some_and(|unit| {
@@ -1160,7 +1164,7 @@ impl Sim {
             // `ignoreInterface` (4.x and Roots; the 3.x hook's group rule is not traced yet).
             self.events.push(SimEvent::Replaced { old: id, new: spawned[0], select: false });
             if options.select_mode != 2 {
-                let group = first_spawned && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                let group = first_spawned && db.profile().is_fleet_ops4_family()
                     && self.units.get(spawned[0]).and_then(|u| db.unit(u.def)).is_some_and(|def| !def.fleet_policy.ignore_interface);
                 self.events.push(SimEvent::ReplacementSelect { old: id, results: spawned.clone(), always: options.select_mode == 1, group });
             }
@@ -2330,6 +2334,49 @@ CrewCost = -30
                     assert_eq!(sim.specials.fleet_extra_weapons(output, until).count(), 0, "{profile:?}: and no more");
                 }
             }
+        }
+    }
+
+    /// A weapon the replacement takes over from a grant is a new one: it starts on its first wait.
+    #[test]
+    fn a_granted_weapon_waits_again_on_the_replacement() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let mut gun = WeaponDef::new("granted_gun", "phaser", WeaponKind::Beam);
+            gun.damage = Fixed::ONE;
+            gun.refire = 100;
+            gun.initial_shot_delay_modifier = Some(Fixed::ONE);
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", |_| {}, |builder| builder.weapon(gun));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let gun = db.key("granted_gun").unwrap();
+            sim.specials.add_fleet_extra_weapon(source, gun, sim.clock + 3000);
+            assert!(sim.specials.fleet_extra_ready(source, gun, sim.clock));
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert!(!sim.specials.fleet_extra_ready(output, gun, sim.clock + 90), "{profile:?}");
+            assert!(sim.specials.fleet_extra_ready(output, gun, sim.clock + 100), "{profile:?}");
+        }
+    }
+
+    /// A given weapon the replacement is built with is not given to it a second time.
+    #[test]
+    fn a_granted_weapon_the_replacement_is_built_with_is_not_carried_over() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let guns = |builder: sta_content::ContentBuilder| ["granted_gun", "other_gun"].into_iter()
+                .fold(builder, |builder, name| builder.weapon(WeaponDef::new(name, "phaser", WeaponKind::Beam)));
+            let built_in = |unit: &mut UnitDef| if unit.odf == "replace_result" {
+                unit.hardpoints.push(Hardpoint { weapon: DefRef::new("granted_gun"), node: "hp01".into(), arc: None });
+            };
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", built_in, guns);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let [gun, other] = ["granted_gun", "other_gun"].map(|name| db.key(name).unwrap());
+            for weapon in [gun, other] {
+                sim.specials.add_fleet_extra_weapon(source, weapon, sim.clock + 300);
+            }
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.specials.fleet_extra_weapons(output, sim.clock).collect::<Vec<_>>(), [other], "{profile:?}");
         }
     }
 

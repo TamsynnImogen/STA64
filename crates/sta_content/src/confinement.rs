@@ -183,7 +183,7 @@ pub(crate) fn resolve(
     let mut rules = ConfinementRules {
         capability: own
             .capability
-            .unwrap_or(profile != Profile::Native && represented),
+            .unwrap_or(profile.is_original_game() && represented),
         spatial,
         initial: own.initial.unwrap_or(initial),
         rearm: own.rearm.unwrap_or(

@@ -6,6 +6,39 @@
 
 use sta_content::Profile;
 
+/// Which of its weapons an effect object triggers by itself ([`super::effect_objects`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObjectTriggers {
+    Nothing,
+    /// All but the `special` ones.
+    NoSpecials,
+    /// All, `special` ones too, but the replacement weapons, which have a trigger of their own.
+    NoReplacements,
+}
+
+pub(crate) fn object_triggers(profile: Profile) -> ObjectTriggers {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => ObjectTriggers::Nothing,
+        // Its area cannon fires in `a1_area_cannon`.
+        Profile::Sta1Classic => ObjectTriggers::Nothing,
+        // Read from the executables, static; the hooks change nothing here.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => ObjectTriggers::NoSpecials,
+        // Read from the executable, static.
+        Profile::Fo4 => ObjectTriggers::NoReplacements,
+    }
+}
+
+/// Whether an ultritium burst does its damage by its ball's own weapon, and not by an area around the ball.
+pub(crate) fn ultritium_ball_fires(profile: Profile) -> bool {
+    match profile {
+        // Ours: its objects fire nothing, so the area stands in.
+        Profile::Native => false,
+        // Read from the executables, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// Whether a regular shot needs and takes special energy from its owner's pool
 /// ([`sta_content::WeaponDef::shot_energy`]).
 pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
