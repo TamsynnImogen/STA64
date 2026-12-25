@@ -272,6 +272,9 @@ impl Sim {
         let flows = model.flows_through_waypoints();
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
+        // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
+        // for a long time. Where no way is clear they hold, and the group's own watch soon gives them a route.
+        let led: Vec<EntityId> = if self.groups.is_empty() { Vec::new() } else { self.units.iter().map(|u| u.id).filter(|&id| self.is_formation_follower_following(id)).collect() };
         let mut held = Vec::new();
         let mut blocked = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
@@ -287,6 +290,7 @@ impl Sim {
                 Fixed::ZERO
             };
             let id = u.id;
+            let led = led.binary_search(&id).is_ok();
             let dock = self.economy.collision_dock_of(u.id);
             let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
             let volume = self.confinement.active_volume(u);
@@ -448,17 +452,49 @@ impl Sim {
                     hit = Some((s, c, r + ur + margin, o.shape()));
                 }
             }
-            let Some((_, c, ring, solid)) = hit else { continue };
+            // A craft slow enough for the flight model to end its order within `far` of its target.
+            let halts = !led && model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
+            // A point it flies to though no straight way there is clear: any on the map.
+            let may_fly = |point: Vec3| !led && volume.is_none_or(|v| !v.check(point, false).outside);
+            let Some((_, c, ring, solid)) = hit else {
+                // A point of the planner is only on the way. In a narrow way it can lie within `far`: a craft at
+                // rest would count it as reached and stand there, so it aims further on along the same bearing.
+                let on = away_from(p, t, far);
+                if halts && on != t && may_fly(on) && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real) {
+                    if t == real {
+                        held.push((u.id, real));
+                    }
+                    u.target = Some(on);
+                }
+                continue;
+            };
+            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
+            let stopped = |point: Vec3| {
+                // A small share of the way, at least a unit: the point may be far away.
+                let small = Fixed::from_int(1024);
+                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
+                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
+            };
             let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
                 Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far, aim),
                 Shape::Ellipse(ellipse) => ellipse_detours(p, dir, &ellipse.grown(ur + margin), t.y, far, aim)
                     .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far, aim)),
             };
+            let unstopped = |points: &[Vec3]| points.iter().copied().find(|&point| may_fly(point) && !stopped(point));
             let preferred = round((ux, uz), Aim::Beyond)[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
                 let [a, b] = round((ux, uz), Aim::Beyond);
+                let leads = || {
+                    // The leg only skims the blocker: its closest approach
+                    // to the centre stays within a couple of units of the
+                    // contact distance (never through it to the far side).
+                    let (cx, cz) = (c.x - p.x, c.z - p.z);
+                    let s = (cx * ux + cz * uz).max(Fixed::ZERO).min(len);
+                    let (qx, qz) = (cx - ux * s, cz - uz * s);
+                    (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin && legal_target(&volume, t, t, ur, &solids)
+                };
                 [a, b].into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids))
                     // The way to a point beyond the tangent point cuts into the ring, near a large
                     // solid by more than the margin. The way to the tangent point itself keeps the
@@ -471,22 +507,15 @@ impl Sim {
                     // craft resting against the field: its chord to a point
                     // on the ring dips a hair inside the contact distance).
                     // Separation keeps it out of the solid.
-                    .or_else(|| {
-                        // The leg only skims the blocker: its closest approach
-                        // to the centre stays within a couple of units of the
-                        // contact distance (never through it to the far side).
-                        let away = {
-                            let (cx, cz) = (c.x - p.x, c.z - p.z);
-                            let s = (cx * ux + cz * uz).max(Fixed::ZERO).min(len);
-                            let (qx, qz) = (cx - ux * s, cz - uz * s);
-                            (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin
-                        };
-                        (legal_target(&volume, p, t, ur, &solids)
-                            || (away && legal_target(&volume, t, t, ur, &solids)))
-                            .then_some(t)
-                    })
+                    .or_else(|| (legal_target(&volume, p, t, ur, &solids) || leads() && !stopped(t)).then_some(t))
+                    // In a curved gap no straight leg as long as a detour keeps clear of both sides.
+                    // Inside the map the craft flies one all the same, as a craft without a map edge
+                    // does; first a way that no station it touches stops.
+                    .or_else(|| unstopped(&[a, b]))
+                    .or_else(|| leads().then_some(t))
+                    .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))
             } else { Some(preferred) };
-            // Otherwise no checked route serves the order: the craft holds
+            // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
             let Some(target) = target else {
                 hold(u, real, &mut held, &mut blocked);
@@ -498,10 +527,17 @@ impl Sim {
                 target
             } else {
                 let pushed = away_from(p, target, far);
-                // The pushed point must be as legal as the one it replaces.
-                match volume {
-                    Some(v) if pushed != target && !crate::boundary::contact::legal_target(&v, p, pushed, ur, &solids) => target,
-                    _ => pushed,
+                // The pushed point must be as legal as the one it replaces, unless the craft would
+                // stand at that one: then being inside the map is enough, and where a station it
+                // touches stops the way there (a contact point lies ahead of it), a detour does better.
+                let legal = |point: Vec3| volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, point, ur, &solids));
+                if pushed == target || legal(pushed) {
+                    pushed
+                } else if halts {
+                    let [a, b] = round((ux, uz), Aim::Beyond);
+                    unstopped(&[pushed, a, b]).unwrap_or(if may_fly(pushed) { pushed } else { target })
+                } else {
+                    target
                 }
             };
             u.target = Some(target);

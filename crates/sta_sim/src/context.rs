@@ -1,5 +1,5 @@
 //! Context orders: what a player's right-click on a unit means for the
-//! selection (UI-14). The client's input (`sta64::input`) and the bench's
+//! selection (UI-14). The client's input (`sta64_ui::input`) and the bench's
 //! `rclick` both ask [`context_order`], so the rule lives once, here.
 //!
 //! The rule is the originals' group vote (stock Armada II 1.1 and Fleet
