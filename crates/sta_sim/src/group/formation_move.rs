@@ -254,6 +254,13 @@ impl Sim {
                 let slot_point = self.confinement.active_volume(u).map_or(slot_point, |v| v.check(slot_point, true).position);
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
+                // Without a goal and within `tooCloseToTurn` of its place beside a leader that has arrived: it
+                // has arrived too (Armada II family: read from the executable, static; Armada I: STA64's own).
+                // Sent again it would end its move at once, over and over, and never be done. Near as its
+                // flight model measures its arrival.
+                if leader_idle && u.target.is_none() && m.state.solo_target.is_none() && crate::kinematics::way_to_rest(u, slot_point) < arrive {
+                    continue;
+                }
 
                 // INTERIM (STA64's own G6 return rule): rejoin formation
                 // following once back within `stuck_near_distance` of the live
@@ -321,5 +328,66 @@ impl Sim {
         }
         steered.sort_unstable();
         self.route_formation_followers(wells, &steered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sta_content::{BorgFlight, BorgLinear, ContentDb, FlightControl, MoveStats, Profile, UnitDef};
+    use sta_core::{EntityId, Fixed, PlayerId, Vec3};
+
+    use crate::WorldSource;
+    use crate::command::{Command, CommandKind, MoveMode, Order};
+    use crate::movement::approach_tests;
+
+    /// A follower without a goal near its place beside a leader that has arrived is done, also while
+    /// another member holds the group together; pushed away from it, it flies back. With Borg flight
+    /// control, which does not look at its orders every tick, so that a goal set again shows.
+    #[test]
+    fn a_follower_at_rest_near_its_place_has_arrived() {
+        let fx = Fixed::from_int;
+        let v = |x: i32, z: i32| Vec3 { x: fx(x), y: Fixed::ZERO, z: fx(z) };
+        let mut u = UnitDef::new("fx_box", "craft");
+        u.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 1.0);
+        u.movement.too_close_to_turn = fx(60);
+        u.movement.control = FlightControl::Borg;
+        let linear = BorgLinear { braccel_control_stiffness: fx(4), front_back_inertia: fx(5), too_slow_to_turn: fx(4) };
+        u.movement.borg = Some(BorgFlight { sets: [linear; 2], max_rotation_speed: Fixed::ONE, rotation_acceleration: fx(2), rotation_stiffness: fx(2) });
+        u.hull = fx(1000);
+        u.radius = fx(30);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(u).build().unwrap();
+        let mut sim = approach_tests::sim(db);
+        let ship = sim.content().unwrap().key("fx_box").unwrap();
+        let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 300, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        let order = Order::Move { units: ids.clone(), to: v(300, 6000), queue: false, mode: Some(MoveMode::Formation) };
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
+        // The leader has lost its goal far from the ordered point, so the group stays together.
+        let g = sim.group_of(ids[0]).unwrap().clone();
+        sim.set_target(g.leader, None);
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        let leader = sim.units.get(g.leader).unwrap();
+        let (at, heading) = (leader.pos, leader.heading);
+        let followers: Vec<_> = g.members.iter().filter(|m| m.entity != g.leader).collect();
+        let (member, under_way) = (followers[0], followers[1].entity);
+        let from = g.leader_member().offset;
+        let rot = super::rotate_offset(Vec3 { x: member.offset.x - from.x, y: Fixed::ZERO, z: member.offset.z - from.z }, heading);
+        let mut goals = |off: i32, height: i32| {
+            let u = sim.units.get_mut(member.entity).unwrap();
+            u.pos = Vec3 { x: at.x + rot.x + fx(off), y: at.y + fx(height), z: at.z + rot.z };
+            (u.speed, u.target) = (Fixed::ZERO, None);
+            let sent = (0..10).filter(|_| {
+                sim.units.get_mut(under_way).unwrap().pos = v(-3000, 0);
+                sim.step(&[]);
+                sim.units.get(member.entity).unwrap().target.is_some()
+            });
+            let sent = sent.count();
+            assert!(sim.group_of(member.entity).is_some(), "still one group");
+            sent
+        };
+        assert_eq!(goals(40, 0), 0, "in its place");
+        assert!(goals(90, 0) > 0, "away from it");
+        assert!(goals(0, 90) > 0, "above it");
     }
 }
