@@ -542,7 +542,7 @@ fn a_craft_parked_at_a_crowded_base_stays_parked() {
         let (mut sim, _) = idle_at_base(profile, &[]);
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let cruiser = db.key("fx_cruiser").unwrap();
-        let next = |sim: &Sim| sim.open_spot(&db, cruiser, EntityId::NONE, Vec3::ZERO);
+        let next = |sim: &Sim| sim.open_spot_among(&db, cruiser, EntityId::NONE, Vec3::ZERO, sim.spots_taken(&db, EntityId::NONE));
         // The inner rings and the first row of the fourth are taken: out of the arrival range of the site itself.
         let others: Vec<EntityId> = (0..32).map(|_| {
             let at = next(&sim);
