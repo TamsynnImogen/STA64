@@ -454,7 +454,7 @@ impl Cache {
             return e.1;
         }
         self.searches += 1;
-        let mut f = grid.field(goal);
+        let mut f = grid.field(goal, start);
         f.settle(grid, start);
         let f = Arc::new(f);
         self.fields.insert(0, (id, f.clone()));
