@@ -68,7 +68,7 @@ use crate::world::{Entities, Fnv, Table};
 use crate::Sim;
 
 /// Minimum formation scale radius, world units: the floor on the largest member's
-/// radius (read from the executable, static; moves into `sta_content::GroupRules` under G12).
+/// radius (read from the executables, static, stock Armada II and Roots; moves into `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
