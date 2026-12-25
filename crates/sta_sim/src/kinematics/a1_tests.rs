@@ -183,6 +183,20 @@ fn rate_at(v: f64) -> f64 {
     num(a1::full_turn_rate(&play(), f(v))).to_degrees()
 }
 
+/// A craft on a detour has no queued legs, but the end of its whole course still decides on warp.
+#[test]
+fn a_craft_on_a_detour_keeps_warp_on_a_long_course() {
+    let top = |end: Option<Vec3>| {
+        let mut stats = class(A.0, A.1);
+        stats.too_close_for_warp = f(1000.0);
+        let mut u = craft(stats);
+        u.target = Some(pt(0.0, 900.0));
+        (0..240).map(|_| { a1::step(&mut u, &params(), &[], end, None, None); num(u.speed) }).fold(0.0, f64::max)
+    };
+    assert!(top(None) < 1.05 * IMPULSE, "a short course is flown at impulse");
+    assert!(top(Some(pt(0.0, 4000.0))) > 1.2 * IMPULSE, "a long one at warp");
+}
+
 #[test]
 fn cruise_is_the_ships_own_warp_speed_held_on_a_straight_leg() {
     for (warp, near) in [A, B, C] {

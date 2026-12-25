@@ -404,8 +404,8 @@ fn a_craft_with_a_leg_queued_goes_round_a_field_before_it_turns_to_that_leg() {
 }
 
 /// Order a craft that stops far from its point (`tooCloseToTurn` above the rigs' reach) to a point
-/// at the edge of a field, with `legs` queued behind it. Its speed when the point counted as reached.
-fn speed_at_a_point_at_a_field(legs: &[Vec3]) -> f64 {
+/// at the edge of a field, with `legs` queued behind it, or as an attacker. Its speed when the point counted as reached.
+fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
     let mut sim = confined_sim(vec![field(2000, 3000)]);
     let id = put(&mut sim, "craft", 1, v(600, 3000));
     assert_eq!(sim.force_onto_map(id), Some(true));
@@ -414,6 +414,11 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3]) -> f64 {
     let u = sim.units.get_mut(id).unwrap();
     u.stats.too_close_to_turn = Fixed::from_int(200);
     assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < u.stats.too_close_to_turn);
+    if attacks {
+        let enemy = put(&mut sim, "craft", 1, v(2000, 4500));
+        sim.weapons.set_attack(id, enemy);
+        assert_eq!(sim.weapons.attack_of(id), Some(enemy));
+    }
     // Clear of the hull (475 from the centre), within the steering margin of it.
     (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(1519, 3000)));
     for _ in 0..1000 {
@@ -432,13 +437,19 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3]) -> f64 {
 /// is an arrival as well.
 #[test]
 fn a_craft_that_stops_short_of_a_point_at_a_field_has_arrived() {
-    assert!(speed_at_a_point_at_a_field(&[]) < 76.0);
+    assert!(speed_at_a_point_at_a_field(&[], false) < 76.0);
 }
 
 /// A waypoint at the edge of a solid is flown through at cruise speed, like any other.
 #[test]
 fn a_waypoint_at_a_field_is_flown_through() {
-    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)]) > 140.0);
+    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)], false) > 140.0);
+}
+
+/// The queued legs of an attacker wait for the end of its attack: it flies on to its approach point.
+#[test]
+fn an_attacker_with_legs_queued_does_not_pass_its_approach_point() {
+    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)], true) < 76.0);
 }
 
 /// Whatever a player orders across and into a field of obstacles, the order
