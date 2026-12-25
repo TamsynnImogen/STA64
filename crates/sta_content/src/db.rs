@@ -2423,7 +2423,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
         key: _, odf: _, class: _, launcher: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
-        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
+        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, ordnance_effect: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, unordered_regeneration: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
@@ -2487,6 +2487,18 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     if db.profile().is_armada2() && w.base.special == Some(true) && w.kind != crate::WeaponKind::Projectile && w.base.beneficial == Some(true) {
         c.flag("special_beneficial", true);
+    }
+    // Only for these ordnance classes, so other content keeps its digest.
+    match &w.ordnance_effect {
+        None => {}
+        Some(crate::weapon::OrdnanceEffect::Chant { fire, repair, damage, speed, duration }) => {
+            c.list("ordnance_chant", [fire, repair, damage, speed].map(|v| fixed_text(*v))).int("ordnance_chant_ticks", *duration);
+        }
+        Some(crate::weapon::OrdnanceEffect::ShieldCharge { rate }) => { c.fixed("ordnance_shield_charge", *rate); }
+        Some(crate::weapon::OrdnanceEffect::Pause { radius, duration }) => {
+            c.fixed("ordnance_pause_radius", *radius).int("ordnance_pause_ticks", *duration);
+        }
+        Some(crate::weapon::OrdnanceEffect::MakeObject { object }) => { c.text("ordnance_object", object); }
     }
     // Only for a probe launcher, so other content keeps its digest.
     if let Some(probe) = w.probe {

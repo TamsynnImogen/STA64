@@ -1109,6 +1109,9 @@ impl Economy {
         // Keep claims for the whole tick, including when an incumbent fills its hold.
         // A later arrival can then never extract from the same node in this tick.
         for id in ids {
+            if world.paused.binary_search(&id).is_ok() {
+                continue;
+            }
             let Some(mut m) = self.miners.get(id).copied() else {
                 continue;
             };

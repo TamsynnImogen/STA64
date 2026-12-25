@@ -223,6 +223,9 @@ impl Sim {
                 }
                 continue;
             }
+            if self.specials.update_skipped(db.profile(), ship, self.clock) {
+                continue;
+            }
             let (rate, range) = rs.unwrap_or_default();
             let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { continue };
             let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);

@@ -126,14 +126,9 @@ pub(super) fn a2_special(
         (_, Some("deathchant")) => {
             let o = ordnance?;
             let mut o = Reader { odf: o, file, warnings: l.warnings };
-            let factor = |r: &mut Reader<'_>, key| Fixed::from_f64(r.num(key).unwrap_or(1.0).clamp(0.0, 100.0));
-            // `TurnModifier` and `HitModifier` have no effect in any game: the class stores them and
-            // nothing reads them. `SpeedModifier` has none in Armada I (read from the executable, static).
-            A2Effect::DeathChant {
-                fire: factor(&mut o, "FireModifier"), repair: factor(&mut o, "RepairModifier"),
-                damage: factor(&mut o, "DamageModifier"),
-                speed: if a1 { Fixed::ONE } else { factor(&mut o, "SpeedModifier") },
-            }
+            let [fire, repair, damage, speed] = super::ordnance_effect::chant_factors(&mut o);
+            // `SpeedModifier` has no effect in Armada I (read from the executable, static).
+            A2Effect::DeathChant { fire, repair, damage, speed: if a1 { Fixed::ONE } else { speed } }
         }
         (_, Some("myotron")) => A2Effect::Myotron,
         (_, Some("posijammer")) => A2Effect::SensorJammer,

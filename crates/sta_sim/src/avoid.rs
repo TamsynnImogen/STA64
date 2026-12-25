@@ -559,9 +559,7 @@ impl Sim {
 
     /// Keep craft out of each other and out of solids, once per tick.
     pub(crate) fn separate_units(&mut self) {
-        if self.content.is_none() {
-            return;
-        }
+        let Some(profile) = self.content.as_ref().map(|db| db.profile()) else { return };
         let bodies: Vec<Body> = self
             .units
             .iter()
@@ -572,7 +570,8 @@ impl Sim {
                 id: u.id,
                 pos: u.pos,
                 radius: self.body_radius(u.def),
-                movable: !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
+                // A paused craft is not moved out of anybody's way: the others give way to it.
+                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();

@@ -270,6 +270,12 @@ impl Sim {
             }
             let total = limited_speed(added(base, extra), speed_limit);
             let induced = delta(base, total);
+            // The pull adds to a paused craft's velocity; it does not move before its own update runs again (read from
+            // the executables, static).
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                self.black_hole_drift.0.insert(id, induced);
+                continue;
+            }
             unit.pos = added(unit.pos, scaled(induced, dt));
             let next = scaled(induced, decay);
             if magnitude(next) < Fixed::from_f64(0.005) {
