@@ -351,11 +351,16 @@ enum Round {
 
 /// A large station, a small one beside it and a second large one across from them, on a map between two corners.
 fn curved_gap(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2]) -> (Sim, (Vec3, Vec3)) {
+    curved_gap_for(profile, round, turn, mirrored, corners, 120)
+}
+
+/// [`curved_gap`] for ships that count a point within `close` as reached.
+fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2], close: i32) -> (Sim, (Vec3, Vec3)) {
     let mut craft = UnitDef::new("craft", "craft");
     craft.hull = n(100);
     craft.radius = n(50);
     craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
-    craft.movement.too_close_to_turn = n(120);
+    craft.movement.too_close_to_turn = n(close);
     let mut builder = ContentDb::builder().profile(profile).unit(craft);
     let placed: &[(&str, (i32, i32), (i32, i32))] = match round {
         Round::Circles => &[("base", (290, 290), (0, 0)), ("post", (50, 50), (285, 90)), ("second_base", (265, 265), (320, 400))],
@@ -433,6 +438,65 @@ fn a_ship_in_a_curved_gap_between_stations_does_not_stand_still() {
         }
         assert!(slow <= may_stand, "{round:?}: {slow} stood");
     }
+}
+
+/// A ship touching one side of a gap it just fits, with the goal straight ahead, flies on instead of turning to a way round.
+#[test]
+fn a_ship_touching_one_side_of_a_straight_gap_flies_on() {
+    let mut craft = UnitDef::new("craft", "craft");
+    craft.hull = n(100);
+    craft.radius = n(50);
+    craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
+    let mut station = UnitDef::new("base", "starbase");
+    station.hull = n(100);
+    station.radius = n(260);
+    let db = ContentDb::builder().profile(Profile::Fo4).unit(craft).unit(station).build().unwrap();
+    // Two units of room on each side of the ship: craft and stations block with 3/4 of their radius.
+    let apart = 260 * 3 / 4 + 38 + 2;
+    let mut setup = setup(Arc::new(db), vec![], vec![("base", 1, p(0, apart)), ("base", 1, p(0, -apart))]);
+    let mut map = MapDef::clone(&setup.map);
+    map.bounds = (p(-3000, -3000), p(3000, 3000));
+    setup.map = Arc::new(map);
+    for from in [(0, 2), (60, 1)] {
+        let mut sim = Sim::from_setup(&setup);
+        let id = spawn(&mut sim, 0, p(from.0, from.1));
+        sim.step(&[mv(0, 1, &[id], p(900, 0), false)]);
+        for tick in 0..900 {
+            let at = sim.unit(id).unwrap().pos;
+            assert!(at.z.abs() < n(10), "from {from:?}: at {at:?} at tick {tick}");
+            sim.step(&[]);
+        }
+        let end = sim.unit(id).unwrap().pos;
+        assert!((end.x - n(900)).abs() < n(130), "from {from:?}: at {end:?}");
+    }
+}
+
+/// Most with a short arrival distance get out as well. A few still stand where they are (a known limit, in the todo file).
+#[test]
+fn most_ships_that_turn_close_leave_a_curved_gap() {
+    let mut standing = Vec::new();
+    for round in [Round::Circles, Round::Outlines] {
+        for turn in 0..4 {
+            for mirrored in [false, true] {
+                for from in [(220, 128), (212, 133), (165, 180)] {
+                    let (mut sim, _) = curved_gap_for(Profile::Fo4, round, turn, mirrored, WIDE, 40);
+                    let id = spawn(&mut sim, 0, place(turn, mirrored, from));
+                    let goal = place(turn, mirrored, (-1200, 300));
+                    sim.step(&[mv(0, 1, &[id], goal, false)]);
+                    let mut ticks = 0;
+                    while sim.unit(id).unwrap().target.is_some() && ticks < 1800 {
+                        sim.step(&[]);
+                        ticks += 1;
+                    }
+                    let end = sim.unit(id).unwrap().pos;
+                    if (end.x - goal.x).abs() >= n(130) || (end.z - goal.z).abs() >= n(130) {
+                        standing.push((round, turn, mirrored, from));
+                    }
+                }
+            }
+        }
+    }
+    assert!(standing.len() <= 8, "{standing:?}");
 }
 
 /// Likewise under the flight models of the other games.

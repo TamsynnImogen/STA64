@@ -463,25 +463,12 @@ impl Sim {
                 }
                 continue;
             };
-            // Whether the way to `point` leads into a station at the craft's side: one it touches stops its first
-            // step ([`finish_motion`]). One within the margin counts too unless the way only skims it, or the craft
-            // would turn back to it as soon as it is a step away.
+            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
             let stopped = |point: Vec3| {
-                use crate::boundary::contact::stop_at_solid;
-                // Scaled down: the point may be far away.
+                // A small share of the way, at least a unit: the point may be far away.
                 let small = Fixed::from_int(1024);
-                let (dx, dz) = ((point.x - p.x) / small, (point.z - p.z) / small);
-                let way = (dx * dx + dz * dz).sqrt();
-                if way == Fixed::ZERO {
-                    return false;
-                }
-                let step = away_from(p, Vec3 { x: p.x + dx, y: p.y, z: p.z + dz }, Fixed::ONE);
-                mine().filter(|o| o.station).any(|o| {
-                    let shape = o.shape();
-                    let (x, z) = crate::spatial::push_from_shape(p, ur + margin, &shape);
-                    let into = -(x * dx + z * dz) / way;
-                    into > (x * x + z * z).sqrt() / Fixed::from_int(10) || stop_at_solid(p, step, &shape, ur).is_some()
-                })
+                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
+                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
             };
             let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
@@ -494,7 +481,7 @@ impl Sim {
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
                 let [a, b] = round((ux, uz), Aim::Beyond);
-                let leads = || legal_target(&volume, p, t, ur, &solids) || {
+                let leads = || {
                     // The leg only skims the blocker: its closest approach
                     // to the centre stays within a couple of units of the
                     // contact distance (never through it to the far side).
@@ -515,10 +502,10 @@ impl Sim {
                     // craft resting against the field: its chord to a point
                     // on the ring dips a hair inside the contact distance).
                     // Separation keeps it out of the solid.
-                    .or_else(|| (leads() && !stopped(t)).then_some(t))
+                    .or_else(|| (legal_target(&volume, p, t, ur, &solids) || leads() && !stopped(t)).then_some(t))
                     // In a curved gap no straight leg as long as a detour keeps clear of both sides.
                     // Inside the map the craft flies one all the same, as a craft without a map edge
-                    // does; first the ways that no station at its side stops.
+                    // does; first a way that no station it touches stops.
                     .or_else(|| unstopped(&[a, b]))
                     .or_else(|| leads().then_some(t))
                     .or_else(|| [a, b].into_iter().find(|&point| on_map(point)))
@@ -536,8 +523,8 @@ impl Sim {
             } else {
                 let pushed = away_from(p, target, far);
                 // The pushed point must be as legal as the one it replaces, unless the craft would
-                // stand at that one: then being inside the map is enough, and where a station at its
-                // side stops the way there (a contact point lies ahead of it), a detour does better.
+                // stand at that one: then being inside the map is enough, and where a station it
+                // touches stops the way there (a contact point lies ahead of it), a detour does better.
                 let legal = |point: Vec3| volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, point, ur, &solids));
                 if pushed == target || legal(pushed) {
                     pushed

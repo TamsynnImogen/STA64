@@ -74,7 +74,7 @@ fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
     assert!(!grid.passable(grid.cell_of(craft)));
     assert!(grid.passable(grid.cell_of(v(325, 375))));
     let from = grid.centre(grid.entry(craft).unwrap(), Fixed::ZERO);
-    assert!(from == v(475, 225) || from == v(175, 225), "{from:?}");
+    assert_eq!(from, v(475, 225));
 
     let free = v(75, 75);
     assert!(grid.passable(grid.cell_of(free)));
