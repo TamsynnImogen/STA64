@@ -361,21 +361,23 @@ impl Sim {
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
             let watched = (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.stats.max_speed > crate::speed_override::HELD_SPEED && !self.production.is_welding(id) && !self.production.is_deploying(id);
-            let Some(target) = u.target.filter(|_| watched) else {
-                self.watchdog.remove(id);
-                continue;
-            };
+            let order = u.target.filter(|_| watched);
+            let excused = self.excused_from_watch(id);
             if self.watchdog.closing.get(id).is_some_and(|c| !self.attacks_without_a_target(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
                 self.watchdog.closing.remove(id);
             }
-            let excused = self.excused_from_watch(id);
-            if excused {
+            if excused || !watched {
                 self.watchdog.excuse(id, tick);
             }
+            // Not asked for a target: the flight model drops one it takes for reached, and the approach sets it again.
             if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= REPLAN + GIVE_UP) {
                 ended.push((id, self.watchdog.row(id).is_some_and(|r| r.reported)));
                 continue;
             }
+            let Some(target) = order else {
+                self.watchdog.rows.remove(id);
+                continue;
+            };
             if self.follows_idle_leader(id) {
                 self.watchdog.follow_slot(id, target);
             }

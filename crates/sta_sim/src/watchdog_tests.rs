@@ -85,7 +85,12 @@ fn gap(a: Vec3, b: Vec3) -> f64 {
 /// field missing; the gap is plugged by a field neither the planner nor steering sees (a field
 /// bound to a belt that does not visibly move), which still pushes craft out.
 fn plugged_wall(db: Arc<ContentDb>, half: i32) -> Sim {
-    let mut regions: Vec<Region> = (-half / 800..=half / 800).filter(|i| *i != 0).map(|i| field(i * 800, 500, 400)).collect();
+    wall_of(db, half, 800)
+}
+
+/// The same with a field every `step`: at 800 they touch, below that they overlap and no craft slips between two.
+fn wall_of(db: Arc<ContentDb>, half: i32, step: i32) -> Sim {
+    let mut regions: Vec<Region> = (-half / step..=half / step).filter(|i| *i != 0).map(|i| field(i * step, 500, 400)).collect();
     regions.push(field(0, 500, 400));
     let plug = (regions.len() - 1) as u32;
     let mut sim = sim_with(regions, db);
@@ -486,12 +491,14 @@ const ARMADA_TWO: [sta_content::Profile; 4] =
 fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
     for profile in ARMADA_TWO {
         for shuffles in [false, true] {
-            let mut sim = plugged_wall(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400);
+            let mut sim = wall_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400);
             sim.mission_switches.path_planning = Some(false);
             let (ship, enemy) = chaser(&mut sim, 1000);
             let place = |tick: u64, _| v(if shuffles && tick.is_multiple_of(2) { 5 } else { 0 }, 1000);
             let (ticks, events) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), place);
-            let what = format!("{profile:?}, shuffles {shuffles}, {ticks} ticks");
+            let pos = sim.unit(ship).unwrap().pos;
+            let what = format!("{profile:?}, shuffles {shuffles}, {ticks} ticks, at {pos:?}");
+            assert!(pos.z < Fixed::from_int(500), "{what}: still before the wall");
             assert!(ticks + 5 >= REPLAN + GIVE_UP && ticks < 2 * (REPLAN + GIVE_UP), "{what}");
             assert!(sim.scripted.job(ship).is_none() && sim.unit(ship).unwrap().target.is_none(), "{what}: ended");
             assert_eq!(abandoned(&events), 1, "{what}");

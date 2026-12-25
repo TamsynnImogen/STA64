@@ -681,6 +681,8 @@ pub(crate) struct NextTickRec {
     miners: Vec<EntityId>,
     /// The craft inside a nebula whose entry voice was said, ascending.
     nebula_latch: Vec<EntityId>,
+    /// The attacks without a target that close in on an enemy (`watchdog`).
+    closing: Vec<(EntityId, crate::watchdog::Closing)>,
 }
 
 impl EntityRec {
@@ -1061,8 +1063,6 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         // Appended in the development format: the spots computer craft without a yard retreat to.
         out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
-        // Appended in the development format: the attacks without a target that close in (`watchdog`).
-        out.extend(postcard::to_allocvec(&watchdog.closing_rec()).expect("snapshot serialises"));
         // Appended in the development format: what a tick leaves for the next one.
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
@@ -1078,6 +1078,7 @@ impl Sim {
             first_waits: self.weapons.first_waits.clone(),
             miners: self.economy.announce.clone(),
             nebula_latch: self.nav.nebula_latch.clone(),
+            closing: self.watchdog.closing_rec(),
         }
     }
 
@@ -1867,12 +1868,6 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
-        // Appended in the development format: the attacks without a target that close in (`watchdog`).
-        let (closing_rows, rest): (Vec<(EntityId, crate::watchdog::Closing)>, _) = if format > PRE_DEV_FORMAT {
-            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
-        } else {
-            (Vec::new(), rest)
-        };
         // Appended in the development format: what a tick leaves for the next one.
         let (next_tick, rest): (NextTickRec, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
@@ -2141,10 +2136,10 @@ impl Sim {
         if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
-        if closing_rows.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+        if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
             return Err(corrupt("closing watch rows"));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, closing_rows).ok_or_else(|| corrupt("order watch rows"))?;
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }
