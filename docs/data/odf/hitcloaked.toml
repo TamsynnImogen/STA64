@@ -7,6 +7,6 @@ purpose = "Whether cloaked targets are skipped, allowed even if unrevealed, or e
 
 [support]
 status = "partial"
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Asked with hitMode 1 to 6 only (read from the hooks, static). Roots never counts the avoidanceClass that fires from its cloak as cloaked. Limit under all three hooks: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and the data of all three sets the key on such weapons."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Asked with hitMode 1 to 6 only (read from the hooks, static). Fleet Operations 3.x and 4.0 count a cloak that engages or disengages too, Roots only the full one; Roots never counts the avoidanceClass that fires from its cloak as cloaked. Limit under all three hooks: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and the data of all three sets the key on such weapons."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

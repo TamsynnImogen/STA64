@@ -15,6 +15,9 @@ use bevy::render::render_resource::{Extent3d, TextureFormat};
 use crate::map::{BackgroundCamera, MainCamera, MatchEntity};
 use crate::render::nebula_lowres::NebulaLowRes;
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::camera::BridgeCamera;
+
 /// The picture the bridge's cameras render into. It keeps what they last drew while they are off.
 #[derive(Resource, Clone)]
 pub struct BridgeView {
@@ -24,10 +27,6 @@ pub struct BridgeView {
 /// The size of the picture to draw, in physical pixels; `None` while the screen shows no live scene.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgeLive(pub Option<UVec2>);
-
-/// The scene camera of the bridge's screen (not the map's [`crate::map::MainCamera`]).
-#[derive(Component)]
-pub struct BridgeCamera;
 
 /// Its background camera.
 #[derive(Component)]

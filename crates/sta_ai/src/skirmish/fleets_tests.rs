@@ -202,8 +202,29 @@ fn a_hit_the_target_does_not_register_is_no_attack_for_a_fleet() {
         let mut ai = controller(&content(Profile::Fo4), "", false);
         let fleets = ai.fleets.as_mut().unwrap();
         let hit = SimEvent::Hit { target: EntityId(2), by: EntityId(9), weapon: db.key("fx_quiet").unwrap(), facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(0, 0) };
-        fleets.note_hits(&db, 10, &[hit]);
+        fleets.note_hits(&db, &view(&db, 10, &[]), &[hit]);
         assert_eq!(fleets.under_attack(EntityId(2), 10, ATTACK_HIT_WINDOW), registers);
+    }
+}
+
+/// Only an enemy's hit counts for a fleet; one whose attacker is already gone counts too, and a blast that names no
+/// attacker does not. A later hit that does not count leaves the enemy's in place. Before: every hit counted.
+#[test]
+fn only_an_enemys_hit_is_an_attack_for_a_fleet() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let units = [(2, ME, "fx_frigate", at(0, 0)), (3, ME, "fx_frigate", at(100, 0)), (9, FOE, "fx_frigate", at(200, 0))];
+        let hit = |by: u32| SimEvent::Hit { target: EntityId(2), by: EntityId(by), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(0, 0) };
+        for (by, counts) in [(9, true), (3, false), (77, true), (EntityId::NONE.0, false)] {
+            let mut ai = controller(&db, "", false);
+            let fleets = ai.fleets.as_mut().unwrap();
+            fleets.note_hits(&db, &view(&db, 10, &units), &[hit(by)]);
+            assert_eq!(fleets.under_attack(EntityId(2), 10, ATTACK_HIT_WINDOW), counts, "{profile:?}: by {by}");
+        }
+        let mut ai = controller(&db, "", false);
+        let fleets = ai.fleets.as_mut().unwrap();
+        fleets.note_hits(&db, &view(&db, 10, &units), &[hit(9), hit(3), hit(EntityId::NONE.0)]);
+        assert_eq!(fleets.hits.get(&EntityId(2)), Some(&(10, EntityId(9))), "{profile:?}");
     }
 }
 

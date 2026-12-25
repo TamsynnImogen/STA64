@@ -87,15 +87,9 @@ use sta_core::Fixed;
 use super::rules::{HitRollRules, SpeedShare};
 use crate::world::{Entity, EntityKind};
 
-/// The row of `table` for the unit ODF `odf`, if any. The last matching row
-/// wins, as a later row replaces an earlier one of the same name.
+/// The row of `table` for the unit ODF `odf`, if any ([`Lookup::row`]).
 pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
-    let want = odf.trim_end_matches(".odf");
-    table
-        .iter()
-        .filter(|(name, _)| name.strip_suffix(".odf").unwrap_or(name).eq_ignore_ascii_case(want))
-        .map(|(_, v)| v)
-        .last()
+    table.row(odf)
 }
 
 /// Speed as a fraction of top speed, capped at 1. Of the combat speed: with the team's engine

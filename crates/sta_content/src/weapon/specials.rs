@@ -172,9 +172,10 @@ pub(super) fn a2_special(
     } else {
         0
     };
-    // The containment breach acts on its first update with a target, not when it reaches it (read from the
-    // executables, static), so it never flies as a projectile.
-    let projectile = matches!(own, "launcher" | "areamissile") && effect != A2Effect::ContainmentBreach || matches!(effect,
+    // The containment breach and the hologram emitter act on their first update with a target, not when they reach
+    // it (read from the executables, static), so they never fly as projectiles.
+    let at_once = matches!(effect, A2Effect::ContainmentBreach | A2Effect::Stock(crate::stock_special::StockSpecial::HoloEmitter));
+    let projectile = matches!(own, "launcher" | "areamissile") && !at_once || matches!(effect,
         A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. }
             | crate::stock_special::StockSpecial::ComputerOverride
             | crate::stock_special::StockSpecial::Nanites { .. }));

@@ -18,6 +18,8 @@ sources:
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
+  - crates/sta_sim/src/specials/automatic/rules.rs
+  - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/a2_federation.rs
@@ -169,6 +171,16 @@ Part of [ODF files](../). The key table is on that page.
   values take cloaked ships too. From 3 up the area cannon hits no enemy marked
   invalid for its team. Stations count as ships throughout. Where the table
   has no column for the profile, these values skip nobody.
+- **Hologram emitter** (`holoemitter` ordnance). A disguised unit shows the
+  caster's side for `specialValue` seconds. Launch it from an `areacannon`, or in
+  the Armada II family also from an `areamissile`; it acts at once and does not
+  fly. In the Armada II family it disguises ships and stations, but no unit of the
+  caster's own team, none that is disguised already and none whose class sets
+  `is_starbase = 1`; such a unit still takes one of the `maxTargets` places, but
+  does not count as hit. A unit it disguises gets a stop order: it drops its
+  attack, its course and its queued waypoints, and takes new orders. The
+  Armada I profile disguises ships only. Set `hitCondition = 2` to leave allies
+  alone.
 - **Containment breach** (`containbreach` ordnance, every game). On its first
   update with a target it switches that target's life support off for
   `specialValue` seconds, then removes itself: it acts at once, also from an
@@ -241,6 +253,19 @@ Two specials are the same mode when they have the same weapon class and the
 same ordnance (or neither has one); every Fleet Operations build also asks for
 the same `buttonSlot`. A weapon of a mode already in the list takes no place of
 its own.
+
+### What a ship casts on its own
+
+A computer player's ships choose their specials themselves, and so do a human
+player's ships on medium or high special-weapon autonomy (on medium only with
+more than half of their special energy). A ship casts the ready special with
+the highest score. A computer player's team casts at an interval, best score
+first; a human player's ships do not wait for one another.
+
+In Armada II, Fleet Operations and Roots, a special that only does damage
+scores its ordnance's `damageBase` divided by the `specialEnergyCost`. One
+that costs nothing comes before every other special, so give a strong damage
+special a cost if the ship should keep using its other specials.
 
 ### Several ships selected
 

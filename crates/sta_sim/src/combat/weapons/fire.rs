@@ -1,6 +1,7 @@
 //! One tick of the weapons: shots and beams in flight, then every mount that may fire.
 
 use super::*;
+use crate::specials::CloakState;
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
 /// its damage, while the range factor applies to every weapon. Read from the executable, static.
@@ -398,6 +399,12 @@ impl Weapons {
                 if cooling {
                     continue;
                 }
+                // Short of the shot's special energy the mount stays silent and its order stands, before any search
+                // or random draw (measured in Fleet Operations 4 and Roots; the order of the tests read from the hook, static).
+                let shot_energy = if crate::combat::rules::shots_cost_energy(db.profile()) { w.shot_energy } else { Fixed::ZERO };
+                if shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < shot_energy {
+                    continue;
+                }
                 let a1_area = w.a1_area_cannon.filter(|_| armada1);
                 let spread = if let Some(rule) = a1_area {
                     if target.is_none() && !area_hazard {
@@ -408,7 +415,8 @@ impl Weapons {
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
                     // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
+                        &|id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_))), w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
@@ -430,8 +438,15 @@ impl Weapons {
                 } else {
                     None
                 };
-                if impact.is_none() && (artillery || first.is_none() && a1_area.is_none()) {
+                // `alwaysDeductValues`: a volley that finds nobody still pays its energy and reloads. The weapon goes
+                // off only with a target in hand, as an idle ship does not trigger it (the key read from the hooks, static).
+                let empty_volley = cannon_search && w.always_deduct_values && target.is_some();
+                if impact.is_none() && (artillery || first.is_none() && a1_area.is_none() && !empty_volley) {
                     continue;
+                }
+                // Once per volley, whatever the number of targets.
+                if shot_energy != Fixed::ZERO {
+                    specials.pay_energy(u.id, def, shot_energy);
                 }
                 // A second mount does not move it, except onto the ordered target.
                 if let Some((t, _)) = first

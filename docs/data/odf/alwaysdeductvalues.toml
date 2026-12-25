@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Cannon fire cycle that fires nothing still charges energy and costs, plays the fire voice and resets the cooldown"
 
 [support]
-status = { FO3 = "parsed", FO4 = "parsed", Roots = "yes" }
-note = "Fleet Operations hooks, `cannonimp` only (read from the hooks, static): a fire cycle that made no shot still charges the weapon's energy and resource costs, plays the fire voice and resets the cooldown when the key is set. STA64 reads it on that class under the hook profiles (`WeaponDef::always_deduct_values`) but applies nothing yet: which STA64 costs the hook's charge maps onto is not traced (docs/todo/odf-roots-g3-specials.md, #1958). Shipped Roots data sets the key only to its default, so no Roots fire cycle takes the path and Roots plays as the original: Roots yes (read from data). A Roots mod that sets it meets the gap."
+status = { FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Fleet Operations hooks, `cannonimp` only (read from the hooks, static): a fire cycle that made no shot still charges the weapon's energy and resource costs, plays the fire voice and resets the cooldown when the key is set. STA64 reads it on that class under the hook profiles (`WeaponDef::always_deduct_values`) and, with a target in hand, an empty volley pays the ordnance's special energy and reloads. Limit: the class's resource and crew costs and the fire voice are not applied (docs/todo/odf-roots-g3-specials.md, #1958). Shipped Roots data sets the key only to its default, so no Roots fire cycle takes the path and Roots plays as the original: Roots yes (read from data). A Roots mod that sets it meets the gap."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

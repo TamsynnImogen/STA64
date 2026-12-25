@@ -121,7 +121,7 @@ fn world_with_fuse_switch(
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
-        crew_loss: Default::default(),
+        crew_loss: Default::default(), rows: None,
     });
     let mut portal = UnitDef::new("portal", "wormhole_obj");
     portal.hull = fixed(100);

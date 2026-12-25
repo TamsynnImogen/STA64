@@ -35,6 +35,7 @@ mod map;
 mod mcp;
 mod media;
 mod render;
+mod shared;
 mod ui;
 #[cfg(test)]
 mod testsupport;

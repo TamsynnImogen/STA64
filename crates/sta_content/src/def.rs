@@ -854,7 +854,8 @@ pub struct Wreckage {
     pub threshold: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A shockwave's own rule (an explosion ring's): what each frame deals to what it reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfDestructBlast {
     pub damage: Fixed,
     pub radius_factor: Fixed,
@@ -867,6 +868,35 @@ pub struct SelfDestructBlast {
     /// hit does, with these keys, not those of the weapon that started the blast (read from the
     /// executables, static; Armada I and the Armada II family alike).
     pub crew_loss: OrdnanceCrewLoss,
+    /// The shockwave's rows per target class; `None` when no key has any.
+    pub rows: Option<Arc<BlastRows>>,
+}
+
+/// A shockwave's rows per target class, looked up as a weapon's are (read from the executables,
+/// static: Armada I and the Armada II family alike). A key without rows is empty here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlastRows {
+    pub damage: Lookup,
+    pub variance: Lookup,
+    pub threshold: Lookup,
+    pub shield_crew: Lookup,
+    pub hull_crew: Lookup,
+}
+
+impl SelfDestructBlast {
+    /// The damage, its variance and the crew keys against a target of class `odf`: each key's row for
+    /// the class, else its plain value. The variance is never below zero.
+    pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+        let plain = (self.damage, self.variance, self.crew_loss);
+        let Some(rows) = self.rows.as_deref() else { return plain };
+        let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
+        let crew_loss = OrdnanceCrewLoss {
+            threshold: pick(&rows.threshold, self.crew_loss.threshold),
+            shield: pick(&rows.shield_crew, self.crew_loss.shield),
+            hull: pick(&rows.hull_crew, self.crew_loss.hull),
+        };
+        (pick(&rows.damage, self.damage), pick(&rows.variance, self.variance).max(Fixed::ZERO), crew_loss)
+    }
 }
 
 /// Fleet Operations class flags with stock behavior as the default.
@@ -906,7 +936,7 @@ pub struct UnitDef {
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
     /// `clearsFog` (Fleet Operations hooks, any game object; default 1): off, the object's sensors
-    /// clear no fog for anyone (read from the hooks, static).
+    /// clear no fog for anyone, and its owner sees it only through another scanner (read from the hooks, static).
     pub clears_fog: bool,
     pub yard_vanish: u8,
     pub yard_research: bool,
@@ -2202,6 +2232,9 @@ pub struct WeaponDef {
     pub energy_drain: Fixed,
     /// Special energy to trigger the weapon (`specialEnergyCost`).
     pub energy_cost: Fixed,
+    /// Special energy a regular shot needs and takes, once per volley: the ordnance's `specialEnergyCost` (zero when
+    /// absent). A negative one gives energy. Which games charge it is `sta_sim`'s rule.
+    pub shot_energy: Fixed,
     /// The special energy the Evolution and Roots hooks measure a special-weapon button's recharge fill against:
     /// the weapon's own `specialEnergyCost` (zero when absent; the engine's weapon default) plus its ordnance's
     /// `specialEnergyCost` when it has an ordnance (read from the Roots hook and the executable, static).
@@ -2630,6 +2663,7 @@ pub struct CannonTargets {
     pub primary: bool,
     pub repeat_targets: bool,
     pub self_target: bool,
+    /// `autoTargetClosest`: the nearest candidates first, also when the key is absent (read from the hooks, static).
     pub closest: bool,
     pub relation: u8,
     pub invalid: u8,
@@ -2687,6 +2721,16 @@ impl Lookup {
     /// The rows as `(name, value)`, in file order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Fixed)> {
         self.rows.iter().map(|(name, v)| (&**name, *v))
+    }
+
+    /// The row for the unit ODF `odf`, if any. The last matching row wins, as a later row replaces an
+    /// earlier one of the same name.
+    pub fn row(&self, odf: &str) -> Option<Fixed> {
+        let want = odf.trim_end_matches(".odf");
+        self.iter()
+            .filter(|(name, _)| name.strip_suffix(".odf").unwrap_or(name).eq_ignore_ascii_case(want))
+            .map(|(_, v)| v)
+            .last()
     }
 }
 
@@ -3019,6 +3063,7 @@ impl WeaponDef {
             effect_ticks: 0,
             energy_drain: Fixed::ZERO,
             energy_cost: Fixed::ZERO,
+            shot_energy: Fixed::ZERO,
             recharge_need: Fixed::ZERO,
             a1_special: None,
             a2_special: None,

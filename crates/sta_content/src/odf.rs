@@ -472,14 +472,23 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     // An absent `radiusFactor` or `rate` takes the engine's value (read from the executable, static).
     let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
     let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
-    let variance = reader.fixed("damageVariance").max(Fixed::ZERO);
-    let crew_loss = crate::OrdnanceCrewLoss {
-        threshold: reader.fixed("damageThreshold"),
-        shield: reader.fixed("shieldCrewModifier"),
-        hull: reader.fixed("hullCrewModifier"),
+    // Each key's plain value, and its rows per target class when it has any.
+    let mut keyed = |key: &str| match crate::weapon::lookup(&mut reader, key).filter(|table| table.iter().next().is_some()) {
+        Some(table) => (table.base, table),
+        None => (reader.fixed(key), crate::Lookup::default()),
     };
-    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate, variance, crew_loss };
-    (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
+    let (damage, damage_rows) = keyed("damageBase");
+    let (variance, variance_rows) = keyed("damageVariance");
+    let (threshold, threshold_rows) = keyed("damageThreshold");
+    let (shield, shield_crew) = keyed("shieldCrewModifier");
+    let (hull, hull_crew) = keyed("hullCrewModifier");
+    let variance = variance.max(Fixed::ZERO);
+    let crew_loss = crate::OrdnanceCrewLoss { threshold, shield, hull };
+    let hurts = damage > Fixed::ZERO || damage_rows.iter().any(|(_, v)| v > Fixed::ZERO);
+    let rows = crate::def::BlastRows { damage: damage_rows, variance: variance_rows, threshold: threshold_rows, shield_crew, hull_crew };
+    let rows = (rows != crate::def::BlastRows::default()).then(|| std::sync::Arc::new(rows));
+    let blast = crate::SelfDestructBlast { damage, radius_factor, rate, variance, crew_loss, rows };
+    (hurts && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
 fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, mount: Option<&sta_vfs::Vfs>) -> Result<(ContentDb, Vec<Warning>)> {
@@ -913,7 +922,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                     let blast = explosion_blast(&key, profile, profile.is_armada2(), loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
                 }
-                def.self_destruct_blast = self_destruct_blasts[&key];
+                def.self_destruct_blast = self_destruct_blasts[&key].clone();
             }
         }
         explosion_names.extend(def.stats.self_destruct.clone());
@@ -1102,7 +1111,7 @@ mod tests {
             assert_eq!(ground.explosion, "wave");
             assert_eq!(ground.radius, Fixed::from_int(95));
             assert_eq!(ground.life, sta_core::seconds_to_ticks(4.0));
-            let blast = ground.blast.unwrap();
+            let blast = ground.blast.clone().unwrap();
             assert_eq!(blast.damage, Fixed::from_int(70));
             assert_eq!(blast.radius_factor, Fixed::from_f64(1.5));
             assert_eq!(blast.rate, Fixed::from_int(40));
@@ -1210,7 +1219,7 @@ mod tests {
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
-            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast;
+            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.clone();
             assert_eq!(blast.map(|b| b.damage), profile.is_armada2().then(|| Fixed::from_int(50)), "{profile:?}");
         }
     }
@@ -1231,9 +1240,9 @@ mod tests {
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
         let (db, warnings) = load_with(Profile::Sta2Classic, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.unwrap();
+        let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.clone().unwrap();
         assert_eq!((blast.damage, blast.radius_factor, blast.rate), (Fixed::from_int(380), Fixed::ONE, Fixed::from_int(60)));
-        let override_blast = db.unit(db.key("override").unwrap()).unwrap().self_destruct_blast.unwrap();
+        let override_blast = db.unit(db.key("override").unwrap()).unwrap().self_destruct_blast.clone().unwrap();
         assert_eq!((override_blast.damage, override_blast.radius_factor, override_blast.rate), (Fixed::from_int(50), Fixed::from_f64(0.5), Fixed::from_int(10)));
         assert_eq!(db.unit(db.key("disabled").unwrap()).unwrap().self_destruct_blast, None);
     }
@@ -1318,9 +1327,38 @@ mod tests {
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
-            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast;
+            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.clone();
             // Before: an absent key read as zero, so the unit had no blast at all.
             assert_eq!(blast.map(|b| (b.damage, b.radius_factor, b.rate)), Some((Fixed::from_int(50), Fixed::from_int(4), Fixed::from_int(10))), "{profile:?}");
+        }
+    }
+
+    /// A shockwave's damage and crew keys may carry rows per target class, in every game with rings; they enter the
+    /// content digest, and a shockwave without rows keeps its plain rule. Before: the rows were dropped.
+    #[test]
+    fn a_shockwave_keeps_its_rows_per_target_class() {
+        let load = |profile, extra: &str| {
+            let files = [
+                ("ship", "classLabel = \"wingman\"\nselfDestruct = \"boom\"\n".to_owned()),
+                ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"wave\"\n".to_owned()),
+                ("wave", format!("classLabel = \"shockwavexplode\"\ndamageBase = 50\n{extra}")),
+            ];
+            let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+            let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), body.clone())).collect();
+            load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap().0
+        };
+        let blast = |db: &ContentDb| db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.clone().unwrap();
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let plain = load(profile, "damageVariance = 3\n");
+            assert_eq!(blast(&plain).rows, None, "{profile:?}");
+            let rows = load(profile, "\"soft\" 80\ndamageVariance = 3\n\"soft\" 7\nhullCrewModifier = 1\n\"soft\" 2\n");
+            let blast = blast(&rows);
+            let (damage, variance, crew) = blast.against("soft.odf");
+            assert_eq!((damage, variance, crew.hull), (Fixed::from_int(80), Fixed::from_int(7), Fixed::from_int(2)), "{profile:?}");
+            let (damage, variance, crew) = blast.against("other.odf");
+            assert_eq!((damage, variance, crew.hull), (Fixed::from_int(50), Fixed::from_int(3), Fixed::ONE), "{profile:?}");
+            let without = load(profile, "damageVariance = 3\nhullCrewModifier = 1\n");
+            assert_ne!(rows.digest(), without.digest(), "{profile:?}: the rows are digested");
         }
     }
 

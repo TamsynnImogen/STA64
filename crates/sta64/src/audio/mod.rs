@@ -427,7 +427,7 @@ fn move_sources(
         return;
     }
     let view = link.curr();
-    let hearing = sfx::Hearing::new(view, local.and_then(|l| l.0), cine.as_deref(), profile, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
+    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), cine.as_deref(), sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
         let unit = view.unit(sta_sim::EntityId(source));
         let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));

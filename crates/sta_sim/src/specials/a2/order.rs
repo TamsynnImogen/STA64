@@ -241,7 +241,7 @@ impl Sim {
                 })
             };
             if !moved {
-                self.stop_for_transwarp(caster.owner, id);
+                self.give_stop(caster.owner, id);
             }
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,
@@ -440,7 +440,8 @@ impl Sim {
         }
     }
 
-    pub(super) fn stop_for_transwarp(&mut self, player: PlayerId, id: EntityId) {
+    /// Give `id` a stop order of `player`, or a script's, as an effect of a special.
+    pub(in crate::specials) fn give_stop(&mut self, player: PlayerId, id: EntityId) {
         self.apply_command(&crate::command::Command {
             player,
             seq: 0,

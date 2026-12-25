@@ -171,6 +171,19 @@ fn under_the_remaster_look_a_hull_hit_draws_todays_streaks_and_no_spark() {
     assert_eq!(streaks(&mut app, 4), HIT_SPARKS as usize);
 }
 
+/// A ring's hits name no weapon and draw nothing on the craft under Stock, on hull or shields; Refit's own effects stay.
+#[test]
+fn a_rings_hit_draws_no_spark_under_stock() {
+    let ring = |shield, hull| hit(20, 4, shield, hull).replace("TORP", &sta_sim::ContentKey::NONE.0.to_string());
+    for events in [ring(0, 40), ring(40, 0)] {
+        let mut app = run_scene(Some(RenderProfile::Stock), true, &events, 25, |_, _| {});
+        assert!(flares(&mut app, FlareKind::HullHit).is_empty(), "{events}");
+        assert_eq!(app.world_mut().query::<&ImpactFx>().iter(app.world()).filter(|i| i.unit.0 == 4).count(), 0, "{events}");
+    }
+    let mut app = run_scene(Some(RenderProfile::Refit), true, &ring(0, 40), 25, |_, _| {});
+    assert_eq!(streaks(&mut app, 4), HIT_SPARKS as usize);
+}
+
 #[test]
 fn a_hit_on_a_unit_already_dying_draws_none_and_the_lethal_hit_does() {
     // The lethal hit comes with the unit's `Dying` of the same tick; the next one lands on a dying unit.

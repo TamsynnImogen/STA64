@@ -7,5 +7,5 @@ purpose = "Special weapon requires the player to pick a target after clicking"
 
 [support]
 status = "yes"
-note = "Special weapon asks for a target after the click; also steers the order flow after the special fires (see switchToAttack), self-casting, toggles and the AI."
+note = "Special weapon asks for a target after the click; also steers the order flow after the special fires (see switchToAttack), self-casting, toggles and the AI. Armada II family (executable, static; no hook changes it): the automatic choice scores an area launcher without it only while the nearest assessed enemy is within the weapon's `range`, unless `targetAlliedCraft` is set."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

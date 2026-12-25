@@ -45,7 +45,7 @@ fn scene(profile: Profile, table: Option<Lookup>, reload: u64, screen: Vec3) -> 
     (shell.range, shell.shot_speed, shell.refire) = (n(800), n(300), 20);
     shell.ground_ordnance = Some(GroundOrdnance {
         explosion: "blast".into(), radius: n(80), life: 180,
-        blast: Some(SelfDestructBlast { damage: n(120), radius_factor: Fixed::ONE, rate: n(120), variance: Fixed::ZERO, crew_loss: Default::default() }),
+        blast: Some(SelfDestructBlast { damage: n(120), radius_factor: Fixed::ONE, rate: n(120), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None }),
     });
     let mut torpedo = WeaponDef::new("fx_tube", "torpedo", WeaponKind::Projectile);
     torpedo.ordnance_name = Some("fx_torpedo".into());

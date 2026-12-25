@@ -20,8 +20,9 @@ use crate::Sim;
 
 use super::SpecialKind;
 
+mod rules;
 mod utility;
-use utility::{Situation, distance, hull_ratio};
+use utility::{Situation, UNBOUNDED_SCORE, distance, hull_ratio};
 
 /// Stock Armada II: the station class whose idle update runs the computer's special-weapon
 /// choice; an idle station of any other class does not (read from the executable, static). The
@@ -466,6 +467,7 @@ impl Sim {
                     if attacking && self.scripted.job(id).is_none() && !matches!(cast.target, Target::Point(_)) {
                         score = score * Fixed::from_f64(1.2);
                     }
+                    score = score.min(UNBOUNDED_SCORE);
                 }
                 if scheduled.get(&caster.owner).is_none_or(|(old_score, _)| score > *old_score) {
                     scheduled.insert(caster.owner, (score, cast));

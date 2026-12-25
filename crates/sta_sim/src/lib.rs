@@ -300,6 +300,9 @@ pub struct Sim {
     /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
     /// the digest once any exists.
     downed_shields: repair::downed_shields::DownedShields,
+    /// The spots at their base computer craft without a yard retreat to (`repair::retreat_spots`). Saved; in the digest
+    /// once any exists.
+    retreat_spots: repair::retreat_spots::RetreatSpots,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -461,6 +464,7 @@ impl Sim {
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
             downed_shields: Default::default(),
+            retreat_spots: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -1227,6 +1231,7 @@ impl Sim {
                 crewed_targets.sort_unstable();
                 crewed_targets.dedup();
             }
+            let hits_on_dying = self.hits_on_dying(&db, from);
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &impact_rules);
@@ -1245,7 +1250,7 @@ impl Sim {
             self.step_nebula_lifetimes();
             // #1100: hits on units already dying shorten their phase; this tick's kills start
             // theirs under `dying_phase` and are removed when it ends, the others now.
-            self.shorten_dying(from);
+            self.shorten_dying(&hits_on_dying);
             let killed = self.start_dying(&db, killed);
             // Pulses and arrivals after the hits, before the latch upkeep (SIM-46).
             self.step_transports();
@@ -1660,6 +1665,7 @@ impl Sim {
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
         self.downed_shields.hash_into(&mut h);
+        self.retreat_spots.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

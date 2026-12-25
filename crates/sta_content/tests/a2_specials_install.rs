@@ -107,7 +107,7 @@ fn the_installed_a2_specials_resolve_their_launcher_and_ordnance_keys() {
     assert_eq!(collector.max_biomatter, Some(Fixed::from_int(150)));
     let ship = db.unit(db.key("fbattle").unwrap()).unwrap();
     assert_eq!(
-        ship.self_destruct_blast.unwrap().damage,
+        ship.self_destruct_blast.as_ref().unwrap().damage,
         Fixed::from_int(380)
     );
 }
