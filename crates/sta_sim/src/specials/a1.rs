@@ -1107,12 +1107,14 @@ impl Sim {
         if held.is_empty() {
             return;
         }
-        for (id, until) in self.weapons.waits().chain(self.specials.weapon_waits()).chain(self.specials.a2.gift_times()) {
+        let put_off = |(id, until): (EntityId, &mut Tick)| {
             // One that ends on this very tick would have ended in the update that was skipped.
             if *until >= now && held.binary_search(&id).is_ok() {
                 *until = until.saturating_add(1);
             }
-        }
+        };
+        self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
+        self.specials.a2.gift_times().for_each(put_off);
     }
 
     pub(crate) fn step_a1_timers(&mut self, db: &ContentDb) {
