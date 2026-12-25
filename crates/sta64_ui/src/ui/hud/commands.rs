@@ -4,6 +4,8 @@
 
 pub(super) mod specials;
 mod transport;
+#[cfg(test)]
+mod per_game_tests;
 
 use sta_content::ContentDb;
 use sta_sim::command::AlertState;
