@@ -52,6 +52,8 @@
 //! one with the stored offset; without one the order ends (read from the hooks of 3.x, 4 and
 //! Roots, static). The hooks match the first ship of the line only, so a guard ordered onto a
 //! later one stops at the next swap; STA64 follows every swap of the line (docs/DIFFERENCES.md).
+//! A rank-up hands guards on in the same way (read from the hook of Roots, static); that a change
+//! of class with a new owner does so too is inferred.
 //!
 //! **Native** keeps STA64's authored reading (the numbers are **not measured**): the craft
 //! keeps a station at `spacing` from the ward on the side it is on, `spacing` being twice

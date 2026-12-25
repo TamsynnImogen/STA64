@@ -574,6 +574,8 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
+                // STA64's own: with a ward that was already replaced, the offset is measured from the one in
+                // its place. The original stores a zero offset then (read from the executable, static).
                 let ward = self.current_ward(*ward);
                 if player.is_player()
                     && self.content.as_deref().is_some_and(|db| crate::alert::rules::a_guard_order_sets_red(db.profile()))

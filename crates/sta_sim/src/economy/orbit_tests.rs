@@ -637,6 +637,48 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
     }
 }
 
+/// A freighter flying over stations (`avoid::over_stations`) unloads at the berth's height: the dock's guide alone sets
+/// it, also while another station reaches over the berth.
+#[test]
+fn a_freighter_over_stations_unloads_at_the_height_of_the_berth() {
+    use crate::repair::dock::DockMotion;
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let mut port = sta_content::UnitDef::new("refinery", "mining");
+        port.radius = Fixed::from_int(110);
+        port.hull = Fixed::from_int(500);
+        port.dock = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::from_int(18), Fixed::ZERO), height: Fixed::from_int(4),
+            dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+        });
+        let mut post = sta_content::UnitDef::new("post", "mining");
+        (post.radius, post.hull) = (Fixed::from_int(110), Fixed::from_int(500));
+        let mut sim = orbit_content(orbit_builder(Some(profile), RANGE, Some(25)).unit(port).unit(post));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        spawn(&mut sim, "refinery", PlayerId(0), v(900, 0));
+        let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(250, 0));
+        assert!(mine(&mut sim, 0, miner, moon));
+        let motion = |sim: &Sim| sim.economy.docks.get(miner).and_then(|t| t.motion);
+        for _ in 0..8000 {
+            sim.step(&[]);
+            if motion(&sim) == Some(DockMotion::Docked) { break; }
+        }
+        assert_eq!(motion(&sim), Some(DockMotion::Docked), "{profile:?}");
+        spawn(&mut sim, "post", PlayerId(0), v(960, 0));
+        sim.over_stations.insert(miner);
+        let mut docked = 0;
+        while motion(&sim) == Some(DockMotion::Docked) {
+            assert!(sim.over_stations.contains(miner), "{profile:?}");
+            assert_eq!(sim.units.get(miner).unwrap().pos.y, Fixed::from_int(4), "{profile:?}");
+            sim.step(&[]);
+            docked += 1;
+            assert!(docked < 3000, "{profile:?}: never unloaded");
+        }
+        assert!(docked > 1, "{profile:?}");
+        assert_eq!(motion(&sim), Some(DockMotion::Leaving), "{profile:?}");
+    }
+}
+
 /// A rotated refinery can be well outside the orbit while its approach lies
 /// inside. A ship already there must not be steered back around the moon.
 #[test]
