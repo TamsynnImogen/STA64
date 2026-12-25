@@ -314,9 +314,11 @@ impl Spec {
 
     /// Whether `other` has the same [`Spec::open_costs`]: everything but the body and the solids.
     fn same_open_costs(&self, other: &Spec) -> bool {
-        (self.origin, self.cell, self.width, self.height, self.default_cost) == (other.origin, other.cell, other.width, other.height, other.default_cost)
-            && self.area == other.area
-            && self.hazards == other.hazards
+        // Every field by name: a new one has to be judged here.
+        let Spec { origin, cell, width, height, default_cost, body: _, solids: _, hazards, area } = self;
+        (*origin, *cell, *width, *height, *default_cost) == (other.origin, other.cell, other.width, other.height, other.default_cost)
+            && *area == other.area
+            && *hazards == other.hazards
     }
 }
 
