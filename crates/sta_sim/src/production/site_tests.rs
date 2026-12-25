@@ -114,19 +114,13 @@ fn an_existing_object_blocks_by_the_square_of_its_class_radius() {
             assert_eq!(body, Bounds::centered(v(0, -30), Fixed::from_int(class), Fixed::from_int(class)), "{profile:?}, class {class}");
         }
     }
-    // A class that never blocks keeps its plain mark, however large its sprites are.
+    // A class that never blocks is not marked, however large its sprites are.
     let mut cloud = sta_content::UnitDef::new("cloud", "latinum");
     cloud.build_radius = Fixed::from_int(800);
     let db = ContentDb::builder().profile(Profile::Fo4).unit(cloud).build().unwrap();
     let cloud = db.key("cloud").unwrap();
     assert_eq!(obstacle(&db, cloud, v(0, 0), site::FORWARD, MapDepth::Normal), None);
-    assert_eq!(site::marked_bounds(&db, cloud, v(0, 0), site::FORWARD), Some(Bounds::centered(v(0, 0), Fixed::from_int(100), Fixed::from_int(100))));
-    // An object without a mesh keeps its footprint.
-    let mut storm = sta_content::UnitDef::new("storm", "ion_storm");
-    (storm.radius, storm.build_radius) = (Fixed::from_int(40), Fixed::from_int(900));
-    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(storm).build().unwrap();
-    let storm = db.key("storm").unwrap();
-    assert_eq!(obstacle(&db, storm, v(0, 0), site::FORWARD, MapDepth::Normal).and_then(|o| o.body), Some(site::placement_bounds(&db, storm, v(0, 0), site::FORWARD)));
+    assert_eq!(site::marked_bounds(&db, cloud, v(0, 0), site::FORWARD), None);
     // Armada I and Native keep the footprint, whatever the class radius.
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let db = shaped(profile, "old", &odfs, (20, 80), v(30, 0));
@@ -348,6 +342,44 @@ fn a_starbase_is_an_object_and_holds_no_grid_cells_on_the_deep_depth() {
     }
 }
 
+/// The Fleet Operations hooks pass over what is not in the way (read from the hooks, static): a class with engine hit
+/// points, one with `avoidMe = 0`, a class that others need not avoid unless it says so, and every ball. Such an object
+/// is not marked either. In stock Armada II all of them block.
+#[test]
+fn the_fleet_operations_games_pass_over_what_is_not_in_the_way() {
+    let object = |class: &str, set: fn(&mut sta_content::UnitDef)| {
+        let mut unit = sta_content::UnitDef::new("thing", class);
+        (unit.radius, unit.build_radius) = (Fixed::from_int(40), Fixed::from_int(40));
+        set(&mut unit);
+        unit
+    };
+    let engines = |unit: &mut sta_content::UnitDef| unit.system_hit_points[0] = Fixed::from_int(10);
+    let cases = [
+        ("a ship with engines", object("craft", engines), false),
+        ("a ship without engines", object("craft", |_| ()), true),
+        ("a ship that others fly through", object("craft", |unit| unit.skip_craft_separation = true), false),
+        ("a prop", object("asteroid", |_| ()), true),
+        ("a wreck", object("scrap", |_| ()), false),
+        ("a wreck with avoidMe", object("scrap", |unit| unit.avoid_me = true), true),
+        ("a ball with avoidMe", object("u_ball_obj", |unit| unit.avoid_me = true), false),
+    ];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (name, unit, in_the_way) in &cases {
+            let base = stations(profile, &[("bare", &yard(0))]);
+            let mut builder = ContentDb::builder().profile(profile).unit(unit.clone());
+            for station in base.units() {
+                builder = builder.unit(station.clone());
+            }
+            let db = builder.build().unwrap();
+            let blocks = *in_the_way || profile == Profile::Sta2Classic;
+            let want = if blocks { Err(SiteError::Blocked) } else { Ok(()) };
+            assert_eq!(place(&db, "bare", v(0, 0), &[("thing", v(0, 0))]), want, "{profile:?}: {name}");
+            let marked = site::marked_bounds(&db, db.key("thing").unwrap(), v(0, 0), site::FORWARD);
+            assert_eq!(marked.is_some(), blocks, "{profile:?}: {name}");
+        }
+    }
+}
+
 /// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
 /// nebula of radius 100 with these `addToPathPlanner` and `canWeBuildInHere` values.
 fn beside_nebula(profile: Profile, planned: bool, build_inside: bool, d: i32) -> Result<(), SiteError> {
@@ -383,8 +415,8 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
 }
 
 /// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
-/// nebula that lets anyone build inside, with this `nebulaType`, `effectRadius` and model
-/// radius (zero: none read).
+/// nebula that lets anyone build inside, with this `nebulaType`, `effectRadius` and class
+/// radius (zero: none read), and with `avoidMe` on.
 fn beside_typed_nebula(profile: Profile, kind: i32, effect_radius: i32, model_radius: i32, d: i32) -> Result<(), SiteError> {
     let bare = yard(0);
     let base = stations(profile, &[("bare", &bare)]);
@@ -393,7 +425,8 @@ fn beside_typed_nebula(profile: Profile, kind: i32, effect_radius: i32, model_ra
         builder = builder.unit(unit.clone());
     }
     let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
-    neb.radius = Fixed::from_int(model_radius);
+    neb.build_radius = Fixed::from_int(model_radius);
+    neb.avoid_me = true;
     neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
     neb.nebula_effects = Some(sta_content::NebulaEffects {
         disable_weapons: false,
@@ -435,16 +468,14 @@ fn nebula_type_6_blocks_station_placement_in_object_layer() {
     }
 }
 
-/// Armada II family: a `nebulaType = 6` nebula blocks only when its centre lies strictly within
-/// its radius of the station box and within the object search's reach of it, however large
-/// the nebula (read from the executables, static).
+/// Armada II family: a `nebulaType = 6` nebula blocks when its centre lies strictly within
+/// its class radius of the station box, however large the nebula (read from the executables, static).
 #[test]
-fn nebula_type_6_blocks_only_near_its_centre() {
+fn nebula_type_6_blocks_up_to_its_class_radius() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        // A large nebula: its centre 100 units off the box does not block, 40 units off does.
-        assert_eq!(beside_typed_nebula(profile, 6, 500, 0, 150), Ok(()), "{profile:?}");
-        assert_eq!(beside_typed_nebula(profile, 6, 500, 0, 90), Err(SiteError::Blocked), "{profile:?}");
-        // The model's radius, when read, replaces `effectRadius`; the comparison is strict.
+        assert_eq!(beside_typed_nebula(profile, 6, 100, 500, 549), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(beside_typed_nebula(profile, 6, 100, 500, 550), Ok(()), "{profile:?}");
+        // The class radius, when read, replaces `effectRadius`; the comparison is strict.
         assert_eq!(beside_typed_nebula(profile, 6, 500, 30, 79), Err(SiteError::Blocked), "{profile:?}");
         assert_eq!(beside_typed_nebula(profile, 6, 500, 30, 80), Ok(()), "{profile:?}");
         // Other types never block in the object layer, however close.
