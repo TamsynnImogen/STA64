@@ -693,6 +693,44 @@ fn fo_torpedo_detonates_on_the_shield_ellipsoid() {
     }
 }
 
+/// Whether the shield ellipsoid stops the torpedo of `g` when `strip` runs on the target before every step.
+fn shield_stops(g: &mut Game, strip: impl Fn(&mut crate::world::Entity)) -> bool {
+    g.until_fired();
+    for _ in 0..200 {
+        strip(g.sim.units.get_mut(g.target).unwrap());
+        let struck = g.sim.step(&[]).events.iter().find_map(|e| match e {
+            SimEvent::Hit { by, at, .. } if *by == g.shooter => Some(f64::from(at.z.to_f32())),
+            _ => None,
+        });
+        if let Some(z) = struck {
+            // The near pole of the ellipsoid lies at 2350, the craft's centre at 2400.
+            return z < 2360.0;
+        }
+    }
+    panic!("no hit");
+}
+
+/// With its shield points gone a craft's shield no longer stops a torpedo. Armada I asks its one health pool
+/// instead of them.
+#[test]
+fn a_torpedo_passes_a_shield_without_points_except_in_armada_one() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut g = shielded_torpedo(profile, "photontorpedo", None);
+        let stopped = shield_stops(&mut g, |t| t.shields.now.fill(Fixed::ZERO));
+        assert_eq!(stopped, profile == Profile::Sta1Classic, "{profile:?}");
+    }
+}
+
+/// An Armada I derelict lives on with its health pool at zero, and its shield stops no torpedo.
+#[test]
+fn a_torpedo_passes_the_shield_of_an_armada_one_derelict() {
+    let mut g = shielded_torpedo(sta_content::Profile::Sta1Classic, "photontorpedo", None);
+    g.until_fired();
+    g.sim.subsystems.edit(g.target, |r| r.derelict = true);
+    assert!(!shield_stops(&mut g, crate::combat::casualty::a1_empty_health));
+}
+
 /// Roots scales the ellipsoid its shots meet by the craft's `shieldScale`: the test ellipsoid has
 /// radii and centre times the key, and the contact is placed at that point of the scaled radii about
 /// the fitted centre. No other game reads the key; zero or negative counts as absent.
