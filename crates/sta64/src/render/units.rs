@@ -293,7 +293,6 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .in_set(GameSet::Interpolate)
                 .run_if(resource_exists::<SimLink>),
         )
-        .init_resource::<EditedPoses>()
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
@@ -1073,8 +1072,8 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
     Some([p0 + (p1 - p0) * alpha, b0 + (b1 - b0) * alpha])
 }
 
-/// Where and how the editor draws units when that differs from the simulation. Written by `editor` before [`place`];
-/// empty in play.
+/// Where and how the editor draws units when that differs from the simulation. Inserted and written by `editor`, before
+/// [`place`]; empty in play.
 #[derive(Resource, Default)]
 pub(crate) struct EditedPoses {
     /// The unit being dragged, and where to.
@@ -1110,7 +1109,7 @@ impl EditedPoses {
 pub(crate) fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
-    edited: Res<EditedPoses>,
+    edited: Option<Res<EditedPoses>>,
     tactical: Option<Res<crate::shared::camera::TacticalView>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
@@ -1146,13 +1145,13 @@ pub(crate) fn place(
                 1.0
             }
         };
-        tf.translation = to_bevy(edited.position(u.0).map_or(pos, |at| at.to_f32()));
+        tf.translation = to_bevy(edited.as_ref().and_then(|e| e.position(u.0)).map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
-                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.rotation(u.0, h) {
+                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.as_ref().and_then(|e| e.rotation(u.0, h)) {
                     return rotation;
                 }
                 if pose.is_none() && let Some(attitude) = interpolated_attitude(&link, u.0, alpha) {
@@ -1301,7 +1300,6 @@ mod tests {
             .add_plugins(SimLinkPlugin)
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId::BENCH,
             ))
-            .init_resource::<EditedPoses>()
             .add_systems(Update, place.in_set(GameSet::Interpolate));
         configure_sets(&mut app);
         app.world_mut().resource_mut::<CommandQueue>().0
