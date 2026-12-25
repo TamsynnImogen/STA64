@@ -78,3 +78,29 @@ pub(crate) fn area_launcher_searches_itself(profile: Profile) -> bool {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }
+
+/// A hologram emitter disguises stations as well as ships, but no unit of its own team and no `is_starbase` class.
+/// Otherwise it disguises ships only, its own too.
+pub(crate) fn hologram_takes_stations(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// The automatic choice scores an area launcher that needs no target only while the nearest assessed enemy is within
+/// its `range`, unless it targets allied craft.
+pub(crate) fn untargeted_area_launcher_asks_reach(profile: Profile) -> bool {
+    match profile {
+        // The automatic choice does not run here.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}

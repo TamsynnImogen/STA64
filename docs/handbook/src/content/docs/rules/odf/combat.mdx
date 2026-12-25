@@ -726,6 +726,20 @@ Armada II game:
   a `specialEnergyCost` it also needs special energy in reserve. On a ship no
   computer player controls, 4.0 gives it a fixed lower score and Roots none.
 
+Others score the whole situation, whichever unit is picked, in every Armada II
+game:
+
+- A hologram emitter (`holoemitter` ordnance) needs at least three assessed
+  enemies, then scores a tenth of their summed `attackPower` plus a random part
+  of up to a half.
+- A micro drain (`micro` ordnance) scores a quarter for each assessed enemy, at
+  most 1.
+
+An area launcher (`areacannon`, `areamissile`) with `needTarget = 0` is chosen
+only while the nearest assessed enemy, surface to surface, is within its
+`range`, unless it sets `targetAlliedCraft = 1`. This asks for an enemy whatever
+`hitCondition` says, so a launch can still hit nobody.
+
 `AItargetLocation = 1` changes how the choice uses a special weapon that needs
 a target. The weapon is scored without a unit target and cast at a position
 its effect gives, and its unit candidates are never tried. Unless the weapon
@@ -749,6 +763,8 @@ Each effect scores the position in its own way:
   enemies; otherwise it scores the enemies' summed shield points against the
   allies' (no allied shields: the highest score), aimed at the enemies' mean
   position.
+- A hologram emitter and a micro drain score as they do at a unit, aimed at the
+  enemies' mean position.
 - A nebula flux scores when an enemy within a square of its `range` around
   the caster sits in a nebula, aimed at that enemy.
 - A temporal (stasis) weapon scores while its caster was hit within the last

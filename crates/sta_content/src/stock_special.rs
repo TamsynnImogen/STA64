@@ -660,6 +660,8 @@ pub(crate) fn parse(
         // reads through [`repulsion_wave`] (read from the executables, static).
         ("cannon", Some("repulsionwave")) => return Some(repulsion_wave(None, !a1)),
         ("areacannon", Some("holoemitter")) => StockSpecial::HoloEmitter,
+        // Armada I's area missile was not compared.
+        ("areamissile", Some("holoemitter")) if !a1 => StockSpecial::HoloEmitter,
         ("cannon", Some("nanitesordnance")) => StockSpecial::Nanites {
             ai_duration: sta_core::seconds_to_ticks(
                 ord.num("AIeffectTime").unwrap_or(10.0).max(0.0),

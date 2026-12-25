@@ -2394,6 +2394,29 @@ mod look_tests {
         assert_eq!(flight(crate::Profile::Sta1Classic, None), 0);
     }
 
+    /// Both area launchers fire a hologram emitter, which acts at once and does not fly. Armada I knows the area
+    /// cannon's only.
+    #[test]
+    fn both_area_launchers_fire_a_hologram_emitter() {
+        let ordnance = sta_odf::resolve("shot", &mut |_| Some("classLabel = \"holoemitter\"\nspecialValue = 5\nlifeSpan = 3\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            for class in ["areacannon", "areamissile"] {
+                let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\nspecial = 1\nneedTarget = 1\n"))).unwrap();
+                let rule = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.a2_special;
+                let expected = match profile {
+                    crate::Profile::Native => continue,
+                    crate::Profile::Sta1Classic => class == "areacannon",
+                    crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+                };
+                assert_eq!(
+                    rule.map(|rule| (rule.effect, rule.target, rule.projectile)),
+                    expected.then_some((A2Effect::Stock(crate::stock_special::StockSpecial::HoloEmitter), A2Target::Entity, false)),
+                    "{profile:?} {class}",
+                );
+            }
+        }
+    }
+
     /// No game reads `duration` for the borg bore: without a life span its flight stays zero.
     #[test]
     fn borg_bore_flight_reads_no_duration() {

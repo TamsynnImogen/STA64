@@ -393,6 +393,63 @@ fn a_clicked_area_launcher_searches_around_its_own_craft() {
     }
 }
 
+/// A clicked hologram emitter disguises the nearest `maxTargets` units its launcher's search finds as the caster's side,
+/// whichever was clicked, ships and stations alike, for its duration. The launcher here skips no side, so it is the
+/// emitter that spares the caster's own team and `is_starbase` classes (read from the executables, static).
+#[test]
+fn a_hologram_emitter_disguises_whom_its_launcher_finds() {
+    for profile in A2_FAMILY {
+        for class in ["areacannon", "areamissile"] {
+            let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Entity);
+            (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new(class), true);
+            weapon.a2_special.as_mut().unwrap().max_targets = 6;
+            let mut station = ship("station", &[]);
+            station.class = sta_content::ClassLabel::new("starbase");
+            let mut base = station.clone();
+            (base.odf, base.is_starbase) = ("base".into(), true);
+            let mut sim = sim(profile, weapon, vec![ship("target", &[]), station, base]);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let near = spawn(&mut sim, "target", 1, 80);
+            let own = spawn(&mut sim, "target", 0, 100);
+            let friend = spawn(&mut sim, "target", 2, 120);
+            let post = spawn(&mut sim, "station", 1, 140);
+            let home = spawn(&mut sim, "base", 1, 160);
+            let neutral = spawn(&mut sim, "target", crate::world::NEUTRAL.0, 180);
+            let clicked = spawn(&mut sim, "target", 1, 260);
+            sim.step(&[]);
+            sim.specials.a2.cooling.clear();
+            sim.step(&[cast(caster, Target::Entity(clicked))]);
+            sim.step(&[]);
+            let shown = |sim: &Sim| [near, own, friend, post, home, neutral, clicked].map(|id| sim.perceived_owner(id).unwrap().0);
+            let disguised = |sim: &Sim, id| sim.specials.holographic_team(id, sim.clock).is_some();
+            let name = format!("{profile:?} {class}");
+            assert_eq!(shown(&sim), [0, 0, 0, 0, 1, 0, 1], "{name}");
+            assert!(!disguised(&sim, own) && !disguised(&sim, home), "{name}: spared");
+            assert!(disguised(&sim, near) && disguised(&sim, post), "{name}: disguised");
+            for _ in 0..70 {
+                sim.step(&[]);
+            }
+            assert_eq!(shown(&sim), [1, 0, 2, 1, 1, crate::world::NEUTRAL.0, 1], "{name}: over");
+        }
+    }
+}
+
+/// Armada I's emitter keeps to ships (not compared with the original).
+#[test]
+fn armada_ones_hologram_emitter_keeps_to_ships() {
+    let mut station = ship("station", &[]);
+    station.class = sta_content::ClassLabel::new("starbase");
+    let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Immediate);
+    (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new("areacannon"), true);
+    let mut sim = sim(Profile::Sta1Classic, weapon, vec![ship("target", &[]), station]);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 80);
+    let post = spawn(&mut sim, "station", 1, 140);
+    sim.step(&[cast(caster, Target::None)]);
+    sim.step(&[]);
+    assert_eq!([enemy, post].map(|id| sim.perceived_owner(id).unwrap().0), [0, 1]);
+}
+
 /// Without a target to click, an area launcher of the family pays for nobody too (read from the executables, static).
 #[test]
 fn an_area_launcher_pays_with_nobody_in_range() {

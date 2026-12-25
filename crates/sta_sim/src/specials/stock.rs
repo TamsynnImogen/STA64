@@ -1366,7 +1366,7 @@ impl Sim {
                     holds: !self.engines_spared(unit.id),
                 }
             }
-            StockSpecial::HoloEmitter if unit.kind == EntityKind::Craft => {
+            StockSpecial::HoloEmitter if self.hologram_takes(db, &unit, shot.owner) => {
                 if self.specials.a2.effects.iter().any(|e| {
                     e.target == unit.id
                         && matches!(e.status, super::Status::Stock(Status::Disguise { .. }))
@@ -1404,6 +1404,16 @@ impl Sim {
             _ => return None,
         };
         Some(status)
+    }
+
+    /// Whether a hologram emitter fired for `team` disguises `unit` ([`crate::specials::rules::hologram_takes_stations`]).
+    fn hologram_takes(&self, db: &ContentDb, unit: &Entity, team: PlayerId) -> bool {
+        if !crate::specials::rules::hologram_takes_stations(db.profile()) {
+            return unit.kind == EntityKind::Craft;
+        }
+        matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+            && unit.owner != team
+            && !db.unit(unit.def).is_some_and(|def| def.is_starbase)
     }
 
     pub(super) fn step_stock(&mut self, db: &ContentDb, effect: Effect, status: Status) -> bool {
