@@ -524,7 +524,9 @@ impl Plugin for HullPlugin {
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
-                crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
+                crate::render::stock::nebula_light::apply_script_spins
+                    // Turns by the match as it was before this frame's input and tick.
+                    .before_weak(crate::app::GameSet::Input), crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain())

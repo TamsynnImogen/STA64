@@ -327,7 +327,7 @@ impl Plugin for CheatsPlugin {
             .init_resource::<DebugDisplay>()
             .add_message::<Notice>()
             .add_message::<AppExit>()
-            .add_systems(Update, dispatch.in_set(GameSet::Input))
+            .add_systems(Update, dispatch.in_set(GameSet::Input).in_set(crate::app::InputStep::Cheats))
             .add_systems(Update, fps_overlay.in_set(GameSet::Ui));
     }
 }

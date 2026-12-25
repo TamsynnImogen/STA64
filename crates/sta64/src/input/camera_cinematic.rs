@@ -255,7 +255,7 @@ pub(crate) fn consume(
 }
 
 /// While a cineractive holds the camera, put it at the shot's pose, over what input just did.
-fn hold(link: Option<Res<SimLink>>, clock: Option<Res<crate::clock::AnimClock>>, mut cam: ResMut<CinematicCamera>, mut q: Query<(&mut Orbit, &mut Transform)>) {
+pub(crate) fn hold(link: Option<Res<SimLink>>, clock: Option<Res<crate::clock::AnimClock>>, mut cam: ResMut<CinematicCamera>, mut q: Query<(&mut Orbit, &mut Transform)>) {
     if !cam.locked {
         if !cam.last.is_empty() {
             cam.last.clear();

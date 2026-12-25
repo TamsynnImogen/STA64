@@ -693,7 +693,7 @@ impl Plugin for VoicePlugin {
             .init_resource::<VoiceConfig>()
             .init_resource::<VoiceState>()
             .init_resource::<Selection>()
-            .add_systems(Update, (sync_race, assess_combat, run_voices).chain().in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, (sync_race.in_set(crate::app::AudioStep::Race), assess_combat, run_voices.in_set(crate::app::AudioStep::Play)).chain().in_set(GameSet::Audio).before(play_sounds));
     }
 }
 

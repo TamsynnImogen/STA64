@@ -812,6 +812,7 @@ impl Plugin for MissionHostPlugin {
                     // Before the presentation systems, so a release it writes is applied in the same
                     // frame, ahead of anything the sim raises in the next.
                     run_mission
+                        .in_set(crate::app::UiStep::Mission)
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<MissionHandle>)
                         .run_if(resource_exists::<MissionRun>)

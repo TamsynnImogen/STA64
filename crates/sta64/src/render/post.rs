@@ -129,7 +129,7 @@ impl Plugin for PostFxPlugin {
         if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<AutoExposurePlugin>() {
             app.add_plugins(AutoExposurePlugin);
         }
-        app.insert_resource(self.initial.clone()).add_systems(Update, (cycle_preset, apply).chain());
+        app.insert_resource(self.initial.clone()).add_systems(Update, (cycle_preset, apply.after_weak(crate::render::profile::ProfileKey)).chain());
     }
 }
 

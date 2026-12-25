@@ -204,7 +204,7 @@ pub(crate) fn add_surface_systems() -> impl bevy::ecs::schedule::IntoScheduleCon
 /// (`distributive_run_if`): a condition on the pair is checked once, before the first, and a mission load can drop the
 /// sim link between the two (other systems' commands flushed at the chain's sync point), which panicked at mission start.
 fn colony_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
-    (update_cities, tint_atmospheres)
+    (update_cities, tint_atmospheres.after_weak(crate::render::profile::ProfileKey))
         .chain()
         .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
         .distributive_run_if(resource_exists::<crate::viewer::Mounted>)
@@ -220,7 +220,7 @@ impl Plugin for PlanetPlugin {
             .init_resource::<crate::render::surfaces::Surfaces>()
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
-            .add_systems(Update, (turn_clouds, wobble_clouds).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
+            .add_systems(Update, (turn_clouds, wobble_clouds).after_weak(crate::render::profile::ProfileKey).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
             .add_systems(Update, colony_systems())
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }

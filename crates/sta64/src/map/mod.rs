@@ -876,9 +876,11 @@ impl Plugin for MapPlugin {
                     pause_spin,
                     move_rocks.after(pause_spin),
                     (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
-                    (sky::apply_script_background, sky_follows_camera).chain(),
+                    (sky::apply_script_background, sky_follows_camera
+                        // The sky is centred on where a scripted shot puts the camera in this frame.
+                        .after_weak(crate::input::camera_cinematic::hold)).chain(),
                     hud,
-                    hud_toggle,
+                    hud_toggle.before_weak(crate::app::GameSet::Render),
                     fps,
                     model_scene::animate,
                     // Before the systems that hand nodes material copies (the cloak and build fade, the

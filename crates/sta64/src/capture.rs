@@ -229,6 +229,7 @@ impl Plugin for CapturePlugin {
             Update,
             capture_hotkey
                 .in_set(GameSet::Ui)
+                .in_set(crate::app::UiStep::Capture)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<MatchMeta>)
                 .run_if(resource_exists::<ContentRes>)

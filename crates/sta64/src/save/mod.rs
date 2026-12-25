@@ -38,7 +38,7 @@ use sta_core::PlayerId;
 use sta_sim::replay::{ControlRec, Replay, SeatRec};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::screens::{ScreenData, StartGame};
 use crate::game::flow::{ActiveMatch, LeaveMatch};
 use crate::game::mission_host::{MissionHandle, MissionLaunch, MissionRun};
@@ -883,12 +883,12 @@ impl Plugin for SavePlugin {
                 (
                     cache_facts,
                     // After the fog's update (Render): its memory is of the tick being saved.
-                    refresh_availability,
-                    save_match,
-                    request_load,
-                    begin_pending_load.run_if(in_state(AppState::FrontEnd)),
-                    expire_pending,
-                    finish_pending_load,
+                    refresh_availability.in_set(UiStep::SavePath),
+                    save_match.in_set(UiStep::SavePath),
+                    request_load.in_set(UiStep::SavePath),
+                    begin_pending_load.in_set(UiStep::SavePath).run_if(in_state(AppState::FrontEnd)),
+                    expire_pending.in_set(UiStep::SavePath),
+                    finish_pending_load.in_set(UiStep::SavePath),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

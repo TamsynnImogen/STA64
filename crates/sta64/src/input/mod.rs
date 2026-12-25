@@ -62,7 +62,7 @@ impl Plugin for InputPlugin {
             // The input map's double-click channels follow the mouse buttons as the input systems left them.
             .add_systems(PreUpdate, input_map::track_double_clicks.after(bevy::input::InputSystems))
             .add_systems(Update, (right_drag::load, right_drag::collect).chain()
-                .in_set(crate::app::GameSet::Input).before(orders::order))
+                .in_set(crate::app::GameSet::Input).in_set(crate::app::InputStep::Drag).before(orders::order))
             .add_systems(Startup, select::spawn_select_box)
             // The order point's square and posts: gizmos, in no set (they read resources only).
             .add_systems(PostUpdate, where_point::draw
@@ -72,11 +72,11 @@ impl Plugin for InputPlugin {
                 select::follow_focus,
                 orders::aim,
             ).in_set(crate::app::GameSet::Input))
-            .add_systems(Update, select::inherit_built_ship_group.in_set(crate::app::GameSet::Input)
+            .add_systems(Update, select::inherit_built_ship_group.in_set(crate::app::GameSet::Input).in_set(crate::app::InputStep::Drag)
                 .run_if(resource_exists::<crate::sim_link::SimLink>)
                 .before(select::select_keys))
             // On the start edge of a cutscene: cancel a drag and an armed placement (it is not in the chain below: it needs no link).
-            .add_systems(Update, select::cancel_on_cutscene_start.in_set(crate::app::GameSet::Input))
+            .add_systems(Update, select::cancel_on_cutscene_start.in_set(crate::app::GameSet::Input).in_set(crate::app::InputStep::DropOnCutscene))
             .add_systems(
                 Update,
                 (
@@ -95,6 +95,7 @@ impl Plugin for InputPlugin {
                 )
                     .chain()
                     .in_set(crate::app::GameSet::Input)
+                    .in_set(crate::app::InputStep::Orders)
                     .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
                     // The front end's scene links a sim of ships for show: a click on a menu
                     // button (or the backdrop) must not select or order them.

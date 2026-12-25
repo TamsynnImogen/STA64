@@ -203,8 +203,8 @@ impl Plugin for UiSoundPlugin {
             .init_resource::<UiContext>()
             .add_observer(hover_sound)
             .add_systems(Update, sync_context.before(theme_clicks).in_set(crate::app::GameSet::Audio))
-            .add_systems(Update, apply_race_button_sounds.before(play_ui_sounds).in_set(crate::app::GameSet::Audio))
-            .add_systems(Update, (theme_clicks, play_ui_sounds).chain().before(super::play_sounds).in_set(crate::app::GameSet::Audio));
+            .add_systems(Update, apply_race_button_sounds.in_set(crate::app::AudioStep::ButtonSounds).before(play_ui_sounds).in_set(crate::app::GameSet::Audio))
+            .add_systems(Update, (theme_clicks, play_ui_sounds).chain().in_set(crate::app::AudioStep::ButtonSounds).before(super::play_sounds).in_set(crate::app::GameSet::Audio));
     }
 }
 

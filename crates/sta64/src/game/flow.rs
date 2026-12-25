@@ -32,7 +32,7 @@ use sta_sim::PlayerId;
 use sta_sim::setup::{Control, GameSetup};
 
 use super::{LocalRace, MatchOutcome, SkirmishCfg};
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::frontend::loading_stock::StockLoadScreen;
 use crate::frontend::scene::{MenuMap, MenuSceneConfig};
@@ -170,7 +170,7 @@ impl Plugin for FlowPlugin {
                         .run_if(in_state(AppState::FrontEnd)),
                     remount.after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
                     drive_load.run_if(in_state(AppState::Loading)),
-                    (leave_keys, on_leave).chain().run_if(in_state(AppState::InGame)),
+                    (leave_keys, on_leave).chain().in_set(UiStep::MatchLeave).run_if(in_state(AppState::InGame)),
                     show_match_ui.after(crate::ui::presentation::consume),
                     apply_menu_music.after(remount),
                 )
@@ -291,7 +291,7 @@ fn on_start(
 
 /// Loading: the loading screen first, then the build, then in.
 #[allow(clippy::too_many_arguments)]
-fn drive_load(
+pub(crate) fn drive_load(
     active: Option<ResMut<ActiveMatch>>,
     link: Option<Res<SimLink>>,
     browser: Option<ResMut<MapBrowser>>,

@@ -1,0 +1,257 @@
+# Why the order of two systems that share data does not matter: the rules of tools/system_order.py
+# (docs/TESTBENCH.md, "Order of the systems"). Names are without `sta64::`; patterns match the whole name.
+#
+# No rule may cover a click, a key, a save, an order or anything the simulation reads: declare those orders.
+
+# Components that are only drawn. Two systems that share nothing else write them on different entities, or the later
+# start costs one frame once.
+[drawing]
+data = [
+    "bevy_transform::components::transform::Transform",
+    "bevy_camera::visibility::Visibility",
+    "bevy_camera::projection::Projection",
+    "bevy_mesh::components::Mesh3d",
+    "bevy_ui::UiScale",
+    "bevy_ui::ui_node::Node",
+    "bevy_ui::ui_node::BackgroundColor",
+    "bevy_ui::ui_node::BorderColor",
+    "bevy_ui::ui_transform::UiTransform",
+    "bevy_ui::widget::image::ImageNode",
+    "bevy_ui::widget::text::Text",
+    "bevy_text::text::TextColor",
+    "render::sprites::UvFlipbook",
+    "ui::sprite_font::SpriteText",
+    "ui::sprite_font::SpriteTextStyle",
+    "ui::gui_sprites::GuiImage",
+]
+
+# Except these: the follower copies a place from the source every frame, so the wrong order lags for good.
+[[follow]]
+follower = 'map::sky_follows_camera'
+source = 'input::camera_(cinematic|tactical)::.*|viewer::orbit_camera|map::(input|rebuild|pan_keys|radar_camera)'
+
+[[follow]]
+follower = 'render::overlays::.*|render::fx::.*'
+source = 'render::units::place|render::fx::(stock_transport|commando_fall)::.*'
+
+# Messages that may be read one frame later: Bevy keeps a message for two frames, so none is lost and their sequence
+# stays.
+[messages]
+types = ["ui::notices::Notice", "ui::notices::ChatMsg", "media::StopMovie", "media::PlayMovie"]
+
+# Systems that run only in some app states (their `run_if`): two without a common state never meet in a frame.
+[[state]]
+systems = 'frontend::screens::(on_buttons|on_keys|on_lists|on_wheel|fit_scale|rebuild|follow_data|track_scroll|mod_actions::.*)|frontend::(campaign|lobby)::(on_.*|drive|rebuild|sync_map|restore_focus)|editor::open_map|game::flow::(on_start|remount)|game::mission_host::on_start_mission|game::net_match::on_ready|save::begin_pending_load'
+states = ["FrontEnd"]
+
+[[state]]
+systems = 'editor::load_map|game::flow::drive_load'
+states = ["Loading"]
+
+[[state]]
+systems = 'game::flow::(leave_keys|on_leave)|game::mission_host::(run_mission|open_objectives_panel)|editor::(tools|toggle_key)|ui::ingame_menu::(keys_and_requests|pause_key|buttons|pause|rebuild)|game::net_match::net_duties'
+states = ["InGame"]
+
+# Read in the code: why the order of these two does not matter. With `data`, only for that data.
+[[harmless]]
+a = 'save::cache_facts|capture::capture_hotkey|cheats::dispatch|save::save_match|game::mission_host::run_mission'
+data = ["sim_link::SimLink"]
+b = '(editor::panel|ui|game|render|capture)::.*|save::cache_facts'
+reason = "holds the match mutably but changes nothing the other reads (commands it submits run in the next tick)"
+
+[[harmless]]
+a = 'editor::load_map|save::finish_pending_load'
+data = ["sim_link::SimLink"]
+reason = "the loading screen covers the match: a reader shows the new one a frame later, once"
+
+[[harmless]]
+a = 'render::path_debug::.*'
+reason = "the path overlay of the debug mode, a frame later at most"
+
+[[harmless]]
+a = 'render::cull::mark_.*'
+reason = "test bench marks, nothing drawn"
+
+[[harmless]]
+a = 'render::planet::(turn_clouds|wobble_clouds|update_cities|tint_atmospheres)'
+b = 'cheats::dispatch|editor::(toggle_key|tools)|render::reveal::update_reveal|ui::ingame_menu::pause|sim_link::step_sim'
+data = ["sim_link::SimLink", "clock::AnimClock"]
+reason = "reads tick, clock and population, which input does not change; a new population colours the planet a frame later, once"
+
+[[harmless]]
+a = 'render::planet::apply_surfaces'
+b = 'render::planet::tint_atmospheres'
+reason = "each writes its own part of the planet's material"
+
+[[harmless]]
+a = 'frontend::shell_art::paint_overlay_buttons'
+b = 'frontend::shell_art::.*'
+data = ["frontend::shell_art::ShellArt"]
+reason = "the menu's pictures are loaded once; a button gets its own a frame later"
+
+[[harmless]]
+a = 'ui::ingame_menu::rebuild'
+b = 'frontend::screens::on_settings|save::refresh_availability|game::mission_host::run_mission|ui::(save_menu::rebuild|admirals_log::input|profile::sync_profile)'
+reason = "the menu is rebuilt when what it shows changed: a frame later, once"
+
+[[harmless]]
+a = 'ui::save_menu::rebuild'
+b = 'save::refresh_availability|ui::profile::sync_profile'
+reason = "the screen is rebuilt when what it shows changed: a frame later, once"
+
+[[harmless]]
+a = 'ui::save_menu::(clicks|open_requests|outcomes)|save::cache_facts'
+b = 'game::flow::drive_load'
+reason = "drive_load runs only while a match loads, when no Save screen is open and no match facts are kept"
+
+[[harmless]]
+a = 'editor::load_map'
+b = 'game::flow::drive_load'
+reason = "drive_load does nothing while the editor loads a map, load_map nothing otherwise"
+
+[[harmless]]
+a = 'game::flow::on_start'
+b = 'game::mission_host::on_start_mission'
+reason = "a skirmish or a mission is started, never both"
+
+[[harmless]]
+a = 'save::cache_facts'
+b = 'ui::presentation::(consume|skip_cineractive|apply_replies)|game::mission_host::run_mission'
+reason = "remembers the map and seats once per match, whatever the mission does"
+
+[[harmless]]
+a = 'game::flow::drive_load'
+b = 'frontend::deployment::(refresh_controls|visuals::.*)'
+reason = "the briefing's controls show the end of loading a frame later, once"
+
+[[harmless]]
+a = 'ui::hud::stock::drift::update'
+b = 'ui::hud::stock::(effect_bar::update|weapon_icons::update_tint|info::tint_ammunition)|ui::hud::cinematic::build'
+data = ["ui::hud::stock::StockState"]
+reason = "the drift writes the panels' solid areas, the others read the layout"
+
+[[harmless]]
+a = 'ui::hud::stock::fire_arc_preview::draw'
+b = 'frontend::scene::(open|close)'
+reason = "the front end's scene has no HUD to preview an arc"
+
+[[harmless]]
+a = 'Pipe\(ui::hud::stock::range_rings::circles, ui::hud::stock::range_rings::draw\)'
+b = 'frontend::scene::(open|close)|render::units::sync_units|ui::notices::age'
+reason = "a ring stands at the simulation's place until its ship is drawn; the resting time of the pointer is not read"
+
+[[harmless]]
+a = 'editor::tools'
+b = 'input::(context::cursor|orders::(order|prune_targets|radar_order)|select::(select|select_keys)|where_point::track)'
+reason = "the tools run only while the editor is open, selection and orders only while it is closed"
+
+[[harmless]]
+a = 'frontend::(campaign|screens)::on_buttons|game::flow::remount'
+b = 'ui::save_menu::(open_requests|outcomes|rebuild)'
+data = ["frontend::campaign::Campaigns", "frontend::screens::data::ScreenData", "shared::mounted::Mounted"]
+reason = "the Save and Load screens cover the menu: under them nothing is clicked and no other files are mounted"
+
+[[harmless]]
+a = 'game::flow::remount'
+b = 'ui::stock_tooltip::load_tip_delays'
+reason = "newly mounted files give the tooltip its delays a frame later, once"
+
+[[harmless]]
+a = 'frontend::screens::stock::track_box'
+b = '(frontend::screens|ui::ingame_menu)::rebuild'
+reason = "a screen is laid out again when the window's size changes: a frame later, once"
+
+[[harmless]]
+a = 'game::mission_host::on_start_mission'
+b = 'frontend::deployment::actions'
+reason = "the briefing's controls exist only while a match loads, a mission is started in the front end"
+
+[[harmless]]
+a = 'viewer::orbit_camera'
+b = 'ui::presentation::.*'
+data = ["ui::presentation::CineractiveState"]
+reason = "the model viewer runs no scripted cutscene"
+
+[[harmless]]
+a = 'game::mission_convert::drain'
+b = 'game::convert_frontend::(auto_start|finished)'
+reason = "a finished conversion is reported a frame later; the state stays until it is"
+
+[[harmless]]
+a = 'game::flow::on_start'
+b = 'game::net_match::(on_ready|on_start_failed)'
+reason = "a network match starts loading a frame earlier or later; its first tick waits for every seat"
+
+[[harmless]]
+a = 'game::mission_host::share_nebula_spins'
+b = 'render::stock::nebula_light::apply_script_spins'
+reason = "a nebula the script turns starts a frame later, once"
+
+[[harmless]]
+a = 'ui::ingame_menu::buttons'
+b = 'editor::tools'
+data = ["Messages<game::flow::LeaveMatch>"]
+reason = "both only ask to leave the match"
+
+[[harmless]]
+a = 'map::rebuild'
+b = 'sim_link::drop_unselectable_from_selection'
+reason = "a new map clears the selection either way"
+
+[[harmless]]
+a = 'render::textures::.*|render::(appearance::sync|particles::draw)'
+b = 'render::.*'
+data = ["render::textures::TextureCache"]
+reason = "a cache: whoever asks first loads the picture, both get the same"
+
+[[harmless]]
+a = 'render::seat_colours::apply'
+b = 'render::fx::.*'
+reason = "seat colours change when a match starts, before any effect is shown"
+
+[[harmless]]
+a = 'render::units::sync_units'
+b = 'render::stock::wave_lights::collect'
+reason = "a new unit's light starts a frame later, once"
+
+[[harmless]]
+a = 'render::fx::repair_sparks::emit_repair_sparks'
+b = 'render::fx::stock_shots::refresh_sprites'
+reason = "the sprites change only when other files are mounted"
+
+[[harmless]]
+a = 'render::post::cycle_preset'
+b = 'frontend::screens::stock::read_graphics_info'
+reason = "the options page shows the preset a frame later, once"
+
+[[harmless]]
+a = 'frontend::screens::stock::controls::update'
+b = 'capture::capture_hotkey|game::flow::leave_keys'
+data = ["input::keys::KeyBindings"]
+reason = "a key bound in this frame was pressed for the binding, not for its action"
+
+[[harmless]]
+a = 'ui::ingame_menu::apply_volumes'
+b = 'frontend::deployment::actions'
+reason = "a volume moved in the briefing is heard a frame later, once"
+
+[[harmless]]
+a = 'frontend::deployment::refresh_controls'
+b = 'ui::(admirals_log::stock::press_art|theme::systems::drive_sliders)'
+reason = "different widgets"
+
+[[harmless]]
+a = 'ui::admirals_log::draw'
+b = 'ui::admirals_log::forget_art'
+reason = "other files are mounted in the front end, where no log is open"
+
+[[harmless]]
+a = 'ui::pause_box::draw'
+b = 'game::apply_race'
+reason = "the pause box takes the race's look a frame later, once"
+
+# Systems that start, load, save or leave a match, or mount other files, by queued commands.
+[commands]
+# Not reported: they look at nothing these commands change.
+unaffected = ['bevy_.*', 'render::cull::mark_.*']
+systems = ['save::.*', 'game::flow::.*', 'game::mission_host::.*', 'game::net_match::.*', 'editor::(load_map|open_map|toggle_key)', 'map::rebuild', 'frontend::deployment::.*']

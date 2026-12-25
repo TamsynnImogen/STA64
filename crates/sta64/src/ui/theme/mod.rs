@@ -18,6 +18,7 @@ use bevy::prelude::*;
 
 pub use gallery::{GalleryPlugin, GalleryProfileBar, GalleryRoot, spawn_gallery};
 pub use systems::{ButtonClicked, ListSelected, SliderChanged, ToggleChanged, click, row_colour, state_colour};
+pub(crate) use systems::drive_sliders;
 pub use tokens::{Theme, mix, scale};
 pub use stock::*;
 pub use widgets::*;

@@ -197,6 +197,10 @@ impl Plugin for SettingsControlsPlugin {
             .add_systems(Update, stock::controls::update.in_set(GameSet::Ui).before(on_settings))
             .add_systems(Update, stock::paint_graphics_checks.after(crate::ui::theme::WidgetPaint))
             .add_systems(Update, on_settings.in_set(GameSet::Ui)
+                // A volume moved in this frame is heard from the next one.
+                .after_weak(crate::ui::ingame_menu::apply_volumes)
+                // A dragged slider sets its value in the same frame.
+                .after_weak(crate::ui::theme::drive_sliders)
                 .before(crate::ui::profile::ProfileSync)
                 .run_if(in_state(AppState::FrontEnd).xor(in_state(AppState::InGame))));
     }
@@ -248,7 +252,9 @@ impl Plugin for ScreensPlugin {
             .add_systems(OnEnter(Screen::MapEditorPicker), (open_list, load_editor_maps).chain())
             .add_systems(
                 Update,
-                (fit_scale, stock::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, crate::frontend::lobby::restore_focus).chain())
+                (fit_scale, stock::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, 
+                    // A field gets its focus back after the kit handled this frame's keys.
+                    crate::frontend::lobby::restore_focus.after_weak(crate::ui::theme::KitSet)).chain())
                     .chain()
                     .in_set(GameSet::Ui)
                     .after(crate::ui::profile::ProfileSync)

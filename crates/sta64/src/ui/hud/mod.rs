@@ -278,7 +278,9 @@ impl Plugin for HudPlugin {
                     .after(crate::ui::radar::RadarUi),
             )
             .add_systems(Update, stock::fit_cell_captions.in_set(GameSet::Ui).after(stock::refresh))
-            .add_systems(Update, stock::drift::update.in_set(GameSet::Ui).after(stock::refresh).after(host))
+            .add_systems(Update, stock::drift::update.in_set(GameSet::Ui).after(stock::refresh).after(host)
+                // A click is taken by the panels where they were drawn, not where they drift to now.
+                .after_weak(place_on_click).after_weak(armed_cursor))
             .add_systems(
                 Update,
                 (cinematic::build, cinematic::show)
