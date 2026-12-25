@@ -21,8 +21,11 @@
 //!   executable, static).
 //! - Whose craft: those of a computer's seat ([`Sim::a2_computer_seat`]), in missions also the mission's own computer
 //!   sides. The Armada II family tests the seat's AI-team flag. Armada I tests nothing, so its computer sides are in
-//!   either way (read from the executables, static).
-//! - Skips starbases, special-forces craft, craft with another live scripted job (interim),
+//!   either way (read from the executables, static). That its human's craft fight on is STA64's interim choice, not
+//!   measured.
+//! - Skips starbases, special-forces craft, craft with another live scripted job (only the attack routine
+//!   and the idle one make the check, so a search and destroy, a guard or a patrol fights on: read from the
+//!   executable, static),
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
 

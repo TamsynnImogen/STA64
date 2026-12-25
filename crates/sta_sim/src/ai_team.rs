@@ -51,7 +51,8 @@ impl Sim {
     /// in a scripted mission also an idle seat, which stands in for the mission's own computer sides. Outside
     /// missions STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched off, a
     /// bench scene's seats) have no counterpart in the original and count as a human's. A flag a mission script
-    /// left on the seat decides instead.
+    /// left on the seat decides instead. Armada I has no such test, but its retreat to repair ([`crate::repair`])
+    /// asks this too: STA64 keeps that to computer sides there (interim, not measured).
     pub(crate) fn a2_computer_seat(&self, seat: PlayerId) -> bool {
         self.script_ai_team(seat).unwrap_or_else(|| {
             self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))

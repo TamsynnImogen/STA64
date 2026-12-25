@@ -1054,3 +1054,21 @@ fn a_missions_computer_craft_without_a_yard_warps_to_its_base() {
         assert!(sim.view().is_retreating(ship), "{profile:?}: the plan leaves it alone");
     }
 }
+
+/// A computer side's craft on a warp move of any other kind is not reported as retreating, in a mission or outside: the
+/// planner goes on ordering it.
+#[test]
+fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
+    let base = v(-3000, -3000);
+    for profile in HOOKS {
+        for mission in [true, false] {
+            let (mut sim, ship, _) = yardless_side(profile, mission, |_| {});
+            sim.apply(&Command {
+                player: PlayerId(1), seq: 0,
+                kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ship], to: base, queue: false }),
+            });
+            assert!(matches!(sim.scripted.job(ship), Some(crate::orders::Job::Warp)), "{profile:?}: it warps");
+            assert!(!sim.view().is_retreating(ship), "{profile:?}, mission {mission}");
+        }
+    }
+}
