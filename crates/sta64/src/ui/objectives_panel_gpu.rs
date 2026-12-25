@@ -21,7 +21,7 @@ use super::objectives_panel::{extent, load_art, panel_area};
 use super::presentation::{ObjectivesView, PresentationPlugin};
 use super::profile::UiProfile;
 use crate::app::{GameSet, configure_sets};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// (label, env var, profile, cfg for 4:3, cfg for 16:9, whether the stock art is expected).
 const GAMES: [(&str, &str, UiProfile, &str, &str, bool); 4] = [
@@ -54,7 +54,7 @@ fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_esta
     }
     for (label, vfs, cfg43, cfg169, expect) in installs {
         for cfg in [cfg43, cfg169] {
-            let gui = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
+            let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
             let mut images = Assets::<Image>::default();
             let mut cache = GuiSprites::default();
             let art = load_art(&gui, &vfs, &mut images, &mut cache);
@@ -102,7 +102,7 @@ fn authored_view(v: &mut ObjectivesView) {
 /// removed first, which is the panel STA64 drew before the stock art (the fallback). Returns the number of
 /// pictures drawn.
 fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: UVec2, strip_art: bool) -> usize {
-    let mut gui = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
+    let mut gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
     if strip_art {
         gui.rects.retain(|k, _| !k.to_ascii_lowercase().starts_with("objectivesbackgroundpanel_"));
         for p in gui.panels.values_mut() {

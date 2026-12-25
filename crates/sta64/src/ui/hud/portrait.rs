@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use sta_sim::{EntityId, view::UnitFlags};
 
 use super::{avatar::ChoiceState, model::HudFeed};
-use crate::{input::select::CameraFocus, ui::notices::Tooltip};
+use crate::input::select::CameraFocus;
+use crate::ui::notices::Tooltip;
 
 #[derive(Component)]
 pub(super) struct FocusPortrait(EntityId);
@@ -39,12 +40,12 @@ pub(super) fn on_click(
     mut click: On<PointerClick>,
     portraits: Query<(&FocusPortrait, &Pickable)>,
     feed: Res<HudFeed>,
-    lifecycle: Option<Res<crate::platform::LifecycleGate>>,
+    lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     avatar: Res<ChoiceState>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    cheat: Option<Res<crate::cheats::input::CheatInput>>,
+    cheat: Option<Res<crate::shared::text_entry::CheatInput>>,
     mut focus: MessageWriter<CameraFocus>,
 ) {
     let Ok((&FocusPortrait(id), picking)) = portraits.get(click.entity) else {

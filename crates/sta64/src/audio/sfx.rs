@@ -365,7 +365,7 @@ fn run_sfx(
     mut st: ResMut<SfxState>,
     camera: super::CameraView,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
-    movies: Option<Res<crate::media::Movies>>,
+    movies: Option<Res<crate::shared::movies::MoviesPlaying>>,
     mut out: MessageWriter<PlaySound>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,

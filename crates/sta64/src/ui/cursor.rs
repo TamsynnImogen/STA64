@@ -27,7 +27,7 @@ use sta_assets::a2fmt::spr::{Animation, Auto, Field, Sprite, SpriteTable};
 
 use super::gui_sprites::{GuiImageSampling, GuiSprites, crop, page};
 use super::hud::stock::layout::{HudFit, StockLayout};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The sprite table the cursors are read from: cursor sprites are resolved against the whole sprite
 /// table rooted at `sprites.spr` and its includes (highest mod layer first), as every other sprite
@@ -144,7 +144,7 @@ struct CursorNode;
 /// While the window is not focused no drag is assumed. The engine does not release mouse buttons on
 /// a focus loss, so a button held at that moment can still read as pressed on refocus (when the
 /// release was lost); [`DragGuard`] then ignores it until it has been released or freshly pressed.
-pub(crate) fn camera_drag(buttons: &ButtonInput<MouseButton>, orbit: &crate::viewer::OrbitButtons, focused: bool, guard: &mut DragGuard) -> bool {
+pub(crate) fn camera_drag(buttons: &ButtonInput<MouseButton>, orbit: &crate::shared::camera::OrbitButtons, focused: bool, guard: &mut DragGuard) -> bool {
     if !focused {
         guard.stale = [true, true];
         return false;
@@ -334,13 +334,13 @@ fn place(
         Option<Res<super::profile::UiProfile>>, Option<Res<super::hud::HudConfig>>,
         Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::input::right_drag::OverviewDrag>>,
     ),
-    race: Option<Res<crate::game::LocalRace>>,
+    race: Option<Res<crate::shared::local_player::LocalRace>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
     // INTERIM (not measured): the animation clock is real time, so it also runs while the game is paused.
     mut guard: Local<DragGuard>,
     time: Res<Time<Real>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
-    orbit: Option<Res<crate::viewer::OrbitButtons>>,
+    orbit: Option<Res<crate::shared::camera::OrbitButtons>>,
     mut sprites: ResMut<CursorSprites>,
     mut window: Query<(&Window, Option<&mut CursorOptions>), With<PrimaryWindow>>,
     mut nodes: Query<(Entity, &mut Node, &mut ImageNode, &mut Visibility), With<CursorNode>>,
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn the_camera_drag_hides_the_cursor() {
-        let orbit = crate::viewer::OrbitButtons { rotate: MouseButton::Middle, pan: None };
+        let orbit = crate::shared::camera::OrbitButtons { rotate: MouseButton::Middle, pan: None };
         let mut g = DragGuard::default();
         let mut b = ButtonInput::<MouseButton>::default();
         assert!(!camera_drag(&b, &orbit, true, &mut g));
@@ -640,7 +640,7 @@ mod tests {
         assert!(camera_drag(&b, &orbit, true, &mut g));
         b.release(MouseButton::Middle);
         assert!(!camera_drag(&b, &orbit, true, &mut g));
-        let pan = crate::viewer::OrbitButtons { rotate: MouseButton::Left, pan: Some(MouseButton::Right) };
+        let pan = crate::shared::camera::OrbitButtons { rotate: MouseButton::Left, pan: Some(MouseButton::Right) };
         assert!(camera_drag(&b, &pan, true, &mut g));
     }
 
@@ -648,7 +648,7 @@ mod tests {
     /// button still reading as pressed (the release was lost) is ignored until released or freshly pressed.
     #[test]
     fn a_stale_press_does_not_hide_the_cursor_after_refocus() {
-        let orbit = crate::viewer::OrbitButtons { rotate: MouseButton::Middle, pan: None };
+        let orbit = crate::shared::camera::OrbitButtons { rotate: MouseButton::Middle, pan: None };
         let mut g = DragGuard::default();
         let mut b = ButtonInput::<MouseButton>::default();
         b.press(MouseButton::Middle);

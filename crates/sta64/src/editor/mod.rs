@@ -41,7 +41,7 @@ use crate::ui::theme::{ButtonClicked, Checkbox, Dropdown, TextField};
 use crate::viewer::Mounted;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub(crate) use crate::shared::run::play_mode;
+pub(crate) use crate::shared::run::{AuthoringRun, play_mode};
 
 #[derive(Message)]
 pub(crate) struct OpenMap(pub String);
@@ -61,10 +61,6 @@ impl EditorLoad {
 
 #[derive(Resource, Clone)]
 pub(crate) struct AuthoredIds(pub BTreeMap<EntityId, usize>);
-
-/// The map picker opens authored placements for sandbox test play.
-#[derive(Resource)]
-pub(crate) struct AuthoringRun;
 
 #[derive(Default, Resource)]
 pub(crate) struct Editing {

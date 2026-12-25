@@ -33,7 +33,10 @@ use super::super::readouts::{Readout, ReadoutTarget};
 use super::super::{Act, HudFeed, TargetMode};
 use super::info::{SENSORS, WEAPONS};
 use super::weapon_icons::{WeaponIcon, tech_locked};
-use crate::{input::select::target_seen, render::units::to_bevy, sim_link::SimEntities, ui::notices::TipHover};
+use crate::input::select::target_seen;
+use crate::render::units::to_bevy;
+use crate::sim_link::SimEntities;
+use crate::ui::notices::TipHover;
 
 /// A weapon's reach, and the longest regular one: Evolution and Roots; in 3.x only the latter.
 const RED: Color = Color::srgb(1.0, 0.0, 0.0);

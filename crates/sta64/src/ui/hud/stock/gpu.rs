@@ -20,7 +20,7 @@ use crate::ui::gui_sprites::{GuiButton, GuiImage, GuiSkin};
 use crate::ui::notices::TipBox;
 use crate::ui::profile::UiProfile;
 use crate::ui::radar::{RadarFeed, RadarRoot, RadarSquare};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 #[derive(Resource)]
 struct CaptureCamera(Entity);
@@ -251,9 +251,9 @@ fn env_fit() -> super::layout::HudFit {
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
     // Some standalone FO mods supply just the race sheet. Keep a missing
     // base sheet fatal, but allow the same unsuffixed candidate as the game.
-    let layout = crate::game::gui_layout(&vfs, cfg).or_else(|| {
+    let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).or_else(|| {
         if profile == UiProfile::FleetOps && cfg == "gui_federation16x9.cfg" {
-            crate::game::gui_layout(&vfs, "gui_federation.cfg")
+            crate::ui::hud::gui_sheet::gui_layout(&vfs, "gui_federation.cfg")
         } else {
             None
         }
@@ -1327,7 +1327,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
     ] {
         let label = &format!("{label}-{}x{}", size.x, size.y);
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed A1 VFS");
-        let layout = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
+        let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
         let stock = StockLayout::for_aspect(&layout, size.x as f32 / size.y as f32);
         assert!(stock.panel("resource").is_none(), "{label}: now has a resource panel");
         let hud_feed = feed(&vfs, GameOptions::default(), 0);
@@ -1544,7 +1544,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
                 UiProfile::Armada1,
             );
         }
-        let layout = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
+        let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
         let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, fit);
         assert_eq!(stock.canvas, Vec2::new(640.0, 480.0), "{label}: one 640 x 480 sheet");
         let (mut hud_feed, sim) = feed_and_sim(&vfs, GameOptions::default(), 0);
@@ -1558,7 +1558,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             assert!(upgrade_key.is_some(), "the installed starbase has its race's officer upgrade");
         }
         let team = Color::srgb(0.25, 0.5, 1.0);
-        let palette = crate::viewer::TeamColours::load(&vfs).with_local_colour(hud_feed.player, team, &[hud_feed.player]);
+        let palette = crate::shared::team_colours::TeamColours::load(&vfs).with_local_colour(hud_feed.player, team, &[hud_feed.player]);
         let officer_content = hud_feed.content.clone();
         let mut app = App::new();
         app.add_plugins(
@@ -1733,7 +1733,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
     let (cfg, spr) = ("gui_fed.cfg", "gui_federation.spr");
     let size = UVec2::new(1920, 1080);
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed A1 VFS");
-    let layout = crate::game::gui_layout(&vfs, cfg).expect("installed gui cfg");
+    let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).expect("installed gui cfg");
     let fit = super::layout::HudFit::ALL[0];
     let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, fit);
     let mut hud_feed = feed(&vfs, GameOptions::default(), 1);
@@ -1843,7 +1843,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     let size = UVec2::new(1920, 1080);
     let label = "a1-build-costs-tooltip-1920x1080";
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed A1 VFS");
-    let layout = crate::game::gui_layout(&vfs, "gui_fed.cfg").expect("installed gui_fed.cfg");
+    let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, "gui_fed.cfg").expect("installed gui_fed.cfg");
     let strings = crate::ui::i18n::Strings::load(&vfs, "english");
     let words = strings.clone();
     let hud_feed = feed(&vfs, GameOptions::default(), 0);

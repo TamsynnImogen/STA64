@@ -231,7 +231,7 @@ fn menu_screens_follow_authored_views_and_setup_subscreens_inherit_setup() {
 
 #[test]
 fn instant_action_applies_the_chosen_palette_and_restores_the_mount() {
-    use crate::viewer::{TeamColours, owner_hull_colour, owner_mark_colour};
+    use crate::shared::team_colours::{TeamColours, owner_hull_colour, owner_mark_colour};
     use sta_sim::PlayerId;
 
     let (mut app, _) = app();
@@ -673,6 +673,23 @@ fn a_remount_invalidates_the_name_caches() {
     app.world_mut().resource_mut::<Mounted>().0 = sta_vfs::Vfs::default();
     settle(&mut app, 2);
     assert!(app.world().resource::<TextureCache>().map.is_empty(), "the old mount's misses do not survive");
+}
+
+/// The bridge's and the objectives panel's pictures are read again from the new mount too (what an empty store does then
+/// is tested in `ui`).
+#[test]
+fn a_remount_replaces_the_picture_stores_of_the_bridge_and_the_objectives() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::ui::bridge_scene::BridgeArt;
+    use crate::ui::objectives_panel::ObjectivesArt;
+    let mut world = World::new();
+    world.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()));
+    world.init_resource::<BridgeArt>();
+    world.init_resource::<ObjectivesArt>();
+    world.clear_trackers();
+    assert!(!world.is_resource_changed::<BridgeArt>() && !world.is_resource_changed::<ObjectivesArt>());
+    world.run_system_once(invalidate_mount_caches).unwrap();
+    assert!(world.is_resource_changed::<BridgeArt>() && world.is_resource_changed::<ObjectivesArt>());
 }
 
 /// Two races, the second not playable, each with a music file.

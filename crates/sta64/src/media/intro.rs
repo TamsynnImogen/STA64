@@ -22,6 +22,8 @@ use bevy::prelude::*;
 use sta_vfs::Vfs;
 
 use super::{MovieIds, MovieTarget, PlayMovie, locate};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::movies::IntroSettings;
 use crate::viewer::Mounted;
 
 /// The logo reels `Armada2.exe` plays before the title movie, in its order.
@@ -30,18 +32,6 @@ pub const LOGO_REELS: [&str; 3] = ["Activision.bik", "Paramount.bik", "MadDocSof
 pub const FALLBACK_TITLE: &str = "STIntro.bik";
 /// The `RTS_CFG.h` key naming the title movie.
 pub const TITLE_KEY: &str = "cfgINTRO_MOVIE_NAME";
-
-/// Whether the intro plays. `--nointro` clears it; a settings screen can too.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IntroSettings {
-    pub enabled: bool,
-}
-
-impl Default for IntroSettings {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
 
 /// Whether the install has a movie by this name (any of its candidate paths).
 fn exists(vfs: &Vfs, name: &str) -> bool {

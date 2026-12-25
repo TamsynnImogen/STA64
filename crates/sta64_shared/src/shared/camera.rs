@@ -204,3 +204,12 @@ impl FocusBounds {
 /// camera.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OrbitCamera;
+
+/// Which mouse buttons orbit and pan the camera. The viewer uses left/right;
+/// the map uses middle to orbit and keeps left/right for selecting and orders. Inserted by
+/// `map` and the bench.
+#[derive(Resource, Clone, Copy)]
+pub struct OrbitButtons {
+    pub rotate: MouseButton,
+    pub pan: Option<MouseButton>,
+}

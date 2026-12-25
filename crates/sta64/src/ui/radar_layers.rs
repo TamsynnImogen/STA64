@@ -41,7 +41,7 @@ use sta_sim::{EntityId, PlayerId};
 
 use super::radar::{Kind, RadarFeed, RadarMap, RadarSquare, RadarState, StockRadar, kind, passes_filters, standing};
 use crate::render::sprites::SpriteTables;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Cells along a side of the minimap's pictures. The original fixes it in the executable (read
 /// from the executable, static); no data key carries it.
@@ -811,8 +811,8 @@ pub(super) fn update_icons(
     mut commands: Commands,
     feed: Res<RadarFeed>,
     mut state: ResMut<RadarState>,
-    teams: Option<Res<crate::viewer::TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    teams: Option<Res<crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     tables: Option<Res<SpriteTables>>,
     mounted: Option<Res<Mounted>>,
     statics: Option<Res<RadarStatics>>,
@@ -832,7 +832,7 @@ pub(super) fn update_icons(
             let Some(info) = icon_info(keys, table) else { return false };
             let Some(image) = textures.icon_handle(vfs, &mut images, name, &info) else { return false };
             let tint = owner.filter(|o| o.is_player())
-                .and_then(|o| crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), o))
+                .and_then(|o| crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), o))
                 .map(|colour| {
                     let c = colour.to_linear();
                     Vec4::new(c.red, c.green, c.blue, 1.0)
@@ -1788,7 +1788,7 @@ mod tests {
 
     #[test]
     fn authored_icons_follow_owner_mark_colours_and_keep_neutral_untinted() {
-        use crate::viewer::{MapTeamColours, TeamColours};
+        use crate::shared::team_colours::{MapTeamColours, TeamColours};
 
         let mut s = scene();
         s.app.add_systems(Update, update_icons);

@@ -84,7 +84,7 @@ fn installed_ghost_is_readable_without_lights() {
             )
                 .chain(),
         )
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(HudFeed {
             view,
             player: sta_sim::PlayerId(0),
@@ -129,7 +129,7 @@ fn installed_ghost_is_readable_without_lights() {
     app.add_systems(
         Startup,
         move |mut commands: Commands,
-              mounted: Res<crate::viewer::Mounted>,
+              mounted: Res<crate::shared::mounted::Mounted>,
               mut meshes: ResMut<Assets<Mesh>>,
               mut materials: ResMut<Assets<StandardMaterial>>,
               mut images: ResMut<Assets<Image>>| {
@@ -377,7 +377,7 @@ fn installed_ghost_is_readable_without_lights() {
         }
         let world = app.world_mut();
         let mut overlays =
-            world.query_filtered::<Entity, (With<crate::map::MatchEntity>, With<Mesh3d>)>();
+            world.query_filtered::<Entity, (With<crate::shared::match_markers::MatchEntity>, With<Mesh3d>)>();
         assert_eq!(overlays.iter(world).count(), if stage == 0 { 3 } else { 0 });
         let output = Arc::clone(&object_frames);
         app.world_mut()

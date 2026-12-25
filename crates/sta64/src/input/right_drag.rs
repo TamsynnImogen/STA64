@@ -3,7 +3,7 @@
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*, window::PrimaryWindow};
 
 use crate::ui::hud::{HudPointer, HudState};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 #[derive(Default, Debug)]
 enum Gesture {
@@ -98,7 +98,7 @@ pub(super) fn collect(
     link: Option<Res<crate::sim_link::SimLink>>,
     (pointer, hud, menu, cheat): (
         Option<Res<HudPointer>>, Option<Res<HudState>>, Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-        Option<Res<crate::cheats::input::CheatInput>>,
+        Option<Res<crate::shared::text_entry::CheatInput>>,
     ),
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     tactical: Option<Res<super::camera_tactical::TacticalView>>,
@@ -107,7 +107,7 @@ pub(super) fn collect(
     let focused = window.single().ok().is_some_and(|window| window.focused);
     let active = drag.coefficient.is_some() && focused && link.is_some() && scene.is_none()
         && crate::ui::ingame_menu::menu_closed(menu)
-        && crate::cheats::input::game_input_free(cheat)
+        && crate::shared::text_entry::game_input_free(cheat)
         && !crate::ui::presentation::cutscene_running(cine)
         && super::camera_tactical::overview_active(tactical);
     let on_map = crate::ui::hud::map_input_free(pointer, hud);

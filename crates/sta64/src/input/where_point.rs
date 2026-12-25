@@ -181,7 +181,7 @@ pub fn track(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
     targets: Res<OrderTargets>,
-    camera: Query<(&GlobalTransform, Option<&crate::viewer::Orbit>), crate::map::MainCamera>,
+    camera: Query<(&GlobalTransform, Option<&crate::shared::camera::Orbit>), crate::shared::camera::MainCamera>,
     mut point: ResMut<WherePoint>,
     (special, doubles): (Option<Res<super::input_map::SpecialControls>>, Option<Res<super::input_map::DoubleClicks>>),
 ) {

@@ -23,7 +23,7 @@
 use bevy::prelude::*;
 
 use crate::ui::gui_sprites::DisplayTint;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// A standard button of the original: its face takes the shared button ODF's colours ([`FaceTint`]).
 #[derive(Component, Debug, Clone, Copy, Default)]

@@ -37,8 +37,8 @@ use sta_sim::SimEvent;
 use sta_sim::present::{Arg, Presentation};
 
 use crate::app::{AppState, GameSet};
-use crate::game::flow::Flow;
-use crate::media::{MovieFinished, MovieId, MovieOutcome, mission::Requested};
+use crate::shared::run::Flow;
+use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome, MoviesPlaying, Requested};
 use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::ui::i18n::Strings;
 use crate::ui::notices::{ChatRoot, NoticeRoot};
@@ -214,7 +214,7 @@ impl ScriptReply {
 
 /// The mission messages (`Presentation::Sound`) that have not ended yet, oldest first. A message
 /// ends when its clip has played for its length (reported by the audio layer as
-/// [`crate::audio::SoundStarted`]), is stopped by the script, or at once when there is no audio
+/// [`crate::shared::sound::SoundStarted`]), is stopped by the script, or at once when there is no audio
 /// layer or the clip does not resolve. `left` is the playing time still to run, known once the
 /// audio layer has taken the request.
 #[derive(Resource, Default, Debug)]
@@ -258,7 +258,7 @@ impl ScriptSounds {
     }
 
     /// Whether a script message or track is still playing: the event voices stay silent meanwhile
-    /// ([`crate::audio`] voices).
+    /// (`audio` voices).
     pub fn any_playing(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -321,8 +321,8 @@ pub struct PresentationLog(pub Vec<(u64, Presentation)>);
 /// is on, or a movie plays. Read from the Armada II executable, static: the event audio queue
 /// refuses a request in each of those states. Applied to Armada I and the Fleet Operations family
 /// as well: not established there. Not measured on the running original.
-pub fn event_voices_silenced(cutscene: bool, sounds: Option<&ScriptSounds>, movies: Option<&crate::media::Movies>) -> bool {
-    cutscene || sounds.is_some_and(ScriptSounds::any_playing) || movies.is_some_and(crate::media::Movies::busy)
+pub fn event_voices_silenced(cutscene: bool, sounds: Option<&ScriptSounds>, movies: Option<&MoviesPlaying>) -> bool {
+    cutscene || sounds.is_some_and(ScriptSounds::any_playing) || movies.is_some_and(|m| m.busy)
 }
 
 /// Where a title goes: the canvas it is placed in and its top left.
@@ -529,7 +529,7 @@ fn num(a: &Arg) -> Option<f32> {
 /// multiplier and the view's limits.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct MissionSettings<'w> {
-    mute: ResMut<'w, crate::audio::SoundMute>,
+    mute: ResMut<'w, crate::shared::sound::SoundMute>,
     view: ResMut<'w, crate::render::cull::ScriptView>,
     enter: ResMut<'w, EnterWaits>,
     glows: ResMut<'w, crate::render::fx::stock_transport::TransporterSlots>,
@@ -550,7 +550,7 @@ pub(crate) fn consume(
     mut log: Option<ResMut<PresentationLog>>,
     link: Option<Res<crate::sim_link::SimLink>>,
     mut sounds: ResMut<ScriptSounds>,
-    reports: Option<Res<crate::audio::ReportsSoundLengths>>,
+    reports: Option<Res<crate::shared::sound::ReportsSoundLengths>>,
     mut replies: MessageWriter<ScriptReply>,
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
@@ -703,7 +703,7 @@ pub(crate) fn consume(
             // comes back with the normal view (`render::map_grid`; measured on the original).
             Presentation::Call { name, args } if name == "A2.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
-            // (see [`crate::audio::SoundMute`]).
+            // (see [`crate::shared::sound::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
                 if let Some(f) = args.first().and_then(num) {
                     mute.set(f);
@@ -825,10 +825,10 @@ fn fade_cutscene_music(
 }
 
 /// Ends the mission messages: the audio layer says how long each clip is when it takes the request
-/// ([`crate::audio::SoundStarted`], matched by the script's stream handle), and the message is done
+/// ([`crate::shared::sound::SoundStarted`], matched by the script's stream handle), and the message is done
 /// that long after, in real time, as the player hears it. A clip that did not resolve ends at once.
 fn sound_replies(
-    mut started: MessageReader<crate::audio::SoundStarted>,
+    mut started: MessageReader<crate::shared::sound::SoundStarted>,
     time: Res<Time<Real>>,
     mut sounds: ResMut<ScriptSounds>,
     mut out: MessageWriter<ScriptReply>,
@@ -864,7 +864,7 @@ fn clear_sounds_on_restart(
     link: Option<Res<crate::sim_link::SimLink>>,
     mut sounds: ResMut<ScriptSounds>,
     mut stop: MessageWriter<StopScriptSound>,
-    mut mute: ResMut<crate::audio::SoundMute>,
+    mut mute: ResMut<crate::shared::sound::SoundMute>,
     mut view: ResMut<crate::render::cull::ScriptView>,
     spins: Option<ResMut<crate::render::stock::nebula_light::ScriptNebulaSpins>>,
 ) {
@@ -1208,7 +1208,7 @@ fn draw_panel(
     mut shown: Local<Option<(PanelContent, ObjectivesLayout, StockKey)>>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     art: Option<ResMut<crate::ui::objectives_panel::ObjectivesArt>>,
 ) {
@@ -1568,7 +1568,7 @@ fn reset_presentation(
     mut enter: ResMut<EnterWaits>,
     mut sounds: ResMut<ScriptSounds>,
     mut stop: MessageWriter<StopScriptSound>,
-    mut mute: ResMut<crate::audio::SoundMute>,
+    mut mute: ResMut<crate::shared::sound::SoundMute>,
     mut slots: ResMut<crate::render::fx::stock_transport::TransporterSlots>,
 ) {
     slots.clear();
@@ -1608,13 +1608,13 @@ impl Plugin for PresentationPlugin {
             .init_resource::<CineractiveClock>()
             .init_resource::<Unhandled>()
             .init_resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>()
-            .init_resource::<crate::audio::SoundMute>()
+            .init_resource::<crate::shared::sound::SoundMute>()
             .init_resource::<PendingMovies>()
             .init_resource::<BridgeState>()
             .add_message::<BridgeScene>()
             .init_resource::<ScriptSounds>()
             .init_resource::<crate::render::cull::ScriptView>()
-            .add_message::<crate::audio::SoundStarted>()
+            .add_message::<crate::shared::sound::SoundStarted>()
             .init_resource::<ObjectivesView>()
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
@@ -1626,7 +1626,7 @@ impl Plugin for PresentationPlugin {
             .add_systems(OnExit(AppState::InGame), forget_transporter_slots)
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
-            .add_message::<crate::media::mission::Requested>()
+            .add_message::<crate::shared::movies::Requested>()
             .add_message::<MovieFinished>()
             .add_message::<SimMsg>()
             .add_message::<StopScriptSound>()
@@ -1907,7 +1907,7 @@ mod tests {
 
     #[test]
     fn a_script_sound_reaches_the_audio_layer_and_stop_sounds_stops_it() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
         send(&mut app, Presentation::Sound { id: 1, name: "Voice.mp3".into(), at: None });
@@ -1920,7 +1920,7 @@ mod tests {
 
     /// Plays `name` (as `id`) through the host and tells it the clip is `length` seconds long.
     fn start(app: &mut App, p: Presentation, name: &str, length: f32) {
-        use crate::audio::SoundStarted;
+        use crate::shared::sound::SoundStarted;
         let script_id = match &p {
             Presentation::Sound { id, .. } => *id,
             Presentation::Call { args, .. } => match args.first() {
@@ -1951,7 +1951,7 @@ mod tests {
     /// line plays on), and the ambient music is held until the fade is over.
     #[test]
     fn the_cutscene_music_fades_out_when_the_cutscene_ends() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -1972,7 +1972,7 @@ mod tests {
 
     #[test]
     fn stopping_a_script_stream_stops_that_stream_alone() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -1991,7 +1991,7 @@ mod tests {
 
     #[test]
     fn a_stopped_stream_report_cannot_complete_another_request_for_the_same_file() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2012,7 +2012,7 @@ mod tests {
 
     #[test]
     fn a_skip_stops_every_pending_stream_and_ends_its_wait() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2035,7 +2035,7 @@ mod tests {
 
     #[test]
     fn a_restart_in_place_drops_the_old_runs_messages() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         use crate::sim_link::SimLink;
         use sta_sim::command::LocalRouter;
         use sta_sim::WorldSource;
@@ -2065,7 +2065,7 @@ mod tests {
 
     #[test]
     fn a_wait_on_a_message_ends_with_its_clip_in_real_time_even_while_the_game_is_paused() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 0));
@@ -2079,7 +2079,7 @@ mod tests {
 
     #[test]
     fn stopping_a_message_that_has_ended_does_nothing() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2098,7 +2098,7 @@ mod tests {
     /// and a stop of a stale id (never started, or ended) stops nothing.
     #[test]
     fn script_streams_overlay_and_only_a_live_id_can_be_stopped() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2121,9 +2121,9 @@ mod tests {
     fn event_voices_are_silenced_by_a_cutscene_a_script_stream_or_a_movie_each_alone() {
         let mut busy = ScriptSounds::default();
         busy.start_for_test(5);
-        let movie = crate::media::Movies::busy_for_test();
+        let movie = MoviesPlaying { busy: true, ..default() };
         assert!(!event_voices_silenced(false, None, None));
-        assert!(!event_voices_silenced(false, Some(&ScriptSounds::default()), Some(&crate::media::Movies::default())));
+        assert!(!event_voices_silenced(false, Some(&ScriptSounds::default()), Some(&MoviesPlaying::default())));
         assert!(event_voices_silenced(true, None, None), "the cinematic view");
         assert!(event_voices_silenced(false, Some(&busy), None), "a script stream");
         assert!(event_voices_silenced(false, None, Some(&movie)), "a movie");
@@ -2132,7 +2132,7 @@ mod tests {
     /// Entering the front end stops the script's streams, so a track does not play into the menu.
     #[test]
     fn leaving_the_match_stops_the_script_streams() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.add_plugins(bevy::state::app::StatesPlugin).init_state::<crate::app::AppState>();
@@ -2171,7 +2171,7 @@ mod tests {
         frozen(&mut app);
         app.add_plugins(bevy::state::app::StatesPlugin).init_state::<crate::app::AppState>().insert_resource(link_at(5));
         app.update();
-        let level = |app: &App| app.world().resource::<crate::audio::SoundMute>().0;
+        let level = |app: &App| app.world().resource::<crate::shared::sound::SoundMute>().0;
         assert_eq!(level(&app), 1.0);
         send(&mut app, mute_call(Arg::Num(Fixed::from_f64(0.37))));
         assert!((level(&app) - 0.37).abs() < 1e-6);
@@ -2236,7 +2236,7 @@ mod tests {
 
     #[test]
     fn an_a2_music_wait_ends_with_its_clip() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2425,10 +2425,10 @@ mod tests {
         let mut app = app();
         let id = MovieId(7);
         app.world_mut().write_message(Requested { id, name: "intro".into(), bridge: false });
-        app.world_mut().write_message(MovieFinished { id: MovieId(99), name: "other".into(), outcome: crate::media::MovieOutcome::Completed });
+        app.world_mut().write_message(MovieFinished { id: MovieId(99), name: "other".into(), outcome: crate::shared::movies::MovieOutcome::Completed });
         app.update();
         assert!(replies(&mut app).is_empty(), "a movie the mission did not ask for");
-        app.world_mut().write_message(MovieFinished { id, name: "intro".into(), outcome: crate::media::MovieOutcome::Completed });
+        app.world_mut().write_message(MovieFinished { id, name: "intro".into(), outcome: crate::shared::movies::MovieOutcome::Completed });
         app.update();
         assert_eq!(replies(&mut app), [ScriptReply::MovieDone { id, name: "intro".into() }]);
     }
@@ -2639,7 +2639,7 @@ mod tests {
 
     #[test]
     fn a_mission_message_ends_when_its_clip_has_played_and_not_before() {
-        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        use crate::shared::sound::{ReportsSoundLengths, SoundStarted};
         let mut app = app();
         frozen(&mut app);
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
@@ -2803,7 +2803,7 @@ mod tests {
                 .insert_resource(HudConfig { gui: Some(gui(cfg)), aspect, ..default() })
                 .init_resource::<Assets<Image>>();
             if let Some(vfs) = install {
-                app.insert_resource(crate::viewer::Mounted(vfs));
+                app.insert_resource(crate::shared::mounted::Mounted(vfs));
             }
             app.update();
             app
@@ -2915,7 +2915,7 @@ mod tests {
             open(&mut none, "");
             assert_eq!(pieces(&mut none), 0);
             let (vfs, _t4) = art_install();
-            none.insert_resource(crate::viewer::Mounted(vfs));
+            none.insert_resource(crate::shared::mounted::Mounted(vfs));
             none.update();
             assert_eq!(pieces(&mut none), 2);
         }
@@ -2942,7 +2942,7 @@ mod tests {
             use crate::ui::objectives_panel::{ObjectivesArt, fixtures::{SPR, mount as mount_files}};
             let (vfs, _t) = art_install();
             let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
-            app.add_systems(Update, crate::game::flow::invalidate_mount_caches.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
+            app.add_systems(Update, (|mut art: ResMut<crate::ui::objectives_panel::ObjectivesArt>| *art = default()).run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>));
             let alpha = |app: &mut App| {
                 let h = app.world_mut().query::<&ImageNode>().iter(app.world()).next().map(|n| n.image.clone()).expect("a piece");
                 app.world().resource::<Assets<Image>>().get(&h).unwrap().data.as_ref().unwrap()[3]
@@ -2958,7 +2958,7 @@ mod tests {
             let mut tga = crate::ui::objectives_panel::fixtures::tga();
             tga[21] = 200;
             let (other, _t2) = mount_files(&[("sprites/gui_global.spr", SPR.to_vec()), ("textures/rgb/tile.tga", tga)]);
-            app.insert_resource(crate::viewer::Mounted(other));
+            app.insert_resource(crate::shared::mounted::Mounted(other));
             app.update();
             app.world_mut().resource_mut::<ObjectivesView>().visible = true;
             app.update();

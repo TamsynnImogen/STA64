@@ -38,6 +38,8 @@ pub(crate) mod object_footprints;
 pub mod frame;
 pub mod instance_names;
 pub mod ghost;
+pub(crate) mod gui_sheet;
+pub mod placement;
 pub mod layout;
 pub mod model;
 pub(in crate::ui) mod officer_text;
@@ -261,11 +263,11 @@ impl Plugin for HudPlugin {
                 build_hotkeys::release_keys,
                 build_hotkeys::take_keys
                     .run_if(crate::ui::ingame_menu::menu_closed)
-                    .run_if(crate::cheats::input::game_input_free)
-                    .run_if(crate::editor::play_mode)
+                    .run_if(crate::shared::text_entry::game_input_free)
+                    .run_if(crate::shared::run::play_mode)
                     .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                     .run_if(not(crate::ui::presentation::cutscene_running)),
-            ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::cheats::input::handle_input))
+            ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::shared::text_entry::TextEntryKeys))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
             .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
@@ -292,9 +294,9 @@ impl Plugin for HudPlugin {
                     (avatar::refresh, stock::active, recharge_fill::update).chain(),
                     (stock::navigate, stock::buttons::press.in_set(crate::ui::presentation::ObjectivesInput)
                         // The last request in a frame moves the camera: a click wins over a spy's report.
-                        .after_weak(super::radar_ping::PingUpdate), stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::editor::play_mode),
+                        .after_weak(super::radar_ping::PingUpdate), stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::shared::run::play_mode),
                     panels::update_values.before(super::theme::WidgetPaint),
-                    (avatar::press, host).chain().run_if(crate::editor::play_mode),
+                    (avatar::press, host).chain().run_if(crate::shared::run::play_mode),
                     crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>)),
                     stock::infobar::update,
                     stock::apply_cinematic_switch,
@@ -302,16 +304,16 @@ impl Plugin for HudPlugin {
                         press.run_if(not(crate::ui::presentation::cutscene_running))
                             .run_if(not(in_state(crate::app::AppState::Loading))),
                         status_gpu::press_queue,
-                    ).chain().run_if(crate::editor::play_mode),
+                    ).chain().run_if(crate::shared::run::play_mode),
                     (
-                        armed_from_minimap.run_if(crate::editor::play_mode).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::cheats::input::game_input_free),
-                        place_on_click.run_if(crate::editor::play_mode).run_if(resource_exists::<Aim>).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::cheats::input::game_input_free),
+                        armed_from_minimap.run_if(crate::shared::run::play_mode).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
+                        place_on_click.run_if(crate::shared::run::play_mode).run_if(resource_exists::<Aim>).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
                     ).chain().distributive_run_if(crate::ui::ingame_menu::menu_closed),
                     armed_cursor.run_if(resource_exists::<Aim>)
                         .run_if(not(crate::ui::presentation::cutscene_running))
                         .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                         .run_if(crate::ui::ingame_menu::menu_closed)
-                        .run_if(crate::cheats::input::game_input_free),
+                        .run_if(crate::shared::text_entry::game_input_free),
                     ghost::update_ghost.run_if(crate::ui::ingame_menu::menu_closed),
                     ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
@@ -614,7 +616,7 @@ fn press(
     mut changed: MessageWriter<SelectionChanged>,
     mut notices: MessageWriter<Notice>,
     mut targets: ResMut<OrderTargets>,
-    mut cheat: Option<ResMut<crate::cheats::input::CheatInput>>,
+    mut cheat: Option<ResMut<crate::shared::text_entry::CheatInput>>,
 ) {
     let withheld = withheld.map(|mut stop| std::mem::take(&mut stop.0)).unwrap_or_default();
     let mut cancelled: Vec<EntityId> = Vec::new();
@@ -2722,7 +2724,7 @@ mod target_tests {
         app.add_systems(Update, armed_cursor
             .run_if(not(crate::ui::presentation::cutscene_running))
             .run_if(crate::ui::ingame_menu::menu_closed)
-            .run_if(crate::cheats::input::game_input_free));
+            .run_if(crate::shared::text_entry::game_input_free));
         let name = |app: &App| app.world().resource::<crate::ui::cursor::WantedCursor>().0;
         app.update();
         assert_eq!(name(&app), "c_move");
@@ -2732,12 +2734,10 @@ mod target_tests {
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
         app.world_mut().resource_mut::<crate::ui::ingame_menu::InGameMenu>().open = false;
-        let mut cheat = crate::cheats::input::CheatInput::default();
-        cheat.open = true;
-        app.insert_resource(cheat);
+        app.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
-        app.world_mut().resource_mut::<crate::cheats::input::CheatInput>().open = false;
+        app.world_mut().resource_mut::<crate::shared::text_entry::CheatInput>().open = false;
         let cine = crate::ui::presentation::CineractiveState { on: true, ..Default::default() };
         app.insert_resource(cine);
         app.update();

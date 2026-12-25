@@ -249,7 +249,8 @@ fn a_cancel_closes_the_build_menu_unless_the_first_producer_had_more_queued() {
 /// read itself: the cancel for a producer with a build, the stop for one that has none any more.
 #[test]
 fn a_producer_left_to_the_cancel_gets_it_or_the_stop() {
-    use crate::{input::input_map::WithheldStop, sim_link::CommandQueue};
+    use crate::input::input_map::WithheldStop;
+    use crate::sim_link::CommandQueue;
     use bevy::ecs::system::RunSystemOnce;
     let stop = CommandKind::Order(Order::Stop { units: vec![EntityId(7)] });
     for profile in FAMILY {

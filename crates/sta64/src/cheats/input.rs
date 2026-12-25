@@ -8,6 +8,9 @@ use bevy::prelude::*;
 use crate::frontend::scene::MenuScene;
 use crate::game::mission_host::MissionHandle;
 use crate::game::net_match::{ChatTarget, NetGame};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::text_entry::{CheatInput, game_input_free};
+use crate::shared::text_entry::TextEntryKeys;
 use crate::sim_link::SimLink;
 use crate::ui::ingame_menu::InGameMenu;
 use crate::ui::presentation::ObjectivesView;
@@ -18,25 +21,6 @@ const MAX_CHARS: usize = 128;
 
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct CheatSubmitted(pub String);
-
-/// `blocked_this_frame` also covers the frame that opens or closes entry.
-#[derive(Resource, Default, Debug)]
-pub struct CheatInput {
-    pub open: bool,
-    pub text: String,
-    pub blocked_this_frame: bool,
-    pub(crate) chat_target: ChatTarget,
-    /// The prompt a mission script set while the box was open (the Roots loader's `TextInput.prompt`),
-    /// shown in place of the usual one until the box closes.
-    pub prompt: Option<String>,
-    /// A key used to type must be released before its repeats become a game hotkey.
-    quarantined: Vec<KeyCode>,
-}
-
-/// Use on game input systems that read held buttons or accumulated scroll.
-pub fn game_input_free(input: Option<Res<CheatInput>>) -> bool {
-    input.is_none_or(|input| !input.open && !input.blocked_this_frame)
-}
 
 #[derive(Component)]
 struct CheatOverlay;
@@ -58,7 +42,7 @@ impl Plugin for CheatInputPlugin {
             // The renderer's own keys, which know nothing of this box.
             .configure_sets(Update, crate::app::InputStep::Reveal.run_if(game_input_free))
             .configure_sets(Update, crate::render::map_grid::GridKey.run_if(game_input_free))
-            .add_systems(PreUpdate, handle_input.after(InputSystems))
+            .add_systems(PreUpdate, handle_input.in_set(TextEntryKeys).after(InputSystems))
             .add_systems(Update, (script_prompt.before_weak(crate::app::InputStep::Drag), sync_overlay).chain());
     }
 }
@@ -277,7 +261,7 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .add_message::<KeyboardInput>()
             .add_message::<CheatSubmitted>()
-            .add_systems(PreUpdate, handle_input)
+            .add_systems(PreUpdate, handle_input.in_set(TextEntryKeys))
             .insert_resource(SimLink::new(
                 Box::new(Frozen(Arc::new(WorldView::default()))),
                 Box::new(LocalRouter::new()),

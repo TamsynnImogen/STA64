@@ -35,7 +35,7 @@ use crate::ui::{
     notices::Tooltip,
     theme::{Theme, UiButton, WidgetState},
 };
-use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour};
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour};
 
 /// What the panel shows besides [`Single`]: values the shared model does not carry.
 #[derive(Debug, Clone, PartialEq, Default)]
