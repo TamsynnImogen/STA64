@@ -633,8 +633,8 @@ fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
     }
 }
 
-/// Every effect object of the installed games with a damaging area launcher that takes enemies: placed beside an enemy
-/// ship, it damages it, at most once for each of its shots.
+/// Every effect object of the installed games with a damaging area launcher or searching cannon that takes enemies:
+/// placed beside an enemy ship, it damages it, at most once for each of its shots.
 ///
 /// Install-gated (docs/GATED_TESTS.md), over every game of the family that is set.
 #[test]
@@ -652,9 +652,10 @@ fn installed_effect_objects_damage_a_ship_beside_them() {
         let target = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && !u.hidden && u.hardpoints.is_empty() && !u.invalid_as_target)
             .filter(|u| u.hull > Fixed::ZERO).max_by_key(|u| (u.hull, u.key)).expect("an unarmed craft").key;
         let balls: Vec<_> = db.units().filter(|ball| ball.life.is_some_and(|life| life > 1) && ball.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w|
-            w.damage > Fixed::ZERO && w.area_volley.is_some_and(|area| matches!(area.hit_condition, 0 | 2 | 3)) && super::fires(&db, ball, w)))).map(|u| u.key).collect();
+            w.damage > Fixed::ZERO && super::fires(&db, ball, w)
+                && (w.area_volley.is_some_and(|area| matches!(area.hit_condition, 0 | 2 | 3)) || w.cannon_targets.is_some_and(|rule| matches!(rule.relation, 1 | 2 | 4)))))).map(|u| u.key).collect();
         if balls.is_empty() {
-            sta_testkit::skip(&format!("{profile:?}: no effect object damages enemies by an area launcher"));
+            sta_testkit::skip(&format!("{profile:?}: no effect object damages enemies"));
             continue;
         }
         let db = Arc::new(db);
