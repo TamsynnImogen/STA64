@@ -139,7 +139,7 @@ impl Model {
 
     /// The speed under which a craft within `tooCloseToTurn` of its last point has arrived there,
     /// for the models that end an order at that distance.
-    pub(crate) fn arrival_speed(self, st: &MoveStats) -> Option<Fixed> {
+    pub(crate) fn arrival_speed(self, st: &crate::MoveStats) -> Option<Fixed> {
         match self {
             Model::Native => None,
             Model::Smooth => Some(smooth::arrive_share() * st.combat_speed),
