@@ -162,10 +162,10 @@ impl Material for PlanetMaterial {
     fn enable_shadows() -> bool {
         false
     }
-    /// A planet's layers are sorted by its centre (the city layer through [`city_half`]), so the sort would tie and
-    /// the entities' numbers would decide. The city layer (mode.z 3) is pushed back so the shell's clouds are drawn over the lights, as the engine draws them after
-    /// the ground. The halo (mode.z 2), which the engine does not have, comes last: the light of the air is added over
-    /// the clouds.
+    /// A planet's layers are sorted by its centre (the city layer through [`city_half`]), so the sort would tie and the
+    /// entities' numbers would decide. The city layer (mode.z 3) is pushed back so the shell's clouds are drawn over
+    /// the lights, as the engine draws them after the ground. The halo (mode.z 2), which the engine does not have,
+    /// comes last: the light of the air is added over the clouds.
     fn depth_bias(&self) -> f32 {
         match self.params.mode.z {
             z if z > 2.5 => -4.0,
