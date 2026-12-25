@@ -29,7 +29,7 @@ hard-coded.
 | Recursive ODF folders | A2X `odf_variants`, `info_ini` | `sta_vfs` ODF index (`sta_content/src/index.rs`) | all | done |
 | ODF variants | A2X `odf_variants` | content DB (`sta_content/src/odf.rs`, per-unit and per-weapon feature overrides) | all | partial |
 | Large memory and object limits | FOH (RAM patches) | native 64-bit, no fixed pools | all | by design |
-| Widescreen, any resolution, HUD scaling | Refit `HUD`/`UI`/`Menus`, STA2WidescreenPatch | Bevy UI, resolution-independent (`sta64/src/ui`) | all | partial |
+| Widescreen, any resolution, HUD scaling | Refit `HUD`/`UI`/`Menus`, STA2WidescreenPatch | Bevy UI, resolution-independent (`sta64_ui/src/ui`) | all | partial |
 | Startup modules, startup policy | A2X `startup_modules`, `startup_policy` | plugin registry (`sta64/src/plugins.rs`) + profile config | all | partial |
 | Log mailer, radar diagnostics | A2X | `tracing` + `sta64/src/diagnostics.rs` | dev | partial |
 
@@ -59,11 +59,11 @@ hard-coded.
 | **Front end = Refit's 3D menu scene**: a live map behind every menu (main view, per-campaign views with camera blends, Klingon group decloaking on its view, warp departure into the loading screen) | Refit `render3d/src/menu`, `menus/map.ini`, `ui/src/menus` | Bevy menu scene + UI panels over it; scene recipe in data (`sta64/src/frontend/scene`) | partial |
 | Refit screen layouts (main, single player, campaign/mission select, game setup, lobby, settings, saves, admiral's log, tech tree) and LCARS glass panel style | Refit `ui/src/menus/screens`, `ui/STYLE.md` | Bevy UI, per-race themes (`sta64/src/frontend/screens`, `ui/theme`) | partial |
 | Interactive pre-match deployment: rendered starting fleet, map preview, faction and settings, objectives and tips, progress, and manual entry at tick zero | STA64 | [Pre-match deployment](DEPLOYMENT.md) using the existing SOL director, loading state, and simulation gate | implemented for offline frontend launches |
-| cfg/spr-driven HUD, three info-panel heights | FO, Refit `ui` | data-driven UI (`sta_content/src/gui_cfg.rs`, `sta64/src/ui/hud`) | partial |
-| Build tooltips | A2X `build_tooltips` | UI (`sta64/src/ui`) | partial |
+| cfg/spr-driven HUD, three info-panel heights | FO, Refit `ui` | data-driven UI (`sta_content/src/gui_cfg.rs`, `sta64_ui/src/ui/hud`) | partial |
+| Build tooltips | A2X `build_tooltips` | UI (`sta64_ui/src/ui`) | partial |
 | Command grid layout | Refit `grid` | `sta_content/src/button_slots.rs`, `ui/hud/commands.rs` | partial |
 | Camera controls | A2X `camera_controls`, Refit `qol` | RTS camera (`input/camera_tactical.rs`) | done |
-| Selection groups, command generation QoL | Refit `QOL` | input layer (`sta64/src/input`) | done |
+| Selection groups, command generation QoL | Refit `QOL` | input layer (`sta64_ui/src/input`) | done |
 | Pay-on-queue rule | Refit `QOLRules` | `Features::pay_on_queue`, read by `sta_ai` and the production code | done |
 | Edit menu, mission selector, Instant Action settings | A2X | `sta64/src/frontend`, `sta64/src/editor` | partial |
 | Refit menus and yards UI | A2X `refit_menus`, `refit_yards` | `sta_sim/src/ship_upgrades.rs`, `ui/hud/module_yard.rs` | partial |
