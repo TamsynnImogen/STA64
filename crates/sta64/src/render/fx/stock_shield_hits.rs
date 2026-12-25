@@ -775,7 +775,7 @@ pub(super) fn collect_hits(
         let timeline = ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def);
         let sector = timeline.then(|| Sector::hit(&content.0, link.curr(), *target, *by, *weapon, *facing)).flatten();
         let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        // Its hit took nothing from the pool, so the level it met is the one after it.
+        // Only matters for a hit that took nothing from the pool: the level it met is then the one after it.
         let met_shield = asks_only_for_raised_shields(content.0.profile(), def)
             && now + taken_later(&hits[index + 1..], *target, *facing, unit_features.is_some_and(|f| f.directional_shields)) > 0.0;
         if !absorbed_hit && !met_shield && sector.is_none() {
