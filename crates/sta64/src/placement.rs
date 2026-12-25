@@ -273,10 +273,10 @@ mod tests {
             let (mut sim, db, rig) = world_with_regions(&[1000], regions.clone());
             let (what, other) = (db.key("fx_orbital").unwrap(), db.key("fx_station").unwrap());
             fund(&mut sim);
-            assert_eq!(ghost_site_with_context(&db, None, &sim.view(), other, rig, spot, 0, &regions, &[]).status, Err(SiteError::Blocked), "an ordinary station cannot stand there");
             if station {
                 spawn_at(&mut sim, &db, "fx_station", spot);
             }
+            assert_eq!(ghost_site_with_context(&db, None, &sim.view(), other, rig, spot, 0, &regions, &[]).status, Err(SiteError::Blocked), "an ordinary station cannot stand there");
             let g = ghost_site_with_context(&db, None, &sim.view(), what, rig, v(1100, 0), 0, &regions, &[]);
             assert_eq!((g.status, g.at), (Ok(()), spot), "station {station}");
             assert!(build(&mut sim, rig, what, v(1100, 0)), "station {station}");
