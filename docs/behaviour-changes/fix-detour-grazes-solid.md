@@ -1,4 +1,4 @@
-# PR #0: A craft going round a solid never stands because its way grazes it
+# PR #2714: A craft going round a solid never stands because its way grazes it
 
 Evidence grade: not measured (STA64's own steering rule; the originals have no such detour).
 
