@@ -33,8 +33,9 @@
 //!   compares the two distances with the pair's hop costing nothing.
 //! - **Groups.** An order onto a gate makes no group: each craft flies to the gate itself, as in
 //!   the originals, whose command to a target object goes to every selected craft on its own (read
-//!   from the executables, static; ADR 0011 G1). A gate closed to their owner
-//!   is an ordinary point.
+//!   from the executables, static; ADR 0011 G1). Only a command to a point goes through their
+//!   formation code. A gate closed to their owner is an ordinary point. When the gate is lost on
+//!   the way they get an ordinary move to its place (STA64's own rule).
 //! - **Roots entry check.** Roots refuses every automatic way through a gate (a plain move routed
 //!   through a pair; in the original also following or guarding through and the gate cursor) to a
 //!   craft whose class `percentNebulaWarn` is exactly +0.0 ([`roots_refuses_gate_routes`]); a move
