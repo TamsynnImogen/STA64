@@ -1045,6 +1045,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         // Appended in the development format: the spots computer craft without a yard retreat to.
         out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the attacks without a target that close in (`watchdog`).
+        out.extend(postcard::to_allocvec(&watchdog.closing_rec()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1835,6 +1837,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the attacks without a target that close in (`watchdog`).
+        let (closing_rows, rest): (Vec<(EntityId, crate::watchdog::Closing)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2097,7 +2105,10 @@ impl Sim {
         if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows).ok_or_else(|| corrupt("order watch rows"))?;
+        if closing_rows.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("closing watch rows"));
+        }
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, closing_rows).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }

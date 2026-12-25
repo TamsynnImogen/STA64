@@ -913,6 +913,9 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
+            // The stuck-order watch ends an attack without a target that gets no nearer (`watchdog`).
+            let closes_in = closer && self.attacks_without_a_target(id);
+            self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
             let to_centre = db.profile().is_armada2() && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));

@@ -580,7 +580,8 @@ impl Sim {
     pub(crate) fn replace_job_for_queued_move(&mut self, player: PlayerId, ids: &[EntityId]) {
         if self.scripted.is_empty() { return; }
         let replaced: Vec<_> = ids.iter().copied()
-            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)))
+            // An attack without a target ends with the enemy it is on, as an ordered one does before a queued move.
+            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)) || self.attacks_without_a_target(id))
             .collect();
         self.clear_scripted(player, &replaced);
     }
@@ -591,7 +592,8 @@ impl Sim {
     ///
     /// It is appended as a queued plain move is (`move_group`): a craft that is flying or
     /// attacking keeps what it is doing and its earlier legs and gets `to` as its last leg;
-    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down.
+    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down, and an attack
+    /// without a target becomes one on the enemy it is on.
     ///
     /// Warp is a property of the craft's whole course ([`Job::Warp`] ends when no leg is
     /// left), not of one leg: from this order on the craft warps on every leg that is far

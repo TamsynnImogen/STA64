@@ -204,6 +204,47 @@ fn an_attack_still_ends_with_its_target_outside_the_armada_two_family() {
     }
 }
 
+/// A queued move given after the ship went over to another enemy waits for that one only.
+#[test]
+fn a_move_queued_during_the_next_fight_follows_that_enemy() {
+    for profile in ARMADA_TWO {
+        let mut s = scene(profile, 1000, AlertState::Red);
+        let third = s.sim.content.as_ref().unwrap().key("st_target").unwrap();
+        s.sim.spawn_def(third, FOE, v(300, 1000), AHEAD).unwrap();
+        s.first_dies();
+        let on = Command { player: ME, seq: 1, kind: CommandKind::Order(Order::move_to(vec![s.ship], v(0, -900), true)) };
+        s.run(&[on], 2);
+        let enemy = s.sim.weapons.attack_of(s.ship).expect("fights on");
+        s.run(&[script(Edit::Remove(enemy))], 3);
+        assert!(!s.goes_on() && s.sim.weapons.attack_of(s.ship).is_none(), "{profile:?}: no further enemy");
+        s.run(&[], 30 * 25);
+        assert!(s.sim.unit(s.ship).unwrap().pos.z < n(-700), "{profile:?}: {:?}", s.sim.unit(s.ship).unwrap().pos);
+    }
+}
+
+/// A human's attack leaves a target that has lost its crew for the living enemy near it.
+#[test]
+fn a_humans_attack_goes_over_when_its_target_loses_its_crew() {
+    for profile in ARMADA_TWO {
+        let base = approach_tests::db(profile, Some(1100));
+        let mut b = ContentDb::builder().profile(profile).features(base.features().clone());
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            let mut u = u.clone();
+            u.crew = n(100);
+            b = b.unit(u);
+        }
+        let mut s = scene_with(b.build().unwrap().with_rules(base.rules().clone()), 1000, AlertState::Red);
+        let lost = script(Edit::UnitCrew(s.first, Fixed::ZERO));
+        s.run(&[lost], 2);
+        assert!(s.sim.subsystems.get(s.first).is_some_and(|r| r.derelict), "{profile:?}: derelict");
+        assert!(s.goes_on(), "{profile:?}");
+        assert_eq!(s.sim.weapons.attack_of(s.ship), Some(s.second), "{profile:?}");
+    }
+}
+
 /// An attack that has gone over to another enemy is saved and restored.
 #[test]
 fn it_survives_a_snapshot() {

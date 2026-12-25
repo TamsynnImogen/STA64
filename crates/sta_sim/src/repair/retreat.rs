@@ -131,7 +131,7 @@ impl Sim {
                 || !self.retreat_seat(u.owner)
                 || self.repairs.yard_of(u.id).is_some()
                 || self.switches.get(u.id).special_forces
-                || self.scripted.job(u.id).is_some()
+                || self.scripted.job(u.id).is_some() && !self.attacks_without_a_target(u.id)
             {
                 continue;
             }
@@ -139,7 +139,8 @@ impl Sim {
             if def.is_starbase {
                 continue;
             }
-            let attacking = self.weapons.attack_of(u.id).is_some();
+            // An attack without a target is an attack like any other, also between two enemies.
+            let attacking = self.weapons.attack_of(u.id).is_some() || self.attacks_without_a_target(u.id);
             let idle = !attacking
                 && u.target.is_none()
                 && self.scripted.job(u.id).is_none()

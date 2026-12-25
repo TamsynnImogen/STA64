@@ -903,3 +903,43 @@ fn priority_repair_marker_clears_when_yard_is_lost_or_captured() {
     assert!(!sim.repairs().is_priority(ship), "priority marker cleared on yard loss");
     assert!(!sim.view().is_getting_repaired(ship), "view no longer reports GettingRepaired");
 }
+
+/// A computer's ship that has gone over to another enemy retreats like one on its first target, and so does one
+/// told to attack without a target.
+#[test]
+fn a_ship_that_attacks_without_a_target_retreats_too() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for ordered in [false, true] {
+            let db = make_db(
+                profile,
+                RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+                RaceRepair::default(),
+                |u| if u.odf == "fx_cruiser" { u.shields.max = Fixed::from_int(1500); u.sensor = Fixed::from_int(3000); },
+            );
+            let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+            let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+            let cruiser = db.key("fx_cruiser").unwrap();
+            let ship = sim.spawn_def(cruiser, PlayerId(1), v(0, 600), AHEAD).unwrap();
+            let first = sim.spawn_def(cruiser, PlayerId(2), v(0, 2000), AHEAD).unwrap();
+            let second = sim.spawn_def(cruiser, PlayerId(2), v(400, 2000), AHEAD).unwrap();
+            if ordered {
+                sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::AttackAny { units: vec![ship] }) }]);
+            } else {
+                order_attack(&mut sim, PlayerId(1), ship, first);
+                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Remove(first)) }]);
+            }
+            sim.step(&[]);
+            sim.step(&[]);
+            let what = format!("{profile:?}, ordered {ordered}");
+            assert!(sim.attacks_without_a_target(ship) && sim.weapons.attack_of(ship).is_some(), "{what}: fights on");
+            assert!(ordered || sim.weapons.attack_of(ship) == Some(second), "{what}: the second one");
+            assert_eq!(sim.repairs().yard_of(ship), None, "{what}: healthy");
+            sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(150);
+            stamp_hit(&mut sim, ship);
+            sim.step(&[]);
+            assert_eq!(sim.repairs().yard_of(ship), Some(yard), "{what}: retreats");
+            sim.step(&[]);
+            assert!(sim.weapons.attack_of(ship).is_none() && sim.scripted.job(ship).is_none(), "{what}: the attack is over");
+        }
+    }
+}

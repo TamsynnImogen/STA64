@@ -444,3 +444,86 @@ fn the_path_debug_give_up_time_is_when_a_replanned_order_ends() {
     let left = w.give_up_after - w.stalled;
     assert!(left.abs() <= tick, "ended {left:?} s before the give-up time shown ({w:?})");
 }
+
+/// A ship (guns to 400, sensors to 1200) whose attack has lost its target, with another enemy at `(0, z)`.
+fn chaser(sim: &mut Sim, z: i32) -> (EntityId, EntityId) {
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+    let target = db.key("st_target").unwrap();
+    let first = sim.spawn_def(target, PlayerId(2), v(200, 0), ahead).unwrap();
+    let second = sim.spawn_def(target, PlayerId(2), v(0, z), ahead).unwrap();
+    for id in [first, second] {
+        let u = sim.units.get_mut(id).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    sim.edit_alert(ship, crate::command::AlertState::Red);
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: first }) }]);
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Remove(first)) }]);
+    sim.step(&[]);
+    assert!(sim.attacks_without_a_target(ship) && sim.weapons.attack_of(ship) == Some(second), "goes over to the next");
+    (ship, second)
+}
+
+/// Runs until `ship` attacks no more or `limit` ticks pass, putting the enemy where `at` says each tick.
+fn chase(sim: &mut Sim, ship: EntityId, enemy: EntityId, limit: u64, at: impl Fn(u64, Vec3) -> Vec3) -> (u64, Vec<SimEvent>) {
+    let mut events = Vec::new();
+    let mut ticks = 0;
+    while sim.weapons.attack_of(ship).is_some() && ticks < limit {
+        let pos = sim.unit(ship).unwrap().pos;
+        sim.units.get_mut(enemy).unwrap().pos = at(ticks, pos);
+        events.extend(sim.step(&[]).events);
+        ticks += 1;
+    }
+    (ticks, events)
+}
+
+const ARMADA_TWO: [sta_content::Profile; 4] =
+    [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+/// An attack without a target ends when its enemy cannot be reached, whether that one stands or shuffles about.
+#[test]
+fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
+    for profile in ARMADA_TWO {
+        for shuffles in [false, true] {
+            let mut sim = plugged_wall(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400);
+            sim.mission_switches.path_planning = Some(false);
+            let (ship, enemy) = chaser(&mut sim, 1000);
+            let place = |tick: u64, _| v(if shuffles && tick.is_multiple_of(2) { 5 } else { 0 }, 1000);
+            let (ticks, events) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), place);
+            let what = format!("{profile:?}, shuffles {shuffles}, {ticks} ticks");
+            assert!(ticks + 5 >= REPLAN + GIVE_UP && ticks < 2 * (REPLAN + GIVE_UP), "{what}");
+            assert!(sim.scripted.job(ship).is_none() && sim.unit(ship).unwrap().target.is_none(), "{what}: ended");
+            assert_eq!(abandoned(&events), 1, "{what}");
+        }
+    }
+}
+
+/// So does the chase of an enemy as fast as the ship; one it gains on goes on.
+#[test]
+fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 900);
+        let away = |ship: Vec3, by: i32| Vec3 { z: ship.z + Fixed::from_int(by), ..ship };
+        for _ in 0..REPLAN {
+            let pos = sim.unit(ship).unwrap().pos;
+            sim.units.get_mut(enemy).unwrap().pos = away(pos, 900);
+            sim.step(&[]);
+        }
+        // Saved in the middle of it, both go on alike.
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let (ticks, _) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, ship| away(ship, 900));
+        assert!(ticks + 5 >= GIVE_UP && ticks <= GIVE_UP + crate::TICK_HZ as u64, "{profile:?}: {ticks}");
+        assert!(sim.scripted.job(ship).is_none(), "{profile:?}");
+        let (again, _) = chase(&mut back, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, ship| away(ship, 900));
+        assert_eq!(again, ticks, "{profile:?}: restored");
+
+        // Eight units nearer every second: slow, but it gets there.
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 900);
+        let limit = REPLAN + GIVE_UP + 10 * crate::TICK_HZ as u64;
+        let (ticks, _) = chase(&mut sim, ship, enemy, limit, |tick, ship| away(ship, 900 - (tick * 8 / crate::TICK_HZ as u64).min(600) as i32));
+        assert_eq!(ticks, limit, "{profile:?}: goes on");
+    }
+}

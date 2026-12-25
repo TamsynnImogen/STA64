@@ -45,6 +45,12 @@
 //! flies on by itself, planning its own way; a stall after that ends its order as any other. (A
 //! wide formation may never dissolve, G10, so without this it could stand there for good.)
 //!
+//! **An attack without a target** (`Job::AttackAny`, Armada II family) that closes in on an enemy
+//! must gain on it as a move gains on its goal, though its goal shifts with the enemy
+//! ([`Closing`]): after both windows without progress on the way left it ends, be the enemy
+//! behind something the craft cannot pass or as fast as the craft. Without this such a craft would
+//! press on for as long as it sees the enemy. An attack on the ordered target itself goes on.
+//!
 //! Welding builders, deploying rigs and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
 //! cleared like any other and may raise the event again after another
@@ -67,7 +73,7 @@
 //! plan on its own grid until its order ends.
 
 use serde::{Deserialize, Serialize};
-use sta_core::{EntityId, Fixed, Vec3};
+use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
@@ -113,9 +119,22 @@ pub(crate) struct Row {
     pub born: u64,
 }
 
+/// The watch on a craft that closes in on `enemy` in an attack without a target. (The field order
+/// is the snapshot record's.)
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Closing {
+    enemy: EntityId,
+    /// The least way left so far ([`UNSET`] until measured, and after a replan).
+    best: Fixed,
+    /// The tick of the last progress (or excuse).
+    pub since: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
+    /// The attacks without a target that are closing in.
+    closing: Table<Closing>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -141,16 +160,31 @@ fn threshold(speed: Fixed) -> Fixed {
 impl Watchdog {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
+        self.closing.remove(id);
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, Row)> {
-        let Watchdog { rows, keep_outs: _ /* `from_rec` works it out */ } = self;
+        let Watchdog { rows, closing: _ /* `closing_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>) -> Option<Watchdog> {
+    pub(crate) fn closing_rec(&self) -> Vec<(EntityId, Closing)> {
+        self.closing.iter().map(|(id, r)| (id, *r)).collect()
+    }
+
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
-        Some(Watchdog { rows: Table::from_rows(rows)?, keep_outs })
+        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, keep_outs })
+    }
+
+    /// `id`, attacking without a target, closes in on `enemy` this tick (`None`: it is in reach, or
+    /// attacks otherwise). Another enemy starts a new watch.
+    pub(crate) fn note_closing(&mut self, id: EntityId, enemy: Option<EntityId>, tick: u64) {
+        match enemy {
+            None => { self.closing.remove(id); }
+            Some(enemy) if self.closing.get(id).is_some_and(|c| c.enemy == enemy) => {}
+            Some(enemy) => { self.closing.insert(id, Closing { enemy, best: UNSET, since: tick }); }
+        }
     }
 
     /// Mark the order of `id` as reported; true when it was not before.
@@ -170,6 +204,9 @@ impl Watchdog {
     pub(crate) fn excuse(&mut self, id: EntityId, tick: u64) {
         if let Some(r) = self.rows.get_mut(id) {
             r.since = tick;
+        }
+        if let Some(c) = self.closing.get_mut(id) {
+            c.since = tick;
         }
     }
 
@@ -204,6 +241,14 @@ impl Watchdog {
     /// Note the way left for `id` flying to `target` at top speed `speed`. True when the
     /// craft has made no progress for [`REPLAN`] and has not replanned yet.
     fn progress(&mut self, id: EntityId, target: Vec3, way: Fixed, speed: Fixed, tick: u64) -> bool {
+        if let Some(c) = self.closing.get_mut(id) {
+            if c.best == UNSET {
+                c.best = way;
+            } else if way + threshold(speed) <= c.best {
+                c.best = way;
+                c.since = tick;
+            }
+        }
         let Some(r) = self.rows.get_mut(id).filter(|r| r.target == target) else {
             return false;
         };
@@ -217,6 +262,10 @@ impl Watchdog {
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
+        // The new route may be longer; the clock runs on.
+        if let Some(c) = self.closing.get_mut(id) {
+            c.best = UNSET;
+        }
         if let Some(r) = self.rows.get_mut(id) {
             r.replanned = tick.max(1);
             r.best = UNSET;
@@ -256,6 +305,12 @@ impl Sim {
             || self.repairs.guided(id)
             // Engines held by a special, or in stasis.
             || self.specials.engines_held(id, self.clock)
+    }
+
+    /// Whether `id` attacks without a target under the rules that let such an attack go from enemy to enemy.
+    pub(crate) fn attacks_without_a_target(&self, id: EntityId) -> bool {
+        matches!(self.scripted.job(id), Some(crate::orders::Job::AttackAny))
+            && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
     }
 
     /// Whether `id` follows a formation leader that has arrived or lost its order.
@@ -310,7 +365,17 @@ impl Sim {
                 self.watchdog.remove(id);
                 continue;
             };
+            if self.watchdog.closing.get(id).is_some_and(|c| !self.attacks_without_a_target(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
+                self.watchdog.closing.remove(id);
+            }
             let excused = self.excused_from_watch(id);
+            if excused {
+                self.watchdog.excuse(id, tick);
+            }
+            if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= REPLAN + GIVE_UP) {
+                ended.push((id, self.watchdog.row(id).is_some_and(|r| r.reported)));
+                continue;
+            }
             if self.follows_idle_leader(id) {
                 self.watchdog.follow_slot(id, target);
             }
@@ -322,15 +387,18 @@ impl Sim {
                     continue;
                 }
             };
-            if excused {
-                row.since = tick;
-            }
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
             }
         }
         for (id, reported) in ended {
+            // An attack without a target that cannot get at its enemy is over.
+            if self.watchdog.closing.get(id).is_some() {
+                self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+                self.scripted.remove(id);
+                self.approach_warp.end(id);
+            }
             self.watchdog.remove(id);
             // A follower on its own way back to its slot (G6) would be given the same point
             // again next tick.
