@@ -62,6 +62,9 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     miner.miner = true;
     miner.max_dilithium = Fixed::from_int(40);
     miner.weapon_for_ships = Some("zap".to_owned());
+    // An object a weapon makes.
+    let mut field = UnitDef::new("st_field", "u_ball_obj");
+    field.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 5, storm: None });
     let mut zap = special("zap", A2Effect::Myotron, A2Target::Entity);
     edit(&mut zap);
     let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
@@ -72,7 +75,7 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     ]) {
         b = b.weapon(w);
     }
-    for u in base.units().cloned().chain([caster, mute, pure, miner, idle]) {
+    for u in base.units().cloned().chain([caster, mute, pure, miner, idle, field]) {
         b = b.unit(u);
     }
     Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
@@ -308,6 +311,46 @@ fn a_press_without_a_target_forgets_the_ordered_target_and_leaves_a_move() {
             s.sim.apply_command(&order(ME, Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: None }));
             s.sim.apply_command(&given);
             assert!(s.sim.unit(me).unwrap().target.is_some() && job(&s).is_none(), "{case}: a move goes on");
+        }
+    }
+}
+
+/// A Fleet Operations cannon whose beam makes an object is a special like the Armada II one: its button, pressed or left
+/// alone, does the same to an attack and to a warp.
+#[test]
+fn a_press_of_an_object_making_cannon_counts_as_an_order() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let after = |class: &str, alone: bool, warps: bool| {
+            let files = [
+                ("zap.odf", format!("classLabel = \"{class}\"\nspecial = 1\ntargetLocation = 1\nrange = 400\nshotDelay = 1\nordName = \"beam\"\n")),
+                ("beam.odf", "classLabel = \"utribeam\"\nobjectName = \"st_field\"\nspecialEnergyCost = 10\nlifeSpan = 1\n".to_owned()),
+            ];
+            let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["zap".to_owned()], &mut |file, layer| {
+                files.iter().find(|(name, _)| layer == 0 && name.eq_ignore_ascii_case(file)).map(|(_, text)| text.clone())
+            }).unwrap();
+            let cannon = loaded.weapon(loaded.key("zap").unwrap()).unwrap();
+            let mut s = scene(profile, "st_caster", |w| {
+                *w = cannon.clone();
+                w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+            });
+            let (me, enemy) = (s.me, s.enemy);
+            if warps {
+                s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+                (0..60).for_each(|_| drop(s.sim.step(&[])));
+                assert!(s.sim.scripted.is_warp(me), "{profile:?} {class}: warping first");
+            } else {
+                s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+                assert_eq!(attacking(&s), Some(enemy), "{profile:?} {class}: attacks first");
+            }
+            let at = s.sim.unit(me).unwrap().pos;
+            let given = if alone { left_alone(0, me) } else { order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Point(at) }) };
+            assert!(s.sim.apply_command(&given), "{profile:?} {class}, left alone {alone}: takes the press");
+            assert_eq!(attacking(&s), None, "{profile:?} {class}, left alone {alone}: the ordered target is forgotten");
+            assert!(!s.sim.scripted.is_warp(me), "{profile:?} {class}, left alone {alone}: the warp ends");
+            format!("{:?}", job(&s))
+        };
+        for (alone, warps) in [(true, false), (true, true), (false, false), (false, true)] {
+            assert_eq!(after("cannonimp", alone, warps), after("cannon", alone, warps), "{profile:?}, left alone {alone}, at warp {warps}");
         }
     }
 }
