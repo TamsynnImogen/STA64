@@ -85,16 +85,18 @@ fn gap(a: Vec3, b: Vec3) -> f64 {
 /// field missing; the gap is plugged by a field neither the planner nor steering sees (a field
 /// bound to a belt that does not visibly move), which still pushes craft out.
 fn plugged_wall(db: Arc<ContentDb>, half: i32) -> Sim {
-    let mut regions: Vec<Region> = (-half / 800..=half / 800).filter(|i| *i != 0).map(|i| field(i * 800, 500, 400)).collect();
-    regions.push(field(0, 500, 400));
-    let plug = (regions.len() - 1) as u32;
+    plugged_walls(db, half, &[500])
+}
+
+/// [`plugged_wall`] at each of the given z.
+fn plugged_walls(db: Arc<ContentDb>, half: i32, walls: &[i32]) -> Sim {
+    let mut regions: Vec<Region> = walls.iter().flat_map(|&z| (-half / 800..=half / 800).filter(|i| *i != 0).map(move |i| field(i * 800, z, 400))).collect();
+    let first = regions.len();
+    regions.extend(walls.iter().map(|&z| field(0, z, 400)));
     let mut sim = sim_with(regions, db);
-    sim.belts = crate::belts::Belts::of_map(
-        &[BeltPath::new(vec![v(0, 0), v(0, 1)], Fixed::from_bits(1))],
-        &[AsteroidBelt { region: plug, path: 0, offset: v(0, 500), t: Fixed::ZERO }],
-        &sim.regions,
-    );
-    assert!(sim.belts.moving(plug as usize));
+    let plugs: Vec<AsteroidBelt> = walls.iter().enumerate().map(|(i, &z)| AsteroidBelt { region: (first + i) as u32, path: 0, offset: v(0, z), t: Fixed::ZERO }).collect();
+    sim.belts = crate::belts::Belts::of_map(&[BeltPath::new(vec![v(0, 0), v(0, 1)], Fixed::from_bits(1))], &plugs, &sim.regions);
+    assert!((first..first + walls.len()).all(|i| sim.belts.moving(i)));
     sim
 }
 
@@ -134,6 +136,39 @@ fn a_pinned_craft_replans_and_arrives_by_another_route() {
     assert_eq!(abandoned(&events), 0, "ended as stuck at {end:?} after {ticks} more ticks");
     assert!(gap(end, goal) < 200.0, "ended at {end:?} after {ticks} more ticks");
     assert!(end.z > Fixed::from_int(1000), "{end:?}");
+}
+
+/// A craft pinned at a second place after it got past the first replans there too, and arrives.
+/// (Its order ended at the second place: one replan per order.)
+#[test]
+fn a_craft_pinned_a_second_time_replans_again_and_arrives() {
+    let mut sim = plugged_walls(content(100, 120), 2400, &[500, 4500]);
+    let ship = put(&mut sim, v(0, 0));
+    let goal = v(0, 6500);
+    go(&mut sim, &[ship], goal, None);
+    let mut events = Vec::new();
+    let mut replans = 0;
+    for _ in 0..20_000 {
+        events.extend(sim.step(&[]).events);
+        let Some(row) = sim.watchdog.row(ship) else { break };
+        replans = replans.max(row.replans);
+    }
+    let end = sim.unit(ship).unwrap().pos;
+    assert_eq!(abandoned(&events), 0, "ended as stuck at {end:?} after {replans} replans");
+    assert!(gap(end, goal) < 200.0, "ended at {end:?} after {replans} replans");
+    assert_eq!(replans, 2, "the scene should pin the craft twice");
+}
+
+/// Pinned at a third place, the order ends, reported: the replans of one order are bounded.
+#[test]
+fn a_craft_pinned_a_third_time_ends_its_order() {
+    let mut sim = plugged_walls(content(100, 120), 2400, &[500, 4500, 8500]);
+    let ship = put(&mut sim, v(0, 0));
+    go(&mut sim, &[ship], v(0, 10_500), None);
+    let (ticks, events) = run(&mut sim, ship, 30_000);
+    let end = sim.unit(ship).unwrap().pos;
+    assert_eq!(abandoned(&events), 1, "at {end:?} after {ticks} ticks");
+    assert!(end.z > Fixed::from_int(7000) && end.z < Fixed::from_int(8500), "it ends at the third wall: {end:?}");
 }
 
 /// With no route to try (the planner off), the order ends after both windows, with the

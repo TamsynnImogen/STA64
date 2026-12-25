@@ -19,10 +19,14 @@
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
 //!   route needs another obstacle). The planner then takes the other side or
-//!   another route; one replan per order. A keep-out that would cut the goal
+//!   another route. A keep-out that would cut the goal
 //!   off where the plain route does not is dropped (it would close the only
 //!   way), and the craft keeps its route.
-//! - **End**: after a further [`GIVE_UP`] (40 s) with no progress the order
+//! - **Second replan**: a craft that made progress after its replan and is then pinned at another
+//!   place replans once more, after [`REPLAN`] again, round a keep-out there; it takes the place
+//!   of the first one. [`REPLANS`] per order, so two places that send a craft back and forth
+//!   cannot keep an order alive.
+//! - **End**: [`GIVE_UP`] (40 s) after the last replan with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
 //!   unless it already was). A craft the planner never measured ends after
@@ -75,6 +79,9 @@ use crate::{Sim, SimEvent, TICK_HZ};
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
+/// How often one order's route is planned again: at the first place the craft is pinned, and at a
+/// second one after it got past the first (STA64's tuning).
+const REPLANS: u8 = 2;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
 /// Units nearer than the least way left so far that count as progress: the margin the
@@ -105,12 +112,14 @@ pub(crate) struct Row {
     pub reported: bool,
     /// The centre of the replan's keep-out.
     pub keep_out: Vec3,
-    /// The tick of the replan; 0 before it (no order replans on tick 0).
+    /// The tick of the last replan; 0 before the first (no order replans on tick 0).
     pub replanned: u64,
     /// The keep-out's radius, the craft's body included (zero: none).
     pub keep_out_radius: Fixed,
     /// The tick the order began.
     pub born: u64,
+    /// The replans so far, at most [`REPLANS`].
+    pub replans: u8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -201,7 +210,8 @@ impl Watchdog {
     }
 
     /// Note the way left for `id` flying to `target` at top speed `speed`. True when the
-    /// craft has made no progress for [`REPLAN`] and has not replanned yet.
+    /// craft has made no progress for [`REPLAN`] and may replan: for the first time, or again
+    /// after progress since the last replan.
     fn progress(&mut self, id: EntityId, target: Vec3, way: Fixed, speed: Fixed, tick: u64) -> bool {
         let Some(r) = self.rows.get_mut(id).filter(|r| r.target == target) else {
             return false;
@@ -212,14 +222,17 @@ impl Watchdog {
             r.best = way;
             r.since = tick;
         }
-        r.replanned == 0 && tick.saturating_sub(r.since) >= REPLAN
+        let may = r.replans == 0 || (r.replans < REPLANS && r.since > r.replanned);
+        may && tick.saturating_sub(r.since) >= REPLAN
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
         if let Some(r) = self.rows.get_mut(id) {
             r.replanned = tick.max(1);
+            r.replans = r.replans.saturating_add(1);
             r.best = UNSET;
             r.since = tick;
+            // Without a new one the last stays: the way round it is the way the craft is on.
             if let Some((c, radius)) = keep_out {
                 r.keep_out = c;
                 r.keep_out_radius = radius;
@@ -316,7 +329,7 @@ impl Sim {
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 _ => {
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick };
+                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0 };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
