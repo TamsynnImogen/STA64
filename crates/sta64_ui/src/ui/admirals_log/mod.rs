@@ -13,8 +13,8 @@ use sta_sim::{PlayerId, SimEvent, WorldView};
 
 use crate::app::{AppState, GameSet};
 use crate::sim_link::{ContentRes, SimLink, StepSim, SteppedTicks};
-use crate::ui::i18n::{Strings, tr};
-use crate::ui::profile::UiProfile;
+use crate::shared::i18n::{Strings, tr};
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
 use sta_content::admirals_log::individual::SortKey;

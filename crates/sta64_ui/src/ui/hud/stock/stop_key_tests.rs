@@ -11,9 +11,11 @@ use super::toggle_tests::{app, record};
 use crate::ui::hud::HudState;
 use super::*;
 use crate::input::input_map::{CancelControls, InputMap, SpecialControls, StopControls, WithheldStop};
-use crate::input::keys::{Action, KeyBindings};
-use crate::input::orders::{Aim, OrderTargets, order};
-use crate::input::where_point::{WaypointPath, WherePoint};
+use crate::shared::keys::{Action, KeyBindings};
+use crate::input::orders::{Aim, order};
+use crate::shared::selection::OrderTargets;
+use crate::input::where_point::WherePoint;
+use crate::shared::selection::WaypointPath;
 use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, Selection, SimLink};
 
 const STOP_ON_N: &str = "STOP {\n+ keyboard N\n- keyboard Shift\n}\n";
@@ -47,7 +49,7 @@ fn game(profile: Profile, native: NativeCommands, selected: &[u32], jobs: &[(u32
         .init_resource::<WithheldStop>().init_resource::<StopControls>()
         .add_systems(Update, (crate::ui::hud::special_hotkeys::sync_controls, order, crate::ui::hud::press).chain());
     if profile == Profile::Sta1Classic {
-        app.world_mut().resource_mut::<StockState>().profile = Some(UiProfile::Armada1);
+        app.world_mut().resource_mut::<StockState>().profile = Some(crate::shared::ui_profile::UiProfile::Armada1);
     }
     app
 }

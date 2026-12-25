@@ -145,39 +145,39 @@ fn direct_match_controls_apply_after_input_and_reset_only_keys() {
     *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::Options };
     app.world_mut().resource_mut::<OptionsTab>().0 = 3;
     settle(&mut app, 4);
-    assert_eq!(app.world().resource::<ControlsDraft>().text.len(), Action::ALL.len());
+    assert_eq!(app.world().resource::<ControlsDraft>().text.len(), crate::shared::keys::Action::ALL.len());
     let act = |app: &mut App, want| app.world_mut().query::<(Entity, &ControlsAct)>().iter(app.world()).find(|(_, a)| **a == want).unwrap().0;
     for _ in 0..3 {
         let next = act(&mut app, ControlsAct::Next);
         click(app.world_mut(), next);
         settle(&mut app, 2);
     }
-    let field = app.world_mut().query::<(Entity, &BindingField)>().iter(app.world()).find(|(_, f)| f.0 == Action::GameMenu).unwrap().0;
+    let field = app.world_mut().query::<(Entity, &BindingField)>().iter(app.world()).find(|(_, f)| f.0 == crate::shared::keys::Action::GameMenu).unwrap().0;
     app.world_mut().get_mut::<TextField>(field).unwrap().text = "KeyL".into();
     let apply = act(&mut app, ControlsAct::Apply);
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyL);
     click(app.world_mut(), apply);
     app.update();
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::GameMenu), [KeyCode::KeyL]);
     assert_eq!(menu(&app).page, MenuPage::Options, "new binding must not fire in the Apply frame");
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
     let reset = act(&mut app, ControlsAct::Reset);
     app.world_mut().resource_mut::<Settings>().music = 13.0;
     click(app.world_mut(), reset);
     settle(&mut app, 2);
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
-    assert_eq!(app.world().resource::<ControlsDraft>().text[Action::ALL.iter().position(|a| *a == Action::GameMenu).unwrap()], "Escape");
+    assert_eq!(app.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::GameMenu), [KeyCode::KeyL]);
+    assert_eq!(app.world().resource::<ControlsDraft>().text[crate::shared::keys::Action::ALL.iter().position(|a| *a == crate::shared::keys::Action::GameMenu).unwrap()], "Escape");
     let apply = act(&mut app, ControlsAct::Apply);
     click(app.world_mut(), apply);
     settle(&mut app, 2);
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::Escape]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::GameMenu), [KeyCode::Escape]);
     assert_eq!(app.world().resource::<Settings>().music, 13.0);
 }
 
 #[test]
 fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles_hide_it() {
     use crate::ui::presentation::ObjectivesView;
-    use crate::ui::profile::UiProfile;
+    use crate::shared::ui_profile::UiProfile;
 
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin));
@@ -209,8 +209,8 @@ fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles
 
 #[test]
 fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
-    use crate::ui::profile::UiProfile;
-    use crate::ui::sprite_font::SpriteTextStyle;
+    use crate::shared::ui_profile::UiProfile;
+    use crate::render::sprite_font::SpriteTextStyle;
 
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin));

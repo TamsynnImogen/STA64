@@ -18,7 +18,7 @@ use bevy::window::ExitCondition;
 
 use super::*;
 use crate::app::{GameSet, configure_sets};
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::{GalleryPlugin, GalleryRoot};
 
 #[derive(Resource)]

@@ -48,15 +48,15 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::ui::cursor::WantedCursor>()
             .init_resource::<select::Drag>()
-            .init_resource::<select::ControlGroups>()
-            .init_resource::<keys::KeyBindings>()
+            .init_resource::<crate::shared::selection::ControlGroups>()
+            .init_resource::<crate::shared::keys::KeyBindings>()
             .init_resource::<select::MaxSelection>()
             .add_message::<select::CameraFocus>()
             .add_message::<crate::ui::radar::RadarClick>()
-            .init_resource::<orders::OrderTargets>()
+            .init_resource::<crate::shared::selection::OrderTargets>()
             .init_resource::<orders::Aim>()
             .init_resource::<where_point::WherePoint>()
-            .init_resource::<where_point::WaypointPath>()
+            .init_resource::<crate::shared::selection::WaypointPath>()
             .init_resource::<right_drag::OverviewDrag>()
             .init_resource::<input_map::DoubleClicks>()
             // The input map's double-click channels follow the mouse buttons as the input systems left them.
@@ -83,13 +83,13 @@ impl Plugin for InputPlugin {
                 (
                     // Not while a cutscene runs: nothing is selected, ordered or acknowledged
                     // (an existing selection is kept, inert, and works again afterwards).
-                    select::select_keys.run_if(not(crate::ui::presentation::cutscene_running)),
+                    select::select_keys.run_if(not(crate::shared::run::cutscene_running)),
                     // Selection decides ownership on press so a map-origin drag can finish over the HUD.
-                    select::select.run_if(not(crate::ui::presentation::cutscene_running)),
+                    select::select.run_if(not(crate::shared::run::cutscene_running)),
                     // The order point after the selection (a new selection resets its kept height) and
                     // before the orders that go to it.
                     where_point::track,
-                    orders::order.run_if(not(crate::ui::presentation::cutscene_running)),
+                    orders::order.run_if(not(crate::shared::run::cutscene_running)),
                     orders::radar_order,
                     orders::prune_targets,
                     context::cursor,
@@ -102,7 +102,7 @@ impl Plugin for InputPlugin {
                     // button (or the backdrop) must not select or order them.
                     .distributive_run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                     // The in-game menu (UI-34) is over the match: nothing under it takes a click or a key.
-                    .distributive_run_if(crate::ui::ingame_menu::menu_closed)
+                    .distributive_run_if(crate::shared::run::menu_closed)
                     .distributive_run_if(crate::ui::hud::avatar_choice_closed)
                     .distributive_run_if(crate::shared::text_entry::game_input_free)
                     .distributive_run_if(crate::shared::run::play_mode)

@@ -69,7 +69,7 @@ fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, 
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
         .insert_resource(Mounted(vfs))
-        .insert_resource(UiProfile::FleetOps)
+        .insert_resource(crate::shared::ui_profile::UiProfile::FleetOps)
         .add_plugins(LoadingPlugin)
         .add_systems(PostUpdate, size_cameras.before(UiSystems::Prepare));
     app.world_mut().spawn((Window::default(), PrimaryWindow));

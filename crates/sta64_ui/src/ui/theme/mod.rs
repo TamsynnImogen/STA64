@@ -31,8 +31,8 @@ impl Plugin for ThemePlugin {
         if !app.is_plugin_added::<crate::ui::i18n::I18nPlugin>() {
             app.add_plugins(crate::ui::i18n::I18nPlugin);
         }
-        if !app.is_plugin_added::<crate::ui::sprite_font::SpriteFontPlugin>() {
-            app.add_plugins(crate::ui::sprite_font::SpriteFontPlugin);
+        if !app.is_plugin_added::<crate::render::sprite_font::SpriteFontPlugin>() {
+            app.add_plugins(crate::render::sprite_font::SpriteFontPlugin);
         }
         app.add_plugins(stock::KitPlugin);
         app.init_resource::<Theme>()

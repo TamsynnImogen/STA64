@@ -20,11 +20,8 @@ use sta_content::ResourceModel;
 use sta_sim::{ContentKey, Fixed};
 use sta_sim::production::afford::{Shortfall, build_shortfall};
 
-use crate::ui::{
-    hud::model::HudFeed,
-    i18n::{Strings, tr, trf},
-    profile::UiProfile,
-};
+use crate::ui::hud::model::HudFeed;
+use crate::shared::{i18n::{Strings, tr, trf}, ui_profile::UiProfile};
 
 /// The cost of an item, whole units.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -247,7 +244,7 @@ mod tests {
     #[test]
     fn the_words_come_from_the_string_table_with_the_races_officer_res_key() {
         let table = "\"GUI_CP_REQUIRE\", \"requires\", \"GUI_CP_DILITHIUM_RES\", \"deut\", \"GUI_CP_OFFICERS_RES\", \"ofcr\", \"K_ALT_RES\", \"cent\"";
-        let strings = Strings::from_game("english", table);
+        let strings = crate::shared::i18n::Strings::from_game("english", table);
         let res = ResourceModel::default();
         let mut n = Needs { slots: vec![(0, 7)], officers: 2, crew: 0, officers_key: "GUI_CP_OFFICERS_RES".into() };
         assert_eq!(line(Some(&strings), &res, &n, None), "requires 7 deut, 2 ofcr");
@@ -302,11 +299,11 @@ mod tests {
         let db = db(120, 0, "x");
         let feed = feed(&db, 30, [0, 0]);
         let key = station(&db);
-        assert_eq!(refusal(&feed, Some(&UiProfile::Armada1), None, key).as_deref(), Some("Cannot build: not enough dilithium"));
-        assert_eq!(refusal(&feed, Some(&UiProfile::Armada2), None, key), None, "Armada II keeps its wording");
-        assert_eq!(refusal(&feed, Some(&UiProfile::Lcars), None, key), None);
+        assert_eq!(refusal(&feed, Some(&crate::shared::ui_profile::UiProfile::Armada1), None, key).as_deref(), Some("Cannot build: not enough dilithium"));
+        assert_eq!(refusal(&feed, Some(&crate::shared::ui_profile::UiProfile::Armada2), None, key), None, "Armada II keeps its wording");
+        assert_eq!(refusal(&feed, Some(&crate::shared::ui_profile::UiProfile::Lcars), None, key), None);
         let rich = self::feed(&db, 500, [0, 0]);
-        assert_eq!(refusal(&rich, Some(&UiProfile::Armada1), None, key), None, "affordable: no refusal");
+        assert_eq!(refusal(&rich, Some(&crate::shared::ui_profile::UiProfile::Armada1), None, key), None, "affordable: no refusal");
     }
 
     /// A research station (id 2) whose list is one pod item, plus the cruiser: authored costs.
@@ -379,7 +376,7 @@ mod tests {
         assert_eq!(shortfall(&capped, key), Some(Shortfall::Officers));
         let n = needs(&capped, key).unwrap();
         assert_eq!(line(None, &ResourceModel::default(), &n, Some(Shortfall::Officers)), "needs: 5 officers (short of: officers)");
-        assert_eq!(refusal(&capped, Some(&UiProfile::Armada1), None, key).as_deref(), Some("Cannot build: not enough officers"));
+        assert_eq!(refusal(&capped, Some(&crate::shared::ui_profile::UiProfile::Armada1), None, key).as_deref(), Some("Cannot build: not enough officers"));
     }
 
     #[test]
@@ -388,13 +385,13 @@ mod tests {
         let feed = feed(&db, 500, [0, 0]);
         let slots = ButtonSlots::from_header("int BUTTON_LOCATION_BACK = 5;\n").0;
         // A table that has none of the Control Panel parts: the English fallbacks, no panic.
-        let bare = Strings::from_game("english", "\"UNRELATED_KEY\", \"x\"");
+        let bare = crate::shared::i18n::Strings::from_game("english", "\"UNRELATED_KEY\", \"x\"");
         let buttons = control::buttons(&feed, Page::Build, &slots, Some(&bare));
         let item = buttons.iter().find(|b| matches!(b.act, Act::Build { .. })).unwrap();
         assert!(item.tip.ends_with("(needs: 120 dilithium, 5 officers)"), "{}", item.tip);
         assert!(!item.tip.contains("()") && !item.tip.contains("GUI_CP_"), "{}", item.tip);
         // A table that blanks the bracket words: no empty brackets either.
-        let blank = Strings::from_game("english", "\"GUI_CP_START_EXTRA\", \"\", \"GUI_CP_END_EXTRA\", \"\"");
+        let blank = crate::shared::i18n::Strings::from_game("english", "\"GUI_CP_START_EXTRA\", \"\", \"GUI_CP_END_EXTRA\", \"\"");
         let buttons = control::buttons(&feed, Page::Build, &slots, Some(&blank));
         let item = buttons.iter().find(|b| matches!(b.act, Act::Build { .. })).unwrap();
         assert!(!item.tip.contains("()") && item.tip.contains("needs: 120 dilithium"), "{}", item.tip);

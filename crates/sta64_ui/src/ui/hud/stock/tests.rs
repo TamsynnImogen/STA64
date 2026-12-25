@@ -11,7 +11,7 @@ use super::commands::ButtonOdfColors;
 use crate::app::configure_sets;
 use crate::sim_link::{CommandQueue, Selection};
 use crate::ui::hud::{Armed, ExternalFeed, HudPlugin};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::click;
 
 
@@ -110,7 +110,7 @@ fn feed(db: &Arc<ContentDb>) -> HudFeed {
 }
 
 fn app_with_content(db: Arc<ContentDb>) -> App {
-    app_with_content_and_config(db, config(), UiProfile::Armada2)
+    app_with_content_and_config(db, config(), crate::shared::ui_profile::UiProfile::Armada2)
 }
 
 fn app_with_content_and_config(db: Arc<ContentDb>, config: HudConfig, profile: UiProfile) -> App {
@@ -206,7 +206,7 @@ fn personnel_uses_inherited_cfg_rectangles_colours_and_live_values() {
         "resourcePanelArea = 13 7 400 80\nresource_0 = 17 9 73 21\nresource_0_color = 0 1 1 1\nresource_1_color = 1 1 0 1\n",
         "resource_0 = 4 5 30 10\nresource_0_color = 1 0 0 1\n",
     );
-    let mut app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let (crew_entity, crew, crew_color, crew_node) = resource_label(&mut app, 0).unwrap();
     let (officer_entity, officers, officer_color, officer_node) = resource_label(&mut app, 1).unwrap();
     assert_eq!(crew, "");
@@ -271,7 +271,7 @@ fn resource_label_count(app: &mut App) -> usize {
 
 #[test]
 fn armada1_separate_panels_draw_three_readouts_with_live_values() {
-    let mut app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), crate::shared::ui_profile::UiProfile::Armada2);
     assert_eq!(resource_label_count(&mut app), 3);
     // 640x480 canvas on the 1920x1080 test viewport: one factor 2.25, HUD 1440 wide, centred (x + 240).
     let (_, dilithium, _, node) = resource_label(&mut app, 2).unwrap();
@@ -284,7 +284,7 @@ fn armada1_separate_panels_draw_three_readouts_with_live_values() {
     assert_eq!(resource_label(&mut app, 0).unwrap().1, "4000");
     assert_eq!(resource_label(&mut app, 1).unwrap().1, "7/100");
     // Three backgrounds and three icons are drawn as pictures.
-    let pictures = app.world_mut().query::<&crate::ui::gui_sprites::GuiImage>().iter(app.world()).count();
+    let pictures = app.world_mut().query::<&crate::render::gui_sprites::GuiImage>().iter(app.world()).count();
     assert_eq!(pictures, 6);
 }
 
@@ -302,7 +302,7 @@ fn installed_armada1_guis_draw_three_resource_readouts_inside_the_window() {
         assert!(!layout.panels.contains_key("resource"), "{cfg_name} now has a resource panel");
         for aspect in [4.0_f32 / 3.0, 16.0 / 9.0] {
             let config = HudConfig { gui: Some(layout.clone()), aspect, fit_scale: false, ..default() };
-            let mut app = app_with_content_and_config(content(), config, UiProfile::Armada2);
+            let mut app = app_with_content_and_config(content(), config, crate::shared::ui_profile::UiProfile::Armada2);
             assert_eq!(resource_label_count(&mut app), 3, "{cfg_name} at {aspect}");
             let (w, h) = (1080.0 * aspect, 1080.0);
             for id in 0..3 {
@@ -329,10 +329,9 @@ fn installed_armada1_guis_draw_three_resource_readouts_inside_the_window() {
 /// different rectangles, and switching back restores the exact centred layout.
 #[test]
 fn hud_fit_switch_redraws_the_stock_hud_live() {
-    use super::layout::HudFit;
-    use crate::shared::settings::Settings;
+    use crate::shared::settings::{HudFit, Settings};
     let aspect = 2752.0_f32 / 1152.0;
-    let mut app = app_with_content_and_config(content(), HudConfig { aspect, ..config() }, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), HudConfig { aspect, ..config() }, crate::shared::ui_profile::UiProfile::Armada2);
     app.insert_resource(Settings::default());
     app.update();
     let snapshot = |app: &App| {
@@ -368,9 +367,9 @@ fn hud_fit_switch_redraws_the_stock_hud_live() {
 /// above the HUD stays free, and a click on a command cell still queues its order.
 #[test]
 fn stretched_hud_keeps_pointer_solids_and_clicks_on_its_cells() {
-    use super::layout::HudFit;
+    use crate::shared::settings::HudFit;
     let aspect = 21.0_f32 / 9.0;
-    let mut app = app_with_content_and_config(content(), HudConfig { aspect, fit: HudFit::Stretched, ..config() }, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), HudConfig { aspect, fit: HudFit::Stretched, ..config() }, crate::shared::ui_profile::UiProfile::Armada2);
     let state = app.world().resource::<StockState>();
     let layout = state.layout.as_ref().unwrap();
     assert_eq!(layout.fit, HudFit::Stretched);
@@ -405,7 +404,7 @@ fn cell_rect_of(app: &mut App, act: Act) -> R {
 #[test]
 fn armada1_separate_panels_respect_no_flags_and_missing_text_areas() {
     let raw = A1_RESOURCES.replace("dilithiumTextArea = 14 1 60 13", "dilithiumTextArea = 0 0 0 0") + "noCrew = 1\n";
-    let mut app = app_with_content_and_config(content(), single_file_config(&raw), UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), single_file_config(&raw), crate::shared::ui_profile::UiProfile::Armada2);
     assert!(resource_label(&mut app, 0).is_none());
     assert!(resource_label(&mut app, 2).is_none());
     assert!(resource_label(&mut app, 1).is_some());
@@ -415,7 +414,7 @@ fn armada1_separate_panels_respect_no_flags_and_missing_text_areas() {
 fn single_resource_panel_wins_over_separate_panels() {
     // A2 / FO / Roots sheets author `resourcePanelArea`; stray A1 style keys must not add readouts.
     let raw = format!("{A1_RESOURCES}resourcePanelArea = 0 0 400 80\nresource_2 = 20 10 80 30\n");
-    let mut mixed = app_with_content_and_config(content(), single_file_config(&raw), UiProfile::Armada2);
+    let mut mixed = app_with_content_and_config(content(), single_file_config(&raw), crate::shared::ui_profile::UiProfile::Armada2);
     assert_eq!(resource_label_count(&mut mixed), 1);
     assert_eq!(resource_label(&mut mixed, 2).unwrap().1, "3000");
     // The shipped A2 test sheet still draws its three authored readouts unchanged.
@@ -426,7 +425,7 @@ fn single_resource_panel_wins_over_separate_panels() {
 #[test]
 fn personnel_flags_and_zero_rectangles_suppress_only_authored_labels() {
     for extra in ["noCrew = 1\nnoOfficers = 1\n", "resource_0 = 8 8 0 20\nresource_1 = 9 9 40 0\n"] {
-        let mut app = app_with_content_and_config(content(), inherited_config(extra, "resource_0 = 4 5 30 10\n"), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), inherited_config(extra, "resource_0 = 4 5 30 10\n"), crate::shared::ui_profile::UiProfile::Armada2);
         set_personnel(&mut app, Some(Fixed::from_int(1200)), [Fixed::from_int(16), Fixed::from_int(600)]);
         assert!(resource_label(&mut app, 0).is_none());
         assert!(resource_label(&mut app, 1).is_none());
@@ -455,7 +454,7 @@ fn installed_sta2_classic_personnel_respects_race_cfg() {
         let layout = StockLayout::new(&cfg, Vec2::new(1920.0, 1080.0));
         assert_eq!(layout.number("noCrew").is_some_and(|n| n != 0.0), !crew_visible, "{cfg_name}");
         assert!(!layout.number("noOfficers").is_some_and(|n| n != 0.0), "{cfg_name}");
-        let mut app = app_with_content_and_config(content(), HudConfig { gui: Some(cfg), ..default() }, UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), HudConfig { gui: Some(cfg), ..default() }, crate::shared::ui_profile::UiProfile::Armada2);
         set_personnel(&mut app, Some(Fixed::from_int(1200)), [Fixed::from_int(16), Fixed::from_int(600)]);
         assert_eq!(resource_label(&mut app, 0).map(|r| r.1), crew_visible.then(|| "1200".to_owned()), "{cfg_name}");
         assert_eq!(resource_label(&mut app, 1).map(|r| r.1), Some("16/600".to_owned()), "{cfg_name}");
@@ -465,7 +464,7 @@ fn installed_sta2_classic_personnel_respects_race_cfg() {
 #[test]
 fn stock_resources_and_officers_format_large_fixed_values_exactly() {
     let cfg = inherited_config("resource_0 = 4 5 30 10\nresource_3 = 30 10 80 30\nresource_5 = 320 10 80 30\n", "");
-    let mut app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let mut feed = app.world().resource::<HudFeed>().clone();
     let mut view = (*feed.view).clone();
     view.players[0].crew = Some(Fixed::from_int(16_777_217));
@@ -484,7 +483,7 @@ fn stock_resources_and_officers_format_large_fixed_values_exactly() {
 fn inherited_a2_info_colour_tints_single_and_builder_text() {
     let cfg = inherited_config("", "infoTextColor = 1 0 1 1\nshipNameColor = 0 1 0 1\nresource_2_color = 1 0 0 1\n");
     for build_count in [0, 1] {
-        let mut app = app_with_content_and_config(content_with_build_count(build_count), cfg.clone(), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content_with_build_count(build_count), cfg.clone(), crate::shared::ui_profile::UiProfile::Armada2);
         if build_count == 1 {
             let mut feed = app.world().resource::<HudFeed>().clone();
             let yard = feed.content.as_ref().unwrap().key("fx_yard").unwrap();
@@ -493,7 +492,7 @@ fn inherited_a2_info_colour_tints_single_and_builder_text() {
             app.update();
         }
         // The info bar follows the pointer: hover the selected ship to read its values there.
-        app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(1));
+        app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(1));
         app.update();
         let (name_key, class_key) = if build_count == 0 {
             ("infoSingleNameTextArea", "infoSingleClassTextArea")
@@ -512,7 +511,7 @@ fn inherited_a2_info_colour_tints_single_and_builder_text() {
 #[test]
 fn fo_separate_colours_and_legacy_overrides_take_precedence() {
     let selected = |cfg, yard| {
-        let mut app = app_with_content_and_config(content(), cfg, UiProfile::FleetOps);
+        let mut app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::FleetOps);
         if yard {
             let mut feed = app.world().resource::<HudFeed>().clone();
             let def = feed.content.as_ref().unwrap().key("fx_yard").unwrap();
@@ -583,7 +582,7 @@ fn the_selected_name_and_class_colours_follow_each_games_keys() {
         (Profile::Native, red, blue),
     ] {
         for yard in [false, true] {
-            let look = if profile == Profile::Sta2Classic { UiProfile::Armada2 } else { UiProfile::FleetOps };
+            let look = if profile == Profile::Sta2Classic { crate::shared::ui_profile::UiProfile::Armada2 } else { crate::shared::ui_profile::UiProfile::FleetOps };
             let mut app = app_with_content_and_config(content_with_profile(profile), cfg.clone(), look);
             let (name_key, class_key) = if yard {
                 let mut feed = app.world().resource::<HudFeed>().clone();
@@ -603,7 +602,7 @@ fn the_selected_name_and_class_colours_follow_each_games_keys() {
 
 #[test]
 fn missing_authored_colours_keep_theme_defaults() {
-    let mut app = app_with_content_and_config(content(), inherited_config("", ""), UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), inherited_config("", ""), crate::shared::ui_profile::UiProfile::Armada2);
     let mut feed = app.world().resource::<HudFeed>().clone();
     let yard = feed.content.as_ref().unwrap().key("fx_yard").unwrap();
     Arc::make_mut(&mut feed.view).units[0].def = yard;
@@ -622,7 +621,7 @@ fn stock_resources_render_all_six_native_default_colours() {
         "",
         "resource_0 = 4 5 30 10\nresource_3 = 30 10 80 30\nresource_5 = 320 10 80 30\n",
     );
-    let mut app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     for (id, expected) in [
         (0, Color::srgba(0.0, 1.0, 0.0, 1.0)),
         (1, Color::srgba(1.0, 1.0, 1.0, 1.0)),
@@ -641,7 +640,7 @@ fn authored_resource_colours_override_palette_and_survive_value_updates() {
         "resource_0_color = 1 1 1 1\n",
         "resource_0 = 4 5 30 10\nresource_3 = 30 10 80 30\nresource_5 = 320 10 80 30\nReSoUrCe_2_CoLoR = 0.25 0.5 0.75 0.4\nresource_5_color = 0 0 0 0.25\n",
     );
-    let mut app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let expected = [
         Color::srgba(1.0, 1.0, 1.0, 1.0),
         Color::srgba(1.0, 1.0, 1.0, 1.0),
@@ -715,7 +714,7 @@ infoBarOffset_2 = 33 4 0 0
 
 fn populated_info_bar(builder: bool, extra: &str) -> App {
     let cfg = inherited_config(extra, INFO_BAR_CFG);
-    let mut app = app_with_content_and_config(info_bar_content(builder), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(info_bar_content(builder), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let mut feed = app.world().resource::<HudFeed>().clone();
     let mut view = (*feed.view).clone();
     view.units[0].hull = [Fixed::from_int(100); 2];
@@ -743,7 +742,7 @@ fn native_hover_readouts_update_values_and_colours() {
     use infobar::InfoBarField::{Hull, Shields, Crew};
     let mut app = populated_info_bar(false, "systemIconHealthyColor=0 1 0\nsystemIconLowColor=1 1 0\nsystemIconCriticalColor=1 0 0\n");
     // The info bar follows the pointer: hover the selected ship to read its values there.
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(1));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(1));
     app.update();
     assert_eq!(info_bar_label(&mut app, Hull).unwrap().1, "100%");
     let crew_node = info_bar_label(&mut app, Crew).unwrap().0;
@@ -772,7 +771,7 @@ fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
     let mut app = populated_info_bar(false, "selectionGaugeHeight=3\nselectionGaugeGap=5\n");
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
         crate::render::overlays::GaugeStyle { height: 3.0, gap: 5.0 });
-    *app.world_mut().resource_mut::<UiProfile>() = UiProfile::Lcars;
+    *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Lcars;
     app.update();
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
         crate::render::overlays::GaugeStyle::default());
@@ -785,7 +784,7 @@ fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     let fields = [Name, Hull, Shields, Crew, Energy];
     let ids: Vec<_> = fields.iter().map(|&field| info_bar_label(&mut app, field).unwrap().0).collect();
     assert_eq!(info_bar_label(&mut app, Name).unwrap().1, "", "the selection alone shows nothing: the bar follows the pointer");
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(2));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(2));
     app.update();
     for (field, expected) in [(Name,"Construction Ship"), (Hull,"50%"), (Shields,"25%"), (Crew,"73"), (Energy,"3%")] {
         let label = info_bar_label(&mut app, field).unwrap();
@@ -803,7 +802,7 @@ fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     let crew = info_bar_label(&mut app, Crew).unwrap().4;
     assert_eq!((crew.left,crew.top,crew.width,crew.height),
         (Val::Px(810.0),Val::Px(823.0),Val::Px(45.0),Val::Px(18.0)));
-    let icons: Vec<_> = app.world_mut().query::<(&infobar::InfoBarIcon, &crate::ui::gui_sprites::GuiImage, &Visibility)>()
+    let icons: Vec<_> = app.world_mut().query::<(&infobar::InfoBarIcon, &crate::render::gui_sprites::GuiImage, &Visibility)>()
         .iter(app.world()).map(|(kind,image,visibility)| (kind.0,image.color,*visibility,image.names.clone())).collect();
     assert_eq!(icons.len(),4);
     let icon = icons.iter().find(|i| i.0 == Crew).unwrap();
@@ -820,7 +819,7 @@ fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     assert_eq!(info_bar_label(&mut app, Crew).unwrap().1, "41");
     assert_eq!(info_bar_label(&mut app, Energy).unwrap().3, Visibility::Hidden);
     assert_eq!(info_bar_label(&mut app, Crew).unwrap().0, ids[3]);
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = None;
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = None;
     app.update();
     assert_eq!(info_bar_label(&mut app, Name).unwrap().3, Visibility::Hidden, "off the unit the bar empties, the selection notwithstanding");
     assert_eq!(info_bar_label(&mut app, Crew).unwrap().1, "");
@@ -833,7 +832,7 @@ fn no_selection_hover_uses_low_offset_and_missing_or_hidden_targets_clear_stats(
     let mut feed = app.world().resource::<HudFeed>().clone();
     feed.selected.clear();
     *app.world_mut().resource_mut::<HudFeed>() = feed;
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(2));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(2));
     app.update();
     assert_eq!(info_bar_label(&mut app, Name).unwrap().1,"Construction Ship");
     let node = info_bar_label(&mut app, Crew).unwrap().4;
@@ -862,7 +861,7 @@ fn the_strip_is_the_same_through_the_tooltip_phases() {
     let mut feed = app.world().resource::<HudFeed>().clone();
     feed.selected.clear();
     *app.world_mut().resource_mut::<HudFeed>() = feed;
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(2));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(2));
     app.update();
     let read = |app: &mut App| [Name, Hull, Shields, Crew, Energy].map(|f| info_bar_label(app, f).map(|l| (l.1, l.2, l.3)));
     let first = read(&mut app);
@@ -910,11 +909,11 @@ infoMultiShipIconSm_0 = 350 10 30 30
 
 #[test]
 fn armada2_info_frame_bar_and_hit_area_follow_selection_tier() {
-    use crate::ui::gui_sprites::GuiImage;
+    use crate::render::gui_sprites::GuiImage;
     use crate::ui::hud::panels::GroupTile;
     use infobar::InfoBarField::Name;
 
-    let mut app = app_with_content_and_config(content_with_build_count(1), tiered_info_config(), UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content_with_build_count(1), tiered_info_config(), crate::shared::ui_profile::UiProfile::Armada2);
     let keys = {
         let feed = app.world().resource::<HudFeed>();
         let db = feed.content.as_ref().unwrap();
@@ -933,7 +932,7 @@ fn armada2_info_frame_bar_and_hit_area_follow_selection_tier() {
         feed.selected.clear();
         *app.world_mut().resource_mut::<HudFeed>() = feed;
     }
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(1));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(1));
     app.update();
 
     let assert_tier = |app: &mut App, tier: usize, frame_name: &str, tiles: usize| {
@@ -1093,7 +1092,7 @@ fn profile_and_selection_changes_preserve_root_camera_and_state() {
     });
     app.update();
     assert_eq!(app.world().resource::<HudState>().page, Page::Build);
-    app.world_mut().insert_resource(UiProfile::Lcars);
+    app.world_mut().insert_resource(crate::shared::ui_profile::UiProfile::Lcars);
     app.update();
     assert_eq!(one::<HudRoot>(&mut app), root);
     assert_eq!(app.world().get::<UiTargetCamera>(root).unwrap().0, target);
@@ -1114,7 +1113,7 @@ fn profile_and_selection_changes_preserve_root_camera_and_state() {
             .count(),
         0
     );
-    app.world_mut().insert_resource(UiProfile::FleetOps);
+    app.world_mut().insert_resource(crate::shared::ui_profile::UiProfile::FleetOps);
     app.world_mut().resource_mut::<HudConfig>().aspect = 4.0 / 3.0;
     app.update();
     assert_eq!(one::<HudRoot>(&mut app), root);
@@ -1168,7 +1167,7 @@ fn selected_moon_draws_a_live_resource_bar_in_the_stock_panel() {
 fn numeric_values_patch_existing_stock_entities() {
     let mut app = app();
     // The info bar follows the pointer: hover the selected ship to read its values there.
-    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(1));
+    app.world_mut().resource_mut::<crate::shared::selection::HoveredUnit>().0 = Some(EntityId(1));
     app.update();
     let resources = |app: &mut App| -> Vec<(Entity, usize, String)> {
         app.world_mut()
@@ -1260,7 +1259,7 @@ fn stock_build_palette_pages_reach_every_build_option() {
             .find(|(_, nav, _)| nav.0 > 0)
             .map(|(e, _, state)| (e, *state))
             .unwrap();
-        if next.1 == WidgetState::Disabled {
+        if next.1 == crate::shared::widgets::WidgetState::Disabled {
             break;
         }
         assert!(page < 4, "paging did not terminate");
@@ -1666,7 +1665,7 @@ mod identity_tests;
 
 #[test]
 fn armada1_resource_readouts_are_solid_for_the_pointer() {
-    let app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), UiProfile::Armada2);
+    let app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), crate::shared::ui_profile::UiProfile::Armada2);
     let state = app.world().resource::<StockState>();
     // Canvas 640x480 on the 1920x1080 test viewport (factor 2.25, x + 240): the dilithium, crew and
     // officer panels (80 wide, at 300, 400 and 500) cover x 915..1095, 1140..1320 and 1365..1545.
@@ -1679,7 +1678,7 @@ fn armada1_resource_readouts_are_solid_for_the_pointer() {
 #[test]
 fn a_zero_resource_panel_area_hides_the_strip_instead_of_taking_the_armada1_path() {
     let raw = format!("{A1_RESOURCES}resourcePanelArea = 0 0 0 0\n");
-    let mut app = app_with_content_and_config(content(), single_file_config(&raw), UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), single_file_config(&raw), crate::shared::ui_profile::UiProfile::Armada2);
     assert_eq!(resource_label_count(&mut app), 0);
 }
 
@@ -1691,7 +1690,7 @@ fn margins_beside_the_centred_hud_are_not_solid() {
     for aspect in [21.0_f32 / 9.0, 32.0 / 9.0] {
         let mut cfg = config();
         cfg.aspect = aspect;
-        let app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+        let app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
         let state = app.world().resource::<StockState>();
         let layout = state.layout.as_ref().unwrap();
         let hud = layout.hud;
@@ -1718,7 +1717,7 @@ fn margins_beside_the_centred_hud_are_not_solid() {
             let mut fo = config();
             fo.aspect = aspect;
             fo.gui.as_mut().unwrap().rects.insert("minimapPanelArea".into(), sta_content::Rect { x: -1, y: 800, w: 400, h: 400 });
-            let app = app_with_content_and_config(content(), fo, UiProfile::Armada2);
+            let app = app_with_content_and_config(content(), fo, crate::shared::ui_profile::UiProfile::Armada2);
             let state = app.world().resource::<StockState>();
             let hud = state.layout.as_ref().unwrap().hud;
             assert_eq!(state.layout.as_ref().unwrap().panel("minimap").unwrap().x, hud.x - 1.0, "{aspect}");
@@ -1729,7 +1728,7 @@ fn margins_beside_the_centred_hud_are_not_solid() {
         let app = {
             let mut cfg = config();
             cfg.aspect = aspect;
-            app_with_content_and_config(content(), cfg, UiProfile::Armada2)
+            app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2)
         };
         let state = app.world().resource::<StockState>();
         // The same condition input uses: a pointer in a margin leaves the map free.
@@ -1743,8 +1742,8 @@ fn margins_beside_the_centred_hud_are_not_solid() {
 /// falls back to the TTF where a mod has none.
 #[test]
 fn stock_hud_labels_are_sprite_text_and_never_scalable() {
-    use crate::ui::gui_sprites::GuiButtonLabel;
-    use crate::ui::sprite_font::ScalableText;
+    use crate::render::gui_sprites::GuiButtonLabel;
+    use crate::render::sprite_font::ScalableText;
 
     let mut app = app_with_content(content_with_build_count(24));
     app.world_mut().resource_mut::<HudState>().page = Page::Build;
@@ -1809,7 +1808,7 @@ mod button_panel {
     }
 
     fn panel_app() -> App {
-        let mut app = app_with_content_and_config(content(), panel_config(), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), panel_config(), crate::shared::ui_profile::UiProfile::Armada2);
         app.insert_resource(ObjectivesView::default());
         app.update();
         app
@@ -1818,7 +1817,7 @@ mod button_panel {
     fn panel(app: &mut App) -> Vec<(Entity, PanelButton, Vec<String>, WidgetState)> {
         let mut out: Vec<_> = app
             .world_mut()
-            .query::<(Entity, &PanelButton, &crate::ui::gui_sprites::GuiButton, &WidgetState)>()
+            .query::<(Entity, &PanelButton, &crate::render::gui_sprites::GuiButton, &WidgetState)>()
             .iter(app.world())
             .map(|(e, b, g, s)| (e, *b, g.names.clone(), *s))
             .collect();
@@ -1835,7 +1834,7 @@ mod button_panel {
         let sprite = |b: PanelButton| got.iter().find(|g| g.1 == b).unwrap().2.clone();
         assert_eq!(sprite(PanelButton::Objectives), ["my_objectives"], "the cfg's sprite");
         assert_eq!(sprite(PanelButton::Menu), ["menu_button"], "the engine's default");
-        assert_eq!(got.iter().find(|g| g.1 == PanelButton::Help).unwrap().3, WidgetState::Normal, "help works");
+        assert_eq!(got.iter().find(|g| g.1 == PanelButton::Help).unwrap().3, crate::shared::widgets::WidgetState::Normal, "help works");
     }
 
     #[test]
@@ -1843,14 +1842,14 @@ mod button_panel {
         let text = format!("{CFG}menuButtonArea = 1500 0 50 30\nidleButtonArea = 1440 0 50 30\nmenuBorder = \"my_frame\"\n");
         let (cfg, _) = GuiCfg::parse("panel.cfg", &text);
         let config = HudConfig { gui: Some(cfg.layout_auto()), fit_scale: false, ..default() };
-        let mut app = app_with_content_and_config(content(), config, UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), config, crate::shared::ui_profile::UiProfile::Armada2);
         app.update();
         let got = panel(&mut app);
         let border = |b: PanelButton| {
             let button = got.iter().find(|g| g.1 == b).unwrap().0;
             let first = app.world().get::<Children>(button).expect("a border child")[0];
             assert!(app.world().get::<crate::ui::hud::button_border::ButtonBorder>(first).is_some(), "the border is the first child");
-            app.world().get::<crate::ui::gui_sprites::GuiImage>(first).unwrap().names.clone()
+            app.world().get::<crate::render::gui_sprites::GuiImage>(first).unwrap().names.clone()
         };
         assert_eq!(border(PanelButton::Menu), ["my_frame"], "the cfg's border");
         assert_eq!(border(PanelButton::Idle), [crate::ui::hud::button_border::STANDARD], "the engine's standard border");
@@ -1912,14 +1911,14 @@ mod button_panel {
 
     #[test]
     fn the_group_sits_at_the_sheets_top_right_in_the_hud_area_with_its_end_pieces_and_the_buttons_inside_it() {
-        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), crate::shared::ui_profile::UiProfile::Armada2);
         app.update();
         let layout = app.world().resource::<StockState>().layout.clone().unwrap();
         let (pos, size) = group_rect(&mut app);
         let panel = layout.panel("button").unwrap();
         assert_eq!((pos.x, pos.y, size.x, size.y), (panel.x, panel.y, panel.w, panel.h));
         assert!(pos.x + size.x <= layout.hud.right() && (layout.hud.right() - (pos.x + size.x)).abs() < 30.0, "at the sheet's right edge: {pos:?} {size:?}");
-        let pieces = app.world_mut().query_filtered::<&Node, (With<crate::ui::gui_sprites::GuiImage>, Without<buttons::PanelButton>)>().iter(app.world()).count();
+        let pieces = app.world_mut().query_filtered::<&Node, (With<crate::render::gui_sprites::GuiImage>, Without<buttons::PanelButton>)>().iter(app.world()).count();
         assert!(pieces >= 2, "the two end pieces are drawn");
         // Every button is a child of the group (its area is relative to it).
         let group = app.world_mut().query_filtered::<Entity, With<buttons::ButtonPanelGroup>>().single(app.world()).unwrap();
@@ -1932,7 +1931,7 @@ mod button_panel {
         // ADR 0008 H1/H2: a 4:3 sheet and a 16:9 sheet, four window aspects, the Centred fit.
         for (canvas_w, area_x) in [(1600, 1338), (2000, 1738)] {
             for aspect in [4.0_f32 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
-                let mut app = app_with_content_and_config(content(), sheet_config(canvas_w, area_x, aspect), UiProfile::Armada2);
+                let mut app = app_with_content_and_config(content(), sheet_config(canvas_w, area_x, aspect), crate::shared::ui_profile::UiProfile::Armada2);
                 let (layout, solid) = {
                     let state = app.world().resource::<StockState>();
                     (state.layout.clone().unwrap(), state.solid.clone())
@@ -1953,8 +1952,8 @@ mod button_panel {
         }
         // Stretched fills the window: the rect is the sheet's, scaled per axis, and solid.
         let mut cfg = placed_config(21.0 / 9.0);
-        cfg.fit = crate::ui::hud::stock::layout::HudFit::Stretched;
-        let app = app_with_content_and_config(content(), cfg, UiProfile::Armada2);
+        cfg.fit = crate::shared::settings::HudFit::Stretched;
+        let app = app_with_content_and_config(content(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
         let state = app.world().resource::<StockState>();
         let layout = state.layout.as_ref().unwrap();
         let r = layout.panel("button").unwrap();
@@ -1964,7 +1963,7 @@ mod button_panel {
 
     #[test]
     fn a_click_on_a_shown_second_row_button_is_pointer_solid_and_a_hidden_one_is_not() {
-        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), crate::shared::ui_profile::UiProfile::Armada2);
         app.update();
         let more = app.world_mut().query::<(Entity, &PanelButton)>().iter(app.world()).find(|(_, p)| **p == PanelButton::More).map(|(e, _)| e).unwrap();
         let layout = app.world().resource::<StockState>().layout.clone().unwrap();
@@ -2000,21 +1999,21 @@ mod button_panel {
 
     #[test]
     fn in_the_armada_ii_look_one_pointer_rect_covers_both_rows_while_the_second_row_is_open() {
-        assert_eq!(gap_probe(UiProfile::Armada2, true), (true, true), "open: the gap and the empty part are the HUD's");
-        assert_eq!(gap_probe(UiProfile::Armada2, false), (false, false), "closed: the first row's area only");
+        assert_eq!(gap_probe(crate::shared::ui_profile::UiProfile::Armada2, true), (true, true), "open: the gap and the empty part are the HUD's");
+        assert_eq!(gap_probe(crate::shared::ui_profile::UiProfile::Armada2, false), (false, false), "closed: the first row's area only");
     }
 
     #[test]
     fn the_fleet_operations_look_keeps_the_buttons_own_areas_while_the_second_row_is_open() {
-        assert_eq!(gap_probe(UiProfile::FleetOps, true), (false, false));
-        assert_eq!(gap_probe(UiProfile::FleetOps, false), (false, false));
+        assert_eq!(gap_probe(crate::shared::ui_profile::UiProfile::FleetOps, true), (false, false));
+        assert_eq!(gap_probe(crate::shared::ui_profile::UiProfile::FleetOps, false), (false, false));
     }
 
     #[test]
     fn the_group_and_grid_buttons_of_both_armada_ii_family_looks_are_standard_buttons() {
         // Before: only the Armada II look's group carried the shared button ODF's tint, the grid none.
         use crate::ui::hud::button_face::StandardFace;
-        for profile in [UiProfile::Armada2, UiProfile::FleetOps] {
+        for profile in [crate::shared::ui_profile::UiProfile::Armada2, crate::shared::ui_profile::UiProfile::FleetOps] {
             let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), profile);
             let buttons = app.world_mut().query::<&PanelButton>().iter(app.world()).count();
             assert!(buttons >= 4);
@@ -2029,7 +2028,7 @@ mod button_panel {
     #[test]
     fn the_group_overlaps_no_other_stock_panel_at_any_width() {
         for aspect in [1.0_f32, 5.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
-            let app = app_with_content_and_config(content(), placed_config(aspect), UiProfile::Armada2);
+            let app = app_with_content_and_config(content(), placed_config(aspect), crate::shared::ui_profile::UiProfile::Armada2);
             let state = app.world().resource::<StockState>();
             let layout = state.layout.as_ref().unwrap();
             let r = layout.panel("button").unwrap();
@@ -2044,7 +2043,7 @@ mod button_panel {
 
     #[test]
     fn the_second_row_starts_hidden_the_first_row_shows_and_more_expands_it_and_menu_opens_the_in_game_menu() {
-        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), crate::shared::ui_profile::UiProfile::Armada2);
         app.update();
         let find = |app: &mut App, b: PanelButton| {
             app.world_mut().query::<(Entity, &PanelButton)>().iter(app.world()).find(|(_, p)| **p == b).map(|(e, _)| e).unwrap()
@@ -2061,7 +2060,7 @@ mod button_panel {
             let node = app.world().get::<Node>(e).unwrap();
             let r = layout.rect(key).unwrap();
             assert_eq!((node.left, node.top), (Val::Px(r.x), Val::Px(r.y)), "{key} at its stock place");
-            assert_ne!(*app.world().get::<WidgetState>(e).unwrap(), WidgetState::Disabled, "{key} is enabled");
+            assert_ne!(*app.world().get::<WidgetState>(e).unwrap(), crate::shared::widgets::WidgetState::Disabled, "{key} is enabled");
         }
         // More expands the row; the menu button then opens the menu through the real press system.
         click(app.world_mut(), more);
@@ -2092,7 +2091,7 @@ mod button_panel {
         let text = format!("{CFG}idleButtonArea = 28 2 32 32\nmenuButtonArea = 172 40 32 32\n");
         let (cfg, _) = GuiCfg::parse("panel.cfg", &text);
         let config = HudConfig { gui: Some(cfg.layout_auto()), aspect: 21.0 / 9.0, fit_scale: false, ..default() };
-        let mut app = app_with_content_and_config(content(), config, UiProfile::Armada2);
+        let mut app = app_with_content_and_config(content(), config, crate::shared::ui_profile::UiProfile::Armada2);
         app.update();
         assert_eq!(app.world_mut().query::<&PanelButton>().iter(app.world()).count(), 2);
     }
@@ -2395,11 +2394,11 @@ cinematicDisplayArea = 0 0 0 0
 cinematicBackgroundPanelSize = 0
 ";
 
-fn window_app(cfg: &str, aspect: f32, fit: super::layout::HudFit, view: bool) -> App {
+fn window_app(cfg: &str, aspect: f32, fit: crate::shared::settings::HudFit, view: bool) -> App {
     let (parsed, warnings) = GuiCfg::parse("authored_window.cfg", cfg);
     assert!(warnings.is_empty(), "{warnings:?}");
     let config = HudConfig { gui: Some(parsed.layout_auto()), aspect, fit, fit_scale: false, ..default() };
-    let mut app = app_with_content_and_config(content(), config, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(content(), config, crate::shared::ui_profile::UiProfile::Armada2);
     if view {
         app.world_mut().insert_resource(crate::render::action_camera::ActionView { image: Handle::default() });
         // Rebuild the body with the picture's resource in place.
@@ -2418,7 +2417,7 @@ fn px(n: &Node) -> R {
 fn art_named(app: &mut App, name: &str) -> Vec<(usize, R)> {
     let mut found: Vec<(usize, R)> = app
         .world_mut()
-        .query::<(&crate::ui::gui_sprites::GuiImage, &Node)>()
+        .query::<(&crate::render::gui_sprites::GuiImage, &Node)>()
         .iter(app.world())
         .filter(|(g, _)| g.names.first().is_some_and(|n| n == name))
         .map(|(g, n)| (g.frame, px(n)))
@@ -2433,7 +2432,7 @@ fn picture_nodes(app: &mut App) -> Vec<R> {
 
 #[test]
 fn a_layout_that_declares_the_window_gets_panel_frame_still_and_picture_in_both_fits() {
-    use super::layout::HudFit;
+    use crate::shared::settings::HudFit;
     for fit in HudFit::ALL {
         for aspect in [4.0_f32 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
             let mut app = window_app(WINDOW_CFG, aspect, fit, true);
@@ -2467,7 +2466,7 @@ fn a_layout_that_declares_the_window_gets_panel_frame_still_and_picture_in_both_
 
 #[test]
 fn without_the_action_view_the_window_still_draws_its_frame_and_still_but_no_picture() {
-    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, false);
+    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, crate::shared::settings::HudFit::Centred, false);
     assert_eq!(art_named(&mut app, "cine_frame").len(), 3);
     assert_eq!(art_named(&mut app, "cine_still").len(), 1);
     assert!(picture_nodes(&mut app).is_empty());
@@ -2475,7 +2474,7 @@ fn without_the_action_view_the_window_still_draws_its_frame_and_still_but_no_pic
 
 #[test]
 fn a_layout_that_declares_the_window_off_or_not_at_all_gets_no_window() {
-    use super::layout::HudFit;
+    use crate::shared::settings::HudFit;
     for cfg in [OFF_CFG, "screenWidth = 1600\nscreenHeight = 1200\nminimapPanelArea = 0 800 400 400\n"] {
         for fit in HudFit::ALL {
             let mut app = window_app(cfg, 16.0 / 9.0, fit, true);
@@ -2496,7 +2495,7 @@ fn picture_visibility(app: &mut App) -> Vec<Visibility> {
 #[test]
 fn the_cinematic_window_setting_shows_the_live_picture_or_only_the_still() {
     use crate::shared::settings::Settings;
-    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, true);
+    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, crate::shared::settings::HudFit::Centred, true);
     app.update();
     assert_eq!(picture_visibility(&mut app), vec![Visibility::Inherited], "no setting resource: shown");
     app.insert_resource(Settings { cinematic_window: false, ..default() });
@@ -2514,12 +2513,12 @@ fn the_cinematic_window_setting_shows_the_live_picture_or_only_the_still() {
 #[test]
 fn a_double_click_on_the_picture_swaps_the_views_and_a_single_click_does_not() {
     use bevy::time::TimeUpdateStrategy;
-    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, true);
+    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, crate::shared::settings::HudFit::Centred, true);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
-        .init_resource::<crate::input::camera_tactical::TacticalView>();
+        .init_resource::<crate::shared::camera::TacticalView>();
     app.update();
     let picture = app.world_mut().query_filtered::<Entity, With<crate::render::action_camera::ActionPicture>>().single(app.world()).unwrap();
-    let swapped = |app: &mut App| app.world_mut().resource_mut::<crate::input::camera_tactical::TacticalView>().take_toggle_request();
+    let swapped = |app: &mut App| app.world_mut().resource_mut::<crate::shared::camera::TacticalView>().take_toggle_request();
     click(app.world_mut(), picture);
     app.update();
     assert!(!swapped(&mut app), "one click: no swap");
@@ -2542,7 +2541,7 @@ fn a_double_click_on_the_picture_swaps_the_views_and_a_single_click_does_not() {
 
 #[test]
 fn the_movie_panel_and_the_window_read_the_same_keys_and_the_window_goes_quiet_while_a_clip_plays() {
-    use super::layout::HudFit;
+    use crate::shared::settings::HudFit;
     // One layout, one spec: the movie panel's display is the window's picture rectangle.
     let app = window_app(WINDOW_CFG, 16.0 / 9.0, HudFit::Centred, true);
     let layout = app.world().resource::<StockState>().layout.clone().unwrap();
@@ -2568,7 +2567,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
             .list("sprites")
             .into_iter()
             .filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("gui_") && f.ends_with(".spr")))
-            .map(|p| crate::ui::gui_sprites::read_table(&vfs, &p))
+            .map(|p| crate::render::gui_sprites::read_table(&vfs, &p))
             .collect();
         let resolves = |name: &str, frame: usize| {
             tables.iter().any(|t| t.sprite(&format!("{name}.{frame}")).is_some() || (frame == 0 && t.sprite(name).is_some()))
@@ -2576,7 +2575,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
         for cfg in vfs.list("misc").into_iter().filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("gui_") && f.ends_with(".cfg"))) {
             let file = cfg.rsplit('/').next().unwrap();
             let Some(gui) = crate::ui::hud::gui_sheet::gui_layout(&vfs, file) else { continue };
-            let layout = StockLayout::for_aspect_fit(&gui, 4.0 / 3.0, super::layout::HudFit::Centred);
+            let layout = StockLayout::for_aspect_fit(&gui, 4.0 / 3.0, crate::shared::settings::HudFit::Centred);
             let mut world = World::new();
             let root_entity = world.spawn_empty().id();
             let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -2603,7 +2602,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
 
 #[test]
 fn armada2_yard_personnel_and_emblem_use_builder_rectangles() {
-    use crate::ui::gui_sprites::GuiImage;
+    use crate::render::gui_sprites::GuiImage;
     use crate::ui::hud::readouts::{Readout, ReadoutTarget};
 
     let base = content();
@@ -2631,7 +2630,7 @@ infoBuildShieldBar = 5 105 80 8
 infoProgressBar = 210 280 210 10
 infoSingleRaceIconDisplayArea = 405 20 80 80
 ");
-    let mut app = app_with_content_and_config(db.clone(), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(db.clone(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let mut feed = app.world().resource::<HudFeed>().clone();
     let unit = &mut Arc::make_mut(&mut feed.view).units[0];
     unit.def = db.key("fx_yard").unwrap();
@@ -2685,7 +2684,7 @@ infoSingleRaceIconDisplayArea = 405 20 80 80
 
 #[test]
 fn a_full_build_queue_hides_the_builder_cards_race_icon_unless_roots_keeps_it() {
-    use crate::ui::gui_sprites::GuiImage;
+    use crate::render::gui_sprites::GuiImage;
     use sta_sim::production::view::{ProductionJobView, ProductionView};
 
     let base = content();
@@ -2704,7 +2703,7 @@ fn a_full_build_queue_hides_the_builder_cards_race_icon_unless_roots_keeps_it() 
         }
         let db = Arc::new(db.build().unwrap());
         let cfg = inherited_config("", "infoSingleRaceIconDisplayArea = 405 20 80 80\n");
-        let mut app = app_with_content_and_config(db.clone(), cfg, UiProfile::Armada2);
+        let mut app = app_with_content_and_config(db.clone(), cfg, crate::shared::ui_profile::UiProfile::Armada2);
         let mut feed = app.world().resource::<HudFeed>().clone();
         let unit = &mut Arc::make_mut(&mut feed.view).units[0];
         unit.def = db.key("fx_yard").unwrap();
@@ -2731,7 +2730,7 @@ fn a_full_build_queue_hides_the_builder_cards_race_icon_unless_roots_keeps_it() 
 
 #[test]
 fn roots_hosted_classic_uses_medium_card_readouts_and_live_values() {
-    use crate::ui::gui_sprites::GuiImage;
+    use crate::render::gui_sprites::GuiImage;
     use crate::ui::hud::readouts::{Readout, ReadoutTarget};
 
     let base = content();
@@ -2760,7 +2759,7 @@ infoOfficersIcon = 8 65 24 24
 infoEnergy = 37 95 57 24
 infoEnergyIcon = 8 95 24 24
 ");
-    let mut app = app_with_content_and_config(db.clone(), cfg, UiProfile::FleetOps);
+    let mut app = app_with_content_and_config(db.clone(), cfg, crate::shared::ui_profile::UiProfile::FleetOps);
     let mut feed = app.world().resource::<HudFeed>().clone();
     let unit = &mut Arc::make_mut(&mut feed.view).units[0];
     unit.crew = Some([Fixed::from_int(150); 2]);
@@ -2895,7 +2894,8 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
 
 #[test]
 fn installed_stock_formation_orders_reach_a_moving_group() {
-    use crate::input::orders::{Ground, OrderOut, OrderTargets, ground_order};
+    use crate::input::orders::{Ground, OrderOut, ground_order};
+    use crate::shared::selection::OrderTargets;
     use sta_testkit::{Kind, find};
     use sta_sim::command::Command;
     use sta_sim::group::{GroupFormation, decode_content_formation_kind};
@@ -3109,7 +3109,7 @@ fn a_special_switch_button_is_lit_and_tinted_only_while_the_switch_is_on() {
     let blue = Color::srgba(0.5, 0.5, 1.0, 1.0);
     let native = NativeCommands { button_colors: ButtonOdfColors { active: Some(blue), ..default() }, ..default() };
     assert_eq!(button_colors(&native).active, blue);
-    assert_eq!(button_colors(&NativeCommands::default()).active, GuiButtonColors::default().active);
+    assert_eq!(button_colors(&NativeCommands::default()).active, crate::render::gui_sprites::GuiButtonColors::default().active);
 }
 
 /// Every grid button (command, build item, special weapon) takes the shared button ODF's state colours, one global set
@@ -3125,7 +3125,7 @@ fn every_grid_button_takes_the_shared_button_odfs_state_colours() {
     let colors = button_colors(&native);
     assert_eq!(colors.disabled, red);
     assert_eq!(colors.pressed, orange);
-    assert_eq!(colors.hovered, GuiButtonColors::default().hovered);
+    assert_eq!(colors.hovered, crate::render::gui_sprites::GuiButtonColors::default().hovered);
 }
 
 /// A recycle command's button shows the selected recycling station's return, `100 / recycleExchangeRate` rounded; no
@@ -3245,7 +3245,7 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
                 }
             }
             let names: Vec<_> = found.keys().cloned().collect();
-            let missing = crate::ui::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), race.interface_sprites_override_global, &names);
+            let missing = crate::render::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), race.interface_sprites_override_global, &names);
             for (names, _) in names.iter().zip(missing).filter(|(_, missing)| *missing) {
                 let (what, unlabelled) = found[names];
                 eprintln!("{kind:?} {}: {what} {names:?} has no picture, label {}", race.name, !unlabelled);

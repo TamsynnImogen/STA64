@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use sta_content::OdfIndex;
 use sta_vfs::Vfs;
 
-use crate::ui::i18n::Strings;
+use crate::shared::i18n::Strings;
 
 /// ODF the load hook opens by this fixed name (exe, static; data: present in a Fleet
 /// Operations layer). Looked up through the ODF index, so a mod's copy wins.
@@ -592,7 +592,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tip_text_is_the_string_or_the_key_as_written() {
-        let strings = Strings::from_game("english", "\"INVENTED_A\", \"Invented words\"");
+        let strings = crate::shared::i18n::Strings::from_game("english", "\"INVENTED_A\", \"Invented words\"");
         assert_eq!(tip_text(Some(&strings), Some("INVENTED_A")), "Invented words");
         assert_eq!(tip_text(Some(&strings), Some("INVENTED_MISSING")), "INVENTED_MISSING");
         assert_eq!(tip_text(None, Some("INVENTED_A")), "INVENTED_A");

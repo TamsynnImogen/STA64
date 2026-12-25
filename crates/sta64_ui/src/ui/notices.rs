@@ -28,19 +28,18 @@ use bevy::time::Real;
 use bevy::window::PrimaryWindow;
 use sta_sim::{PlayerId, SimEvent, UnitView};
 
-use super::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text_styled};
-use super::stock_font::StockRole;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text_styled};
+use crate::render::stock_font::StockRole;
 pub use super::stock_tooltip::TipDelays;
 use super::stock_tooltip::{TipStock, load_tip_delays, stock_tip_box};
 use super::tooltip_frame::{TipFrameText, TooltipMode};
 use super::theme::Theme;
 use crate::app::GameSet;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
-use crate::ui::i18n::{tr, trf};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 
 /// Seconds a notice shows, fade included.
 pub const NOTICE_SECS: f32 = 5.0;
@@ -169,7 +168,7 @@ pub struct Tooltip {
     pub stock: Option<super::hud::stock::tooltip_text::StockTip>,
     /// The action whose bound key the stock look puts into the text's hotkey slot (interim: only the
     /// actions STA64 has a binding for).
-    pub bound: Option<crate::input::keys::Action>,
+    pub bound: Option<crate::shared::keys::Action>,
 }
 
 impl Tooltip {
@@ -201,7 +200,7 @@ impl Tooltip {
     }
 
     /// The key bound for `action` fills the text's hotkey slot under the stock look.
-    pub fn bound_to(mut self, action: crate::input::keys::Action) -> Tooltip {
+    pub fn bound_to(mut self, action: crate::shared::keys::Action) -> Tooltip {
         self.bound = Some(action);
         self
     }
@@ -301,7 +300,7 @@ fn name_of(db: Option<&ContentRes>, u: &UnitView) -> String {
     // The ODF's own `unitName` caption (what the HUD's mouseover strip shows), the ODF name
     // only when it authors none.
     db.and_then(|d| {
-        let caption = d.0.unit(u.def).and_then(super::hud::model::craft_names::unit_name);
+        let caption = d.0.unit(u.def).and_then(crate::shared::craft_names::unit_name);
         caption.or_else(|| d.0.name(u.def)).map(str::to_owned)
     })
     .unwrap_or_else(|| tr("Unit"))
@@ -311,14 +310,14 @@ fn events_to_notices(
     mut events: MessageReader<SimMsg>,
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    strings: Option<Res<super::i18n::Strings>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mut out: MessageWriter<Notice>,
 ) {
     // A cineractive shows no log: what the script does during it (replacing the
     // fleet, the staged fight of an intro) is not reported, and the lines would
     // otherwise appear the moment the player gets control back.
-    let Some(link) = link.filter(|_| !crate::ui::presentation::cutscene_running(cine)) else {
+    let Some(link) = link.filter(|_| !crate::shared::run::cutscene_running(cine)) else {
         events.clear();
         return;
     };
@@ -388,12 +387,12 @@ fn engines_offline_hint(
     mut issued: MessageReader<crate::sim_link::OrderIssued>,
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
-    profile: Option<Res<super::profile::UiProfile>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut out: MessageWriter<Notice>,
 ) {
     let own_hud = !profile.is_some_and(|p| p.is_stock());
-    let Some(link) = link.filter(|_| own_hud && !crate::ui::presentation::cutscene_running(cine)) else {
+    let Some(link) = link.filter(|_| own_hud && !crate::shared::run::cutscene_running(cine)) else {
         issued.clear();
         return;
     };
@@ -432,7 +431,7 @@ pub fn owner_changes(known: &mut std::collections::BTreeMap<sta_sim::EntityId, P
 fn ownership_notices(
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut known: Local<std::collections::BTreeMap<sta_sim::EntityId, PlayerId>>,
     mut out: MessageWriter<Notice>,
 ) {
@@ -442,7 +441,7 @@ fn ownership_notices(
     };
     let me = link.player();
     let changes = owner_changes(&mut known, &link.curr().units, me);
-    if crate::ui::presentation::cutscene_running(cine) {
+    if crate::shared::run::cutscene_running(cine) {
         return;
     }
     for (id, from, _) in changes {
@@ -604,7 +603,7 @@ pub(crate) fn tip_colours(cfg: Option<&sta_content::GuiLayout>, stock: bool, the
 fn tip_cfg_colours(
     theme: Res<Theme>,
     hud: Option<Res<super::hud::HudConfig>>,
-    profile: Option<Res<super::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     mut tips: Query<&mut BackgroundColor, With<TipBox>>,
     mut texts: Query<&mut SpriteText, With<TipText>>,
 ) {
@@ -751,7 +750,7 @@ impl UnitTip {
 /// `tooltip` and `verboseTooltip` keys and the unit's craft name (a name a script or the map gave it, else
 /// the definition's craft-name pool). Every unit the pointer can rest on is a craft.
 fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hud::stock::tooltip_text::WorldTipParts {
-    use crate::ui::hud::model::craft_names;
+    use crate::shared::craft_names;
     let def = feed.content.as_deref().and_then(|c| c.unit(u.def));
     let key = |k: &str| def.and_then(|d| d.raw.str(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     super::hud::stock::tooltip_text::WorldTipParts {
@@ -764,16 +763,16 @@ fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hu
 }
 
 fn unit_tip(
-    hover: Option<Res<crate::input::hover::HoveredUnit>>,
+    hover: Option<Res<crate::shared::selection::HoveredUnit>>,
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     time: Option<Res<Time<Real>>>,
     mut tip: ResMut<UnitTip>,
-    menu: Option<Res<super::ingame_menu::InGameMenu>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
     saves: Option<Res<super::save_menu::SaveScreen>>,
 ) {
     // The map pick can stay on the last craft while a menu owns the pointer.
     // Forget that hover (including its verbose delay), not the menu's own tips.
-    if !super::ingame_menu::menu_closed(menu) || saves.is_some_and(|screen| screen.open) {
+    if !crate::shared::run::menu_closed(menu) || saves.is_some_and(|screen| screen.open) {
         if tip.target.is_some() {
             tip.step(None, 0.0);
         }
@@ -806,13 +805,13 @@ fn draw_tip(
     hover: Res<TipHover>,
     tips: Query<&Tooltip>,
     unit: Option<Res<UnitTip>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     delays: Option<Res<TipDelays>>,
-    profile: Option<Res<super::profile::UiProfile>>,
-    (fonts, hud, mode): (Option<Res<super::sprite_font::SpriteFonts>>, Option<Res<super::hud::HudConfig>>, Option<Res<TooltipMode>>),
-    canvas: Option<Res<super::stock_font::StockTextCanvas>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    (bindings, map_stop, window, ui_scale): (Option<Res<crate::input::keys::KeyBindings>>, Option<Res<crate::input::input_map::StopControls>>, Option<Single<&Window, With<PrimaryWindow>>>, Option<Res<UiScale>>),
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
+    (fonts, hud, mode): (Option<Res<crate::render::sprite_font::SpriteFonts>>, Option<Res<super::hud::HudConfig>>, Option<Res<TooltipMode>>),
+    canvas: Option<Res<crate::render::stock_font::StockTextCanvas>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    (bindings, map_stop, window, ui_scale): (Option<Res<crate::shared::keys::KeyBindings>>, Option<Res<crate::input::input_map::StopControls>>, Option<Single<&Window, With<PrimaryWindow>>>, Option<Res<UiScale>>),
     (mut marks, mut frame): (ResMut<super::stock_tooltip::TipMarks>, ResMut<TipFrameText>),
     mut boxed: Single<&mut Node, With<TipBox>>,
     mut words: Single<&mut SpriteText, With<TipText>>,
@@ -825,7 +824,7 @@ fn draw_tip(
     };
     // No tooltip of any kind over a cutscene (stated by a player): neither an interface element's
     // nor the unit under the pointer. Hover tracking goes on; it shows again when the cutscene ends.
-    if crate::ui::presentation::cutscene_running(cine) {
+    if crate::shared::run::cutscene_running(cine) {
         hide(&mut boxed, &mut frame);
         return;
     }
@@ -836,7 +835,7 @@ fn draw_tip(
         return;
     }
     let delays = delays.map_or_else(TipDelays::default, |d| *d);
-    let stock = super::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let stock = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
     // The framed mode, where the frame can be drawn: the short text stays at the pointer and the verbose
     // one goes to the frame. Elsewhere it shows at the pointer, as the pointer mode does (interim).
     let framed = mode == TooltipMode::Framed && stock && hud.as_deref().and_then(|h| h.gui.as_ref()).and_then(super::tooltip_frame::FrameKeys::from_layout).is_some();
@@ -867,7 +866,7 @@ fn draw_tip(
                     // key the player bound where STA64 knows it, the markers consumed.
                     let bound = t.bound.and_then(|a| {
                         let bindings = bindings.as_deref()?;
-                        match map_stop.as_deref().filter(|stop| a == crate::input::keys::Action::Stop && stop.give_stop(bindings)) {
+                        match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
                             None => bindings.keys(a).first().copied(),
                         }
@@ -1082,8 +1081,8 @@ mod tests {
     #[test]
     fn no_notice_is_raised_during_a_cineractive() {
         let mut app = rig();
-        app.init_resource::<crate::ui::presentation::CineractiveState>();
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.init_resource::<crate::shared::run::CineractiveState>();
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         for _ in 0..10 {
             app.update();
         }
@@ -1289,7 +1288,8 @@ mod tests {
 
     #[test]
     fn menus_clear_the_world_tip_but_can_show_their_own_tooltips() {
-        use crate::ui::{ingame_menu::InGameMenu, save_menu::SaveScreen};
+        use crate::ui::save_menu::SaveScreen;
+        use crate::shared::run::InGameMenu;
 
         let mut app = rig();
         let display = |app: &mut App| {
@@ -1342,7 +1342,7 @@ mod tests {
     #[test]
     fn no_tooltip_is_shown_during_a_cutscene() {
         let mut app = rig();
-        app.init_resource::<crate::ui::presentation::CineractiveState>();
+        app.init_resource::<crate::shared::run::CineractiveState>();
         app.update();
         let display = |app: &mut App| app.world_mut().query_filtered::<&Node, With<TipBox>>().single(app.world()).unwrap().display;
         let e = app.world_mut().spawn(Tooltip::new("Metal")).id();
@@ -1350,7 +1350,7 @@ mod tests {
         app.world_mut().insert_resource(unit_tip_named("USS Test"));
         app.update();
         assert_eq!(display(&mut app), Display::Flex, "shown without a cutscene");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         for _ in 0..3 {
             app.update();
             assert_eq!(display(&mut app), Display::None, "the HUD element's tooltip");
@@ -1358,14 +1358,14 @@ mod tests {
         *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
         app.update();
         assert_eq!(display(&mut app), Display::None, "the hovered unit's tooltip");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         app.update();
         assert_eq!(display(&mut app), Display::Flex, "the unit's tooltip returns");
         *app.world_mut().resource_mut::<TipHover>() = TipHover { target: Some(e), rest: 5.0 };
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         app.update();
         assert_eq!(display(&mut app), Display::None);
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         app.update();
         let words = app.world_mut().query_filtered::<&SpriteText, With<TipText>>().single(app.world()).unwrap().text.clone();
         assert_eq!(words, "Metal", "the element's tooltip returns");
@@ -1390,10 +1390,10 @@ mod tests {
 
     #[test]
     fn tooltip_draw_resolves_short_verbose_and_reload_without_rebuilding_node() {
-        use crate::ui::i18n::Strings;
+        use crate::shared::i18n::Strings;
         let mut app = rig();
         app.update();
-        let e = app.world_mut().spawn(Tooltip::new(crate::ui::i18n::tooltip_key("Source tip")).verbose("GUI_DETAILS")).id();
+        let e = app.world_mut().spawn(Tooltip::new(crate::shared::i18n::tooltip_key("Source tip")).verbose("GUI_DETAILS")).id();
         app.insert_resource(Strings::from_pairs("english", &[("Source tip", "Short tip"), ("GUI_DETAILS", "Detailed tip")]));
         let words = |app: &mut App| app.world_mut().query_filtered::<&SpriteText, With<TipText>>().single(app.world()).unwrap().text.clone();
         *app.world_mut().resource_mut::<TipHover>() = TipHover { target: Some(e), rest: TIP_SHORT_SECS };
@@ -1418,7 +1418,7 @@ mod tests {
 
     #[test]
     fn empty_short_hides_unit_tip_until_verbose_and_native_empty_stays_hidden() {
-        use crate::ui::i18n::Strings;
+        use crate::shared::i18n::Strings;
         let mut app = rig();
         app.update();
         let e = app.world_mut().spawn(Tooltip::new("").verbose("GUI_DETAILS")).id();
@@ -1494,7 +1494,7 @@ mod tests {
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);
 
-        let new_theme = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
+        let new_theme = crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::FleetOps);
         app.world_mut().insert_resource(new_theme.clone());
         app.update();
         assert_eq!(app.world().resource::<Notices>().active[0].text, "Shields low");
@@ -1509,7 +1509,7 @@ mod tests {
         assert_eq!(lines, vec![("Shields low".to_owned(), new_theme.warn)]);
         // Notices are the title role of the stock font rule (the text takes it only under the stock gate).
         let roles = app.world_mut().query_filtered::<&StockRoleMark, With<NoticeLine>>().iter(app.world()).map(|m| m.role).collect::<Vec<_>>();
-        assert_eq!(roles, vec![Some(StockRole::Title)]);
+        assert_eq!(roles, vec![Some(crate::render::stock_font::StockRole::Title)]);
     }
 
     #[test]

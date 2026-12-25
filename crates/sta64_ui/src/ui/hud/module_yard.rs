@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use sta_content::{ContentDb, UnitDef, modules::BuildModules};
 use sta_sim::{EntityId, UnitView};
 
-use crate::ui::i18n::{tooltip_key, tr, trf};
+use crate::shared::i18n::{tooltip_key, tr, trf};
 use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, Page, build_item_buttons, builder, button, tech_state};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

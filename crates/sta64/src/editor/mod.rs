@@ -36,12 +36,11 @@ use crate::render::units::{EditedPoses, EditedRotation};
 use crate::shared::run::EditorOpen;
 use crate::sim_link::{CommandQueue, ContentRes, Selection, SelectionChanged, SimLink};
 use crate::ui::hud::HudState;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::theme::{ButtonClicked, Checkbox, Dropdown, TextField};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub(crate) use crate::shared::run::{AuthoringRun, play_mode};
+use crate::shared::run::AuthoringRun;
 
 #[derive(Message)]
 pub(crate) struct OpenMap(pub String);
@@ -185,7 +184,7 @@ impl Editing {
 // Copies are editable from this picker regardless of the current mount. Keep
 // them out of the playable map catalogues and the installed mod directories.
 fn save_folder() -> Option<PathBuf> {
-    crate::platform::data_dir().map(|p| p.join("bzn"))
+    crate::shared::user_dirs::data_dir().map(|p| p.join("bzn"))
 }
 
 pub(crate) fn saved_map_paths() -> Vec<String> {
@@ -249,14 +248,14 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, load_map.in_set(GameSet::Ui).after(crate::map::MapRebuild).run_if(in_state(AppState::Loading)))
             .add_systems(Update, toggle_key.in_set(GameSet::Input).in_set(InputStep::EditorKey)
                 .before(crate::input::select::select).run_if(in_state(AppState::InGame))
-                .run_if(crate::ui::ingame_menu::menu_closed)
-                .run_if(crate::cheats::input::game_input_free)
-                .run_if(not(crate::ui::presentation::cutscene_running)))
+                .run_if(crate::shared::run::menu_closed)
+                .run_if(crate::shared::text_entry::game_input_free)
+                .run_if(not(crate::shared::run::cutscene_running)))
             .add_systems(Update, tools.in_set(GameSet::Input)
                 // A menu opened this frame takes the click.
                 .after_weak(InputStep::MenuKey).after(toggle_key).after(crate::input::orders::aim)
                 .run_if(resource_exists::<Editing>).run_if(in_state(AppState::InGame))
-                .run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free))
+                .run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free))
             .add_systems(Update, planets::attach.in_set(GameSet::Interpolate)
                 .after(crate::render::units::sync_units).before(crate::render::units::attach_models)
                 .run_if(resource_exists::<Document>).run_if(resource_exists::<AuthoredIds>)
@@ -306,7 +305,7 @@ fn load_map(
     link: Option<ResMut<SimLink>>,
     document: Option<Res<Document>>,
     mount: Option<Res<Mounted>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mut commands: Commands,
     mut notices: MessageWriter<Notice>,
 ) {
@@ -351,7 +350,7 @@ fn load_map(
     next.set(AppState::InGame);
 }
 
-fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>, strings: Option<&crate::ui::i18n::Strings>) -> Editing {
+fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>, strings: Option<&crate::shared::i18n::Strings>) -> Editing {
     let previous_fog = link.fog_lifted();
     link.set_fog_lifted(true);
     let player = link.player();
@@ -368,7 +367,7 @@ pub(crate) fn toggle_key(
     editing: Option<Res<Editing>>,
     net: Option<Res<crate::game::net_match::NetGame>>,
     mount: Option<Res<Mounted>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     link: Option<ResMut<SimLink>>,
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
@@ -466,7 +465,7 @@ impl Editing {
     /// their original ODF identifiers even when two classes share a caption.
     fn caption<'a>(&'a self, db: Option<&'a sta_content::ContentDb>, odf: &'a str) -> &'a str {
         db.and_then(|db| db.unit(db.key(odf)?)).map_or(odf, |def| {
-            crate::ui::hud::model::craft_names::localized(def, &self.strings, odf)
+            crate::shared::craft_names::localized(def, &self.strings, odf)
         })
     }
 
@@ -532,10 +531,10 @@ fn tools(
     mut clicked: MessageReader<ButtonClicked>,
     actions: Query<&panel::Act>,
     (fields, map_fields): EditorFields<'_, '_>,
-    mut names: Option<ResMut<crate::ui::hud::instance_names::InstanceNames>>,
+    mut names: Option<ResMut<crate::shared::instance_names::InstanceNames>>,
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
-    mut leave: MessageWriter<crate::game::flow::LeaveMatch>,
+    mut leave: MessageWriter<crate::shared::run::LeaveMatch>,
 ) {
     let (Some(mut link), Some(content)) = (link, content) else { return };
     let mut document = document;
@@ -647,7 +646,7 @@ fn tools(
             panel::Act::ApplyGroup => apply_group = true,
             panel::Act::Delete => delete = true,
             panel::Act::Save => save = true,
-            panel::Act::Exit => { leave.write(crate::game::flow::LeaveMatch); }
+            panel::Act::Exit => { leave.write(crate::shared::run::LeaveMatch); }
             panel::Act::MapSettings if document.as_ref().is_some_and(|d| d.can_change_objects()) => {
                 editing.map_settings = true;
                 editing.inspector_error.clear();
@@ -951,7 +950,7 @@ fn apply_inspector(
     bounds: Option<&crate::ui::hud::ghost::PlacementBounds>,
     document: Option<&mut Document>,
     ids: Option<&mut AuthoredIds>,
-    names: Option<&mut crate::ui::hud::instance_names::InstanceNames>,
+    names: Option<&mut crate::shared::instance_names::InstanceNames>,
     inputs: &BTreeMap<&str, &str>,
     restore: bool,
     strings: &sta_content::StringTable,

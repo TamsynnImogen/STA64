@@ -73,9 +73,9 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use super::notices::{TipBox, TipText, tip_style};
-use super::profile::UiProfile;
-use super::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
-use super::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
+use crate::render::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
 use crate::shared::mounted::Mounted;
 

@@ -26,14 +26,8 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, UnitView, Vec3};
 
 use super::{super::layout::StockLayout, panel_origin};
-use crate::ui::{
-    hud::{
-        commands,
-        layout::R,
-        model::{Act, Button, HudFeed, Look, TargetMode},
-    },
-    i18n::{Strings, tr},
-};
+use crate::ui::hud::{commands, layout::R, model::{Act, Button, HudFeed, Look, TargetMode}};
+use crate::shared::i18n::{Strings, tr};
 
 /// Positions on the rail, left to right (7 buttons, 0 to 6).
 const POSITIONS: usize = 7;

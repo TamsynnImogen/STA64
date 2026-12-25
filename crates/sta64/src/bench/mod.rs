@@ -198,10 +198,10 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
         // TOOL-18: a seat's fog (`Fog=1`): the map is drawn as the first seat sees it, in a performance run and in
         // frames alike (as the stand-in frames draw it), so out-of-sight copies show in frames too (#2244).
         if let Some((player, bounds)) = fog {
-            app.insert_resource(crate::render::units::LocalPlayer(Some(player))).insert_resource(bounds);
+            app.insert_resource(crate::shared::local_player::LocalPlayer(Some(player))).insert_resource(bounds);
             // The map view sets the local player from its own seat (none on the bench) when it builds; the scene's
             // seat stays the one the frames are drawn for.
-            app.add_systems(Update, (move |mut local: ResMut<crate::render::units::LocalPlayer>| {
+            app.add_systems(Update, (move |mut local: ResMut<crate::shared::local_player::LocalPlayer>| {
                 if local.0 != Some(player) {
                     local.0 = Some(player);
                 }
@@ -250,9 +250,9 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
             eprintln!("bench: --mod {:?} not mounted, drawing without its files: {e}", cfg.active_mod);
         }
         if let Some(Ok(vfs)) = mounted {
-            app.insert_resource(crate::viewer::Mounted(vfs));
+            app.insert_resource(crate::shared::mounted::Mounted(vfs));
         }
-        if let Some(mounted) = app.world().get_resource::<crate::viewer::Mounted>() {
+        if let Some(mounted) = app.world().get_resource::<crate::shared::mounted::Mounted>() {
             let sprites = Arc::new(sta_assets::load_sprite_table(&mounted.0));
             // The systems that read the mounted files also read the sprite tables and
             // the texture and part caches. The loading fixture can mount its sky
@@ -264,7 +264,7 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
         app.add_plugins(crate::render::shader_shadow::ShaderShadowPlugin);
         // `Fog=1` in the scene draws the fog and shroud as the first seat sees the map.
         if let Some((player, bounds)) = fog {
-            app.insert_resource(crate::render::units::LocalPlayer(Some(player)))
+            app.insert_resource(crate::shared::local_player::LocalPlayer(Some(player)))
                 .insert_resource(bounds)
                 .add_plugins(crate::render::fog::FogPlugin);
         }

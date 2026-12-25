@@ -9,10 +9,13 @@
 //! bank, so a clip's length is its decoded length. No window, no audio device.
 
 use super::*;
-use crate::audio::{AudioPlugin, BankResolver, Mixer, NullAudio, Resolver, SoundStarted};
-use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
+use crate::audio::{AudioPlugin, BankResolver, Mixer, NullAudio, Resolver};
+use crate::shared::sound::SoundStarted;
+use crate::input::camera_cinematic::CinematicCameraPlugin;
+use crate::shared::camera::CinematicCamera;
 use crate::sim_link::{PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
-use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog, ScriptSounds, Titles};
+use crate::ui::presentation::{FadeState, PresentationLog, ScriptSounds, Titles};
+use crate::shared::run::CineractiveState;
 use bevy::time::TimeUpdateStrategy;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -126,7 +129,7 @@ pub fn drive(seconds: f64) -> Option<Trace> {
     cs.progress.apply_give_all(&open);
     let mut app = base(cs);
     let (null, calls) = NullAudio::new();
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Heard>()
@@ -136,7 +139,7 @@ pub fn drive(seconds: f64) -> Option<Trace> {
         .insert_resource(Resolver(Box::new(BankResolver::mount(root, None).expect("sound bank"))))
         .add_systems(Update, note.after(crate::app::GameSet::Audio))
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
     let notices = app.world_mut().spawn((crate::ui::notices::NoticeRoot, Visibility::Inherited)).id();
     settle(&mut app, 4);
@@ -152,8 +155,8 @@ pub fn drive(seconds: f64) -> Option<Trace> {
         let w = app.world();
         let tick = w.resource::<SimLink>().curr().tick;
         let (eye, focus) = {
-            let o = app.world().iter_entities().find_map(|e| e.get::<crate::viewer::Orbit>().map(|o| (o.focus, o.yaw, o.pitch, o.dist))).unwrap();
-            (crate::input::camera_cinematic::camera_translation(&crate::input::camera_cinematic::Pose { focus: o.0, yaw: o.1, pitch: o.2, dist: o.3 }), o.0)
+            let o = app.world().iter_entities().find_map(|e| e.get::<crate::shared::camera::Orbit>().map(|o| (o.focus, o.yaw, o.pitch, o.dist))).unwrap();
+            (crate::shared::camera::camera_translation(&crate::shared::camera::Pose { focus: o.0, yaw: o.1, pitch: o.2, dist: o.3 }), o.0)
         };
         let w = app.world();
         let hidden = *w.get::<Visibility>(hud).unwrap() == Visibility::Hidden && *w.get::<Visibility>(notices).unwrap() == Visibility::Hidden;

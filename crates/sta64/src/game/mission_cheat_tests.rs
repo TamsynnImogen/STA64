@@ -23,7 +23,7 @@ fn submit(app: &mut App, text: &str) {
 fn diagnostics(app: &App) -> Vec<String> {
     let notices = app
         .world()
-        .resource::<Messages<crate::ui::notices::Notice>>();
+        .resource::<Messages<crate::shared::notices::Notice>>();
     let mut cursor = notices.get_cursor();
     let mut said: Vec<String> = cursor.read(notices).map(|n| n.text.clone()).collect();
     said.push(format!(

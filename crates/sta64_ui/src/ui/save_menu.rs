@@ -56,8 +56,8 @@ use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PIC
 use crate::shared::run::MatchMap;
 use crate::shared::saves::{ListSaves, ListedSave, LoadMatch, LoadOutcome, LoadPending, SaveAvailability, SaveMatch, SaveOutcome, SavesListed, SavesRead};
 use crate::sim_link::SimLink;
-use crate::ui::i18n::{Strings, tr};
-use crate::ui::profile::UiProfile;
+use crate::shared::i18n::{Strings, tr};
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, ThemePlugin, kit_button, kit_text, disabled_button};
 use crate::shared::mounted::Mounted;
 
@@ -316,7 +316,8 @@ fn detail_text(e: Option<&Entry>, strings: Option<&Strings>) -> String {
 /// A list of rows as the kit's scrolling list draws them, each row in its own colour (a row that
 /// cannot be loaded is dim).
 fn rows_list(theme: &Theme, rows: &[(String, bool)], selected: Option<usize>, visible: usize) -> impl Bundle {
-    use crate::ui::theme::{Focusable, List, ListItem, RowMark, ScrollArea, WidgetState};
+    use crate::ui::theme::{Focusable, List, ListItem, RowMark, ScrollArea};
+    use crate::shared::widgets::WidgetState;
     let h = theme.list_row_h;
     let shown = visible.min(rows.len().max(1));
     let items: Vec<_> = rows
@@ -492,7 +493,7 @@ fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, style: OverlaySt
 
 #[allow(clippy::too_many_arguments)]
 fn wrapped(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool, text: &str, colour: Color) {
-    use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+    use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
     use crate::ui::theme::font_role;
     let size = theme.small_size;
     put(p, slot, b, style, save, sprite_text_styled(text, size, colour, SpriteTextStyle { role: Some(font_role(theme, size)), wrap: Some(rect(slot, b, style, save).width()), scalable: theme.scalable_text, ..default() }));

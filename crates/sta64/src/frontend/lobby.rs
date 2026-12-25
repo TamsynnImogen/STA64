@@ -67,9 +67,13 @@ use sta_net::proto::{
 use sta_net::transport::{ClientOptions, CloseReason, ConnectError, NetControl, NetTransport, RefuseReason, RoomCode};
 use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
 
-use crate::frontend::screens::stock::StockBox;
-use crate::ui::i18n::{tr, trf};
-use crate::frontend::screens::{Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, ScreensCamera, Settings, SetupDraft};
+use crate::ui::shell_layout::StockBox;
+use crate::shared::i18n::{tr, trf};
+use crate::frontend::screens::{
+    Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, SetupDraft,
+};
+use crate::ui::shell_layout::ScreensCamera;
+use crate::shared::settings::Settings;
 use crate::ui::theme::{ButtonClicked, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
 
 pub mod layout;
@@ -233,7 +237,7 @@ fn random_u64() -> u64 {
 /// `bad_crc`, `no_connection`, `kick`, `launch`, `join_game`, `create_game`...), else our
 /// plain English.
 #[derive(Clone, Copy, Default)]
-pub struct Words<'a>(pub Option<&'a crate::ui::i18n::Strings>);
+pub struct Words<'a>(pub Option<&'a crate::shared::i18n::Strings>);
 
 impl Words<'_> {
     /// The install's text for `key`, else `plain` (translated).
@@ -1712,7 +1716,7 @@ pub fn drive(
     draft: Option<Res<SetupDraft>>,
     mut launch: ResMut<NetLaunch>,
     mut ready: MessageWriter<NetGameReady>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
 ) {
     let words = Words(strings.as_deref());
     // Look without marking the resource changed: only a real change redraws the screen.
@@ -1784,7 +1788,7 @@ pub fn on_buttons(
     mut mp: ResMut<Multiplayer>,
     fields: Res<MpFields>,
     data: Res<ScreenData>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     mut catalogue: Option<ResMut<crate::map::Catalogue>>,
     mut settings: ResMut<Settings>,
     mut next: ResMut<NextState<Screen>>,
@@ -2040,7 +2044,7 @@ pub fn rebuild(
     mp: Res<Multiplayer>,
     fields: Res<MpFields>,
     data: Res<ScreenData>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     stock_box: Res<StockBox>,
     camera: Option<Res<ScreensCamera>>,
 ) {

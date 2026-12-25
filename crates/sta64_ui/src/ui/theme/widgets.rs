@@ -8,8 +8,7 @@ use bevy::ui::RelativeCursorPosition;
 
 use super::tokens::Theme;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::widgets::{UiButton, WidgetState};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// The label of a button or toggle: black on the pill, `text_off` when disabled.
 #[derive(Component, Debug, Clone, Copy)]

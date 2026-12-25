@@ -15,16 +15,18 @@ use crate::audio::{Mixer, MusicConfig, NullAudio};
 use crate::clock::AnimClock;
 use crate::frontend::loading::LoadingPlugin;
 use crate::frontend::scene::{MenuMap, MenuScene, MenuSceneConfig, MenuSceneCorePlugin};
-use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin, SettingKey, Settings};
-use crate::frontend::screens::stock::OptionsTab;
-use crate::game::LocalRace;
+use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin};
+use crate::shared::settings::{SettingKey, Settings};
+use crate::ui::options::OptionsTab;
+use crate::shared::local_player::LocalRace;
 use crate::game::flow::{ActiveMatch, FlowPlugin, MenuSceneSource};
-use crate::input::keys::{Action, KeyBindings};
-use crate::input::where_point::WaypointPath;
+use crate::shared::keys::{Action, KeyBindings};
+use crate::shared::selection::WaypointPath;
 use crate::sim_link::SimLink;
 use crate::ui::hud::HudState;
 use crate::ui::hud::model::TargetMode;
-use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, MenuPage, MenuRoot, NetworkedMatch, OpenInGameMenu, PlayerPause};
+use crate::ui::ingame_menu::{InGameMenuPlugin, MenuAct, MenuRoot, NetworkedMatch, OpenInGameMenu, PlayerPause};
+use crate::shared::run::{InGameMenu, MenuPage};
 use crate::ui::theme::{Dropdown, click};
 
 /// The map view's part, as in `game::flow_tests`: make the sim from the setup once the scene is gone.
@@ -174,7 +176,7 @@ fn escape_opens_and_closes_the_menu_and_steps_back_one_page() {
 /// gets the same key later in the frame, must not undo that (Space opens a focused, closed list).
 #[test]
 fn the_menu_key_closes_an_open_options_list_before_it_leaves_the_page() {
-    use crate::frontend::screens::view::WindowSizeSelect;
+    use crate::ui::options::WindowSizeSelect;
     use crate::ui::theme::{DropdownPopup, KitFocus, kit_click};
     use bevy::input::keyboard::{Key, KeyboardInput};
     for (menu_key, logical) in [
@@ -274,7 +276,7 @@ fn one_escape_opens_the_menu_over_an_armed_command_which_is_still_armed_afterwar
     assert!(menu(&app).open && armed(&app));
     button(&mut app, MenuAct::Resume);
     assert!(!menu(&app).open && armed(&app));
-    assert!(app.world().resource::<crate::input::orders::OrderTargets>().0.is_empty(), "nothing was ordered");
+    assert!(app.world().resource::<crate::shared::selection::OrderTargets>().0.is_empty(), "nothing was ordered");
 }
 
 #[test]
@@ -332,12 +334,12 @@ fn laid_waypoints_are_dropped_when_the_menu_opens_and_give_no_order_on_return() 
 fn escape_in_a_cutscene_does_not_open_the_menu() {
     let mut app = app();
     start_match(&mut app);
-    app.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..default() });
+    app.insert_resource(crate::shared::run::CineractiveState { on: true, ..default() });
     key(&mut app, KeyCode::Escape);
-    assert!(app.world().resource::<crate::ui::presentation::CineractiveState>().on, "the press fell into the cutscene");
+    assert!(app.world().resource::<crate::shared::run::CineractiveState>().on, "the press fell into the cutscene");
     assert!(!menu(&app).open);
     // The same press opens the menu once the cutscene is over: nothing else held it back.
-    app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+    app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
     key(&mut app, KeyCode::Escape);
     assert!(menu(&app).open);
 }
@@ -368,12 +370,12 @@ fn menu_key_after_an_elimination(sessions: &[Session]) {
         for p in view.players.iter_mut().filter(|p| p.id != me) {
             p.eliminated = true;
         }
-        assert!(crate::game::verdict(&view, me).is_some());
+        assert!(crate::shared::outcome::verdict(&view, me).is_some());
         app.world_mut().resource_mut::<SimLink>().feed(std::sync::Arc::new(view));
         match session {
             Session::Match => {}
             Session::ReboundKey => app.world_mut().resource_mut::<KeyBindings>().rebind(Action::GameMenu, KeyCode::F9),
-            Session::TestPlay => app.insert_resource(crate::editor::AuthoringRun).update(),
+            Session::TestPlay => app.insert_resource(crate::shared::run::AuthoringRun).update(),
             Session::Editing => app.init_resource::<crate::shared::run::EditorOpen>().update(),
         }
         if session == Session::ReboundKey {
@@ -481,22 +483,22 @@ fn the_pause_key_holds_a_single_player_match_and_continue_resumes_it() {
 
 #[test]
 fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
-    use crate::frontend::screens::stock::controls::{BindingField, ControlsAct, ControlsDraft};
+    use crate::ui::options::controls::{BindingField, ControlsAct, ControlsDraft};
     use crate::ui::theme::TextField;
     let dir = crate::frontend::campaign::tests::temp_dir("ingame-menu-settings");
     let path = dir.join(crate::ui::settings::FILE_NAME);
     let mut app = app();
     app.add_plugins(crate::ui::settings::SettingsPlugin { path: Some(path.clone()), install_root: None, lcars_forced: false, intro_forced: false });
     app.world_mut().resource_mut::<crate::ui::settings::SettingsStore>().delay = 0.0;
-    app.init_resource::<crate::audio::Volumes>();
+    app.init_resource::<crate::shared::sound::Volumes>();
     start_match(&mut app);
     key(&mut app, KeyCode::Escape);
     button(&mut app, MenuAct::Options);
-    let slider = app.world_mut().query::<(Entity, &crate::frontend::screens::view::SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).map(|(e, _)| e).expect("the panel has the music slider");
+    let slider = app.world_mut().query::<(Entity, &crate::ui::options::SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).map(|(e, _)| e).expect("the panel has the music slider");
     app.world_mut().write_message(crate::ui::theme::SliderChanged { entity: slider, value: 12.0 });
     settle(&mut app, 4);
     assert_eq!(app.world().resource::<Settings>().music, 12.0);
-    assert!((app.world().resource::<crate::audio::Volumes>().music - 0.12).abs() < 1e-6, "the slider reaches the mixer's volume");
+    assert!((app.world().resource::<crate::shared::sound::Volumes>().music - 0.12).abs() < 1e-6, "the slider reaches the mixer's volume");
     let text = std::fs::read_to_string(&path).expect("the settings file was written");
     let (stored, warnings) = crate::ui::settings::Stored::parse(&text);
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -551,17 +553,17 @@ fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
 
 /// Match-scoped things a test can plant: a map entity, a unit entity and a sim id's entity.
 fn plant(app: &mut App) {
-    let e = app.world_mut().spawn(crate::map::MatchEntity).id();
+    let e = app.world_mut().spawn(crate::shared::match_markers::MatchEntity).id();
     let u = app.world_mut().spawn(crate::render::units::FromView).id();
     app.world_mut().resource_mut::<crate::sim_link::SimEntities>().0.insert(sta_sim::EntityId(9999), u);
     let _ = e;
-    app.world_mut().resource_mut::<crate::input::select::ControlGroups>().groups[0] = vec![sta_sim::EntityId(1)];
-    app.world_mut().resource_mut::<crate::input::orders::OrderTargets>().0.insert(sta_sim::EntityId(1), sta_sim::Vec3::from_f32([0.0; 3]));
+    app.world_mut().resource_mut::<crate::shared::selection::ControlGroups>().groups[0] = vec![sta_sim::EntityId(1)];
+    app.world_mut().resource_mut::<crate::shared::selection::OrderTargets>().0.insert(sta_sim::EntityId(1), sta_sim::Vec3::from_f32([0.0; 3]));
 }
 
 fn match_scoped(app: &mut App) -> usize {
     let w = app.world_mut();
-    w.query::<&crate::map::MatchEntity>().iter(w).count()
+    w.query::<&crate::shared::match_markers::MatchEntity>().iter(w).count()
         + w.query::<&crate::render::units::FromView>().iter(w).filter(|_| w.get_resource::<MenuScene>().is_none()).count()
         + w.query::<&MenuRoot>().iter(w).count()
 }
@@ -585,11 +587,11 @@ fn exit_to_the_main_menu_leaves_nothing_of_the_match_and_the_next_match_is_a_fre
     // Everything of the match is gone.
     assert_eq!(menu(&app), InGameMenu::default());
     assert!(!app.world().resource::<AnimClock>().paused());
-    assert_eq!(app.world_mut().query::<&crate::map::MatchEntity>().iter(app.world()).count(), 0);
+    assert_eq!(app.world_mut().query::<&crate::shared::match_markers::MatchEntity>().iter(app.world()).count(), 0);
     assert!(!app.world().resource::<crate::sim_link::SimEntities>().0.contains_key(&sta_sim::EntityId(9999)));
     assert_eq!(menu_roots(&mut app), 0);
-    assert!(app.world().resource::<crate::input::select::ControlGroups>().groups.iter().all(Vec::is_empty));
-    assert!(app.world().resource::<crate::input::orders::OrderTargets>().0.is_empty());
+    assert!(app.world().resource::<crate::shared::selection::ControlGroups>().groups.iter().all(Vec::is_empty));
+    assert!(app.world().resource::<crate::shared::selection::OrderTargets>().0.is_empty());
     assert!(!app.world().contains_resource::<ActiveMatch>());
     assert!(!app.world().contains_resource::<ActiveMatch>());
     assert!(app.world().resource::<crate::sim_link::Selection>().0.is_empty());

@@ -6,9 +6,11 @@
 //! requests handed to the audio layer.
 
 use super::*;
-use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
+use crate::input::camera_cinematic::CinematicCameraPlugin;
+use crate::shared::camera::CinematicCamera;
 use crate::sim_link::PlayScriptSound;
-use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog};
+use crate::ui::presentation::{FadeState, PresentationLog};
+use crate::shared::run::CineractiveState;
 use sta_sim::present::Presentation;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
@@ -62,7 +64,7 @@ fn drive_mission(title: &str, skip_at_tick: Option<u64>, load_secs: f32) -> Opti
     open.give_all_missions = true;
     campaigns.progress.apply_give_all(&open);
     let mut app = base(campaigns);
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::mount_install(Path::new(&root), None).expect("mounts")))
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(Path::new(&root), None).expect("mounts")))
         .init_resource::<crate::map::Catalogue>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Heard>()
@@ -70,7 +72,7 @@ fn drive_mission(title: &str, skip_at_tick: Option<u64>, load_secs: f32) -> Opti
         .add_plugins(CinematicCameraPlugin)
         .add_systems(Update, hear.after(crate::app::GameSet::Ui))
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     // Stand-ins for the HUD's and the notices' roots (the real plugins need a window).
     let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
     let notices = app.world_mut().spawn((crate::ui::notices::NoticeRoot, Visibility::Inherited)).id();

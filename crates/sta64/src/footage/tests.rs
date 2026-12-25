@@ -11,7 +11,7 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{Sim, WorldSource};
 
 use super::*;
-use crate::media::MovieId;
+use crate::shared::movies::MovieId;
 use crate::sim_link::SimLinkPlugin;
 use log::MemSink;
 
@@ -34,8 +34,8 @@ fn the_first_record_is_start_and_movies_are_logged_by_name() {
     app.update();
     let w = app.world_mut();
     w.write_message(PlayMovie { id: MovieId(3), name: "intro.bik".into(), target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
-    w.write_message(MovieFinished { id: MovieId(3), name: "intro.bik".into(), outcome: MovieOutcome::Skipped });
-    w.write_message(MovieFinished { id: MovieId(4), name: "gone.bik".into(), outcome: MovieOutcome::Failed("no file".into()) });
+    w.write_message(MovieFinished { id: MovieId(3), name: "intro.bik".into(), outcome: crate::shared::movies::MovieOutcome::Skipped });
+    w.write_message(MovieFinished { id: MovieId(4), name: "gone.bik".into(), outcome: crate::shared::movies::MovieOutcome::Failed("no file".into()) });
     app.update();
     let lines = sink.lines();
     assert_eq!(types(&sink), ["start", "movie_start", "movie_end", "movie_end"]);

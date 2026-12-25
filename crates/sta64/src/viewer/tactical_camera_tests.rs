@@ -10,7 +10,7 @@ use sta_sim::{ContentKey, Fixed, Sim};
 use crate::input::camera_cinematic;
 use crate::input::camera_tactical::{TacticalConfig, update};
 use crate::input::select::CameraFocus;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::shared::camera::{FocusBounds, Orbit, TacticalView, overview_active};
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
@@ -178,7 +178,7 @@ fn tactical_view_snaps_follows_and_returns_interest_without_changing_overview_zo
         (Vec3::new(480.0, 0.0, 0.0), 0.5, 1.0, 2400.0)
     );
 
-    app.insert_resource(camera_cinematic::CinematicCamera { locked: true, ..default() });
+    app.insert_resource(crate::shared::camera::CinematicCamera { locked: true, ..default() });
     app.world_mut()
         .resource_mut::<TacticalView>()
         .request_toggle();
@@ -189,7 +189,7 @@ fn tactical_view_snaps_follows_and_returns_interest_without_changing_overview_zo
     );
 
     app.world_mut()
-        .remove_resource::<camera_cinematic::CinematicCamera>();
+        .remove_resource::<crate::shared::camera::CinematicCamera>();
     app.world_mut()
         .resource_mut::<TacticalView>()
         .request_toggle();

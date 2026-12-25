@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 
 use sta_bench::run::Bench;
 
-// Temporary, until INT-11: moved to `render/marks.rs` (ADR 0016 K3, K5).
-pub use crate::render::marks::RenderMarks;
+use crate::render::marks::RenderMarks;
 
 /// The marks file's text for the run so far.
 pub fn text(bench: &Bench) -> String {

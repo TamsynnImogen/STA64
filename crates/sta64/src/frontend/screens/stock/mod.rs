@@ -28,12 +28,14 @@ mod tests;
 mod gpu;
 
 pub use layout::{Grade, Region, Slot};
-// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
-pub(crate) use crate::ui::options::{controls, graphics, read_graphics_info};
-pub use crate::ui::options::{GraphicsInfo, GraphicsPart, OptionsTab};
-pub use crate::ui::shell_layout::StockBox;
+use crate::ui::options::controls;
+#[cfg(test)]
+use crate::ui::options::graphics;
+use crate::ui::options::GraphicsInfo;
+#[cfg(test)]
+use crate::ui::shell_layout::StockBox;
 pub(crate) use screens::{CaptionBox, fit_captions};
-pub use screens::{Placed, SeatDrop, StockBoxNode, cap, options_body, preview_dots, race_ids, spawn};
+pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, race_ids, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;
 #[cfg(test)]

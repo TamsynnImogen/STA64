@@ -5,7 +5,8 @@ use sta_sim::EntityId;
 
 use super::hover_pick::{Candidate, Sticky, canvas_unit, pick};
 use super::orders::Aim;
-use super::select::{AimState, Targetable, target_seen, unit_under_where};
+use super::select::{AimState, Targetable, unit_under_where};
+use crate::shared::selection::target_seen;
 use crate::shared::run::MenuSceneOpen;
 use crate::render::overlays::{ModelBounds, project_bounds};
 use crate::render::strategic::Strategic;
@@ -13,8 +14,7 @@ use crate::render::units::SelectRadius;
 use crate::sim_link::{SimEntity, SimLink};
 use crate::ui::hud::{HudFeed, HudPointer};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::selection::HoveredUnit;
+use crate::shared::selection::HoveredUnit;
 
 /// What the hover rule reads of an object: its sim id, size, place and (when the model is replaced by a
 /// symbol) its icon.

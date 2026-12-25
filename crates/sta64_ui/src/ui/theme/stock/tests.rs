@@ -11,9 +11,10 @@ use bevy::prelude::*;
 
 use super::*;
 use crate::app::configure_sets;
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::{GalleryPlugin, GalleryRoot, ListSelected, Slider, SliderChanged, ThemePlugin, UiButton, click, label};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::SpriteText;
+use crate::ui::theme::{GalleryPlugin, GalleryRoot, ListSelected, Slider, SliderChanged, ThemePlugin, click, label};
+use crate::shared::widgets::UiButton;
 
 fn app() -> App {
     let mut app = App::new();
@@ -314,13 +315,13 @@ fn a_list_taller_than_the_window_scrolls_and_shows_a_bar() {
     // The drag goes on beside the bar, over a row, until the button is released.
     app.world_mut().trigger(PointerOut { entity: bar, pointer: pointer(), hit: HitData::new(bar, 0.0, None, None) });
     let row = popup_rows(&mut app)[50].1;
-    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Hovered;
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = crate::shared::widgets::WidgetState::Hovered;
     let highlight = app.world().get::<Dropdown>(d).unwrap().highlight;
     cursor(&mut app, -8.0, -0.5);
     assert_eq!(offset(&app), 0.0, "still dragging");
     assert_eq!(app.world().get::<Dropdown>(d).unwrap().highlight, highlight);
     app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
-    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Normal;
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = crate::shared::widgets::WidgetState::Normal;
     cursor(&mut app, -8.0, 0.5);
     assert_eq!(offset(&app), 0.0, "released");
     // A larger window shows all of it again, without the bar.
@@ -348,7 +349,7 @@ fn a_resting_pointer_does_not_take_the_highlight() {
     app.update();
     let row = popup_rows(&mut app)[2].1;
     // The list opened under the pointer.
-    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Hovered;
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = crate::shared::widgets::WidgetState::Hovered;
     app.update();
     let highlight = |app: &App| app.world().get::<Dropdown>(d).unwrap().highlight;
     assert_eq!(highlight(&app), 0);
@@ -484,7 +485,7 @@ fn a_disabled_checkbox_does_not_toggle() {
     let mut app = app();
     let theme = app.world().resource::<Theme>().clone();
     let c = app.world_mut().spawn(checkbox(&theme, "Locked", false)).id();
-    app.world_mut().entity_mut(c).insert(WidgetState::Disabled);
+    app.world_mut().entity_mut(c).insert(crate::shared::widgets::WidgetState::Disabled);
     kit_click(app.world_mut(), c);
     assert!(!app.world().get::<Checkbox>(c).unwrap().on);
 }
@@ -733,7 +734,7 @@ fn a_disabled_widget_does_not_take_focus_and_scopes_confine_tab() {
     let mut app = app();
     let theme = app.world().resource::<Theme>().clone();
     let off = app.world_mut().spawn(checkbox(&theme, "off", false)).id();
-    app.world_mut().entity_mut(off).insert(WidgetState::Disabled);
+    app.world_mut().entity_mut(off).insert(crate::shared::widgets::WidgetState::Disabled);
     press(app.world_mut(), &[off]);
     assert_eq!(app.world().resource::<KitFocus>().0, None);
     // A modal scope: Tab walks only inside it.
@@ -781,7 +782,7 @@ fn a_locked_hud_style_label_still_dims() {
     // Labels that are plain `Text` (the HUD's command cells) are dimmed by the shared painter.
     let mut app = app();
     let theme = app.world().resource::<Theme>().clone();
-    let cell = app.world_mut().spawn((WidgetState::Disabled, BackgroundColor(Color::NONE), Node::default())).id();
+    let cell = app.world_mut().spawn((crate::shared::widgets::WidgetState::Disabled, BackgroundColor(Color::NONE), Node::default())).id();
     let lab = app.world_mut().spawn((crate::ui::theme::ButtonText, Text::new("X"), TextColor(theme.text_on), ChildOf(cell))).id();
     app.update();
     assert_eq!(app.world().get::<TextColor>(lab).unwrap().0, theme.text_off);
@@ -818,8 +819,8 @@ fn hud_visible_tokens_and_painter_output_are_unchanged() {
         let cell = app.world_mut().spawn((state, BackgroundColor(Color::NONE), Node::default())).id();
         app.world_mut().spawn((crate::ui::theme::ButtonText, Text::new("X"), TextColor(Color::WHITE), ChildOf(cell))).id()
     };
-    let on = cell(&mut app, WidgetState::Normal);
-    let off = cell(&mut app, WidgetState::Disabled);
+    let on = cell(&mut app, crate::shared::widgets::WidgetState::Normal);
+    let off = cell(&mut app, crate::shared::widgets::WidgetState::Disabled);
     app.update();
     assert_eq!(app.world().get::<TextColor>(on).unwrap().0, theme.text_on);
     assert_eq!(app.world().get::<TextColor>(off).unwrap().0, theme.text_off);
@@ -829,23 +830,23 @@ fn hud_visible_tokens_and_painter_output_are_unchanged() {
 /// skin's pills; a toggle that is on keeps the dark label.
 #[test]
 fn label_colours_split_between_the_hud_and_the_kit() {
-    use crate::ui::sprite_font::{SpriteTextStyle, sprite_text};
+    use crate::render::sprite_font::{SpriteTextStyle, sprite_text};
     let mut app = app();
     app.insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2));
     let theme = app.world().resource::<Theme>().clone();
-    let tile = app.world_mut().spawn((WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
+    let tile = app.world_mut().spawn((crate::shared::widgets::WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
     let hud = app.world_mut().spawn((crate::ui::theme::ButtonText, sprite_text("A", 12.0, Color::WHITE), ChildOf(tile))).id();
-    let pill = app.world_mut().spawn((WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
+    let pill = app.world_mut().spawn((crate::shared::widgets::WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
     let kit = app.world_mut().spawn((crate::ui::theme::ButtonText, sprite_text("B", 12.0, Color::WHITE), SpriteTextStyle::default(), ChildOf(pill))).id();
-    let on = app.world_mut().spawn((WidgetState::Normal, crate::ui::theme::Toggle { on: true }, BackgroundColor(Color::NONE), Node::default())).id();
+    let on = app.world_mut().spawn((crate::shared::widgets::WidgetState::Normal, crate::ui::theme::Toggle { on: true }, BackgroundColor(Color::NONE), Node::default())).id();
     let lit = app.world_mut().spawn((crate::ui::theme::ButtonText, sprite_text("C", 12.0, Color::WHITE), SpriteTextStyle::default(), ChildOf(on))).id();
     // A HUD grid caption is styled (centred, wrapped) but stays `text_on`, like the tiles.
-    let cell = app.world_mut().spawn((WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
+    let cell = app.world_mut().spawn((crate::shared::widgets::WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
     let caption = app
         .world_mut()
         .spawn((
             crate::ui::theme::ButtonText,
-            crate::ui::gui_sprites::GuiButtonLabel,
+            crate::render::gui_sprites::GuiButtonLabel,
             sprite_text("D", 12.0, Color::WHITE),
             SpriteTextStyle::default().centered().wrapped(52.0),
             ChildOf(cell),

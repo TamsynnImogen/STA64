@@ -13,10 +13,10 @@ use super::status::{self, JobState, QueueItem, SelectedStatus, StatusFeed};
 use super::stock::{self, layout::StockLayout};
 use super::{HudConfig, HudLayoutRes, HudRoot};
 use crate::sim_link::CommandQueue;
-use crate::ui::gui_sprites::{GuiImage, GuiImageSampling};
+use crate::render::gui_sprites::{GuiImage, GuiImageSampling};
 use crate::ui::notices::Tooltip;
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::Theme;
 
 #[derive(Component)]
@@ -485,7 +485,7 @@ fn queue_button(
         rect(r),
         Pickable::default(),
         QueueCancel { builder, slot, job },
-        Tooltip::new(crate::ui::i18n::trf("Cancel {0} from queue", &[&item.name])),
+        Tooltip::new(crate::shared::i18n::trf("Cancel {0} from queue", &[&item.name])),
         ChildOf(root),
     ));
 }
@@ -940,10 +940,10 @@ pub(super) fn press_queue(
     source: Res<StatusFeed>,
     avatar: Option<Res<super::avatar::ChoiceState>>,
     cheat: Option<Res<crate::shared::text_entry::CheatInput>>,
-    menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut commands: ResMut<CommandQueue>,
 ) {
     if scene.is_some()
@@ -1767,7 +1767,7 @@ mod tests {
             x: 115, y: 243, w: 120, h: 13,
         });
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0))
-            .with_info_profile(UiProfile::Armada2);
+            .with_info_profile(crate::shared::ui_profile::UiProfile::Armada2);
         let selected = info(false);
         let expected = layout.at(layout.info_origin(1), "infoSingleConstructionArea").unwrap();
         let mut welding = queued().queue.remove(0);
@@ -1811,7 +1811,7 @@ mod tests {
             x: 342, y: 76, w: 96, h: 96,
         });
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0))
-            .with_info_profile(UiProfile::FleetOps);
+            .with_info_profile(crate::shared::ui_profile::UiProfile::FleetOps);
         let mut status = queued();
         status.queue.truncate(1);
         status.construction_rig = true;
@@ -1991,7 +1991,7 @@ mod tests {
         app.update();
         assert_eq!(roots(&mut app).len(), 1);
         app.world_mut().resource_mut::<HudConfig>().gui = Some(GuiLayout::default());
-        app.insert_resource(UiProfile::FleetOps);
+        app.insert_resource(crate::shared::ui_profile::UiProfile::FleetOps);
         app.update();
         assert!(roots(&mut app).is_empty());
         assert!(

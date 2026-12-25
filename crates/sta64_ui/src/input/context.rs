@@ -134,20 +134,20 @@ pub fn cursor(
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut windows: Query<&mut CursorIcon, With<PrimaryWindow>>,
     mut commands: Commands,
     window: Query<Entity, With<PrimaryWindow>>,
     hud: Option<Res<crate::ui::hud::HudPointer>>,
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     radar: Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
     radar_state: Option<Res<crate::ui::radar::RadarState>>,
     (keys, where_point): (Option<Res<ButtonInput<KeyCode>>>, Res<super::where_point::WherePoint>),
 ) {
     // Over a cutscene no order is on offer (selection and orders are gated the same way), so the
     // cursor stays the arrow: the selection is kept, inert, and the cursor reads it again afterwards.
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     let own = if cutscene { Vec::new() } else { own_selection(&selection, &link) };
     let icon = aim.0.filter(|_| !own.is_empty()).and_then(|a| unit_under_where(a.cursor, a.ray, &units, |t| pickable(link.curr(), local.as_deref().and_then(|l| l.0), t))).and_then(|t| {
         context_order(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own, t)
@@ -209,8 +209,9 @@ mod tests {
 
     const A2: sta_content::Profile = sta_content::Profile::Sta2Classic;
 
-    use super::super::keys::KeyBindings;
-    use super::super::orders::{OrderTargets, order};
+    use crate::shared::keys::KeyBindings;
+    use super::super::orders::order;
+    use crate::shared::selection::OrderTargets;
     use super::super::select::AimState;
     use super::*;
     use crate::render::units::SelectRadius;
@@ -283,7 +284,7 @@ mod tests {
             .init_resource::<KeyBindings>()
             .init_resource::<Aim>()
             .init_resource::<crate::input::where_point::WherePoint>()
-            .init_resource::<crate::input::where_point::WaypointPath>()
+            .init_resource::<crate::shared::selection::WaypointPath>()
             .insert_resource(ContentRes(db))
             .insert_resource(Selection(vec![ids[select]]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)))
@@ -568,7 +569,7 @@ mod tests {
     #[test]
     fn order_cursor_reaches_seen_enemy_behind_unseen_moon_but_keeps_seen_moon_gate() {
         let (mut app, ids) = app(1);
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
         app.init_resource::<crate::ui::cursor::WantedCursor>();
         let mut view = (**app.world().resource::<SimLink>().curr()).clone();
         view.visibility = vec![(PlayerId(0), view.units.iter().map(|u| u.id).filter(|&id| id != ids[4]).collect())];
@@ -599,7 +600,7 @@ mod tests {
     #[test]
     fn the_order_cursor_is_not_shown_during_a_cutscene() {
         let (mut app, ids) = app(1);
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
         app.init_resource::<crate::ui::cursor::WantedCursor>();
         let mut view = (**app.world().resource::<SimLink>().curr()).clone();
         view.visibility = vec![(PlayerId(0), view.units.iter().map(|u| u.id).filter(|&id| id != ids[4]).collect())];
@@ -615,10 +616,10 @@ mod tests {
         let wanted = |app: &App| app.world().resource::<crate::ui::cursor::WantedCursor>().0;
         app.world_mut().run_system_once(cursor).unwrap();
         assert_eq!(wanted(&app), "c_attack", "the rig shows it without a cutscene");
-        app.insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         app.world_mut().run_system_once(cursor).unwrap();
         assert_eq!(wanted(&app), crate::ui::cursor::DEFAULT);
-        app.insert_resource(crate::ui::presentation::CineractiveState { on: false, skippable: false });
+        app.insert_resource(crate::shared::run::CineractiveState { on: false, skippable: false });
         app.world_mut().run_system_once(cursor).unwrap();
         assert_eq!(wanted(&app), "c_attack");
     }

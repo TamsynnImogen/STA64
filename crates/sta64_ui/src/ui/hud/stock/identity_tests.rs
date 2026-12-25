@@ -103,7 +103,7 @@ fn medium_and_tall_rows_keep_selected_name_row_and_their_own_cfg() {
     );
     for builder in [false, true] {
         let db = identity_content(builder, ODF);
-        let mut app = app_with_content_and_config(db, cfg.clone(), UiProfile::Armada2);
+        let mut app = app_with_content_and_config(db, cfg.clone(), crate::shared::ui_profile::UiProfile::Armada2);
         let Info::Single(single) = model::info(app.world().resource::<HudFeed>()) else {
             panic!("single");
         };
@@ -157,7 +157,7 @@ fn legacy_areas_and_colour_fallbacks_are_independent() {
         let mut app = app_with_content_and_config(
             identity_content(builder, ODF),
             cfg.clone(),
-            UiProfile::Armada2,
+            crate::shared::ui_profile::UiProfile::Armada2,
         );
         let captain = row(&mut app, info::IdentityField::Captain).unwrap();
         let registry = row(&mut app, info::IdentityField::Registry).unwrap();
@@ -186,7 +186,7 @@ fn explicit_disabled_areas_do_not_revive_legacy_or_medium_rows() {
         let mut app = app_with_content_and_config(
             identity_content(builder, ODF),
             cfg.clone(),
-            UiProfile::Armada2,
+            crate::shared::ui_profile::UiProfile::Armada2,
         );
         assert_eq!(rows(&mut app), 0);
     }
@@ -194,7 +194,7 @@ fn explicit_disabled_areas_do_not_revive_legacy_or_medium_rows() {
         "infoBuildCaptainTextArea = 9 9 0 20\n",
         "infoSingleCaptainTextArea = 4 8 120 20\ninfoSingleRegistryTextArea = 4 30 120 20\n",
     );
-    let mut app = app_with_content_and_config(identity_content(true, ODF), cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(identity_content(true, ODF), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     assert!(row(&mut app, info::IdentityField::Captain).is_none());
     assert!(row(&mut app, info::IdentityField::Registry).is_some());
 }
@@ -211,17 +211,17 @@ fn blank_companions_and_group_or_no_selection_emit_no_rows() {
             "possibleCraftNames = \"Only\"\npossibleCaptainNames = \"\"\npossibleCraftRegistry = \"\"\n",
         ),
         cfg.clone(),
-        UiProfile::Armada2,
+        crate::shared::ui_profile::UiProfile::Armada2,
     );
     assert_eq!(rows(&mut app), 0);
     let mut absent = app_with_content_and_config(
         identity_content(false, "possibleCraftNames = \"Only\"\n"),
         cfg.clone(),
-        UiProfile::Armada2,
+        crate::shared::ui_profile::UiProfile::Armada2,
     );
     assert_eq!(rows(&mut absent), 0);
     let mut app =
-        app_with_content_and_config(identity_content(false, ODF), cfg, UiProfile::Armada2);
+        app_with_content_and_config(identity_content(false, ODF), cfg, crate::shared::ui_profile::UiProfile::Armada2);
     assert_eq!(rows(&mut app), 2);
     {
         let mut feed = app.world_mut().resource_mut::<HudFeed>();
@@ -250,8 +250,8 @@ fn construction_rig_caption_follows_the_active_job() {
     let db = Arc::new(ContentDb::builder().unit(rig).unit(yard).build().unwrap());
     let key = db.key("test_yard").unwrap();
     let cfg = inherited_config("", "infoSingleCaptainTextArea = 10 20 300 20\n");
-    let mut app = app_with_content_and_config(db, cfg, UiProfile::Armada2);
-    app.insert_resource(crate::ui::i18n::Strings::from_game(
+    let mut app = app_with_content_and_config(db, cfg, crate::shared::ui_profile::UiProfile::Armada2);
+    app.insert_resource(crate::shared::i18n::Strings::from_game(
         "english", r#""TEST_YARD_NAME", "Shipyard""#,
     ));
 
@@ -295,7 +295,7 @@ fn the_rig_job_row_does_not_take_the_captain_name_colour() {
     let rig = sta_content::UnitDef::new("fx_cruiser", "constructionrig");
     let db = Arc::new(ContentDb::builder().unit(rig).build().unwrap());
     let cfg = inherited_config("", "infoSingleCaptainTextArea = 10 20 300 20\ncaptainNameColor = 1 0 0 1\ninfoTextColor = 0 1 0 1\n");
-    let mut app = app_with_content_and_config(db, cfg, UiProfile::Armada2);
+    let mut app = app_with_content_and_config(db, cfg, crate::shared::ui_profile::UiProfile::Armada2);
     let captain = row(&mut app, info::IdentityField::Captain).unwrap();
     assert_eq!(captain.1, Color::srgba(0.0, 1.0, 0.0, 1.0));
 }

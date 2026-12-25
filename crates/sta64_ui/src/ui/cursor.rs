@@ -25,8 +25,9 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use sta_assets::a2fmt::spr::{Animation, Auto, Field, Sprite, SpriteTable};
 
-use super::gui_sprites::{GuiImageSampling, GuiSprites, crop, page};
-use super::hud::stock::layout::{HudFit, StockLayout};
+use crate::render::gui_sprites::{GuiImageSampling, GuiSprites, crop, page};
+use super::hud::stock::layout::StockLayout;
+use crate::shared::settings::HudFit;
 use crate::shared::mounted::Mounted;
 
 /// The sprite table the cursors are read from: cursor sprites are resolved against the whole sprite
@@ -230,8 +231,8 @@ const STOCK_CURSOR_REFERENCE: Vec2 = Vec2::new(800.0, 600.0);
 /// measured, so no. Fleet Operations / Roots: no. Interim (evidence grade: not measured; a player reported
 /// about twice the stock size under the Armada II rule, and the install ships its cursor textures in
 /// selectable pixel sizes, which a window-scaled cursor would not need).
-pub(crate) fn scales_with_window(profile: super::profile::UiProfile) -> bool {
-    use super::profile::UiProfile;
+pub(crate) fn scales_with_window(profile: crate::shared::ui_profile::UiProfile) -> bool {
+    use crate::shared::ui_profile::UiProfile;
     profile.is_stock() && !matches!(profile, UiProfile::Armada1 | UiProfile::FleetOps)
 }
 
@@ -330,7 +331,7 @@ fn place(
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
     ui_scale: Option<Res<UiScale>>,
     (profile, hud, content, overview_drag): (
-        Option<Res<super::profile::UiProfile>>, Option<Res<super::hud::HudConfig>>,
+        Option<Res<crate::shared::ui_profile::UiProfile>>, Option<Res<super::hud::HudConfig>>,
         Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::input::right_drag::OverviewDrag>>,
     ),
     race: Option<Res<crate::shared::local_player::LocalRace>>,
@@ -530,20 +531,20 @@ mod tests {
         let window = |aspect: f32| Vec2::new(1080.0 * aspect, 1080.0);
         let reference = STOCK_CURSOR_REFERENCE;
         // 4:3 window: both fits are the original's rule, window over reference.
-        near(factors(4.0 / 3.0, HudFit::Stretched, 1.0), window(4.0 / 3.0) / reference);
-        near(factors(4.0 / 3.0, HudFit::Centred, 1.0), window(4.0 / 3.0) / reference);
+        near(factors(4.0 / 3.0, crate::shared::settings::HudFit::Stretched, 1.0), window(4.0 / 3.0) / reference);
+        near(factors(4.0 / 3.0, crate::shared::settings::HudFit::Centred, 1.0), window(4.0 / 3.0) / reference);
         // 16:9 window: Stretched is wider than tall by the window's ratio; Centred keeps the height's factor on both axes.
-        let wide = factors(16.0 / 9.0, HudFit::Stretched, 1.0);
+        let wide = factors(16.0 / 9.0, crate::shared::settings::HudFit::Stretched, 1.0);
         near(wide, window(16.0 / 9.0) / reference);
         assert!(wide.x > wide.y);
-        near(factors(16.0 / 9.0, HudFit::Centred, 1.0), Vec2::splat(1080.0 / reference.y));
+        near(factors(16.0 / 9.0, crate::shared::settings::HudFit::Centred, 1.0), Vec2::splat(1080.0 / reference.y));
         // A window narrower than the sheet: the centred area is shorter than the window, so is the cursor.
-        let narrow = factors(1.0, HudFit::Centred, 1.0);
+        let narrow = factors(1.0, crate::shared::settings::HudFit::Centred, 1.0);
         assert!(narrow.x == narrow.y && narrow.y < 1080.0 / reference.y, "{narrow:?}");
-        near(factors(1.0, HudFit::Stretched, 1.0), window(1.0) / reference);
+        near(factors(1.0, crate::shared::settings::HudFit::Stretched, 1.0), window(1.0) / reference);
         // The player's factor multiplies either.
-        near(factors(16.0 / 9.0, HudFit::Stretched, 2.0), 2.0 * window(16.0 / 9.0) / reference);
-        near(factors(16.0 / 9.0, HudFit::Centred, 0.5), Vec2::splat(0.5 * 1080.0 / reference.y));
+        near(factors(16.0 / 9.0, crate::shared::settings::HudFit::Stretched, 2.0), 2.0 * window(16.0 / 9.0) / reference);
+        near(factors(16.0 / 9.0, crate::shared::settings::HudFit::Centred, 0.5), Vec2::splat(0.5 * 1080.0 / reference.y));
         // The Remaster look draws the texture size times the player's factor, whatever the window.
         assert_eq!(size_factors(None, 1.0), Vec2::ONE);
         assert_eq!(size_factors(None, 1.5), Vec2::splat(1.5));
@@ -554,7 +555,7 @@ mod tests {
 
     #[test]
     fn only_the_armada_ii_look_scales_the_cursor_with_the_window() {
-        use super::super::profile::UiProfile;
+        use crate::shared::ui_profile::UiProfile;
         assert!(scales_with_window(UiProfile::Armada2));
         for p in [UiProfile::Lcars, UiProfile::Armada1, UiProfile::FleetOps] {
             assert!(!scales_with_window(p), "{p:?} draws the texture size");

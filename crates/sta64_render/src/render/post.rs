@@ -151,7 +151,7 @@ type NotBackground = (With<Camera3d>, Without<BackgroundCamera>, Without<StillCa
 pub fn apply(
     mut commands: Commands,
     fx: Res<PostFx>,
-    cams: Query<(Entity, Has<crate::render::action_camera::ActionCamera>), NotBackground>,
+    cams: Query<(Entity, Has<crate::shared::camera::ActionCamera>), NotBackground>,
     added: Query<Entity, (Added<Camera3d>, NotBackground)>,
     marked: Query<(), With<PostFxMsaa>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
@@ -249,7 +249,7 @@ mod tests {
                 })
                 .add_plugins(PostFxPlugin { initial: PostFx::default() });
             let main = app.world_mut().spawn(Camera3d::default()).id();
-            let scene = app.world_mut().spawn((Camera3d::default(), Msaa::Off, crate::render::action_camera::ActionCamera)).id();
+            let scene = app.world_mut().spawn((Camera3d::default(), Msaa::Off, crate::shared::camera::ActionCamera)).id();
             let sky = app.world_mut().spawn((Camera3d::default(), Msaa::Off, BackgroundCamera, crate::render::action_camera::ActionSky)).id();
             let sky_before = app.world().get::<Tonemapping>(sky).cloned();
             app.update();

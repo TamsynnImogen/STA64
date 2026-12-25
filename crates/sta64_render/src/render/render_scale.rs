@@ -36,8 +36,7 @@ pub const COMPOSITE_LAYER: usize = 28;
 /// The composite camera's order: above the map's scene camera (1), so the UI is drawn by it.
 pub const COMPOSITE_ORDER: isize = 2;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::settings::RenderScale;
+use crate::shared::settings::RenderScale;
 
 /// The scaled picture for an output of `physical` pixels at `scale_factor`: its size, and the
 /// scale factor of its render target that gives it the output's logical size. `None` when the

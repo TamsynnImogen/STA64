@@ -13,10 +13,12 @@ use super::cancel_capture_tests::{FAMILY, ME};
 use super::commands::{CommandHotkey, NativeCommands};
 use super::toggle_tests::{app, record};
 use super::*;
-use crate::input::input_map::{BuildKeys, FunctionKeys, InputMap, SpecialControls};
-use crate::input::keys::{Action, KeyBindings};
-use crate::input::orders::{Aim, OrderTargets, order};
-use crate::input::where_point::{WaypointPath, WherePoint};
+use crate::input::input_map::{InputMap, SpecialControls};
+use crate::shared::keys::{BuildKeys, FunctionKeys, Action, KeyBindings};
+use crate::input::orders::{Aim, order};
+use crate::shared::selection::OrderTargets;
+use crate::input::where_point::WherePoint;
+use crate::shared::selection::WaypointPath;
 use crate::sim_link::{CommandQueue, Selection, SimLink};
 use crate::ui::hud::{Armed, ExternalFeed, HudPlugin, HudState, build_hotkeys};
 use crate::ui::ingame_menu::PlayerPause;
@@ -358,7 +360,7 @@ fn the_plugin_takes_an_items_key_before_the_games_own_keys_and_only_in_play() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
         crate::app::configure_sets(&mut app);
-        app.insert_resource(UiProfile::Armada2).insert_resource(super::tests::config()).insert_resource(feed(Profile::Sta2Classic, &[YARD]))
+        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada2).insert_resource(super::tests::config()).insert_resource(feed(Profile::Sta2Classic, &[YARD]))
             .insert_resource(ExternalFeed).insert_resource(Selection(vec![EntityId(YARD)]))
             .init_resource::<KeyBindings>().init_resource::<OwnTen>()
             .add_plugins(HudPlugin)
@@ -380,10 +382,10 @@ fn the_plugin_takes_an_items_key_before_the_games_own_keys_and_only_in_play() {
     assert_eq!(ten(&|_| {}), (vec![one(YARD, "bk_ten")], 0));
     type Change<'a> = (&'a str, &'a dyn Fn(&mut World));
     let closed: [Change; 5] = [
-        ("in-game menu", &|w| w.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() })),
+        ("in-game menu", &|w| w.insert_resource(crate::shared::run::InGameMenu { open: true, ..Default::default() })),
         ("chat", &|w| open_chat(w)),
         ("pause", &|w| w.insert_resource(PlayerPause(true))),
-        ("cutscene", &|w| w.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..Default::default() })),
+        ("cutscene", &|w| w.insert_resource(crate::shared::run::CineractiveState { on: true, ..Default::default() })),
         ("editor", &|w| w.insert_resource(crate::shared::run::EditorOpen)),
     ];
     for (name, set) in closed {
@@ -409,7 +411,7 @@ fn nothing_is_built_while_paused_typing_or_in_the_menu() {
         paused.insert_resource(PlayerPause(true));
         assert!(press(&mut paused, &[], KeyCode::KeyK).is_empty(), "{profile:?}");
         let mut menu = game(profile, &[YARD]);
-        menu.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() });
+        menu.insert_resource(crate::shared::run::InGameMenu { open: true, ..Default::default() });
         assert!(press(&mut menu, &[], KeyCode::KeyK).is_empty(), "{profile:?}");
         let mut chat = game(profile, &[YARD]);
         open_chat(chat.world_mut());
@@ -425,7 +427,7 @@ fn without_a_map_the_build_pages_labels_give_the_keys_and_armada_one_has_none() 
     let on_page = |profile, page, map| {
         let mut app = game_of(feed(profile, &[YARD]), native(map));
         if profile == Profile::Sta1Classic {
-            app.world_mut().resource_mut::<StockState>().profile = Some(UiProfile::Armada1);
+            app.world_mut().resource_mut::<StockState>().profile = Some(crate::shared::ui_profile::UiProfile::Armada1);
         }
         app.world_mut().resource_mut::<HudState>().page = page;
         built(&mut app, &[], KeyCode::KeyP)

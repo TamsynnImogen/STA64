@@ -11,13 +11,16 @@ use crate::app::AppState;
 use crate::clock::MatchSpeed;
 use crate::frontend::screens::stock::ScreenLayout;
 use crate::frontend::screens::{Act, Screen, ScreensConfig};
-use crate::save::{container, LoadOutcome, PendingLoad, SaveAvailability, SaveOutcome};
+use crate::save::{container, PendingLoad};
+use crate::shared::saves::{LoadOutcome, SaveAvailability, SaveOutcome};
 use crate::save::tests::{app, armed, drain, run, setup, settle, start, state, temp_dir};
 use crate::sim_link::SimLink;
-use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, OpenInGameMenu};
+use crate::ui::ingame_menu::{InGameMenuPlugin, MenuAct, OpenInGameMenu};
+use crate::shared::run::InGameMenu;
 use crate::ui::save_menu::{Ask, Entry, OpenSaveButton, OpenSaveScreen, RowLoadable, SaveAct, SaveMenuPlugin, SaveMode, SaveNameField, SaveRow, SaveScreen};
 use crate::render::sprite_font::SpriteText;
-use crate::ui::theme::{ButtonClicked, TextField, WidgetState, click};
+use crate::ui::theme::{ButtonClicked, TextField, click};
+use crate::shared::widgets::WidgetState;
 
 fn menu_app(dir: &std::path::Path, map_file: bool) -> App {
     let mut a = app(dir, map_file);
@@ -244,7 +247,7 @@ fn save_says_it_is_not_allowed_with_the_reason_and_cannot_be_pressed() {
     // A cutscene is another reason.
     let mut b = menu_app(&dir, true);
     start(&mut b, setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal);
-    b.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+    b.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
     open_menu(&mut b);
     click_where(&mut b, MenuAct::Save);
     assert!(texts(&mut b).iter().any(|t| t.contains("cutscene")));

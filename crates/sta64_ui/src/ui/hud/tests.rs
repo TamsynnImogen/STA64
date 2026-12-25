@@ -117,14 +117,14 @@ fn one<C: Component>(app: &mut App) -> Entity {
 #[test]
 fn a_press_does_nothing_during_a_cutscene() {
     let mut app = app(content(None), &[1]);
-    app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+    app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
     let stop = cell(&mut app, |a| *a == Act::Stop);
     press(&mut app, stop);
     assert!(queued(&mut app).is_empty(), "no order from a button during a cutscene");
     let open = cell(&mut app, |a| *a == Act::OpenBuild);
     press(&mut app, open);
     assert_eq!(app.world().resource::<HudState>().page, Page::default(), "no page change either");
-    app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+    app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
     let stop = cell(&mut app, |a| *a == Act::Stop);
     press(&mut app, stop);
     assert!(!queued(&mut app).is_empty(), "the same press works afterwards");
@@ -266,7 +266,7 @@ fn plain_hud_build_buttons_show_station_and_ship_costs_without_authored_verbose_
             *app.world_mut().resource_mut::<crate::ui::notices::TipHover>() =
                 crate::ui::notices::TipHover { target: Some(item), rest };
             app.update();
-            let shown = &app.world_mut().query_filtered::<&crate::ui::sprite_font::SpriteText,
+            let shown = &app.world_mut().query_filtered::<&crate::render::sprite_font::SpriteText,
                 With<crate::ui::notices::TipText>>().single(app.world()).unwrap().text;
             assert!(shown.contains(cost) && shown.contains(crew), "{product} at {rest}: {shown:?}");
             if let Some(officers) = officers {
@@ -283,7 +283,7 @@ fn a_tech_tree_disables_what_is_not_yet_available() {
     let open = cell(&mut app, |a| *a == Act::OpenBuild);
     press(&mut app, open);
     let frigate = cell(&mut app, |a| matches!(a, Act::Build { odf, .. } if odf == "fx_frigate"));
-    assert_eq!(app.world().get::<crate::ui::theme::WidgetState>(frigate), Some(&crate::ui::theme::WidgetState::Disabled));
+    assert_eq!(app.world().get::<crate::shared::widgets::WidgetState>(frigate), Some(&crate::shared::widgets::WidgetState::Disabled));
     // A press on a disabled button does nothing.
     press(&mut app, frigate);
     assert!(queued(&mut app).is_empty());
@@ -339,12 +339,12 @@ fn a_right_click_cancels_a_placement_and_escape_or_an_open_menu_does_not() {
         app.update();
         app.update();
     };
-    let ghost_x = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<ghost::Ghost>>().single(app.world()).unwrap().translation.x;
+    let ghost_x = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<crate::render::ghost::Ghost>>().single(app.world()).unwrap().translation.x;
     look(&mut app, -800.0);
     let before = ghost_x(&mut app);
 
     // Neither button reaches the map while the in-game menu is open, and the ghost stays where it was.
-    app.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() });
+    app.insert_resource(crate::shared::run::InGameMenu { open: true, ..Default::default() });
     look(&mut app, -1600.0);
     assert_eq!(ghost_x(&mut app), before);
     for button in [MouseButton::Left, MouseButton::Right] {
@@ -354,7 +354,7 @@ fn a_right_click_cancels_a_placement_and_escape_or_an_open_menu_does_not() {
         assert!(app.world().resource::<HudState>().placing.is_some(), "{button:?} behind the menu");
         assert!(queued(&mut app).is_empty());
     }
-    app.world_mut().resource_mut::<crate::ui::ingame_menu::InGameMenu>().open = false;
+    app.world_mut().resource_mut::<crate::shared::run::InGameMenu>().open = false;
     app.update();
     assert_ne!(ghost_x(&mut app), before, "it follows the pointer again");
     app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
@@ -383,7 +383,7 @@ fn the_stock_radar_is_hosted_at_the_centred_minimap_panel() {
     let gui = cfg.layout_auto();
     let mut app = app(content(None), &[]);
     let layout = stock::layout::StockLayout::for_aspect(&gui, 21.0 / 9.0);
-    app.insert_resource(crate::ui::profile::UiProfile::Armada2);
+    app.insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
     {
         let mut config = app.world_mut().resource_mut::<HudConfig>();
         config.gui = Some(gui);
@@ -440,7 +440,7 @@ fn armed_at(app: &mut App, x: f32, z: f32) {
 }
 
 fn ghost_status(app: &mut App) -> Option<Result<(), sta_sim::production::site::SiteError>> {
-    let mut q = app.world_mut().query::<&ghost::Ghost>();
+    let mut q = app.world_mut().query::<&crate::render::ghost::Ghost>();
     q.iter(app.world()).next().expect("a ghost").status
 }
 
@@ -449,7 +449,7 @@ fn the_ghost_is_clear_on_open_space_and_blocked_over_a_structure_or_off_the_map(
     use sta_sim::production::site::SiteError;
     let mut app = app(content(None), &[1]);
     armed_at(&mut app, -1600.0, 300.0);
-    assert_eq!(app.world_mut().query::<&ghost::Ghost>().iter(app.world()).count(), 1);
+    assert_eq!(app.world_mut().query::<&crate::render::ghost::Ghost>().iter(app.world()).count(), 1);
     assert_eq!(ghost_status(&mut app), Some(Ok(())));
     // The yard (id 2) stands at (400, 0).
     let ray = Ray3d::new(Vec3::new(410.0, 1000.0, 0.0), Dir3::NEG_Y);
@@ -483,7 +483,7 @@ fn a_click_on_a_blocked_site_is_refused_and_the_placement_stays_armed() {
     assert_eq!(queued(&mut app).len(), 1);
     assert!(app.world().resource::<HudState>().placing.is_none());
     app.update();
-    assert_eq!(app.world_mut().query::<&ghost::Ghost>().iter(app.world()).count(), 0, "the ghost goes with the placement");
+    assert_eq!(app.world_mut().query::<&crate::render::ghost::Ghost>().iter(app.world()).count(), 0, "the ghost goes with the placement");
 }
 
 
@@ -566,7 +566,7 @@ fn theme_switch_rebuilds_hud_chrome_but_preserves_selection_and_command_page() {
     let camera = app.world_mut().spawn_empty().id();
     app.world_mut().entity_mut(old_root).insert(UiTargetCamera(camera));
     let selected = app.world().resource::<Selection>().0.clone();
-    let stock = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
+    let stock = crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::FleetOps);
     *app.world_mut().resource_mut::<Theme>() = stock.clone();
     app.update();
     let root = one::<HudRoot>(&mut app);
@@ -594,8 +594,8 @@ fn theme_switch_rebuilds_hud_chrome_but_preserves_selection_and_command_page() {
 /// UI-16, ADR 0007 T1: the Refit grid's cell captions use the mod's sprite font.
 #[test]
 fn grid_cell_captions_are_sprite_text() {
-    use crate::ui::gui_sprites::GuiButtonLabel;
-    use crate::ui::sprite_font::{ScalableText, SpriteText};
+    use crate::render::gui_sprites::GuiButtonLabel;
+    use crate::render::sprite_font::{ScalableText, SpriteText};
     let mut app = app(content(None), &[1, 3]);
     let world = app.world_mut();
     let labels: Vec<Entity> = world.query_filtered::<Entity, With<GuiButtonLabel>>().iter(world).collect();
@@ -628,7 +628,7 @@ fn priced_content() -> ContentDb {
 }
 
 /// The notices a click on open space shows after arming the unaffordable station, with `profile`.
-fn refused_notice_texts(profile: Option<crate::ui::profile::UiProfile>) -> Vec<String> {
+fn refused_notice_texts(profile: Option<crate::shared::ui_profile::UiProfile>) -> Vec<String> {
     let mut app = app(priced_content(), &[1]);
     if let Some(p) = profile {
         app.insert_resource(p);
@@ -644,7 +644,7 @@ fn refused_notice_texts(profile: Option<crate::ui::profile::UiProfile>) -> Vec<S
 /// UI-42: only Armada I names the missing resource; every other profile keeps the generic wording.
 #[test]
 fn a_refused_placement_names_the_resource_on_armada_one_and_keeps_the_old_text_elsewhere() {
-    use crate::ui::profile::UiProfile;
+    use crate::shared::ui_profile::UiProfile;
     let generic = tr("Cannot build: not enough resources");
     assert_eq!(refused_notice_texts(None), std::slice::from_ref(&generic));
     assert_eq!(refused_notice_texts(Some(UiProfile::Lcars)), std::slice::from_ref(&generic));

@@ -72,10 +72,10 @@ use sta_sim::command::Command;
 use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{SimEvent, Sim, TeamId, WorldView};
 
-use super::LocalRace;
-use super::flow::{ActiveMatch, LeaveMatch};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::mission_run::MissionRun;
+use crate::shared::local_player::LocalRace;
+use super::flow::ActiveMatch;
+use crate::shared::run::LeaveMatch;
+use crate::shared::mission_run::MissionRun;
 use crate::shared::run::{MatchFogLifted, MatchMap, MissionRunning};
 use crate::app::{AppState, GameSet};
 use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
@@ -84,7 +84,7 @@ use crate::frontend::screens::{Screen, ScreenData};
 use crate::map::MapSeat;
 use crate::media::campaign::{MissionBegan, MissionEnded, MissionMovieLog, MissionMovies};
 use crate::sim_link::{ScriptRemovals, SimLink, SimMsg};
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::presentation::{ObjectivesView, ScriptReply};
 
 /// Seconds of sim time a finished mission waits for a bridge scene to end before it closes anyway.
@@ -374,7 +374,7 @@ fn on_start_mission(
     info: Option<ResMut<LoadInfo>>,
     progress: Option<ResMut<LoadProgress>>,
     browser: Option<ResMut<crate::map::MapBrowser>>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
@@ -476,7 +476,7 @@ fn open_objectives_panel(
     run: Res<MissionRun>,
     reopen: ObjectivesReopen,
     link: Res<SimLink>,
-    cine: Res<crate::ui::presentation::CineractiveState>,
+    cine: Res<crate::shared::run::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
     mut opened: Local<(Option<(String, usize)>, u64)>,
     mut seen_attention: Local<u64>,
@@ -601,8 +601,8 @@ fn finish_mission(
     view: Option<ResMut<ObjectivesView>>,
     titles: Option<ResMut<crate::ui::presentation::Titles>>,
     fade: Option<ResMut<crate::ui::presentation::FadeState>>,
-    cineractive: Option<ResMut<crate::ui::presentation::CineractiveState>>,
-    camera: Option<ResMut<crate::input::camera_cinematic::CinematicCamera>>,
+    cineractive: Option<ResMut<crate::shared::run::CineractiveState>>,
+    camera: Option<ResMut<crate::shared::camera::CinematicCamera>>,
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
@@ -817,7 +817,7 @@ impl Plugin for MissionHostPlugin {
                         .run_if(resource_exists::<MissionRun>)
                         .run_if(resource_exists::<SimLink>)
                         .run_if(resource_exists::<ObjectivesView>)
-                        .run_if(resource_exists::<crate::ui::presentation::CineractiveState>)
+                        .run_if(resource_exists::<crate::shared::run::CineractiveState>)
                         .after(crate::ui::presentation::consume),
                 )
                     .in_set(GameSet::Ui),

@@ -80,7 +80,7 @@ fn seat_state(s: &NetShared, p: sta_core::PlayerId, now: Instant) -> String {
     }
 }
 
-fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut<NetStatus>, root: Query<Entity, With<NetOverlayRoot>>, mut texts: Query<&mut crate::ui::sprite_font::SpriteText, With<NetOverlayText>>) {
+fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut<NetStatus>, root: Query<Entity, With<NetOverlayRoot>>, mut texts: Query<&mut crate::render::sprite_font::SpriteText, With<NetOverlayText>>) {
     let now = game.as_ref().map(|g| g.read(|s| lines(s, Instant::now()))).unwrap_or_default();
     if status.0 != now {
         status.0.clone_from(&now);
@@ -109,8 +109,8 @@ fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut
                 NetOverlayText,
                 // UI-16: the mod's sprite font (the baked TTF where it has none), centred, wrapped
                 // to the box.
-                crate::ui::sprite_font::sprite_text(text, 20.0, Color::srgb(0.98, 0.9, 0.55)),
-                crate::ui::sprite_font::SpriteTextStyle::default().centered().wrap_to_parent(),
+                crate::render::sprite_font::sprite_text(text, 20.0, Color::srgb(0.98, 0.9, 0.55)),
+                crate::render::sprite_font::SpriteTextStyle::default().centered().wrap_to_parent(),
                 Node { max_width: Val::Percent(70.0), ..default() },
             ));
         });

@@ -185,7 +185,7 @@ fn pause_menu_opens_log_and_escape_returns_to_the_still_open_pause_menu() {
 
     press_escape(&mut app);
     assert!(!app.world().resource::<AdmiralsLog>().is_open());
-    assert!(app.world().resource::<crate::ui::ingame_menu::InGameMenu>().open);
+    assert!(app.world().resource::<crate::shared::run::InGameMenu>().open);
 }
 
 #[test]
@@ -403,7 +403,7 @@ fn node_of(app: &mut App, want: impl Fn(&Action) -> bool) -> Node {
 #[test]
 fn the_classic_looks_place_tabs_and_player_buttons_from_the_layout() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let mut app = open_with_look(profile, UiProfile::Armada2);
+        let mut app = open_with_look(profile, crate::shared::ui_profile::UiProfile::Armada2);
         // No window: one canvas pixel per logical pixel.
         let tab = node_of(&mut app, |a| matches!(a, Action::Tab(Tab::Economy)));
         assert_eq!((tab.position_type, tab.left, tab.top, tab.width), (PositionType::Absolute, px(100 + 2 * 45), px(10), px(40)), "{profile:?}");
@@ -416,7 +416,7 @@ fn the_classic_looks_place_tabs_and_player_buttons_from_the_layout() {
 
 #[test]
 fn native_and_the_remaster_look_keep_the_themed_dialog() {
-    let mut app = open_with_look(Profile::Sta2Classic, UiProfile::Lcars);
+    let mut app = open_with_look(Profile::Sta2Classic, crate::shared::ui_profile::UiProfile::Lcars);
     let tab = node_of(&mut app, |a| matches!(a, Action::Tab(Tab::Economy)));
     assert_ne!(tab.position_type, PositionType::Absolute);
     // A profile without a log reads no layout at all.
@@ -599,7 +599,7 @@ fn the_report_records_each_seats_colonisation_and_battle_points() {
 #[test]
 fn the_timeline_screen_draws_the_graph_and_the_legend_icons_from_the_layout() {
     let layout = format!("{LAYOUT}timeLineArea = 20 30 200 80\ntimeLineTextArea = 0 0 100 14\ntimelinePlanetIcon = \"art/p.bmp\"\n");
-    let mut app = app_with(Profile::Sta2Classic, |app| { app.init_resource::<Assets<Image>>().insert_resource(layout_mount_with(&layout)).insert_resource(UiProfile::Armada2); });
+    let mut app = app_with(Profile::Sta2Classic, |app| { app.init_resource::<Assets<Image>>().insert_resource(layout_mount_with(&layout)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2); });
     app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
     app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = Tab::Timeline;
     app.update();
@@ -657,8 +657,8 @@ fn installed_log_window_renders_on_gpu() {
     );
     crate::app::configure_sets(&mut app);
     app.init_state::<AppState>()
-        .insert_resource(UiProfile::Armada2)
-        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
+        .insert_resource(crate::shared::ui_profile::UiProfile::Armada2)
+        .insert_resource(crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::Armada2))
         .insert_resource(colours)
         .insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<ButtonInput<KeyCode>>()
@@ -728,7 +728,7 @@ sortButtonRect = 999 999 30 11\ntally1Data = 3 70 4 21\nbottomY = 190\n";
 
 fn open_screen(profile: Profile, tab: Tab) -> App {
     let mut app = app_with(profile, |app| {
-        app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(UiProfile::Armada2);
+        app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
     });
     app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
     app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = tab;
@@ -762,7 +762,7 @@ fn the_individual_screens_draw_their_buttons_from_their_own_keys_in_every_classi
 fn tally_has_no_scroll_bar_and_the_themed_dialog_keeps_its_own_lists() {
     let mut app = open_screen(Profile::Sta2Classic, Tab::Tally);
     assert!(actions(&mut app).iter().all(|a| !matches!(a, Action::Scroll(_) | Action::Filter(_) | Action::Sort(_))));
-    let mut app = app_with(Profile::Sta2Classic, |app| { app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(UiProfile::Lcars); });
+    let mut app = app_with(Profile::Sta2Classic, |app| { app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(crate::shared::ui_profile::UiProfile::Lcars); });
     app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
     app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = Tab::Ships;
     app.update();
@@ -1183,7 +1183,7 @@ fn layout_mount_with_art(layout: &str, art: &[(&str, u32, u32)]) -> crate::share
 fn open_screen_with_art(profile: Profile, tab: Tab, layout: &str, art: &[(&str, u32, u32)]) -> App {
     let mounted = layout_mount_with_art(layout, art);
     let mut app = app_with(profile, |app| {
-        app.init_resource::<Assets<Image>>().insert_resource(mounted).insert_resource(UiProfile::Armada2);
+        app.init_resource::<Assets<Image>>().insert_resource(mounted).insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
     });
     app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
     app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = tab;
@@ -1222,7 +1222,7 @@ fn the_effectiveness_text_takes_the_general_text_colour_wrapped_as_the_engine_co
     let mut app = open_screen_with_art(Profile::Fo4, Tab::Tally, &format!("{SCREEN_LAYOUT}{OVERLAY_LAYOUT}"), &[]);
     let mut q = app.world_mut().query_filtered::<&Children, With<stock::TallyEffectiveness>>();
     let text = q.single(app.world()).unwrap()[0];
-    let colour = app.world().get::<crate::ui::sprite_font::SpriteText>(text).unwrap().color;
+    let colour = app.world().get::<crate::render::sprite_font::SpriteText>(text).unwrap().color;
     // Before: the selected player's colour. Each part times 255, truncated, low eight bits.
     assert_eq!(colour, Color::srgb_u8(254, 1, 127));
 }
@@ -1231,7 +1231,7 @@ fn the_effectiveness_text_takes_the_general_text_colour_wrapped_as_the_engine_co
 fn the_timeline_legend_keeps_the_engines_default_label_colour() {
     let layout = format!("{LAYOUT}generalTextColor = 0 1 0\ntimeLineArea = 20 30 200 80\ntimeLineTextArea = 0 0 100 14\n");
     let mut app = open_screen_with_art(Profile::Fo4, Tab::Timeline, &layout, &[]);
-    let colours: Vec<Color> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world())
+    let colours: Vec<Color> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world())
         .filter(|t| t.color == stock::LEGEND_COLOUR || t.color == Color::srgb_u8(0, 255, 0)).map(|t| t.color).collect();
     // Before: the legend took the general text colour.
     assert!(!colours.is_empty() && colours.iter().all(|c| *c == stock::LEGEND_COLOUR), "{colours:?}");

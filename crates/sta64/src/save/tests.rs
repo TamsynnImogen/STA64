@@ -661,9 +661,9 @@ fn save_is_not_allowed_where_it_cannot_be_restored_and_says_why() {
     // A cutscene, a movie.
     let mut a = app(&dir, true);
     start(&mut a, setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal);
-    a.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+    a.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
     assert_eq!(blocked(&mut a), Some(SaveBlock::Cutscene));
-    a.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+    a.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
     a.world_mut().insert_resource(crate::media::Movies::busy_for_test());
     assert_eq!(blocked(&mut a), Some(SaveBlock::Movie));
     a.world_mut().insert_resource(crate::media::Movies::default());

@@ -14,7 +14,7 @@
 //! - `team_colors = true | false`, the Team Colors option of Fleet Operations 4 and Roots (default off; no other game
 //!   reads it; `roots_team_colors`, its first name, is still read);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
-//! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
+//! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::shared::settings::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
 //! - `hud_layout = centred | stretched`, how the stock-look HUD sits on a window that is not its sheet's aspect
 //!   (ADR 0008 H7; case-insensitive, `centered` accepted; unknown or missing: centred);
@@ -51,7 +51,7 @@ use std::path::{Path, PathBuf};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::input::select::MaxSelection;
 use crate::shared::movies::IntroSettings;
 use crate::shared::user_dirs;
@@ -134,7 +134,7 @@ impl Stored {
                     }
                     true
                 }
-                crate::input::keys::SHIFT_QUEUES_SETTING => match parse_bool(value) {
+                crate::shared::keys::SHIFT_QUEUES_SETTING => match parse_bool(value) {
                     Some(on) => {
                         s.bindings.shift_queues = on;
                         true
@@ -183,7 +183,7 @@ impl Stored {
                     .map(|level| s.settings.campaign_difficulty = level).is_some(),
                 "window_size" => crate::shared::settings::WindowSize::from_key(value)
                     .map(|size| s.settings.window_size = size).is_some(),
-                "hud_layout" => crate::ui::hud::stock::layout::HudFit::from_key(value)
+                "hud_layout" => crate::shared::settings::HudFit::from_key(value)
                     .map(|fit| s.settings.hud_fit = fit).is_some(),
                 "cursor_scale" => value.parse::<f32>().ok().filter(|v| v.is_finite())
                     .map(|v| s.settings.cursor_scale = v.clamp(0.5, 3.0)).is_some(),
@@ -197,7 +197,7 @@ impl Stored {
                     "0" | "1" | "2" | "3" | "4" => { s.settings.graphics_detail = value.parse().ok(); true }
                     _ => false,
                 },
-                "render_scale" => crate::render::render_scale::RenderScale::from_key(value).map(|r| s.settings.render_scale = r).is_some(),
+                "render_scale" => crate::shared::settings::RenderScale::from_key(value).map(|r| s.settings.render_scale = r).is_some(),
                 "shadows" | "bloom" => {
                     let parsed = if value == "auto" { Some(None) } else { parse_bool(value).map(Some) };
                     if let Some(choice) = parsed {
@@ -676,10 +676,10 @@ mod tests {
         let dir = temp_dir("restart");
         let file = dir.join("config/settings.cfg");
         let mut a = app(&file, false, false);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyL);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyJ);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(crate::shared::keys::Action::SelectType, KeyCode::KeyL);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(crate::shared::keys::Action::RevealModifier, KeyCode::AltRight);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(crate::shared::keys::Action::RevealFog, KeyCode::KeyJ);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(crate::shared::keys::Action::RevealShroud, KeyCode::KeyI);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(75);
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
         a.world_mut().resource_mut::<Settings>().set_number(SettingKey::MusicVolume, 33.0);
@@ -689,11 +689,11 @@ mod tests {
         drop(a);
 
         let b = app(&file, false, false);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyL]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyJ]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyI]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::SelectType), [KeyCode::KeyL]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealModifier), [KeyCode::AltRight]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealFog), [KeyCode::KeyJ]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealShroud), [KeyCode::KeyI]);
         assert_eq!(b.world().resource::<MaxSelection>().get(), 75);
         assert!(b.world().resource::<UiPreference>().lcars);
         assert!(b.world().resource::<Settings>().lcars_ui);
@@ -724,17 +724,17 @@ mod tests {
         // Older: no version, one key; the rest default.
         std::fs::write(&file, "select_type = KeyL\n").unwrap();
         let a = app(&file, false, false);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyL]);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltLeft, KeyCode::AltRight]);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyF]);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyV]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::SelectType), [KeyCode::KeyL]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealModifier), [KeyCode::AltLeft, KeyCode::AltRight]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealFog), [KeyCode::KeyF]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(crate::shared::keys::Action::RevealShroud), [KeyCode::KeyV]);
         assert_eq!(a.world().resource::<Settings>().master, Settings::default().master);
         drop(a);
         // Garbled text: bad lines skipped with warnings, good lines kept.
         let (s, w) = Stored::parse("max_selection = lots\nnonsense\nmusic = 12\nfuture_key = 1\nstop = KeyNope\nversion = 9\n");
         assert_eq!(s.max_selection.get(), 40);
         assert_eq!(s.settings.music, 12.0);
-        assert_eq!(s.bindings, KeyBindings::default());
+        assert_eq!(s.bindings, crate::shared::keys::KeyBindings::default());
         assert_eq!(w.len(), 5, "{w:?}");
         // Out of range is clamped, with a warning.
         let (s, w) = Stored::parse("max_selection = 9999\nmaster = 400\n");
@@ -743,7 +743,7 @@ mod tests {
         // Not text at all: defaults, the app starts, the file is left alone.
         std::fs::write(&file, [0xff, 0xfe, 0x00, 0x9f]).unwrap();
         let a = app(&file, false, false);
-        assert_eq!(*a.world().resource::<KeyBindings>(), KeyBindings::default());
+        assert_eq!(*a.world().resource::<KeyBindings>(), crate::shared::keys::KeyBindings::default());
         assert!(file.is_file());
         // A Latin-1 byte in a comment and a byte order mark lose nothing.
         std::fs::write(&file, b"\xef\xbb\xbfmax_selection = 90\n# caf\xe9\nmusic = 11\n").unwrap();
@@ -855,7 +855,7 @@ mod tests {
     #[test]
     fn the_text_round_trips() {
         let mut s = Stored::default();
-        s.bindings.rebind(Action::Stop, KeyCode::KeyJ);
+        s.bindings.rebind(crate::shared::keys::Action::Stop, KeyCode::KeyJ);
         s.max_selection = MaxSelection::new(120);
         s.lcars = true;
         s.settings.fullscreen = true;
@@ -968,7 +968,7 @@ mod tests {
     /// percentage keeps automatic with a warning.
     #[test]
     fn render_scale_round_trips_and_unknown_values_keep_automatic() {
-        use crate::render::render_scale::RenderScale;
+        use crate::shared::settings::RenderScale;
         let (s, w) = Stored::parse("fullscreen = true\n");
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(s.settings.render_scale, RenderScale::Automatic);
@@ -998,7 +998,7 @@ mod tests {
 
     #[test]
     fn hud_layout_round_trips_ignores_case_and_unknown_or_missing_is_centred() {
-        use crate::ui::hud::stock::layout::HudFit;
+        use crate::shared::settings::HudFit;
         let (old, warnings) = Stored::parse("fullscreen = true\n");
         assert!(warnings.is_empty());
         assert_eq!(old.settings.hud_fit, HudFit::Centred);

@@ -329,7 +329,7 @@ pub fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchCommand>
                 ))
                 .with_child((
                     Camera3d::default(),
-                    crate::map::BackgroundCamera,
+                    crate::shared::camera::BackgroundCamera,
                     Camera { order: -1, ..default() },
                     RenderTarget::from(target.clone()),
                     Msaa::Off,
@@ -427,7 +427,7 @@ fn sync_world(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<&mut Transform, (With<Proxy>, Without<FrameCamera>)>,
     mut camera: Query<&mut Transform, With<FrameCamera>>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     fog: Option<Res<crate::render::fog::FogState>>,
 ) {
     let mut bench = bench;

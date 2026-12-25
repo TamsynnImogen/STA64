@@ -69,13 +69,15 @@ pub use model::{Act, HudFeed, Page};
 use model::{Models, TargetMode, UnitOrder, models};
 use panels::{GridCell, GridPanel, GroupTile, InfoPanel, ResourceStrip};
 
-use super::notices::{Notice, NoticePlugin, NoticeRoot, Severity};
+use super::notices::{NoticePlugin, NoticeRoot};
+use crate::shared::notices::{Notice, Severity};
 use super::radar::{RadarPlugin, RadarRoot};
 use super::theme::{ButtonClicked, Theme, ThemePlugin};
 use crate::app::GameSet;
-use crate::input::orders::{Aim, OrderTargets};
+use crate::input::orders::Aim;
+use crate::shared::selection::OrderTargets;
 use crate::input::select::{Targetable, pickable, unit_under_where};
-use crate::ui::i18n::{tr, trf};
+use crate::shared::i18n::{tr, trf};
 use sta_sim::view::UnitFlags;
 use sta_sim::world::EntityKind;
 use crate::shared::selection::PatrolPick;
@@ -90,7 +92,7 @@ pub struct HudConfig {
     pub aspect: f32,
     /// How the stock-look HUD sits on a window whose aspect differs from its sheet (the player's
     /// `hud_layout` setting, kept in step by `fit_screen`). The LCARS HUD ignores it.
-    pub fit: stock::layout::HudFit,
+    pub fit: crate::shared::settings::HudFit,
     /// Scale the UI to the primary window (`UiScale` = height / 1080). Off
     /// when something else sets the scale (the frame runs).
     pub fit_scale: bool,
@@ -100,7 +102,7 @@ pub struct HudConfig {
 
 impl Default for HudConfig {
     fn default() -> Self {
-        HudConfig { gui: None, aspect: 16.0 / 9.0, fit: stock::layout::HudFit::Centred, fit_scale: true, log: false }
+        HudConfig { gui: None, aspect: 16.0 / 9.0, fit: crate::shared::settings::HudFit::Centred, fit_scale: true, log: false }
     }
 }
 
@@ -213,8 +215,8 @@ impl Plugin for HudPlugin {
         // The stock button panel (UI-48) writes these; their own plugins register them too.
         app.add_message::<crate::input::select::CameraFocus>()
             .add_message::<crate::ui::ingame_menu::OpenInGameMenu>();
-        if !app.is_plugin_added::<super::sprite_font::SpriteFontPlugin>() {
-            app.add_plugins(super::sprite_font::SpriteFontPlugin);
+        if !app.is_plugin_added::<crate::render::sprite_font::SpriteFontPlugin>() {
+            app.add_plugins(crate::render::sprite_font::SpriteFontPlugin);
         }
         if !app.is_plugin_added::<NoticePlugin>() {
             app.add_plugins(NoticePlugin);
@@ -231,20 +233,20 @@ impl Plugin for HudPlugin {
             .init_resource::<avatar::ChoiceState>()
             .init_resource::<HudPointer>()
             .init_resource::<crate::ui::cursor::WantedCursor>()
-            .init_resource::<crate::input::hover::HoveredUnit>()
+            .init_resource::<crate::shared::selection::HoveredUnit>()
             .init_resource::<stock::StockState>()
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::CancelControls>()
             .init_resource::<crate::input::input_map::WithheldStop>()
             .init_resource::<crate::input::input_map::StopControls>()
-            .init_resource::<crate::input::input_map::BuildKeys>()
+            .init_resource::<crate::shared::keys::BuildKeys>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
             .init_resource::<status_gpu::StatusUiState>()
             .init_resource::<cinematic::CinematicState>()
-            .init_resource::<super::gui_sprites::GuiSkin>()
-            .init_resource::<super::gui_sprites::GuiSprites>()
+            .init_resource::<crate::render::gui_sprites::GuiSkin>()
+            .init_resource::<crate::render::gui_sprites::GuiSprites>()
             .init_resource::<ghost::PlacementBounds>()
             .init_resource::<OrderTargets>()
             .init_resource::<CommandQueue>()
@@ -262,11 +264,11 @@ impl Plugin for HudPlugin {
             .add_systems(PreUpdate, (
                 build_hotkeys::release_keys,
                 build_hotkeys::take_keys
-                    .run_if(crate::ui::ingame_menu::menu_closed)
+                    .run_if(crate::shared::run::menu_closed)
                     .run_if(crate::shared::text_entry::game_input_free)
                     .run_if(crate::shared::run::play_mode)
                     .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
-                    .run_if(not(crate::ui::presentation::cutscene_running)),
+                    .run_if(not(crate::shared::run::cutscene_running)),
             ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::shared::text_entry::TextEntryKeys))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
             .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
@@ -301,23 +303,23 @@ impl Plugin for HudPlugin {
                     stock::infobar::update,
                     stock::apply_cinematic_switch,
                     (
-                        press.run_if(not(crate::ui::presentation::cutscene_running))
+                        press.run_if(not(crate::shared::run::cutscene_running))
                             .run_if(not(in_state(crate::app::AppState::Loading))),
                         status_gpu::press_queue,
                     ).chain().run_if(crate::shared::run::play_mode),
                     (
-                        armed_from_minimap.run_if(crate::shared::run::play_mode).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
-                        place_on_click.run_if(crate::shared::run::play_mode).run_if(resource_exists::<Aim>).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
-                    ).chain().distributive_run_if(crate::ui::ingame_menu::menu_closed),
+                        armed_from_minimap.run_if(crate::shared::run::play_mode).run_if(not(crate::shared::run::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
+                        place_on_click.run_if(crate::shared::run::play_mode).run_if(resource_exists::<Aim>).run_if(not(crate::shared::run::cutscene_running)).run_if(crate::shared::text_entry::game_input_free),
+                    ).chain().distributive_run_if(crate::shared::run::menu_closed),
                     armed_cursor.run_if(resource_exists::<Aim>)
-                        .run_if(not(crate::ui::presentation::cutscene_running))
+                        .run_if(not(crate::shared::run::cutscene_running))
                         .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
-                        .run_if(crate::ui::ingame_menu::menu_closed)
+                        .run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free),
-                    ghost::update_ghost.run_if(crate::ui::ingame_menu::menu_closed),
-                    ghost::tint_ghost,
+                    ghost::update_ghost.run_if(crate::shared::run::menu_closed),
+                    crate::render::ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
-                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::update, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
+                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::update, crate::render::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
                 )
                     .chain()
                     .in_set(GameSet::Ui)
@@ -334,13 +336,13 @@ impl Plugin for HudPlugin {
                     .chain()
                     .in_set(GameSet::Ui)
                     .after(stock::refresh)
-                    .after(super::gui_sprites::paint),
+                    .after(crate::render::gui_sprites::paint),
             );
     }
 }
 
 /// Copy the game's view, player, selection and content into the feed.
-pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<instance_names::InstanceNames>>, strings: Option<Res<crate::ui::i18n::Strings>>, mut feed: ResMut<HudFeed>) {
+pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<crate::shared::instance_names::InstanceNames>>, strings: Option<Res<crate::shared::i18n::Strings>>, mut feed: ResMut<HudFeed>) {
     feed.view = link.curr().clone();
     feed.names = names.map(|n| n.clone()).unwrap_or_default();
     feed.player = link.player();
@@ -390,7 +392,7 @@ fn refresh(
     feed: Res<HudFeed>,
     layout: Res<HudLayoutRes>,
     config: Res<HudConfig>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     mut state: ResMut<HudState>,
     mut strip: Query<(Entity, &mut Node, Option<&Children>), (With<ResourceStrip>, Without<InfoPanel>, Without<GridPanel>)>,
     mut info_panel: Query<(Entity, &mut Node, Option<&Children>), (With<InfoPanel>, Without<ResourceStrip>, Without<GridPanel>)>,
@@ -569,16 +571,16 @@ fn build_hotkey_act(
     stock: Option<&stock::StockState>,
     state: &HudState,
     keys: &ButtonInput<KeyCode>,
-    bindings: &crate::input::keys::KeyBindings,
-    build_keys: Option<&crate::input::input_map::BuildKeys>,
+    bindings: &crate::shared::keys::KeyBindings,
+    build_keys: Option<&crate::shared::keys::BuildKeys>,
 ) -> Option<Act> {
-    use crate::input::keys::Action;
+    use crate::shared::keys::Action;
     let profile = feed.content.as_deref()?.profile();
     let builder = model::builder(feed).filter(|_| commands::shared(feed).build)?;
     if !build_keys.is_some_and(|build| build.take(Action::BuildMenu, bindings, profile)) && bindings.game_just_pressed(Action::BuildMenu, profile, keys) {
         return Some(if state.page == Page::Build { Act::Back } else { Act::OpenBuild });
     }
-    (state.page == Page::Build && crate::input::keys::plain_modifiers(keys) && build_hotkeys::source(stock, feed).is_none())
+    (state.page == Page::Build && crate::shared::keys::plain_modifiers(keys) && build_hotkeys::source(stock, feed).is_none())
         .then(|| model::build_item_hotkey(feed, builder, |key| keys.just_pressed(key)))
         .flatten()
 }
@@ -590,11 +592,11 @@ fn press(
     cells: Query<&GridCell>,
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    bindings: Option<Res<crate::input::keys::KeyBindings>>,
+    bindings: Option<Res<crate::shared::keys::KeyBindings>>,
     (menu, scene, profile, windows, capture, doubles, withheld): (
-        Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+        Option<Res<crate::shared::run::InGameMenu>>,
         Option<Res<crate::shared::run::MenuSceneOpen>>,
-        Option<Res<crate::ui::profile::UiProfile>>,
+        Option<Res<crate::shared::ui_profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
         Option<Res<crate::input::input_map::DoubleClicks>>,
@@ -605,9 +607,9 @@ fn press(
         Option<Res<stock::StockState>>,
         Option<Res<avatar::ChoiceState>>,
         Option<Res<ButtonInput<MouseButton>>>,
-        Option<Res<crate::input::hover::HoveredUnit>>,
+        Option<Res<crate::shared::selection::HoveredUnit>>,
         Option<Res<crate::ui::ingame_menu::PlayerPause>>,
-        Option<Res<crate::input::input_map::BuildKeys>>,
+        Option<Res<crate::shared::keys::BuildKeys>>,
     ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
@@ -624,7 +626,7 @@ fn press(
         clicks.read().for_each(drop);
         return;
     }
-    use crate::input::keys::Action;
+    use crate::shared::keys::Action;
     let command_profile = feed.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
     let hotkeys = (scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open))
         .then_some(keys.as_deref().zip(bindings.as_deref())).flatten();
@@ -931,13 +933,13 @@ fn press(
             issue_command(order, &mut queue, &mut issued, &mut targets);
         }
     }
-    if (command_profile == sta_content::Profile::Sta1Classic || profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1))
+    if (command_profile == sta_content::Profile::Sta1Classic || profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1))
         && scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open)
         && let Some(keys) = keys.as_deref()
     {
         let hotkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
         for (index, key) in hotkeys.into_iter().enumerate() {
-            if !crate::input::keys::plain_modifiers(keys) || !keys.just_pressed(key) { continue; }
+            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) { continue; }
             let Some(button) = stock::a1::speed::buttons(&feed, None).into_iter()
                 .find(|b| b.cell == stock::a1::speed::RAIL_BASE + index && b.look == model::Look::Ready) else { continue };
             let position = match button.act {
@@ -1015,14 +1017,14 @@ fn place_on_click(
     mut queue: ResMut<CommandQueue>,
     mut issued: MessageWriter<OrderIssued>,
     units: Targetable,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut targets: ResMut<OrderTargets>,
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
     (profile, strings, minimap, stock, where_point): (
-        Option<Res<crate::ui::profile::UiProfile>>,
-        Option<Res<crate::ui::i18n::Strings>>,
+        Option<Res<crate::shared::ui_profile::UiProfile>>,
+        Option<Res<crate::shared::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
         Option<Res<stock::StockState>>,
         Option<Res<crate::input::where_point::WherePoint>>,
@@ -1146,8 +1148,8 @@ fn place_build(
     issued: &mut MessageWriter<OrderIssued>,
     targets: &mut OrderTargets,
     notices: &mut MessageWriter<Notice>,
-    profile: Option<&crate::ui::profile::UiProfile>,
-    strings: Option<&crate::ui::i18n::Strings>,
+    profile: Option<&crate::shared::ui_profile::UiProfile>,
+    strings: Option<&crate::shared::i18n::Strings>,
 ) {
     if !ghost::affordable(feed, armed) {
         let text = stock::a1::costs::refusal(feed, profile, strings, armed.what)
@@ -1223,8 +1225,8 @@ fn armed_from_minimap(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     stock: Option<Res<stock::StockState>>,
     where_point: Option<Res<crate::input::where_point::WherePoint>>,
 ) {
@@ -1342,7 +1344,7 @@ fn armed_cursor(
     pointer: Res<HudPointer>,
     feed: Res<HudFeed>,
     units: Targetable,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
@@ -1964,7 +1966,7 @@ mod target_tests {
 
     #[test]
     fn stock_a2_repair_and_priority_repair_both_dispatch_directly() {
-        use crate::input::keys::KeyBindings;
+        use crate::shared::keys::KeyBindings;
         let mut feed = feed(&[1]);
         let fake = feed.content.take().unwrap();
         let mut builder = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
@@ -2109,7 +2111,7 @@ mod target_tests {
         let (orders, ids) = target_order(&f, TargetMode::Move, None, Some(to)).unwrap();
         assert_eq!(ids, [EntityId(1), EntityId(2)]);
         assert_eq!(orders, [Order::Move { units: vec![EntityId(1), EntityId(2)], to, queue: false, mode: None }]);
-        let mut cache = OrderTargets::default();
+        let mut cache = crate::shared::selection::OrderTargets::default();
         for order in &orders { record_move_target(&mut cache, order); }
         assert_eq!(cache.0.get(&EntityId(1)), Some(&to));
         assert_eq!(cache.0.get(&EntityId(2)), Some(&to));
@@ -2328,7 +2330,7 @@ mod target_tests {
 
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[3].flags = UnitFlags::SELECTABLE;
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).visibility = vec![(PlayerId(1), vec![EntityId(1)])];
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(1))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(1))));
         // An enemy the player does not see is not under the pointer: the click is on open space, an attack at the
         // point (#1151), and the cursor says so.
         app.world_mut().run_system_once(armed_cursor).unwrap();
@@ -2462,7 +2464,7 @@ mod target_tests {
     fn minimap_app(feed: HudFeed, state: HudState) -> App {
         let mut app = click_app(feed, state, 0.0);
         app.add_message::<crate::ui::radar::RadarClick>()
-            .init_resource::<crate::input::keys::KeyBindings>()
+            .init_resource::<crate::shared::keys::KeyBindings>()
             .add_systems(Update, armed_from_minimap);
         app
     }
@@ -2592,9 +2594,9 @@ mod target_tests {
         let mut app = click_app(f, HudState { placing: Some(armed), ..Default::default() }, 0.0);
         configure_sets(&mut app);
         app.add_message::<crate::ui::radar::RadarClick>()
-            .init_resource::<crate::input::keys::KeyBindings>()
+            .init_resource::<crate::shared::keys::KeyBindings>()
             .init_resource::<crate::input::where_point::WherePoint>()
-            .init_resource::<crate::ui::presentation::CineractiveState>()
+            .init_resource::<crate::shared::run::CineractiveState>()
             .insert_resource(Selection(vec![id]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(sta_sim::command::LocalRouter::new()), PlayerId(0)))
             .add_systems(Update, (crate::input::orders::radar_order.in_set(GameSet::Input), armed_from_minimap.in_set(GameSet::Ui)));
@@ -2612,7 +2614,7 @@ mod target_tests {
         let mut f = feed(&[1]);
         Arc::make_mut(&mut f.view).visibility = vec![(PlayerId(1), vec![EntityId(1), EntityId(4)])];
         let mut app = click_app(f, HudState { targeting: Some(TargetMode::Attack), ..Default::default() }, 0.0);
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(1))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(1))));
         app.world_mut().spawn((SimEntity(EntityId(4)), SelectRadius(10.0), GlobalTransform::default()));
         app.world_mut().spawn((SimEntity(EntityId(5)), SelectRadius(10.0), GlobalTransform::from(Transform::from_xyz(0.0, 50.0, 0.0))));
         app.world_mut().run_system_once(armed_cursor).unwrap();
@@ -2721,27 +2723,27 @@ mod target_tests {
     fn armed_cursor_update_obeys_input_capture_guards() {
         let mut app = click_app(feed(&[1]), HudState { targeting: Some(TargetMode::Move), ..Default::default() }, 1000.0);
         app.add_systems(Update, armed_cursor
-            .run_if(not(crate::ui::presentation::cutscene_running))
-            .run_if(crate::ui::ingame_menu::menu_closed)
+            .run_if(not(crate::shared::run::cutscene_running))
+            .run_if(crate::shared::run::menu_closed)
             .run_if(crate::shared::text_entry::game_input_free));
         let name = |app: &App| app.world().resource::<crate::ui::cursor::WantedCursor>().0;
         app.update();
         assert_eq!(name(&app), "c_move");
-        let menu = crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() };
+        let menu = crate::shared::run::InGameMenu { open: true, ..Default::default() };
         app.insert_resource(menu);
         app.world_mut().resource_mut::<crate::ui::cursor::WantedCursor>().0 = crate::ui::cursor::DEFAULT;
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
-        app.world_mut().resource_mut::<crate::ui::ingame_menu::InGameMenu>().open = false;
+        app.world_mut().resource_mut::<crate::shared::run::InGameMenu>().open = false;
         app.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
         app.world_mut().resource_mut::<crate::shared::text_entry::CheatInput>().open = false;
-        let cine = crate::ui::presentation::CineractiveState { on: true, ..Default::default() };
+        let cine = crate::shared::run::CineractiveState { on: true, ..Default::default() };
         app.insert_resource(cine);
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         app.update();
         assert_eq!(name(&app), "c_move");
     }

@@ -10,10 +10,10 @@ use sta_sim::world::EntityKind;
 use sta_vfs::Vfs;
 
 use super::{StockState, layout::StockLayout};
-use crate::input::hover::HoveredUnit;
-use crate::ui::gui_sprites::GuiImage;
+use crate::shared::selection::HoveredUnit;
+use crate::render::gui_sprites::GuiImage;
 use crate::ui::hud::model::HudFeed;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::Theme;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,7 +385,7 @@ fn energy_text(profile: Profile, unit: &UnitView, def: &UnitDef) -> Option<Strin
     percent(i128::from(now.to_bits()), i128::from(max.to_bits()))?;
     let energy = SpecialEnergy { now, max, class_max: def.special_energy_max, rate: def.special_energy_rate };
     let local = |key: &str| {
-        let text = crate::ui::i18n::tr(key);
+        let text = crate::shared::i18n::tr(key);
         (text != key).then_some(text)
     };
     special_energy_text(special_energy_display_mode(profile, def), energy, &local, percent_sign(Some(profile)))

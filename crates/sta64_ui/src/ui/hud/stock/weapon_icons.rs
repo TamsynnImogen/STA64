@@ -7,7 +7,8 @@ use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
 use super::super::{HudFeed, model::{HudTechState, tech_state}};
 use super::{StockLayout, node};
-use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
+use crate::ui::notices::Tooltip;
+use crate::render::gui_sprites::GuiImage;
 
 /// Consecutive weapon entries retain their one-based ODF labels, including after
 /// unresolved weapons. A2FOExtensions can author as many as 128 icon positions.
@@ -170,10 +171,10 @@ pub(super) fn spawn(
         // The native icon names this ordered fallback (read from the executable, static).
         image.names.push("systemicon_default".to_owned());
         let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-        let mut tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(tip));
+        let mut tooltip = Tooltip::new(crate::shared::i18n::tooltip_key(tip));
         // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
         if let Some(verbose) = weapon.raw.str("verboseTooltip") {
-            tooltip = tooltip.verbose(crate::ui::i18n::tooltip_key(verbose));
+            tooltip = tooltip.verbose(crate::shared::i18n::tooltip_key(verbose));
         }
         commands.spawn((
             node(icon_rect(display, size, position)),
