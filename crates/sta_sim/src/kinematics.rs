@@ -693,7 +693,7 @@ impl Sim {
                 // `warp_shape`: one that was at warp first leaves it the normal way (measured).
                 let shaped = warp_shape(db, u) && (u.speed > u.stats.max_speed || self.approach_warp.phase(u.id).is_some());
                 let shift = if shaped {
-                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
+                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius());
                     leave_step(&mut self.approach_warp, u, self.clock, radius, true)
                 } else {
                     Fixed::ZERO
@@ -804,7 +804,7 @@ impl Sim {
                 (Some(p), plan) => a1::step(u, p, queued, plan, pace),
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
-                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
+                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius());
                     step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan, &mut self.approach_warp, self.clock, radius);
                 }
                 (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan),

@@ -185,6 +185,11 @@ impl Sim {
         self.content.as_ref().and_then(|db| db.unit(def)).map_or(Fixed::ZERO, |d| d.radius)
     }
 
+    /// The class radius of a definition ([`sta_content::UnitDef::class_radius`]; zero without one).
+    pub(crate) fn class_radius(&self, def: sta_core::ContentKey) -> Fixed {
+        self.content.as_ref().and_then(|db| db.unit(def)).map_or(Fixed::ZERO, |d| d.class_radius())
+    }
+
     pub(crate) fn obstacles(&self) -> Vec<Obstacle> {
         self.obstacles_with_planner_bounds(false)
     }

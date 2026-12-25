@@ -2117,9 +2117,9 @@ impl Sim {
             return Err(SnapshotError::Corrupt("attack warp entity is not a craft".into()));
         }
         // A ramp the rules cannot have made is refused: too long, a shift below zero or beyond
-        // what the craft's hull allows, or begun after this snapshot was taken.
-        let hull = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.radius);
-        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
+        // what the craft's class radius allows, or begun after this snapshot was taken.
+        let radius = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.class_radius());
+        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, radius(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
         if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {

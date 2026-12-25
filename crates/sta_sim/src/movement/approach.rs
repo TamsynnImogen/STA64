@@ -586,7 +586,7 @@ fn goal_gap() -> Fixed {
 }
 
 /// The engine's warp lead: drop out of warp when the goal is nearer than
-/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `k` the stretch factor ([`stretch`]; read
+/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `R` the class radius and `k` the stretch factor ([`stretch`]; read
 /// from the executable, static).
 pub(crate) fn warp_lead(vw: Fixed, vi: Fixed, r: Fixed) -> Fixed {
     let k = stretch(vw, vi);
@@ -857,6 +857,8 @@ impl Sim {
             // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
             let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
             let r_own = def.radius;
+            // Warp measures by the class radius (read from the executable, static).
+            let r_warp = def.class_radius();
             let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
             let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
             let centre = (dx * dx + dz * dz).sqrt();
@@ -959,7 +961,7 @@ impl Sim {
                 // from the executable, static; a craft at warp follows a new line at warp: measured).
                 let on_line = aligned || (shape && warp);
                 let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && plan.cap.is_none() && on_line
-                    && to_goal >= warp_lead(vw, vi, r_own) && !gravity.suppresses(u.pos, r_own) && self.warp_gates_pass(u, caps);
+                    && to_goal >= warp_lead(vw, vi, r_warp) && !gravity.suppresses(u.pos, r_warp) && self.warp_gates_pass(u, caps);
                 let still_braking = phase == Some(WARP_OUT) && (u.speed > vi || self.approach_warp.ramp(id).is_some());
                 warp = if warp { can } else { can && (far || missile_warp) && up_to_warp_speed(u) && !still_braking };
                 // LUA-31: a keyed craft's warp speed below impulse caps the aligned far leg.

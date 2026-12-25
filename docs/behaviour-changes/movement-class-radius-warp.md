@@ -1,0 +1,14 @@
+# PR #0: Warp and wormholes measure ships by the class radius
+
+The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 took the model's unpadded bounding circle. It can be larger or smaller than that circle.
+
+Evidence grade: read from the executable, static; the hooks do not patch these routines (one of them gets a sound setting only), and Roots' own executable does not differ in them. Not measured. Armada I and Native do not change.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Entering and leaving warp: length of the ramp and the extra way over it | Sta2Classic, Fo3, FleetOps4, Fo4 | By the model's bounding circle | By the class radius | The engine's one object radius |
+| Distance before the goal at which a ship leaves warp, on a move and on an attack | the same | By the model's bounding circle | By the class radius | As above |
+| A planet's field that stops warp, and the way the planner keeps from it | the same | Field radius plus the ship's bounding circle | Field radius plus the ship's class radius | As above |
+| Distance at which a ship joins a wormhole's queue | the same | Twice both bounding circles, plus the turning reach | Twice both class radii, plus the turning reach | As above |
+| Where a ship comes out of a wormhole | the same | Ahead by twice (the larger of `ScaleEffectRange` and the ship's own circle, plus that circle) | Ahead by twice (the larger of `ScaleEffectRange` and the wormhole's class radius, plus the ship's) | The engine compares with the wormhole's size, not the ship's |
+| How high the way through a wormhole rises half way | the same | Twice the ship's bounding circle | The wormhole's class radius plus the ship's | As above |

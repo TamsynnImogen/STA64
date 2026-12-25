@@ -1449,3 +1449,57 @@ fn roots_routes_no_zero_warning_craft_through_a_gate_but_a_move_onto_it_still_en
         assert_eq!(crate::context::gate_action_on_offer(Some(&d), &view, &[drone]), !roots, "{profile:?}");
     }
 }
+
+/// Armada II family: a craft joins a gate's queue within its turning reach plus twice both class radii, and comes out
+/// twice the larger of `ScaleEffectRange` and the gate's class radius plus its own ahead, from every side and whichever
+/// of the class radius and the hull circle is the larger. Before: the hull circles, and the craft's in place of the gate's
+/// on the way out.
+#[test]
+fn a_gate_is_entered_and_left_by_the_class_radii_from_every_side() {
+    let far = (6000, 6000);
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        for (gate, own, hulls) in [(80, 25, (10, 40)), (20, 60, (90, 30))] {
+            let fake = db_of(profile, false);
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons().cloned() {
+                b = b.weapon(w);
+            }
+            for mut u in fake.units().cloned() {
+                match u.odf.as_str() {
+                    "fx_gate" => {
+                        (u.radius, u.build_radius) = (Fixed::from_int(hulls.0), Fixed::from_int(gate));
+                        u.wormhole_transit.scale_effect_range = Some(Fixed::from_int(50));
+                    }
+                    "fx_cruiser" => (u.radius, u.build_radius) = (Fixed::from_int(hulls.1), Fixed::from_int(own)),
+                    _ => {}
+                }
+                b = b.unit(u);
+            }
+            let db = Arc::new(b.build().unwrap());
+            for (x, z) in [(1500, 0), (1100, 1100), (0, 1500), (-1100, 1100), (-1500, 0), (-1100, -1100), (0, -1500), (1100, -1100)] {
+                let tag = format!("{profile:?}, gate {gate}, craft {own}, from ({x}, {z})");
+                let (mut sim, a, b) = world_of(&db, &[(0, 0), far], &[]);
+                for other in [a, b] {
+                    sim.despawn(other, None);
+                }
+                let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(x, z), (Fixed::ONE, Fixed::ZERO)).unwrap();
+                let reach = sim.unit(ship).unwrap().stats.too_close_to_turn.to_f32() + 2.0 * (gate + own) as f32;
+                sim.step(&[move_order(PlayerId(1), 1, vec![ship], v(0, 0))]);
+                let (mut joined, mut through) = (None, false);
+                for _ in 0..30 * 60 {
+                    let (px, pz) = pos(&sim, ship);
+                    let out = sim.step(&[]);
+                    if joined.is_none() && out.view.transit(ship).is_some() {
+                        joined = Some(px.hypot(pz));
+                    }
+                    through |= out.events.iter().any(|e| matches!(e, SimEvent::WormholeTransported { craft, .. } if *craft == ship));
+                }
+                let joined = joined.unwrap_or_else(|| panic!("{tag}: never joined"));
+                assert!(joined < reach + 10.0 && joined > reach - 10.0, "{tag}: joined at {joined}, the reach is {reach}");
+                let (px, pz) = pos(&sim, ship);
+                let (out, want) = ((px - far.0 as f32).hypot(pz - far.1 as f32), 2.0 * (gate.max(50) + own) as f32);
+                assert!(through && (out - want).abs() < 15.0, "{tag}: out at {out}, the exit is {want} long");
+            }
+        }
+    }
+}

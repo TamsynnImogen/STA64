@@ -393,8 +393,8 @@ impl Sim {
         for &(id, gate, _) in goers {
             let Some(g) = self.units.get(gate) else { continue };
             let Some(u) = self.units.get(id) else { continue };
-            let radius = self.full_radius(u.def);
-            let reach = if a2 { (self.full_radius(g.def) + radius) * Fixed::from_int(2) } else { out };
+            let radii = self.class_radius(g.def) + self.class_radius(u.def);
+            let reach = if a2 { radii * Fixed::from_int(2) } else { out };
             if u.flags.contains(UnitFlags::DYING) || (a2 && !u.mobile())
                 || flat_distance(u.pos, g.pos) > u.stats.too_close_to_turn + reach
             {
@@ -403,7 +403,7 @@ impl Sim {
             let (from, heading, plane) = (u.pos, u.heading, u.pos.y);
             let centre = if a2 { g.pos } else { self.gate_centre(gate, plane).expect("live gate") };
             let post = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post);
-            let spline = if a2 { Spline::a2_entry(from, heading, centre, radius) } else { Spline::entry(from, heading, centre) };
+            let spline = if a2 { Spline::a2_entry(from, heading, centre, radii) } else { Spline::entry(from, heading, centre) };
             self.wormhole_transit.transits.insert(id, Transit { gate, phase: Phase::Entering, t: Fixed::ZERO, spline, centre, heading, plane, post });
             if let Some(u) = self.units.get_mut(id) {
                 u.target = None;
@@ -698,14 +698,17 @@ impl Sim {
     /// near the arrival heading. Reserve ends for ships already going out.
     fn stock_a2_exit(&self, id: EntityId, partner: EntityId, plane: Fixed, heading: (Fixed, Fixed)) -> Option<(Vec3, Spline, (Fixed, Fixed))> {
         let centre = self.units.get(partner)?.pos;
-        let radius = self.full_radius(self.units.get(id)?.def);
-        let tangent = self.gate_params(partner).scale_range.max(radius) + radius;
+        let gate = self.class_radius(self.units.get(partner)?.def);
+        let own = self.class_radius(self.units.get(id)?.def);
+        // The larger of the gate's `ScaleEffectRange` and its class radius, plus the craft's (read from the
+        // executable, static).
+        let tangent = self.gate_params(partner).scale_range.max(gate) + own;
         let dist = tangent * Fixed::from_int(2);
         let on_plane = Vec3 { y: plane, ..centre };
         let ahead = Vec3 { x: centre.x + heading.0 * dist, z: centre.z + heading.1 * dist, ..on_plane };
         let to = self.free_exit_spot(id, on_plane, Some(ahead))?;
         let heading = crate::world::unit_heading((to.x - centre.x, to.z - centre.z));
-        Some((centre, Spline::a2_exit(centre, to, heading, tangent, radius), heading))
+        Some((centre, Spline::a2_exit(centre, to, heading, tangent, gate + own), heading))
     }
 
     /// Armada I: send `id` through `gate`, carrying `post` (its order replaced by a move onto the

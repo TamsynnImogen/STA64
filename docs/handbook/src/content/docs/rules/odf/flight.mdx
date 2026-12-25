@@ -9,6 +9,8 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/movement.rs
+  - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_sim/src/wormholes.rs
   - crates/sta_content/src/rules.rs
   - crates/sta64/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
@@ -70,6 +72,18 @@ the outline as well as the station's footprint (see
 A station whose model cannot be read is a circle round its origin, or its
 footprint box where the station-rotation option is on. In Armada I and
 Native every station keeps the circle.
+
+## Object size at warp and at wormholes
+
+In Armada II and the Fleet Operations profiles a ship's size for warp is the
+radius of its shield ellipsoid: the model's box, grown until the model fits,
+plus `shieldPad`. A larger radius makes the ship jump further forward as it
+enters and leaves warp, leave warp earlier before its goal, and lose warp
+further out from a planet. At a wormhole both sizes count, the ship's and the
+wormhole's: the ship joins the queue within twice their sum (plus its
+`tooCloseToTurn`), and it comes out twice as far as the larger of
+`ScaleEffectRange` and the wormhole's radius, plus its own. Armada I and Native
+use the model's own radius for warp, and no size at a wormhole.
 
 ## Move goals inside a stopped object
 
