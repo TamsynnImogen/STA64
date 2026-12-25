@@ -261,13 +261,15 @@ fn object_square(db: &ContentDb, unit: &sta_content::UnitDef, at: Vec3, heading:
 }
 
 /// The bounds of an existing object the client marks while a site is chosen: what keeps a site away from it, or a
-/// station's footprint where the object layer passes over it. `None`: it keeps no site away.
+/// station's footprint where the object layer passes over it, or the plain mark of a class that never blocks in any
+/// Armada II family game. `None`: it keeps no site away.
 pub fn marked_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
-    let blocks = obstacle(db, def, at, heading, MapDepth::Normal)?;
-    if blocks.body.is_none() && blocks.grid.is_none() {
+    let never = db.unit(def).is_some_and(|unit| crate::world::EntityKind::never_blocks(db.profile(), unit));
+    let blocks = obstacle(db, def, at, heading, MapDepth::Normal);
+    if !never && blocks.is_none_or(|by| by.body.is_none() && by.grid.is_none()) {
         return None;
     }
-    blocks.body.or_else(|| oriented_obstacle_bounds(db, def, at, heading))
+    blocks.and_then(|by| by.body).or_else(|| oriented_obstacle_bounds(db, def, at, heading))
 }
 
 /// Whether the match's map depth is the deep one under `rule`: the Armada II family's own
