@@ -72,6 +72,7 @@ fn authored(db: &ContentDb, view: &WorldView, id: EntityId, side: u8) -> bool {
 
 /// The craft and the authored sector a shot struck. The extension resolves them for every weapon with a shooter, one
 /// that ignores shields included; a blast or a shot whose shooter is gone goes to the craft's whole charge instead.
+/// INTERIM: a hit without damage counts too (whether the original runs its damage routine then is not established).
 pub(super) fn struck(ev: &SimEvent, db: &ContentDb, view: &WorldView) -> Option<(EntityId, u8)> {
     let &SimEvent::Hit { target, by, weapon, facing, .. } = ev else { return None };
     (by != target && by != EntityId::NONE && view.unit(by).is_some() && db.weapon(weapon).is_some() && authored(db, view, target, facing)).then_some((target, facing))
