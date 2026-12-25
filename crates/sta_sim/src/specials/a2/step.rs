@@ -170,7 +170,7 @@ impl Sim {
                     // The native drive sets a movement command at launch and
                     // stops on arrival. Use Stop for charge-up in STA64.
                     if to.is_none_or(|to| self.edit_position(shot.source, to)) {
-                        self.stop_for_transwarp(shot.owner, shot.source);
+                        self.give_stop(shot.owner, shot.source);
                     }
                 }
                 continue;
@@ -362,6 +362,11 @@ impl Sim {
             | A2Effect::HoloGenerator
             | A2Effect::TractorBeam(_) => return,
         };
+        if status.is_none() && matches!(rule.effect, A2Effect::Stock(StockSpecial::HoloEmitter))
+            && crate::specials::rules::hologram_hits_only_whom_it_disguises(db.profile())
+        {
+            return;
+        }
         if let Some(status) = status {
             self.specials.a2.record_effect(Effect {
                 target: id,

@@ -6,6 +6,7 @@ use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
 
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
+use crate::specials::rules::untargeted_area_launcher_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
@@ -50,6 +51,17 @@ const GROWING_FIELD_MIN_ENEMIES: usize = 3;
 fn growing_field_power_weight(profile: Profile) -> Fixed {
     if profile == Profile::Fo4 { Fixed::from_f64(0.2) } else { Fixed::from_f64(0.1) }
 }
+
+/// The hologram emitter needs at least this many assessed enemies (read from the executables, static; every
+/// Armada II family game).
+const HOLOGRAM_MIN_ENEMIES: usize = 3;
+/// The hologram emitter's score per point of the assessed enemies' summed `attackPower` (read from the executables,
+/// static; every Armada II family game, Roots too).
+const HOLOGRAM_POWER_WEIGHT: f64 = 0.1;
+
+/// The micro drain's score reaches its cap of 1 at this many assessed enemies (read from the executables, static;
+/// every Armada II family game).
+const MICRO_DRAIN_FULL_ENEMIES: i32 = 4;
 
 /// The repulsion wave's score per unit of the assessed enemies' to the allies' summed shields (read from
 /// the executable, static; every Armada II family game).
@@ -121,15 +133,25 @@ fn crew_fraction(unit: &Entity) -> Fixed {
 /// - The repulsion wave: none while the allies outnumber the enemies, otherwise the enemies' summed
 ///   shield points over the allies' times [`REPULSION_WAVE_SHIELD_WEIGHT`] (no allied shields: the
 ///   highest score).
+/// - The hologram emitter: at least [`HOLOGRAM_MIN_ENEMIES`] enemies, then their summed `attackPower` times
+///   [`HOLOGRAM_POWER_WEIGHT`], plus a random part ([`hologram_draw`]).
+/// - The micro drain: [`micro_drain_score`].
 fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mut crate::Rng) -> Option<Fixed> {
     let shields = |units: &[&Entity]| units.iter().fold(Fixed::ZERO, |sum, unit| sum + shield_points(unit, false).0);
+    let power = || combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
     let score = match effect {
+        A2Effect::Stock(StockSpecial::HoloEmitter) => {
+            if combat.enemies.len() < HOLOGRAM_MIN_ENEMIES {
+                return None;
+            }
+            power() * Fixed::from_f64(HOLOGRAM_POWER_WEIGHT) + hologram_draw(rng)
+        }
+        A2Effect::MicroDrain { .. } => micro_drain_score(combat),
         A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. }) => {
             if combat.enemies.len() < GROWING_FIELD_MIN_ENEMIES {
                 return None;
             }
-            combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit))
-                * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
+            power() * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
         }
         A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }) => {
             if combat.allies.len() > combat.enemies.len() {
@@ -146,8 +168,24 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mu
 /// equal steps, drawn anew each time a weapon ready to fire is scored, once per unit candidate where it
 /// has any (read from the executables, static; every Armada II family game).
 pub(super) fn growing_field_draw(rng: &mut crate::Rng) -> Fixed {
+    score_draw(rng, 4)
+}
+
+/// The random part of the hologram emitter's score: from zero to a half inclusive, drawn as [`growing_field_draw`]
+/// is.
+pub(super) fn hologram_draw(rng: &mut crate::Rng) -> Fixed {
+    score_draw(rng, 2)
+}
+
+/// A draw from zero to `1 / part` inclusive, in 100,000 equal steps.
+fn score_draw(rng: &mut crate::Rng, part: i32) -> Fixed {
     const STEPS: u64 = 100_000;
-    Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(4 * STEPS as i32)
+    Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(part * STEPS as i32)
+}
+
+/// The micro drain's score: the assessed enemies over [`MICRO_DRAIN_FULL_ENEMIES`], at most 1.
+fn micro_drain_score(combat: &Situation<'_>) -> Fixed {
+    (Fixed::from_int(combat.enemies.len() as i32) / Fixed::from_int(MICRO_DRAIN_FULL_ENEMIES)).min(Fixed::ONE)
 }
 
 /// The score of a special that only does damage: its base damage per point of special energy a shot costs,
@@ -169,13 +207,14 @@ fn enemy_centre(units: &[&Entity]) -> Vec3 {
     Vec3 { x: sum.0 / n, y: sum.1 / n, z: sum.2 / n }
 }
 
-/// Armada II family: a location special first asks that the nearest assessed enemy, surface to surface,
-/// is within the weapon's `range`, unless the weapon targets allied craft (read from the executable,
-/// static). No assessed enemy: never.
+/// Armada II family: a location special needs an assessed enemy, and one in reach ([`nearest_in_reach`]).
 fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, closest: Option<&Entity>) -> bool {
-    if combat.enemies.is_empty() {
-        return false;
-    }
+    !combat.enemies.is_empty() && nearest_in_reach(db, combat, weapon, closest)
+}
+
+/// Armada II family: a special scored without a unit target first asks that the nearest assessed enemy, surface to
+/// surface, is within the weapon's `range`, unless the weapon targets allied craft (read from the executable, static).
+fn nearest_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, closest: Option<&Entity>) -> bool {
     if weapon.base.targets.allied_craft == Some(true) {
         return true;
     }
@@ -314,7 +353,12 @@ impl Sim {
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
-            return self.immediate_utility(db, combat, weapon, rule.effect, energy).map(|score| (score, Target::None));
+            if weapon.area_launcher && untargeted_area_launcher_asks_reach(db.profile())
+                && !nearest_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2])
+            {
+                return None;
+            }
+            return self.immediate_utility(db, combat, weapon, rule.effect, energy, rng).map(|score| (score, Target::None));
         }
         // Armada II family: a weapon that needs a target and sets `AItargetLocation` is scored only
         // without a unit target and fired at the position its effect's score gives; its unit picks are
@@ -424,8 +468,8 @@ impl Sim {
                 }
             }
             A2Effect::Damage if scores_damage_specials(db.profile()) => damage_per_energy(weapon)?,
-            // Armada II family: the growing-field cannon and the repulsion wave score the situation
-            // and not the unit (read from the executable, static).
+            // Armada II family: these effects score the situation and not the unit (read from the
+            // executable, static).
             effect if !armada_one => area_score(db, combat, effect, rng)?,
             _ => return None,
         };
@@ -524,7 +568,7 @@ impl Sim {
                     && self.in_nebula_at(enemy.pos))
                 .map(|enemy| (NEBULA_FLUX_SCORE, Target::Point(enemy.pos)));
         }
-        // The growing-field cannon and the repulsion wave fire at the mean position of the assessed enemies.
+        // These fire at the mean position of the assessed enemies.
         area_score(db, combat, effect, rng).map(|score| (score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
@@ -560,7 +604,7 @@ impl Sim {
         Some((score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
-    fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed) -> Option<Fixed> {
+    fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed, rng: &mut crate::Rng) -> Option<Fixed> {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let n = Fixed::from_int(combat.enemies.len() as i32);
         let enemy_power = || combat.enemies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
@@ -569,7 +613,8 @@ impl Sim {
             A2Effect::Regeneration(_) if energy >= Fixed::from_int(100)
                 && self.recently_attacked_for_special(combat.caster)
                 && shield_ratio(combat.caster, armada_one) <= Fixed::from_f64(0.5) => Fixed::ONE,
-            A2Effect::MicroDrain { .. } => (n / Fixed::from_int(4)).min(Fixed::ONE),
+            A2Effect::MicroDrain { .. } => micro_drain_score(combat),
+            A2Effect::Stock(StockSpecial::HoloEmitter) if !armada_one => area_score(db, combat, effect, rng)?,
             // Roots: a shield remodulation that needs no target scores the caster itself, as the
             // targeted one scores its target (read from the Roots executable, static). The other games
             // would score a missing unit; STA64 never casts it there.
