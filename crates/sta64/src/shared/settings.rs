@@ -164,6 +164,7 @@ impl Settings {
         })
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests read a switch by its key"))]
     pub fn flag(&self, k: SettingKey) -> Option<bool> {
         Some(match k {
             SettingKey::Fullscreen => self.fullscreen,
