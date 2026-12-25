@@ -250,7 +250,7 @@ fn series(path: Path, camera: Camera) -> Option<Vec<Vec<u8>>> {
         .get_sub_app(bevy::render::RenderApp)
         .and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
         .or_else(|| app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter ({})", adapter.name);
         return None;
     }
@@ -339,7 +339,7 @@ fn nodes_are_drawn_byte_equal_to_the_reference_path_on_gpu_from_four_cameras() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let _ = TABLE;
     let lit = |f: &Vec<u8>| f.chunks(4).filter(|p| p[0] > 8 || p[1] > 8 || p[2] > 8).count();
     // Every frame of every camera is compared before the test fails, so a failure names them all.
@@ -576,7 +576,7 @@ fn view_series(path: Path, camera: Camera, extras: Extras) -> Option<ViewSeries>
         app.update();
     }
     let adapter = app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()).or_else(|| app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter ({})", adapter.name);
         return None;
     }
@@ -661,7 +661,7 @@ fn boards_a_view_sees_are_drawn_byte_equal_to_the_reference_path_from_two_camera
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let extras = Extras { crowd: 60, crossing: true, ..Extras::NONE };
     let lit = |f: &Vec<u8>| f.chunks(4).filter(|p| p[0] > 8 || p[1] > 8 || p[2] > 8).count();
     let mut differing = Vec::new();
@@ -707,7 +707,7 @@ fn co_located_boards_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     for camera in [Camera::Stock, Camera::DepthPrepass4x] {
         for crowd in [0usize, 7, 31, 60, 150, 300, 700, 2000] {
             let extras = Extras { crowd, pairs: true, ..Extras::NONE };
@@ -743,7 +743,7 @@ fn the_new_path_without_the_mark_or_with_it_late_differs_from_the_reference_on_g
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let base = Extras { crowd: 60, crossing: true, ..Extras::NONE };
     for camera in [Camera::Stock, Camera::DepthPrepass4x] {
         let Some((oa, ob, _)) = view_series(Path::Reference, camera, base) else { return };
@@ -773,7 +773,7 @@ fn staged_co_located_pairs_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let lit = |f: &Vec<u8>| f.chunks(4).filter(|p| p[0] > 8 || p[1] > 8 || p[2] > 8).count();
     for camera in [Camera::Stock, Camera::DepthPrepass4x] {
         for crowd in [0usize, 80, 400, 1200] {
@@ -816,7 +816,7 @@ fn a_path_that_writes_one_frame_late_is_not_byte_equal_to_the_reference_on_gpu()
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let Some(old) = series(Path::Reference, Camera::Stock) else { return };
     let Some(late) = series(Path::Late, Camera::Stock) else { return };
     let differing = old.iter().zip(&late).filter(|(a, b)| a != b).count();

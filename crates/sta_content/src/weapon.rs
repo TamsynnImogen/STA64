@@ -26,6 +26,7 @@
 
 mod muzzle_flash;
 pub use muzzle_flash::MuzzleFlash;
+pub use ordnance_effect::OrdnanceEffect;
 
 use sta_core::Fixed;
 use sta_odf::Odf;
@@ -34,6 +35,7 @@ use crate::def::{A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, 
 use crate::odf::{numbered, stem, Reader};
 use crate::Warning;
 
+mod ordnance_effect;
 mod specials;
 
 use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher, regeneration_rate};
@@ -797,6 +799,13 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     d.area_launcher = is_area_launcher(&own);
     let max_targets = |r: &mut Reader| r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32);
+    if profile.is_armada2() && let (Some(ord), Some(class)) = (ordnance, ord_class.as_deref()) {
+        let ord_file = format!("{}.odf", odf.str("ordName").map(stem).unwrap_or_default());
+        // A special weapon's own reader warns of a bad value.
+        let mut heard = Vec::new();
+        let warnings = if d.base.special == Some(true) { &mut heard } else { &mut *r.warnings };
+        d.ordnance_effect = OrdnanceEffect::read(ord, class, &ord_file, warnings);
+    }
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
     // into its scanner (read from the executables, static).

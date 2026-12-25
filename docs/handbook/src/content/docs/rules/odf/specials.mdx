@@ -42,6 +42,7 @@ sources:
   - crates/sta_sim/src/specials/a1/mines.rs
   - crates/sta_sim/src/specials/automatic.rs
   - crates/sta_sim/src/specials/rules.rs
+  - crates/sta_sim/src/specials/ordnance_effects.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
   - crates/sta_sim/src/sensors.rs
@@ -56,6 +57,25 @@ import StatusBadge from '../../../../components/StatusBadge.astro';
 <StatusBadge status="works" />
 
 Part of [ODF files](../). The key table is on that page.
+
+## Temporal weapons
+
+A weapon whose ordnance has `classLabel = "temporal"` holds every craft and
+station within the ordnance's `Radius` for `lifeSpan` seconds. In the Armada II
+family (`sta2classic`, `fo3`, `fleetops4`, `fo4`) it spares only the firing ship
+and its allies: neutral and cloaked craft are held too. Armada I holds enemies
+that are not cloaked.
+
+In the Armada II family everything of the held object's own stands still: it
+does not move, turn or drift, its special energy, shields and hull do not
+recover, its cloaking device neither engages nor disengages, no crew leaves or
+boards it, and a yard, repair ship, station or freighter does no work. Its
+weapons do not reload, its special weapons do not get ready again, a resource
+weapon pays nothing, and nobody pushes it aside. When the time is up it goes on
+where it was, at the speed it had. Orders, mission scripts
+and their timers, nebula effects and shots in flight run on. Other timed effects
+on the held craft, such as a chant or a disabled system, stand still in the
+original too; in STA64 they run on for now.
 
 ## Special weapons that move ships
 

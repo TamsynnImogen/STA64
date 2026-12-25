@@ -5,7 +5,7 @@
 //!   `$STA64_BENCH_OUT/marks`, in the bench's file format, as `render.menu.*` kinds.
 //! - The frame tests need a real GPU, so they are opt-in like the other frame tests: they
 //!   print `SKIP` and pass unless `STA64_GPU_TESTS=1`, and `sta64` exits 77 without a
-//!   hardware adapter. With `STA64_TEST_INSTALL` (and optionally `STA64_TEST_MOD`) set, one
+//!   hardware adapter. With an install variable (docs/GATED_TESTS.md) set, one
 //!   more frame test draws the scene over the install: its content, models and sky.
 
 use std::path::{Path, PathBuf};
@@ -104,7 +104,7 @@ fn differing(a: &Shot, b: &Shot) -> usize {
 }
 
 /// `None` when the test should skip.
-fn shoot(name: &str, install: Option<&str>, size: (usize, usize)) -> Option<(PathBuf, Output)> {
+fn shoot(name: &str, install: Option<&sta_testkit::Found>, size: (usize, usize)) -> Option<(PathBuf, Output)> {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU frame tests");
         return None;
@@ -116,11 +116,9 @@ fn shoot(name: &str, install: Option<&str>, size: (usize, usize)) -> Option<(Pat
         .env("STA64_BENCH_OUT", &dir)
         // At 6 s the camera goes to the Klingons; by 20 s the last ship has decloaked.
         .env("STA64_MENU_VIEWS", "klingon@6");
-    if let Some(root) = install {
-        c.arg("--install-root").arg(root);
-        if let Ok(m) = std::env::var("STA64_TEST_MOD")
-            && !m.is_empty()
-        {
+    if let Some(found) = install {
+        c.arg("--install-root").arg(&found.root);
+        if let Some(m) = &found.active_mod {
             c.arg("--mod").arg(m);
         }
     }
@@ -171,11 +169,11 @@ fn frames_of_the_scene_show_the_main_view_and_the_klingon_view() {
     let _ = std::fs::remove_dir_all(again);
 }
 
-/// The scene over an install: its models, its sky and its planet. Needs `STA64_TEST_INSTALL`.
+/// The scene over an install: its models, its sky and its planet. Needs an install variable.
 #[test]
 fn frames_of_the_scene_over_the_install() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
-    let Some((dir, _)) = shoot("install", Some(&root), SIZE) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some((dir, _)) = shoot("install", Some(&found), SIZE) else { return };
     let (main, klingon) = check_frames(&dir);
     println!("install: main view {} lit, klingon view {} lit", lit(&main), lit(&klingon));
     if let Ok(keep) = std::env::var("STA64_GPU_OUT") {

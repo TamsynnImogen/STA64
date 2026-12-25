@@ -276,7 +276,7 @@ mod tests {
             eprintln!("SKIP: set STA64_GPU_TESTS=1");
             return;
         }
-        let _gpu = crate::bench::frames::gpu_serial();
+        let _gpu = sta_testkit::gpu_serial();
         const SIDE: u32 = 320;
         let mut app = App::new();
         app.add_plugins(DefaultPlugins
@@ -329,7 +329,7 @@ mod tests {
         let adapter = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()
             .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))
             .expect("STA64_GPU_TESTS=1 needs an adapter");
-        if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+        if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
             eprintln!("SKIP: hardware adapter unavailable ({})", adapter.name);
             return;
         }
