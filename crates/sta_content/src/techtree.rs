@@ -379,7 +379,7 @@ impl TechTree {
     /// hook's reader: Fleet Operations 4 and Roots, which runs the same
     /// reader (hook, static).
     pub fn fleet_ops_reader(profile: Profile) -> bool {
-        matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+        profile.is_fleet_ops4_family()
     }
 
     /// Drop each requirement `<obj>` of an XML entry that `known` does not

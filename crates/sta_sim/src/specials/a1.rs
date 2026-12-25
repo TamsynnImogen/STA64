@@ -2,7 +2,7 @@
 //! dispatch also covers the stock campaign variants and inherited definitions.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
+use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
@@ -1169,7 +1169,7 @@ impl Sim {
         };
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
-        let goal = if data.kind == Kind::Mines && matches!(db.profile(), Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+        let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
             let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {

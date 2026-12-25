@@ -508,7 +508,7 @@ impl Sim {
         let energy_fraction = if max_energy > Fixed::ZERO { energy / max_energy } else { Fixed::ZERO };
         let min_energy = Fixed::from_f64(HOLDING_BEAM_MIN_ENERGY);
         let red = crate::combat::boarding::crew_red_status(db, self.unit_race(caster.id).unwrap_or(""));
-        if !matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
+        if !db.profile().is_fleet_ops4_family() {
             if energy_fraction < min_energy {
                 return None;
             }

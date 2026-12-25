@@ -54,13 +54,13 @@ pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems:
 }
 
 pub(super) fn stock_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
+    db.profile().is_stock_armada()
         && (weapon.class.0 == "antimine" && weapon.a1_special.is_some_and(|data| data.kind == Kind::Mines)
             || stock_gravity_mine(db, weapon))
 }
 
 pub(in crate::specials) fn stock_gravity_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
+    db.profile().is_stock_armada()
         && weapon.class.0 == "gravmine" && gravity(weapon).is_some()
 }
 

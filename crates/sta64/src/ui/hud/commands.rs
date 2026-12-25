@@ -76,7 +76,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
     let mobile = can_move(def, u);
     // `canAttack = 0` hides the button in Native only: no original game reads the key for its
     // command palette (read from the executables and hooks, static; #1766).
-    let attack = (db.profile() != sta_content::Profile::Native || def.raw.bool("canAttack").unwrap_or(true))
+    let attack = (db.profile().is_original_game() || def.raw.bool("canAttack").unwrap_or(true))
         && !u.flags.contains(UnitFlags::WEAPONS_OFF)
         && def.hardpoints.iter().any(|h| {
             db.weapon(h.weapon.key)

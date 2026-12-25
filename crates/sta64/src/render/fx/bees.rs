@@ -67,7 +67,7 @@ impl BeeSpec {
 /// is silent (read from the executables, static): any other class has no bees, whatever its ODF says (an evolver's
 /// bee keys are read by no one). Native draws bees for any class whose ODF has a `numberOfWorkerBees`.
 pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
-    let legacy = profile != Profile::Native;
+    let legacy = profile.is_original_game();
     if legacy && class != "constructionrig" {
         return None;
     }

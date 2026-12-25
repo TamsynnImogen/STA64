@@ -896,7 +896,7 @@ impl Sim {
         // A manual activation the team cannot pay says its first lack under the Fleet Operations 4
         // and Roots hooks, and nothing is charged (read from the hooks, static; the 3.x hook is not
         // read). INTERIM: STA64 tests the free children before the costs, the hooks after them.
-        let says_refusal = manual && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
         let costs = self.economy.scaled_cost(source.owner, &options.cost);
@@ -975,7 +975,7 @@ impl Sim {
         // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
         // stock engine has the weapon or the key (read from the executables, static).
         let keeps_name = options.keep_name
-            && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
+            && !db.profile().is_stock_armada();
         let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
         // The first ship or station that takes the name.
         let mut named = None;
@@ -1160,7 +1160,7 @@ impl Sim {
             // `ignoreInterface` (4.x and Roots; the 3.x hook's group rule is not traced yet).
             self.events.push(SimEvent::Replaced { old: id, new: spawned[0], select: false });
             if options.select_mode != 2 {
-                let group = first_spawned && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                let group = first_spawned && db.profile().is_fleet_ops4_family()
                     && self.units.get(spawned[0]).and_then(|u| db.unit(u.def)).is_some_and(|def| !def.fleet_policy.ignore_interface);
                 self.events.push(SimEvent::ReplacementSelect { old: id, results: spawned.clone(), always: options.select_mode == 1, group });
             }

@@ -55,7 +55,7 @@ pub(crate) fn fraction(energy: Fixed, need: Fixed, reload: Reload) -> f32 {
 
 /// Whether `profile` runs the hooks' recharge fill.
 pub(crate) fn applies(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.is_fleet_ops4_family()
 }
 
 /// The recharge fill of the palette special `key`, `None` where none is drawn (another profile, not exactly one

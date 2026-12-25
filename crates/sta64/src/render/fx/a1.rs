@@ -71,7 +71,7 @@ pub(super) fn tracked(kind: A1SpecialKind) -> bool {
 }
 
 pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::WeaponDef) -> Option<A1SpecialKind> {
-    if matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+    if profile.is_stock_armada()
         && weapon.class.0 == "gravmine"
         && weapon.a2_special.is_some_and(|s| matches!(s.effect,
             sta_content::A2Effect::Stock(sta_content::stock_special::StockSpecial::GravityMine { .. })))

@@ -111,7 +111,7 @@ pub(crate) struct Record(Vec<(PlayerId, Team)>);
 /// computer's special-weapon choice as stock Armada II has it (read from the executables and the
 /// hooks, static). Native has no such rule.
 fn supported(db: &ContentDb) -> bool {
-    db.profile() == Profile::Sta1Classic || db.profile().is_armada2()
+    db.profile().is_original_game()
 }
 
 fn valid_seat(seat: PlayerId) -> bool {
