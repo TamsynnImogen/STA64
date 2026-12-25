@@ -362,6 +362,26 @@ impl Transports {
         }
     }
 
+    /// The same for a carrier whose update is skipped.
+    pub(crate) fn pause_carrier_hold(&mut self, id: EntityId) {
+        if let Some(until) = self.holds.get_mut(&(id, CARRIER_HOLD)) {
+            *until = until.saturating_add(1);
+        }
+    }
+
+    /// Parties on their way to a craft whose update is skipped wait a tick longer: the craft itself counts them down
+    /// (read from the executables, static).
+    fn hold_parties(&mut self, skipped: impl Fn(EntityId) -> bool) {
+        let mut any = false;
+        for p in self.parties.iter_mut().filter(|p| skipped(p.target)) {
+            p.arrive += 1;
+            any = true;
+        }
+        if any {
+            self.parties.sort_by_key(|p| (p.arrive, p.seq));
+        }
+    }
+
     /// Holds that ended by `tick` are dropped (before the recharge pass); returns the
     /// carriers whose shields-off hold ended, ascending.
     pub(crate) fn expire(&mut self, tick: Tick) -> Vec<EntityId> {
@@ -657,10 +677,17 @@ impl Sim {
         let ids: Vec<EntityId> = self.transports.rows.keys().copied().collect();
         for id in ids {
             let Some(row) = self.transports.rows.get(&id).copied() else { continue };
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                if let Some(row) = self.transports.rows.get_mut(&id).filter(|r| r.next_pulse > self.clock) {
+                    row.next_pulse += 1;
+                }
+                continue;
+            }
             if self.clock >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
                 self.transports.rows.remove(&id);
             }
         }
+        self.transports.hold_parties(|id| self.specials.update_skipped(db.profile(), id, self.clock));
         let due = self.transports.parties.partition_point(|p| p.arrive <= self.clock);
         let arriving: Vec<Party> = self.transports.parties.drain(..due).collect();
         self.transports.reset_seq();

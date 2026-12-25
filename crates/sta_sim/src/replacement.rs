@@ -297,6 +297,12 @@ impl Replacements {
         self.actors.get(id)?.parent
     }
 
+    /// The tick the replacement weapon at hardpoint `index` of `id` may be used again (tests).
+    #[cfg(test)]
+    pub(crate) fn ready_at(&self, id: EntityId, index: usize) -> Option<Tick> {
+        self.mount(id, index).map(|mount| mount.ready)
+    }
+
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
         let actor = self.actors.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
@@ -746,13 +752,20 @@ impl Sim {
     pub(crate) fn step_replacement_holds(&mut self) {
         let Some(db) = self.content.clone() else { return };
         self.record_carried_orders(&db);
+        // The weapons of a paused craft stand still ([`Sim::hold_weapon_waits`]).
+        let paused = self.specials.skipped_updates(db.profile(), self.clock);
+        for (_, actor) in self.replacements.actors.iter_mut().filter(|(id, _)| paused.binary_search(id).is_ok()) {
+            for (_, mount) in actor.mounts.iter_mut().filter(|(_, mount)| mount.ready >= self.clock) {
+                mount.ready = mount.ready.saturating_add(1);
+            }
+        }
         if db.profile() != sta_content::Profile::Fo4 {
             return;
         }
         self.step_pending_replacements(&db);
         let held: Vec<(EntityId, usize)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter(|(_, mount)| mount.ready > self.clock).map(move |(index, _)| (id, *index)))
-            .filter(|&(id, index)| self.queue_holds_replacement(&db, id, index))
+            .filter(|&(id, index)| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, index))
             .collect();
         for (id, index) in held {
             if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
@@ -762,7 +775,7 @@ impl Sim {
         }
         if !self.start_effects.is_empty() {
             let mut start_effects = std::mem::take(&mut self.start_effects);
-            start_effects.hold_cycles(|id, hardpoint| self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
+            start_effects.hold_cycles(|id, hardpoint| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
             self.start_effects = start_effects;
         }
     }
@@ -1240,6 +1253,9 @@ impl Sim {
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| mount.pending.map(|target| (id, *index, target))))
             .collect();
         for (id, index, target) in pending {
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                continue;
+            }
             let Some(weapon) = self.units.get(id).and_then(|u| db.unit(u.def))
                 .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key)) else { continue };
             if self.queue_holds_replacement(db, id, index) {

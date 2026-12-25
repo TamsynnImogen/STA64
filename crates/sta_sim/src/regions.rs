@@ -85,8 +85,9 @@ impl Sim {
         }
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
+        let profile = self.content.as_ref().map(|db| db.profile()).unwrap_or_default();
         for (u, &radius) in self.units.iter_mut().zip(&radii)
-            .filter(|(u, _)| u.mobile() && !self.production.is_welding(u.id)) {
+            .filter(|(u, _)| u.mobile() && !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id)) {
             for s in &solids {
                 let previous = u.pos;
                 let (dx, dz) = push_from_solid(u.pos, radius, s);
