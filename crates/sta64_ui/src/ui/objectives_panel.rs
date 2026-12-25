@@ -40,9 +40,10 @@ use std::sync::Arc;
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 
-use super::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use super::hud::layout::R;
-use super::hud::stock::layout::{HudFit, StockLayout, fit_canvas};
+use super::hud::stock::layout::{StockLayout, fit_canvas};
+use crate::shared::settings::HudFit;
 
 /// One piece of the panel's picture.
 #[derive(Clone, Debug)]
@@ -373,20 +374,20 @@ mod tests {
     fn the_panel_keeps_its_aspect_and_is_centred_as_a_whole_on_a_wide_window() {
         // A 4:3 canvas on a 4:3 window: the area is where the cfg puts it, as fractions of the window.
         let area = [192.0, 80.0, 1280.0, 1024.0];
-        let f = panel_fractions((1600.0, 1200.0), area, 4.0 / 3.0, HudFit::Centred);
+        let f = panel_fractions((1600.0, 1200.0), area, 4.0 / 3.0, crate::shared::settings::HudFit::Centred);
         assert!((f[0] - 0.12).abs() < 1e-4 && (f[1] - 80.0 / 1200.0).abs() < 1e-4 && (f[2] - 0.8).abs() < 1e-4, "{f:?}");
         // 16:9: the group is 4:3 centred, so the panel is as high as before and 3/4 as wide in window terms.
-        let w = panel_fractions((1600.0, 1200.0), area, 16.0 / 9.0, HudFit::Centred);
+        let w = panel_fractions((1600.0, 1200.0), area, 16.0 / 9.0, crate::shared::settings::HudFit::Centred);
         assert!((w[3] - f[3]).abs() < 1e-4, "same height fraction: {w:?}");
         let real_aspect = (w[2] * 16.0) / (w[3] * 9.0);
         assert!((real_aspect - 1280.0 / 1024.0).abs() < 1e-3, "the panel's own aspect is kept: {real_aspect}");
         let group_left = (1.0 - 0.75) / 2.0;
         assert!((w[0] - (group_left + 0.12 * 0.75)).abs() < 1e-3, "{w:?}");
         // Stretched fills the window per axis.
-        let s = panel_fractions((1600.0, 1200.0), area, 16.0 / 9.0, HudFit::Stretched);
+        let s = panel_fractions((1600.0, 1200.0), area, 16.0 / 9.0, crate::shared::settings::HudFit::Stretched);
         assert!((s[0] - 0.12).abs() < 1e-4 && (s[2] - 0.8).abs() < 1e-4, "{s:?}");
         // A canvas of another size (a 16:9 sheet) uses its own aspect.
-        let sheet = panel_fractions((2134.0, 1200.0), [0.0, 0.0, 2134.0, 1200.0], 2134.0 / 1200.0, HudFit::Centred);
+        let sheet = panel_fractions((2134.0, 1200.0), [0.0, 0.0, 2134.0, 1200.0], 2134.0 / 1200.0, crate::shared::settings::HudFit::Centred);
         assert!(sheet[0].abs() < 1e-3 && (sheet[2] - 1.0).abs() < 1e-3, "{sheet:?}");
     }
 
@@ -396,7 +397,7 @@ mod tests {
     fn a_panel_centred_on_its_canvas_stays_centred_on_any_window() {
         let area = [200.0, 100.0, 1200.0, 1000.0];
         for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
-            let f = panel_fractions((1600.0, 1200.0), area, aspect, HudFit::Centred);
+            let f = panel_fractions((1600.0, 1200.0), area, aspect, crate::shared::settings::HudFit::Centred);
             assert!((f[0] + f[2] / 2.0 - 0.5).abs() < 1e-3, "aspect {aspect}: {f:?}");
         }
     }
@@ -421,7 +422,7 @@ mod tests {
     fn the_art_is_the_cfg_pieces_cropped_from_the_table_and_keeps_the_texture_alpha() {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
-        let mut cache = GuiSprites::default();
+        let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let art = load_art(&gui(CFG), &vfs, &mut images, &mut cache).expect("art");
         assert_eq!(art.pieces.iter().map(|p| p.frame).collect::<Vec<_>>(), [0, 1]);
         assert_eq!(art.pieces[1].rect, [200.0, 0.0, 200.0, 300.0]);
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn missing_keys_sprites_or_textures_give_no_art_and_say_why() {
         let mut images = Assets::<Image>::default();
-        let mut cache = GuiSprites::default();
+        let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
         let why = load_art(&gui(CFG), &no_table, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("objectives_panel.0"), "{why}");
@@ -453,7 +454,7 @@ mod tests {
     fn pieces_past_the_panel_area_or_overlapping_are_read_in_order() {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
-        let mut cache = GuiSprites::default();
+        let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let art = load_art(&gui(CFG_OVERSIZE), &vfs, &mut images, &mut cache).expect("art past the panel area");
         assert_eq!(art.pieces.iter().map(|p| (p.frame, p.rect)).collect::<Vec<_>>(), [(0, [0.0, 0.0, 400.0, 300.0]), (1, [350.0, 0.0, 400.0, 300.0])]);
     }

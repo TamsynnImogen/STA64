@@ -30,15 +30,11 @@ use sta_sim::command::AlertState;
 use super::super::{StockState, layout::StockLayout};
 use super::{costs, speed};
 use crate::ui::{
-    i18n::{Strings, tr},
-    hud::{
-        HudState, commands,
-        layout::R,
-        model::{self, Act, Button, HudFeed, Look, Page, TargetMode, UnitOrder},
-    },
-    gui_sprites::GuiImage,
+    hud::{HudState, commands, layout::R, model::{self, Act, Button, HudFeed, Look, Page, TargetMode, UnitOrder}},
     theme::Theme,
 };
+use crate::shared::i18n::{Strings, tr};
+use crate::render::gui_sprites::GuiImage;
 
 /// The slot rectangles in screen units, index 0 for slot 1; `None` where the sheet has no key
 /// (or a zero rectangle).
@@ -220,7 +216,7 @@ fn annotate(button: &mut Button, feed: &HudFeed, strings: Option<&Strings>) {
     let Some(needs) = costs::needs(feed, *what) else { return };
     let mut line = costs::line(strings, &model::resource_model(feed), &needs, costs::shortfall(feed, *what));
     if costs::shortfall(feed, *what).is_none() && costs::crew_shortfall(feed, *what) {
-        line.push_str(&format!(" ({})", crate::ui::i18n::trf("short of: {0}", &[&tr("crew")])));
+        line.push_str(&format!(" ({})", crate::shared::i18n::trf("short of: {0}", &[&tr("crew")])));
     }
     // The game's hotkey marker (`^Build`) is not shown in this composed text.
     let resolve = |t: &str| strings.map_or(t, |s| s.tooltip_text(t)).replace('^', "");

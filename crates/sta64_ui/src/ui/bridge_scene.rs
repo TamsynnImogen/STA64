@@ -52,11 +52,12 @@ use bevy::ui::FocusPolicy;
 use bevy::window::PrimaryWindow;
 use sta_assets::a2fmt::spr::Skip;
 
-use super::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use super::hud::HudConfig;
 use super::hud::layout::R;
 use super::hud::stock::layout::StockLayout;
-use super::presentation::{BridgeState, CineractiveState, cutscene_running};
+use super::presentation::BridgeState;
+use crate::shared::run::{CineractiveState, cutscene_running};
 use super::radar_layers::{AdditiveImage, AdditiveImagePlugin};
 use view::{BridgeLive, BridgeView};
 use crate::app::GameSet;
@@ -725,7 +726,7 @@ f_bridgeBackground_1 = 320 0 320 480
         let spr = b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec();
         let (vfs, _tmp) = mount(&[("sprites/gui_global.spr", spr), ("textures/rgb/tile.tga", tga())]);
         let mut images = Assets::<Image>::default();
-        let mut cache = GuiSprites::default();
+        let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let layout = gui(CFG);
         let art = load_art("f_", Some(&layout), &vfs, &mut images, &mut cache).expect("art");
         assert_eq!(art.frame.iter().map(|a| a.0).collect::<Vec<_>>(), [0, 1]);
@@ -740,7 +741,7 @@ f_bridgeBackground_1 = 320 0 320 480
     fn missing_pieces_sprites_or_textures_give_no_art_and_say_why() {
         let layout = gui(CFG);
         let mut images = Assets::<Image>::default();
-        let mut cache = GuiSprites::default();
+        let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
         let why = load_art("f_", Some(&layout), &no_table, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("f_bridge_panel.0"), "{why}");
@@ -924,7 +925,7 @@ f_bridgeBackground_2 = 213 240 427 240
     }
 
     fn active(app: &mut App) -> Vec<bool> {
-        let mut q = app.world_mut().query_filtered::<&Camera, Or<(With<view::BridgeCamera>, With<view::BridgeSky>)>>();
+        let mut q = app.world_mut().query_filtered::<&Camera, Or<(With<crate::shared::camera::BridgeCamera>, With<view::BridgeSky>)>>();
         q.iter(app.world()).map(|c| c.is_active).collect()
     }
 
@@ -940,7 +941,7 @@ f_bridgeBackground_2 = 213 240 427 240
         let m = layout(Vec2::new(1920.0, 1080.0), Some(1), CANVAS).movie;
         let image = app.world().resource::<Assets<Image>>().get(view_image(&app)).unwrap();
         assert_eq!((image.width(), image.height()), (m.w as u32, m.h as u32));
-        let mut q = app.world_mut().query_filtered::<(&Transform, &Projection, &RenderTarget), Or<(With<view::BridgeCamera>, With<view::BridgeSky>)>>();
+        let mut q = app.world_mut().query_filtered::<(&Transform, &Projection, &RenderTarget), Or<(With<crate::shared::camera::BridgeCamera>, With<view::BridgeSky>)>>();
         for (t, p, target) in q.iter(app.world()) {
             assert_eq!(t.translation, Vec3::new(1.0, 2.0, 3.0));
             let Projection::Perspective(p) = p else { panic!("perspective") };

@@ -13,7 +13,7 @@ use super::commands::NativeCommands;
 use super::toggle_tests::{app, click, key, record};
 use super::*;
 use crate::input::input_map::{CancelControls, InputMap};
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::ui::hud::{HudState, model};
 
 pub(super) const ME: PlayerId = PlayerId(1);
@@ -116,7 +116,7 @@ fn the_cancel_button_takes_one_build_and_is_greyed_without_one() {
 fn armada_one_ignores_the_cancel_and_capture_pairs() {
     for (unit, held, now) in [(1, None, KeyCode::KeyJ), (5, Some(KeyCode::ShiftLeft), KeyCode::KeyL)] {
         let mut one = app(feed(Profile::Sta1Classic, &[unit], &[(1, &[11])]), native());
-        one.world_mut().resource_mut::<StockState>().profile = Some(UiProfile::Armada1);
+        one.world_mut().resource_mut::<StockState>().profile = Some(crate::shared::ui_profile::UiProfile::Armada1);
         if let Some(held) = held {
             one.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(held);
         }

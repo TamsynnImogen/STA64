@@ -1,9 +1,8 @@
 //! Windowless: spawn the gallery in a bare `App`, assert every widget type is
 //! there, and drive state transitions without a pointer.
 
-use bevy::prelude::*;
-
 use super::*;
+use crate::shared::widgets::{UiButton, WidgetState};
 use crate::app::configure_sets;
 
 fn app() -> App {
@@ -65,11 +64,11 @@ fn disabled_button_is_dark_with_dim_text() {
     let d = app.world_mut().query::<(Entity, &WidgetState)>().iter(app.world()).find(|(_, s)| **s == WidgetState::Disabled).unwrap().0;
     assert_eq!(bg(&app, d), theme.button_off);
     let kid = app.world().get::<Children>(d).unwrap()[0];
-    assert_eq!(app.world().get::<crate::ui::sprite_font::SpriteText>(kid).unwrap().color, theme.text_off);
+    assert_eq!(app.world().get::<crate::render::sprite_font::SpriteText>(kid).unwrap().color, theme.text_off);
     // An enabled pill's label is black.
     let b = first::<UiButton>(&mut app);
     let kid = app.world().get::<Children>(b).unwrap()[0];
-    assert_eq!(app.world().get::<crate::ui::sprite_font::SpriteText>(kid).unwrap().color, theme.text_on);
+    assert_eq!(app.world().get::<crate::render::sprite_font::SpriteText>(kid).unwrap().color, theme.text_on);
 }
 
 #[test]

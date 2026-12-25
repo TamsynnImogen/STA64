@@ -29,7 +29,9 @@ pub(in crate::ui::hud) mod speed;
 use bevy::{picking::Pickable, prelude::*};
 
 use super::layout::StockLayout;
-use crate::ui::{gui_sprites::GuiImage, hud::layout::R, profile::UiProfile};
+use crate::ui::hud::layout::R;
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::ui_profile::UiProfile;
 
 /// The Armada I look: its own panels and command grid.
 pub(super) fn is_a1(profile: Option<&UiProfile>) -> bool {

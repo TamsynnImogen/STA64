@@ -66,8 +66,8 @@ use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
 use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::shared::run::LeaveMatch;
-use crate::input::keys::{Action, KeyBindings};
-use crate::ui::i18n::{Strings, tr};
+use crate::shared::keys::{Action, KeyBindings};
+use crate::shared::i18n::{Strings, tr};
 use crate::ui::theme::{ButtonClicked, Dropdown, KitFocus, Theme, ThemePlugin, kit_button, kit_text};
 use crate::shared::mounted::Mounted;
 
@@ -84,8 +84,7 @@ pub struct NetworkedMatch;
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayerPause(pub bool);
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::run::{InGameMenu, MenuPage, menu_closed};
+use crate::shared::run::{InGameMenu, MenuPage};
 
 
 /// Leave the current match for the main menu: single player, a campaign mission (recorded as an
@@ -409,7 +408,7 @@ fn line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyl
 }
 
 fn wrapped_line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
-    use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+    use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
     use crate::ui::theme::font_role;
 
     let size = theme.small_size;
@@ -623,7 +622,7 @@ fn rebuild(
     controls_render: Res<options::controls::ControlsRender>,
     strings: Option<Res<Strings>>,
     mission: Option<Res<crate::shared::run::MissionRunning>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     (availability, net, admirals_log): (Option<Res<crate::shared::saves::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
     (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<ScreensCamera>>),
@@ -638,11 +637,11 @@ fn rebuild(
     if !menu.open {
         return;
     }
-    let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
+    let armada1 = profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1);
     let style = match profile.as_deref() {
-        Some(crate::ui::profile::UiProfile::FleetOps) => OverlayStyle::FleetOps,
-        Some(crate::ui::profile::UiProfile::Armada2) => OverlayStyle::Armada2,
-        Some(crate::ui::profile::UiProfile::Armada1) => OverlayStyle::Armada1,
+        Some(crate::shared::ui_profile::UiProfile::FleetOps) => OverlayStyle::FleetOps,
+        Some(crate::shared::ui_profile::UiProfile::Armada2) => OverlayStyle::Armada2,
+        Some(crate::shared::ui_profile::UiProfile::Armada1) => OverlayStyle::Armada1,
         _ => OverlayStyle::Kit,
     };
     let (options_bg, warning_bg) = if style.is_stock()
@@ -668,7 +667,7 @@ fn rebuild(
 pub fn menu_key_pressed(keys: &ButtonInput<KeyCode>, bindings: Option<&KeyBindings>) -> bool {
     match bindings {
         Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, keys),
-        None => crate::input::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape),
+        None => crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape),
     }
 }
 
@@ -680,9 +679,9 @@ fn keys_and_requests(
     mut requests: MessageReader<OpenInGameMenu>,
     mut menu: ResMut<InGameMenu>,
     outcome: crate::shared::outcome::MatchOutcome,
-    (drag, hud, path): (Option<ResMut<crate::input::select::Drag>>, Option<ResMut<crate::ui::hud::HudState>>, Option<ResMut<crate::input::where_point::WaypointPath>>),
+    (drag, hud, path): (Option<ResMut<crate::input::select::Drag>>, Option<ResMut<crate::ui::hud::HudState>>, Option<ResMut<crate::shared::selection::WaypointPath>>),
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
     (mut lists, focus): (Query<&mut Dropdown>, Option<ResMut<KitFocus>>),
 ) {
@@ -693,7 +692,7 @@ fn keys_and_requests(
     {
         return;
     }
-    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| menu_key_pressed(k, bindings.as_deref()));
+    let pressed = !crate::shared::run::cutscene_running(cine) && keys.as_deref().is_some_and(|k| menu_key_pressed(k, bindings.as_deref()));
     if menu.open {
         if pressed {
             // An open dropdown list is the first step back, also for a rebound menu key, which the kit does not
@@ -808,7 +807,7 @@ fn pause_key(
     }
     let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
         Some(b) => b.game_just_pressed(Action::PauseGame, sta_content::Profile::Native, k),
-        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Pause),
+        None => crate::shared::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Pause),
     });
     if pressed {
         paused.0 = !paused.0;

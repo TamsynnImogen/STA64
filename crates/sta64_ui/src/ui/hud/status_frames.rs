@@ -15,8 +15,8 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, PlayerId, UnitView, WorldView};
 
 use super::*;
-use crate::ui::gui_sprites::{GuiSkin, GuiSprites};
-use crate::ui::sprite_font::SpriteFontPlugin;
+use crate::render::gui_sprites::{GuiSkin, GuiSprites};
+use crate::render::sprite_font::SpriteFontPlugin;
 use crate::shared::mounted::Mounted;
 
 const SIZE: UVec2 = UVec2::new(1600, 1200);
@@ -269,7 +269,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         .add_plugins(SpriteFontPlugin)
         .add_systems(
             Update,
-            (refresh, update_values, crate::ui::gui_sprites::paint).chain(),
+            (refresh, update_values, crate::render::gui_sprites::paint).chain(),
         );
     let mut target_image = Image::new_target_texture(
         SIZE.x,
@@ -349,10 +349,10 @@ fn installed_status_queue_and_cargo_render_and_clear() {
             5 => {
                 app.world_mut().resource_mut::<HudFeed>().selected = vec![STATION];
                 *app.world_mut()
-                    .resource_mut::<crate::ui::profile::UiProfile>() =
-                    crate::ui::profile::UiProfile::Lcars;
+                    .resource_mut::<crate::shared::ui_profile::UiProfile>() =
+                    crate::shared::ui_profile::UiProfile::Lcars;
                 *app.world_mut().resource_mut::<Theme>() =
-                    crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::Lcars);
+                    crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::Lcars);
                 app.world_mut().resource_mut::<HudConfig>().gui = None;
             }
             6 => {

@@ -1,6 +1,6 @@
 //! Shared Instant Action and lobby technology choices.
 
-use crate::ui::i18n::{Strings, trf};
+use crate::shared::i18n::{Strings, trf};
 use sta_content::Profile;
 
 // Lobby section and ordered label keys (Fleet Operations hook and Armada I and II executables, static).
@@ -61,7 +61,7 @@ mod tests {
             "+ {} {{Indigo}}\n+ {} {{Quartz}}\n+ {} {{Jade}}",
             LABELS[0], LABELS[1], LABELS[7]
         );
-        let strings = Strings::from_pairs("en", &[]).with_labels(&labels);
+        let strings = crate::shared::i18n::Strings::from_pairs("en", &[]).with_labels(&labels);
         assert!(caption(Profile::Sta2Classic, 0, Some(&strings)).ends_with("Indigo"));
         assert!(caption(Profile::Sta1Classic, 0, Some(&strings)).ends_with("Quartz"));
         assert!(caption(Profile::Sta1Classic, 6, Some(&strings)).ends_with("Jade"));

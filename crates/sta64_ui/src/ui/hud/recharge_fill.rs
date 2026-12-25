@@ -13,7 +13,7 @@
 //!   drops under it.
 //! - **Draw.** A full fraction draws the face as ever. Otherwise the whole face is drawn at half its state colour,
 //!   then a sweep at the full state colour over the fraction of a turn, from the top centre round towards the left
-//!   (counterclockwise on screen), in the face's own proportions ([`crate::ui::gui_sprites::RechargeFill`]).
+//!   (counterclockwise on screen), in the face's own proportions ([`crate::render::gui_sprites::RechargeFill`]).
 //!
 //! The button of an unready weapon is enabled in the whole Armada II family as long as the weapon is researched: the
 //! original's button test checks research but not energy or reload (read from the executable and the Roots hook,
@@ -24,7 +24,7 @@ use sta_core::{Fixed, Tick};
 
 use super::model::{Act, HudFeed};
 use super::panels::GridCell;
-use crate::ui::gui_sprites::RechargeFill;
+use crate::render::gui_sprites::RechargeFill;
 
 /// Where the hooks read a special weapon's reload from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

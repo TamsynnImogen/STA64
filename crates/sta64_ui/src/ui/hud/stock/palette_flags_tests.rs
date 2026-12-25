@@ -11,12 +11,13 @@ use sta_sim::view::{UnitFlags, UnitView};
 use sta_sim::{EntityId, Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 
 use super::*;
-use crate::input::orders::{Aim, OrderTargets};
+use crate::input::orders::Aim;
+use crate::shared::selection::OrderTargets;
 use crate::input::select::AimState;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{CommandQueue, OrderIssued, SimEntity};
 use crate::ui::hud::{HudPointer, HudState, ghost};
-use crate::ui::notices::Notice;
+use crate::shared::notices::Notice;
 
 const ME: PlayerId = PlayerId(1);
 
@@ -219,7 +220,7 @@ fn key_app(f: HudFeed, native: NativeCommands, target: EntityId) -> App {
         .add_message::<Notice>()
         .insert_resource(f)
         .insert_resource(HudState { targeting: Some(TargetMode::Attack), key_pick: true, ..Default::default() })
-        .insert_resource(StockState { native, loaded: true, profile: Some(UiProfile::Armada2), ..Default::default() })
+        .insert_resource(StockState { native, loaded: true, profile: Some(crate::shared::ui_profile::UiProfile::Armada2), ..Default::default() })
         .insert_resource(Aim(Some(AimState {
             cursor: Vec2::ZERO,
             ray: Ray3d::new(Vec3::new(0.0, 100.0, 0.0), Dir3::NEG_Y),

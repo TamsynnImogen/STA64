@@ -29,8 +29,8 @@ use sta_sim::command::CommandKind;
 use super::special_hotkeys::{named_controls, own_selection};
 use super::stock::{StockState, toggles};
 use super::{Act, HudFeed, Page, model, yard_routing};
-use crate::input::input_map::{BuildKeys, DoubleClicks, InputMap};
-use crate::input::keys::KeyBindings;
+use crate::input::input_map::{DoubleClicks, InputMap};
+use crate::shared::keys::{BuildKeys, KeyBindings};
 use rules::{BuildKeyRules, MixedProducers};
 
 /// The label prefix of an item's control in the input map; the rest of the label is the item's ODF name (lookup prefix

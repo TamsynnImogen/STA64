@@ -16,12 +16,12 @@ const VERSION: &str = "1";
 const MAX_BYTES: u64 = 64 * 1024;
 
 pub(super) fn save(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
-    let dir = crate::platform::config_dir().ok_or("No per-user config folder is available")?;
+    let dir = crate::shared::user_dirs::config_dir().ok_or("No per-user config folder is available")?;
     save_at(&dir.join(FILE_NAME), draft, data)
 }
 
 pub(super) fn load(data: &ScreenData) -> Result<SetupDraft, String> {
-    let dir = crate::platform::config_dir().ok_or("No per-user config folder is available")?;
+    let dir = crate::shared::user_dirs::config_dir().ok_or("No per-user config folder is available")?;
     load_at(&dir.join(FILE_NAME), data)
 }
 

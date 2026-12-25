@@ -111,7 +111,7 @@ fn place_camera(
     scenario: Res<Scenario>,
     planets: Query<(&PlanetColony, &PlanetBody, &GlobalTransform)>,
     lights: Query<(&GlobalTransform, &DirectionalLight)>,
-    mut camera: Query<(&mut Transform, &Camera), crate::map::MainCamera>,
+    mut camera: Query<(&mut Transform, &Camera), crate::shared::camera::MainCamera>,
 ) {
     let Some(id) = scenario.planet else { return };
     let Some((_, body, gt)) = planets.iter().find(|(c, _, _)| c.0 == id) else { return };
@@ -180,13 +180,13 @@ fn colony_lights_frames_on_a_stock_map() {
     app.insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Bench { step: 1.0 / 30.0 }, 0))
         .add_plugins(crate::sim_link::SimLinkPlugin)
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(table)))
-        .insert_resource(crate::viewer::TeamColours::load(&vfs))
+        .insert_resource(crate::shared::team_colours::TeamColours::load(&vfs))
         // The map includes nebulae. With no local seat or fog pass their
         // visibility lookup uses the empty region table from the fog plugin.
         .init_resource::<crate::render::fog_objects::RegionSights>()
         .insert_resource(crate::map::MapSeat(None))
         .insert_resource(crate::map::CameraLimits::from_cfg(rts.as_ref()))
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(maps)
         .insert_resource(crate::sim_link::BenchDriven)
         .insert_resource(Scenario { pop: 0.0, ticks: 0, side: 1.0, dist: std::env::var("STA64_TEST_DIST").ok().and_then(|v| v.parse().ok()).unwrap_or(2.6), ..default() });

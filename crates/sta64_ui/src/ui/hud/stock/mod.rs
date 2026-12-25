@@ -34,14 +34,12 @@ use super::{
     model::{self, Act, Button, Info, Look, Page, TargetMode},
     panels::{GridCell, HudBody, HudRoot},
 };
-use crate::ui::{
+use crate::ui::{notices::Tooltip, theme::{ButtonClicked, Theme}};
+use crate::render::{
     gui_sprites::{GuiActive, GuiButton, GuiButtonColors, GuiButtonLabel},
-    notices::Tooltip,
-    profile::UiProfile,
-    sprite_font::{SpriteTextStyle, sprite_text_styled},
-    stock_font::{StockCanvas, StockTextCanvas},
-    theme::{ButtonClicked, Theme, UiButton, WidgetState},
+    sprite_font::{SpriteTextStyle, sprite_text_styled}, stock_font::{StockCanvas, StockTextCanvas},
 };
+use crate::shared::{ui_profile::UiProfile, widgets::{UiButton, WidgetState}};
 use crate::shared::mounted::Mounted;
 use bevy::{picking::Pickable, prelude::*};
 use commands::{NativeCommand, NativeCommands};
@@ -222,9 +220,9 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     {
         buttons.push(model::button(
             usize::MAX,
-            &crate::ui::i18n::tr("Capture"),
+            &crate::shared::i18n::tr("Capture"),
             Act::Target(TargetMode::TransportAttack),
-            &crate::ui::i18n::tooltip_key("Transport attack"),
+            &crate::shared::i18n::tooltip_key("Transport attack"),
         ));
     }
     if matches!(page, Page::Top | Page::Native(_)) {
@@ -704,7 +702,7 @@ fn spawn_button(
                 tip = tip.stock_build(parts);
             }
         }
-        Act::Stop => tip = tip.bound_to(crate::input::keys::Action::Stop),
+        Act::Stop => tip = tip.bound_to(crate::shared::keys::Action::Stop),
         act => tip.stock = feed.and_then(|f| model::special_tip(f, act)),
     }
     let button = commands.spawn((
@@ -713,7 +711,7 @@ fn spawn_button(
         state,
         colors,
         crate::ui::hud::button_face::StandardFace,
-        crate::ui::gui_sprites::RechargeFill::default(),
+        crate::render::gui_sprites::RechargeFill::default(),
         GuiActive(active),
         tip,
         GuiButton {
@@ -751,7 +749,7 @@ fn spawn_button(
         )],
     )).id();
     if b.label.is_empty() {
-        commands.entity(button).insert(crate::ui::gui_sprites::BlankWithoutArt);
+        commands.entity(button).insert(crate::render::gui_sprites::BlankWithoutArt);
     }
     if let Some(name) = border {
         crate::ui::hud::button_border::attach(commands, button, name);
@@ -810,7 +808,7 @@ pub(super) fn refresh(
     feed: Res<HudFeed>,
     mut hud: ResMut<HudState>,
     mounted: Option<Res<Mounted>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     (action, more, net, networked): (
         Option<Res<crate::render::action_camera::ActionView>>,
         Res<buttons::ShowMore>,

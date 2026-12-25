@@ -14,17 +14,17 @@ use bevy::prelude::*;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, SimEvent, UnitView, WorldView};
 
-use super::camera_cinematic;
-use super::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use super::select::CameraFocus;
 use crate::shared::camera::MainCamera;
-use crate::render::units::{LocalPlayer, to_bevy};
+use crate::render::units::to_bevy;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::shared::camera::Orbit;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::{TacticalView, overview_active};
-use crate::shared::camera::{DEFAULT_TACTICAL_PITCH, FocusBounds, TacticalFraming as Framing, TacticalShot as Shot};
+use crate::shared::camera::{
+    TacticalView, DEFAULT_TACTICAL_PITCH, FocusBounds, TacticalFraming as Framing, TacticalShot as Shot,
+};
 
 /// The mounted `RTS_CFG.h`'s settings of the tactical camera.
 #[derive(Resource, Clone, Copy)]
@@ -143,7 +143,7 @@ impl TacticalInput<'_> {
             self.bindings.as_deref().map_or_else(
                 || {
                     let key = if profile == sta_content::Profile::Sta1Classic { KeyCode::KeyZ } else { KeyCode::CapsLock };
-                    super::keys::plain_modifiers(keys) && keys.just_pressed(key)
+                    crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(key)
                 },
                 |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys),
             )
@@ -185,7 +185,7 @@ impl TacticalInput<'_> {
         }
         shot.framing.zoom = shot.framing.zoom.clamp(1.0, 20.0);
         let pose = shot.pose();
-        transform.translation = camera_cinematic::camera_translation(&pose);
+        transform.translation = crate::shared::camera::camera_translation(&pose);
         transform.look_at(pose.focus, Vec3::Y);
     }
 }
@@ -198,7 +198,7 @@ pub fn update(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
-    script: Option<Res<camera_cinematic::CinematicCamera>>,
+    script: Option<Res<crate::shared::camera::CinematicCamera>>,
     editing: Option<Res<crate::shared::run::EditorOpen>>,
     mut focus_events: MessageReader<CameraFocus>,
     mut radar_events: MessageReader<crate::ui::radar::RadarClick>,

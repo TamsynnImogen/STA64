@@ -28,7 +28,7 @@ use sta_sim::command::{CommandKind, Order};
 use super::commands::{CommandHotkey, NativeCommands};
 use super::{StockState, UiProfile, metadata, orders};
 use crate::input::input_map::{Control, DoubleClicks, InputMap, StopControls};
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
 

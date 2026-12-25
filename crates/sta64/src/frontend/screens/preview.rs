@@ -7,7 +7,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::widget::NodeImageMode;
 
 use super::{ScreenData, SetupDraft};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The square in Game Setup that can show a map's authored preview image.
 #[derive(Component)]

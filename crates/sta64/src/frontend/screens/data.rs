@@ -9,11 +9,9 @@ use sta_content::{ContentDb, Fixed, MapDef, StartPos, StartingResources, StringT
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{PlayerId, TeamId};
 use crate::clock::{MatchSpeed, splitmix64};
-use crate::ui::i18n::{Strings, tr};
-use crate::viewer::TeamColours;
+use crate::shared::i18n::{Strings, tr};
+use crate::shared::team_colours::TeamColours;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings, WindowSize};
 
 /// The registry name of the computer opponent (`sta_ai::Registry::builtin`).
 pub const SKIRMISH_AI: &str = "skirmish";
@@ -222,8 +220,8 @@ impl ScreenData {
     }
 
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
-    pub fn race_label(&self, id: &str, strings: Option<&crate::ui::i18n::Strings>) -> String {
-        if id.is_empty() { return crate::ui::i18n::tr("none"); }
+    pub fn race_label(&self, id: &str, strings: Option<&crate::shared::i18n::Strings>) -> String {
+        if id.is_empty() { return crate::shared::i18n::tr("none"); }
         let key = self.races.get_playable(id).or_else(|| self.races.get(id))
             .and_then(|race| race.display_key.as_deref());
         match key {

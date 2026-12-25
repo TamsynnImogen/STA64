@@ -6,6 +6,7 @@ use bevy::ui::RelativeCursorPosition;
 
 use super::tokens::{Theme, mix};
 use super::widgets::*;
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A button was clicked.
 #[derive(Message, Debug, Clone, Copy)]
@@ -140,8 +141,8 @@ pub(crate) fn paint_widgets(
         Without<Slider>,
     >,
     lists: Query<&List>,
-    mut texts: Query<(&ChildOf, &mut crate::ui::sprite_font::SpriteText, Option<&crate::ui::sprite_font::SpriteTextStyle>, Has<crate::ui::gui_sprites::GuiButtonLabel>), With<ButtonText>>,
-    mut plain: Query<(&ChildOf, &mut TextColor), (With<ButtonText>, Without<crate::ui::sprite_font::SpriteText>)>,
+    mut texts: Query<(&ChildOf, &mut crate::render::sprite_font::SpriteText, Option<&crate::render::sprite_font::SpriteTextStyle>, Has<crate::render::gui_sprites::GuiButtonLabel>), With<ButtonText>>,
+    mut plain: Query<(&ChildOf, &mut TextColor), (With<ButtonText>, Without<crate::render::sprite_font::SpriteText>)>,
     mut marks: Query<(&ChildOf, &mut BackgroundColor), (With<RowMark>, Without<WidgetState>)>,
 ) {
     for (state, toggle, item, parent, mut bg) in &mut q {

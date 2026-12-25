@@ -39,8 +39,9 @@ use bevy::prelude::*;
 use sta_mission::campaign::{CampaignBook, CampaignMission};
 use sta_vfs::Vfs;
 
-use super::mission::Requested;
-use super::{MovieFinished, MovieId, MovieOutcome, StopMovie, locate};
+use crate::shared::movies::Requested;
+use super::{StopMovie, locate};
+use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome};
 use crate::app::GameSet;
 
 /// One movie a mission script names.
@@ -336,12 +337,12 @@ mod tests {
         assert_eq!(log.mission.as_deref(), Some("fed1"));
         assert_eq!(log.movies.iter().map(|m| m.listed).collect::<Vec<_>>(), [true, false]);
         assert!(log.busy());
-        app.world_mut().write_message(MovieFinished { id: MovieId(2), name: "f1dem1.bik".into(), outcome: MovieOutcome::Skipped });
-        app.world_mut().write_message(MovieFinished { id: MovieId(3), name: "surprise.bik".into(), outcome: MovieOutcome::Failed("x".into()) });
+        app.world_mut().write_message(MovieFinished { id: MovieId(2), name: "f1dem1.bik".into(), outcome: crate::shared::movies::MovieOutcome::Skipped });
+        app.world_mut().write_message(MovieFinished { id: MovieId(3), name: "surprise.bik".into(), outcome: crate::shared::movies::MovieOutcome::Failed("x".into()) });
         app.update();
         let log = app.world().resource::<MissionMovieLog>();
         assert!(!log.busy());
-        assert_eq!((log.count(|o| *o == MovieOutcome::Skipped), log.count(|o| matches!(o, MovieOutcome::Failed(_)))), (1, 1));
+        assert_eq!((log.count(|o| *o == crate::shared::movies::MovieOutcome::Skipped), log.count(|o| matches!(o, crate::shared::movies::MovieOutcome::Failed(_)))), (1, 1));
         assert_eq!(stops(&mut app), 0, "nothing left to stop");
     }
 

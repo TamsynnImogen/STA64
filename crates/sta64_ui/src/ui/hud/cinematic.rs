@@ -21,8 +21,8 @@ use super::panels::HudRoot;
 use super::stock::{self, layout::StockLayout};
 use super::{HudConfig, HudLayoutRes};
 use crate::shared::movies::{MoviesPlaying, PanelKind, PanelScreen};
-use crate::ui::gui_sprites::GuiImage;
-use crate::ui::profile::UiProfile;
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::Theme;
 
 /// Everything that decides how the panel looks and where it is, in HUD (theme) units.
@@ -294,7 +294,7 @@ cinematicDisplayArea = 20 30 360 240
 
     #[test]
     fn stretched_moves_the_panel_with_the_whole_sheet_and_scales_it_per_axis() {
-        use super::stock::layout::HudFit;
+        use crate::shared::settings::HudFit;
         let screen = Vec2::new(2560.0, 1080.0);
         let l = StockLayout::with_fit(&layout_of(CFG), screen, HudFit::Stretched);
         let spec = stock_spec(&l).unwrap();
@@ -382,7 +382,7 @@ cinematicDisplayArea = 20 30 360 240
 
     #[test]
     fn the_stock_hud_registers_a_cinematic_panel_shown_only_while_a_movie_plays_in_a_panel() {
-        let mut app = hud_app(UiProfile::Armada2, Some(layout_of(CFG)));
+        let mut app = hud_app(crate::shared::ui_profile::UiProfile::Armada2, Some(layout_of(CFG)));
         assert_eq!(app.world().resource::<PanelScreen>().kind, PanelKind::Cinematic);
         assert_eq!(container_display(&mut app), Some(Display::None), "hidden with no movie");
         queue_panel_movie(&mut app);
@@ -410,7 +410,7 @@ cinematicDisplayArea = 20 30 360 240
 
     #[test]
     fn the_panel_is_visible_while_a_cineractive_hides_the_rest_of_the_hud() {
-        for (profile, gui, kind) in [(UiProfile::Armada2, Some(layout_of(CFG)), PanelKind::Cinematic), (UiProfile::Lcars, None, PanelKind::Viewscreen)] {
+        for (profile, gui, kind) in [(crate::shared::ui_profile::UiProfile::Armada2, Some(layout_of(CFG)), PanelKind::Cinematic), (crate::shared::ui_profile::UiProfile::Lcars, None, PanelKind::Viewscreen)] {
             let mut app = hud_app(profile, gui);
             assert_eq!(app.world().resource::<PanelScreen>().kind, kind);
             queue_panel_movie(&mut app);
@@ -431,14 +431,14 @@ cinematicDisplayArea = 20 30 360 240
     #[test]
     fn a_stock_cfg_without_a_cinematic_area_registers_nothing() {
         let text = CFG.replace("cinematicPanelArea = 1000 700 400 300\n", "");
-        let mut app = hud_app(UiProfile::Armada2, Some(layout_of(&text)));
+        let mut app = hud_app(crate::shared::ui_profile::UiProfile::Armada2, Some(layout_of(&text)));
         assert!(app.world().get_resource::<PanelScreen>().is_none());
         assert_eq!(container_display(&mut app), None);
     }
 
     #[test]
     fn the_generic_hud_registers_the_viewscreen_kind() {
-        let mut app = hud_app(UiProfile::Lcars, None);
+        let mut app = hud_app(crate::shared::ui_profile::UiProfile::Lcars, None);
         assert_eq!(app.world().resource::<PanelScreen>().kind, PanelKind::Viewscreen);
         assert_eq!(container_display(&mut app), Some(Display::None));
         queue_panel_movie(&mut app);
@@ -448,9 +448,9 @@ cinematicDisplayArea = 20 30 360 240
 
     #[test]
     fn switching_the_hud_moves_the_registration() {
-        let mut app = hud_app(UiProfile::Lcars, None);
+        let mut app = hud_app(crate::shared::ui_profile::UiProfile::Lcars, None);
         assert_eq!(app.world().resource::<PanelScreen>().kind, PanelKind::Viewscreen);
-        *app.world_mut().resource_mut::<UiProfile>() = UiProfile::Armada2;
+        *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Armada2;
         app.world_mut().resource_mut::<HudConfig>().gui = Some(layout_of(CFG));
         for _ in 0..3 {
             app.update();
@@ -475,7 +475,7 @@ cinematicDisplayArea = 20 30 360 240
             return;
         }
         let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, &sheet).expect("installed sheet");
-        for (aspect, fit) in [4.0 / 3.0, 16.0 / 10.0, 16.0 / 9.0, 21.0 / 9.0].into_iter().flat_map(|a| super::stock::layout::HudFit::ALL.map(|f| (a, f))) {
+        for (aspect, fit) in [4.0 / 3.0, 16.0 / 10.0, 16.0 / 9.0, 21.0 / 9.0].into_iter().flat_map(|a| crate::shared::settings::HudFit::ALL.map(|f| (a, f))) {
             let l = StockLayout::for_aspect_fit(&gui, aspect, fit);
             let Some(spec) = stock_spec(&l) else {
                 eprintln!("{sheet}: no visible cinematic area; the movie plays fullscreen");

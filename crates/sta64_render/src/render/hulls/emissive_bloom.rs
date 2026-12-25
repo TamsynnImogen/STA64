@@ -83,7 +83,7 @@ type Cameras<'w, 's> = Query<
         &'static Camera,
         Has<NoIndirectDrawing>,
         Has<crate::shared::camera::BackgroundCamera>,
-        Has<crate::render::action_camera::ActionCamera>,
+        Has<crate::shared::camera::ActionCamera>,
     ),
     With<Camera3d>,
 >;

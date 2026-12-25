@@ -37,19 +37,19 @@ use sta_content::ContentDb;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, WorldView};
 
-use super::sprite_font::sprite_text;
-use super::theme::{Theme, ThemePlugin, UiButton, WidgetState, mix, panel_with};
-use super::gui_sprites::{GuiButton, GuiButtonColors, GuiImage, GuiImageSampling};
+use crate::render::sprite_font::sprite_text;
+use super::theme::{Theme, ThemePlugin, mix, panel_with};
+use crate::shared::widgets::{UiButton, WidgetState};
+use crate::render::gui_sprites::{GuiButton, GuiButtonColors, GuiImage, GuiImageSampling};
 use crate::app::GameSet;
 use crate::sim_link::{ContentRes, Selection, SimLink};
-use crate::ui::i18n::tr;
+use crate::shared::i18n::tr;
 use crate::ui::profile::ProfileSync;
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::hud::HudConfig;
 use crate::ui::hud::stock::layout::StockLayout;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::selection::{Standing, standing};
+use crate::shared::selection::{Standing, standing};
 
 /// The square's side in theme units (Refit `MinimapSize`, at most 45% of the
 /// 1080-unit screen).
@@ -480,7 +480,7 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
         // where none apply (Native) it keeps the plain picture.
         commands.spawn((
             FilterName { station },
-            crate::ui::notices::Tooltip::new(crate::ui::i18n::tooltip_key(if station { "Stations" } else { "Ships" })),
+            crate::ui::notices::Tooltip::new(crate::shared::i18n::tooltip_key(if station { "Stations" } else { "Ships" })),
             stock_rect(rect),
             UiButton,
             WidgetState::Normal,
@@ -870,7 +870,7 @@ impl Plugin for RadarPlugin {
                     editor_position.run_if(resource_exists::<crate::shared::run::EditorOpen>),
                     feed_from_link.run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<super::hud::ExternalFeed>)),
                     // Not over a cutscene: the hidden square keeps its last cursor position.
-                    drag.run_if(not(crate::ui::presentation::cutscene_running)),
+                    drag.run_if(not(crate::shared::run::cutscene_running)),
                     fit_map,
                     refresh,
                     paint_filters,
@@ -943,18 +943,18 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(RadarState { map: Some(RadarMap { min: Vec2::ZERO, size: 100.0 }), ..default() })
             .init_resource::<RadarFeed>()
-            .init_resource::<crate::ui::presentation::CineractiveState>()
-            .add_systems(Update, drag.run_if(not(crate::ui::presentation::cutscene_running)));
+            .init_resource::<crate::shared::run::CineractiveState>()
+            .add_systems(Update, drag.run_if(not(crate::shared::run::cutscene_running)));
         app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::ZERO) }));
         let sent = |app: &mut App| app.world_mut().resource_mut::<Messages<RadarClick>>().drain().count();
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert_eq!(sent(&mut app), 1, "the drag sends clicks without a cutscene");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         app.update();
         app.update();
         assert_eq!(sent(&mut app), 0, "no click during a cutscene");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         app.update();
         assert_eq!(sent(&mut app), 1, "it sends again after");
     }
@@ -1160,7 +1160,7 @@ mod tests {
         let old_blips = count::<RadarBlip>(&mut app);
         assert!(old_blips > 0);
 
-        let new_theme = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::Armada2);
+        let new_theme = crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::Armada2);
         app.world_mut().insert_resource(new_theme.clone());
         app.update();
         let new_root = app.world_mut().query_filtered::<Entity, With<RadarRoot>>().single(app.world()).unwrap();
@@ -1253,7 +1253,7 @@ minimapStationFilterButton = \"station_art\"
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>();
         configure_sets(&mut app);
-        app.insert_resource(UiProfile::Armada2);
+        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
         app.insert_resource(stock_config());
         app.add_plugins(RadarPlugin);
         let map = RadarMap::of_bounds(Vec2::ZERO, Vec2::splat(2000.0));
@@ -1278,7 +1278,7 @@ minimapStationFilterButton = \"station_art\"
         assert_eq!(count::<FilterDot>(&mut app), 0);
         assert_eq!(count::<FilterName>(&mut app), 2);
         // No caption over the authored button art in the stock look.
-        assert_eq!(count::<crate::ui::sprite_font::SpriteText>(&mut app), 0);
+        assert_eq!(count::<crate::render::sprite_font::SpriteText>(&mut app), 0);
         assert_eq!(count::<Text>(&mut app), 0);
         assert_eq!(count::<GuiImage>(&mut app), 3);
         // The filters are standard buttons: their faces take the shared button colours.
@@ -1297,18 +1297,18 @@ minimapStationFilterButton = \"station_art\"
         assert!(names.contains(&("map_background".to_owned(), 0)));
         let background = app.world_mut().query::<&GuiImage>().iter(app.world())
             .find(|image| image.names[0] == "map_background").unwrap();
-        assert_eq!(background.sampling, GuiImageSampling::Linear);
+        assert_eq!(background.sampling, crate::render::gui_sprites::GuiImageSampling::Linear);
 
         let target = app.world_mut().spawn_empty().id();
         app.world_mut().entity_mut(root).insert(UiTargetCamera(target));
-        app.world_mut().insert_resource(UiProfile::Lcars);
+        app.world_mut().insert_resource(crate::shared::ui_profile::UiProfile::Lcars);
         app.update();
         assert_eq!(app.world_mut().query_filtered::<Entity, With<RadarRoot>>().single(app.world()).unwrap(), root);
         assert_ne!(app.world_mut().query_filtered::<Entity, With<RadarSquare>>().single(app.world()).unwrap(), square);
         assert_eq!(app.world().get::<UiTargetCamera>(root).unwrap().0, target);
         assert_eq!(count::<super::super::theme::Panel>(&mut app), 1);
         // Refit layout: the panel title and both strip names are sprite text (ADR 0007 T1), not hand-spawned Bevy text.
-        assert_eq!(count::<crate::ui::sprite_font::SpriteText>(&mut app), 3);
+        assert_eq!(count::<crate::render::sprite_font::SpriteText>(&mut app), 3);
         assert_eq!(count::<GuiImage>(&mut app), 0);
         assert_eq!(app.world().resource::<RadarState>().ships, Filter::Enemies);
         assert_eq!(app.world().resource::<RadarState>().map, Some(map));
@@ -1322,7 +1322,7 @@ minimapStationFilterButton = \"station_art\"
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         configure_sets(&mut app);
-        app.insert_resource(UiProfile::FleetOps);
+        app.insert_resource(crate::shared::ui_profile::UiProfile::FleetOps);
         app.insert_resource(config);
         app.add_plugins(RadarPlugin);
         app.update();
@@ -1367,7 +1367,7 @@ minimapDisplayArea = 16 19 320 320
                 let mut app = App::new();
                 app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>();
                 configure_sets(&mut app);
-                app.insert_resource(UiProfile::FleetOps).insert_resource(config.clone());
+                app.insert_resource(crate::shared::ui_profile::UiProfile::FleetOps).insert_resource(config.clone());
                 app.add_plugins(RadarPlugin);
                 let map = RadarMap::of_bounds(lo, hi);
                 {
@@ -1421,7 +1421,7 @@ minimapDisplayArea = 16 19 320 320
             app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>();
             configure_sets(&mut app);
             if stock {
-                app.insert_resource(UiProfile::Armada2);
+                app.insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
                 app.insert_resource(stock_config());
             }
             app.add_plugins(RadarPlugin);
@@ -1512,7 +1512,7 @@ minimapDisplayArea = 16 19 320 320
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>();
         configure_sets(&mut app);
-        app.insert_resource(UiProfile::Armada2);
+        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
         app.insert_resource(stock_config());
         app.add_plugins(RadarPlugin);
         let map = RadarMap::of_bounds(Vec2::ZERO, Vec2::new(2000.0, 1000.0));

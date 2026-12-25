@@ -16,9 +16,9 @@ use super::super::{ExternalFeed, HudConfig, HudFeed, HudPlugin, panels::HudRoot}
 use super::layout::StockLayout;
 use crate::app::{GameSet, configure_sets};
 use crate::sim_link::Selection;
-use crate::ui::gui_sprites::{GuiButton, GuiImage, GuiSkin};
+use crate::render::gui_sprites::{GuiButton, GuiImage, GuiSkin};
 use crate::ui::notices::TipBox;
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::radar::{RadarFeed, RadarRoot, RadarSquare};
 use crate::shared::mounted::Mounted;
 
@@ -244,8 +244,8 @@ fn crew_colour(vfs: &sta_vfs::Vfs, feed: &HudFeed, unit: &sta_sim::UnitView, sto
 }
 
 /// `STA64_HUD_FIT=stretched` captures the player's stretched HUD layout; anything else, centred.
-fn env_fit() -> super::layout::HudFit {
-    std::env::var("STA64_HUD_FIT").ok().and_then(|v| super::layout::HudFit::from_key(&v)).unwrap_or_default()
+fn env_fit() -> crate::shared::settings::HudFit {
+    std::env::var("STA64_HUD_FIT").ok().and_then(|v| crate::shared::settings::HudFit::from_key(&v)).unwrap_or_default()
 }
 
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
@@ -408,7 +408,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     configure_sets(&mut app);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(profile)
-        .insert_resource(crate::input::hover::HoveredUnit(hover))
+        .insert_resource(crate::shared::selection::HoveredUnit(hover))
         .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin {
@@ -467,7 +467,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         app.world_mut().spawn((window, bevy::window::PrimaryWindow));
     }
     if matches!(hover_mode, HoverCapture::Avatar) {
-        app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+        app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
     }
     if matches!(hover_mode, HoverCapture::BuildPage | HoverCapture::BuildTooltip) {
         // The builder's build page: command-button labels and PREV/NEXT when it has pages.
@@ -546,7 +546,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     }
 
     if let HoverCapture::ActiveConstruction(_, class_name) = hover_mode {
-        use crate::ui::sprite_font::SpriteText;
+        use crate::render::sprite_font::SpriteText;
 
         assert_eq!(bar_variant, 1, "{label}: active fconst uses the medium card");
         let origin = stock.info_origin(bar_variant);
@@ -613,7 +613,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         for (index, id) in ids.iter().take(visible_count).enumerate() {
             let entity = rendered.iter().find(|(_, tile_id)| tile_id == id).unwrap().0;
             let name = app.world().resource::<HudFeed>().name(app.world().resource::<HudFeed>().view.unit(*id).unwrap());
-            let mut texts = app.world_mut().query::<(&crate::ui::sprite_font::SpriteText, &Node, &crate::ui::sprite_font::SpriteTextStyle, &ChildOf)>();
+            let mut texts = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &Node, &crate::render::sprite_font::SpriteTextStyle, &ChildOf)>();
             let labels: Vec<_> = texts.iter(app.world()).filter(|(_,_,_,parent)|
                 app.world().get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == entity)).collect();
             let rect = stock.at(origin, &format!("infoMultiShipName_{index}"));
@@ -641,11 +641,11 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     // neither wrapped nor clipped. Labels outside the rule (STA64's fallbacks) are listed with
     // their visibility only.
     {
-        use crate::ui::sprite_font::{SpriteText, SpriteTextStyle};
-        use crate::ui::stock_font::{VAlign, HAlign};
+        use crate::render::sprite_font::{SpriteText, SpriteTextStyle};
+        use crate::render::stock_font::{VAlign, HAlign};
         let window_scale = app.world_mut().query::<&Window>().iter(app.world()).next().map_or(1.0, |w| w.scale_factor());
         let ui_px = app.world().get_resource::<UiScale>().map_or(1.0, |u| u.0) * window_scale;
-        let on_path = app.world().get_resource::<crate::ui::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family);
+        let on_path = app.world().get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family);
         let mut texts = app.world_mut().query::<(&SpriteText, &SpriteTextStyle, &ComputedNode, &bevy::ui::UiGlobalTransform, &ChildOf, &InheritedVisibility)>();
         let (mut checked, mut wrong) = (0, Vec::new());
         for (text, style, node, at, parent, shown) in texts.iter(app.world()) {
@@ -713,7 +713,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             super::super::model::Info::Single(single) => single,
             _ => panic!("{label}: selected fbase lost its single-unit HUD"),
         };
-        let labels: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>()
+        let labels: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>()
             .iter(app.world()).map(|text| text.text.clone()).collect();
         assert!(labels.contains(&single.name), "{label}: fbase name did not render");
         assert!(labels.contains(&single.class), "{label}: fbase class did not render");
@@ -740,7 +740,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             .is_some_and(|r| r.w > 0 && r.h > 0);
         assert_eq!(hull, usize::from(expects_hull), "{label}: optional hull gauge");
         let personnel: Vec<_> = app.world_mut()
-            .query_filtered::<(&crate::ui::sprite_font::SpriteText, &Visibility), With<super::selection_readouts::SelectionReadout>>()
+            .query_filtered::<(&crate::render::sprite_font::SpriteText, &Visibility), With<super::selection_readouts::SelectionReadout>>()
             .iter(app.world()).filter(|(_, shown)| **shown == Visibility::Inherited)
             .map(|(text, _)| text.text.clone()).collect();
         for expected in ["150", "10"] {
@@ -764,7 +764,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
                 assert!(r.x >= area.x && r.y >= area.y && r.right() <= area.right() && r.bottom() <= area.bottom(),
                     "{label}: {key} spills outside the medium card");
             }
-            assert!(world.query_filtered::<(&crate::ui::sprite_font::SpriteText, &Visibility), With<SelectionReadout>>()
+            assert!(world.query_filtered::<(&crate::render::sprite_font::SpriteText, &Visibility), With<SelectionReadout>>()
                 .iter(world).any(|(text, shown)| *shown == Visibility::Inherited && text.text == value),
                 "{label}: visible {number_key} value");
             assert!(world.query_filtered::<(&GuiImage, &Visibility), (With<SelectionReadout>, With<ImageNode>)>()
@@ -774,7 +774,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     }
     if let HoverCapture::ClassicStart(_, odf) = hover_mode {
         use super::selection_readouts::SelectionReadout;
-        use crate::ui::sprite_font::SpriteText;
+        use crate::render::sprite_font::SpriteText;
 
         let (variant, wiring) = match odf {
             "fbase" => (
@@ -845,7 +845,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             assert!(icon_resolved, "{label}: {icon_key} art at the authored position");
         }
         if odf == "fbase" {
-            use crate::ui::sprite_font::SpriteTextStyle;
+            use crate::render::sprite_font::SpriteTextStyle;
 
             let world = app.world_mut();
             let font = |text: &SpriteText, style: &SpriteTextStyle| {
@@ -867,13 +867,13 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         if profile == UiProfile::Armada2 && odf == "fconst" {
             let world = app.world_mut();
             let crew_style = world
-                .query_filtered::<(&SpriteText, &crate::ui::sprite_font::SpriteTextStyle, &Visibility), With<SelectionReadout>>()
+                .query_filtered::<(&SpriteText, &crate::render::sprite_font::SpriteTextStyle, &Visibility), With<SelectionReadout>>()
                 .iter(world)
                 .find(|(text, _, shown)| text.text == "150" && **shown == Visibility::Inherited)
                 .map(|(text, style, _)| (text.size, style.stock))
                 .expect("visible fconst crew readout and style");
             let system_matches_crew = world
-                .query_filtered::<(&SpriteText, &crate::ui::sprite_font::SpriteTextStyle), With<super::info::SystemHealth>>()
+                .query_filtered::<(&SpriteText, &crate::render::sprite_font::SpriteTextStyle), With<super::info::SystemHealth>>()
                 .iter(world)
                 .any(|(text, style)| text.text == "100"
                     && (text.size, style.stock) == crew_style);
@@ -921,7 +921,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     assert!(resources > 0, "{label}: no live resource text");
     for (id, flag, expected) in [(0, "noCrew", crew_text), (1, "noOfficers", officer_text)] {
         let visible = stock.number(flag).is_none_or(|v| v == 0.0) && stock.rect(&format!("resource_{id}")).is_some();
-        let actual = app.world_mut().query::<(&super::info::StockText, &crate::ui::sprite_font::SpriteText)>()
+        let actual = app.world_mut().query::<(&super::info::StockText, &crate::render::sprite_font::SpriteText)>()
             .iter(app.world()).find_map(|(kind,text)| matches!(kind, super::info::StockText::Resource(n) if *n == id).then(|| text.text.clone()));
         assert_eq!(actual.as_deref(), visible.then_some(expected.as_str()), "{label} CFG personnel resource_{id}");
         eprintln!("{label}: resource_{id} visible={visible} expected={expected} actual={actual:?}");
@@ -934,7 +934,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         Color::srgb(0.8, 0.8, 0.8), Color::srgb(1.0, 0.0, 0.0),
     ];
     for (kind, text, children) in app.world_mut()
-        .query::<(&super::info::StockText, &crate::ui::sprite_font::SpriteText, &Children)>()
+        .query::<(&super::info::StockText, &crate::render::sprite_font::SpriteText, &Children)>()
         .iter(app.world())
     {
         let super::info::StockText::Resource(id) = *kind else { continue };
@@ -948,7 +948,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     }
 
     for (field,key,expected) in &expected_bar {
-        let actual = app.world_mut().query::<(&super::infobar::InfoBarField,&crate::ui::sprite_font::SpriteText,&Visibility,Option<&Children>)>()
+        let actual = app.world_mut().query::<(&super::infobar::InfoBarField,&crate::render::sprite_font::SpriteText,&Visibility,Option<&Children>)>()
             .iter(app.world()).find(|(kind,_,_,_)| **kind==*field)
             .map(|(_,text,visibility,children)| (text.text.clone(),text.color,*visibility,children.map(|c| c.iter().collect::<Vec<_>>()).unwrap_or_default()));
         if !has_info_bar || stock.rect(key).is_none() {
@@ -1001,7 +1001,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         *app.world_mut().resource_mut::<crate::ui::notices::TipHover>() =
             crate::ui::notices::TipHover { target: Some(item), rest };
         app.update();
-        assert!(app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world())
+        assert!(app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world())
             .any(|words| words.text.contains(&cost.to_string())), "{label}: price text reached the rendered tooltip");
     }
     let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
@@ -1044,7 +1044,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     if let Ok(dir) = std::env::var("STA64_HUD_CAPTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         dynamic
-            .save(std::path::Path::new(&dir).join(format!("stock-{label}{}.png", if env_fit() == super::layout::HudFit::Stretched { "-stretched" } else { "" })))
+            .save(std::path::Path::new(&dir).join(format!("stock-{label}{}.png", if env_fit() == crate::shared::settings::HudFit::Stretched { "-stretched" } else { "" })))
             .unwrap();
     }
     // Classic has no colour overrides. Guard the visible green/cyan/yellow
@@ -1402,7 +1402,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
         for (id, want) in &expected {
             let actual = app
                 .world_mut()
-                .query::<(&super::info::StockText, &crate::ui::sprite_font::SpriteText)>()
+                .query::<(&super::info::StockText, &crate::render::sprite_font::SpriteText)>()
                 .iter(app.world())
                 .find_map(|(kind, text)| matches!(kind, super::info::StockText::Resource(n) if n == id).then(|| text.text.clone()));
             assert_eq!(actual.as_deref(), Some(want.as_str()), "{label}: readout {id}");
@@ -1524,7 +1524,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
         return;
     };
     let compat_mod = std::env::var("STA64_TEST_A1_MOD").ok();
-    for fit in super::layout::HudFit::ALL {
+    for fit in crate::shared::settings::HudFit::ALL {
     for size in sizes(&[UVec2::new(1024, 768), UVec2::new(1920, 1080), UVec2::new(2560, 1080)]) {
     for (cfg, spr, label) in [
         ("gui_fed.cfg", "gui_federation.spr", "a1-fed"),
@@ -1734,7 +1734,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
     let size = UVec2::new(1920, 1080);
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed A1 VFS");
     let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).expect("installed gui cfg");
-    let fit = super::layout::HudFit::ALL[0];
+    let fit = crate::shared::settings::HudFit::ALL[0];
     let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, fit);
     let mut hud_feed = feed(&vfs, GameOptions::default(), 1);
     // The selection: an own ship with crew in the view (the shared start has a builder ship).
@@ -1844,7 +1844,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     let label = "a1-build-costs-tooltip-1920x1080";
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed A1 VFS");
     let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, "gui_fed.cfg").expect("installed gui_fed.cfg");
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let words = strings.clone();
     let hud_feed = feed(&vfs, GameOptions::default(), 0);
     let db = hud_feed.content.clone().expect("installed content");
@@ -1986,7 +1986,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     }
     let shown = app
         .world_mut()
-        .query::<&crate::ui::sprite_font::SpriteText>()
+        .query::<&crate::render::sprite_font::SpriteText>()
         .iter(app.world())
         .any(|t| t.text == short);
     assert!(shown, "{label}: the tooltip text was not displayed");
@@ -2030,7 +2030,7 @@ fn installed_stock_hud_font_edges_on_gpu() {
 /// and optionally `STA64_HUD_CAPTURE_DIR`. Frames show game art: never commit them.
 #[test]
 fn installed_titles_render_on_gpu() {
-    use crate::ui::sprite_font::{SpriteFontPlugin, SpriteTextStyle, sprite_text, sprite_text_styled};
+    use crate::render::sprite_font::{SpriteFontPlugin, SpriteTextStyle, sprite_text, sprite_text_styled};
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a1|a2|fo");
         return;
@@ -2170,7 +2170,7 @@ fn installed_refit_hud_labels_on_gpu() {
             configure_sets(&mut app);
             app.insert_resource(ClearColor(Color::BLACK))
                 .insert_resource(profile)
-                .insert_resource(crate::input::hover::HoveredUnit(None))
+                .insert_resource(crate::shared::selection::HoveredUnit(None))
                 .insert_resource(crate::ui::theme::Theme::from(profile))
                 .insert_resource(Mounted(vfs))
                 .insert_resource(HudConfig { gui: None, aspect: size.x as f32 / size.y as f32, fit: env_fit(), fit_scale: false, log: false })
@@ -2198,7 +2198,7 @@ fn installed_refit_hud_labels_on_gpu() {
             }
             let ui = size.y as f32 / 1080.0;
             let mut rows = Vec::new();
-            let mut q = app.world_mut().query::<(Entity, &crate::ui::sprite_font::SpriteText, &ComputedNode, Option<&ChildOf>, Option<&Children>, Has<crate::ui::sprite_font::SpriteTextStyle>)>();
+            let mut q = app.world_mut().query::<(Entity, &crate::render::sprite_font::SpriteText, &ComputedNode, Option<&ChildOf>, Option<&Children>, Has<crate::render::sprite_font::SpriteTextStyle>)>();
             for (_, text, node, parent, kids, styled) in q.iter(app.world()) {
                 let drawn = kids
                     .and_then(|k| k.iter().find_map(|c| app.world().get::<ComputedNode>(c)))

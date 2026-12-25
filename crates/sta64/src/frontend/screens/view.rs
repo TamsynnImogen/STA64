@@ -8,14 +8,16 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use sta_content::StartingResources;
 
-use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, SettingKey, SetupDraft, Settings};
+use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, SetupDraft};
+use crate::shared::settings::{SettingKey, Settings};
 #[cfg(not(target_os = "android"))]
-use super::data::WindowSize;
+use crate::shared::settings::WindowSize;
 use super::{Col, ListScroll, Screen};
 use crate::app::AppState;
-use crate::frontend::shell_art::ShellButton;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{Theme, UiButton, WidgetState, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
+use crate::ui::shell_art::ShellButton;
+use crate::shared::i18n::{tr, trf};
+use crate::ui::theme::{Theme, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A screen's root node: everything of the screen hangs under it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +72,7 @@ pub enum Act {
     Exit,
 }
 
-// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
-pub use crate::ui::options::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle, WindowSizeSelect, WindowedMode};
+use crate::ui::options::{SettingSlider, SettingToggle, WindowSizeSelect};
 
 /// Map select's list.
 #[derive(Component, Debug, Clone, Copy)]
@@ -121,7 +122,7 @@ pub(super) fn bounded_list(theme: &Theme, rows: &[&str], picked: Option<usize>, 
 }
 
 impl Ctx<'_> {
-    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::ui::profile::UiProfile::theme))
+    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::shared::ui_profile::UiProfile::theme))
     /// set no capitals; LCARS and Armada I keep them.
     pub(super) fn stock_look(&self) -> bool {
         !self.theme.caps_buttons
@@ -145,18 +146,18 @@ impl Ctx<'_> {
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub data: &'a ScreenData,
-    pub strings: Option<&'a crate::ui::i18n::Strings>,
+    pub strings: Option<&'a crate::shared::i18n::Strings>,
     pub draft: &'a SetupDraft,
     pub browse: &'a Browse,
     pub settings: &'a Settings,
-    pub controls: &'a super::stock::controls::ControlsDraft,
+    pub controls: &'a crate::ui::options::controls::ControlsDraft,
     pub selected: &'a SelectedMod,
     pub active_mod: &'a ActiveMod,
     pub scroll: &'a ListScroll,
     pub layout: super::stock::ScreenLayout,
     /// The box the stock screens are laid out in, logical px.
     pub stock_box: Vec2,
-    pub graphics: Option<&'a super::stock::GraphicsInfo>,
+    pub graphics: Option<&'a crate::ui::options::GraphicsInfo>,
     /// The installed campaigns (UI-25), for Single Player's cards.
     pub campaigns: Option<&'a crate::frontend::campaign::Campaigns>,
     pub editor_maps: &'a [String],

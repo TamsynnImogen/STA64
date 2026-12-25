@@ -1272,7 +1272,7 @@ mod tests {
             .id();
         app.insert_resource(FogRegions::of_map(&map))
             .init_resource::<RegionSights>()
-            .insert_resource(crate::render::units::LocalPlayer(Some(sta_sim::PlayerId(1))));
+            .insert_resource(crate::shared::local_player::LocalPlayer(Some(sta_sim::PlayerId(1))));
         app.add_systems(Update, (update_region_sights, gate_fields).chain());
         // No grid yet: every nebula is drawn (the same rule as the gates and `sync_units`).
         app.update();
@@ -1357,7 +1357,7 @@ mod tests {
         });
         app.insert_resource(FogRegions::of_map(&map))
             .init_resource::<RegionSights>()
-            .insert_resource(crate::render::units::LocalPlayer(Some(sta_sim::PlayerId(1))));
+            .insert_resource(crate::shared::local_player::LocalPlayer(Some(sta_sim::PlayerId(1))));
         app.add_systems(Update, (update_region_sights, gate_fields).chain());
         // A grid that has seen nothing: the nebula is never seen and is cleared from the envelope.
         app.insert_resource(crate::render::fog::FogState { grid: crate::render::fog::FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]), updates: 1 });
@@ -2156,11 +2156,11 @@ mod tests {
             }
             // No main camera for two frames, with a change in between.
             145 => {
-                w.entity_mut(cam.unwrap()).insert(crate::render::action_camera::ActionCamera);
+                w.entity_mut(cam.unwrap()).insert(crate::shared::camera::ActionCamera);
             }
             146 => w.get_mut::<Transform>(puffs[7]).unwrap().scale *= 0.5,
             147 => {
-                w.entity_mut(cam.unwrap()).remove::<crate::render::action_camera::ActionCamera>();
+                w.entity_mut(cam.unwrap()).remove::<crate::shared::camera::ActionCamera>();
             }
             _ => {}
         }

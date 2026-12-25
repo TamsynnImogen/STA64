@@ -22,8 +22,8 @@
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
-use crate::ui::gui_sprites::GuiImage;
-use crate::ui::theme::WidgetState;
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::widgets::WidgetState;
 use crate::shared::mounted::Mounted;
 
 /// The standard button border picture: the button panel's default when the interface config names none (Armada II
@@ -110,7 +110,7 @@ impl Plugin for ButtonBorderPlugin {
                 .chain()
                 .in_set(crate::app::GameSet::Ui)
                 .after(crate::ui::theme::WidgetPaint)
-                .before(crate::ui::gui_sprites::paint),
+                .before(crate::render::gui_sprites::paint),
         );
     }
 }
@@ -138,14 +138,14 @@ mod tests {
     fn the_border_takes_the_disabled_then_the_mouse_over_then_the_normal_colour() {
         let (n, h, d) = (Color::srgb(0.2, 0.4, 0.6), Color::srgb(0.9, 0.8, 0.7), Color::srgb(0.1, 0.1, 0.3));
         let c = BorderColours { normal: Some(n), hovered: Some(h), disabled: Some(d) };
-        assert_eq!(c.tint(WidgetState::Normal), n);
-        assert_eq!(c.tint(WidgetState::Hovered), h);
+        assert_eq!(c.tint(crate::shared::widgets::WidgetState::Normal), n);
+        assert_eq!(c.tint(crate::shared::widgets::WidgetState::Hovered), h);
         // Pressed is under the cursor: the mouse-over colour, not a pressed one (the border has none).
-        assert_eq!(c.tint(WidgetState::Pressed), h);
-        assert_eq!(c.tint(WidgetState::Disabled), d);
+        assert_eq!(c.tint(crate::shared::widgets::WidgetState::Pressed), h);
+        assert_eq!(c.tint(crate::shared::widgets::WidgetState::Disabled), d);
         // INTERIM: a colour the file leaves out draws nothing.
         let partial = BorderColours { normal: Some(n), ..default() };
-        assert_eq!((partial.tint(WidgetState::Normal), partial.tint(WidgetState::Hovered)), (n, Color::NONE));
+        assert_eq!((partial.tint(crate::shared::widgets::WidgetState::Normal), partial.tint(crate::shared::widgets::WidgetState::Hovered)), (n, Color::NONE));
     }
 
     #[test]
@@ -159,17 +159,17 @@ mod tests {
 
         let mut app = App::new();
         app.insert_resource(Mounted(vfs)).add_plugins(ButtonBorderPlugin);
-        let button = app.world_mut().spawn((WidgetState::Normal, Node::default())).id();
+        let button = app.world_mut().spawn((crate::shared::widgets::WidgetState::Normal, Node::default())).id();
         let mut commands = app.world_mut().commands();
         attach(&mut commands, button, "frame");
         app.world_mut().flush();
         app.update();
         let colour = |app: &mut App| app.world_mut().query_filtered::<&GuiImage, With<ButtonBorder>>().single(app.world()).unwrap().color;
         assert_eq!(colour(&mut app), Color::srgb(0.0, 0.5, 1.0));
-        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Hovered;
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = crate::shared::widgets::WidgetState::Hovered;
         app.update();
         assert_eq!(colour(&mut app), Color::srgb(1.0, 0.5, 0.0));
-        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Disabled;
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = crate::shared::widgets::WidgetState::Disabled;
         app.update();
         assert_eq!(colour(&mut app), Color::NONE, "INTERIM: no disabled colour in the file, nothing drawn");
         // The border is the button's first child, so a label added at spawn stays over it.

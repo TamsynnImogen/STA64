@@ -34,7 +34,8 @@ use bevy::prelude::*;
 use sta_assets::cfg_h::CfgH;
 
 use crate::sim_link::{Bus, PlaySound};
-use crate::ui::theme::{ButtonClicked, ListItem, ListSelected, Toggle, ToggleChanged, UiButton, WidgetState};
+use crate::ui::theme::{ButtonClicked, ListItem, ListSelected, Toggle, ToggleChanged};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A UI event that makes a sound.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -228,7 +229,7 @@ fn sync_context(state: Option<Res<State<crate::app::AppState>>>, mut ctx: ResMut
 /// when the race's sounds change, and again when the sound table is replaced (a remount). The
 /// race keeps them until another race sets its own, as the engine's button sounds stay set.
 fn apply_race_button_sounds(
-    race: Option<Res<crate::game::LocalRace>>,
+    race: Option<Res<crate::shared::local_player::LocalRace>>,
     resolver: Option<Res<super::Resolver>>,
     sounds: Option<ResMut<UiSounds>>,
     mut applied: Local<Option<sta_content::RaceButtonSounds>>,
@@ -438,7 +439,7 @@ mod tests {
     #[test]
     fn the_local_race_sets_the_hud_button_sounds() {
         let (mut app, log) = app();
-        app.insert_resource(crate::game::LocalRace {
+        app.insert_resource(crate::shared::local_player::LocalRace {
             name: "fx".into(),
             interface: None,
             interface_sprites: None,
@@ -464,7 +465,7 @@ mod tests {
         app.update();
         assert_eq!(plays(&log), [("fx_click.wav".to_owned(), Bus::Ui)], "kept over a new table");
         // Armada I (no race button sounds): the HUD keeps the table's click.
-        app.world_mut().resource_mut::<crate::game::LocalRace>().button_sounds = None;
+        app.world_mut().resource_mut::<crate::shared::local_player::LocalRace>().button_sounds = None;
         app.insert_resource(UiSounds::default());
         app.update();
         app.world_mut().write_message(UiSound::Click);
@@ -582,9 +583,9 @@ mod tests {
     #[test]
     fn theme_clicks_make_the_click_sound() {
         let (mut app, log) = app();
-        let button = app.world_mut().spawn((UiButton, WidgetState::Normal)).id();
-        let off = app.world_mut().spawn((UiButton, WidgetState::Disabled)).id();
-        let toggle = app.world_mut().spawn((Toggle { on: false }, WidgetState::Normal)).id();
+        let button = app.world_mut().spawn((UiButton, crate::shared::widgets::WidgetState::Normal)).id();
+        let off = app.world_mut().spawn((UiButton, crate::shared::widgets::WidgetState::Disabled)).id();
+        let toggle = app.world_mut().spawn((Toggle { on: false }, crate::shared::widgets::WidgetState::Normal)).id();
         for e in [button, toggle] {
             click(app.world_mut(), e);
             app.update();

@@ -1,6 +1,6 @@
 //! The same Armada I starting choices in both setup layouts and the lobby.
 
-use crate::ui::i18n::{Strings, tr, trf};
+use crate::shared::i18n::{Strings, tr, trf};
 use sta_content::a1_start::{Choices, Start};
 use sta_content::{ContentDb, Profile, StartingUnits};
 use sta_sim::setup::GameOptions;
@@ -104,7 +104,7 @@ mod tests {
         let mut rules = sta_content::Rules::default();
         rules.a1_start_choices.crew = [4056, 4056, 4061, 4056, 4103];
         let db = ContentDb::builder().profile(Profile::Sta1Classic).build().unwrap().with_rules(rules);
-        let labels = Strings::from_pairs("en", &[]).with_labels(
+        let labels = crate::shared::i18n::Strings::from_pairs("en", &[]).with_labels(
             "multiplayer_setup {\n+ starting_crew {Personnel}\n+ default_units_standard {Regular}\n}");
         let mut o = GameOptions::default();
         for value in [4056, 4061, 4103, 4056] {

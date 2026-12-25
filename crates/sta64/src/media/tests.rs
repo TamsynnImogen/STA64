@@ -565,7 +565,7 @@ impl crate::audio::AudioBackend for Deaf {
     fn bus_busy(&self, _: Bus) -> bool {
         false
     }
-    fn set_bus_volume(&mut self, _: crate::audio::MixBus, _: f32) {}
+    fn set_bus_volume(&mut self, _: crate::shared::sound::MixBus, _: f32) {}
     fn stop_all(&mut self) {}
     fn stop_bus(&mut self, _: Bus) {}
     fn set_listener(&mut self, _: [f32; 3], _: [f32; 3]) {}

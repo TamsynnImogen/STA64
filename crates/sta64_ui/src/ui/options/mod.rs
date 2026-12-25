@@ -10,7 +10,7 @@ use bevy::window::PrimaryWindow;
 use crate::app::{AppState, GameSet};
 use crate::shared::settings::{SettingKey, Settings, WindowSize};
 use crate::ui::graphics::GraphicsEdited;
-use crate::ui::i18n::tr;
+use crate::shared::i18n::tr;
 use crate::ui::theme::{CheckboxChanged, DropdownChanged, SliderChanged, Theme, ToggleChanged, label, slider_focusable, tab_bar, tab_panel};
 
 pub mod controls;
@@ -33,7 +33,7 @@ impl OptionsPage {
     pub const ALL: [Self; 4] = [Self::Sound, Self::Game, Self::Graphics, Self::Controls];
 
     pub fn title(self) -> String {
-        crate::ui::i18n::tr(match self {
+        crate::shared::i18n::tr(match self {
             Self::Sound => "Sound",
             Self::Game => "Game",
             Self::Graphics => "Graphics",
@@ -200,7 +200,7 @@ pub struct SettingsControlsPlugin;
 impl Plugin for SettingsControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Settings>()
-            .init_resource::<crate::input::keys::KeyBindings>()
+            .init_resource::<crate::shared::keys::KeyBindings>()
             .init_resource::<controls::ControlsDraft>()
             .init_resource::<controls::ControlsRender>()
             .init_resource::<crate::ui::profile::UiPreference>()
@@ -265,10 +265,10 @@ pub fn on_settings(
         if msaa_fields.contains(c.entity) && let Some(choice) = [None, Some(1), Some(2), Some(4)].get(c.index) {
             settings.msaa = *choice;
         }
-        if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
+        if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::shared::settings::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
         }
-        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
+        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::shared::settings::RenderScale::ALL.get(c.index) {
             settings.render_scale = scale;
         }
         if window_size_fields.get(c.entity).is_ok()

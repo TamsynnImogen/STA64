@@ -65,7 +65,7 @@ pub(super) fn text(feed: &HudFeed, cargo: &CargoStatus) -> Option<String> {
             let (key, word) = RESOURCE_KEYS[usize::from(slot)];
             magazine_caption(feed, key, word)
         }
-        _ => crate::ui::i18n::tr("Cargo"),
+        _ => crate::shared::i18n::tr("Cargo"),
     };
     Some(format!("{name}: {}", cargo.amount.to_bits() / Fixed::ONE.to_bits()))
 }

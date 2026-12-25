@@ -35,11 +35,16 @@ mod tests;
 pub(crate) mod view;
 
 pub use crate::frontend::lobby::{LobbyPlugin, MpFields, Multiplayer, NetGameReady, NetLaunch};
-pub use data::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, ActiveMod, Browse, MAX_SEATS, MapEntry, ModEntry, ModLaunchOptions, SKIRMISH_AI, ScreenData, Seat, SeatControl, SelectedMod, SettingKey, Settings, SetupDraft, SetupFog, WindowSize};
+pub use data::{
+    ActiveMod, Browse, MAX_SEATS, MapEntry, ModEntry, ModLaunchOptions, SKIRMISH_AI, ScreenData, Seat, SeatControl,
+    SelectedMod, SetupDraft, SetupFog,
+};
+#[cfg(test)]
+use crate::shared::settings::{SettingKey, WindowSize};
+use crate::shared::settings::Settings;
 pub use view::{Act, ScreenRoot};
-// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
-pub use crate::ui::options::OptionsPage;
-pub use crate::ui::shell_layout::ScreensCamera;
+use crate::ui::options::OptionsPage;
+use crate::ui::shell_layout::ScreensCamera;
 
 use crate::app::{AppState, GameSet};
 use crate::ui::theme::{ButtonClicked, CheckboxChanged, DropdownChanged, ListSelected, SliderChanged, ThemePlugin, ToggleChanged};
@@ -131,7 +136,7 @@ pub enum Col {
 /// Launch was pressed: start a match from this setup. INT-M4 connects it to
 /// INT-M3's match start (loading screen, then `AppState::InGame`).
 #[derive(Message, Debug, Clone)]
-pub struct StartGame(pub GameSetup, pub crate::clock::MatchSpeed, pub Option<crate::viewer::TeamColours>, pub SetupFog, pub Option<sta_sim::PlayerId>);
+pub struct StartGame(pub GameSetup, pub crate::clock::MatchSpeed, pub Option<crate::shared::team_colours::TeamColours>, pub SetupFog, pub Option<sta_sim::PlayerId>);
 
 /// Use mod was pressed: `Some(folder)` for a mod, `None` for the base game.
 /// The host remounts the install with it (`Vfs::mount_install`'s `active_mod`).
@@ -189,7 +194,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<MapReturn>()
             .init_resource::<ListScroll>()
             .init_resource::<EditorMapPicker>()
-            .init_resource::<stock::StockBox>()
+            .init_resource::<crate::ui::shell_layout::StockBox>()
             .init_resource::<stock::Refocus>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<MouseWheel>()
@@ -229,7 +234,7 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::WidgetPaint)
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .init_resource::<crate::frontend::shell_art::ShellArt>()
+            .init_resource::<crate::ui::shell_art::ShellArt>()
             .init_resource::<crate::frontend::shell_art::A2HoverBikState>()
             .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_dropdown_skins)
                 .chain()
@@ -297,7 +302,7 @@ fn open_list(mut scroll: ResMut<ListScroll>) {
     scroll.pending = true;
 }
 
-fn load_editor_maps(mounted: Option<Res<crate::viewer::Mounted>>, mut picker: ResMut<EditorMapPicker>) {
+fn load_editor_maps(mounted: Option<Res<crate::shared::mounted::Mounted>>, mut picker: ResMut<EditorMapPicker>) {
     let mut maps = mounted.map_or_else(Vec::new, |mounted| {
         mounted.0.list("bzn").into_iter()
             .filter(|path| path.ends_with(".bzn") || path.ends_with(".sol"))
@@ -449,7 +454,7 @@ pub(crate) fn menu_random() -> u64 {
 }
 
 type EditorPickerInputs<'w, 's> = (
-    MessageWriter<'w, crate::editor::OpenMap>, Res<'w, EditorMapPicker>, Option<Res<'w, crate::viewer::Mounted>>,
+    MessageWriter<'w, crate::editor::OpenMap>, Res<'w, EditorMapPicker>, Option<Res<'w, crate::shared::mounted::Mounted>>,
     Query<'w, 's, (&'static view::NewMapField, &'static crate::ui::theme::TextField)>,
 );
 
@@ -467,12 +472,12 @@ pub(crate) fn on_buttons(
     mut exit: MessageWriter<AppExit>,
     screen: Res<State<Screen>>,
     mut map_return: ResMut<MapReturn>,
-    mut notices: Option<ResMut<Messages<crate::ui::notices::Notice>>>,
+    mut notices: Option<ResMut<Messages<crate::shared::notices::Notice>>>,
     launch_options: Res<ModLaunchOptions>,
     flow: Option<Res<crate::game::flow::FlowConfig>>,
     (mut open_editor, picker, mounted, fields): EditorPickerInputs<'_, '_>,
 ) {
-    use crate::ui::notices::{Notice, Severity};
+    use crate::shared::notices::{Notice, Severity};
     let Some(mut draft) = draft else { return };
     for ButtonClicked(e) in clicks.read() {
         let Ok(&act) = acts.get(*e) else { continue };
@@ -591,7 +596,7 @@ pub(crate) fn on_buttons(
                     })
                 };
                 let (severity, message) = match result {
-                    Ok(text) => (Severity::Info, crate::ui::i18n::tr(text)),
+                    Ok(text) => (Severity::Info, crate::shared::i18n::tr(text)),
                     Err(error) => (Severity::Bad, error),
                 };
                 if let Some(notices) = &mut notices {
@@ -673,14 +678,14 @@ fn rebuild(
     data: Res<ScreenData>,
     draft: Option<Res<SetupDraft>>,
     browse: Res<Browse>,
-    presentation: (Res<Settings>, Option<Res<stock::GraphicsInfo>>),
+    presentation: (Res<Settings>, Option<Res<crate::ui::options::GraphicsInfo>>),
     mod_state: (Res<SelectedMod>, Res<ActiveMod>),
     camera: Option<Res<ScreensCamera>>,
     (scroll, editor_picker): (Res<ListScroll>, Res<EditorMapPicker>),
     config: Res<ScreensConfig>,
-    stock_box: Res<stock::StockBox>,
-    options: (Res<stock::controls::ControlsDraft>, Res<stock::controls::ControlsRender>),
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    stock_box: Res<crate::ui::shell_layout::StockBox>,
+    options: (Res<crate::ui::options::controls::ControlsDraft>, Res<crate::ui::options::controls::ControlsRender>),
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     (campaigns, log): (Option<Res<crate::frontend::campaign::Campaigns>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
 ) {
     let (settings, graphics) = presentation;

@@ -9,15 +9,8 @@ use super::{
     info::{node, text},
     layout::StockLayout,
 };
-use crate::ui::{
-    gui_sprites::{GuiImage, GuiImageSampling},
-    hud::{
-        model::{self, HudFeed, Single},
-        readouts::{self, Readout},
-    },
-    sprite_font::SpriteText,
-    theme::Theme,
-};
+use crate::ui::{hud::{model::{self, HudFeed, Single}, readouts::{self, Readout}}, theme::Theme};
+use crate::render::{gui_sprites::{GuiImage, GuiImageSampling}, sprite_font::SpriteText};
 
 #[derive(Component, Clone, Copy)]
 pub(in crate::ui::hud) struct SelectionReadout(EntityId, Field);

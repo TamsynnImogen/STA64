@@ -40,7 +40,7 @@ use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Vec3 as SimVec3};
 
 use super::play_sounds;
 use crate::app::GameSet;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, PlaySound, SimLink, SimMsg};
 
 /// Sound names the sim events do not carry themselves.
@@ -158,7 +158,7 @@ impl Plugin for SfxPlugin {
 }
 
 /// Map-space position of the camera (the renderer mirrors Z).
-pub(super) fn camera_map_pos(cam: &Query<&GlobalTransform, crate::map::MainCamera>) -> Option<Vec3> {
+pub(super) fn camera_map_pos(cam: &Query<&GlobalTransform, crate::shared::camera::MainCamera>) -> Option<Vec3> {
     cam.iter().next().map(|t| {
         let p = t.translation();
         Vec3::new(p.x, p.y, -p.z)
@@ -359,7 +359,7 @@ fn run_sfx(
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
     cfg: Res<SfxConfig>,
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
     (mut mining, mut beam_impacts, hit_shields, deaths): SfxShotInputs,
     mut st: ResMut<SfxState>,
@@ -1094,7 +1094,7 @@ mod tests {
         let source = GateInSight(ScriptedSource::from_json5(tl, &db).unwrap(), seen.to_vec());
         let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
         if tactical {
-            app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+            app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
         }
         if let Some(eye) = eye {
             app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
@@ -1503,11 +1503,11 @@ mod tests {
                                { at: 30, event: { Built: { builder: 1, id: 6 } } },
                                { at: 3, event: { Fired: { shooter: 1, weapon: BEAM, hardpoint: 0, target: { Entity: 5 } } } }] }"#;
         let (mut app, log) = scene(tl, Some(PlayerId(0)));
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         let during = run(&mut app, &log, 16);
         assert!(!during.iter().any(|p| p.0.contains("ConstructionComplete")), "advisor speech is dropped: {during:?}");
         assert!(during.iter().any(|p| p.0 == "fx_beam_fire"), "real sound effects play on: {during:?}");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let after = run(&mut app, &log, 500);
         let said: Vec<_> = after.iter().filter(|p| p.0.contains("ConstructionComplete")).collect();
         assert_eq!(said.len(), 1, "only the later one: {after:?}");
