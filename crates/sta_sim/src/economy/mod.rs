@@ -462,8 +462,8 @@ pub struct Economy {
     /// one. Saved, and hashed when set.
     unit_cost: Option<u32>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
-    /// there. Empty between steps, not part of the state.
-    announce: Vec<EntityId>,
+    /// there. Waits over the ticks of a script pause, so saved (`snapshot::NextTickRec`); not hashed.
+    pub(crate) announce: Vec<EntityId>,
 }
 
 /// Plain form of [`Economy`] for snapshots (bits of every [`Fixed`]).
@@ -1690,8 +1690,7 @@ impl Economy {
             unit_cost: _,
             // `Sim::refresh_seat_rules` works it out from the races.
             seat: _,
-            // Only an event for the client, which asks `Sim::active_mining_effects` after a load.
-            announce: _,
+            announce: _, // `snapshot::NextTickRec`
         } = self;
         EconomyRec {
             stock: stock
