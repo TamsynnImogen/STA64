@@ -174,6 +174,28 @@ fn a_pinned_craft_with_a_goal_at_the_edge_of_the_map_gets_past() {
     assert!(gap(end, goal) < 200.0, "ended at {end:?}, goal {goal:?}");
 }
 
+/// Craft held up at one place plan round one keep-out, unless it covers the craft or its goal.
+#[test]
+fn craft_at_the_same_place_share_a_keep_out() {
+    let (body, cell) = (Fixed::from_int(75), Fixed::from_int(50));
+    let mut w = Watchdog::default();
+    let ids = [EntityId(1), EntityId(2)];
+    let target = v(0, 5000);
+    for id in ids {
+        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, headway: false });
+    }
+    let own = |pos: Vec3| super::keep_out(pos, target, target, body, cell).unwrap();
+    let first = own(v(0, 0));
+    assert_eq!(w.shared_keep_out(ids[0], v(0, 0), target, first, cell), first, "nobody else is there");
+    w.replan(ids[0], 700, Some(first));
+    assert_eq!(w.shared_keep_out(ids[0], v(0, 0), target, first, cell), first, "its own is not another's");
+    assert_eq!(w.shared_keep_out(ids[1], v(100, 0), target, own(v(100, 0)), cell), first, "beside the first");
+    let far = own(v(2000, 0));
+    assert_eq!(w.shared_keep_out(ids[1], v(2000, 0), target, far, cell), far, "at another place");
+    let ahead = own(v(0, 150));
+    assert_eq!(w.shared_keep_out(ids[1], v(0, 150), target, ahead, cell), ahead, "the first one covers its place");
+}
+
 /// The replans of one order are bounded: the first stall gives one, a second one only after
 /// headway since, and a third stall none, so the order's end comes.
 #[test]
@@ -181,7 +203,7 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     let mut w = Watchdog::default();
     let id = EntityId(1);
     let target = v(0, 9000);
-    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0 });
+    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, headway: false });
     let mut tick = 1;
     // Whether the craft, `way` units from its goal and standing there, gets a replan within `ticks`.
     let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
@@ -196,6 +218,10 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     };
     assert!(stall(&mut w, 8000, REPLAN + 1), "pinned at a first place");
     assert!(!stall(&mut w, 8000, 3 * REPLAN), "no headway since: no second replan");
+    // A wait that is excused is no headway either.
+    let since = w.row(id).unwrap().since;
+    w.excuse(id, since + 1);
+    assert!(!stall(&mut w, 8000, 3 * REPLAN), "only excused since: no second replan");
     assert!(stall(&mut w, 5000, REPLAN + 1), "pinned at a second place");
     assert!(!stall(&mut w, 2000, 3 * REPLAN), "pinned at a third place: no more");
     assert_eq!(w.row(id).unwrap().replans, REPLANS);
