@@ -98,6 +98,8 @@ impl Sim {
             followers.push((out.len(), m.entity, rel, start));
             out.push((m.entity, Vec::with_capacity(leader_route.len())));
         }
+        // By index in `out`: whether the last point so far is the shifted one behind a file.
+        let mut left_file = vec![false; members.len()];
         let mut prev = leader_start;
         let last = leader_route.len().saturating_sub(1);
         for (i, &pt) in leader_route.iter().enumerate() {
@@ -149,7 +151,13 @@ impl Sim {
                         })
                         .collect();
                     places.sort_unstable();
-                    for ((n, leg), own) in legs.iter().zip(&extents) {
+                    for ((n, leg), own) in legs.iter_mut().zip(&extents) {
+                        // From one file into the next the craft stays on the track: its shifted
+                        // point between them is left out, as it may lie behind another solid.
+                        if !own.is_empty() && left_file[*n] {
+                            out[*n].1.pop();
+                            leg.from = out[*n].1.last().copied().unwrap_or(leg.from);
+                        }
                         let rank = places.iter().position(|p| p.2 == *n).unwrap_or(0);
                         for s in stretches.iter().filter(|s| own.iter().any(|e| e.0 >= s.0 && e.1 <= s.1)) {
                             let points = lanes.file_past(leg, &track, *s, rank);
@@ -161,6 +169,7 @@ impl Sim {
                 }
             }
             for (n, leg) in legs {
+                left_file[n] = out[n].1.last().is_some_and(|p| filed[n].last() == Some(p));
                 out[n].1.push(leg.to);
             }
             prev = pt;

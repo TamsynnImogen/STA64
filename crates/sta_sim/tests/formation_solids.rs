@@ -350,6 +350,45 @@ fn no_two_craft_of_a_file_share_a_point() {
     }
 }
 
+/// Two walls with a gap each, the second across the way after a bend: a follower that files through
+/// both stays on the leader's track from the one to the other. It is not sent to its own point
+/// beside the track in between, and the whole group arrives.
+#[test]
+fn a_file_stays_on_the_track_from_one_gap_to_the_next() {
+    let mut walls = Vec::new();
+    for side in [-1, 1] {
+        for i in 0..20 {
+            let off = side * (350 + i * 400);
+            walls.push(field(off, 2200, 250));
+            if off > -900 {
+                walls.push(field(1500, 3400 + off, 250));
+            }
+        }
+    }
+    let mut sim = sim(30, walls);
+    let ids: Vec<EntityId> = (0..9).map(|i| spawn(&mut sim, "fx_light", 0, v((i % 3 - 1) * 122, -(i / 3) * 122))).collect();
+    sim.step(&[order(0, Order::Move { units: ids.clone(), to: v(4000, 3400), queue: false, mode: Some(MoveMode::Group) })]);
+    let files = sim.group_of(ids[0]).expect("group").files.clone();
+    assert!(files.len() > 1, "a file at each gap: {files:?}");
+    let on_track = |p: &Vec3| {
+        files.iter().any(|f| {
+            let (dx, dz) = (f.to.x - f.from.x, f.to.z - f.from.z);
+            let length = dx.abs().max(dz.abs());
+            ((p.x - f.from.x) * (dz / length) - (p.z - f.from.z) * (dx / length)).abs() < fx(3)
+        })
+    };
+    let mut twice = 0;
+    for (id, way) in points_on_the_way(&sim, &ids) {
+        let marks: Vec<bool> = way.iter().map(on_track).collect();
+        let (Some(first), Some(end)) = (marks.iter().position(|m| *m), marks.iter().rposition(|m| *m)) else { continue };
+        twice += usize::from(end - first > 4);
+        assert!(marks[first..=end].iter().all(|m| *m), "{id:?} leaves the track between the files: {:?}", way.iter().map(|p| p.to_f32()).collect::<Vec<_>>());
+    }
+    assert!(twice > 0, "some craft file through both gaps");
+    let late = all_arrive(&mut sim, &ids, 6000, |_, p| p.x > fx(3000));
+    assert!(late.is_empty(), "not there: {late:?}");
+}
+
 /// The leader of a group move plans for the group's largest member (G5), as its followers' route
 /// does: a gap that only the small leader fits through does not split the group.
 #[test]

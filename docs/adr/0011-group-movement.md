@@ -212,8 +212,9 @@ the solid, in both modes:
   own planning from beside the track would take it round the outside and split
   the group. When the order is given it gets points on the track before, beside
   and after the solid, placed by slot so that no two members share one; its
-  shifted route resumes after the solid. The file starts just far enough
-  before the solid for every member to fall in behind the next. It ends where
+  shifted route resumes after the solid; a shifted point between two such
+  stretches is left out, so it stays on the track from one to the next. The
+  file starts just far enough before the solid for every member to fall in behind the next. It ends where
   the solid ends. In it, a craft with another less than a file gap (two of the
   largest craft's radii) ahead of it slows, because two craft side by side do
   not fit. It never slows below a fifth of the cruise speed of the slower of
