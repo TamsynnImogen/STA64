@@ -1098,13 +1098,16 @@ impl Sim {
     /// pause puts it off by one here, right after the weapons step that skipped the craft. The replacement weapons have
     /// their steps at the start of the tick and put their waits off there ([`Sim::step_replacement_holds`],
     /// [`Sim::step_start_effects`]).
+    ///
+    /// The time a weapon was given for stands still as well: the engine counts it in an effect on the craft, and on a
+    /// paused one it runs the pause's own timer only (read from the executables and the hooks, static).
     pub(crate) fn hold_weapon_waits(&mut self, profile: Profile) {
         let now = self.clock;
         let held = self.specials.skipped_updates(profile, now);
         if held.is_empty() {
             return;
         }
-        for (id, until) in self.weapons.waits().chain(self.specials.weapon_waits()) {
+        for (id, until) in self.weapons.waits().chain(self.specials.weapon_waits()).chain(self.specials.a2.gift_times()) {
             // One that ends on this very tick would have ended in the update that was skipped.
             if *until >= now && held.binary_search(&id).is_ok() {
                 *until = until.saturating_add(1);

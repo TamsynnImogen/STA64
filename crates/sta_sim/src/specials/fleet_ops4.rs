@@ -52,6 +52,11 @@ impl Status {
     fn of_grant(self) -> bool {
         matches!(self, Status::GrantRunning | Status::GrantCycle(_))
     }
+
+    /// A weapon given for a while, or state that ends with it.
+    pub(super) fn is_or_follows_grant(self) -> bool {
+        matches!(self, Status::ExtraWeapon(_)) || self.of_grant()
+    }
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
@@ -1265,6 +1270,32 @@ mod tests {
                 sim.fleet_ops4.rules.cease_fire_until = sim.clock + 100;
                 assert_eq!(press(&mut sim, &db, target, at), overrides, "{profile:?}: under a cease-fire");
             }
+        }
+    }
+
+    /// While its craft is held, the time of the gift stands still with the weapon's own timers: it acts as much later
+    /// as the hold was long, also when the hold is longer than what the gift had left after the delay.
+    #[test]
+    fn a_hold_puts_off_a_granted_replaceweapon_and_the_end_of_its_grant() {
+        const HOLD: Tick = 2 * HZ;
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut uni = rule(1, &[(9, 1.0, 3.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni,
+                |extra, _| self_starting(extra, 2 * HZ, |o| (o.keep_owner, o.concurrent_children) = (true, 1)));
+            hit(&mut sim, &db, source, target, ray);
+            // The ticks to its child, and to the end of the grant.
+            let times = |sim: &Sim| {
+                let (mut sim, mut child, mut end) = (sim.clone(), None, None);
+                for tick in 1..=8 * HZ {
+                    if step_saved(&mut sim, &db, 1).len() == 2 { child = child.or(Some(tick)); }
+                    if statuses(&sim, target).is_empty() { end = end.or(Some(tick)); }
+                }
+                (child.expect("a child"), end.expect("the grant ends"))
+            };
+            let (child, end) = times(&sim);
+            sim.specials.a1.pause(target, sim.clock + HOLD);
+            assert_eq!(times(&sim), (child + HOLD, end + HOLD), "{profile:?}");
         }
     }
 
