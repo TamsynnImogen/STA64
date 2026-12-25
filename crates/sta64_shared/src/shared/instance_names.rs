@@ -54,7 +54,7 @@ impl InstanceNames {
         self.registries.get(&id).map(String::as_str)
     }
 
-    #[cfg(test)]
+    /// Whether no object has a name, captain or registry of its own (for tests).
     pub fn is_empty(&self) -> bool {
         self.names.is_empty() && self.captains.is_empty() && self.registries.is_empty()
     }

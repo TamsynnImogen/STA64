@@ -8,7 +8,8 @@ use sta_content::strings::StringTable;
 use sta_sim::craft_names::CraftName;
 use sta_sim::{EntityId, WorldView};
 
-pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
+/// The definition's `unitName`, or `None` when it authors none.
+pub fn unit_name(def: &UnitDef) -> Option<&str> {
     def.raw
         .str("unitName")
         .map(str::trim)
@@ -18,7 +19,7 @@ pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
 /// A definition's type caption in the installed language: its `unitName` value looked up in the game's
 /// string table (a value that is no key shows as written), or `fallback` when it authors none. The one
 /// route every HUD site that names a unit takes, as the tooltips do.
-pub(crate) fn localized<'a>(def: &'a UnitDef, table: &'a StringTable, fallback: &'a str) -> &'a str {
+pub fn localized<'a>(def: &'a UnitDef, table: &'a StringTable, fallback: &'a str) -> &'a str {
     unit_name(def).map_or(fallback, |name| table.get_or_key(name))
 }
 
@@ -33,7 +34,7 @@ fn drawn(def: &UnitDef, assigned: Option<CraftName>) -> Option<(usize, String)> 
 
 /// The name the simulation holds as text for a unit (set by a script or the map file, or handed on by another craft),
 /// or `None` when it holds none or a blank one.
-pub(crate) fn given(view: &WorldView, id: EntityId) -> Option<&str> {
+pub fn given(view: &WorldView, id: EntityId) -> Option<&str> {
     let set = &view.attrs.names;
     let at = set.binary_search_by_key(&id, |name| name.0).ok()?;
     Some(set[at].1.as_str()).filter(|name| !name.trim().is_empty())
@@ -41,34 +42,37 @@ pub(crate) fn given(view: &WorldView, id: EntityId) -> Option<&str> {
 
 /// The craft name the simulation drew for a unit from its definition's `possibleCraftNames`, or `None`
 /// when it drew none: then [`identity`] falls back to the type caption, which is not a craft name.
-pub(crate) fn pool_name(def: &UnitDef, assigned: Option<CraftName>) -> Option<String> {
+pub fn pool_name(def: &UnitDef, assigned: Option<CraftName>) -> Option<String> {
     drawn(def, assigned).map(|(_, name)| name)
 }
 
-pub(crate) fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> String {
+/// The name alone of [`identity_in`].
+pub fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> String {
     identity_in(def, assigned, table).name
 }
 
 /// Whether the profile's engine reads `logoFileNames`: the Fleet Operations hooks do; neither the Armada I nor the
 /// stock Armada II engine has the key (read from the executable, static), so those profiles ignore it. STA64's own
 /// profile keeps it.
-pub(crate) fn reads_logo_file_names(profile: sta_content::Profile) -> bool {
+pub fn reads_logo_file_names(profile: sta_content::Profile) -> bool {
     !profile.is_stock_armada()
 }
 
-pub(crate) struct Identity {
+/// How a craft is named: worked out for each reader, kept nowhere.
+pub struct Identity {
     pub name: String,
     pub captain: Option<String>,
     pub registry: Option<String>,
     pub logo: Option<String>,
 }
 
-pub(crate) fn identity(def: &UnitDef, assigned: Option<CraftName>) -> Identity {
+/// The name, captain, registry and logo of a unit of `def`, by the craft name the simulation drew for it.
+pub fn identity(def: &UnitDef, assigned: Option<CraftName>) -> Identity {
     identity_in(def, assigned, &StringTable::default())
 }
 
 /// [`identity`], with the type caption it falls back to read through the game's string table.
-pub(crate) fn identity_in(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> Identity {
+pub fn identity_in(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> Identity {
     let Some((row, name)) = drawn(def, assigned) else {
         return Identity {
             name: localized(def, table, &def.odf).to_owned(),

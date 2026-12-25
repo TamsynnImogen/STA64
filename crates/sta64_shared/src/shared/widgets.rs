@@ -14,5 +14,6 @@ pub enum WidgetState {
     Disabled,
 }
 
+/// Marks a button of the client's own widgets. Inserted by the code that spawns one.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct UiButton;

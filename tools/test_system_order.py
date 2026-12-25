@@ -35,6 +35,13 @@ systems = ['save::.*']
 """
 
 
+class Names(unittest.TestCase):
+    def test_the_crate_of_a_client_system_does_not_show(self):
+        self.assertEqual(s.short("sta64::map::sky"), "map::sky")
+        self.assertEqual(s.short("sta64_shared::sim_link::step"), "sim_link::step")
+        self.assertEqual(s.short("bevy::Query<sta64_shared::clock::AnimClock, sta64::map::Sky>"), "bevy::Query<clock::AnimClock, map::Sky>")
+
+
 class Compare(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
