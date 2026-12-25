@@ -1,4 +1,4 @@
-# PR #0: ships' names in the Admiral's Log, listener height in the tactical view
+# PR #2755: ships' names in the Admiral's Log, listener height in the tactical view
 
 Evidence grade for every row: read from the executable or the hooks, static.
 
