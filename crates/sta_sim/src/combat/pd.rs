@@ -363,7 +363,7 @@ impl Pd {
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
-                if matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4) && w.ordnance_defence && feats.pd_energy {
+                if db.profile().is_fleet_ops4_family() && w.ordnance_defence && feats.pd_energy {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
                         Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc, (tick, bounds.map_or(sta_core::Vec3::ZERO, |(min, _)| min)),
                             |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);

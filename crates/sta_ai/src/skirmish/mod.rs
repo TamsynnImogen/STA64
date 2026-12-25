@@ -1205,8 +1205,10 @@ impl SkirmishController {
             .filter(|o| matches!(o.role, Role::Rig | Role::Evolver) && o.finished && !o.welding
                 && !self.rig_jobs.contains_key(&o.id) && !self.queued.contains_key(&o.id))
             .collect();
-        // Orbit slots of planets, nearest to a rig first; each is used once.
+        // Orbit slots of planets, nearest to a rig first; each is used once. A rig on its way holds its slot, as in the
+        // match.
         let (planets, mut taken) = sta_sim::production::orbit::from_view(&db, view);
+        taken.extend(self.rig_jobs.values().filter(|(def, ..)| db.unit(*def).is_some_and(sta_sim::production::orbit::is_orbital)).map(|&(_, _, at)| at));
         let orbit_site = |taken: &[Vec3], from: Vec3| -> Option<Vec3> {
             let mut order: Vec<_> = planets.iter().collect();
             order.sort_by_key(|p| {
@@ -1292,7 +1294,7 @@ impl SkirmishController {
 
         let db = &self.cfg.content;
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
-            db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
+            db.profile().is_original_game()
         }) else {
             return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
@@ -1323,7 +1325,7 @@ impl SkirmishController {
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
-        let Some(rig) = view.unit(builder).filter(|_| matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)) else {
+        let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);
         };
         let radius = db.unit(rig.def).map_or(Fixed::ZERO, |def| def.radius);

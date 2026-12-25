@@ -473,6 +473,35 @@ fn galaxy_rendezvous_from(separation: i32) {
     );
 }
 
+/// Two halves whose meeting points lie at the edge of a solid, so that the steering moves them out,
+/// still count as there and join, from afar and from where they need not move at all.
+#[test]
+fn halves_that_meet_at_the_edge_of_a_field_join() {
+    for start in [400, 65] {
+        let empty = world(Profile::Sta2Classic);
+        let content = empty.content.clone().unwrap();
+        let body = empty.body_radius(content.key("fsaucer").unwrap());
+        // The meeting points lie on z = 0, a few units clear of the hulls' contact with the field.
+        let centre = Vec3 { z: -(body + fixed(204)), ..Vec3::ZERO };
+        let mut map = MapDef::empty();
+        map.regions = vec![sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField,
+            odf: "field".into(),
+            shape: sta_content::RegionShape::Sphere { centre, radius: fixed(200) },
+        }];
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, content, map: Arc::new(map), options: GameOptions::default(), players: vec![seat] });
+        let (saucer, bridge) = (spawn(&mut sim, "fsaucer", 0, -start), spawn(&mut sim, "fbbridge", 0, start));
+        for id in [saucer, bridge] {
+            sim.units.get_mut(id).unwrap().stats.too_close_to_turn = fixed(50);
+        }
+        assert!(!sim.obstacles().is_empty());
+        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        let joined = (0..1200).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+        assert!(joined, "from {start}: {:?} {:?}", sim.unit(saucer).map(|u| u.pos.to_f32()), sim.unit(bridge).map(|u| u.pos.to_f32()));
+    }
+}
+
 /// A fusion special that switches to attack ends in the follow-up attack without a target, which
 /// is the saucer's new order: the fusion is cancelled and neither half is replaced. The saucer has
 /// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the

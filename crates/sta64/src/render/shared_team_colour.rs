@@ -103,12 +103,11 @@ const BIG_RADIUS: f32 = 100.0;
 /// (read from the executable, static; the Roots bench points fit it). Fleet Operations 4 and Roots draw a class with
 /// `renderIgnoreCameraDistance` at any distance (hook, static).
 fn within_draw_distance(limits: &CullParams, distance: f32, profile: sta_content::Profile, def: Option<&sta_content::UnitDef>) -> bool {
-    use sta_content::Profile;
     if !limits.object_culling {
         return true;
     }
     let Some(def) = def else { return distance <= limits.cull };
-    if matches!(profile, Profile::FleetOps4 | Profile::Fo4) && def.raw.bool("renderIgnoreCameraDistance") == Some(true) {
+    if profile.is_fleet_ops4_family() && def.raw.bool("renderIgnoreCameraDistance") == Some(true) {
         return true;
     }
     let grows = def.class.is_craft() || def.class.is_station() || matches!(def.class.0.as_str(), "planet" | "planet_obj");

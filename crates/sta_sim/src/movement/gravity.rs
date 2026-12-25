@@ -152,7 +152,7 @@ impl GravityWells {
 /// The games whose engines run black holes: Armada I and every Armada II engine (read from the
 /// executables, static). Native has none.
 fn runs_black_holes(profile: Profile) -> bool {
-    profile == Profile::Sta1Classic || profile.is_armada2()
+    profile.is_original_game()
 }
 
 impl Sim {
