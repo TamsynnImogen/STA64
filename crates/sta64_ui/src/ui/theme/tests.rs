@@ -1,8 +1,6 @@
 //! Windowless: spawn the gallery in a bare `App`, assert every widget type is
 //! there, and drive state transitions without a pointer.
 
-use bevy::prelude::*;
-
 use super::*;
 use crate::shared::widgets::{UiButton, WidgetState};
 use crate::app::configure_sets;
