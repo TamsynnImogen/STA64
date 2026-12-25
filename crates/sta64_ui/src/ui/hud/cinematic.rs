@@ -294,7 +294,7 @@ cinematicDisplayArea = 20 30 360 240
 
     #[test]
     fn stretched_moves_the_panel_with_the_whole_sheet_and_scales_it_per_axis() {
-        use super::stock::layout::HudFit;
+        use crate::shared::settings::HudFit;
         let screen = Vec2::new(2560.0, 1080.0);
         let l = StockLayout::with_fit(&layout_of(CFG), screen, HudFit::Stretched);
         let spec = stock_spec(&l).unwrap();
@@ -475,7 +475,7 @@ cinematicDisplayArea = 20 30 360 240
             return;
         }
         let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, &sheet).expect("installed sheet");
-        for (aspect, fit) in [4.0 / 3.0, 16.0 / 10.0, 16.0 / 9.0, 21.0 / 9.0].into_iter().flat_map(|a| super::stock::layout::HudFit::ALL.map(|f| (a, f))) {
+        for (aspect, fit) in [4.0 / 3.0, 16.0 / 10.0, 16.0 / 9.0, 21.0 / 9.0].into_iter().flat_map(|a| crate::shared::settings::HudFit::ALL.map(|f| (a, f))) {
             let l = StockLayout::for_aspect_fit(&gui, aspect, fit);
             let Some(spec) = stock_spec(&l) else {
                 eprintln!("{sheet}: no visible cinematic area; the movie plays fullscreen");

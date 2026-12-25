@@ -53,7 +53,7 @@
 //! marker `^` is consumed and the character after it drawn underlined, in a command's name and again
 //! inside its angle brackets (measured at one window size); the letter inside the brackets is the key
 //! the player has bound for the command where STA64 knows the binding (implemented for Stop, the
-//! actions of `input::keys` with a letter or digit key; interim), else the string's own letter. A build
+//! actions of `shared::keys` with a letter or digit key; interim), else the string's own letter. A build
 //! item is composed from its definition (class `tooltip`, `verboseTooltip`, `hotkeyLabel`, costs) and the
 //! string table's `GUI_CP_*` keys. A click on the hovered button or a key press neither dismisses the
 //! tooltip nor restarts its clock (measured at one window size; pinned by a test: nothing of this

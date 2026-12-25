@@ -600,7 +600,7 @@ fn focusable_sliders_and_buttons_answer_the_keyboard() {
 
 #[test]
 fn font_roles_follow_the_theme_sizes() {
-    use crate::ui::sprite_font::FontRole::*;
+    use crate::render::sprite_font::FontRole::*;
     let t = Theme::default();
     assert_eq!(font_role(&t, t.micro_size), Small);
     assert_eq!(font_role(&t, t.small_size), Small);

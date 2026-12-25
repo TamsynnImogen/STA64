@@ -14,7 +14,6 @@ use bevy::prelude::*;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, SimEvent, UnitView, WorldView};
 
-use super::camera_cinematic;
 use crate::shared::keys::{Action, KeyBindings};
 use super::select::CameraFocus;
 use crate::shared::camera::MainCamera;

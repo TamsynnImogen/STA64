@@ -7,7 +7,6 @@ use sta_sim::{EntityId, PlayerId, SimEvent, UnitView, WorldView};
 use sta_sim::command::LocalRouter;
 use sta_sim::{ContentKey, Fixed, Sim};
 
-use crate::input::camera_cinematic;
 use crate::input::camera_tactical::{TacticalConfig, update};
 use crate::input::select::CameraFocus;
 use crate::shared::local_player::LocalPlayer;

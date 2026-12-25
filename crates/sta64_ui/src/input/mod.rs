@@ -10,7 +10,6 @@ pub mod context;
 pub mod hover;
 pub mod hover_pick;
 pub mod input_map;
-pub mod keys;
 pub mod orders;
 pub mod right_drag;
 pub mod select;
