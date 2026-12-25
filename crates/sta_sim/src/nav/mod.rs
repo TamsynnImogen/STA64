@@ -250,6 +250,9 @@ pub(crate) struct Cache {
     /// kinematics in the same step, so it never outlives a tick; not in the digest or the
     /// snapshot.
     pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
+    /// The same rule in a group move: the craft held in file this tick and their speeds
+    /// (`Sim::file_pace`), as short-lived.
+    pub(crate) file_pace: Vec<(sta_core::EntityId, Fixed)>,
     /// The last tick's [`Cache::formation_trail`], for the tests.
     #[cfg(test)]
     pub(crate) last_formation_trail: Vec<crate::group::solids::Trail>,
@@ -268,6 +271,7 @@ pub(crate) struct Cache {
 impl Cache {
     /// Empty this tick's filing followers once the pace caps have read them (ADR 0011 G5).
     pub(crate) fn end_formation_trail(&mut self) {
+        self.file_pace.clear();
         let trail = std::mem::take(&mut self.formation_trail);
         #[cfg(test)]
         {

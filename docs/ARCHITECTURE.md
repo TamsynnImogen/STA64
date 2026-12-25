@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client. The optional `sta_tools/shell` also uses Bevy.
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_shared`, the state its parts share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
 
 ## Engine choice
 
@@ -23,8 +23,8 @@ deterministic lockstep. Two rules keep that from becoming a problem:
    `sta_surface` and `sta_media` are usable from command-line tools
    (`sta_tools`), the asset workbench, and other projects.
 
-The game backend is confined to `sta64`. The optional tool shell has its own entry point.
-[Proposed ADR 0018](adr/0018-client-engine-boundaries.md) maps the client adapters and the plain Rust policies in `src/engine/`.
+The game backend is confined to the `sta64*` crates. The optional tool shell has its own entry point.
+[Proposed ADR 0018](adr/0018-client-engine-boundaries.md) maps the client adapters and the plain Rust policies in `crates/sta64_shared/src/engine/`.
 
 ### Bevy upgrade checklist
 
@@ -65,8 +65,10 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
           (players)   (Lua, as a   (lockstep     (scenes, scenarios,
                       controller)   relay)        in-process runner)
                 \          |           |            /
+                     sta64_shared (Bevy: shared client state, sim link)
+                                 |
                      sta64 client (Bevy)
-                     render / UI / audio / input, sim link
+                     render / UI / audio / input
 ```
 
 `sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and

@@ -238,6 +238,7 @@ impl Sim {
             }
         }
         for (id, from, to) in moved {
+            self.groups.move_file_point(id, from, to);
             // A solo follower's point is set again from its plan every tick: keep the result there.
             self.groups.move_solo_target(id, to);
             self.set_target(id, Some(to));

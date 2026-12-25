@@ -21,10 +21,9 @@
 use bevy::math::{Rect, Vec2};
 use sta_content::setup_sliders::Slider;
 
-/// The design screen the stock menus are laid out on.
-pub const DESIGN: Vec2 = Vec2::new(800.0, 600.0);
-pub const MIN_ASPECT: f32 = 4.0 / 3.0;
-pub const MAX_ASPECT: f32 = 16.0 / 9.0;
+pub use crate::ui::shell_layout::{DESIGN, Grade, MAX_ASPECT, MIN_ASPECT, Region, contain_fit, fit_box};
+pub(crate) use crate::ui::shell_layout::art_box;
+
 pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
 pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
 /// Fleet Operations Advanced Options modal (997x727 on 1200x900; 665x485 on 800x600; executable, static).
@@ -35,27 +34,6 @@ pub(super) const A1_ADVANCED_PANEL: Region = a(154.375, 118.75, 491.25, 362.5);
 /// Fleet Operations Map Select modal (990x514 on 1200x900; 660x343 on 800x600; executable, static).
 pub(crate) const FO_MAP_PANEL: Region = e(70.0, 128.5, 660.0, 343.0);
 
-/// How a region's numbers are known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grade {
-    /// Measured on the stock Armada II screen (Refit's bench), design pixels.
-    Measured,
-    /// Read from the original control definitions or shell constructors.
-    Executable,
-    /// Our arrangement; the stock screen's own value is not measured.
-    Arranged,
-}
-
-/// A rectangle in design pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Region {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-    pub grade: Grade,
-}
-
 const fn m(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Measured }
 }
@@ -65,50 +43,6 @@ const fn e(x: f32, y: f32, w: f32, h: f32) -> Region {
 
 const fn a(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Arranged }
-}
-
-impl Region {
-    /// The region in a box of `b` logical pixels.
-    pub fn px(self, b: Vec2) -> Rect {
-        let k = b / DESIGN;
-        Rect::new(self.x * k.x, self.y * k.y, (self.x + self.w) * k.x, (self.y + self.h) * k.y)
-    }
-
-    /// The region as a design-space rectangle.
-    pub fn rect(self) -> Rect {
-        Rect::new(self.x, self.y, self.x + self.w, self.y + self.h)
-    }
-
-    /// The same region with another grade of evidence (a part of a measured one).
-    pub const fn arranged(self) -> Region {
-        Region { grade: Grade::Arranged, ..self }
-    }
-}
-
-/// The box a screen is laid out in, for a window `avail` logical pixels large (the
-/// window's size divided by the UI scale).
-pub fn fit_box(avail: Vec2) -> Vec2 {
-    if avail.x <= 0.0 || avail.y <= 0.0 {
-        return Vec2::ZERO;
-    }
-    let aspect = (avail.x / avail.y).clamp(MIN_ASPECT, MAX_ASPECT);
-    let h = avail.y.min(avail.x / aspect);
-    Vec2::new((h * aspect).floor(), h.floor())
-}
-
-/// A picture of `aspect` (width over height) fitted inside a box, centred and never stretched:
-/// `[left, top, width, height]` as fractions of the box. Bars fill what the picture leaves.
-pub fn contain_fit(box_size: Vec2, aspect: f32) -> [f32; 4] {
-    if box_size.x <= 0.0 || box_size.y <= 0.0 || aspect <= 0.0 || !aspect.is_finite() {
-        return [0.0, 0.0, 1.0, 1.0];
-    }
-    let wide = aspect / (box_size.x / box_size.y);
-    let [w, h] = if wide >= 1.0 { [1.0, 1.0 / wide] } else { [wide, 1.0] };
-    [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
-}
-
-pub(crate) fn art_box(avail: Vec2) -> Vec2 {
-    DESIGN * (avail / DESIGN).min_element()
 }
 
 /// Each control of the stock screens, by what it is.
