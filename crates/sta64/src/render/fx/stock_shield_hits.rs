@@ -131,8 +131,9 @@ fn flipbook_starts_at_hit(profile: Profile) -> bool {
     profile.has_fo_hook()
 }
 
+/// The model `def` names with `key`, read as the engines read a string: the text between the first two quotes.
 fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
-    let name = def.raw.str(key)?.trim();
+    let name = def.raw.quoted(key)?.trim();
     (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
 }
 

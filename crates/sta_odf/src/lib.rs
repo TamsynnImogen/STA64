@@ -162,7 +162,7 @@ fn number(value: &str) -> Option<&str> {
 }
 
 /// Where the winning assignment of an ODF key came from (CON-34 `why`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KeySource {
     /// File name with `.odf`, as it was included (shared between the keys of one file).
     pub file: std::sync::Arc<str>,
@@ -399,6 +399,18 @@ impl Odf {
         } else {
             self.sources.get(&key.to_ascii_lowercase())
         }
+    }
+
+    /// The assignments whose text has a quote but no pair of them: key, value and place. Every classic
+    /// engine takes a text between two quotes, so it ignores these ([`ValueRules::Classic`]). Under
+    /// [`LookupPolicy::PrefixFirst`] every line counts, since a lookup can reach any of them.
+    pub fn unclosed_strings(&self) -> Vec<(&str, &str, &KeySource)> {
+        let all: Vec<(&str, &str, &KeySource)> = if self.policy == LookupPolicy::PrefixFirst {
+            self.candidates.iter().map(|c| (c.key.as_str(), c.value.as_str(), &c.source)).collect()
+        } else {
+            self.keys().filter_map(|key| Some((key, self.raw(key)?, self.source(key)?))).collect()
+        };
+        all.into_iter().filter(|(_, value, _)| value.contains('"') && between_quotes(value).is_none()).collect()
     }
 
     /// Raw value text (quotes retained).
@@ -776,6 +788,19 @@ mod tests {
         let a1 = resolve_layered_with_policy("w", LookupPolicy::PrefixFirst, &mut |_, v| (v == 0).then(|| "nameA = plain\nnameB = \"quoted\"\n".to_owned()))
             .unwrap().with_value_rules(ValueRules::Classic);
         assert_eq!(a1.quoted("name"), Some("quoted"));
+    }
+
+    #[test]
+    fn strings_without_a_closing_quote_are_listed_with_their_file_and_line() {
+        let base = "tint = \"open\nname = \"closed\"\nsize = 4\nsound = \"a\"b\"\nlast = open\"\n";
+        let odf = resolve("ship", &mut |name| Some(if name.starts_with("ship") { "#include \"base.odf\"\nname = \"cut\n" } else { base }.to_owned())).unwrap();
+        let mut found: Vec<_> = odf.unclosed_strings().into_iter().map(|(key, _, at)| (key, &*at.file, at.line)).collect();
+        found.sort();
+        assert_eq!(found, [("last", "base.odf", 5), ("name", "ship.odf", 2), ("tint", "base.odf", 1)]);
+        // Armada I's lookup takes the first line that starts with the key: each line is listed under its own key.
+        let a1 = resolve_layered_with_policy("ship", LookupPolicy::PrefixFirst, &mut |_, v| (v == 0).then(|| "nameLong = \"open\nname = \"cut\n".to_owned())).unwrap();
+        let found: Vec<_> = a1.unclosed_strings().into_iter().map(|(key, _, at)| (key.to_ascii_lowercase(), at.line)).collect();
+        assert_eq!(found, [("namelong".to_owned(), 1), ("name".to_owned(), 2)]);
     }
 
     #[test]
