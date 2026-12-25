@@ -1,4 +1,4 @@
-# PR #0: A ship whose goal is moved off parked ships no longer stands there for minutes
+# PR #2729: A ship whose goal is moved off parked ships no longer stands there for minutes
 
 Evidence grade: not measured (STA64's own rule).
 
