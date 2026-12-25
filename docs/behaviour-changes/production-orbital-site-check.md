@@ -1,4 +1,4 @@
-# PR #0: Orbital stations ask for a free planet only
+# PR #2734: Orbital stations ask for a free planet only
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
