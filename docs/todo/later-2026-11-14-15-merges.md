@@ -1,7 +1,7 @@
 # Later: Follow-ups from the 2026-11-14/15 merges
 
 - [x] Render (#732): `render::gpu_shaders::rock_planet_and_nebula_pipelines_build` fails when run in one process with the other GPU tests (pre-existing on main), passes alone: isolate the test. (accepted: Test isolation nit for GPU test)
-- [ ] Render (#732): the planet halo (additive) and the cloud shell (blended) sort-tie at the same origin and depth bias: fix the bias if dense clouds dim the halo.
+- [x] Render (#732): the planet halo (additive) and the cloud shell (blended) sort-tie at the same origin and depth bias: fix the bias if dense clouds dim the halo. (#2791)
 - [ ] A map gate that belongs to a team is tinted by the team in the map file, not its current owner; and check whether `CountUnits` counts gates in the originals.
 - [x] LUA-24 (#734): id-order gate pairing over live gates is reachable on stock maps (a script-built gate pairs with an odd leftover map gate; removing a gate shifts later pairs): fix with the gate link package; re-record the install-derived goldens.
 - [ ] Run the converted Armada II missions with gates again (the fifth Borg, the fifth and the sixth Klingon) with the partner pointers read, and remove the stale "until LUA-33" comments in `wormholes.rs`.
