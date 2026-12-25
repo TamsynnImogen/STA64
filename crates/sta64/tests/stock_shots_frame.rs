@@ -8,7 +8,7 @@
 //!   minimum over all frames, the scene being still);
 //! - the beam is a band along the line of fire, about as wide as the weapon's `Radius` says, lit all
 //!   along it (neither half dark) and across it (symmetric about its axis);
-//! - a sprite shot's lit area is compact, about as big as `2 x Radius`, and near the line of fire;
+//! - a sprite shot's lit area is compact, about as big as `2 x Radius`, and moves towards the target;
 //! - frames repeat run to run (the bench clock).
 //!
 //! Needs a real GPU and an install, so it is opt-in: it prints `SKIP` and passes unless
@@ -150,6 +150,129 @@ fn one_axis_preserves_gaps_and_does_not_follow_a_bright_sprite() {
     }
 }
 
+/// The columns between the shooter and the target's shield, where only shots are lit. A shield hit starts right
+/// of them and is brighter than any shot.
+const FLIGHT: std::ops::Range<usize> = 215..355;
+/// How far above and below the line of fire a sprite shot is looked for: it flies to the hit location the shot
+/// rolled, not along the beam.
+const FLIGHT_ROWS: usize = 40;
+/// A pixel's excess (sum of channels) from which it counts as lit.
+const LIT: i32 = 40;
+
+/// A lit area: its pixel count and the first and last column and row.
+#[derive(Clone, Copy, Debug)]
+struct Blob {
+    px: usize,
+    x: (usize, usize),
+    y: (usize, usize),
+}
+
+impl Blob {
+    fn width(&self) -> usize {
+        self.x.1 - self.x.0 + 1
+    }
+
+    fn height(&self) -> usize {
+        self.y.1 - self.y.0 + 1
+    }
+}
+
+/// The connected lit areas between the ship and the shield, clear of the beam at row `y0`. One that reaches the
+/// edge of the searched area is cut off there, so its size says nothing and it is left out; so is a speck.
+fn blobs(frame: &[i32], y0: usize) -> Vec<Blob> {
+    let (top, bottom) = (y0.saturating_sub(FLIGHT_ROWS), (y0 + FLIGHT_ROWS).min(H - 1));
+    let lit = |x: usize, y: usize| y.abs_diff(y0) >= 3 && frame[y * W + x] > LIT;
+    let mut seen = vec![false; W * H];
+    let mut found = Vec::new();
+    for start in (top..=bottom).flat_map(|y| FLIGHT.map(move |x| (x, y))) {
+        if seen[start.1 * W + start.0] || !lit(start.0, start.1) {
+            continue;
+        }
+        seen[start.1 * W + start.0] = true;
+        let mut blob = Blob { px: 0, x: (start.0, start.0), y: (start.1, start.1) };
+        let mut open = vec![start];
+        while let Some((x, y)) = open.pop() {
+            blob.px += 1;
+            blob.x = (blob.x.0.min(x), blob.x.1.max(x));
+            blob.y = (blob.y.0.min(y), blob.y.1.max(y));
+            for (nx, ny) in (y - 1..=y + 1).flat_map(|ny| (x - 1..=x + 1).map(move |nx| (nx, ny))) {
+                if FLIGHT.contains(&nx) && (top..=bottom).contains(&ny) && !seen[ny * W + nx] && lit(nx, ny) {
+                    seen[ny * W + nx] = true;
+                    open.push((nx, ny));
+                }
+            }
+        }
+        let cut = blob.x.0 == FLIGHT.start || blob.x.1 == FLIGHT.end - 1 || blob.y.0 == top || blob.y.1 == bottom;
+        if !cut && blob.px >= 8 {
+            found.push(blob);
+        }
+    }
+    found
+}
+
+/// The sprite shot over the whole sequence (`frames` at [`TICKS`], straightened): in the frames that show one it is
+/// about `expect` pixels across, and from one of them to the next it moves towards the target, to the right, by at
+/// least half its width. Says what is wrong otherwise. Most frames show none, as the shot has not left the ship or has arrived.
+fn check_sprite_shot(frames: &[Vec<i32>], y0: usize, expect: f32) -> Result<(), String> {
+    let found: Vec<Option<Blob>> = frames.iter().map(|f| blobs(f, y0).into_iter().max_by_key(|b| b.px)).collect();
+    let fits = |size: usize| (0.25 * expect..=1.8 * expect).contains(&(size as f32));
+    for (blob, tick) in found.iter().zip(TICKS) {
+        let Some(blob) = blob else { continue };
+        eprintln!("tick {tick}: sprite {blob:?}; 2 x Radius = {expect:.1} px");
+        if !fits(blob.width()) || !fits(blob.height()) {
+            return Err(format!("tick {tick}: the sprite is {} x {} px, 2 x Radius is {expect:.1}", blob.width(), blob.height()));
+        }
+    }
+    if found.iter().all(Option::is_none) {
+        return Err("no whole shot sprite is lit between the ship and the target".into());
+    }
+    let pairs: Vec<(Blob, Blob)> = found.windows(2).filter_map(|w| Some((w[0]?, w[1]?))).collect();
+    if pairs.is_empty() || pairs.iter().any(|(a, b)| b.x.0 < a.x.0 + a.width() / 2) {
+        let places: Vec<_> = TICKS.iter().zip(&found).filter_map(|(tick, b)| b.map(|b| (tick, b.x))).collect();
+        return Err(format!("the sprite does not move towards the target (tick, columns): {places:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sprite_shot_is_found_off_the_beam_and_must_have_its_size_and_move_to_the_target() {
+    const Y0: usize = H / 2;
+    let dark = || vec![0; W * H];
+    let square = |frame: &mut [i32], x: usize, y: usize, size: usize| {
+        for row in y..y + size {
+            frame[row * W + x..][..size].fill(200);
+        }
+    };
+    // A beam and a shield hit in every frame, and a sprite of `size` at the given places of three frames.
+    let scene = |size: usize, places: [Option<(usize, usize)>; 3]| -> Vec<Vec<i32>> {
+        let mut frames = vec![dark(); TICKS.len()];
+        for (i, place) in places.into_iter().enumerate() {
+            let frame = &mut frames[8 + i];
+            frame[Y0 * W + 215..][..150].fill(300);
+            for y in Y0 - 30..Y0 + 30 {
+                frame[y * W + FLIGHT.end + 5..][..20].fill(255);
+            }
+            if let Some((x, y)) = place {
+                square(frame, x, y, size);
+            }
+        }
+        frames
+    };
+    let check = |size, places| check_sprite_shot(&scene(size, places), Y0, 10.0);
+    // Below the beam and drifting away from it; one frame of three is enough to be without a sprite.
+    assert_eq!(check(8, [Some((280, Y0 + 12)), Some((316, Y0 + 20)), None]), Ok(()));
+    assert_eq!(check(8, [None, Some((280, Y0 - 20)), Some((316, Y0 - 28))]), Ok(()));
+    // Not drawn at all: neither the beam nor the edge of the shield hit is taken for it.
+    assert!(check(8, [None; 3]).unwrap_err().contains("no whole shot sprite"));
+    // Too large, or a speck.
+    assert!(check(24, [Some((250, Y0 + 5)), Some((290, Y0 + 10)), None]).unwrap_err().contains("24 x 24 px"));
+    assert!(check(2, [Some((280, Y0 + 12)), Some((316, Y0 + 20)), None]).is_err());
+    // Standing still, flying back, stopping on the way, or seen only once.
+    for places in [[Some((280, Y0 + 12)), Some((280, Y0 + 12)), None], [Some((316, Y0 + 20)), Some((280, Y0 + 12)), None], [Some((280, Y0 + 12)), Some((316, Y0 + 20)), Some((316, Y0 + 20))], [Some((280, Y0 + 12)), None, None]] {
+        assert!(check(8, places).unwrap_err().contains("does not move"));
+    }
+}
+
 /// The weapons of the scene's shooter and their `Radius`: `(class, radius)` of every hardpoint's shot
 /// that has a stock drawing.
 fn shooter_shots(install: &str, active_mod: Option<&str>) -> Vec<(String, f32)> {
@@ -188,7 +311,6 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
     // Pixels a world unit covers at the scene camera's distance (the bench camera's default 45 degree view, the
     // orbit's distance 700 from the middle of the line of fire).
     let scale = H as f32 / (2.0 * 700.0 * (22.5f32).to_radians().tan());
-    let thr = 40;
 
     // The line of fire: the one row the beam lies along, from the median over the columns between the ship and
     // the target's shield (a shot sprite crossing a few of them does not move a median).
@@ -237,10 +359,11 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
         assert!(above * 6 >= below && below * 6 >= above, "the ribbon is dark on one side ({above} against {below})");
     }
 
-    // 2. Lit all along: between its first and last lit column no gap (neither half dark).
+    // 2. Lit all along: between its first and last lit column no gap (neither half dark). Only up to the shield: a hit
+    // there is lit at the same rows and would count as beam.
     let e = &ex[f];
-    let lit_cols: Vec<usize> = (200..W)
-        .filter(|x| (y0 - 1..=y0 + 1).map(|y| e[y * W + x]).sum::<i32>() > 3 * thr)
+    let lit_cols: Vec<usize> = (200..FLIGHT.end)
+        .filter(|x| (y0 - 1..=y0 + 1).map(|y| e[y * W + x]).sum::<i32>() > 3 * LIT)
         .collect();
     let (first, last) = (*lit_cols.first().expect("lit columns"), *lit_cols.last().unwrap());
     let span = last - first + 1;
@@ -248,33 +371,11 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
     assert!(span > 100, "the beam is only {span} px long");
     assert!(lit_cols.len() * 4 >= span * 3, "the ribbon has dark stretches: {} of {span} columns lit", lit_cols.len());
 
-    // 3. A sprite shot (the torpedo): a compact lit blob near the line, about 2 x Radius across.
-    if let Some(r) = radius("photontorpedo") {
-        let expect = 2.0 * r * scale;
-        let mut found = Vec::new();
-        for (g, e) in ex.iter().enumerate() {
-            // The columns between the ship and the shield; the rows clear of the line, above and below.
-            let off = |x: usize, y: usize| y.abs_diff(y0) >= 2 && e[y * W + x] > thr;
-            let cx = (260..355).max_by_key(|x| (y0 - 7..y0 - 2).chain(y0 + 3..y0 + 8).map(|y| e[y * W + x].max(0)).sum::<i32>()).unwrap();
-            let pts: Vec<(usize, usize)> = (cx - 14..=cx + 14).flat_map(|x| (y0 - 14..=y0 + 14).map(move |y| (x, y))).filter(|(x, y)| off(*x, *y)).collect();
-            if pts.len() < 8 {
-                continue;
-            }
-            let ext = |f: fn(&(usize, usize)) -> usize| (pts.iter().map(f).min().unwrap(), pts.iter().map(f).max().unwrap());
-            let ((x0, x1), (ya, yb)) = (ext(|p| p.0), ext(|p| p.1));
-            // A compact sprite can lie entirely to one side of the beam.
-            let (up, down) = (y0 as i32 - ya as i32, yb as i32 - y0 as i32);
-            found.push((g, pts.len(), x1 - x0 + 1, up, down));
-        }
-        eprintln!("sprite blobs (tick, lit px, width, rows above the line, below): {found:?}; 2 x Radius = {expect:.1} px");
-        assert!(!found.is_empty(), "no shot sprite is lit beside the line of fire");
-        for (g, _n, w, up, down) in &found {
-            let h = (up + down) as f32;
-            assert!(*w as f32 >= 0.25 * expect && *w as f32 <= 1.8 * expect, "tick {}: the sprite is {w} px wide, 2 x Radius is {expect:.1}", TICKS[*g]);
-            assert!(h >= 0.25 * expect && h <= 1.8 * expect, "tick {}: the sprite is {h} px high, 2 x Radius is {expect:.1}", TICKS[*g]);
-            // On the line of fire, to within a few pixels (the torpedo leaves a hardpoint of its own, so not exactly on it).
-            assert!(up.abs_diff(*down) <= 8, "tick {}: the sprite is off the line ({up} above, {down} below)", TICKS[*g]);
-        }
+    // 3. A sprite shot (the torpedo): a compact lit blob about 2 x Radius across, on its way to the target.
+    if let Some(r) = radius("photontorpedo")
+        && let Err(wrong) = check_sprite_shot(&ex, y0, 2.0 * r * scale)
+    {
+        panic!("{wrong}");
     }
     if std::env::var("STA64_KEEP_FRAMES").as_deref() != Ok("1") {
         let _ = std::fs::remove_dir_all(&dir);
