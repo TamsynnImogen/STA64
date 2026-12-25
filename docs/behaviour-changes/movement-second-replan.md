@@ -1,4 +1,4 @@
-# PR #0: A ship held up at a second place plans again
+# PR #2689: A ship held up at a second place plans again
 
 Evidence grade: not measured (STA64's own rule).
 
