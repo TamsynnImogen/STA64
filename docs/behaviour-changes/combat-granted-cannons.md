@@ -1,4 +1,4 @@
-# PR #0000: Granted cannons search for their targets, granted area launchers go off
+# PR #2743: Granted cannons search for their targets, granted area launchers go off
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
