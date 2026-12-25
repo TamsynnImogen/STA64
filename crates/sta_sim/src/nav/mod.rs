@@ -1550,7 +1550,10 @@ impl Sim {
             match plan {
                 Plan::Keep => {}
                 Plan::Aim(a) => {
-                    u.target = Some(a);
+                    // At the goal's height a near aim point would undo what separation lifted the craft
+                    // over a parked one, as in `Sim::steer_around` (Armada II family).
+                    let y = if model == crate::kinematics::Model::Smooth { crate::kinematics::height_on_the_way(u.pos, t, a) } else { a.y };
+                    u.target = Some(Vec3 { y, ..a });
                     held.push((id, t));
                 }
                 Plan::Stop => u.target = None,

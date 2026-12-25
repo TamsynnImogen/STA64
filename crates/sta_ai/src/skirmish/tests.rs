@@ -2000,7 +2000,8 @@ fn armada_two(profile: sta_content::Profile) -> (ContentDb, Aip) {
 fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
     for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
         let (db, aip) = armada_two(profile);
-        let setup = setup(1, db);
+        // A seed whose match sees every kind of fleet: with some seeds no siege fleet forms.
+        let setup = setup(3, db);
         let mut sim = Sim::from_setup(&setup);
         start(&mut sim, &setup);
         let cfg = SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);

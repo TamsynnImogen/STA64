@@ -62,7 +62,9 @@
 //! and a margin) on the side the centre is not on, pushed a little further
 //! along the circle so the craft never stalls on it. The real target is put
 //! back right after the step, so orders, queues and arrival logic never see
-//! the detour. Each tick is judged afresh from the craft's position, so no
+//! the detour. In the Armada II family, where a craft gets past a parked one by being
+//! lifted over it or pushed under it ([`separate_3d`]), a point on the way round something has the height the
+//! straight way to the real target has there, as the planner's aim points have. Each tick is judged afresh from the craft's position, so no
 //! state is kept. A target inside a solid is replaced, tick by tick, by the
 //! nearest point just outside its edge, and the order ends once the craft is
 //! within its deploy reach of that point. A planner's aim point is not such a
@@ -278,6 +280,7 @@ impl Sim {
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
+        let lifted = model == crate::kinematics::Model::Smooth;
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
         // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
@@ -316,6 +319,9 @@ impl Sim {
                 t.z = t.z + dz;
             }
             let p = u.pos;
+            // A point on the way is near and the real target far: at the target's height the craft would be
+            // back there within the short leg, and lose what separation lifted it over a parked craft.
+            let at_height = |point: Vec3| if lifted { Vec3 { y: crate::kinematics::height_on_the_way(p, real, point), ..point } } else { point };
             if let Some(volume) = volume.filter(|v| v.check(t, false).outside) {
                 // A pushed destination must never be clipped back into its
                 // blocker. Choose a checked contact on the current side.
@@ -373,7 +379,7 @@ impl Sim {
                         let warps = crate::combat::ordnance_motion::length(crate::combat::ordnance_motion::difference(real, p)) >= st.too_close_for_warp;
                         let warp = if warps { st.too_close_for_warp } else { Fixed::ZERO };
                         let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(warp) } else { Fixed::ZERO });
-                        let aim = away_from(p, aim, lead);
+                        let aim = at_height(away_from(p, aim, lead));
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
                             if t == real {
                                 held.push((u.id, real));
@@ -549,7 +555,7 @@ impl Sim {
                     target
                 }
             };
-            u.target = Some(target);
+            u.target = Some(if target == real { target } else { at_height(target) });
             if t == real {
                 held.push((u.id, real));
             }

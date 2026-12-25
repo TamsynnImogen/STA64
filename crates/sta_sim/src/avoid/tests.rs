@@ -949,7 +949,7 @@ fn a_ship_ordered_through_a_stations_outline_goes_round_it() {
 /// tests or detours moves this digest; update it only for a deliberate rule change.
 #[test]
 fn the_shield_outline_scenario_keeps_its_digest() {
-    const OUTLINE_DIGEST: u64 = 0x9be7_7292_37b4_0680;
+    const OUTLINE_DIGEST: u64 = 0xbdb2_d9cd_34e5_d98f;
     let mut sim = sim_with(Vec::new(), outline_content(sta_content::Profile::Sta2Classic));
     put(&mut sim, "fx_station", 1, v(0, 0));
     let through = put(&mut sim, "fx_cruiser", 1, v(100, -900));
