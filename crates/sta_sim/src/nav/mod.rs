@@ -151,6 +151,8 @@ const LIMIT: i64 = 1 << 30;
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
+/// Passes that move a point out of overlapping bodies ([`walled_in`]).
+const PUSHES: usize = 4;
 /// Cache sizes: grids, field cells in all (about 64 MB), nearest answers.
 const GRIDS: usize = 24;
 const FIELD_CELLS: usize = 8 << 20;
@@ -1158,8 +1160,9 @@ impl Sim {
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
-        if watch {
-            self.settle_over_stations(&obstacles);
+        if watch && !self.over_stations.is_empty() {
+            let bodies = self.planner_obstacles(&rules, false).0;
+            self.settle_over_stations(&bodies);
         }
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
@@ -1186,7 +1189,7 @@ impl Sim {
         let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         let mut held = Vec::new();
-        // What stops craft, without the planner's building footprints; asked for a craft in a pocket only.
+        // What stops craft, without the planner's building footprints; asked for a craft the grid shuts in only.
         let mut bodies: Option<Vec<crate::avoid::Obstacle>> = None;
         for id in movers {
             // ADR 0011 G5: in a formation move only the leader plans (unless a
@@ -1242,28 +1245,29 @@ impl Sim {
                 off_map,
                 resolution,
             );
-            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| spec_among(sim, &obstacles, fields, over);
             // A craft that stations alone wall in flies over them (`avoid::over_stations`), until it
-            // is clear of them and no longer walled in.
+            // is clear of them and no longer walled in. Where only the footprints close the way, it
+            // plans without them. Judged without a keep-out, which is no wall.
+            let mut round = spec_among(self, &obstacles, &black_holes, false);
+            let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal));
             let was_over = self.over_stations.contains(id);
-            // Judged without a keep-out, which is no wall.
-            let round = spec_with(self, &black_holes, false);
-            let mut shut = false;
-            if let Some((spec, goal)) = &round {
-                shut = match shut_in(&mut self.nav, spec, p, *goal) {
-                    Some(shut) => shut,
-                    None => {
-                        let bodies = bodies.get_or_insert_with(|| self.planner_obstacles(&rules, false).0);
-                        let alone = spec_among(self, bodies, &black_holes, false);
-                        alone.is_some_and(|(spec, goal)| walled_in(&mut self.nav, &spec, p, goal))
+            let mut among = &obstacles;
+            let mut over = false;
+            if was_over || on_grid != Some(false) {
+                let bodies: &Vec<_> = bodies.get_or_insert_with(|| self.planner_obstacles(&rules, false).0);
+                over = was_over && !self.clear_of_stations(id, bodies);
+                if on_grid != Some(false) {
+                    let alone = spec_among(self, bodies, &black_holes, false);
+                    let walled = alone.as_ref().is_some_and(|(spec, goal)| walled_in(&mut self.nav, spec, p, *goal));
+                    if !walled {
+                        (among, round) = (bodies, alone);
+                    } else if !over {
+                        let open = spec_among(self, bodies, &black_holes, true);
+                        over = open.is_none_or(|(spec, goal)| reaches_from(&mut self.nav, &spec, p, goal));
                     }
-                };
+                }
             }
-            let over = was_over && !self.clear_of_stations(id, &obstacles)
-                || shut && {
-                    let open = spec_with(self, &black_holes, true);
-                    open.is_none_or(|(spec, goal)| reaches_from(&mut self.nav, &spec, p, goal))
-                };
+            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| spec_among(sim, among, fields, over);
             let mut planned = if over || keep_out.is_some() { spec_with(self, fields, over) } else { round };
             // A keep-out that cuts the goal off where the plain grid does not would close the
             // only way: it is dropped, and the craft plans as before.
@@ -1523,8 +1527,16 @@ fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
     (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
 }
 
-/// [`shut_in`] on a grid of the bodies alone, where a craft without a free cell, or in a pocket, is shut in.
-fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+/// [`shut_in`] on a grid of the bodies alone, where a craft without a free cell, or in a pocket, is shut in. One inside a
+/// body, as a ship its yard just built, is judged from where steering pushes it.
+fn walled_in(cache: &mut Cache, spec: &Spec, mut p: Vec3, t: Vec3) -> bool {
+    let clearance = spec.body + crate::avoid::clearance_margin();
+    for _ in 0..PUSHES {
+        for s in &spec.solids {
+            let (dx, dz) = crate::spatial::push_from_shape(p, clearance, s);
+            p = Vec3 { x: p.x + dx, z: p.z + dz, ..p };
+        }
+    }
     let (id, grid) = cache.grid_for(spec);
     grid.entry(p)
         .and_then(|start| Some((start, grid.component(start)?)))

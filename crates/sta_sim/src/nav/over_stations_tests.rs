@@ -121,34 +121,63 @@ fn a_craft_squeezed_between_stations_flies_out() {
     }
 }
 
-/// A station's building footprint, which only the planner keeps craft out of, walls nobody in: a craft in it flies off as
-/// before.
+/// [`content`] with stations of a square building footprint, `half` from its middle to its edge.
+fn with_footprint(profile: Profile, half: i32) -> Arc<ContentDb> {
+    let half = Fixed::from_int(half);
+    let base = content(profile);
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+                min: Vec3 { x: -half, y: Fixed::ZERO, z: -half },
+                max: Vec3 { x: half, y: Fixed::ZERO, z: half },
+            });
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// Neither a station's building footprint, which only the planner keeps craft out of, nor the one station a craft
+/// stands in walls it in: beside a yard, and in the yard that built it, a craft leaves on the ground.
 #[test]
-fn a_craft_in_a_footprint_does_not_fly_over_the_station() {
-    let half = Fixed::from_int(450);
+fn a_craft_in_or_beside_one_station_does_not_fly_over_it() {
     for profile in PROFILES {
-        let base = content(profile);
-        let mut b = ContentDb::builder().profile(profile).features(profile.features());
-        for w in base.weapons() {
-            b = b.weapon(w.clone());
-        }
-        for u in base.units() {
-            let mut u = u.clone();
-            if u.odf == "fx_station" {
-                u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
-                    min: Vec3 { x: -half, y: Fixed::ZERO, z: -half },
-                    max: Vec3 { x: half, y: Fixed::ZERO, z: half },
-                });
+        for (x, to) in [(230, -2500), (230, 2500), (40, 2500), (40, -2500)] {
+            let mut sim = sim_with(Vec::new(), with_footprint(profile, 450));
+            let key = sim.content().unwrap().key("fx_station").unwrap();
+            sim.spawn_def(key, PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let ship = put(&mut sim, "fx_cruiser", v(x, 0));
+            go(&mut sim, ship, v(to, 0));
+            for _ in 0..6000 {
+                sim.step(&[]);
+                assert!(sim.over_stations.is_empty(), "{profile:?} {x} to {to}: at {:?}", pos(&sim, ship).to_f32());
             }
-            b = b.unit(u);
+            assert!(gap(pos(&sim, ship), v(to, 0)) < 150.0, "{profile:?} {x} to {to}: {:?}", pos(&sim, ship).to_f32());
         }
-        let mut sim = sim_with(Vec::new(), Arc::new(b.build().unwrap()));
-        let key = sim.content().unwrap().key("fx_station").unwrap();
-        sim.spawn_def(key, PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let ship = put(&mut sim, "fx_cruiser", v(230, 0));
-        go(&mut sim, ship, v(-2500, 0));
-        fly(&mut sim, ship, 6000, |sim| assert!(sim.over_stations.is_empty(), "{profile:?}: at {:?}", pos(sim, ship).to_f32()));
-        assert!(gap(pos(&sim, ship), v(-2500, 0)) < 150.0, "{profile:?}: {:?}", pos(&sim, ship).to_f32());
+    }
+}
+
+/// A ring that only the footprints close: a craft leaves through a gap between the stations.
+#[test]
+fn a_ring_closed_by_footprints_alone_is_left_through_a_gap() {
+    for profile in PROFILES {
+        for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+            let mut sim = sim_with(Vec::new(), with_footprint(profile, 620));
+            let key = sim.content().unwrap().key("fx_station").unwrap();
+            for (x, z) in SIDES {
+                sim.spawn_def(key, PlayerId(2), v(x * 3, z * 3), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            }
+            let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+            let to = v(x * 4000, z * 4000);
+            go(&mut sim, ship, to);
+            fly(&mut sim, ship, 9000, |sim| assert!(sim.over_stations.is_empty(), "{profile:?}: at {:?}", pos(sim, ship).to_f32()));
+            assert!(gap(pos(&sim, ship), to) < 150.0, "{profile:?} to {x},{z}: {:?}", pos(&sim, ship).to_f32());
+        }
     }
 }
 

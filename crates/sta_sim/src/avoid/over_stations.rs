@@ -17,8 +17,9 @@
 //! the ones it meets ([`Sim::clear_stations_by_height`]). It does so until it is clear of every
 //! station and no longer walled in, so it is never thrown out of a station it is above. A goal
 //! inside a station still ends at its edge. Planets, fields and the map edge hold it as before.
-//! In a pocket of the grid, or without a free cell, the stations' bodies decide, without the
-//! footprints only the planner keeps clear: a ship just built stands in its yard's footprint.
+//! Only the stations' bodies wall a craft in, not the footprints the planner keeps clear: where
+//! those alone close the way, the craft plans without them. A craft inside a body, as a ship its
+//! yard just built, is judged from where steering pushes it.
 //!
 //! Known difference: a craft in the largest region keeps out of a closed ring and flies to the
 //! nearest point it can reach, where the originals let it in as well.
