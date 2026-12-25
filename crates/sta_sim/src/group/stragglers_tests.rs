@@ -1,0 +1,68 @@
+//! A formation that dissolves leaves nobody halfway. Invented content.
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, MapDef, MoveStats, Profile, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+
+use crate::command::{Command, CommandKind, MoveMode, Order};
+use crate::group::formation_move::flat_dist_xz;
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::{Sim, WorldSource};
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+}
+
+const GOAL: (i32, i32) = (0, 5000);
+
+/// Four craft on a formation move to [`GOAL`]: three have come near it, the last is far behind on its
+/// own way back into the formation (ADR 0011 G6), toward a point halfway.
+fn one_far_behind(profile: Profile, halfway: Vec3) -> (Sim, EntityId) {
+    let mut dart = UnitDef::new("fx_dart", "craft");
+    dart.race = "fx".into();
+    dart.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 0.2);
+    dart.hull = Fixed::from_int(1000);
+    dart.radius = Fixed::from_int(25);
+    let db = ContentDb::builder().profile(profile).features(profile.features()).unit(dart).build().expect("builds");
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::new(db),
+        players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let key = sim.content().unwrap().key("fx_dart").unwrap();
+    let ids: Vec<EntityId> = (0..4).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 100 - 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+    let units = ids.clone();
+    let order = Order::Move { units, to: v(GOAL.0, GOAL.1), queue: false, mode: Some(MoveMode::Formation) };
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
+    let leader = sim.group_of(ids[0]).expect("one group").leader;
+    let last = *ids.iter().rev().find(|&&id| id != leader).unwrap();
+    for (i, &id) in ids.iter().enumerate() {
+        sim.unit_mut(id).unwrap().pos = if id == last { v(0, 2500) } else { v(i as i32 * 100 - 150, 4500) };
+    }
+    sim.groups.force_solo_target(last, halfway);
+    (sim, last)
+}
+
+/// Without the rule the last craft keeps the halfway point as its order and stops there.
+#[test]
+fn a_straggler_flies_on_to_its_place_when_the_formation_dissolves() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4, Profile::Sta1Classic, Profile::Native] {
+        let halfway = v(0, 3700);
+        let (mut sim, last) = one_far_behind(profile, halfway);
+        sim.step(&[]);
+        assert!(sim.group_of(last).is_none(), "{profile:?}: three of four are near the goal");
+        assert_ne!(sim.unit(last).unwrap().target, Some(halfway), "{profile:?}: still bound for the halfway point");
+        let mut ticks = 0;
+        while sim.unit(last).unwrap().target.is_some() && ticks < 3000 {
+            sim.step(&[]);
+            ticks += 1;
+        }
+        let u = sim.unit(last).unwrap();
+        let left = flat_dist_xz(u.pos, v(GOAL.0, GOAL.1));
+        assert!(left < Fixed::from_int(400), "{profile:?}: {left:?} short of the goal after {ticks} ticks");
+        assert!(u.target.is_none(), "{profile:?}: its move never ends, {left:?} from the goal, bound for {:?}", u.target);
+    }
+}

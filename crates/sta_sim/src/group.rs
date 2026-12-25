@@ -48,7 +48,8 @@
 //!   the Roots readme says the followers continue); Armada I's followers
 //!   probably stop (inferred).
 //! - **End of a move (G10).** `Sim::prune_groups`. Roots appears never to
-//!   dissolve a group (inferred); INTERIM: the Armada II rule.
+//!   dissolve a group (inferred); INTERIM: the Armada II rule. A formation follower still far
+//!   from the destination then flies on to its place beside the leader.
 
 pub mod a1;
 pub mod formation_move;
@@ -59,6 +60,8 @@ mod rules;
 pub(crate) mod solids;
 #[cfg(test)]
 mod cluster_places_tests;
+#[cfg(test)]
+mod stragglers_tests;
 
 use std::collections::BTreeSet;
 
@@ -252,7 +255,7 @@ impl Group {
     /// formation-local space. Zero for the leader itself.
     pub fn offset_from_leader(&self, id: EntityId) -> Option<Vec3> {
         let m = self.member(id)?;
-        let l = self.leader_member();
+        let l = self.member(self.leader)?;
         Some(Vec3 {
             x: m.offset.x - l.offset.x,
             y: m.offset.y - l.offset.y,
@@ -386,8 +389,9 @@ impl Groups {
                 let anchor = leader_u
                     .and_then(|u| u.target)
                     .unwrap_or_else(|| {
-                        leader_destination_target(
+                        destination_target(
                             g,
+                            g.leader_member().offset,
                             leader_u.map_or(g.destination, |u| u.pos),
                             is_a1,
                         )
@@ -467,7 +471,7 @@ impl Groups {
                 }
                 if g.mode == MoveMode::Formation {
                     let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
-                    takeovers.push((g.leader, leader_destination_target(g, leader_pos, armada_one.is_some())));
+                    takeovers.push((g.leader, destination_target(g, g.leader_member().offset, leader_pos, armada_one.is_some())));
                 }
             }
             g.recompute_pace(units);
@@ -786,18 +790,19 @@ impl Groups {
     }
 }
 
-/// Target for a newly promoted leader taking over `g`'s stored destination (G9).
-fn leader_destination_target(g: &Group, leader_pos: Vec3, is_a1: bool) -> Vec3 {
+/// The place at `g`'s stored destination for a member with slot offset `offset`, coming from `from`:
+/// for a newly promoted leader taking the destination over (G9), and for a straggler without a leader.
+fn destination_target(g: &Group, offset: Vec3, from: Vec3, is_a1: bool) -> Vec3 {
     if !is_a1 && matches!(g.formation, GroupFormation::Fallback(FORM_NONE)) {
         return g.destination;
     }
     let bearing = if is_a1 {
         (Fixed::ZERO, Fixed::ONE)
     } else {
-        unit_vec_xz(g.destination.x - leader_pos.x, g.destination.z - leader_pos.z)
+        unit_vec_xz(g.destination.x - from.x, g.destination.z - from.z)
             .unwrap_or((Fixed::ZERO, Fixed::ONE))
     };
-    let rot = rotate_offset(g.leader_member().offset, bearing);
+    let rot = rotate_offset(offset, bearing);
     Vec3 {
         x: g.destination.x + rot.x,
         y: g.destination.y + rot.y,
@@ -1596,6 +1601,40 @@ impl Sim {
         self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind, by_script });
     }
 
+    /// The formation `g` has dissolved: a follower still farther than `near` from the destination
+    /// flies on to its own place beside the leader. Until now it steered at a point that moved with
+    /// the group, or at the solo point of its way back into it (ADR 0011 G6); kept as its order, an
+    /// old one of those would end its move halfway. `constrain_targets` then keeps the place on the map.
+    ///
+    /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
+    /// follow the leader at their offset, not a point (read from the executable, static, in part,
+    /// stock Armada II). The other games follow by STA64's own choice, not measured.
+    fn send_stragglers_to_their_places(&mut self, g: &Group, near: Fixed, is_a1: bool) {
+        let leader = self.units.get(g.leader).filter(|_| g.contains(g.leader)).map(|l| (l.target.unwrap_or(l.pos), l.heading));
+        for m in g.members.iter().filter(|m| m.entity != g.leader) {
+            if self.has_own_job(m.entity) {
+                continue;
+            }
+            let Some(u) = self.units.get_mut(m.entity) else { continue };
+            if formation_move::within_xz(u.pos, g.destination, near) {
+                continue;
+            }
+            let place = match (leader, g.offset_from_leader(m.entity)) {
+                (Some((anchor, heading)), Some(offset)) => {
+                    let rot = rotate_offset(offset, if is_a1 { (Fixed::ZERO, Fixed::ONE) } else { heading });
+                    Vec3 { x: anchor.x + rot.x, y: anchor.y + rot.y, z: anchor.z + rot.z }
+                }
+                // The leader was lost in this very tick.
+                _ => destination_target(g, m.offset, u.pos, is_a1),
+            };
+            // At rest in its place already: no new move.
+            if u.target.is_none() && formation_move::within_xz(u.pos, place, u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance())) {
+                continue;
+            }
+            u.target = Some(place);
+        }
+    }
+
     /// Drop members that are gone or dying, and dissolve groups once the
     /// rule's share of members (`dissolve_share_percent`) is within
     /// `dissolve_distance` of the destination (ADR 0011 G10; evidence: read
@@ -1612,6 +1651,8 @@ impl Sim {
         let rules = self.group_rules();
         let armada_one = self.content.as_deref().filter(|db| db.profile() == Profile::Sta1Classic);
         let formation_profile = formation_move::is_formation_move_profile(self.content.as_deref());
+        let is_a1 = armada_one.is_some();
+        let mut ended = Vec::new();
         let mut i = 0;
         while i < self.groups.groups.len() {
             let mut changed = false;
@@ -1625,11 +1666,11 @@ impl Sim {
                     changed = true;
                 }
             }
-            let dissolved = {
+            let (dissolved, all_idle) = {
                 let g = &self.groups.groups[i];
                 let total = g.members.len();
                 if total == 0 {
-                    true
+                    (true, true)
                 } else {
                     let near = g
                         .members
@@ -1648,11 +1689,15 @@ impl Sim {
                                 .course(m.entity)
                                 .is_none_or(|c| c.waypoints.is_empty())
                     });
-                    by_share || all_idle
+                    (by_share || all_idle, all_idle)
                 }
             };
             if dissolved {
-                self.groups.groups.remove(i);
+                let g = self.groups.groups.remove(i);
+                // With nobody under way their orders have ended, and no new one is given.
+                if g.mode == MoveMode::Formation && !all_idle {
+                    ended.push(g);
+                }
             } else {
                 if changed {
                     let takeover = {
@@ -1669,7 +1714,7 @@ impl Sim {
                                     self.units.get(g.leader).map_or(g.destination, |u| u.pos);
                                 takeover = Some((
                                     g.leader,
-                                    leader_destination_target(g, leader_pos, armada_one.is_some()),
+                                    destination_target(g, g.leader_member().offset, leader_pos, armada_one.is_some()),
                                 ));
                             }
                         }
@@ -1684,6 +1729,9 @@ impl Sim {
                 }
                 i += 1;
             }
+        }
+        for g in &ended {
+            self.send_stragglers_to_their_places(g, rules.dissolve_distance, is_a1);
         }
     }
 }
