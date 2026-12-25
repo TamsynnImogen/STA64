@@ -118,8 +118,8 @@ impl Game {
 
     /// Whether the host's special in `slot` waits or is on.
     fn at_work(&self, slot: u8) -> bool {
-        let view = self.sim.view().a1_specials;
-        view.cooling.contains(&(self.host, slot)) || view.active.contains(&(self.host, slot))
+        let view = self.sim.view();
+        view.a1_specials.cooling.contains(&(self.host, slot)) || view.a1_specials.active.contains(&(self.host, slot))
     }
 
     /// Steps `ticks` times, each from a match saved and loaded just before, which plays on the same.
