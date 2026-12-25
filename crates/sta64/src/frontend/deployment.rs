@@ -348,7 +348,8 @@ impl Plugin for DeploymentPlugin {
             .add_systems(OnExit(AppState::Loading), clear)
             .add_systems(
                 Update,
-                (actions, refresh_controls).chain().in_set(GameSet::Ui),
+                // A click or key that enters the match counts in this frame's step of the load.
+                (actions.before_weak(crate::game::flow::drive_load), refresh_controls).chain().in_set(GameSet::Ui),
             );
         visuals::register(app);
     }

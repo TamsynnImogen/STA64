@@ -325,7 +325,7 @@ impl Plugin for MusicPlugin {
             .insert_resource(MusicState { director: Director::new(MusicConfig::default()), owners: HashMap::new(), menu_track: None })
             .add_systems(OnEnter(AppState::Loading), forget_owners)
             .add_systems(OnExit(AppState::InGame), forget_owners)
-            .add_systems(Update, (context_from_state, sync_director, run_music).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (context_from_state, sync_director, run_music).chain().in_set(GameSet::Audio).in_set(crate::app::AudioStep::Music));
     }
 }
 

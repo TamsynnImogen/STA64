@@ -27,7 +27,7 @@ mod tilt_tests;
 pub(crate) use document::Document;
 use palette::{EntryKind, Palette};
 
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, InputStep};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::input::orders::{Aim, GroundAt};
 use crate::input::select::{Drag, Targetable, unit_under_where};
@@ -243,11 +243,14 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, draw_marquee.in_set(GameSet::Ui).run_if(resource_exists::<Editing>))
             .add_systems(Update, open_map.in_set(GameSet::Ui).after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, load_map.in_set(GameSet::Ui).after(crate::map::MapRebuild).run_if(in_state(AppState::Loading)))
-            .add_systems(Update, toggle_key.in_set(GameSet::Input).before(crate::input::select::select).run_if(in_state(AppState::InGame))
+            .add_systems(Update, toggle_key.in_set(GameSet::Input).in_set(InputStep::EditorKey)
+                .before(crate::input::select::select).run_if(in_state(AppState::InGame))
                 .run_if(crate::ui::ingame_menu::menu_closed)
                 .run_if(crate::cheats::input::game_input_free)
                 .run_if(not(crate::ui::presentation::cutscene_running)))
-            .add_systems(Update, tools.in_set(GameSet::Input).after(toggle_key).after(crate::input::orders::aim)
+            .add_systems(Update, tools.in_set(GameSet::Input)
+                // A menu opened this frame takes the click.
+                .after_weak(InputStep::MenuKey).after(toggle_key).after(crate::input::orders::aim)
                 .run_if(resource_exists::<Editing>).run_if(in_state(AppState::InGame))
                 .run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free))
             .add_systems(Update, planets::attach.in_set(GameSet::Interpolate)

@@ -226,13 +226,20 @@ fn draw(
 
 pub struct RadarPingPlugin;
 
+/// Takes this frame's pings and asks for the camera where a spy reports.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct PingUpdate;
+
 impl Plugin for RadarPingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Pings>()
             .add_message::<SimMsg>()
             .add_message::<CameraFocus>()
             .add_systems(OnEnter(AppState::FrontEnd), reset)
-            .add_systems(Update, (update, draw).chain().after(super::radar::refresh).in_set(crate::app::GameSet::Ui));
+            .add_systems(Update, (
+                update.in_set(PingUpdate),
+                draw,
+            ).chain().after(super::radar::refresh).in_set(crate::app::GameSet::Ui));
     }
 }
 
