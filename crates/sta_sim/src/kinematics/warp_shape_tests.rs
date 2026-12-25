@@ -297,21 +297,24 @@ fn warp_is_measured_by_the_class_radius() {
     }
 }
 
-/// An attack approach leaves warp the earlier the larger the class radius is, with one and the same hull.
+/// An attack approach leaves warp the earlier the larger the class radius is, with one and the same hull, where the
+/// lead ends it (Roots). In stock Armada II the combat speed cap ends it before that, at the same place for both.
 #[test]
 fn an_attack_approach_leaves_warp_by_the_class_radius() {
-    let leaves_at = |class: i32| {
-        let db = db_sized(Profile::Sta2Classic, 90, class);
+    let leaves_at = |profile: Profile, class: i32| {
+        let db = db_sized(profile, 90, class);
         let mut sim = approach_tests::sim_with(Arc::clone(&db));
         let s = spawn(&mut sim, &db, LARGE, 1, v(0, 0));
         let t = spawn(&mut sim, &db, "st_target", 2, v(0, 5500));
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: t }) }]);
         until(&mut sim, s, Some(WARP_OUT), 60 * HZ).pos.z
     };
-    let (large, small) = (leaves_at(240), leaves_at(40));
-    let apart = warp_lead(n(900), n(60), n(240)) - warp_lead(n(900), n(60), n(40));
-    // to a tick of travel at warp, for either
-    assert!((small - large - apart).abs() < n(900) / hz() * n(2), "{small:?} and {large:?}, the leads are {apart:?} apart");
+    let lead = warp_lead(n(900), n(60), n(240)) - warp_lead(n(900), n(60), n(40));
+    for (profile, apart) in [(Profile::Fo4, lead), (Profile::Sta2Classic, Fixed::ZERO)] {
+        let (large, small) = (leaves_at(profile, 240), leaves_at(profile, 40));
+        // to a tick of travel at warp, for either
+        assert!((small - large - apart).abs() < n(900) / hz() * n(2), "{profile:?}: {small:?} and {large:?}, expected {apart:?} apart");
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ Evidence grade: read from the executable, static; the hooks do not patch these r
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | Entering and leaving warp: length of the ramp and the extra way over it | Sta2Classic, Fo3, FleetOps4, Fo4 | By the model's bounding circle | By the class radius | The engine's one object radius |
-| Distance before the goal at which a ship leaves warp, on a move and on an attack | the same | By the model's bounding circle | By the class radius | As above |
+| Distance before the goal at which a ship leaves warp, on a move and on an attack (where the combat speed limit, which stock Armada II applies from the warp distance on, has not ended warp before) | the same | By the model's bounding circle | By the class radius | As above |
 | Size of the field round a planet or a black hole that stops warp, on the minimap too | the same | The multiplier times the model's bounding circle | The multiplier times the class radius | As above |
 | How far out a ship meets such a field, and the way the planner keeps from it | the same | Field radius plus the ship's bounding circle | Field radius plus the ship's class radius | As above |
 | Distance at which a ship joins a wormhole's queue | the same | Twice both bounding circles, plus the turning reach | Twice both class radii, plus the turning reach | As above |
