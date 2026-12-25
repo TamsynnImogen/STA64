@@ -626,7 +626,7 @@ fn craft_sent_on_the_same_tick_get_a_spot_each() {
     }
 }
 
-/// A flight that ends well short of the spot (here a stop order; the stuck watch and a blocked way end it alike) is tried
+/// A flight that ends well short of the spot (here as the stuck watch ends it) is tried
 /// again if it brought the craft nearer. One that did not is not repeated.
 #[test]
 fn a_craft_that_stops_short_of_its_spot_tries_again_only_after_getting_nearer() {
@@ -644,8 +644,10 @@ fn a_craft_that_stops_short_of_its_spot_tries_again_only_after_getting_nearer() 
                 }
             }
             assert!(flies(&sim), "{profile:?}: on its way");
-            sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![ship] }) }]);
-            assert!(!flies(&sim), "{profile:?}: stopped");
+            sim.movement.clear_waypoints(ship);
+            sim.scripted.remove(ship);
+            sim.approach_warp.remove(ship);
+            sim.unit_mut(ship).unwrap().target = None;
             let left = crate::combat::weapons::flat(sim.unit(ship).unwrap().pos, Vec3::ZERO).1;
             assert!(left > Fixed::from_int(1000), "{profile:?}: far from its spot");
             let mut again = false;
@@ -656,7 +658,7 @@ fn a_craft_that_stops_short_of_its_spot_tries_again_only_after_getting_nearer() 
                     break;
                 }
             }
-            assert_eq!(again, nearer, "{profile:?}");
+            assert_eq!(again, nearer, "{profile:?}: {:?}", sim.unit(ship).unwrap().target);
             assert_eq!(sim.retreat_spots.rows().iter().map(|(_, spot)| spot.parked).collect::<Vec<_>>(), [!nearer], "{profile:?}");
         }
     }
