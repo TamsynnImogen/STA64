@@ -137,6 +137,16 @@ impl Model {
         }
     }
 
+    /// The speed under which a craft within `tooCloseToTurn` of its last point has arrived there,
+    /// for the models that end an order at that distance.
+    pub(crate) fn arrival_speed(self, st: &crate::MoveStats) -> Option<Fixed> {
+        match self {
+            Model::Native => None,
+            Model::Smooth => Some(smooth::arrive_share() * st.combat_speed),
+            Model::A1 => Some(st.max_speed / Fixed::from_int(2)),
+        }
+    }
+
     /// Whether a unit flies through a waypoint that has another leg queued
     /// behind it, instead of coming to rest on it.
     pub fn flows_through_waypoints(self) -> bool {
@@ -644,8 +654,9 @@ impl Sim {
     /// Step every mobile unit under the content's movement model; units
     /// with an approach plan (ascending id) step under it.
     /// `caps`: SIM-75 nebula speed caps, `(craft, (impulse, warp))` ascending,
-    /// in force for this step only.
-    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], obstacles: &[crate::avoid::Obstacle]) {
+    /// in force for this step only. `detoured`: the craft that fly to a point of
+    /// [`Sim::steer_around`] this tick, ascending.
+    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], detoured: &[(sta_core::EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) {
         let model = match self.content.as_deref() {
             Some(db) => Model::for_content(db),
             None => Model::of(Profile::default()),
@@ -713,10 +724,15 @@ impl Sim {
                 u.omega = Fixed::ZERO;
                 continue;
             }
+            // A detour point is no waypoint of the course: within its lead distance the craft would
+            // already steer at the next leg, through the solid it goes round.
+            let on_detour = detoured.binary_search_by_key(&u.id, |d| d.0).is_ok();
             let queued = match self.movement.course(u.id) {
-                Some(c) if flows => c.waypoints.as_slice(),
+                Some(c) if flows && !on_detour => c.waypoints.as_slice(),
                 _ => &[],
             };
+            // The length of its course still decides whether Armada I flies it at warp.
+            let end = if on_detour { self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()) } else { None };
             let previous = u.pos;
             let target = u.target;
             let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
@@ -804,7 +820,7 @@ impl Sim {
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.
-                (Some(p), plan) => a1::step(u, p, queued, plan, pace),
+                (Some(p), plan) => a1::step(u, p, queued, end, plan, pace),
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
@@ -842,7 +858,7 @@ pub fn step(model: Model, u: &mut Unit, leg: Leg) {
             None => smooth::step(u, leg),
         },
         Model::A1 => match leg.a1 {
-            Some(p) => a1::step(u, p, leg.queued, None, None),
+            Some(p) => a1::step(u, p, leg.queued, None, None, None),
             None => native::step(u),
         },
     }
@@ -999,7 +1015,7 @@ mod smooth {
 
     /// Share of `combatSpeed` under which a unit near its final point
     /// counts as arrived.
-    fn arrive_share() -> Fixed {
+    pub(super) fn arrive_share() -> Fixed {
         Fixed::ONE / Fixed::from_int(2)
     }
 
