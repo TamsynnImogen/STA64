@@ -1227,6 +1227,8 @@ impl Weapons {
             special_fire: _,
             // Empty between ticks.
             ended: _,
+            // A known gap (docs/todo): a special ordered in the step in which a script pauses the
+            // match keeps its row until the pause ends, and a save made in between loses it.
             first_waits: _,
         } = self;
     }

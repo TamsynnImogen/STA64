@@ -638,10 +638,10 @@ impl Specials {
             invincible: _,
             probes: _,
             weapons_dropped: _,
-            // Timed in the tick that starts them.
+            // Known gaps (docs/todo): a cloak order in the step in which a script pauses the match
+            // keeps both rows until the pause ends, and a craft that engages as a yard finishes it
+            // keeps `started` until the next tick; a save made in between loses them.
             recloak_due: _,
-            // A known gap: a craft that engages as a yard finishes it keeps its row until the next
-            // tick's cloak step, and a save made in between loses it (docs/todo).
             started: _,
             // Set anew by every tick before it reads them.
             crew_delay: _,

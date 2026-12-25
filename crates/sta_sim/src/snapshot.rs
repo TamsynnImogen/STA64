@@ -836,7 +836,8 @@ impl Sim {
             owner_changes: _,
             // `restore_ship_upgrade_memo` works it out from the units.
             ship_upgrades: _,
-            // Memos only: nothing in it may change what a tick does.
+            // Memos, except `nav::Cache::nebula_latch`, a known gap: after a load the nebula entry
+            // voice can be said once more (docs/todo). New fields of the cache are not checked here.
             nav: _,
         } = self;
         let (entities, next_entity) = units.saved();
