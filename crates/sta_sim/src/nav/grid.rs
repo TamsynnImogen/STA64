@@ -1255,6 +1255,7 @@ mod search_tests {
             let r = (s >> 33) as usize;
             *c = if r % 4 == 0 { BLOCKED } else { costs[r / 4 % costs.len()] };
         }
+        g.spec.default_cost = *costs.iter().min().expect("a cost");
         g.open = g.cost.clone().into();
         g.label();
         g
@@ -1295,6 +1296,7 @@ mod search_tests {
     fn a_search_stays_near_the_ways_asked_for() {
         let mut g = grid(100, 100, 1);
         g.cost.fill(100);
+        g.spec.default_cost = 100;
         for k in (0..g.len()).step_by(37) {
             g.cost[k] = BLOCKED;
         }
