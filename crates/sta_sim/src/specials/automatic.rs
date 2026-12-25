@@ -281,8 +281,9 @@ impl Sim {
 
     /// Armada II family: whether `unit`, at high special weapon autonomy, is still too far from the end of its course to
     /// choose a special: a craft on a move or a guard chooses only within [`rules::CHOICE_NEAR_GOAL`] of it, one that
-    /// stands or hunts always does, whether an enemy is near or not (read from the executable, static, the same in
-    /// every game of the family; measured in Roots for a craft that stands, not for moves and guards).
+    /// stands or hunts always does, and its specials ask for their own reach (read from the executable, static, the
+    /// same in every game of the family; measured in stock Armada II for moves and guards, in Roots for a craft that
+    /// stands).
     fn far_from_goal(&self, unit: &Entity) -> bool {
         if matches!(self.scripted.job(unit.id), Some(Job::SearchAndDestroy | Job::AttackAny)) {
             return false;

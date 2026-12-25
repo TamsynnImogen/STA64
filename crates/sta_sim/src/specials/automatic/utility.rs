@@ -6,7 +6,7 @@ use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
 
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
-use crate::specials::rules::untargeted_area_launcher_asks_reach;
+use crate::specials::rules::untargeted_special_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
@@ -323,6 +323,12 @@ impl Sim {
         combat.enemy_candidates_where(db, |enemy| keep(enemy) && !(asked && derelicts.spares(db, caster, enemy.id)))
     }
 
+    /// Whether the automatic choice may score `weapon`, which needs no target ([`untargeted_special_asks_reach`]).
+    fn untargeted_in_reach(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
+        !untargeted_special_asks_reach(db.profile())
+            || nearest_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2])
+    }
+
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
         let max = db.unit(unit.def).map_or(Fixed::ZERO, |def| self.specials.max_energy(unit.id, def));
         (self.specials.energy_of(unit.id).unwrap_or(max), max)
@@ -333,6 +339,7 @@ impl Sim {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
         match data.kind {
+            Mines if !self.untargeted_in_reach(db, combat, weapon) => None,
             Mines if armada_one => Some((Fixed::ONE / Fixed::from_int(2), Target::None)),
             Mines if combat.allies.len() < combat.enemies.len() => Some((Fixed::ONE, Target::None)),
             Mines => Some(((enemy_count() / Fixed::from_int(4)).min(Fixed::ONE), Target::None)),
@@ -376,9 +383,7 @@ impl Sim {
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
-            if weapon.area_launcher && untargeted_area_launcher_asks_reach(db.profile())
-                && !nearest_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2])
-            {
+            if !matches!(rule.effect, A2Effect::Regeneration(_)) && !self.untargeted_in_reach(db, combat, weapon) {
                 return None;
             }
             return self.immediate_utility(db, combat, weapon, rule.effect, energy, rng).map(|score| (score, Target::None));

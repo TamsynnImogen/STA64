@@ -262,7 +262,9 @@ more than half of their special energy). A ship casts the ready special with
 the highest score. A computer player's team casts at an interval, best score
 first; a human player's ships do not wait for one another. In Armada II, Fleet
 Operations and Roots a ship on a move or a guard chooses only within 750 of the
-end of its way (on medium autonomy anywhere); a standing one always may.
+end of its way (on medium autonomy anywhere); a standing one always may. A
+special that needs no target (`needTarget = 0`) is chosen there only while the
+nearest enemy is within its `range`, unless it has `targetAlliedCraft = 1`.
 
 In Armada II, Fleet Operations and Roots, a special that only does damage
 scores its ordnance's `damageBase` divided by the `specialEnergyCost`. One
