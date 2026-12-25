@@ -7,6 +7,6 @@ purpose = "Whether invalid targets are skipped, allowed or exclusively hit"
 
 [support]
 status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Asked with hitMode 1 to 6 only: by the per-team mark and the class's invalidAsTarget, not by a mission's target ban; hitMode 0 asks the mark and the ban whatever this key says (read from the hooks, static). Limit in Roots: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and that is where its data needs the key."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to the cannon of a craft or an effect object. Asked with hitMode 1 to 6 only: by the per-team mark and the class's invalidAsTarget, not by a mission's target ban; hitMode 0 asks the mark and the ban whatever this key says (read from the hooks, static). Limit in Roots: an effect object's weapon whose ordnance makes an object or drives a special effect still fires nothing (#2573)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

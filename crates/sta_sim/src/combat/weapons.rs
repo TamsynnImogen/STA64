@@ -107,12 +107,15 @@ pub(crate) use reload::crew_delay_factor;
 /// Measured on stock A2 and Roots + STA2 Classic: a freighter and a
 /// construction ship do not take part in an attack order.
 pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
+    w.base.special != Some(true) && !crate::specials::is_special(w) && fires_ordnance(w)
+}
+
+/// [`attacks_units`] without the question whether the weapon is a special.
+pub(crate) fn fires_ordnance(w: &sta_content::WeaponDef) -> bool {
     let tool = matches!(w.class.0.as_str(), "minebm" | "tractor_bm");
     w.kind != WeaponKind::PointDefence
         && w.probe.is_none()
         && w.resupply_filter.is_none()
-        && w.base.special != Some(true)
-        && !crate::specials::is_special(w)
         && !tool
         && w.colonize.is_none()
         && w.colonize_beam.is_none()
