@@ -18,7 +18,8 @@ use sta_sim::{EntityId, UnitView};
 
 use crate::app::{AppState, GameSet};
 use crate::render::overlays::ModelBounds;
-use crate::render::units::{LocalPlayer, SelectRadius};
+use crate::render::units::SelectRadius;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
 
 const FALLBACK_RADIUS: f32 = 20.0;
@@ -197,7 +198,7 @@ fn sync_outlines(
         material.params.eye = eye.translation().extend(1.0);
     }
 
-    let visible = crate::render::units::drawn_units(link.curr(), local.as_ref().and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref()));
+    let visible = crate::engine::presentation::drawn_units(link.curr(), local.as_ref().and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref()));
     let mut desired = BTreeMap::new();
     for unit in visible {
         let Some(&root) = roots.0.get(&unit.id) else {

@@ -396,7 +396,8 @@ fn installed_armada1_marker_renders_under_the_unit_on_hardware() {
 }
 
 /// The Roots bracket in a windowless frame: a selected unit shows its bars alone, a hovered one the bracket, twice as
-/// wide with twice the `shieldScale`; the same content under the Evolution profile keeps the marker on a selected unit.
+/// wide with twice the `shieldScale`; the same content under the Fleet Operations 3.x profile, which does not read the
+/// key, shows the bracket at its plain size.
 /// Set `STA64_GPU_TESTS=1 STA64_TEST_ROOTS_INSTALL=<Roots root>`; the captures show game art, never commit them.
 #[test]
 fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
@@ -413,7 +414,7 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
     let race = sta_content::Races::load(&vfs, &index).0.iter().map(|r| r.name.clone())
         .find(|n| sta_assets::find_model(&vfs, &format!("select_{n}")).is_some()).expect("a race with a selection model");
     let sprites = Arc::new(sta_assets::load_sprite_table(&vfs));
-    use sta_content::Profile::{FleetOps4, Fo4};
+    use sta_content::Profile::{Fo3, Fo4};
     // The columns lit below the unit's bars.
     let width = |img: &image::RgbaImage| {
         let lit = |x: &u32| (200..SIZE.y).any(|y| img.get_pixel(*x, y).0[..3].iter().any(|c| *c > 40));
@@ -421,10 +422,10 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
     };
     let mut widths = Vec::new();
     for (label, profile, hovered, scale) in [
-        ("roots-before-selected", FleetOps4, false, "1"),
         ("roots-selected", Fo4, false, "1"),
         ("roots-hovered", Fo4, true, "1"),
         ("roots-hovered-double", Fo4, true, "2"),
+        ("fo3-hovered-double", Fo3, true, "2"),
     ] {
         let mut def = sta_content::UnitDef::new("tx_craft", "craft");
         def.raw = Arc::new(sta_odf::resolve("tx_craft", &mut |_| Some(format!("shieldScale = {scale}\n"))).unwrap());
@@ -495,8 +496,8 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
         widths.push(width(&capture(&mut app, &target, label)));
     }
     eprintln!("lit widths {widths:?}");
-    let [before, selected, hovered, double] = widths[..] else { panic!() };
-    assert!(before > selected, "the marker used to show on a selected unit: {widths:?}");
+    let [selected, hovered, double, fo3] = widths[..] else { panic!() };
     assert!(hovered > selected, "only the hovered unit has the bracket: {widths:?}");
     assert!((f64::from(double) / f64::from(hovered) - 2.0).abs() < 0.05, "twice the scale, twice the width: {widths:?}");
+    assert_eq!(fo3, hovered, "no other game reads the key: {widths:?}");
 }

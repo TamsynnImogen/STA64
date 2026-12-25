@@ -40,17 +40,20 @@ use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
 use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::screens::{ScreenData, StartGame};
-use crate::game::flow::{ActiveMatch, LeaveMatch};
-use crate::game::mission_host::{MissionHandle, MissionLaunch, MissionRun};
-use crate::map::MainCamera;
+use crate::game::flow::ActiveMatch;
+use crate::shared::run::LeaveMatch;
+use crate::game::mission_host::{MissionHandle, MissionLaunch};
+use crate::shared::mission_run::MissionRun;
+use crate::shared::camera::MainCamera;
 use crate::render::fog::FogMemory;
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::saves::{LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveMatch, SaveOutcome};
-use crate::shared::saves::{ListSaves, ListedSave, LoadPending, SavesListed, SavesRead};
+use crate::shared::saves::{
+    LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveMatch, SaveOutcome, ListSaves, ListedSave, LoadPending,
+    SavesListed, SavesRead,
+};
 use crate::sim_link::{CommandQueue, Restored, Selection, SimLink};
-use crate::ui::i18n::tr;
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::{Mounted, Orbit};
+use crate::shared::i18n::tr;
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::{mounted::Mounted, camera::Orbit};
 use container::{ClientState, GameKind, InFlight, MapId, MapSource, SaveError, SaveInfo};
 use record::{CameraRec, ClientRecord};
 
@@ -127,8 +130,8 @@ pub(crate) struct Env<'w> {
     mission_handle: Option<Res<'w, MissionHandle>>,
     campaigns: Option<Res<'w, crate::frontend::campaign::Campaigns>>,
     editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
-    authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
-    cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    authoring: Option<Res<'w, crate::shared::run::AuthoringRun>>,
+    cine: Option<Res<'w, crate::shared::run::CineractiveState>>,
     movies: Option<Res<'w, crate::media::Movies>>,
     mounted: Option<Res<'w, Mounted>>,
     map_files: Option<Res<'w, MapFiles>>,
@@ -160,7 +163,7 @@ impl Env<'_> {
     fn dir(&self) -> Option<PathBuf> {
         match self.dir.as_deref().and_then(|d| d.0.clone()) {
             Some(d) => Some(d),
-            None => crate::platform::data_dir().map(|d| d.join("saves")),
+            None => crate::shared::user_dirs::data_dir().map(|d| d.join("saves")),
         }
     }
 

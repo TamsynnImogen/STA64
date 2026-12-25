@@ -31,8 +31,8 @@ use crate::app::AppState;
 use crate::frontend::campaign::{Campaigns, ConvertMode, RequestConversion};
 use crate::frontend::screens::{ActiveMod, Screen};
 use crate::media::campaign::MissionMovies;
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::Mounted;
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::mounted::Mounted;
 
 /// Whether the automatic start has been made this session.
 #[derive(Resource, Default, Debug)]
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(cs.experimental.iter().collect::<Vec<_>>(), ["syn_fed02.bzn"]);
         assert_eq!((cs.campaign.as_deref(), cs.mission), (Some("federation"), 1), "the player's place");
         let told = &app.world().resource::<Told>().0;
-        assert_eq!(told, &vec![Notice::new(Severity::Good, "1 mission ready (experimental)")]);
+        assert_eq!(told, &vec![crate::shared::notices::Notice::new(crate::shared::notices::Severity::Good, "1 mission ready (experimental)")]);
         let _ = std::fs::remove_dir_all(&site.tmp);
     }
 
@@ -496,7 +496,7 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(app.world().resource::<ConversionState>().runs, 0);
-        assert!(app.world().resource::<Told>().0.iter().any(|n| n.severity == Severity::Bad && n.text.contains("No game install")));
+        assert!(app.world().resource::<Told>().0.iter().any(|n| n.severity == crate::shared::notices::Severity::Bad && n.text.contains("No game install")));
         let _ = std::fs::remove_dir_all(&site.tmp);
     }
 
@@ -576,13 +576,13 @@ mod tests {
         let state = ConversionState { kept_edited: vec!["syn_fed01".into()], ..default() };
         let one = |o: Outcome| notices_for(&o, &state);
         assert_eq!(one(Outcome::Completed { total: 3, converted: 3, cached: 0, failed: 0 }), vec![
-            Notice::new(Severity::Good, "3 missions ready (experimental)"),
-            Notice::new(Severity::Info, "1 edited script was kept as you left it"),
+            crate::shared::notices::Notice::new(crate::shared::notices::Severity::Good, "3 missions ready (experimental)"),
+            crate::shared::notices::Notice::new(crate::shared::notices::Severity::Info, "1 edited script was kept as you left it"),
         ]);
         let both = one(Outcome::Completed { total: 3, converted: 2, cached: 0, failed: 1 });
-        assert!(both.iter().any(|n| n.severity == Severity::Warn && n.text.starts_with("1 mission could not be converted")), "{both:?}");
-        assert_eq!(one(Outcome::Cancelled { converted: 1 }), vec![Notice::new(Severity::Info, "Preparing the missions was cancelled")]);
-        assert_eq!(one(Outcome::Aborted("boom".into())), vec![Notice::new(Severity::Bad, "Preparing the missions stopped: boom")]);
+        assert!(both.iter().any(|n| n.severity == crate::shared::notices::Severity::Warn && n.text.starts_with("1 mission could not be converted")), "{both:?}");
+        assert_eq!(one(Outcome::Cancelled { converted: 1 }), vec![crate::shared::notices::Notice::new(crate::shared::notices::Severity::Info, "Preparing the missions was cancelled")]);
+        assert_eq!(one(Outcome::Aborted("boom".into())), vec![crate::shared::notices::Notice::new(crate::shared::notices::Severity::Bad, "Preparing the missions stopped: boom")]);
         assert_eq!(one(Outcome::Busy).len(), 1);
         for quiet in [Outcome::Skipped, Outcome::AlreadyRunning, Outcome::Refused(Refusal::NoMissionDlls), Outcome::Refused(Refusal::ModFamilyBase)] {
             assert!(one(quiet.clone()).is_empty(), "{quiet:?}");

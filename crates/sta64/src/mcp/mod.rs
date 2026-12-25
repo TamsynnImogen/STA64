@@ -19,7 +19,7 @@ use self::bridge::Request;
 use crate::app::{GameSet, LaunchConfig, Mode};
 use crate::shared::mcp_seat::SeatControl;
 use crate::sim_link::{ContentRes, SimLink};
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 
 #[derive(Resource)]
 pub(crate) struct AuthorizedSeat(pub(crate) PlayerId);
@@ -56,7 +56,7 @@ pub(crate) fn enable(app: &mut App, cfg: &LaunchConfig) {
 fn endpoint_path(cfg: &LaunchConfig, default_name: &str) -> Option<PathBuf> {
     cfg.mcp_endpoint
         .clone()
-        .or_else(|| crate::platform::data_dir().map(|dir| dir.join("mcp").join(default_name)))
+        .or_else(|| crate::shared::user_dirs::data_dir().map(|dir| dir.join("mcp").join(default_name)))
 }
 
 pub(crate) fn open_menu_bridge(

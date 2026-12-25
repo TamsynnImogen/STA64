@@ -703,7 +703,7 @@ pub(crate) fn screen_of(app: &App) -> Screen {
 }
 
 pub(crate) fn texts(app: &mut App) -> Vec<String> {
-    app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
+    app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
 }
 
 pub(crate) fn has_text(app: &mut App, want: &str) -> bool {
@@ -809,8 +809,8 @@ fn the_main_menu_opens_the_multiplayer_screen() {
     let mut app = app();
     assert_eq!(screen_of(&app), Screen::Main);
     use crate::frontend::screens::{Act, stock::{Placed, Slot}};
-    let off: Vec<_> = app.world_mut().query::<(&Placed, &crate::ui::theme::WidgetState)>()
-        .iter(app.world()).filter(|(_, state)| **state == crate::ui::theme::WidgetState::Disabled)
+    let off: Vec<_> = app.world_mut().query::<(&Placed, &crate::shared::widgets::WidgetState)>()
+        .iter(app.world()).filter(|(_, state)| **state == crate::shared::widgets::WidgetState::Disabled)
         .map(|(placed, _)| placed.0).collect();
     assert_eq!(off, [Slot::MainCredits]);
     let multiplayer = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
@@ -939,7 +939,7 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     let logs = run_peers(&mut peers, 150);
     assert_eq!(logs[0], logs[1]);
     // The names and the relay are remembered for next time.
-    let s = h.world().resource::<crate::frontend::screens::Settings>();
+    let s = h.world().resource::<crate::shared::settings::Settings>();
     assert_eq!((s.player_name.as_str(), s.relay.as_str()), ("Picard", r.local_addr().to_string().as_str()));
 }
 
@@ -1294,7 +1294,7 @@ fn player_name_and_relay_are_kept_in_the_settings_file() {
     // The Multiplayer screen starts from them.
     let mut app = app();
     {
-        let mut st = app.world_mut().resource_mut::<crate::frontend::screens::Settings>();
+        let mut st = app.world_mut().resource_mut::<crate::shared::settings::Settings>();
         st.player_name = "Jean-Luc".into();
         st.relay = "relay.example:7864".into();
     }
@@ -1347,7 +1347,7 @@ fn check_layout(screen: Screen, want: &[MSlot], rows: usize) {
             let ctx = format!("{screen:?} {name} x{scale}");
             let avail = Vec2::new(w as f32 / scale, h as f32 / scale);
             let b = fit_box(avail);
-            assert_eq!(app.world().resource::<crate::frontend::screens::stock::StockBox>().0, b, "{ctx}: the box");
+            assert_eq!(app.world().resource::<crate::ui::shell_layout::StockBox>().0, b, "{ctx}: the box");
             let theme = app.world().resource::<Theme>().clone();
             let all: Vec<(MSlot, Entity)> = app.world_mut().query::<(Entity, &Placed)>().iter(app.world()).map(|(e, p)| (p.0, e)).collect();
             for slot in want {

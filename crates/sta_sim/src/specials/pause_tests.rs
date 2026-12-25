@@ -50,6 +50,10 @@ fn db(profile: Profile) -> Arc<ContentDb> {
         effect: A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: n(2) }),
         target: A2Target::Immediate, duration: 0, projectile: false, flight: 1, max_targets: 1, hit_condition: 0,
     });
+    let mut song = WeaponDef::new("fx_song", "deathchant", WeaponKind::Projectile);
+    song.ordnance_effect = Some(sta_content::weapon::OrdnanceEffect::Chant {
+        fire: n(2), repair: Fixed::ONE, damage: Fixed::ONE, speed: Fixed::ONE, duration: 40,
+    });
     let mut mint = WeaponDef::new("fx_mint", "resourceweapon", WeaponKind::Beam);
     mint.resource = Some(ResourceWeaponDef {
         add: [n(30), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO, one_time: false, always_player: true, always_ai: true,
@@ -86,7 +90,7 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     let mut inert = ship("fx_inert", "craft", &[]);
     inert.stats.health_rate = Some(Fixed::from_f64(0.01));
     Arc::new(ContentDb::builder().profile(profile).features(profile.features())
-        .weapon(cloak).weapon(halt).weapon(tool).weapon(gun).weapon(boost).weapon(mint).weapon(change)
+        .weapon(cloak).weapon(halt).weapon(tool).weapon(gun).weapon(boost).weapon(mint).weapon(change).weapon(song)
         .unit(ship("fx_armed", "craft", &["fx_gun"])).unit(ship("fx_booster", "craft", &["fx_boost"]))
         .unit(ship("fx_minter", "craft", &["fx_mint"])).unit(ship("fx_changer", "craft", &["fx_change"]))
         .unit(ship("fx_ship", "craft", &["fx_cloak"])).unit(ship("fx_halter", "craft", &["fx_halt"]))
@@ -232,6 +236,11 @@ const PARTS: &[Part] = &[
         read: |sim, _, _| format!("{:?}", sim.economy.stock_of(PlayerId(1))),
     },
     Part {
+        name: "timed effect on it", class: "fx_ship",
+        start: |sim, db, id, other| sim.specials.begin_chant(id, other, db.key("fx_song").unwrap(), sim.clock + 40),
+        read: |sim, id, _| format!("{:?}", sim.specials.a2_chant(sim.content.as_ref().unwrap(), id, sim.clock)),
+    },
+    Part {
         name: "lifetime of a clone", class: "fx_ship",
         start: |sim, _, id, _| sim.specials.a1.clone_until_for_test(id, sim.clock + 500),
         read: |sim, id, _| format!("{:?}", sim.specials.a1.view(sim.clock, &sim.units, None).statuses.iter()
@@ -361,13 +370,19 @@ fn a_ships_own_temporal_weapon_holds_neutral_and_cloaked_craft_too() {
         edit(&mut sim, hidden, |u| u.flags = u.flags.with(UnitFlags::CLOAKED, true));
         sim.specials.cloak.insert(hidden, CloakState::Cloaked);
         steps(&mut sim, 1);
-        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Point(at(400)) }) }]);
+        let mut events = sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Point(at(400)) }) }]).events;
         for _ in 0..30 {
             if sim.specials.stasis(enemy, sim.clock) {
                 break;
             }
-            sim.step(&[]);
+            events.extend(sim.step(&[]).events);
         }
+        let warnings: Vec<_> = events.iter().filter_map(|e| match e {
+            SimEvent::PauseLanded { owner, at, .. } => Some((*owner, *at)),
+            _ => None,
+        }).collect();
+        // Armada I's own warning is not read.
+        assert_eq!(warnings, vec![(PlayerId(1), at(400)); usize::from(all)], "{profile:?}: the computer warns once");
         let held = [caster, own, enemy, hidden, neutral, away].map(|id| sim.specials.stasis(id, sim.clock));
         assert_eq!(held, [false, false, true, all, all, false], "{profile:?}");
     }
@@ -472,5 +487,24 @@ fn a_pause_puts_off_a_granted_cannons_idle_time() {
         assert_eq!(waits(&sim, ship), "[500]", "{profile:?}");
         steps(&mut sim, PAUSE);
         assert_eq!(waits(&sim, ship), format!("[{}]", 500 - PAUSE / 2), "{profile:?}");
+    }
+}
+
+/// A craft held while it dies stays that much longer.
+#[test]
+fn a_paused_craft_stays_in_its_dying_phase() {
+    for profile in FAMILY {
+        let (mut sim, db) = scene(profile);
+        let ship = spawn(&mut sim, "fx_ship", 1, 0);
+        sim.units.get_mut(ship).unwrap().hull[0] = Fixed::ZERO;
+        sim.start_dying(&db, vec![(ship, None)]);
+        assert!(sim.dying.contains(ship), "{profile:?}: the fixture");
+        let gone = |sim: &mut Sim| (1..600).find(|_| {
+            sim.step(&[]);
+            sim.units.get(ship).is_none()
+        }).expect("goes");
+        let free = gone(&mut sim.clone());
+        sim.specials.a1.pause(ship, sim.clock + PAUSE);
+        assert_eq!(gone(&mut sim), free + PAUSE, "{profile:?}");
     }
 }

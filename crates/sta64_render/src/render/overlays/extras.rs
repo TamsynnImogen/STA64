@@ -1,9 +1,12 @@
 //! Armada II readout extra (issue 1046, follow-up of the bars in [`super::readout`]): the control-group
-//! number. Stock look only, through [`super::armada2_look`].
+//! number. Drawn in the Armada II look ([`super::armada2_look`]) and in the Fleet Operations games
+//! ([`readout::fleet_ops_look`]).
 //!
 //! Rules (grades as in [`super::readout`]: "static" is read from the Armada II executable):
 //! - Shown for a unit that is hovered, or selected, whatever the hover fade [static]. A class with the
 //!   ODF key `is_starbase` is skipped unless it is itself the hovered unit [static].
+//! - The Fleet Operations games (3.x, 4 and Roots) draw it for selected units only, stations included; hovering alone
+//!   shows none [static, the three games' code agrees; not measured]. Place, colour and digit as below.
 //! - Position: its top left corner sits one quarter of the box width right of the box's right edge and
 //!   one quarter of its height above its top edge, in camera pixels [static].
 //! - Colour: the digit's colour is a constant of the engine [static]; see [`NUMBER_COLOUR`].
@@ -85,6 +88,11 @@ pub fn decide(
         .collect()
 }
 
+/// [`decide`] for the Fleet Operations games: the selected units, stations included, and no other [static].
+pub fn decide_fleet_ops(selection: &[EntityId], groups: &ControlGroups, exists: &dyn Fn(EntityId) -> bool) -> BTreeMap<EntityId, u8> {
+    selection.iter().filter(|&&id| exists(id)).filter_map(|&id| group_number(groups, id).map(|n| (id, n))).collect()
+}
+
 /// One number's place on screen, in camera pixels, and its digit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
@@ -158,7 +166,8 @@ pub(super) fn sync_extras(
     let ExtraConfig { content, cine, ui_scale } = cfg;
     let mut want: BTreeMap<GroupNumber, Placed> = BTreeMap::new();
     let mut scale = 1.0;
-    if armada2_look(profile.as_deref())
+    let fleet_ops = readout::fleet_ops_look(profile.as_deref());
+    if (fleet_ops || armada2_look(profile.as_deref()))
         && !crate::shared::run::cutscene_running(cine)
         && let Some(groups) = groups.as_deref()
         && let Ok((cam_entity, camera, projection)) = cam.single()
@@ -167,13 +176,12 @@ pub(super) fn sync_extras(
         let origin = camera.logical_viewport_rect().map_or(Vec2::ZERO, |r| r.min);
         let clip = projection.get_clip_from_view() * transform.to_matrix().inverse();
         scale = ui_scale.map_or(1.0, |s| s.0).max(1e-3);
-        let decided = decide(
-            &readout,
-            &selection.0,
-            groups,
-            &|id| link.curr().unit(id).is_some(),
-            &|id| link.curr().unit(id).is_some_and(|u| readout::is_starbase(content.as_deref(), u.def)),
-        );
+        let exists = |id| link.curr().unit(id).is_some();
+        let decided = if fleet_ops {
+            decide_fleet_ops(&selection.0, groups, &exists)
+        } else {
+            decide(&readout, &selection.0, groups, &exists, &|id| link.curr().unit(id).is_some_and(|u| readout::is_starbase(content.as_deref(), u.def)))
+        };
         for (id, n) in decided {
             let Some(&root) = ents.0.get(&id) else { continue };
             let Ok(world) = helper.compute_global_transform(root) else { continue };

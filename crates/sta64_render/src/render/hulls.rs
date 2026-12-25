@@ -1926,7 +1926,7 @@ mod gpu {
             .world_mut()
             .spawn((
                 Camera3d::default(),
-                crate::render::action_camera::ActionCamera,
+                crate::shared::camera::ActionCamera,
                 Camera { order: -9, ..default() },
                 RenderTarget::from(view_target.clone()),
                 Msaa::Off,

@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 #[cfg(any(target_os = "android", test))]
 use crate::engine::lifecycle::Lifecycle;
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::run::LifecycleGate;
-pub use crate::shared::user_dirs::{config_dir, data_dir};
+#[cfg(any(target_os = "android", test))]
+use crate::shared::run::LifecycleGate;
+use crate::shared::user_dirs::data_dir;
 #[cfg(target_os = "android")]
 use crate::shared::user_dirs::private_data_dir;
 
@@ -146,9 +146,8 @@ pub mod lifecycle {
     }
 
     fn clear_pending_widgets(world: &mut World) {
-        use crate::ui::theme::{
-            ButtonClicked, ListSelected, SliderChanged, ToggleChanged, WidgetState,
-        };
+        use crate::ui::theme::{ButtonClicked, ListSelected, SliderChanged, ToggleChanged};
+        use crate::shared::widgets::WidgetState;
         if let Some(mut pointers) = world.get_resource_mut::<bevy::picking::events::PointerState>()
         {
             pointers.pointer_buttons.clear();

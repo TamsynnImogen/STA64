@@ -35,8 +35,7 @@ use crate::render::appearance::ModelPart;
 use crate::render::hulls::HullMaterial;
 use crate::sim_link::SimEntity;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::launch_options::WireframeMode;
+use crate::shared::launch_options::WireframeMode;
 
 /// Line width when `--wireframe-width` gives none, in pixels. Bevy draws widths above 1 as quads
 /// pulled from the vertex buffer, which break when an edge crosses the camera's near plane

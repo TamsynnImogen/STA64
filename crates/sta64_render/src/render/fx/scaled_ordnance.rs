@@ -24,7 +24,8 @@ use super::a1::OrdnanceModel;
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::fog::FogState;
-use crate::render::units::{LocalPlayer, to_bevy};
+use crate::render::units::to_bevy;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink};
 
 /// One drawn black hole or flux wave, keyed by its weapon, its opening tick and its place.

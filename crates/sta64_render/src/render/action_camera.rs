@@ -53,7 +53,7 @@ use crate::shared::match_markers::MatchEntity;
 use crate::clock::AnimClock;
 use crate::render::overlays::Overlay;
 use crate::render::units::SelectRadius;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 use sta_sim::event::SimEvent;
 use sta_sim::view::UnitFlags;
@@ -62,8 +62,7 @@ use sta_sim::command::Target;
 use sta_sim::Fixed;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::ActionCamera;
+use crate::shared::camera::ActionCamera;
 
 /// The layer of what only the map's own camera draws: selection rings and bars, the strategic view's bars, the map grid.
 pub const OVERLAY_LAYER: usize = 3;

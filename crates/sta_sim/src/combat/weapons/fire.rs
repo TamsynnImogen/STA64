@@ -1,8 +1,10 @@
 //! One tick of the weapons: shots and beams in flight, then every mount that may fire.
 
+use sta_content::weapon::OrdnanceEffect;
+
 use super::*;
 use super::effect_objects::Volley;
-use crate::specials::CloakState;
+use crate::specials::{CloakState, Landed, Landing};
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
 /// its damage, while the range factor applies to every weapon. Read from the executable, static.
@@ -235,6 +237,9 @@ impl Weapons {
                     let targets = match volley {
                         Volley::At(targets) => targets,
                         Volley::Point(at) => {
+                            if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
+                                self.landings.push(Landed::new(u, w, Landing::At(at)));
+                            }
                             events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
                             continue;
                         }
@@ -636,6 +641,9 @@ impl Weapons {
             Some(Volley::At(targets)) => targets,
             Some(Volley::Point(at)) => {
                 if self.ammunition.spend(u, def, w.ammunition_cost) {
+                    if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
+                        self.landings.push(Landed::new(u, w, Landing::At(at)));
+                    }
                     events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
                 }
                 return;
@@ -677,6 +685,14 @@ impl Weapons {
             hardpoint: i as u8,
             target: Target::Entity(t.id),
         });
+        // Most ordnance with an effect of its own acts at its target in its first update: it does not fly, hits nothing
+        // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the
+        // executables, static). An area launcher asks no hit roll for it. A `cannonimp` does, except at a stored point;
+        // STA64 leaves that out (todo). A moon or a wreck a cannon finds for its energy is a target like any other.
+        if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
+            self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            return;
+        }
         if crate::combat::cannon_targets::spares(db, w, t) {
             return;
         }

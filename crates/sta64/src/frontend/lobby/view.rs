@@ -12,9 +12,9 @@ use super::layout::{self, MSlot, ROWS, region};
 use super::{Kind, LobbyView, MpFields, Multiplayer, Phase, SeatView, Session};
 use crate::app::AppState;
 use crate::frontend::screens::{Screen, ScreenData, ScreenRoot};
-use crate::frontend::shell_art::ShellButton;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::ui::shell_art::ShellButton;
+use crate::shared::i18n::{tr, trf};
+use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{TextFilter, Theme, disabled_button, dropdown, font_role, kit_button, kit_text, label, text_field};
 
 /// A part placed by the layout: which slot, so tests and systems find it.
@@ -93,7 +93,7 @@ pub struct ReadyLight {
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub data: &'a ScreenData,
-    pub strings: Option<&'a crate::ui::i18n::Strings>,
+    pub strings: Option<&'a crate::shared::i18n::Strings>,
     pub mp: &'a Multiplayer,
     pub fields: &'a MpFields,
     /// The box the regions are fractions of, logical px.

@@ -366,9 +366,9 @@ fn automatic_entry_and_the_headless_flow_continue_without_ui_input() {
 #[test]
 fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
     use bevy::camera::ClearColorConfig;
-    use crate::frontend::loading::LoadingCamera;
+    use crate::shared::camera::LoadingCamera;
     use crate::frontend::loading_stock::tests::{SAMPLE, mount};
-    use crate::ui::profile::UiProfile;
+    use crate::shared::ui_profile::UiProfile;
 
     let (setup, races) = setup(Profile::Fo4, true, false);
     let (root, vfs) = mount(&[

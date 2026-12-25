@@ -228,7 +228,7 @@ fn legacy_kl01(cs: &mut Campaigns) {
 
 /// Every text the screen shows.
 fn screen_texts(app: &mut App) -> Vec<String> {
-    app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
+    app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
 }
 
 fn has(app: &mut App, want: CampaignAct) -> bool {
@@ -278,7 +278,7 @@ fn check_layout_with(screen: Screen, extra: &[CSlot], prep_cs: &dyn Fn(&mut Camp
             let ctx = format!("{screen:?} {name} x{scale}");
             let avail = Vec2::new(w as f32 / scale, h as f32 / scale);
             let b = fit_box(avail);
-            assert_eq!(app.world().resource::<crate::frontend::screens::stock::StockBox>().0, b, "{ctx}");
+            assert_eq!(app.world().resource::<crate::ui::shell_layout::StockBox>().0, b, "{ctx}");
             let all: Vec<(CSlot, Entity)> = app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, p)| (p.0, e)).collect();
             for slot in &slots {
                 assert!(all.iter().any(|(s, _)| s == slot), "{ctx}: no {slot:?}");
@@ -404,7 +404,7 @@ fn the_flow_from_the_card_to_the_start_request() {
     // A bridge scene is playing: Start waits for it.
     let busy = crate::media::campaign::MissionMovieLog {
         mission: Some("syn_fed01".into()),
-        movies: vec![crate::media::campaign::LoggedMovie { id: crate::media::MovieId(1), name: "intro.bik".into(), listed: false, outcome: None }],
+        movies: vec![crate::media::campaign::LoggedMovie { id: crate::shared::movies::MovieId(1), name: "intro.bik".into(), listed: false, outcome: None }],
     };
     *app.world_mut().resource_mut::<crate::media::campaign::MissionMovieLog>() = busy;
     settle(&mut app);
@@ -434,7 +434,7 @@ fn a_blocked_mission_shows_its_reason_and_cannot_be_started() {
         other => panic!("{other:?}"),
     };
     // The reason is what the details block shows.
-    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     assert!(texts.contains(&reason), "{reason:?} in {texts:?}");
     press(&mut app, CampaignAct::ToBriefing);
     assert_eq!(screen(&app), Screen::Briefing);
@@ -482,7 +482,7 @@ fn a_mission_waiting_for_a_conversion_offers_prepare_missions_and_a_converted_on
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(1));
-    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     assert!(texts.iter().any(|t| t.contains("(experimental)")), "{texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("Experimental: converted")), "{texts:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -524,7 +524,7 @@ fn the_debrief_shows_why_a_mission_was_blocked() {
     cs.finish_blocked("federation", 1, RunResult::Abandoned, Some("NoSuchBinding".into()));
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::Debrief);
-    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     assert!(texts.iter().any(|t| t.contains("cannot be finished yet") && t.contains("NoSuchBinding")), "{texts:?}");
 }
 
@@ -535,7 +535,7 @@ fn the_briefing_shows_the_book_text() {
     cs.mission = 0;
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::Briefing);
-    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     for want in ["First Light", "The synthetic fleet gathers.", "* Survive one second", "* Win"] {
         assert!(texts.iter().any(|t| t.to_lowercase().contains(&want.to_lowercase())), "{want:?} in {texts:?}");
     }
@@ -840,7 +840,7 @@ fn art_app(dir: &Path, lcars: bool, cs: Campaigns, window: (u32, u32)) -> App {
     vfs.push_dir("authored".into(), dir.to_owned()).unwrap();
     let mut app = app_prepared(cs, Some(window), 1.0, |app| {
         app.add_plugins(bevy::asset::AssetPlugin::default()).init_asset::<Image>();
-        app.insert_resource(crate::viewer::Mounted(vfs)).insert_resource(crate::ui::profile::UiPreference { lcars });
+        app.insert_resource(crate::shared::mounted::Mounted(vfs)).insert_resource(crate::ui::profile::UiPreference { lcars });
     });
     settle(&mut app);
     app
@@ -953,7 +953,7 @@ fn shell_art_keeps_authored_alpha_and_uses_the_buttons_for_the_current_screen() 
     };
     let handle = app.world().get::<ImageNode>(main).unwrap().image.clone();
     assert_eq!(data(&app, &handle), [0, 0, 0, 0, 19, 24, 35, 255]);
-    app.world_mut().entity_mut(main).insert(crate::ui::theme::WidgetState::Hovered);
+    app.world_mut().entity_mut(main).insert(crate::shared::widgets::WidgetState::Hovered);
     use bevy::ecs::system::RunSystemOnce;
     app.world_mut().run_system_once(crate::frontend::shell_art::paint_buttons).unwrap();
     let hovered = app.world().get::<ImageNode>(main).unwrap().image.clone();
@@ -972,8 +972,10 @@ fn shell_art_keeps_authored_alpha_and_uses_the_buttons_for_the_current_screen() 
 
 #[test]
 fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missing() {
-    use crate::frontend::screens::{Act, OptionsPage, stock::Placed};
-    use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
+    use crate::frontend::screens::{Act, stock::Placed};
+    use crate::ui::options::OptionsPage;
+    use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, SETUP_PICTURE};
+    use crate::ui::shell_art::OPTIONS_PICTURE;
     use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
 
     let dir = authored_mount("setup-options-art", false);
@@ -1059,7 +1061,7 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     assert_eq!(backdrops(&mut app), vec![(Screen::SettingsPage(OptionsPage::Graphics), [70, 110, 90])]);
 
     go(&mut app, Screen::Advanced);
-    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().0 = sta_vfs::Vfs::default();
     settle(&mut app);
     let panel = advanced_panel(&mut app);
     assert!(app.world().get::<ImageNode>(panel).is_none());
@@ -1071,8 +1073,9 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
 /// The mod family mounts PNG pictures without alpha: every backdrop, Options and its pages included, is opaque.
 #[test]
 fn the_mod_family_options_menu_and_main_menu_draw_an_opaque_picture() {
-    use crate::frontend::screens::OptionsPage;
-    use crate::frontend::shell_art::{MAIN_PICTURE, OPTIONS_PICTURE};
+    use crate::ui::options::OptionsPage;
+    use crate::frontend::shell_art::MAIN_PICTURE;
+    use crate::ui::shell_art::OPTIONS_PICTURE;
 
     let dir = authored_mount_for("shell-fo-options", false, "fleetops");
     for (stem, rgb) in [(MAIN_PICTURE, [20u8, 40, 60]), (OPTIONS_PICTURE, [60, 40, 20])] {
@@ -1096,7 +1099,8 @@ fn the_mod_family_options_menu_and_main_menu_draw_an_opaque_picture() {
 
 #[test]
 fn separate_shell_art_mount_only_overrides_the_requested_menus() {
-    use crate::frontend::shell_art::{OPTIONS_PICTURE, SETUP_PICTURE, ShellArtSource};
+    use crate::frontend::shell_art::{SETUP_PICTURE, ShellArtSource};
+    use crate::ui::shell_art::OPTIONS_PICTURE;
 
     let game = authored_mount("shell-game-mount", true);
     let art = authored_mount("shell-art-mount", true);
@@ -1135,7 +1139,7 @@ fn separate_shell_art_mount_only_overrides_the_requested_menus() {
 /// stock profile and STA64's own look do not.
 #[test]
 fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod_family_and_not_under_the_first_game_or_the_own_look() {
-    use crate::ui::profile::UiProfile;
+    use crate::shared::ui_profile::UiProfile;
     assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada2)));
     assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
     assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada1)));
@@ -1194,7 +1198,7 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
         assert_eq!(screen(&app), Screen::Missions);
         assert_eq!(backdrops(&mut app).len(), 1);
         // Prepare missions is there, inside its region and above the picture, and a click reaches it.
-        let b = app.world().resource::<crate::frontend::screens::stock::StockBox>().0;
+        let b = app.world().resource::<crate::ui::shell_layout::StockBox>().0;
         let region_of = |app: &mut App, slot: CSlot| {
             let (_, e) = app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, p)| (p.0, e)).find(|(s, _)| *s == slot).unwrap();
             node_rect(app, e)
@@ -1203,7 +1207,7 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
         // The same arrangement the screen was built with: the stock modal under a stock profile.
         let modal = {
             let w = app.world();
-            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::ui::profile::UiProfile>(), c.layout))
+            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::shared::ui_profile::UiProfile>(), c.layout))
         };
         let want_box = if modal { crate::frontend::screens::stock::layout::art_box(b) } else { b };
         let want_reg = if modal { layout::fo_modal_region(CSlot::ListConvert).unwrap() } else { layout::slot_region(false, CSlot::ListConvert) };
@@ -1231,7 +1235,7 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
 #[test]
 fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
     use crate::frontend::screens::stock::ScreenLayout;
-    use crate::ui::profile::UiProfile;
+    use crate::shared::ui_profile::UiProfile;
     assert!(stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Stock));
     assert!(stock_modal(Some(&UiProfile::FleetOps), ScreenLayout::Stock));
     assert!(!stock_modal(Some(&UiProfile::Lcars), ScreenLayout::Stock));
@@ -1250,10 +1254,10 @@ fn card_nodes(app: &mut App) -> Vec<(Slot, Rect, String, bool, Color, bool)> {
         .map(|(e, slot)| {
             let text = app.world().get::<Children>(e)
                 .and_then(|kids| kids.iter().find(|c| app.world().get::<MainMenuLabel>(*c).is_some()))
-                .and_then(|label| app.world().get::<crate::ui::sprite_font::SpriteText>(label))
+                .and_then(|label| app.world().get::<crate::render::sprite_font::SpriteText>(label))
                 .map(|t| t.text.clone())
                 .unwrap_or_default();
-            let kit = app.world().get::<crate::ui::theme::UiButton>(e).is_some();
+            let kit = app.world().get::<crate::shared::widgets::UiButton>(e).is_some();
             let clear = app.world().get::<BackgroundColor>(e).map(|b| b.0).unwrap_or(Color::NONE);
             let n = app.world().get::<Node>(e).unwrap();
             let centred = n.align_items == AlignItems::Center && n.justify_content == JustifyContent::Center;
@@ -1278,7 +1282,8 @@ fn main_picture_mount(tag: &str, picture: bool) -> PathBuf {
 fn every_fleet_ops_main_menu_lays_its_buttons_on_its_games_form_and_draws_no_title_over_the_picture() {
     use crate::frontend::screens::stock::Placed;
     use crate::frontend::screens::stock::layout::contain_fit;
-    use crate::frontend::shell_art::{ShellButton, ShellFallbackFrame};
+    use crate::frontend::shell_art::ShellFallbackFrame;
+    use crate::ui::shell_art::ShellButton;
 
     for picture in [true, false] {
         let dir = main_picture_mount(if picture { "fo-main-picture" } else { "fo-main-bare" }, picture);
@@ -1324,7 +1329,7 @@ fn every_fleet_ops_main_menu_lays_its_buttons_on_its_games_form_and_draws_no_tit
 #[test]
 fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centred_and_locked_ones_stay_off() {
     use crate::frontend::screens::stock::{PictureCard, PictureCardHoverLabel, Placed, layout::contain_fit};
-    use crate::ui::sprite_font::SpriteText;
+    use crate::render::sprite_font::SpriteText;
 
     let dir = authored_mount_for("roots-cards", true, "fleetops");
     for (name, w, h) in [("4:3", 1600u32, 1200u32), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
@@ -1351,7 +1356,7 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
         };
         assert!(hover_text(&mut app).is_empty(), "{name}: no hover caption initially");
         let card0 = app.world_mut().query_filtered::<(Entity, &Placed), With<PictureCard>>().iter(app.world()).find(|(_, p)| p.0 == Slot::Card(0)).unwrap().0;
-        *app.world_mut().get_mut::<crate::ui::theme::WidgetState>(card0).unwrap() = crate::ui::theme::WidgetState::Hovered;
+        *app.world_mut().get_mut::<crate::shared::widgets::WidgetState>(card0).unwrap() = crate::shared::widgets::WidgetState::Hovered;
         settle(&mut app);
         assert!(!hover_text(&mut app).is_empty(), "{name}: hovering card 0 shows its name in the centre");
         // Previous Menu and Load Game stay inside the 4:3 picture frame at every aspect ratio.

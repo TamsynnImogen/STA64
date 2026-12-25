@@ -88,7 +88,7 @@ impl Document {
         &self,
         sim: &mut sta_sim::Sim,
         ids: &BTreeMap<sta_sim::EntityId, usize>,
-        names: &mut crate::ui::hud::instance_names::InstanceNames,
+        names: &mut crate::shared::instance_names::InstanceNames,
         directional: bool,
     ) -> Result<(), String> {
         use sta_sim::{WorldSource, source::{Inspection, PlacementEdit}};

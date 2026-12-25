@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sta_content::{
     ContentDb, MapDef, MapObject, MoveStats, Profile, Region, RegionKind, RegionShape, UnitDef,
 };
+use sta_content::def::ShieldGeometry;
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, Edit, Order};
 use sta_sim::movement::FORM_LINE;
@@ -361,4 +362,239 @@ fn a_restored_snapshot_times_a_stuck_order_out_on_the_same_tick() {
         assert_eq!(a.events, b.events, "tick {tick}");
     }
     assert_eq!(sim.unit(id).unwrap().target, None);
+}
+
+/// Turned by `turn` quarters, and mirrored first: eight positions of one scene.
+fn place(turn: u32, mirrored: bool, (x, z): (i32, i32)) -> Vec3 {
+    let (mut x, mut z) = (if mirrored { -x } else { x }, z);
+    for _ in 0..turn {
+        (x, z) = (-z, x);
+    }
+    p(x, z)
+}
+
+/// What the stations of [`curved_gap`] block.
+#[derive(Clone, Copy, Debug)]
+enum Round {
+    Circles,
+    /// Shield outlines, with a further small station beside the small one.
+    Outlines,
+}
+
+/// A station of a scene: its class, its half axes and its place.
+type Placed = (&'static str, (i32, i32), (i32, i32));
+
+/// A large station, a small one beside it and a second large one across from them, on a map between two corners.
+fn curved_gap(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2]) -> (Sim, (Vec3, Vec3)) {
+    curved_gap_for(profile, round, turn, mirrored, corners, 120)
+}
+
+/// [`curved_gap`] for ships that count a point within `close` as reached.
+fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2], close: i32) -> (Sim, (Vec3, Vec3)) {
+    let mut craft = UnitDef::new("craft", "craft");
+    craft.hull = n(100);
+    craft.radius = n(50);
+    craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
+    craft.movement.too_close_to_turn = n(close);
+    let mut builder = ContentDb::builder().profile(profile).unit(craft);
+    let placed: &[Placed] = match round {
+        Round::Circles => &[("base", (290, 290), (0, 0)), ("post", (50, 50), (285, 90)), ("second_base", (265, 265), (320, 400))],
+        Round::Outlines => &[
+            ("base", (220, 220), (0, 0)),
+            ("post", (35, 40), (285, 90)),
+            ("second_post", (50, 50), (285, -10)),
+            ("second_base", (220, 180), (320, 400)),
+        ],
+    };
+    let mut stations = Vec::new();
+    for &(odf, (x, z), at) in placed {
+        let mut station = UnitDef::new(odf, "starbase");
+        station.hull = n(100);
+        station.radius = n(x.max(z));
+        if let Round::Outlines = round {
+            let (x, z) = if turn.is_multiple_of(2) { (x, z) } else { (z, x) };
+            station.shield_geometry = Some(ShieldGeometry { centre: p(0, 0), axes: Vec3 { x: n(x), y: n(60), z: n(z) } });
+        }
+        builder = builder.unit(station);
+        stations.push((odf, 1, place(turn, mirrored, at)));
+    }
+    let mut setup = setup(Arc::new(builder.build().unwrap()), vec![], stations);
+    let mut map = MapDef::clone(&setup.map);
+    let [a, b] = corners.map(|c| place(turn, mirrored, c));
+    let bounds = (
+        Vec3 { x: a.x.min(b.x), y: Fixed::ZERO, z: a.z.min(b.z) },
+        Vec3 { x: a.x.max(b.x), y: Fixed::ZERO, z: a.z.max(b.z) },
+    );
+    map.bounds = bounds;
+    setup.map = Arc::new(map);
+    (Sim::from_setup(&setup), bounds)
+}
+
+const WIDE: [(i32, i32); 2] = [(-3000, -3000), (3000, 3000)];
+
+/// A ship that touches both sides of a gap so curved that no straight leg as long as its turn distance keeps clear
+/// flies out of it at once instead of standing there.
+#[test]
+fn a_ship_in_a_curved_gap_between_stations_does_not_stand_still() {
+    // Known limit: beside shield outlines two of the eight orientations still stand at first, on the way to both goals.
+    for (round, may_stand) in [(Round::Circles, 0), (Round::Outlines, 4)] {
+        let mut slow = 0;
+        for turn in 0..4 {
+            for mirrored in [false, true] {
+                // Out along the large base, near and far, and past the gap from beside it.
+                for (from, to, limit) in [((220, 128), (86, 250), 120), ((220, 128), (-1200, 300), 600), ((86, 250), (1200, -300), 900)] {
+                    let (mut sim, _) = curved_gap(Profile::Fo4, round, turn, mirrored, WIDE);
+                    let id = spawn(&mut sim, 0, place(turn, mirrored, from));
+                    let goal = place(turn, mirrored, to);
+                    let mut reports = blocked(&sim.step(&[mv(0, 1, &[id], goal, false)]).events);
+                    let (mut ticks, mut turns, mut last) = (0, 0, None);
+                    while sim.unit(id).unwrap().target.is_some() && ticks < 1800 {
+                        let before = sim.unit(id).unwrap().pos;
+                        reports += blocked(&sim.step(&[]).events);
+                        ticks += 1;
+                        let after = sim.unit(id).unwrap().pos;
+                        let step = (after.x - before.x, after.z - before.z);
+                        if step.0.abs() + step.1.abs() > Fixed::ONE {
+                            turns += u32::from(last.is_some_and(|(x, z)| step.0 * x + step.1 * z < Fixed::ZERO));
+                            last = Some(step);
+                        }
+                    }
+                    let end = sim.unit(id).unwrap().pos;
+                    let what = format!("{round:?}, turn {turn}, mirrored {mirrored}, {from:?} to {to:?}: at {end:?} after {ticks} ticks");
+                    assert_eq!(reports, 0, "{what}");
+                    // It keeps to one way round, not now one side and now the other.
+                    assert_eq!(turns, 0, "{what}: turned back");
+                    assert!((end.x - goal.x).abs() < n(130) && (end.z - goal.z).abs() < n(130), "{what}");
+                    slow += u32::from(ticks > limit);
+                    // One that stands is planned anew by the stuck watch after about 20 seconds.
+                    assert!(ticks < limit + 660, "{what}");
+                }
+            }
+        }
+        assert!(slow <= may_stand, "{round:?}: {slow} stood");
+    }
+}
+
+/// A ship touching one side of a gap it just fits, with the goal straight ahead, flies on instead of turning to a way round.
+#[test]
+fn a_ship_touching_one_side_of_a_straight_gap_flies_on() {
+    let mut craft = UnitDef::new("craft", "craft");
+    craft.hull = n(100);
+    craft.radius = n(50);
+    craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
+    let mut station = UnitDef::new("base", "starbase");
+    station.hull = n(100);
+    station.radius = n(260);
+    let db = ContentDb::builder().profile(Profile::Fo4).unit(craft).unit(station).build().unwrap();
+    // Two units of room on each side of the ship: craft and stations block with 3/4 of their radius.
+    let apart = 260 * 3 / 4 + 38 + 2;
+    let mut setup = setup(Arc::new(db), vec![], vec![("base", 1, p(0, apart)), ("base", 1, p(0, -apart))]);
+    let mut map = MapDef::clone(&setup.map);
+    map.bounds = (p(-3000, -3000), p(3000, 3000));
+    setup.map = Arc::new(map);
+    for from in [(0, 2), (60, 1)] {
+        let mut sim = Sim::from_setup(&setup);
+        let id = spawn(&mut sim, 0, p(from.0, from.1));
+        sim.step(&[mv(0, 1, &[id], p(900, 0), false)]);
+        for tick in 0..900 {
+            let at = sim.unit(id).unwrap().pos;
+            assert!(at.z.abs() < n(10), "from {from:?}: at {at:?} at tick {tick}");
+            sim.step(&[]);
+        }
+        let end = sim.unit(id).unwrap().pos;
+        assert!((end.x - n(900)).abs() < n(130), "from {from:?}: at {end:?}");
+    }
+}
+
+/// Most with a short arrival distance get out as well. A few still stand where they are (a known limit, in the todo file).
+#[test]
+fn most_ships_that_turn_close_leave_a_curved_gap() {
+    let mut standing = Vec::new();
+    for round in [Round::Circles, Round::Outlines] {
+        for turn in 0..4 {
+            for mirrored in [false, true] {
+                for from in [(220, 128), (212, 133), (165, 180)] {
+                    let (mut sim, _) = curved_gap_for(Profile::Fo4, round, turn, mirrored, WIDE, 40);
+                    let id = spawn(&mut sim, 0, place(turn, mirrored, from));
+                    let goal = place(turn, mirrored, (-1200, 300));
+                    sim.step(&[mv(0, 1, &[id], goal, false)]);
+                    let mut ticks = 0;
+                    while sim.unit(id).unwrap().target.is_some() && ticks < 1800 {
+                        sim.step(&[]);
+                        ticks += 1;
+                    }
+                    let end = sim.unit(id).unwrap().pos;
+                    if (end.x - goal.x).abs() >= n(130) || (end.z - goal.z).abs() >= n(130) {
+                        standing.push((round, turn, mirrored, from));
+                    }
+                }
+            }
+        }
+    }
+    assert!(standing.len() <= 8, "{standing:?}");
+}
+
+/// Likewise under the flight models of the other games.
+#[test]
+fn a_ship_in_a_curved_gap_flies_out_in_every_game() {
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic] {
+        for mirrored in [false, true] {
+            for to in [(86, 250), (-1200, 300)] {
+                let (mut sim, _) = curved_gap(profile, Round::Circles, 0, mirrored, WIDE);
+                let id = spawn(&mut sim, 0, place(0, mirrored, (220, 128)));
+                let goal = place(0, mirrored, to);
+                sim.step(&[mv(0, 1, &[id], goal, false)]);
+                let mut ticks = 0;
+                while sim.unit(id).unwrap().target.is_some() && ticks < 1800 {
+                    sim.step(&[]);
+                    ticks += 1;
+                }
+                let end = sim.unit(id).unwrap().pos;
+                assert!((end.x - goal.x).abs() < n(130) && (end.z - goal.z).abs() < n(130), "{profile:?}, mirrored {mirrored}, to {to:?}: at {end:?}");
+            }
+        }
+    }
+}
+
+/// Nine ships ordered together from one side of the gap to the other all get there.
+#[test]
+fn nine_ships_pass_the_curved_gap() {
+    for turn in 0..4 {
+        for mirrored in [false, true] {
+            for (from, to) in [((900, -500), (-700, 900)), ((-700, 900), (900, -500))] {
+                let (mut sim, _) = curved_gap(Profile::Fo4, Round::Circles, turn, mirrored, WIDE);
+                let ids: Vec<EntityId> = (0..9).map(|i| spawn(&mut sim, 0, place(turn, mirrored, (from.0 + i % 3 * 110, from.1 + i / 3 * 110)))).collect();
+                let goal = place(turn, mirrored, to);
+                sim.step(&[mv(0, 1, &ids, goal, false)]);
+                for _ in 0..3600 {
+                    sim.step(&[]);
+                }
+                let what = format!("turn {turn}, mirrored {mirrored}, {from:?} to {to:?}");
+                for &id in &ids {
+                    let u = sim.unit(id).unwrap();
+                    assert!(u.target.is_none(), "{what}: {id:?} still flies at {:?}", u.pos);
+                    assert!((u.pos.x - goal.x).abs() < n(600) && (u.pos.z - goal.z).abs() < n(600), "{what}: {id:?} at {:?}", u.pos);
+                }
+            }
+        }
+    }
+}
+
+/// The same gap right at the map's edge: whatever steering tries there, the ship stays on the map.
+#[test]
+fn a_ship_in_a_curved_gap_at_the_edge_never_leaves_the_map() {
+    for turn in 0..4 {
+        for mirrored in [false, true] {
+            for edge in [260, 330, 420] {
+                let (mut sim, (lo, hi)) = curved_gap(Profile::Fo4, Round::Circles, turn, mirrored, [(-600, -600), (700, edge)]);
+                let id = spawn(&mut sim, 0, place(turn, mirrored, (220, 128)));
+                sim.step(&[mv(0, 1, &[id], place(turn, mirrored, (-400, 150)), false)]);
+                for tick in 0..1800 {
+                    let at = sim.unit(id).unwrap().pos;
+                    assert!(at.x >= lo.x && at.x <= hi.x && at.z >= lo.z && at.z <= hi.z, "turn {turn}, mirrored {mirrored}, edge {edge}: {at:?} at tick {tick}");
+                    sim.step(&[]);
+                }
+            }
+        }
+    }
 }

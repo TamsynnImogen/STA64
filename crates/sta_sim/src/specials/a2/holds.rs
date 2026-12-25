@@ -235,6 +235,11 @@ impl Specials {
         self.a2.record_effect(Effect { target, source, weapon, status: Status::Chant, until });
     }
 
+    /// A disabling ordnance hit `target`: its weapons are off until `until`.
+    pub(in crate::specials) fn disable_weapons_by(&mut self, target: EntityId, source: EntityId, weapon: ContentKey, until: Tick) {
+        self.a2.record_effect(Effect { target, source, weapon, status: Status::Disable(crate::command::Subsystem::Weapons), until });
+    }
+
     /// The chant that counts on `id`: with several, the oldest gives every factor until its time is up (read from the
     /// executables, static).
     pub(crate) fn a2_chant(&self, db: &ContentDb, id: EntityId, tick: Tick) -> Option<A2Effect> {

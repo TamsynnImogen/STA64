@@ -9,7 +9,7 @@ use super::loading_stock::{BarCfg, LoadScreenCfg, TipCfg, TipLayout};
 use super::*;
 
 #[allow(clippy::duplicate_mod)] // Its two users end in two crates.
-#[path = "../../ui/layout_app.rs"]
+#[path = "../../../../sta64_ui/src/ui/layout_app.rs"]
 mod layout_app;
 
 /// What the camera systems do in the game: a camera's target is the window.
@@ -69,7 +69,7 @@ fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, 
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
         .insert_resource(Mounted(vfs))
-        .insert_resource(UiProfile::FleetOps)
+        .insert_resource(crate::shared::ui_profile::UiProfile::FleetOps)
         .add_plugins(LoadingPlugin)
         .add_systems(PostUpdate, size_cameras.before(UiSystems::Prepare));
     app.world_mut().spawn((Window::default(), PrimaryWindow));

@@ -36,7 +36,7 @@ use sta_content::MapDef;
 
 use crate::app::GameSet;
 use crate::render::fog::{FogGrid, FogState, update_fog};
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use sta_sim::PlayerId;
 
 /// What the local player's side has had in sight of one object.

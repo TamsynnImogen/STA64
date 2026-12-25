@@ -78,11 +78,20 @@ impl Sim {
         }
         self.specials.a2.cooling.retain(|r| r.2 > self.clock);
         let now = self.clock;
+        // The effects on a paused craft are part of its own update, the time a weapon was given for among them: they
+        // neither run out nor do anything, only the pause's own timer runs (read from the executables and the hooks,
+        // static). The wait of a granted weapon is put off with the other weapons' ([`Sim::hold_weapon_waits`]).
+        let paused = self.specials.skipped_updates(db.profile(), now);
+        let held = |e: &Effect| paused.binary_search(&e.target).is_ok()
+            && !e.committed_destruct() && e.status != Status::Fleet(fleet_ops4::Status::ExtraCooldown);
+        for effect in self.specials.a2.effects.iter_mut().filter(|e| held(e)) {
+            effect.until = effect.until.saturating_add(1);
+        }
         self.end_given_weapons(db, |e| e.until <= now);
         self.step_federation(db);
         let effects = self.specials.a2.effects.clone();
         self.specials.a2.effects.retain(|e| e.until > self.clock);
-        for effect in effects {
+        for effect in effects.into_iter().filter(|e| !held(e)) {
             if effect.until <= self.clock {
                 if matches!(effect.status, Status::Destruct(_)) {
                     lost.extend(self.a2_self_destruct(db, effect));

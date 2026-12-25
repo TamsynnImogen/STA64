@@ -125,7 +125,7 @@ fn apply(
     mut last: Local<Option<RenderQuality>>,
     cameras: Query<
         Entity,
-        (With<Camera3d>, Without<crate::render::shadows::ShadowCamera>, Without<crate::render::post::PostFxMsaa>, Without<crate::render::action_camera::ActionCamera>, Without<crate::render::action_camera::ActionSky>),
+        (With<Camera3d>, Without<crate::render::shadows::ShadowCamera>, Without<crate::render::post::PostFxMsaa>, Without<crate::shared::camera::ActionCamera>, Without<crate::render::action_camera::ActionSky>),
     >,
     added: Query<(), Added<Camera3d>>,
 ) {

@@ -5,42 +5,45 @@ status: partial
 sidebar:
   order: 2
 sources:
-  - crates/sta64/src/ui/hud/stock/range_rings.rs
-  - crates/sta64/src/ui/hud/stock/shield_ring.rs
+  - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
+  - crates/sta64_render/src/render/overlays/readout.rs
+  - crates/sta64_render/src/render/overlays/marker.rs
+  - crates/sta64_render/src/render/overlays/extras.rs
   - crates/sta_content/src/gui_cfg.rs
-  - crates/sta64/src/ui/hud/stock/layout.rs
+  - crates/sta64_ui/src/ui/hud/stock/layout.rs
   - crates/sta64_render/src/render/gui_sprites.rs
   - crates/sta64_render/src/render/sprite_font.rs
   - crates/sta64_render/src/render/stock_font.rs
-  - crates/sta64/src/ui/cursor.rs
-  - crates/sta64/src/ui/hud/stock/commands.rs
-  - crates/sta64/src/ui/hud/button_border.rs
-  - crates/sta64/src/ui/hud/button_face.rs
-  - crates/sta64/src/ui/hud/recharge_fill.rs
-  - crates/sta64/src/ui/hud/stock/buttons.rs
-  - crates/sta64/src/ui/hud/stock/a1/control.rs
-  - crates/sta64/src/ui/pause_box.rs
-  - crates/sta64/src/ui/objectives_panel.rs
-  - crates/sta64/src/ui/presentation.rs
-  - crates/sta64/src/ui/hud/stock/orders.rs
-  - crates/sta64/src/ui/hud/stock/toggles.rs
-  - crates/sta64/src/input/input_map.rs
-  - crates/sta64/src/ui/hud/special_hotkeys.rs
-  - crates/sta64/src/ui/hud/build_hotkeys/mod.rs
-  - crates/sta64/src/ui/hud/cargo_label.rs
-  - crates/sta64/src/ui/hud/build_hotkeys/rules.rs
-  - crates/sta64/src/ui/hud/stock/infobar.rs
-  - crates/sta64/src/ui/hud/stock/info.rs
-  - crates/sta64/src/ui/hud/stock/identity.rs
-  - crates/sta64/src/ui/hud/stock/selection_readouts.rs
-  - crates/sta64/src/ui/hud/stock/weapon_icons.rs
-  - crates/sta64/src/ui/hud/stock/effect_bar.rs
+  - crates/sta64_ui/src/ui/cursor.rs
+  - crates/sta64_ui/src/ui/hud/stock/commands.rs
+  - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/hud/button_face.rs
+  - crates/sta64_ui/src/ui/hud/recharge_fill.rs
+  - crates/sta64_ui/src/ui/hud/stock/buttons.rs
+  - crates/sta64_ui/src/ui/hud/stock/a1/control.rs
+  - crates/sta64_ui/src/ui/pause_box.rs
+  - crates/sta64_ui/src/ui/objectives_panel.rs
+  - crates/sta64_ui/src/ui/presentation.rs
+  - crates/sta64_ui/src/ui/hud/stock/orders.rs
+  - crates/sta64_ui/src/ui/hud/stock/toggles.rs
+  - crates/sta64_ui/src/input/input_map.rs
+  - crates/sta64_ui/src/ui/hud/special_hotkeys.rs
+  - crates/sta64_ui/src/ui/hud/build_hotkeys/mod.rs
+  - crates/sta64_ui/src/ui/hud/cargo_label.rs
+  - crates/sta64_ui/src/ui/hud/build_hotkeys/rules.rs
+  - crates/sta64_ui/src/ui/hud/stock/infobar.rs
+  - crates/sta64_ui/src/ui/hud/stock/info.rs
+  - crates/sta64_ui/src/ui/hud/stock/identity.rs
+  - crates/sta64_ui/src/ui/hud/stock/selection_readouts.rs
+  - crates/sta64_ui/src/ui/hud/stock/weapon_icons.rs
+  - crates/sta64_ui/src/ui/hud/stock/effect_bar.rs
   - crates/sta_content/src/weapon.rs
-  - crates/sta64/src/ui/stock_tooltip.rs
-  - crates/sta64/src/ui/tooltip_frame.rs
-  - crates/sta64/src/ui/notices.rs
-  - crates/sta64/src/ui/hud/officer_text.rs
-  - crates/sta64/src/ui/hud/readouts.rs
+  - crates/sta64_ui/src/ui/stock_tooltip.rs
+  - crates/sta64_ui/src/ui/tooltip_frame.rs
+  - crates/sta64_ui/src/ui/notices.rs
+  - crates/sta64_ui/src/ui/hud/officer_text.rs
+  - crates/sta64_ui/src/ui/hud/readouts.rs
   - docs/STOCK_HUD_CFG.md
   - docs/STOCK_HUD_CFG_AUDIT.md
   - docs/GUI_BUTTON_SPRITES.md
@@ -224,6 +227,24 @@ a craft carries several equivalent weapons, special or not, the first one in its
 counts for all of them: two such guns with different ranges both show the first one's ring.
 Give them different `buttonSlot`s to tell them apart. An enemy you no longer see has no ring. The rings of weapons are
 red, in Fleet Operations 3.x dark purple; no key changes the colours.
+
+### Bars, marker and group number over units
+
+When a unit on the map shows its status bars and its marks depends on the game
+the mod belongs to. A mod does not switch these rules; it can replace the art.
+
+| | Armada I | Armada II | Fleet Operations 3.x, 4 and Roots |
+|---|---|---|---|
+| Status bars | selected units | the unit under the pointer and the selected units of its team, after a second | selected units, the unit under the pointer at once, and the player's own damaged units |
+| Special-energy bar | no | yes | no |
+| Marker | flat, under selected units and the unit under the pointer | bubble around the unit | bracket on the unit under the pointer |
+| Control-group number | no | selected units and the unit under the pointer | selected units |
+
+In the Fleet Operations games only ships, stations and colony planets have bars:
+moons, asteroids and background planets show none. In Fleet Operations 4 and
+Roots, planets show neither bars nor bracket. The
+bracket is the sprite in the selection model of the player's race, or in the
+plain selection model where the race has none.
 
 ### Effect bar
 

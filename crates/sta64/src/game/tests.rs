@@ -86,7 +86,7 @@ fn offered_player_keys_cannot_be_shadowed_by_an_npc_odf_stem() {
 
 #[test]
 fn local_race_skin_resets_between_matches_and_does_not_follow_selection() {
-    use crate::ui::gui_sprites::GuiSkin;
+    use crate::render::gui_sprites::GuiSkin;
     let mut app = App::new();
     app.init_resource::<GuiSkin>()
         .insert_resource(crate::ui::hud::HudConfig::default())
@@ -775,7 +775,7 @@ fn install_map_resource_objects_are_pickable_top_down() {
     let mut nodes = Vec::new();
     for u in &view.units {
         let Some(def) = db.unit(u.def).filter(|d| d.resource.is_some()) else { continue };
-        let r = crate::map::ghost_pick_radius(def).unwrap_or_else(|| panic!("{} has no pick body", def.odf));
+        let r = crate::shared::map_objects::ghost_pick_radius(def).unwrap_or_else(|| panic!("{} has no pick body", def.odf));
         let p = crate::render::units::to_bevy(u.pos.to_f32());
         app.world_mut().spawn((crate::sim_link::SimEntity(u.id), crate::render::units::SelectRadius(r), GlobalTransform::from(Transform::from_translation(p))));
         nodes.push((u.id, def.odf.clone(), p, r));

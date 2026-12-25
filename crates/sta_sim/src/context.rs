@@ -1,5 +1,5 @@
 //! Context orders: what a player's right-click on a unit means for the
-//! selection (UI-14). The client's input (`sta64::input`) and the bench's
+//! selection (UI-14). The client's input (`sta64_ui::input`) and the bench's
 //! `rclick` both ask [`context_order`], so the rule lives once, here.
 //!
 //! The rule is the originals' group vote (stock Armada II 1.1 and Fleet
@@ -210,7 +210,8 @@ pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     matches!((view.player(me), view.player(owner)), (Some(a), Some(b)) if a.team == b.team)
 }
 
-fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+/// Whether `me` holds `owner` for an enemy (a stated relation, else another team).
+pub fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me || !owner.is_player() {
         return false;
     }

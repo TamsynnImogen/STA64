@@ -290,6 +290,9 @@ pub struct Weapons {
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
+    /// Transient: the shots of this step whose ordnance has an effect of its own ([`crate::specials::Landed`]); the
+    /// sim carries them out right after the step.
+    pub(super) landings: Vec<crate::specials::Landed>,
     /// Transient: the mounts made since [`Weapons::take_first_waits`] that are not ready at once, as (unit,
     /// hardpoint, ready tick). A script pause keeps them until it ends (`snapshot::NextTickRec`).
     pub(crate) first_waits: Vec<(EntityId, usize, u64)>,
@@ -412,6 +415,7 @@ impl Weapons {
             special_fire: _,
             // Empty between ticks.
             ended: _,
+            landings: _,
             first_waits: _, // `snapshot::NextTickRec`
         } = self;
     }
@@ -518,6 +522,11 @@ impl Weapons {
     /// The units whose attack ended in the last step (their target is gone).
     pub(crate) fn take_ended(&mut self) -> Vec<EntityId> {
         std::mem::take(&mut self.ended)
+    }
+
+    /// The shots of the last step whose ordnance has an effect of its own, in the order they were fired.
+    pub(crate) fn take_landings(&mut self) -> Vec<crate::specials::Landed> {
+        std::mem::take(&mut self.landings)
     }
 
     /// Every attack order, `(unit, target)` ascending by unit.

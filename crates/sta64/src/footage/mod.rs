@@ -32,18 +32,20 @@ use crate::app::{AppState, GameSet, LaunchConfig};
 use crate::capture::MatchMeta;
 use crate::clock::AnimClock;
 use crate::frontend::screens::{ActiveMod, ScreenData};
-use crate::game::flow::Flow;
-use crate::game::mission_host::MissionRun;
-use crate::map::MainCamera;
+use crate::shared::run::Flow;
+use crate::shared::mission_run::MissionRun;
+use crate::shared::camera::MainCamera;
 use crate::media::campaign::{MissionBegan, MissionEnded};
-use crate::media::{MovieFinished, MovieOutcome, MovieTarget, PlayMovie};
+use crate::media::{MovieTarget, PlayMovie};
+use crate::shared::movies::{MovieFinished, MovieOutcome};
 use crate::render::action_camera::{FIGHT_SECS, fighters};
 use crate::engine::presentation::drawn_units;
-use crate::render::units::{LocalPlayer, SelectRadius, cinematic_reveal};
+use crate::render::units::{SelectRadius, cinematic_reveal};
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
-use crate::ui::presentation::CineractiveState;
-use crate::ui::profile::UiProfile;
-use crate::viewer::Orbit;
+use crate::shared::run::CineractiveState;
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::camera::Orbit;
 
 use geom::{Edge, EdgeTracker, FightWatch, Latch, Placement, Projected};
 use log::Stamps;
@@ -364,13 +366,13 @@ fn log_match(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
-    race: Option<Res<crate::game::LocalRace>>,
+    race: Option<Res<crate::shared::local_player::LocalRace>>,
     ui: Option<Res<UiProfile>>,
     meta: Option<Res<MatchMeta>>,
     mission: Option<Res<MissionRun>>,
     active: Option<Res<ActiveMod>>,
     screens: Option<Res<ScreenData>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
 ) {
     let Some(link) = link else { return };
     if !log.in_match || st.matched {
@@ -517,7 +519,7 @@ fn class_of(u: &UnitView, db: Option<&ContentDb>) -> Option<String> {
 
 fn describe(u: &UnitView, db: Option<&ContentDb>) -> (Option<String>, Option<String>) {
     let class = db.and_then(|d| d.name(u.def)).map(str::to_owned);
-    let name = db.and_then(|d| d.unit(u.def)).and_then(|d| crate::ui::hud::model::craft_names::unit_name(d)).map(str::to_owned);
+    let name = db.and_then(|d| d.unit(u.def)).and_then(|d| crate::shared::craft_names::unit_name(d)).map(str::to_owned);
     (class, name)
 }
 
@@ -647,9 +649,9 @@ fn log_pause(mut log: ResMut<FootageLog>, mut st: ResMut<FootageState>, clock: O
 fn log_verdict(mut log: ResMut<FootageLog>, mut st: ResMut<FootageState>, link: Option<Res<SimLink>>, local: Option<Res<LocalPlayer>>) {
     let Some(link) = link.filter(|_| log.in_match) else { return };
     let me = local.and_then(|l| l.0).unwrap_or(link.player());
-    let v = crate::game::verdict(link.curr(), me).map(|v| match v {
-        crate::game::Verdict::Victory => "victory",
-        crate::game::Verdict::Defeat => "defeat",
+    let v = crate::shared::outcome::verdict(link.curr(), me).map(|v| match v {
+        crate::shared::outcome::Verdict::Victory => "victory",
+        crate::shared::outcome::Verdict::Defeat => "defeat",
     });
     if v != st.verdict {
         st.verdict = v;

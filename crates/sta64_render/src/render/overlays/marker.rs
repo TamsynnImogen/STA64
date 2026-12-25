@@ -21,13 +21,14 @@
 //! - Not drawn: the engine's second branch (camera-facing `selectionBillboard`, taken on one value of its render
 //!   mode) [static; when that mode applies is not measured].
 //!
-//! Roots ([`roots_look`]) shows its bracket instead, under the hovered unit only, selected or not; a selected unit has
-//! its status bars alone [measured at the default options]. Rules:
+//! The Fleet Operations games ([`fleet_ops_look`]) show their bracket instead, on the hovered unit only, selected or
+//! not; a selected unit has its status bars alone [Fleet Operations 4 and Roots: measured at the default options; 3.x:
+//! inferred, its data holds the same models]. Rules:
 //! - Art: the sprite node of the model `select_<race>` of the local player's race, else of `select`, looked up in the
 //!   sprite tables, all through the mounted VFS, so a mod's own files change it [hook, static; the art: measured]. It is
 //!   the sprite [`SPRITE`] above when the install has no such model.
 //! - Size: the engine's selection effect: the unit's shield semi-axis with its minimum, times the fit, the outer pass and
-//!   a craft's `shieldScale`, over the model's radius ([`Bracket`]) [static; the factor `shieldScale`: measured].
+//!   a craft's `shieldScale` (Roots only), over the model's radius ([`Bracket`]) [static; the factor `shieldScale`: measured].
 //! - Place: centred on the shield, facing the camera [the sprite's own flag: read from data; the frame agrees].
 //!
 //! The `SELECTION_CIRCLE_*` keys of `RTS_CFG.h` are parsed by the engine but their values are never read
@@ -37,6 +38,7 @@ use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
 use bevy::prelude::*;
 
+use super::readout::fleet_ops_look;
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::shared::ui_profile::UiProfile;
 use crate::shared::mounted::Mounted;
@@ -44,12 +46,12 @@ use crate::shared::mounted::Mounted;
 /// Name of the marker sprite in the global GUI sprite table.
 pub const SPRITE: &str = "selectionCircle";
 
-/// The marker's art, when the Armada I stock presentation is on and the install defines it.
+/// The marker's art, when the Armada I or the Fleet Operations presentation is on and the install defines it.
 #[derive(Resource, Default)]
 pub struct MarkerArt {
     pub art: Option<Art>,
     tried_for_mount: bool,
-    /// The race the Roots bracket was looked up for (`None` outside Roots).
+    /// The race the bracket was looked up for (`None` outside the Fleet Operations look).
     bracket_for: Option<String>,
 }
 
@@ -57,11 +59,11 @@ pub struct MarkerArt {
 pub struct Art {
     /// The one untinted material every marker shares.
     pub material: Handle<StandardMaterial>,
-    /// The Roots bracket's shape; `None` for the flat reticle.
+    /// The Fleet Operations bracket's shape; `None` for the flat reticle.
     pub bracket: Option<Bracket>,
 }
 
-/// The Roots bracket: the sprite's half size for a selection model scaled by 1, and that model's bounding radius.
+/// The Fleet Operations bracket: the sprite's half size for a selection model scaled by 1, and that model's bounding radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bracket {
     pub half: Vec2,
@@ -86,16 +88,9 @@ pub enum Marker {
     Camera { centre: Vec3, size: Vec2 },
 }
 
-/// Whether the Roots selection look applies: the classic Fleet Operations look on Roots content (measured there only; Evolution
-/// keeps the interim marker and bars).
-pub fn roots_look(profile: Option<&UiProfile>, content: Option<&crate::sim_link::ContentRes>) -> bool {
-    profile == Some(&UiProfile::FleetOps) && content.is_some_and(|c| c.0.profile() == sta_content::Profile::Fo4)
-}
-
-/// Armada I and Fleet Operations / Roots. Roots shows its bracket ([`roots_look`]); Evolution, whose install defines the
-/// same sprite, shows Armada I's marker as an interim (not measured there).
+/// Armada I (the flat reticle) and the Fleet Operations games (their bracket).
 pub(super) fn wanted(profile: Option<&UiProfile>) -> bool {
-    profile.is_some_and(|p| matches!(*p, UiProfile::Armada1 | UiProfile::FleetOps))
+    profile == Some(&UiProfile::Armada1) || fleet_ops_look(profile)
 }
 
 /// UV transform for a pixel rectangle `[min, max]` of an image of `size`.
@@ -111,10 +106,10 @@ pub(super) fn load_art(
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (content, race, tables): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
+    (race, tables): (Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
 ) {
     let on = wanted(profile.as_deref());
-    let bracket_for = roots_look(profile.as_deref(), content.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));
+    let bracket_for = fleet_ops_look(profile.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));
     let (Some(mounted), Some(mut images), Some(mut materials)) = (mounted, images, materials) else {
         if art.art.is_some() {
             art.art = None;
@@ -153,7 +148,7 @@ pub(super) fn load_art(
     });
 }
 
-/// The Roots bracket of `race`'s selection model, else of the plain one.
+/// The bracket of `race`'s selection model, else of the plain one.
 fn load_bracket(
     vfs: &sta_vfs::Vfs,
     tables: &sta_assets::a2fmt::spr::SpriteTable,
@@ -239,7 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_is_for_the_armada_one_and_roots_presentations_only() {
+    fn marker_is_for_the_armada_one_and_fleet_operations_presentations_only() {
         assert!(wanted(Some(&UiProfile::Armada1)));
         assert!(wanted(Some(&UiProfile::FleetOps)));
         assert!(!wanted(Some(&UiProfile::Armada2)));

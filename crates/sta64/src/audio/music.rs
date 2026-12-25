@@ -28,7 +28,7 @@ use sta_sim::{EntityId, PlayerId};
 
 use super::{Mixer, Resolver};
 use crate::app::{AppState, GameSet};
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, SimLink, SimMsg};
 
 /// What the player is looking at, which picks the playlist family.
@@ -347,8 +347,8 @@ fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Conte
 fn sync_director(
     ctx: Res<Context>,
     cfg: Res<MusicConfig>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
     movies: Option<Res<crate::media::Movies>>,
     mut st: ResMut<MusicState>,
@@ -362,7 +362,7 @@ fn sync_director(
     }
     st.director.set_context(*ctx);
     // Also held while the cutscene's own music fades out, so the two do not overlap (INTERIM, not measured).
-    let cutscene = crate::ui::presentation::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading());
+    let cutscene = crate::shared::run::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading());
     // The menus open after the intro: their first track must not run out unheard under a movie.
     let movie = *ctx == Context::Menu && movies.is_some_and(|m| m.fullscreen_busy());
     st.director.set_hold(cutscene || movie);
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn remount_restarts_a_same_named_menu_track_once_even_before_it_ends() {
-        use crate::viewer::Mounted;
+        use crate::shared::mounted::Mounted;
 
         let (mut app, log) = app(MusicConfig { menu: list(&["audio-test:100"]), ..default() }, Context::Silent);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
@@ -835,7 +835,7 @@ mod tests {
     /// when it ends (a script's own music is another stream and does not come through here).
     #[test]
     fn a_cineractive_stops_the_ambient_music_and_a_new_track_starts_after_it() {
-        use crate::ui::presentation::CineractiveState;
+        use crate::shared::run::CineractiveState;
         let c = MusicConfig { calm: list(&["audio-test:200", "audio-test:300"]), ..Default::default() };
         let (mut app, log) = app(c, Context::Game);
         app.init_resource::<CineractiveState>();

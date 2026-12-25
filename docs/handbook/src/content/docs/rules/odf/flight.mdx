@@ -13,7 +13,7 @@ sources:
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/group.rs
   - crates/sta_content/src/rules.rs
-  - crates/sta64/src/input/where_point.rs
+  - crates/sta64_ui/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
   - crates/sta_mission/src/api/roots_objects.rs
   - crates/sta_sim/src/avoid.rs
@@ -43,6 +43,9 @@ Part of [ODF files](../). The key table is on that page.
 In Armada II and the Fleet Operations profiles, craft separate by default.
 Set `avoidMe = 0` on either craft to let the two pass through each other
 without a separation push. The craft still has to avoid solid obstacles.
+For this push every craft is a sphere of its model's radius. `shieldPad` does not
+change it, unlike in the original, where craft touch by their padded shield
+ellipsoids.
 These games read `avoidMe` for craft only: on any other object (a prop, a
 latinum field) it changes nothing, and such an object never blocks a craft.
 Native still makes a prop with `avoidMe = 1` solid.
@@ -130,8 +133,9 @@ beside its ward. In Armada II and the Fleet Operations profiles it follows the
 original:
 
 - When the order is given, the guard takes an offset from the ward toward where
-  it stands, as long as the larger of a multiple of the two bounding radii and
-  the rules file's `FORMATION_SPACING`.
+  it stands, as long as the larger of 1.25 times the two class radii (the
+  largest radius of the shield ellipsoid, `shieldPad` included) and the rules
+  file's `FORMATION_SPACING`.
 - Its enemy is the ward's attacker when the ward was hit very recently, else
   what an idle craft would pick in its weapon reach. It fires at that enemy
   without an attack order, so it never chases it.

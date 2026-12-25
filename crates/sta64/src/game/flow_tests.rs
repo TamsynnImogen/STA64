@@ -13,7 +13,8 @@ use sta_sim::Sim;
 use sta_sim::command::LocalRouter;
 
 use super::flow::*;
-use super::LocalRace;
+use crate::shared::run::LeaveMatch;
+use crate::shared::local_player::LocalRace;
 use crate::app::{AppState, configure_sets};
 use crate::audio::{Call, CallLog, Mixer, MusicConfig, MusicContext, NullAudio};
 use crate::frontend::loading::{LoadProgress, LoadingPlugin};
@@ -130,14 +131,14 @@ fn front_end_to_match_and_back() {
     assert_eq!(plays(&log).last().map(String::as_str), Some("audio-test:200"), "the menu tune loops until the match starts, then the game playlist");
 
     // Leave: back at the front end on the main screen, the match cleaned up, the menu music again.
-    app.world_mut().insert_resource(crate::viewer::MapTeamColours(vec![[0, 0], [1, 1]]));
+    app.world_mut().insert_resource(crate::shared::team_colours::MapTeamColours(vec![[0, 0], [1, 1]]));
     app.world_mut().write_message(LeaveMatch);
     settle(&mut app, 4);
     assert_eq!(state(&app), AppState::FrontEnd);
     assert_eq!(screen(&app), Screen::Main);
     assert!(!app.world().contains_resource::<ActiveMatch>());
     assert!(!app.world().contains_resource::<LocalRace>());
-    assert!(!app.world().contains_resource::<crate::viewer::MapTeamColours>(), "the map's team colours end with the match");
+    assert!(!app.world().contains_resource::<crate::shared::team_colours::MapTeamColours>(), "the map's team colours end with the match");
     assert_eq!(app.world().resource::<MapSeat>().0, None);
     assert!(app.world().contains_resource::<MenuScene>(), "the scene is open again");
     assert!(app.world().resource::<SimLink>().player() != player, "only the scene's link is left");
@@ -215,7 +216,7 @@ fn menu_screens_follow_authored_views_and_setup_subscreens_inherit_setup() {
     press(&mut app, Act::PickMap);
     assert_eq!(screen(&app), Screen::MapSelect);
     assert_eq!(app.world().resource::<MenuScene>().view(), "planning");
-    let marks = app.world().resource::<crate::bench::marks::RenderMarks>().lines();
+    let marks = app.world().resource::<crate::render::marks::RenderMarks>().lines();
     assert_eq!(marks.iter().filter(|mark| mark.starts_with("render.menu.view view=planning ")).count(), 1);
     press(&mut app, Act::Goto(Screen::Setup));
 
@@ -375,8 +376,9 @@ fn the_context_follows_the_app_state() {
 fn remounting_between_campaign_and_campaign_less_content_keeps_the_resources_systems_read() {
     use crate::frontend::campaign::Campaigns;
     use crate::media::campaign::{CampaignMoviesPlugin, MissionMovies};
-    use crate::media::mission::Requested;
-    use crate::media::{MovieFinished, StopMovie};
+    use crate::shared::movies::Requested;
+    use crate::media::StopMovie;
+    use crate::shared::movies::MovieFinished;
 
     fn apply(app: &mut App, loaded: Option<(Campaigns, MissionMovies)>) {
         let mut commands = app.world_mut().commands();
@@ -423,7 +425,7 @@ fn a_failed_remount_keeps_the_active_mod_identity() {
     assert!(!root.exists());
     let vfs = sta_vfs::Vfs::default();
     let browser = crate::map::browser(&vfs, None, String::new());
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(crate::map::Catalogue::default())
         .insert_resource(browser)
         .insert_resource(FlowConfig { install_root: Some(root) })
@@ -447,7 +449,7 @@ fn check_menu_remount(direct_data: bool) {
     use crate::frontend::scene::{MenuCamera, MenuScenePlugin};
     use crate::frontend::screens::{ActiveMod, ModChosen, SelectedMod};
     use crate::sim_link::SimEntities;
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
 
     fn camera(app: &mut App) -> Entity {
         let world = app.world_mut();
@@ -659,7 +661,7 @@ fn instant_action_map_catalogue_uses_authored_map_kind_and_a1_scripts() {
 fn a_remount_invalidates_the_name_caches() {
     use crate::render::textures::TextureCache;
     use crate::render::units::UnitModels;
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
     let (mut app, _) = app();
     app.insert_resource(Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
@@ -683,7 +685,7 @@ fn a_remount_replaces_the_picture_stores_of_the_bridge_and_the_objectives() {
     use crate::ui::bridge_scene::BridgeArt;
     use crate::ui::objectives_panel::ObjectivesArt;
     let mut world = World::new();
-    world.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()));
+    world.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
     world.init_resource::<BridgeArt>();
     world.init_resource::<ObjectivesArt>();
     world.clear_trackers();

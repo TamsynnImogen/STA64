@@ -205,6 +205,10 @@ pub enum SimEvent {
     /// tactical camera on `old` goes on with `new` (read from the hooks, static). The first ship or
     /// station of several. Not hashed. Appended to preserve event tags.
     NameHandedOn { old: EntityId, new: EntityId },
+    /// Armada II family: a pause of the team `owner`, launched by `weapon`, took hold at `at`, whether or not it
+    /// caught a craft; the computer warns of it (read from the executables, static). Not hashed. Appended to preserve
+    /// event tags.
+    PauseLanded { owner: PlayerId, weapon: ContentKey, at: Vec3 },
 }
 
 impl SimEvent {

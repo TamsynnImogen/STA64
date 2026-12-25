@@ -215,6 +215,12 @@ struct Effect {
 }
 
 impl State {
+    /// Test hook: `target` is invulnerable until `until`.
+    #[cfg(test)]
+    pub(super) fn protect(&mut self, target: EntityId, until: Tick) {
+        self.effects.push(Effect { target, source: target, weapon: ContentKey::NONE, status: Status::Remodulate, until });
+    }
+
     /// The waits of the specials and of the granted weapons, by owner: the tick each ends.
     pub(super) fn weapon_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
         let granted = self.effects.iter_mut().filter_map(|e| match &mut e.status {
@@ -223,11 +229,6 @@ impl State {
             _ => None,
         });
         self.cooling.iter_mut().map(|r| (r.0, &mut r.2)).chain(granted)
-    }
-
-    /// The times of the weapons given for a while and of what ends with them, by the craft that has them.
-    pub(super) fn gift_times(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
-        self.effects.iter_mut().filter(|e| matches!(e.status, Status::Fleet(status) if status.is_or_follows_grant())).map(|e| (e.target, &mut e.until))
     }
 }
 
@@ -465,7 +466,9 @@ impl State {
                 {
                     return units.contains(e.target) && (tick..=tick.saturating_add(u64::from(TICK_HZ))).contains(&e.until);
                 }
-                if matches!(e.status, Status::Disable(_)) && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()) {
+                if matches!(e.status, Status::Disable(_)) && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()
+                    || e.status == Status::Disable(Subsystem::Weapons) && w.ordnance_effect.as_ref().is_some_and(|o| !o.at_once()))
+                {
                     return units.contains(e.target) && e.until >= tick;
                 }
                 // A Fleet Operations boarding party's capture invulnerability names the party's weapon.

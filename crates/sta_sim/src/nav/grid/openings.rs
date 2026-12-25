@@ -10,7 +10,7 @@
 //!
 //! The opened grid is a pure function of the grid's spec, as the plain one is.
 
-use super::{Area, BLOCKED, Grid, Hazard, MOVES, NO_COMPONENT, Spec, distance2, shape_extent};
+use super::{Area, BLOCKED, Grid, Hazard, MOVES, NO_COMPONENT, Spec, changed, distance2, shape_extent};
 use crate::boundary::contact::leg_between_keeps_clear;
 use crate::spatial::{Shape, Solid};
 use sta_core::Fixed;
@@ -114,31 +114,14 @@ impl Grid {
     /// in only one of the two specs, which differ in nothing else.
     fn stale_cells(&self, old: &Spec, spec: &Spec) -> Vec<bool> {
         let mut stale = vec![false; self.len()];
-        let mut mark = |s: &Shape| {
+        let (gone, come) = changed(&old.solids, &spec.solids);
+        for s in gone.into_iter().chain(come) {
             // As far as a solid counts for an opening, and a cell more for the links to that one.
             let (i0, i1, j0, j1) = spec.cells_touched(s, spec.reach(s) + mouth(spec), 1);
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     stale[self.index((i, j)) as usize] = true;
                 }
-            }
-        };
-        // Side by side: a solid that moved keeps its place in the list. Where one is gone or new,
-        // more than that one may count as changed, which costs time only.
-        let (mut a, mut b) = (&old.solids[..], &spec.solids[..]);
-        while a.first().or(b.first()).is_some() {
-            if a.first() == b.first() {
-                (a, b) = (&a[1..], &b[1..]);
-                continue;
-            }
-            let (left, right) = (a.len(), b.len());
-            if left >= right {
-                mark(&a[0]);
-                a = &a[1..];
-            }
-            if right >= left {
-                mark(&b[0]);
-                b = &b[1..];
             }
         }
         stale

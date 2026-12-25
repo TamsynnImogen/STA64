@@ -32,9 +32,8 @@
 //!   and team 0's colour in a real game remain open.
 //!
 //! Active under the Armada II look ([`super::armada2_look`], the one gate shared with the hover
-//! readout) only. Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`], which sizes the Roots bracket by the same rule and `shieldScale`); the
-//! Remaster look keeps the team annulus. Fleet Operations 3.x runs under the Armada II UI
-//! profile, so it takes the bubble and loses the annulus: not measured there.
+//! readout) only. Armada I and the Fleet Operations games (3.x, 4 and Roots) take the marker ([`super::marker`], which
+//! sizes their bracket by the same rule and, in Roots, `shieldScale`); the Remaster look keeps the team annulus.
 //!
 //! Depth in Bevy: the material draws in the transparent phase, sorted back to front by the mesh
 //! centre plus a bias. Both passes share the centre (the mesh is recentred), so the outer pass gets
