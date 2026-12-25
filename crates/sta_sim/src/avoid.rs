@@ -531,8 +531,8 @@ impl Sim {
     /// The displacements of craft overlapping each other, `(id, (x, z))`, and
     /// the heights they gain, `(id, y)`, both ascending by id.
     ///
-    /// Armada II family (SIM-67): 3D, shared by speed, vertical bias; see
-    /// [`separate_3d`]. Every other model keeps the XZ half-and-half rule
+    /// Armada II family (SIM-67): 3D, shared by speed, vertical bias, each craft as wide as its
+    /// shield ellipsoid along the line between the two; see [`separate_3d`]. Every other model keeps the XZ half-and-half rule
     /// ([`separate`]), bit for bit.
     fn craft_shifts(&self, bodies: &[Body]) -> (Vec<Shift>, Vec<Lift>) {
         // LUA-41: `CollisionPrevention(false)` skips the craft-craft shifts (solids still push).
@@ -550,11 +550,15 @@ impl Sim {
             .iter()
             .filter_map(|b| {
                 let def = db.unit(self.units.get(b.id)?.def)?;
-                (!def.skip_craft_separation).then_some(Body { radius: def.radius, ..*b })
+                (!def.skip_craft_separation).then_some(Body { pos: object_centre(db, self.units.get(b.id)?), radius: def.class_radius(), ..*b })
             })
             .collect();
         let speed = |id: EntityId| self.units.get(id).map_or(Fixed::ZERO, |u| u.speed);
-        let shifts3 = separate_3d(&Grid::build(&full, CELL_LOG2), &speed, vertical_bias());
+        let reach = |b: &Body, dir: Vec3| {
+            let shape = self.units.get(b.id).and_then(|u| Some((shield_shape(db, db.unit(u.def)?)?, u.heading)));
+            shape.map_or(b.radius, |(shape, heading)| shield_reach(&shape, heading, dir))
+        };
+        let shifts3 = separate_3d(&Grid::build(&full, CELL_LOG2), &speed, vertical_bias(), &reach);
         let xz = shifts3.iter().map(|&(id, (x, _, z))| (id, (x, z))).collect();
         let y = shifts3.iter().map(|&(id, (_, y, _))| (id, y)).collect();
         (xz, y)
@@ -780,6 +784,25 @@ fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option
     d.shield_geometry.filter(|_| db.profile().is_armada2())
 }
 
+/// `heading`, or straight ahead for an object without one.
+fn facing(heading: (Fixed, Fixed)) -> (Fixed, Fixed) {
+    if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading }
+}
+
+/// How far `shape` reaches from its middle along the unit direction `dir`, on an object facing `heading`.
+fn shield_reach(shape: &sta_content::def::ShieldGeometry, heading: (Fixed, Fixed), dir: Vec3) -> Fixed {
+    let (x, z) = facing(heading);
+    let local = crate::group::rotate_offset(dir, (-x, z));
+    // In multiples of the longest axis, so that the squares keep their precision.
+    let longest = crate::combat::ordnance_motion::max_axis(shape.axes);
+    let part = |along: Fixed, axis: Fixed| {
+        let k = along * (longest / axis.max(Fixed::ONE));
+        k * k
+    };
+    let length = (part(local.x, shape.axes.x) + part(local.y, shape.axes.y) + part(local.z, shape.axes.z)).sqrt();
+    if length > Fixed::ONE { longest / length } else { longest }
+}
+
 /// Where the engine keeps `e`: the Armada II family's object position is the middle of the shape the class radius is
 /// measured about ([`sta_content::def::ShieldGeometry::centre`], turned with the object; read from the executable,
 /// static), off [`Entity::pos`] by the shape's own offset. Another game, or a class without that shape: `pos`.
@@ -792,7 +815,7 @@ pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entit
 /// [`object_centre`] of a unit of class `def` at `pos` with `heading`.
 pub(crate) fn centre_at(db: &sta_content::ContentDb, def: sta_core::ContentKey, pos: Vec3, heading: (Fixed, Fixed)) -> Vec3 {
     let shape = db.unit(def).and_then(|d| shield_shape(db, d));
-    let heading = if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading };
+    let heading = facing(heading);
     shape.map_or(pos, |shape| {
         let offset = crate::group::rotate_offset(shape.centre, heading);
         Vec3 { x: pos.x + offset.x, y: pos.y, z: pos.z + offset.z }
@@ -874,7 +897,7 @@ fn footprint_box(site: crate::production::site::Bounds, pos: Vec3, radius: Fixed
 /// model's x and z, centred on its own centre (the hull box's), which turns with the station.
 fn station_outline(shield: sta_content::def::ShieldGeometry, pos: Vec3, heading: (Fixed, Fixed)) -> Option<Ellipse> {
     // A station without a facing keeps the model's axes on the world's.
-    let heading = if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading };
+    let heading = facing(heading);
     let axes = Ellipse { centre: pos, radii: (shield.axes.x, shield.axes.z), heading };
     if axes.radii.0 <= Fixed::ZERO || axes.radii.1 <= Fixed::ZERO {
         return None;

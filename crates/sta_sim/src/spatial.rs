@@ -426,7 +426,11 @@ pub type Shift3 = (Fixed, Fixed, Fixed);
 /// bench for the Armada II family; the vertical bias constant is fitted to
 /// those marks, not read).
 ///
-/// For each pair whose bodies (full radii) overlap in 3D: the push is
+/// `reach` says how far a body extends from its position along a unit direction (the same both
+/// ways), at most its radius. The Armada II family measures each craft's padded shield ellipsoid
+/// there (read from the executable, static).
+///
+/// For each pair whose bodies overlap along the line between them in 3D: the push is
 /// `depth` along the centre line between the two craft plus a vertical part
 /// `vertical_bias * depth` that lifts the higher craft and lowers the lower
 /// one (equal heights: the lower id goes up and the higher id down; not
@@ -442,6 +446,7 @@ pub fn separate_3d(
     grid: &Grid,
     speed_of: &dyn Fn(EntityId) -> Fixed,
     vertical_bias: Fixed,
+    reach: &dyn Fn(&Body, Vec3) -> Fixed,
 ) -> Vec<(EntityId, Shift3)> {
     let zero = (Fixed::ZERO, Fixed::ZERO, Fixed::ZERO);
     let mut acc = vec![zero; grid.bodies.len()];
@@ -474,8 +479,12 @@ pub fn separate_3d(
             // On the same spot: a goes up, b goes down.
             (Fixed::ZERO, -Fixed::ONE, Fixed::ZERO, r)
         } else {
-            (dx / d, dy / d, dz / d, r - d)
+            let n = Vec3 { x: dx / d, y: dy / d, z: dz / d };
+            (n.x, n.y, n.z, reach(&a, n) + reach(&b, n) - d)
         };
+        if gap <= Fixed::ZERO {
+            continue;
+        }
         // The higher craft of the pair goes up, the lower one down; on an
         // exact tie the lower id goes up and the higher id down, so a tie
         // lifts nothing in total (the original's tie is noise: not measured).

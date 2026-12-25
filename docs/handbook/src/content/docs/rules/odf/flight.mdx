@@ -43,6 +43,12 @@ Part of [ODF files](../). The key table is on that page.
 In Armada II and the Fleet Operations profiles, craft separate by default.
 Set `avoidMe = 0` on either craft to let the two pass through each other
 without a separation push. The craft still has to avoid solid obstacles.
+Two craft touch when their shield ellipsoids meet on the line between their
+middles. The ellipsoid is fitted to the model and grown by `shieldPad` as
+described under "Station collision", and turns with the craft. So long ships
+pass each other closely side by side and keep more distance nose to nose, and a
+large `shieldPad` makes a ship push others from further away. In Armada I and
+Native, and for a class without a readable model, every craft is a circle.
 These games read `avoidMe` for craft only: on any other object (a prop, a
 latinum field) it changes nothing, and such an object never blocks a craft.
 Native still makes a prop with `avoidMe = 1` solid.

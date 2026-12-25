@@ -363,7 +363,7 @@ fn body(id: u32, at: Vec3, movable: bool) -> crate::spatial::Body {
 fn shifts(bodies: &[crate::spatial::Body], speeds: &[(u32, i32)]) -> Vec<(EntityId, crate::spatial::Shift3)> {
     let grid = crate::spatial::Grid::build(bodies, 7);
     let speed = |id: EntityId| n(speeds.iter().find(|s| s.0 == id.0).map_or(0, |s| s.1));
-    crate::spatial::separate_3d(&grid, &speed, Fixed::from_f64(0.42))
+    crate::spatial::separate_3d(&grid, &speed, Fixed::from_f64(0.42), &|b, _| b.radius)
 }
 
 #[test]
@@ -500,4 +500,61 @@ fn a_formation_move_of_large_craft_ends_close_to_rotated_slots_and_the_plane() {
         assert!(gap_xz(at, slot) < 60.0, "craft {i} ended {} from its rotated slot", gap_xz(at, slot));
         assert!(fl(at.y).abs() < 15.0, "craft {i} ended at height {}", fl(at.y));
     }
+}
+
+/// How far separation moves two craft of one long class, the second set down `at` the first and each with its own
+/// heading. Semi-axes 20 across, 10 up and 80 along; the shape's middle lies `ahead` of the model's origin.
+fn long_pair(profile: Profile, ahead: i32, headings: [(i32, i32); 2], at: (i32, i32)) -> [Vec3; 2] {
+    let mut ship = UnitDef::new("st_long", "craft");
+    ship.race = "st".into();
+    ship.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
+    ship.hull = n(1000);
+    ship.radius = n(50);
+    ship.build_radius = n(80);
+    ship.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: p3(0, 0, ahead), axes: p3(20, 10, 80) });
+    let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(ship).build().unwrap());
+    let mut sim = with_content(db.clone());
+    let spots = [p3(0, 0, 0), p3(at.0, 0, at.1)];
+    let ids = [0, 1].map(|i| sim.spawn_def(db.key("st_long").unwrap(), PlayerId(1), spots[i], (n(headings[i].0), n(headings[i].1))).unwrap());
+    sim.separate_units();
+    [0, 1].map(|i| {
+        let p = sim.unit(ids[i]).unwrap().pos;
+        Vec3 { x: p.x - spots[i].x, y: p.y - spots[i].y, z: p.z - spots[i].z }
+    })
+}
+
+/// Armada II family: craft push each other by their shield ellipsoids along the line between them, so long ones pass
+/// close side by side and keep their length nose to tail. The other profiles keep the circle.
+#[test]
+fn long_craft_pass_close_side_by_side_and_keep_their_length_nose_to_tail() {
+    const AHEAD: [(i32, i32); 2] = [(0, 1), (0, 1)];
+    for profile in Profile::ALL {
+        let moved = |at| long_pair(profile, 0, AHEAD, at);
+        let still = |at| moved(at) == [Vec3::ZERO; 2];
+        if !profile.is_armada2() {
+            assert!(!still((45, 0)) && still((0, 150)), "{profile:?}: a circle, whatever the shape");
+            continue;
+        }
+        assert!(still((45, 0)), "{profile:?}: clear side by side, 40 wide together");
+        assert!(still((0, 165)), "{profile:?}: clear nose to tail, 160 long together");
+        // Both at rest: half of the overlap each.
+        let [a, b] = moved((0, 150));
+        assert!((fl(a.z) + 5.0).abs() < 0.01 && (fl(b.z) - 5.0).abs() < 0.01, "{profile:?}: {a:?} {b:?}");
+        let [a, b] = moved((30, 0));
+        assert!((fl(a.x) + 5.0).abs() < 0.01 && (fl(b.x) - 5.0).abs() < 0.01, "{profile:?}: {a:?} {b:?}");
+    }
+}
+
+/// The ellipsoid turns with the craft and sits at the middle of the shape, not at the model's origin.
+#[test]
+fn the_push_turns_with_the_craft_and_starts_from_the_middle_of_its_shape() {
+    let touch = |ahead, headings, at| long_pair(Profile::Fo4, ahead, headings, at) != [Vec3::ZERO; 2];
+    let along_x = [(1, 0), (1, 0)];
+    assert!(touch(0, along_x, (150, 0)) && !touch(0, along_x, (0, 45)));
+    // One across the other: 20 and 80 along X.
+    let crossed = [(0, 1), (1, 0)];
+    assert!(touch(0, crossed, (95, 0)) && !touch(0, crossed, (105, 0)));
+    // Nose to nose, each shape 30 ahead of its origin: they meet when the origins are 220 apart.
+    let head_on = [(0, 1), (0, -1)];
+    assert!(touch(30, head_on, (0, 215)) && !touch(30, head_on, (0, 225)));
 }
