@@ -336,6 +336,10 @@ mod tests {
                     Vec3 { x: n(x), y: Fixed::ZERO, z: n(z) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
                 let (ship, decoy, cloaker) = (spawn("fx_ship", 0, 2000, 2000), spawn("fx_decoy", 1, 2000, 2150), spawn("fx_cloaker", 1, 2060, 2150));
                 sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: decoy }) }]);
+                // Nobody fires in the first moments of a match.
+                for _ in 0..crate::combat::weapons::START_HOLD_TICKS {
+                    sim.step(&[]);
+                }
                 for on in [true, false] {
                     sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on }) }]);
                     // Well inside the change, whatever the order of the systems in a tick.
