@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] A non-special area launcher fires only probe ordnance in STA64: its other ordnance (and a hidden effect object's other weapons) fire nothing or fire as a plain weapon in the Armada II family (#2250).
+- [ ] A non-special area launcher with other ordnance than a probe fires as a plain weapon on a craft in the Armada II family, where the engine lets it search around itself (on an effect object it does: `combat::effect_objects`) (#2250).
 - [x] The area cannon's further `hitCondition` values hold for probes too (done: `combat::hit_condition`, combat/hit-condition).
 - [ ] The area launcher fires only while its owner's special energy covers the launcher's cost and its toggle is on, and each shot subtracts the cost (read from the executable, static); STA64 fires probes on the shot timer alone (#2250).
 - [ ] With no craft in reach the launcher fires at a point its range away: the original draws X and Z uniformly in -1..1 with a fixed Y and normalises (read from the executable, static); STA64 draws the same on the ground plane from the sim's RNG (INTERIM: the fixed Y value and the original's random stream are open) (#2250).

@@ -157,8 +157,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       # Why not a `[profile.ci]` without LTO: a new profile name rebuilds and
       # caches every dependency a second time (the cache is at about 9.8 of
-      # 10 GB), and LTO only touches the linked binary, not the test build.
-      # What costs the time is LLVM code generation of the sta64 crate with
+      # 10 GB). The tests below do switch LTO off (`CARGO_PROFILE_RELEASE_LTO=off`
+      # on that step only): `cargo test --release` passes `-C lto=thin` to every
+      # test crate, so one rustc optimised Bevy and all dependencies again for
+      # each test binary. `off`, not `false` (which still runs thin LTO inside
+      # the crate). Cargo rebuilds the dependencies per LTO setting (checked: one
+      # artefact set each for thin, off and false), so on main the dependency
+      # cache holds a second release set, for the test build; opt-level,
+      # overflow checks and debug assertions are the release profile's.
+      # What costs the rest of the time is LLVM code generation of the sta64 crate with
       # codegen-units = 1 (about 10 min release build, 13 min test build on
       # ubuntu-latest, against 26 s for `cargo check`). Cargo allows
       # `codegen-units` per package but not `lto`, so the same release profile
@@ -194,7 +201,10 @@ jobs:
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
           printf '[profile.release.package.sta64]\ncodegen-units = 16\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      - run: cargo test --locked -p sta64 --release
+      - name: Tests (release profile, no LTO)
+        run: cargo test --locked -p sta64 --release
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
 
   # #1299: the converter's committed expected files are the output of the Python
   # tools under one pinned CPython (`tests/staleness/mod.rs`). The other jobs use

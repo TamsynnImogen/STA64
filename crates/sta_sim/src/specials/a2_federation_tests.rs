@@ -600,7 +600,7 @@ fn a_running_out_hologram_that_outlasts_the_run_out_is_refused_on_load() {
     sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
     sim.step(&[cast(0, source, 2, Target::None)]);
     let db = sim.content.clone();
-    let ok = |sim: &Sim| sim.specials.a2.federation.valid(sim.clock, &sim.units, db.as_deref());
+    let ok = |sim: &Sim| sim.specials.a2.valid(sim.clock, &sim.units, db.as_deref());
     assert!(ok(&sim), "a fresh run-out is valid");
     sim.specials.a2.federation.stretch_run_out(TICK_HZ.into());
     assert!(!ok(&sim), "a run-out beyond the half second is not");

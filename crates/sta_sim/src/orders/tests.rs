@@ -102,6 +102,22 @@ fn patrol_loops_the_path_from_its_first_point_for_ever_without_being_ended_as_st
     assert!(matches!(sim.scripted.job(s), Some(crate::orders::Job::Patrol { .. })));
 }
 
+/// A patrol between the craft's own place and a point behind it, as the command bar gives it: the
+/// lap back to the start is queued while the craft still rests there, and must not hold it.
+#[test]
+fn a_patrol_from_the_crafts_own_place_sets_off_to_a_point_behind_it() {
+    let (mut sim, db) = game(Profile::Sta2Classic);
+    let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let to = v(0, -1500);
+    let mut nearest = flat(pos(&sim, s), to);
+    for i in 0..(60 * HZ) {
+        let cmds = if i == 0 { vec![order(1, 0, Order::Patrol { units: vec![s], points: vec![v(0, 0), to] })] } else { vec![] };
+        WorldSource::step(&mut sim, &cmds);
+        nearest = nearest.min(flat(pos(&sim, s), to));
+    }
+    assert!(nearest < n(400), "came no nearer than {nearest:?}");
+}
+
 #[test]
 fn a_new_order_ends_the_patrol_and_a_one_point_patrol_is_a_move() {
     let (mut sim, db) = game(Profile::Sta2Classic);

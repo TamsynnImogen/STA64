@@ -58,10 +58,13 @@
 //!   point's own speed, braking to rest only for the last point. Inside
 //!   `forwardControlDistance` (a float; zero or less: off) the signed
 //!   distance `d` is reshaped to `d * |d| / distance`, then floored at zero.
-//! - *Too close to turn.* Within `tooCloseToTurn` of the final point, or
-//!   when the chase point lies inside the full-speed turning circle, the unit
-//!   stops steering and only controls its speed along the nose: it does not
-//!   circle round to a point behind it but stays where it is.
+//! - *Too close to turn.* On the last leg within `tooCloseToTurn` of the
+//!   final point, or when the chase point lies inside the full-speed turning
+//!   circle, the unit stops steering and only controls its speed along the
+//!   nose: it does not circle round to a point behind it but stays where it
+//!   is. A class whose turning circle is wider than `tooCloseToTurn` so
+//!   stands beside a goal between the two (measured on Roots with an invented
+//!   class; no shipped physics file is like that).
 //! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit on
 //!   its path and moves at cruise speed, at rest on the last leg. A unit
 //!   moves on to the next waypoint once within `pathLeadDistance` of the
@@ -1338,7 +1341,11 @@ mod smooth {
         // A pursuit always steers at its aim: no too-close band (the missile controller's ram
         // servos its direction straight at the target every tick; read from the executables,
         // static).
-        let close = !leg.pursue && height_ok && (near_final <= st.too_close_to_turn || inside_circle);
+        // Passing near the final point on the way to an earlier waypoint is not arriving, as under
+        // the Armada I model: a craft at rest near the last point of its route still sets off.
+        // (STA64's own; the original gives such an order up at once, measured on Roots.)
+        let at_final = last_leg && near_final <= st.too_close_to_turn;
+        let close = !leg.pursue && height_ok && (at_final || inside_circle);
 
         // Speed by distance along the nose, or full speed.
         // A pitched craft measures it along its pitched nose to the chase point on the line to

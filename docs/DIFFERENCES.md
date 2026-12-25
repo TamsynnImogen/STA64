@@ -51,6 +51,7 @@ What this page is not:
 | The track of a moving asteroid belt costs the planner `ASTEROID_BELT_PATHING_COST`. | Armada I | The track costs nothing unless that entry makes it impassable. Ships judge the moving fields where they are, pass behind them or wait. | The track is only dangerous where a field is. | ADR 0011 G15 (Cedric, 2026-12-20) |
 | A move order to a point inside the ship's turning circle stays open, with the ship stopped beside the point. | Armada I | The order ends. | Only a mod with a very small `tooCloseToTurn` can show it. | Cedric, 2026-12-24 |
 | Ships that come out of a wormhole one after the other, with no free place in front of it, all stop on the same point, one above the other. | Armada II family | Each after the first takes the place round the exit that is furthest from the other ships. | No two ships may stop on one spot. | Coordinator, 2026-12-25, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A ship at rest close to the last point of a route (within its `tooCloseToTurn`) ignores the order: it ends at once. Measured on Roots with moves along several points; the same code in stock Armada II (read from the executable, static), Fleet Operations derived. | Armada II family | The ship flies the route. | A player who lays waypoints wants them flown, and a ship that ignores them looks stuck. | Coordinator, 2026-12-25, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Combat, specials and sight
 

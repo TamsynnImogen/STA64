@@ -544,7 +544,8 @@ fn guarded_sim(profile: Profile, refire: u32) -> (Sim, EntityId, EntityId) {
     let (sim, caster, first, _) = refire_sim(profile, true, 120);
     let mut db = (**sim.content.as_ref().unwrap()).clone();
     let mut bore = db.weapons().find(|w| w.odf == "bore").unwrap().clone();
-    bore.class = sta_content::ClassLabel::new("toggleweapon");
+    // As the parser leaves a launcher with an ordnance: `class` is the ordnance's.
+    (bore.launcher, bore.class) = (sta_content::ClassLabel::new("toggleweapon"), sta_content::ClassLabel::new("phaser"));
     bore.refire = refire.into();
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for u in db.units().cloned() {

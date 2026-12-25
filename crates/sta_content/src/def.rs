@@ -2206,7 +2206,10 @@ pub struct WeaponDef {
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     pub odf: String,
+    /// The class of the ordnance, or the weapon's own without one.
     pub class: ClassLabel,
+    /// The weapon's own class (its launcher's `classLabel`), whatever it fires.
+    pub launcher: ClassLabel,
     pub kind: WeaponKind,
     pub range: Fixed,
     /// Damage per hit.
@@ -2293,10 +2296,17 @@ pub struct WeaponDef {
     /// The launcher is an area launcher (`areacannon` or `areamissile`): its `hitCondition`
     /// skips one relation only and lets neutrals through (read from the executables, static).
     pub area_launcher: bool,
+    /// What a non-special area launcher searches by (Armada II family); only an effect object fires one
+    /// as a weapon of its own.
+    pub area_volley: Option<AreaVolley>,
     /// A probe torpedo ordnance behind a non-special area launcher (Armada II family; see
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    /// A `regeneration` weapon without `special` under a Fleet Operations hook: its `regenModifier`, hull and
+    /// shield points a second. It has no button; a craft that is granted it runs it by itself
+    /// (`sta_sim::specials`).
+    pub unordered_regeneration: Option<Fixed>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
     /// The Fleet Operations effect-bar keys of the weapon class (see [`EffectIconDef`]).
@@ -2688,6 +2698,15 @@ pub struct ProbeDef {
     pub hit_condition: u32,
 }
 
+/// The keys only the area launcher classes read ([`WeaponDef::area_volley`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaVolley {
+    /// `maxTargets` (the classes' built-in cap when absent).
+    pub max_targets: u32,
+    /// `hitCondition`; each class has its own table.
+    pub hit_condition: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct A1AreaCannon {
     pub max_targets: u32,
@@ -3002,6 +3021,17 @@ pub struct StatusMatch {
 }
 
 impl WeaponDef {
+    /// An `areamissile`, whose search has other rules than the `areacannon`'s.
+    pub fn is_area_missile(&self) -> bool {
+        self.launcher_in(&["areamissile"])
+    }
+
+    /// Whether the weapon's own class is one of `classes`. `class` is the ordnance's where there is one, so a rule
+    /// about a launcher class asks here.
+    pub fn launcher_in(&self, classes: &[&str]) -> bool {
+        classes.contains(&self.launcher.0.as_str())
+    }
+
     /// Whether `other` is this weapon's equivalent, the test the Fleet Operations hooks use to carry
     /// `preserveStatus` state to a new class: a ranged object affector matches another one with the
     /// same `affectorType`; any other weapon one of the same weapon type, the same `buttonSlot` and the
@@ -3050,6 +3080,7 @@ impl WeaponDef {
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
+            launcher: ClassLabel::new(class),
             kind,
             range: Fixed::ZERO,
             damage: Fixed::ZERO,
@@ -3087,8 +3118,10 @@ impl WeaponDef {
             cannon_targets: None,
             a1_area_cannon: None,
             area_launcher: false,
+            area_volley: None,
             probe: None,
             uni_ordnance: None,
+            unordered_regeneration: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
             effect_icon: EffectIconDef::default(),
