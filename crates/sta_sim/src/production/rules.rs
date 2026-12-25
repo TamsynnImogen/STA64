@@ -188,7 +188,7 @@ impl SiteRule {
 
 /// Which objects standing near a site block it. The station grid asks its own question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SiteObjects {
+pub(crate) enum SiteObjects {
     /// Every object the game's site rule knows.
     All,
     /// The Fleet Operations hooks pass over an object that moves under its own power (a class with engine hit points; their stations write `enginesHitPoints = 0`),
