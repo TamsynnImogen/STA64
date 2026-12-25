@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bevy::mesh::VertexAttributeValues;
-use sta_content::Profile::{self, *};
+use sta_content::{Profile::{self, *}, UnitDef};
 
 use super::*;
 use crate::render::fx::stock_shields_down::{self, default_model, down_model_name};
