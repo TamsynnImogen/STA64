@@ -1,8 +1,8 @@
-//! What each game does when a unit chooses a target on its own, about a craft a mission protects, and about a
-//! shield generator a mission switches off. The combat code asks these rules and never the game.
+//! What each game does in combat, one rule per question. The combat code asks these rules and never the game; a
+//! lone difference that one place asks for is a full `match` there.
 //!
-//! In the protection rules **S** marks a value read from the game's executable or hook, static; **?** one
-//! kept from before these rules, not established; **ours** STA64's own choice, not chosen from an original.
+//! A value without its evidence in words carries a grade: **S** read from the game's executable or hook, static;
+//! **?** kept from before these rules, not established; **ours** STA64's own choice, not chosen from an original.
 
 use sta_content::Profile;
 
@@ -134,5 +134,78 @@ pub(crate) fn generator_off_empties_shields(profile: Profile) -> bool {
         Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
         // ours
         Profile::Native => true,
+    }
+}
+
+/// Where a shot leaves its unit. One enum for the start and the planets, because the engine's node pick asks for
+/// both at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShotOrigin {
+    /// The unit's centre; planets do not stop it.
+    Centre,
+    /// The weapon's listed node nearest the target that no planet blocks; without one the weapon holds its fire.
+    ClearNode,
+}
+
+impl ShotOrigin {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S; the Fleet Operations hooks and Roots keep the routines.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::ClearNode,
+            Profile::Sta1Classic => Self::Centre, // ?
+            Profile::Native => Self::Centre, // ours
+        }
+    }
+}
+
+/// How the chance to hit is made up. It counts only where a weapon rolls at all (`weapon_hit_roll`), which neither
+/// Armada I nor Native switches on by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HitRollRules {
+    pub speed: SpeedShare,
+    /// The weapon key `hitChanceMod` counts.
+    pub reads_hit_chance_mod: bool,
+}
+
+/// What a unit's speed is measured against in the hit roll, and what happens without such a measure. One enum,
+/// because the engine's roll does it all in one routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpeedShare {
+    /// Its impulse speed. Any shooter adds its terms; one without a top speed adds none.
+    OfImpulse,
+    /// Its combat speed, if the engine gives it a movement control. Only a craft or station adds terms as the
+    /// shooter, and one that stands still without a control always hits.
+    OfCombatSpeed,
+}
+
+impl HitRollRules {
+    const ARMADA_2: HitRollRules = HitRollRules {
+        speed: SpeedShare::OfCombatSpeed, // S
+        reads_hit_chance_mod: false, // S
+    };
+
+    const ROOTS: HitRollRules = HitRollRules {
+        reads_hit_chance_mod: true, // S
+        ..HitRollRules::ARMADA_2
+    };
+
+    const ARMADA_1: HitRollRules = HitRollRules {
+        speed: SpeedShare::OfImpulse, // ?
+        reads_hit_chance_mod: false, // ?
+    };
+
+    /// All ours.
+    const NATIVE: HitRollRules = HitRollRules {
+        speed: SpeedShare::OfImpulse,
+        reads_hit_chance_mod: false,
+    };
+
+    pub(crate) fn of(profile: Profile) -> &'static HitRollRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => &Self::ARMADA_2,
+            Profile::Fo4 => &Self::ROOTS,
+            Profile::Native => &Self::NATIVE,
+        }
     }
 }
