@@ -301,6 +301,7 @@ impl Sim {
                 source: Some(id),
                 station: false,
                 misc: false,
+                flown_over_by: Vec::new(),
             })
     }
 

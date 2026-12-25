@@ -842,7 +842,7 @@ impl Sim {
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
-            script_paused, held_orders, groups, dying, gone_objects, wormhole_links, region_states, wormhole_transit,
+            script_paused, held_orders, groups, dying, gone_objects, over_stations, wormhole_links, region_states, wormhole_transit,
             belts, mine_arrays, script_objects, craft_systems, script_draw,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
@@ -1067,6 +1067,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         // Appended in the development format: the teams of effect objects that are gone.
         out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the craft flying over stations.
+        out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1932,6 +1934,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the craft flying over stations (`avoid::over_stations`).
+        let (over_stations, rest): (Vec<EntityId>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -2391,6 +2399,7 @@ impl Sim {
             groups,
             dying,
             gone_objects: Default::default(),
+            over_stations: Default::default(),
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             flyby_runs,
@@ -2426,6 +2435,8 @@ impl Sim {
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
         sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
             .ok_or_else(|| corrupt("gone effect objects"))?;
+        sim.over_stations = crate::avoid::over_stations::OverStations::from_rows(over_stations, &sim.units)
+            .ok_or_else(|| corrupt("craft over stations"))?;
         sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;

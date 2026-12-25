@@ -937,13 +937,15 @@ impl Sim {
 
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
-    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field.
+    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `over_stations`: with no
+    /// station in the way ([`crate::avoid::over_stations`]).
     #[allow(clippy::too_many_arguments)]
     fn unit_nav_spec(
         &self,
         u: &crate::world::Entity,
         t: Vec3,
         body: Fixed,
+        over_stations: bool,
         wants_warp: bool,
         speeds: Speeds,
         cloaked: bool,
@@ -962,20 +964,20 @@ impl Sim {
         let dock = self.economy.collision_dock_of(u.id);
         let solids: Vec<Shape> = obstacles
             .iter()
-            .filter(|o| o.blocks(u.id, dock))
+            .filter(|o| o.bars_goals_of(u.id, dock) && !(over_stations && o.station))
             .map(crate::avoid::Obstacle::shape)
             .collect();
         // The body and SIM-21's contact margin, as the grid blocks cells (`Spec::clearance`).
         let clearance = body + crate::avoid::clearance_margin();
         let mut goal = t;
         // Out of every solid by the clearance, as the grid blocks it, so the goal's cell is free.
-        for s in &solids {
-            let (c, r) = shape_circle(s);
+        for s in obstacles.iter().filter(|o| o.bars_goals_of(u.id, dock)).map(crate::avoid::Obstacle::shape) {
+            let (c, r) = shape_circle(&s);
             let r = r + clearance;
             if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
                 continue;
             }
-            let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, s);
+            let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, &s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
@@ -1075,6 +1077,7 @@ impl Sim {
             u,
             leader_dest,
             body,
+            self.over_stations.contains(leader_id),
             wants_warp,
             costing.speeds,
             cloaked,
@@ -1154,6 +1157,9 @@ impl Sim {
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        if watch {
+            self.settle_over_stations(&obstacles);
+        }
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
             None => self
@@ -1215,10 +1221,11 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let spec_with = |fields: &[Hazard]| self.unit_nav_spec(
+            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| sim.unit_nav_spec(
                 u,
                 t,
                 body,
+                over,
                 wants_warp,
                 costing.speeds,
                 cloaked,
@@ -1232,16 +1239,31 @@ impl Sim {
                 off_map,
                 resolution,
             );
-            let mut planned = spec_with(fields);
+            // A craft that stations alone wall in flies over them (`avoid::over_stations`), until it
+            // is clear of them and no longer walled in.
+            let was_over = self.over_stations.contains(id);
+            // Judged without a keep-out, which is no wall.
+            let round = spec_with(self, &black_holes, false);
+            let over = was_over && !self.clear_of_stations(id, &obstacles)
+                || round.as_ref().is_some_and(|(spec, goal)| shut_in(&mut self.nav, spec, p, *goal)) && {
+                    let open = spec_with(self, &black_holes, true);
+                    open.is_none_or(|(spec, goal)| reaches_from(&mut self.nav, &spec, p, goal))
+                };
+            let mut planned = if over || keep_out.is_some() { spec_with(self, fields, over) } else { round };
             // A keep-out that cuts the goal off where the plain grid does not would close the
             // only way: it is dropped, and the craft plans as before.
             if keep_out.is_some() {
-                let plain = spec_with(&black_holes);
+                let plain = spec_with(self, &black_holes, over);
                 let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s, p, *g));
                 if !open(&mut self.nav, &planned) && open(&mut self.nav, &plain) {
                     self.watchdog.drop_keep_out(id);
                     planned = plain;
                 }
+            }
+            if over && !was_over {
+                self.over_stations.insert(id);
+            } else if was_over && !over {
+                self.over_stations.remove(id);
             }
             let Some((spec, goal)) = planned else {
                 if watch {
@@ -1473,11 +1495,33 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
     let (id, grid) = cache.grid_for(spec);
     let Some(start) = grid.entry(p) else { return true };
     let Some(component) = grid.component(start) else { return true };
-    if grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component) {
+    grid.size(component) < POCKET || reaches(cache, id, &grid, start, component, t)
+}
+
+/// Whether a craft at `p` is shut in on the grid `spec` builds: `t` is out of reach of its region,
+/// which is not the largest ([`crate::avoid::over_stations`]).
+fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+    let (id, grid) = cache.grid_for(spec);
+    grid.entry(p)
+        .and_then(|start| Some((start, grid.component(start)?)))
+        .is_some_and(|(start, region)| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
+}
+
+/// Whether the region of a craft at `p` on the grid `spec` builds reaches `t`.
+fn reaches_from(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+    let (id, grid) = cache.grid_for(spec);
+    grid.entry(p)
+        .and_then(|start| Some((start, grid.component(start)?)))
+        .is_some_and(|(start, region)| reaches(cache, id, &grid, start, region, t))
+}
+
+/// Whether `t`'s cell, or one within two cells of it, is in `region`.
+fn reaches(cache: &mut Cache, id: u64, grid: &Arc<Grid>, start: u32, region: u32, t: Vec3) -> bool {
+    if grid.component(grid.cell_of(t)) == Some(region) {
         return true;
     }
     let cell = Fixed::from_int(grid.spec.cell as i32);
-    cache.nearest(id, &grid, component, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
+    cache.nearest(id, grid, region, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
 }
 
 /// A cost to go as units of open space: `cost` over a step's cost per unit.
@@ -1571,6 +1615,8 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod over_stations_tests;
 #[cfg(test)]
 mod warp_routing_tests;
 #[cfg(test)]

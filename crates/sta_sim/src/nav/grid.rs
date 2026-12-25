@@ -405,6 +405,11 @@ impl Grid {
         self.sizes[c as usize]
     }
 
+    /// Whether no region has more cells than `c`.
+    pub(crate) fn is_largest(&self, c: u32) -> bool {
+        self.sizes.iter().all(|&size| size <= self.size(c))
+    }
+
     /// The cost of entering `k`: a blocked cell (only ever a search's own
     /// goal) costs open space.
     fn enter(&self, k: u32) -> u64 {

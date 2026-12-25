@@ -1,0 +1,185 @@
+use std::sync::Arc;
+
+use sta_content::{ContentDb, Profile, Region, RegionKind};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
+
+use super::tests::{content_as, gap, go, put, sim_with, sphere, v};
+use crate::snapshot::chain;
+use crate::{Sim, WorldSource};
+
+const PROFILES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+/// The ring's stations stand this far from its middle; the gaps between them are too narrow for a cruiser.
+const RING: i32 = 500;
+/// Eight directions, 45 degrees apart, `RING` long.
+const SIDES: [(i32, i32); 8] = [(500, 0), (354, 354), (0, 500), (-354, 354), (-500, 0), (-354, -354), (0, -500), (354, -354)];
+
+/// Content whose stations are round to collision, 150 wide and 80 high in the Armada II family.
+fn content(profile: Profile) -> Arc<ContentDb> {
+    let base = content_as(profile, None, Vec::new());
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.radius = Fixed::from_int(200);
+            u.scale = Fixed::ONE;
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([150.0, 80.0, 150.0]) });
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// A sim with `regions` and a ring of stations of the other side round the origin.
+fn ringed(profile: Profile, regions: Vec<Region>) -> Sim {
+    let mut sim = sim_with(regions, content(profile));
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    for (x, z) in SIDES {
+        sim.spawn_def(key, PlayerId(2), v(x, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    }
+    sim
+}
+
+fn pos(sim: &Sim, id: EntityId) -> Vec3 {
+    sim.unit(id).unwrap().pos
+}
+
+fn from_middle(sim: &Sim, id: EntityId) -> f64 {
+    gap(pos(sim, id), Vec3::ZERO)
+}
+
+/// Run until the craft has no order left; no tick may move it further than it can fly in one.
+fn fly(sim: &mut Sim, ship: EntityId, ticks: u32, mut each: impl FnMut(&Sim)) {
+    let impulse = sim.unit(ship).unwrap().stats.max_speed.max(sim.unit(ship).unwrap().stats.warp_speed);
+    let most = (impulse / Fixed::from_int(TICK_HZ as i32)).to_f32() as f64 * 1.5 + 1.0;
+    for _ in 0..ticks {
+        let before = pos(sim, ship);
+        sim.step(&[]);
+        let step = gap(before, pos(sim, ship));
+        assert!(step <= most, "{:?}: thrown {step} in one tick at {:?}", sim.content().unwrap().profile(), before.to_f32());
+        each(sim);
+        if sim.unit(ship).unwrap().target.is_none() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_craft_in_a_ring_of_stations_flies_out_over_them_to_every_side() {
+    for profile in PROFILES {
+        for (x, z) in SIDES {
+            let mut sim = ringed(profile, Vec::new());
+            let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+            let to = v(x * 5, z * 5);
+            go(&mut sim, ship, to);
+            let mut top = Fixed::ZERO;
+            fly(&mut sim, ship, 6000, |sim| top = top.max(pos(sim, ship).y));
+            let left = gap(pos(&sim, ship), to);
+            assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
+            assert!(top > Fixed::from_int(100), "{profile:?} to {x},{z}: passed at height {top:?}");
+            assert!(sim.over_stations.is_empty(), "{profile:?} to {x},{z}: done");
+        }
+    }
+}
+
+#[test]
+fn a_craft_lower_than_the_stations_flies_out_under_them() {
+    for profile in PROFILES {
+        let mut sim = ringed(profile, Vec::new());
+        let low = |x, z| Vec3 { y: Fixed::from_int(-20), ..v(x, z) };
+        let ship = put(&mut sim, "fx_cruiser", low(0, 0));
+        go(&mut sim, ship, low(2500, 0));
+        let (mut top, mut bottom) = (Fixed::from_int(-1000), Fixed::ZERO);
+        fly(&mut sim, ship, 6000, |sim| {
+            let y = pos(sim, ship).y;
+            (top, bottom) = (top.max(y), bottom.min(y));
+        });
+        assert!(gap(pos(&sim, ship), v(2500, 0)) < 150.0, "{profile:?}: {:?}", pos(&sim, ship).to_f32());
+        assert!(bottom < Fixed::from_int(-100) && top < Fixed::ZERO, "{profile:?}: between {bottom:?} and {top:?}");
+    }
+}
+
+/// The craft outside, the one with its goal in the ring with it, and the one that something other
+/// than stations holds, keep to the ground.
+#[test]
+fn only_a_craft_that_stations_alone_wall_in_flies_over_them() {
+    let never_over = |sim: &Sim| assert!(sim.over_stations.is_empty());
+    for profile in PROFILES {
+        let mut sim = ringed(profile, Vec::new());
+        let ship = put(&mut sim, "fx_cruiser", v(2500, 0));
+        go(&mut sim, ship, Vec3::ZERO);
+        fly(&mut sim, ship, 3000, never_over);
+        assert!(from_middle(&sim, ship) > f64::from(RING), "{profile:?}: outside");
+
+        let mut sim = ringed(profile, Vec::new());
+        let ship = put(&mut sim, "fx_cruiser", v(-200, 0));
+        go(&mut sim, ship, v(200, 0));
+        fly(&mut sim, ship, 1000, never_over);
+        assert!(from_middle(&sim, ship) < f64::from(RING), "{profile:?}: inside");
+
+        // Fields close the ring a second time.
+        let fields = SIDES.map(|(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x * 2, z * 2, 420));
+        let mut sim = ringed(profile, fields.to_vec());
+        let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+        go(&mut sim, ship, v(4000, 0));
+        fly(&mut sim, ship, 1000, never_over);
+        assert!(from_middle(&sim, ship) < f64::from(RING), "{profile:?}: fields too");
+    }
+}
+
+/// An order ended above a station leaves the craft there; the next one takes it on, and a goal
+/// inside a station still ends at its edge.
+#[test]
+fn a_craft_halted_over_a_station_is_not_thrown_off_it() {
+    for profile in PROFILES {
+        let mut sim = ringed(profile, Vec::new());
+        let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+        go(&mut sim, ship, v(2500, 0));
+        for _ in 0..3000 {
+            sim.step(&[]);
+            if from_middle(&sim, ship) > 480.0 {
+                break;
+            }
+        }
+        sim.units.get_mut(ship).unwrap().target = None;
+        let halted = pos(&sim, ship);
+        fly(&mut sim, ship, 1, |_| {});
+        assert!(sim.over_stations.contains(ship) && gap(halted, pos(&sim, ship)) < 20.0, "{profile:?}");
+        // The station at the ring's left.
+        go(&mut sim, ship, v(-500, 0));
+        fly(&mut sim, ship, 6000, |_| {});
+        let left = gap(pos(&sim, ship), v(-500, 0));
+        assert!(left > 220.0, "{profile:?}: {left} from the station's middle");
+    }
+}
+
+#[test]
+fn a_flight_over_stations_is_saved() {
+    let mut sim = ringed(Profile::Fo4, Vec::new());
+    let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
+    go(&mut sim, ship, v(2500, 0));
+    for _ in 0..3000 {
+        sim.step(&[]);
+        if from_middle(&sim, ship) > 400.0 {
+            break;
+        }
+    }
+    assert_eq!(sim.over_stations.rows(), [ship]);
+    let bytes = sim.snapshot();
+    let content = sim.content().cloned();
+    let mut loaded = Sim::from_snapshot(&bytes, content.clone()).unwrap();
+    assert_eq!(loaded.digest(), sim.digest());
+    for _ in 0..600 {
+        sim.step(&[]);
+        loaded.step(&[]);
+        assert_eq!(sim.digest(), loaded.digest());
+    }
+    assert!(sim.over_stations.is_empty() && from_middle(&sim, ship) > 700.0);
+
+    for rows in [vec![EntityId(9999)], vec![ship, ship]] {
+        let bad = chain::with(&bytes, chain::OVER_STATIONS, chain::enc(&rows));
+        assert!(chain::corrupt(&bad, content.clone()).contains("craft over stations"), "{rows:?}");
+    }
+}

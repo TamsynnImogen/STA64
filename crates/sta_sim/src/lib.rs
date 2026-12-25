@@ -391,6 +391,8 @@ pub struct Sim {
     dying: combat::dying::Dying,
     /// The teams of effect objects whose shots, effects or victims outlive them; saved, and in the digest once any is.
     gone_objects: combat::effect_objects::GoneObjects,
+    /// The craft flying out over the stations that wall them in (`avoid::over_stations`). Saved; in the digest once any does.
+    over_stations: avoid::over_stations::OverStations,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
     /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
@@ -509,6 +511,7 @@ impl Sim {
             groups: Default::default(),
             dying: Default::default(),
             gone_objects: Default::default(),
+            over_stations: Default::default(),
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -1670,6 +1673,7 @@ impl Sim {
         self.threat_peaks.hash_into(&mut h);
         self.downed_shields.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
+        self.over_stations.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

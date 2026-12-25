@@ -35,7 +35,7 @@
 //! are assumed to match (their engine is packed; derived from data). Craft against station is
 //! not measured on the bench.
 //!
-//! STA64 keeps collision flat, so a station is its ellipsoid's outline in XZ. The original
+//! STA64 keeps collision flat (except for a craft that stations wall in: [`over_stations`]), so a station is its ellipsoid's outline in XZ. The original
 //! measures the overlap along the line between the two centres, with the craft's own
 //! ellipsoid; here the craft is its round body, so along the line between the centres it
 //! touches where its centre is the outline's own distance in that direction plus the body
@@ -118,6 +118,8 @@ pub(crate) struct Obstacle {
     /// A planet, which the Armada II family's misc-object push treats by its height too on the deep
     /// map depth ([`Sim::separate_units`]).
     pub(crate) misc: bool,
+    /// The craft that fly over this station ([`over_stations`]).
+    pub(crate) flown_over_by: Vec<EntityId>,
 }
 
 impl Obstacle {
@@ -133,13 +135,14 @@ impl Obstacle {
     /// An obstacle of `shape`: an ellipse keeps its bounding circle as `solid`.
     pub(crate) fn of(shape: Shape, source: Option<EntityId>, station: bool) -> Obstacle {
         match shape {
-            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station, misc: false },
+            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station, misc: false, flown_over_by: Vec::new() },
             Shape::Ellipse(ellipse) => Obstacle {
                 solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
                 ellipse: Some(ellipse),
                 source,
                 station,
                 misc: false,
+                flown_over_by: Vec::new(),
             },
         }
     }
@@ -150,6 +153,11 @@ impl Obstacle {
     }
 
     pub(crate) fn blocks(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
+        self.bars_goals_of(actor, dock) && !self.flown_over_by.contains(&actor)
+    }
+
+    /// Whether `actor`'s goal is moved out of it: also for a craft flying over it.
+    pub(crate) fn bars_goals_of(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
         self.source.is_none_or(|source| source != actor && Some(source) != dock)
     }
 
@@ -201,6 +209,7 @@ impl Sim {
                 source: None,
                 station: false,
                 misc: false,
+                flown_over_by: Vec::new(),
             })
             .collect();
         let Some(db) = self.content.as_ref() else {
@@ -241,7 +250,8 @@ impl Sim {
                 let station = e.kind == EntityKind::Station;
                 let misc = e.kind == EntityKind::Resource;
                 for shape in footprint.into_iter().filter(|f| *f != collision).chain([collision]) {
-                    out.push(Obstacle { misc, ..Obstacle::of(shape, Some(e.id), station) });
+                    let flown_over_by = if station { self.over_stations.rows() } else { Vec::new() };
+                    out.push(Obstacle { misc, flown_over_by, ..Obstacle::of(shape, Some(e.id), station) });
                 }
             }
         }
@@ -286,15 +296,16 @@ impl Sim {
             let id = u.id;
             let dock = self.economy.collision_dock_of(u.id);
             let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
+            let bars_goal = || obstacles.iter().filter(move |o| o.bars_goals_of(id, dock));
             let volume = self.confinement.active_volume(u);
             let solids: Vec<Shape> = if volume.is_some() { mine().map(Obstacle::shape).collect() } else { Vec::new() };
             // A destination inside a solid ends at its edge: a margin beyond
             // it, so arriving there is neither touching (pushed back) nor a
             // leg that grazes the solid (steered round for ever).
-            let passes = mine().any(|o| o.near(real, ur + margin))
+            let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
-                && mine().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            for o in mine().filter(|o| !passes && o.near(real, ur + margin)) {
+                && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
+            for o in bars_goal().filter(|o| !passes && o.near(real, ur + margin)) {
                 let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
                 t.x = t.x + dx;
                 t.z = t.z + dz;
@@ -561,6 +572,7 @@ impl Sim {
         if self.content.is_none() {
             return;
         }
+        self.clear_stations_by_height();
         let bodies: Vec<Body> = self
             .units
             .iter()
@@ -955,6 +967,7 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
 
 pub(crate) mod goal;
 pub(crate) mod moving;
+pub(crate) mod over_stations;
 #[cfg(test)]
 mod goal_tests;
 #[cfg(test)]
