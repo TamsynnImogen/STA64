@@ -41,6 +41,15 @@
 //! keeps the target it last had. A follower flying its own solo point (STA64's G6 stuck
 //! recovery, not in the original) takes the plain-move rule on that point instead.
 //!
+//! **A taken goal** ([`Sim::rest_at_taken_goals`]; STA64's own, not measured): moving the goal
+//! does not always free it. One exactly at the obstacle's centre stays there, and in a crowd it is
+//! moved off one craft into the next. The mover then pressed against the parked craft at full power
+//! until the stuck-order watch ended its order. So a craft on a plain move that touches a parked
+//! craft within [`TAKEN_REACH`] of its own radii of its goal, while a parked craft (its own group's
+//! too) stands on that goal, has arrived once it has got no nearer for [`TAKEN_WAIT`]. Touching is
+//! measured as craft are held apart: by the full radii, in 3-D. The wait lets a group's craft reach
+//! places that overlap a little.
+//!
 //! A guard keeping station beside its ward ([`guard_station`]) takes the same follow branch
 //! on its station point, the ward standing in for the leader (read from the executable,
 //! static; `crate::orders::guard`).
@@ -57,6 +66,13 @@ const SEARCH_HALF: i32 = 500;
 /// An obstacle at or below this speed, units per second, counts as stopped (read from the
 /// executable, static).
 const STOPPED_SPEED: i32 = 5;
+
+/// How near its goal a craft must be to rest there against parked craft: this many of its full
+/// radii, three of its lengths.
+const TAKEN_REACH: i32 = 6;
+
+/// Ticks without progress (the stuck-order watch's) before a craft rests there: 5 s.
+const TAKEN_WAIT: u64 = 5 * crate::TICK_HZ as u64;
 
 fn length(x: Fixed, y: Fixed, z: Fixed) -> Fixed {
     (x * x + y * y + z * z).sqrt()
@@ -185,21 +201,72 @@ impl Sim {
             .collect()
     }
 
+    /// The content, where the rules of this module hold: the Armada II family.
+    fn goal_rule_content(&self) -> Option<std::sync::Arc<sta_content::ContentDb>> {
+        self.content.clone().filter(|db| db.profile().is_armada2())
+    }
+
     /// The obstacles the follow branch tests formation followers against this tick: `None`
     /// outside the Armada II family or when nothing can displace a goal.
     pub(crate) fn follower_obstacles(&self) -> Option<(std::sync::Arc<sta_content::ContentDb>, Vec<GoalObstacle>)> {
-        let db = self.content.clone().filter(|db| db.profile().is_armada2())?;
+        let db = self.goal_rule_content()?;
         let obstacles = self.goal_obstacles(&db);
         (!obstacles.is_empty()).then_some((db, obstacles))
+    }
+
+    /// End the plain moves of craft that touch a parked craft near a goal another one stands on
+    /// (module notes). Armada II family only.
+    pub(crate) fn rest_at_taken_goals(&mut self) {
+        if self.goal_rule_content().is_none() {
+            return;
+        }
+        let stopped = Fixed::from_int(STOPPED_SPEED);
+        let craft = |u: &crate::world::Entity| u.kind == EntityKind::Craft && !u.flags.contains(crate::view::UnitFlags::DYING);
+        let parked: Vec<(Vec3, Fixed)> = self
+            .units
+            .iter()
+            .filter(|u| craft(u) && u.target.is_none() && u.speed <= stopped)
+            .map(|u| (u.pos, self.full_radius(u.def)))
+            .collect();
+        if parked.is_empty() {
+            return;
+        }
+        let within = |a: Vec3, b: Vec3, reach: Fixed| {
+            let (x, y, z) = (a.x - b.x, a.y - b.y, a.z - b.z);
+            // Per-axis test first: squares overflow far out.
+            x.abs() < reach && y.abs() < reach && z.abs() < reach && length(x, y, z) < reach
+        };
+        let gates = self.paired_gates();
+        let arrived: Vec<EntityId> = self
+            .units
+            .iter()
+            .filter(|u| {
+                let Some(goal) = u.target.filter(|_| craft(u) && !u.mobile_station) else { return false };
+                let radius = self.full_radius(u.def);
+                if self.watchdog.idle(u.id, goal, self.clock) < TAKEN_WAIT || radius <= Fixed::ZERO || !within(u.pos, goal, radius * Fixed::from_int(TAKEN_REACH)) {
+                    return false;
+                }
+                // A tenth over the radii: craft held apart rest a little off each other.
+                let touch = |r: Fixed| (radius + r) * Fixed::from_int(11) / Fixed::from_int(10);
+                parked.iter().any(|&(at, r)| within(goal, at, radius + r))
+                    && parked.iter().any(|&(at, r)| within(u.pos, at, touch(r)))
+                    && self.on_plain_move(u)
+                    && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                    // A follower's place moves on with its leader.
+                    && (!self.is_formation_follower_following(u.id) || self.groups.of_entity(u.id).is_some_and(|g| self.leader_idle(g.leader)))
+                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+            })
+            .map(|u| u.id)
+            .collect();
+        for id in arrived {
+            self.set_target(id, None);
+        }
     }
 
     /// Displace the move goals of craft whose goal lies inside a stopped obstacle (module
     /// notes). Armada II family only.
     pub(crate) fn displace_move_goals(&mut self) {
-        let Some(db) = self.content.clone() else { return };
-        if !db.profile().is_armada2() {
-            return;
-        }
+        let Some(db) = self.goal_rule_content() else { return };
         let dying = |u: &crate::world::Entity| u.flags.contains(crate::view::UnitFlags::DYING);
         let obstacles = self.goal_obstacles(&db);
         if obstacles.is_empty() {
