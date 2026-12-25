@@ -89,7 +89,6 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
     HudFeed { view: Arc::new(view), player: ME, selected: selected.iter().copied().map(EntityId).collect(), content: Some(db), ..Default::default() }
 }
 
-#[allow(clippy::field_reassign_with_default)] // The struct has private fields.
 fn open_chat(world: &mut World) {
     world.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
 }

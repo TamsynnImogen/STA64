@@ -678,7 +678,7 @@ fn a_remount_invalidates_the_name_caches() {
 /// The bridge's and the objectives panel's pictures are read again from the new mount too (what an empty store does then
 /// is tested in `ui`).
 #[test]
-fn a_remount_puts_empty_picture_stores_in_place_of_the_old_ones() {
+fn a_remount_replaces_the_picture_stores_of_the_bridge_and_the_objectives() {
     use bevy::ecs::system::RunSystemOnce;
     use crate::ui::bridge_scene::BridgeArt;
     use crate::ui::objectives_panel::ObjectivesArt;
