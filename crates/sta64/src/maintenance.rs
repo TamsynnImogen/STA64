@@ -155,7 +155,7 @@ fn record(
                 && screens.iter().any(|s| s.0 == Screen::Main)))
     {
         let marker = json!({
-            "version": option_env!("STA64_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+            "version": sta_vfs::build::version(),
             "commit": option_env!("STA64_GIT_COMMIT"),
             "menu":session.needs_menu
         });
@@ -291,7 +291,7 @@ fn toolbar(
     .to_owned();
     let mut color = Color::srgb(0.75, 0.91, 1.);
     if tab == "engine" {
-        let version = option_env!("STA64_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        let version = sta_vfs::build::version();
         let status = env::var_os("STA64_UPDATE_DIR")
             .and_then(|p| fs::read(PathBuf::from(p).join("status.json")).ok())
             .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok())

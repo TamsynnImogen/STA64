@@ -153,6 +153,10 @@ pub fn run(mut cfg: LaunchConfig) {
         print!("{}", app::USAGE);
         return;
     }
+    if cfg.version {
+        println!("STA64 {}", platform::diagnostic_build());
+        return;
+    }
     #[cfg(any(windows, target_os = "linux"))]
     let _session = maintenance::launch(&cfg);
     crash_report::install();

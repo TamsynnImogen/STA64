@@ -252,7 +252,7 @@ fn dispatch(
                 }
                 Some(Code::TacticalAi) => Err("canofwhoopass needs Armada I's tactical-AI modes, which STA64 does not implement yet".into()),
                 Some(Code::LevelUp) => Err("levelup needs vessel rank promotion, which STA64 does not implement yet".into()),
-                Some(Code::Version) => Ok(format!("STA64 {} ({})", env!("CARGO_PKG_VERSION"), option_env!("STA64_GIT_COMMIT").unwrap_or("local build"))),
+                Some(Code::Version) => Ok(format!("STA64 {} ({})", sta_vfs::build::version(), option_env!("STA64_GIT_COMMIT").unwrap_or("local build"))),
                 Some(Code::Fps) => { display.fps = !display.fps; Ok(format!("Frame rate display {}", if display.fps { "on" } else { "off" })) }
                 Some(Code::Crash) => { exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap())); Ok("Closing STA64 (crash cheat)".into()) }
                 Some(Code::Dump) => dump(&mut link).map(|path| format!("Snapshot: {}", path.display())),
