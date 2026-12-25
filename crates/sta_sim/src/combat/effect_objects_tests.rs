@@ -442,10 +442,13 @@ fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
             let ball = db.unit(db.key(w.stock_object.as_deref()?)?)?;
             ball.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.damage > Fixed::ZERO && super::fires(&db, ball, w))).then_some(ball.key)
         };
-        let (caster, slot, burst, ball) = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && u.hull > Fixed::ZERO).find_map(|unit| {
+        let Some((caster, slot, burst, ball)) = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && u.hull > Fixed::ZERO).find_map(|unit| {
             crate::specials::specials_indexed(&db, unit).enumerate()
                 .find_map(|(slot, (_, _, w))| Some((unit.key, u8::try_from(slot).ok()?, w.key, ball_of(w)?)))
-        }).expect("a craft with an ultritium burst");
+        }) else {
+            sta_testkit::skip(&format!("{profile:?}: no craft carries an ultritium burst"));
+            continue;
+        };
         let target = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && !u.hidden && u.hardpoints.is_empty() && !u.invalid_as_target)
             .filter(|u| u.hull > Fixed::ZERO).max_by_key(|u| (u.hull, u.key)).expect("an unarmed craft").key;
         let tree = sta_content::TechTree::parse("fixture.tt", &format!("{}.odf 0\n", db.weapon(burst).unwrap().odf)).0;

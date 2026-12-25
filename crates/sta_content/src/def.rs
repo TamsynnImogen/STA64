@@ -3023,7 +3023,13 @@ pub struct StatusMatch {
 impl WeaponDef {
     /// An `areamissile`, whose search has other rules than the `areacannon`'s.
     pub fn is_area_missile(&self) -> bool {
-        self.launcher.0 == "areamissile"
+        self.launcher_in(&["areamissile"])
+    }
+
+    /// Whether the weapon's own class is one of `classes`. `class` is the ordnance's where there is one, so a rule
+    /// about a launcher class asks here.
+    pub fn launcher_in(&self, classes: &[&str]) -> bool {
+        classes.contains(&self.launcher.0.as_str())
     }
 
     /// Whether `other` is this weapon's equivalent, the test the Fleet Operations hooks use to carry

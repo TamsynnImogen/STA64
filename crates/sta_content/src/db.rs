@@ -2658,6 +2658,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
                 special.flag("area_missile", true);
             }
         }
+        // The launcher class decides rules of its own; without an ordnance it is `class`.
+        if w.launcher != w.class {
+            special.text("launcher", &w.launcher.0);
+        }
         if let Some(object) = &w.stock_object {
             special.text("spawned_object", object);
             // The launcher consumes these parameters. Static map nebulae

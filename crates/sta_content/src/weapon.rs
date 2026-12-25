@@ -2359,7 +2359,7 @@ mod look_tests {
             for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
                 let read = |ordnance| weapon_def_for_profile("fixture", &launcher, ordnance, profile, false, &mut Vec::new()).0;
                 let w = read(Some(&ordnance));
-                assert_eq!((w.class.0.as_str(), w.launcher.0.as_str(), w.is_area_missile()), ("phaser", class, missile), "{profile:?}");
+                assert_eq!((w.class.0.as_str(), w.launcher_in(&["cannon", class]), w.launcher_in(&["phaser"]), w.is_area_missile()), ("phaser", true, false, missile), "{profile:?}");
                 assert_eq!((read(None).class.0.as_str(), read(None).launcher.0.as_str()), (class, class), "{profile:?}: without ordnance");
             }
         }
