@@ -13,7 +13,7 @@ use super::*;
 use crate::app::configure_sets;
 use crate::ui::profile::UiProfile;
 use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::{GalleryPlugin, GalleryRoot, ListItem, ListSelected, Slider, SliderChanged, ThemePlugin, UiButton, click, label};
+use crate::ui::theme::{GalleryPlugin, GalleryRoot, ListSelected, Slider, SliderChanged, ThemePlugin, UiButton, click, label};
 
 fn app() -> App {
     let mut app = App::new();
