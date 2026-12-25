@@ -185,12 +185,12 @@ fn a_launchers_shield_bypass_does_not_reach_its_ring() {
     }
 }
 
-/// A repulsion wave is an explosion without a team: the craft it reaches register no attack (read from the executable,
-/// static). Before: they answered its caster.
+/// A repulsion wave is an explosion without a team: the craft it reaches register no attack (Armada II family: read from
+/// the executable, static; Native as well, by choice). Before: they answered its caster. Armada I, not read, keeps that.
 #[test]
-fn a_repulsion_wave_registers_with_nobody() {
+fn a_repulsion_wave_registers_only_in_armada_i() {
     use sta_content::{A2Effect, A2SpecialDef, A2Target, stock_special::StockSpecial};
-    for profile in ARMADA2 {
+    for profile in Profile::ALL {
         let mut wave = WeaponDef::new("push", "push", WeaponKind::Beam);
         wave.a2_special = Some(A2SpecialDef {
             effect: A2Effect::Stock(StockSpecial::Repulsion { force: n(60), cone_cos: Some(Fixed::ZERO) }),
@@ -201,7 +201,8 @@ fn a_repulsion_wave_registers_with_nobody() {
         let hit = |weapon: &str| SimEvent::Hit {
             target: EntityId(1), by: EntityId(2), weapon: db.key(weapon).unwrap(), facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO,
         };
-        assert_eq!(hit("push").registered_hit(Some(&db)), None, "{profile:?}");
+        let caster = (profile == Profile::Sta1Classic).then_some((EntityId(1), EntityId(2)));
+        assert_eq!(hit("push").registered_hit(Some(&db)), caster, "{profile:?}");
         assert_eq!(hit("plain").registered_hit(Some(&db)), Some((EntityId(1), EntityId(2))), "{profile:?}");
     }
 }

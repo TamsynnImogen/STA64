@@ -200,7 +200,8 @@ normal `shieldRate`.
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
 sector runs out, its impact effect stops. A hit from a known attacker
-that empties a sector also suppresses the accompanying shields-down effect.
+that empties a sector also suppresses the accompanying shields-down effect. An
+explosion ring's hit does neither.
 A separately triggered shield failure can still appear. Special weapon
 models and an always-visible outline have their own lifetimes.
 
@@ -225,7 +226,8 @@ hit, with the shockwave's own `damageThreshold`, `shieldCrewModifier` and
 weapon. The damage falls off with the distance in space, height included, and a
 phase-cloaked craft takes none. Only the ring of an artillery round counts as an
 attack: craft hurt by the ring of a self-destruct, a latinum freighter or a mine
-array, or by a repulsion wave, do not answer, call for help or say they are under attack. Under the classic profiles a
+array, or (except under the Armada I profile) by a repulsion wave, do not answer, call
+for help or say they are under attack. Under the classic profiles a
 `rate` or `radiusFactor` that is not a number reads as 0 (see [ODF files](../)),
 so such a self-destruct deals no blast, and a `color` with fewer than three
 numbers takes 0 for the missing ones. Set `length` when your

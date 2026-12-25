@@ -27,6 +27,18 @@ pub(crate) fn ring_hits(profile: Profile) -> RingHits {
     }
 }
 
+/// A repulsion wave's hit registers its caster as the attacker of the craft it reaches.
+pub(crate) fn repulsion_wave_registers(profile: Profile) -> bool {
+    match profile {
+        // The wave is an explosion that never gets a team: read from the executable, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Not read; STA64's rule for every other weapon.
+        Profile::Sta1Classic => true,
+        // Ours: as Armada II.
+        Profile::Native => false,
+    }
+}
+
 pub(crate) struct WeaponStart {
     /// A special or replacement weapon of a new craft starts on the initial reload of its mount.
     pub specials_wait: bool,

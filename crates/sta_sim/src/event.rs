@@ -12,6 +12,8 @@ use sta_content::ContentDb;
 use sta_content::stock_special::is_repulsion_wave;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
+use crate::specials::rules::repulsion_wave_registers;
+
 pub use crate::command::Target;
 
 /// How a unit left the world, on [`SimEvent::Destroyed`] (#1433). Rule (read from the Armada II
@@ -211,8 +213,7 @@ impl SimEvent {
     ///
     /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
     /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array;
-    /// - a repulsion wave's: it is an explosion that carries no team either (read from the executable,
-    ///   static; Armada II family).
+    /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
     ///
     /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's
     /// `registerTargetHit` says (Armada II family: read from the executable and the hooks, static;
@@ -221,7 +222,10 @@ impl SimEvent {
         match *self {
             SimEvent::Hit { target, by, weapon, .. }
                 if by != EntityId::NONE
-                    && db.is_none_or(|db| db.registers_target_hit(weapon) && !db.weapon(weapon).is_some_and(is_repulsion_wave)) => Some((target, by)),
+                    && db.is_none_or(|db| {
+                        db.registers_target_hit(weapon)
+                            && (repulsion_wave_registers(db.profile()) || !db.weapon(weapon).is_some_and(is_repulsion_wave))
+                    }) => Some((target, by)),
             _ => None,
         }
     }
