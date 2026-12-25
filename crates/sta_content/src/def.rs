@@ -1654,7 +1654,7 @@ impl UnitDef {
     /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
     /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
     pub fn footprint_aligned(&self, profile: crate::Profile) -> bool {
-        matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4)
+        profile.is_fleet_ops4_family()
             && self.raw.str("footprintAligned").is_some_and(|v| {
                 let v = v.trim_end_matches(';').trim();
                 if v.eq_ignore_ascii_case("true") {
@@ -1723,7 +1723,7 @@ impl UnitDef {
     /// `buildyard`, which the hooks build on it (read from the hooks, static). An authored
     /// flag overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
-        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native
+        self.repair.repair_facility.unwrap_or(profile.is_original_game()
             && (self.class.0 == "shipyard" || self.class.0 == "buildyard" && profile.has_fo_hook()))
     }
 
