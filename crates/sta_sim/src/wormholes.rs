@@ -92,6 +92,11 @@ fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
     (dx * dx + dz * dz).sqrt()
 }
 
+/// True when `dest` lies within `ON_GATE` of one of the gate centres `gates`.
+pub(crate) fn on_any_gate(gates: &[Vec3], dest: Vec3) -> bool {
+    gates.iter().any(|&gate| flat_distance(gate, dest) <= Fixed::from_int(ON_GATE))
+}
+
 impl Sim {
     /// A new entity: an Armada I gate (`wormhole_obj`) joins the links, pairing in creation order.
     pub(crate) fn wormhole_made(&mut self, id: EntityId) {
@@ -269,10 +274,12 @@ impl Sim {
 
     /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
     pub(crate) fn is_gate_destination(&self, dest: Vec3) -> bool {
-        let on_gate = Fixed::from_int(ON_GATE);
-        self.gate_pairs()
-            .into_iter()
-            .any(|(gate, _)| self.units.get(gate).is_some_and(|g| flat_distance(g.pos, dest) <= on_gate))
+        on_any_gate(&self.gate_centres(), dest)
+    }
+
+    /// The centres of the paired gates, for [`on_any_gate`].
+    pub(crate) fn gate_centres(&self) -> Vec<Vec3> {
+        self.gate_pairs().into_iter().filter_map(|(gate, _)| self.units.get(gate).map(|g| g.pos)).collect()
     }
 
     /// Craft flying their last leg onto a paired gate: `(craft, gate, partner)`. Asked before

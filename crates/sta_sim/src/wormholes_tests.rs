@@ -1553,3 +1553,94 @@ fn no_craft_waits_in_a_gate_for_a_free_exit_spot() {
         }
     }
 }
+
+/// Armada II family: craft standing at a gate do not push another's goal off it (read from the executable, static), so a
+/// ship and a formation ordered onto it go in. Before: the goal moved beside the gate, and the ship stopped there.
+#[test]
+fn a_craft_standing_at_a_gate_does_not_move_the_goal_of_one_bound_for_it() {
+    let far = (6000, 6000);
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let fake = db_of(profile, false);
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for w in fake.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for mut u in fake.units().cloned() {
+            if u.odf == "fx_cruiser" {
+                (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(20));
+            }
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap());
+        for count in [1, 3] {
+            let tag = format!("{profile:?}, {count} ships");
+            let (mut sim, a, b) = world_of(&db, &[(0, 0), far], &[]);
+            for other in [a, b] {
+                sim.despawn(other, None);
+            }
+            let cruiser = db.key("fx_cruiser").unwrap();
+            // Its circle and a mover's cover the gate.
+            let parked = sim.spawn_def(cruiser, PlayerId(1), v(30, 50), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            let ships: Vec<_> = (0..count).map(|i| sim.spawn_def(cruiser, PlayerId(1), v(-1200, i * 150), (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
+            let order = Order::Move { units: ships.clone(), to: v(0, 0), queue: false, mode: Some(crate::command::MoveMode::Formation) };
+            sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) }]);
+            let lead = sim.groups.of_entity(ships[0]).map_or(ships[0], |g| g.leader);
+            let mut through = std::collections::BTreeSet::new();
+            for _ in 0..60 * 60 {
+                let out = sim.step(&[]);
+                through.extend(out.events.iter().filter_map(|e| match e {
+                    SimEvent::WormholeTransported { craft, .. } => Some(*craft),
+                    _ => None,
+                }));
+            }
+            assert!(through.contains(&lead), "{tag}: the ship bound for the gate did not go in");
+            assert!(!through.contains(&parked), "{tag}: the parked craft went in");
+        }
+    }
+}
+
+/// Craft that come out of a gate on top of each other, or inside a station, do not stay that way.
+#[test]
+fn craft_out_of_a_crowded_gate_come_apart_and_clear_a_station() {
+    let far = (6000, 6000);
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        for station in [false, true] {
+            let fake = db_of(profile, false);
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons().cloned() {
+                b = b.weapon(w);
+            }
+            for mut u in fake.units().cloned() {
+                if u.odf == "fx_cruiser" {
+                    (u.radius, u.build_radius) = (Fixed::from_int(40), Fixed::from_int(40));
+                }
+                b = b.unit(u);
+            }
+            // It covers every exit spot.
+            let mut fort = UnitDef::new("fx_fort", "starbase");
+            (fort.hull, fort.radius, fort.movement) = (Fixed::from_int(100_000), Fixed::from_int(900), sta_content::MoveStats::STATIC);
+            let db = Arc::new(b.unit(fort).build().unwrap());
+            let (mut sim, a, b) = world_of(&db, &[(0, 0), far], &[]);
+            for other in [a, b] {
+                sim.despawn(other, None);
+            }
+            if station {
+                sim.spawn_def(db.key("fx_fort").unwrap(), PlayerId(1), v(far.0 + 100, far.1), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            }
+            let cruiser = db.key("fx_cruiser").unwrap();
+            let ships: Vec<_> = (0..4).map(|i| sim.spawn_def(cruiser, PlayerId(1), v(-900, i * 120), (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
+            let orders: Vec<_> = ships.iter().zip(1..).map(|(&id, seq)| move_order(PlayerId(1), seq, vec![id], v(0, 0))).collect();
+            sim.step(&orders);
+            for _ in 0..180 * 30 {
+                sim.step(&[]);
+            }
+            let at: Vec<Vec3> = ships.iter().map(|&id| sim.unit(id).unwrap().pos).collect();
+            for (i, &p) in at.iter().enumerate() {
+                let tag = format!("{profile:?}, station {station}, ship {i} of {:?}", at.iter().map(|p| p.to_f32()).collect::<Vec<_>>());
+                assert!(flat_distance(p, v(far.0, far.1)) < Fixed::from_int(2500), "{tag}: not through");
+                assert!(at[..i].iter().all(|&q| flat_distance(p, q) > Fixed::from_int(60)), "{tag}: still on top of another");
+                assert!(!station || flat_distance(p, v(far.0 + 100, far.1)) > Fixed::from_int(900), "{tag}: still inside the station");
+            }
+        }
+    }
+}

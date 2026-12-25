@@ -113,6 +113,8 @@ the two objects' full bounding radii added together.
   behind and flies its own point back takes the plain move-goal rule on it.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
+- A craft ordered onto a wormhole gate keeps the gate as its goal, whatever
+  stands there.
 - A goal on the straight line from the craft through the object's centre is
   left as it is, as in the original; a goal exactly at the centre is left as
   it is too (STA64's choice: the original's result is undefined there).
