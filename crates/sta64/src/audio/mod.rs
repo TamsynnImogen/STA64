@@ -376,6 +376,7 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
 /// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
 /// ([`Doppler::in_game_time`]), so a camera sweep shifts more in a slower game and not at all in a paused one, and
 /// Fleet Operations 4 lowers the listener ([`mixer::listener_height`]); the velocity is the camera's own.
+#[allow(clippy::too_many_arguments)]
 fn sync_listener(
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     time: Option<Res<Time<Real>>>,
