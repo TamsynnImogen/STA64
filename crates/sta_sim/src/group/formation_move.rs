@@ -249,6 +249,9 @@ impl Sim {
                     }
                     _ => slot_point,
                 };
+                // A place beyond the map's limits is moved onto the map before the follower steers at it
+                // (read from the executable, static, Armada II).
+                let slot_point = self.confinement.active_volume(u).map_or(slot_point, |v| v.check(slot_point, true).position);
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
 
