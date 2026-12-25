@@ -30,7 +30,7 @@ use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry};
 use crate::input::hover::HoverReadout;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
-use crate::ui::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::ui::profile::UiProfile;
 use crate::viewer::Mounted;
 

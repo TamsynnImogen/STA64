@@ -380,7 +380,7 @@ pub struct EndBanner;
 pub(crate) struct MatchOutcome<'w> {
     link: Option<Res<'w, SimLink>>,
     mission: Option<Res<'w, mission_host::MissionRun>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
 }
 

@@ -340,9 +340,9 @@ pub(super) fn visible_enemy(
 
 impl Sim {
     /// The attacks on units that lost their crew since the last call ([`rules::a_lost_crew_ends_a_humans_attack`]).
-    /// A human's end. One that goes on has lost the target it was ordered or picked for: a craft's becomes an attack
-    /// without a target, which goes for a living enemy in reach and else stays on the derelict
-    /// ([`Self::keeps_derelict`]); a station, which has no scripted orders, does the same in
+    /// A human's let go of it ([`Self::lose_targets`]). One that goes on has lost the target it was ordered or picked
+    /// for too: a craft's becomes an attack without a target, which goes for a living enemy in reach and else stays on
+    /// the derelict ([`Self::keeps_derelict`]); a station, which has no scripted orders, does the same in
     /// [`Self::stations_leave_derelicts`]. Called after every order and at the end of the tick, so an order given on a unit
     /// that is a derelict already stands.
     pub(crate) fn end_attacks_on_lost_crews(&mut self) {
@@ -360,12 +360,36 @@ impl Sim {
                 self.a2_computer_seat(unit.owner) || derelicts.exempt(&db, unit, &rule)
             })
         });
-        self.end_attacks(&ended);
+        self.lose_targets(&ended);
         for id in go_on {
             if self.units.get(id).is_some_and(|unit| unit.kind == EntityKind::Craft) {
                 self.scripted.attack_on_without_a_target(id);
             }
         }
+    }
+
+    /// The attacks of `ids` lost their target. Each ends, or goes on without one ([`Self::attack_goes_on`]).
+    pub(crate) fn lose_targets(&mut self, ids: &[EntityId]) {
+        self.end_attacks(ids);
+        for &id in ids {
+            if self.attack_goes_on(id) {
+                self.scripted.attack_on_without_a_target(id);
+            }
+        }
+    }
+
+    /// Whether the attack of `id`, which has just lost its target, goes on without one
+    /// ([`rules::an_attack_outlives_its_target`]); the next order step takes another enemy or ends it. Not one of a
+    /// freighter or a missile, whose controllers have attacks of their own, nor of a craft with a queued course, which
+    /// flies on (STA64's choice, not measured). A station needs none: it shoots from where it stands either way.
+    pub(crate) fn attack_goes_on(&self, id: EntityId) -> bool {
+        let Some(db) = self.content.as_deref().filter(|db| rules::an_attack_outlives_its_target(db.profile())) else { return false };
+        self.units.get(id).filter(|u| u.kind == EntityKind::Craft).and_then(|u| db.unit(u.def)).is_some_and(|def| {
+            !def.miner
+                && crate::movement::approach::engages_alone(db, def)
+                && !self.runs_missile_controller(db, id)
+                && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty())
+        })
     }
 
     /// A computer's station that attacks a derelict goes over to the best living enemy in reach, else the nearest,
@@ -472,7 +496,7 @@ impl Sim {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
-                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t))
+                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))
                 {
                     pick = Some(t.id);
                     break;
@@ -481,7 +505,7 @@ impl Sim {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t))).map(|t| t.id);
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| t.id);
                     if pick.is_some() {
                         break;
                     }
@@ -492,7 +516,17 @@ impl Sim {
             }
         }
         for (u, t) in orders {
-            self.weapons.set_attack(u, t);
+            self.attack_own_pick(u, t);
+        }
+    }
+
+    /// The idle unit `id` attacks `enemy`, which it picked itself. A craft's such attack is watched where an
+    /// attack without a target is (`watchdog`): the engine gives an idle craft the same order.
+    pub(crate) fn attack_own_pick(&mut self, id: EntityId, enemy: EntityId) {
+        self.weapons.set_attack(id, enemy);
+        let watched = self.content.as_deref().is_some_and(|db| rules::an_attack_outlives_its_target(db.profile()));
+        if watched && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft) {
+            self.watchdog.picked(id, enemy);
         }
     }
 

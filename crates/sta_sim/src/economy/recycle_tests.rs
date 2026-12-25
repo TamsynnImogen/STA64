@@ -646,3 +646,64 @@ fn hook_recycle_takes_the_owners_computer_factor() {
         assert!(recycle_ticks_for(profile, hard(), 50, station).abs_diff(150) <= 2, "{profile:?}: computer factor only");
     }
 }
+
+/// The unit places round a yard a test sends its ship from.
+const SIDES: [(i32, i32); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+
+/// Armada II family: a yard whose shield outline lies off its origin, its class radius (the longest half axis) above and
+/// below the hull circle, takes a ship from every side, a nimble one and one that turns so slowly that steering ends its
+/// approach far outside the gap.
+#[test]
+fn a_yard_with_an_offset_outline_takes_a_ship_from_every_side() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (hull, axes) in [(260, [90.0, 60.0, 200.0]), (120, [90.0, 60.0, 200.0])] {
+            for turn in [2.0, 0.15] {
+                let d = db_profile(profile, |u| match u.odf.as_str() {
+                    "fx_yard" => {
+                        (u.radius, u.build_radius) = (Fixed::from_int(hull), Fixed::from_int(200));
+                        u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                            centre: Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::from_int(-60) },
+                            axes: Vec3::from_f32(axes),
+                        });
+                    }
+                    "fx_cruiser" => {
+                        (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45));
+                        u.movement = sta_content::MoveStats::from_f32(100.0, 1.0, turn, 1.0, 0.2);
+                    }
+                    _ => {}
+                });
+                for (x, z) in SIDES {
+                    let mut w = world(Arc::clone(&d), 1200);
+                    w.sim.units.get_mut(w.ship).unwrap().pos = v(1200 * x, 1200 * z);
+                    let yard = w.yard;
+                    assert!(!rejected(&w.order(vec![w.ship], Some(yard))));
+                    let taken = (0..90 * sta_core::TICK_HZ).any(|_| {
+                        w.sim.step(&[]);
+                        w.sim.unit(w.ship).is_none()
+                    });
+                    assert!(taken, "{profile:?}, hull {hull}, turn {turn}, from ({x}, {z}): at {:?}", w.sim.unit(w.ship).map(|u| u.pos.to_f32()));
+                }
+            }
+        }
+    }
+}
+
+/// The gap to a station is measured from the middle of its outline, less both class radii.
+#[test]
+fn the_gap_to_a_station_is_measured_from_its_outlines_middle() {
+    let d = db_profile(Profile::Sta2Classic, |u| match u.odf.as_str() {
+        "fx_yard" => {
+            (u.radius, u.build_radius) = (Fixed::from_int(260), Fixed::from_int(200));
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                centre: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(-60) }, axes: Vec3::from_f32([90.0, 60.0, 200.0]),
+            });
+        }
+        "fx_cruiser" => (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45)),
+        _ => {}
+    });
+    for (z, gap) in [(1000, 1060 - 245), (-1000, 940 - 245)] {
+        let w = world(Arc::clone(&d), z);
+        let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
+        assert!((crate::avoid::surface_gap(&d, ship, yard) - Fixed::from_int(gap)).abs() < Fixed::from_f64(0.01), "{z}");
+    }
+}

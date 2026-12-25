@@ -32,11 +32,15 @@ use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::input::orders::{Aim, GroundAt};
 use crate::input::select::{Drag, Targetable, unit_under_where};
 use crate::map::{MapBrowser, MapSeat};
+use crate::shared::run::EditorOpen;
 use crate::sim_link::{CommandQueue, ContentRes, Selection, SelectionChanged, SimLink};
 use crate::ui::hud::HudState;
 use crate::ui::notices::{Notice, Severity};
 use crate::ui::theme::{ButtonClicked, Checkbox, Dropdown, TextField};
 use crate::viewer::Mounted;
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub(crate) use crate::shared::run::play_mode;
 
 #[derive(Message)]
 pub(crate) struct OpenMap(pub String);
@@ -128,10 +132,6 @@ enum Shortcut {
     Back,
     Cancel,
     CycleTeam(i8),
-}
-
-pub(crate) fn play_mode(editing: Option<Res<Editing>>) -> bool {
-    editing.is_none()
 }
 
 pub(crate) fn canvas_input_free(editing: Option<Res<Editing>>) -> bool {
@@ -265,6 +265,7 @@ impl Plugin for EditorPlugin {
 fn clear(mut commands: Commands) {
     commands.remove_resource::<EditorLoad>();
     commands.remove_resource::<Editing>();
+    commands.remove_resource::<EditorOpen>();
     commands.remove_resource::<Document>();
     commands.remove_resource::<AuthoredIds>();
     commands.remove_resource::<AuthoringRun>();
@@ -316,6 +317,7 @@ fn load_map(
             browser.dirty = true;
             // Hold tick zero before the map builder publishes the link.
             commands.init_resource::<Editing>();
+            commands.init_resource::<EditorOpen>();
         }
         return;
     }
@@ -338,6 +340,7 @@ fn load_map(
         }
     }
     commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
+    commands.insert_resource(EditorOpen);
     commands.remove_resource::<EditorLoad>();
     next.set(AppState::InGame);
 }
@@ -380,8 +383,10 @@ pub(crate) fn toggle_key(
     if let Some(playing) = editing {
         link.set_fog_lifted(playing.previous_fog);
         commands.remove_resource::<Editing>();
+        commands.remove_resource::<EditorOpen>();
     } else {
         commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
+        commands.insert_resource(EditorOpen);
     }
     selection.0.clear();
     changed.write(SelectionChanged);

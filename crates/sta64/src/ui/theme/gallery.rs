@@ -162,7 +162,7 @@ fn switch_profile(
             && *profile != p
         {
             *profile = p;
-            *theme = p.theme();
+            *theme = crate::ui::theme::Theme::from(p);
         }
     }
 }

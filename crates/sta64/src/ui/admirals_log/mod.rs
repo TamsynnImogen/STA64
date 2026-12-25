@@ -12,7 +12,7 @@ use sta_content::ContentDb;
 use sta_sim::{PlayerId, SimEvent, WorldView};
 
 use crate::app::{AppState, GameSet};
-use crate::sim_link::{ContentRes, SimLink};
+use crate::sim_link::{ContentRes, SimLink, StepSim, SteppedTicks};
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
@@ -115,7 +115,7 @@ fn start(
     content: Option<Res<ContentRes>>,
     mounted: Option<Res<crate::viewer::Mounted>>,
     net: Option<Res<crate::game::net_match::NetGame>>,
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     authoring: Option<Res<crate::editor::AuthoringRun>>,
 ) {
     log.dialog = None;
@@ -388,6 +388,21 @@ fn forget_art(mounted: Option<Res<crate::viewer::Mounted>>, mut art: ResMut<stoc
     if mounted.is_some_and(|m| m.is_changed()) { art.clear(); }
 }
 
+/// The log follows every tick the link ran this frame.
+fn follow_ticks(mut ticks: ResMut<SteppedTicks>, mut log: ResMut<AdmiralsLog>, content: Option<Res<ContentRes>>) {
+    if ticks.0.is_empty() {
+        return;
+    }
+    let ticks = std::mem::take(&mut ticks.0);
+    let Some(content) = content else { return };
+    if !log.has_current() {
+        return;
+    }
+    for tick in ticks {
+        log.observe(&tick.before, &tick.after, &tick.events, &content.0);
+    }
+}
+
 pub(crate) struct AdmiralsLogPlugin;
 
 impl Plugin for AdmiralsLogPlugin {
@@ -398,6 +413,8 @@ impl Plugin for AdmiralsLogPlugin {
             .add_systems(Update, (forget_art, stock::press_art).in_set(GameSet::Ui))
             .add_systems(OnEnter(AppState::InGame), start)
             .add_systems(OnExit(AppState::InGame), finish)
+            .init_resource::<SteppedTicks>()
+            .add_systems(Update, follow_ticks.in_set(GameSet::SimLink).after(StepSim))
             // On Escape the pause menu must see that its overlay still owns the key.
             .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog).after(crate::game::flow::leave_keys))
             .add_systems(Update, draw.in_set(GameSet::Ui).after(input));

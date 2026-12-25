@@ -40,7 +40,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
             .disable::<bevy::log::LogPlugin>(),
     );
     configure_sets(&mut app);
-    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(profile).insert_resource(profile.theme()).insert_resource(UiScale(size.y as f32 / 1080.0));
+    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(profile).insert_resource(crate::ui::theme::Theme::from(profile)).insert_resource(UiScale(size.y as f32 / 1080.0));
     if let Some(vfs) = vfs {
         app.insert_resource(crate::viewer::Mounted(vfs));
     }
@@ -49,7 +49,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
     let camera = app
         .world_mut()
-        .spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::Custom(profile.theme().panel), ..default() }, RenderTarget::from(target.clone()), Msaa::Off))
+        .spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::Custom(crate::ui::theme::Theme::from(profile).panel), ..default() }, RenderTarget::from(target.clone()), Msaa::Off))
         .id();
     app.insert_resource(CaptureCamera(camera));
     app.add_plugins(GalleryPlugin).add_systems(Update, aim_roots.before(GameSet::Ui));

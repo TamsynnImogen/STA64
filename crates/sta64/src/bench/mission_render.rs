@@ -84,6 +84,9 @@ use crate::frontend::campaign::{Campaigns, StartMission};
 use crate::game::mission_host::{MissionHandle, MissionLaunch};
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::launch_options::{MissionRenderOpts as Opts, Triggers};
+
 /// Sim ticks a frame runs before `--fast-until` (the clock's own cap per frame).
 pub const FAST_TICKS: u32 = AnimClock::MAX_TICKS_PER_FRAME;
 /// Frames the picture is held still before it is captured: pipelines, textures and the UI
@@ -96,89 +99,13 @@ const PROMPT_FRAMES: u32 = 4;
 /// Frames a mission may take to start (front end, loading) before the run gives up.
 const START_FRAMES: u64 = 20_000;
 
-/// The kinds of presentation events that dump a frame (`--dump-on`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Triggers {
-    pub shot: bool,
-    pub cineractive: bool,
-    pub bridge: bool,
-    pub movie: bool,
-    pub fade: bool,
-    pub title: bool,
+/// Where the dumps go when `--frame-dir` gives no folder: `mission-frames/<stem>-<unix secs>`
+/// in the user data directory.
+pub fn default_dir(opts: &Opts) -> Option<PathBuf> {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    crate::platform::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", opts.mission)))
 }
 
-impl Triggers {
-    pub fn parse(list: &str) -> Result<Triggers, String> {
-        let mut t = Triggers::default();
-        for w in list.split(',').map(str::trim).filter(|w| !w.is_empty()) {
-            match w {
-                "shot" => t.shot = true,
-                "cineractive" => t.cineractive = true,
-                "bridge" => t.bridge = true,
-                "movie" => t.movie = true,
-                "fade" => t.fade = true,
-                "title" => t.title = true,
-                "all" => t = Triggers { shot: true, cineractive: true, bridge: true, movie: true, fade: true, title: true },
-                other => return Err(format!("--dump-on {other} (shot, cineractive, bridge, movie, fade, title or all)")),
-            }
-        }
-        Ok(t)
-    }
-}
-
-/// `--mission-render` and its options.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Opts {
-    /// The mission's map stem, as the campaign lists it.
-    pub mission: String,
-    /// The scripted player (a playthrough plan file).
-    pub plan: Option<PathBuf>,
-    pub dump_on: Triggers,
-    /// Sim seconds to dump at.
-    pub dump_at: Vec<f64>,
-    pub dump_every: Option<u32>,
-    /// Sim seconds run at [`FAST_TICKS`] a frame.
-    pub fast_until: f64,
-    /// Sim seconds after which the run ends (default: when the mission has ended).
-    pub stop_at: Option<f64>,
-    /// `--keep-alive <label,..>`: a test aid, not play. These labelled units of the map are made
-    /// immortal (they keep one hull point) when the mission is in game, for a plan that plays the
-    /// script's steps but cannot win its fights. The aid is logged in `plan.jsonl`.
-    pub keep_alive: Vec<String>,
-}
-
-/// The flags [`Opts::set`] reads; each takes a value.
-pub const FLAGS: [&str; 8] = ["--mission-render", "--plan", "--dump-on", "--dump-at", "--dump-every", "--fast-until", "--stop-at", "--keep-alive"];
-
-impl Opts {
-    /// One flag and its value.
-    pub fn set(&mut self, flag: &str, value: Option<&str>) -> Result<(), String> {
-        let v = value.ok_or_else(|| format!("{flag} needs a value"))?;
-        let secs = |v: &str| v.parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 0.0).ok_or_else(|| format!("{flag} {v} (needs seconds)"));
-        match flag {
-            "--mission-render" => self.mission = v.to_ascii_lowercase(),
-            "--plan" => self.plan = Some(PathBuf::from(v)),
-            "--dump-on" => self.dump_on = Triggers::parse(v)?,
-            "--dump-at" => {
-                self.dump_at = v.split(',').map(|s| secs(s.trim())).collect::<Result<_, _>>()?;
-                self.dump_at.sort_by(f64::total_cmp);
-            }
-            "--dump-every" => self.dump_every = Some(v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("{flag} {v} (needs a frame count)"))?),
-            "--fast-until" => self.fast_until = secs(v)?,
-            "--stop-at" => self.stop_at = Some(secs(v)?),
-            "--keep-alive" => self.keep_alive = v.split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
-            other => return Err(format!("{other} is not a mission render flag")),
-        }
-        Ok(())
-    }
-
-    /// Where the dumps go when `--frame-dir` gives no folder: `mission-frames/<stem>-<unix secs>`
-    /// in the user data directory.
-    pub fn default_dir(&self) -> Option<PathBuf> {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        crate::platform::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", self.mission)))
-    }
-}
 
 /// The front end's campaigns as a player's start loads them (the converted missions of the user
 /// data mounted), with every mission open and no progress read or written: a render run leaves

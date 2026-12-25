@@ -37,7 +37,7 @@ use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
 use bevy::prelude::*;
 
-use crate::ui::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::ui::profile::UiProfile;
 use crate::viewer::Mounted;
 

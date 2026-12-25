@@ -409,7 +409,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(profile)
         .insert_resource(crate::input::hover::HoveredUnit(hover))
-        .insert_resource(profile.theme())
+        .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin {
             table: Some("gui_federation.spr".into()), ..default()
@@ -629,7 +629,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
             let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
             assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
-            if count == 2 { assert!(height <= profile.theme().micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
             assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
             assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
             eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
@@ -960,7 +960,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert_eq!(visibility,if expected.is_some() {Visibility::Inherited} else {Visibility::Hidden});
         if expected.is_some() {
             let expected_colour=if *field==super::infobar::InfoBarField::Name {
-                stock.colour("infoTextColor").unwrap_or_else(|| profile.theme().text)
+                stock.colour("infoTextColor").unwrap_or_else(|| crate::ui::theme::Theme::from(profile).text)
             } else if *field==super::infobar::InfoBarField::Crew {crew_tint.unwrap()}
             else {stock.colour(&format!("{key}_color")).or_else(|| stock.colour(if *field==super::infobar::InfoBarField::Energy {"specialEnergyIconColor"} else {"systemIconHealthyColor"})).unwrap_or(Color::srgb(0.0,1.0,0.0))};
             assert_eq!(colour,expected_colour,"{label}: InfoBar {key} tint");
@@ -1362,7 +1362,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
         let selection = hud_feed.selected.clone();
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(UiProfile::Armada2)
-            .insert_resource(UiProfile::Armada2.theme())
+            .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
             .insert_resource(Mounted(vfs))
             .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit: Default::default(), fit_scale: false, log: false })
@@ -1572,7 +1572,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
         let selection = hud_feed.selected.clone();
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(UiProfile::Armada1)
-            .insert_resource(UiProfile::Armada1.theme())
+            .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
             .insert_resource(palette)
             .insert_resource(Mounted(vfs))
             .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
@@ -1753,7 +1753,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
     configure_sets(&mut app);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(UiProfile::Armada1)
-        .insert_resource(UiProfile::Armada1.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
@@ -1870,7 +1870,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     let selection = hud_feed.selected.clone();
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(UiProfile::Armada1)
-        .insert_resource(UiProfile::Armada1.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
         .insert_resource(strings)
         .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
@@ -2046,7 +2046,7 @@ fn installed_titles_render_on_gpu() {
     };
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed VFS");
-        let theme = profile.theme();
+        let theme = crate::ui::theme::Theme::from(profile);
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -2171,7 +2171,7 @@ fn installed_refit_hud_labels_on_gpu() {
             app.insert_resource(ClearColor(Color::BLACK))
                 .insert_resource(profile)
                 .insert_resource(crate::input::hover::HoveredUnit(None))
-                .insert_resource(profile.theme())
+                .insert_resource(crate::ui::theme::Theme::from(profile))
                 .insert_resource(Mounted(vfs))
                 .insert_resource(HudConfig { gui: None, aspect: size.x as f32 / size.y as f32, fit: env_fit(), fit_scale: false, log: false })
                 .insert_resource(UiScale(size.y as f32 / 1080.0))

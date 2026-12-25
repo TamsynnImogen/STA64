@@ -1332,7 +1332,7 @@ mod tests {
         app.update();
         let old_root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();
         let progress = app.world().resource::<LoadProgress>().fraction();
-        let stock = crate::ui::profile::UiProfile::FleetOps.theme();
+        let stock = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
         *app.world_mut().resource_mut::<Theme>() = stock.clone();
         app.update();
         let root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();

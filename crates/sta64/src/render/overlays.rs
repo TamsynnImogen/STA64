@@ -524,7 +524,7 @@ fn count(mut counts: ResMut<OverlayCounts>, q: Query<&Overlay>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::sprite_font::SpriteText;
+    use crate::render::sprite_font::SpriteText;
     use crate::app::configure_sets;
     use crate::render::units::{LocalPlayer, add_view_systems};
     use crate::sim_link::SimLinkPlugin;

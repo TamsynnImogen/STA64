@@ -74,7 +74,7 @@ use bevy::window::PrimaryWindow;
 
 use super::notices::{TipBox, TipText, tip_style};
 use super::profile::UiProfile;
-use super::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle};
+use super::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
 use super::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
 use crate::viewer::Mounted;
@@ -178,13 +178,6 @@ pub fn measure_wrapped(fonts: &SpriteFonts, canvas: &StockTextCanvas, px: f32, t
 /// The wrap width in the HUD's layout units (what the text style carries).
 pub fn wrap_logical(hud: Vec2) -> f32 {
     TIP_WRAP_UNITS * hud.x / STOCK_SPACE.x
-}
-
-/// The one condition for the stock tooltip: the Armada II look, the stock font rule of the mounted
-/// install and a stock HUD on screen. Everything else (STA64's own HUD, Fleet Operations, Dominion War,
-/// other installs, no HUD) keeps the plain box and the name-only unit tooltip.
-pub fn stock_tip(profile: Option<&UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
-    profile == Some(&UiProfile::Armada2) && fonts.is_some_and(|f| f.stock_family) && canvas.is_some_and(|c| c.0.is_some())
 }
 
 /// Whether the box is laid out by the stock rule this frame (the plain placement then stands down).
