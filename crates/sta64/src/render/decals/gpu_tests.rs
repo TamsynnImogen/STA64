@@ -1,6 +1,6 @@
 //! Optional windowless proof with original synthetic hulls, art and font.
 use super::*;
-use crate::ui::sprite_font::{GlyphEntry, Page, SpriteFont};
+use crate::render::sprite_font::{GlyphEntry, Page, SpriteFont};
 use bevy::{
     camera::RenderTarget,
     render::{

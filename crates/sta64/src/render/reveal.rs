@@ -28,7 +28,7 @@ use crate::app::GameSet;
 use crate::game::net_match::NetGame;
 use crate::input::keys::{Action, KeyBindings};
 use crate::sim_link::SimLink;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 
 /// Which layers the player has lifted (`true` = lifted). Local to this client, never saved.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]

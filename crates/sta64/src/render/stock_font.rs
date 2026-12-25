@@ -32,7 +32,7 @@
 
 use bevy::prelude::*;
 
-use crate::ui::hud::stock::layout::HudFit;
+use crate::shared::settings::HudFit;
 
 /// The font file stem prefix of the role sets (`<prefix><size>`, lower case). Read from data.
 pub const STOCK_FONT_PREFIX: &str = "fontfinal4_";

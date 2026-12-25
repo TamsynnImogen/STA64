@@ -39,8 +39,8 @@ use crate::input::select::ControlGroups;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
 use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text};
-use crate::ui::stock_font::StockRole;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text};
+use crate::render::stock_font::StockRole;
 
 /// The backing behind the digit: the info panel's own backing, solid (INTERIM; the original's tint is not established).
 pub const BACKING: Color = Color::BLACK;

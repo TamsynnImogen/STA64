@@ -7,7 +7,7 @@ use bevy::math::UVec2;
 use sta_assets::Rgba;
 use sta_vfs::Vfs;
 
-use crate::ui::sprite_font::{SpriteFont, read_fonts, texel_rect};
+use crate::render::sprite_font::{SpriteFont, read_fonts, texel_rect};
 
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_WIDTH: u32 = 4096;
@@ -194,7 +194,7 @@ fn font_stem(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::sprite_font::{GlyphEntry, Page};
+    use crate::render::sprite_font::{GlyphEntry, Page};
 
     #[test]
     fn unicode_font_names_do_not_require_ascii_byte_boundaries() {

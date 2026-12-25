@@ -20,8 +20,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-static REGULAR: &[u8] = include_bytes!("../../../assets/ui/font-regular.bin");
-static BOLD: &[u8] = include_bytes!("../../../assets/ui/font-bold.bin");
+static REGULAR: &[u8] = include_bytes!("../../assets/ui/font-regular.bin");
+static BOLD: &[u8] = include_bytes!("../../assets/ui/font-bold.bin");
 
 const GLYPH_BYTES: usize = 40;
 const KERN_BYTES: usize = 12;

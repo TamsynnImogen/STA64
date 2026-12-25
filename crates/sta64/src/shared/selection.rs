@@ -15,6 +15,11 @@ pub struct ControlGroups {
     pub(crate) last_tap: Option<(f64, usize)>,
 }
 
+/// The armed pick takes patrol waypoints, so the waypoint key lays points now. Written by `ui::hud`; the icon mode
+/// (`render::strategic`), which shares the key, reads it at the press.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatrolPick(pub bool);
+
 /// Whether a unit can be picked at all: not while it is dying.
 pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
     let flags = unit.flags;
