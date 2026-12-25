@@ -12,7 +12,7 @@
 //! - frames repeat run to run (the bench clock).
 //!
 //! Needs a real GPU and an install, so it is opt-in: it prints `SKIP` and passes unless
-//! `STA64_GPU_TESTS=1` and `STA64_TEST_INSTALL` (and optionally `STA64_TEST_MOD`) are set; `sta64`
+//! `STA64_GPU_TESTS=1` and `STA64_TEST_A2_STOCK_INSTALL` are set; `sta64`
 //! exits 77 without a hardware adapter and the test skips. Frames stay in a temporary directory
 //! (kept with `STA64_KEEP_FRAMES=1`, printed), never in the repository.
 
@@ -294,11 +294,8 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU frame tests");
         return;
     }
-    let Ok(install) = std::env::var("STA64_TEST_INSTALL") else {
-        eprintln!("SKIP: STA64_TEST_INSTALL names no install");
-        return;
-    };
-    let active_mod = std::env::var("STA64_TEST_MOD").ok().filter(|m| !m.is_empty());
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
+    let (install, active_mod) = (found.root_string(), found.active_mod);
     let Some((dir, stock)) = frames("stock", &install, active_mod.as_deref(), "stock") else { return };
     let again = frames("again", &install, active_mod.as_deref(), "stock").unwrap().1;
     assert!(stock == again, "frames differ between runs under the bench clock");

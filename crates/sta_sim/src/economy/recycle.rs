@@ -371,7 +371,12 @@ impl Sim {
                     }
                 }
             };
-            let next = left.map(|t| t.saturating_sub(1));
+            // The craft counts the time down and the yard starts and ends the work, each in its own update.
+            let skipped = |id| self.specials.update_skipped(db.profile(), id, self.clock);
+            let next = match job.yard.is_some_and(skipped) {
+                true if job.left.is_none() => None,
+                yard => left.map(|t| if skipped(id) { t } else { t.saturating_sub(1).max(Tick::from(yard)) }),
+            };
             if next == Some(0) {
                 done.push(id);
             }

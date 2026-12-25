@@ -37,8 +37,6 @@ mod media;
 mod render;
 mod shared;
 mod ui;
-#[cfg(test)]
-mod testsupport;
 mod viewer;
 
 use app::LaunchConfig;
@@ -230,7 +228,7 @@ pub fn run(mut cfg: LaunchConfig) {
         app.add_plugins(bench::mission_render::offscreen(plugins, frame_size))
             .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO));
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && bench::frames::is_software_adapter(info.device_type, &info.name)
+            && shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             std::process::exit(bench::frames::NO_ADAPTER);

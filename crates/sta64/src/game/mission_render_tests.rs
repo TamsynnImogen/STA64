@@ -165,7 +165,7 @@ fn with_a_gpu_each_dump_writes_its_frame() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let _gpu = crate::bench::frames::gpu_serial();
+    let _gpu = sta_testkit::gpu_serial();
     let dir = temp_dir("mission-render-gpu");
     let plan = dir.join("plan.lua");
     std::fs::write(&plan, PLAN).unwrap();

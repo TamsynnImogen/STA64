@@ -1073,6 +1073,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         // Appended in the development format: the teams of effect objects that are gone.
         out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
+        // Appended in the development format: running shield charges.
+        out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
         // Appended in the development format: the points of group moves' files on each craft's way.
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
@@ -1943,6 +1945,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: running shield charges.
+        let (ordnance_rows, rest): (crate::specials::ordnance_effects::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         // Appended in the development format: the points of group moves' files on each craft's way.
         let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
@@ -2232,6 +2240,8 @@ impl Sim {
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
         specials.restore_probes(probe_rows, content.as_deref()).ok_or_else(|| corrupt("probe torpedoes"))?;
+        specials.ordnance = crate::specials::ordnance_effects::State::from_rows(ordnance_rows, content.as_deref())
+            .ok_or_else(|| corrupt("ordnance effects"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))

@@ -2003,7 +2003,7 @@ mod tests {
             panic!("STA64_GPU_TESTS=1 is set but there is no render adapter");
         };
         eprintln!("GPU adapter: {} ({:?})", adapter.name, adapter.device_type);
-        if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+        if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
             eprintln!("SKIP: hardware adapter unavailable ({})", adapter.name);
             return;
         }
@@ -2045,13 +2045,13 @@ mod tests {
         assert!(near(at(16, 80), [0, 100, 100]), "cyan tint on a yellow texel: {:?}", at(16, 80));
     }
 
-    /// With `STA64_TEST_INSTALL` (a mounted install): every `mapSprite` and `mapIcon` key of its
+    /// With an install variable (docs/GATED_TESTS.md): every `mapSprite` and `mapIcon` key of its
     /// definitions names a sprite of the install's sprite table whose texture decodes, and at
     /// least one icon, one nebula with a sprite and one belt with a sprite (the map's static
     /// layers) must have been seen. Skips without an install.
     #[test]
     fn install_map_sprite_and_icon_keys_resolve_through_the_sprite_table() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

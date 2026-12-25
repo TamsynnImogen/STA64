@@ -1407,7 +1407,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the shield cap test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1419,7 +1419,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }
@@ -1595,12 +1595,12 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
 // Install
 // ---------------------------------------------------------------------------------------------
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): the default shield-hit model resolves and loads, the radius of its
+/// With an install variable (docs/GATED_TESTS.md): the default shield-hit model resolves and loads, the radius of its
 /// database is positive and every vertex lies within it of the box centre, its texture is mounted and its
 /// flipbook is an animation of the sprite table. Skips without an install.
 #[test]
 fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_database_radius() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

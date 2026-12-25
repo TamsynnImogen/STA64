@@ -65,7 +65,7 @@ fn a_triangle_beside_the_origin_is_measured_to_its_edge() {
 
 #[test]
 fn a2_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
-    let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
     let art = sta_content::layered::cfg_h(&vfs, "ART_CFG.h").unwrap();
     let name = art.raw("STARFIELD_GEOMETRY_NAME").unwrap();
@@ -112,7 +112,7 @@ fn a2_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
 /// cube; the ODF is not read.
 #[test]
 fn the_new_background_form_loads_the_named_cube() {
-    let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
     let art = sta_content::layered::cfg_h(&vfs, "ART_CFG.h").unwrap();
     let name = art.raw("STARFIELD_GEOMETRY_NAME").unwrap().to_owned();

@@ -1395,13 +1395,13 @@ mod tests {
         assert!(app.world().get::<EventAnim>(node).unwrap().trigger == Trigger::Idle);
     }
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every model's tracks, ambient
+    /// With an install variable (docs/GATED_TESTS.md): every model's tracks, ambient
     /// or event. Stock ships' open-ended tracks are bay doors and arms, so the
     /// listing is printed (run with `--nocapture`) and the check is that such tracks
     /// exist and that no event track is on a planet, nebula or field.
     #[test]
     fn install_lists_tracks_as_ambient_or_event() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
@@ -1481,12 +1481,12 @@ mod tests {
         assert!(bad.is_empty(), "scenery tracks classed as events: {bad:?}");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): which units' ambient tracks the `animation`
+    /// With an install variable (docs/GATED_TESTS.md): which units' ambient tracks the `animation`
     /// key and class hold back, listed per gate (run with `--nocapture`). On Armada and Armada II
     /// stock the mining stations are among them: their cycle tracks rest until a freighter docks.
     #[test]
     fn install_lists_gated_ambient_tracks() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

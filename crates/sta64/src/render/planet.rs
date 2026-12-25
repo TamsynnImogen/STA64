@@ -183,6 +183,24 @@ pub struct PlanetBody {
     radius: f32,
 }
 
+#[allow(dead_code)] // Read by `map`'s frame test only.
+impl PlanetBody {
+    /// How many ground hemispheres it has.
+    pub fn hemispheres(&self) -> usize {
+        self.ground.len()
+    }
+
+    /// The name of its ground texture.
+    pub fn ground_name(&self) -> &str {
+        &self.ground_name
+    }
+
+    /// The ground's radius.
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+}
+
 /// Whether the Stock look is the one drawing planets. Apps without the profile resources (the front end's
 /// own frame app) draw the Refit look, as `profile::ProfileEffects::implementation` falls back.
 fn stock_scenery(profile: Option<&RenderProfile>, effects: Option<&ProfileEffects>) -> bool {
@@ -849,6 +867,12 @@ impl CityRaces {
         Self::from_loader(races, sta_content::Profile::detect(vfs), &mut |name, version| index.load(vfs, name, version))
     }
 
+    /// The ODF stems of the races with cities, in name order.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn stems(&self) -> impl Iterator<Item = &str> {
+        self.by_stem.keys().map(String::as_str)
+    }
+
     pub fn get(&self, race: &str) -> Option<&CityRace> {
         let n = race.trim().to_ascii_lowercase();
         self.by_stem.get(&n).or_else(|| self.by_key.get(&n))
@@ -988,6 +1012,14 @@ pub struct PlanetCities {
     painted: Option<(String, u32)>,
 }
 
+impl PlanetCities {
+    /// The population the lights are drawn at.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn drawn_population(&self) -> f32 {
+        self.drawn.pop
+    }
+}
+
 /// Alloc arrays by texture name (`PD_ECFRalloc1`), `None` for a miss. Cleared when the mount changes.
 #[derive(Default)]
 struct AllocCache(std::collections::HashMap<String, Option<AllocArray>>);
@@ -1021,17 +1053,9 @@ fn alloc_image(a: &AllocArray, data: Vec<u8>) -> Image {
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
-        ..alloc_filter()
+        ..ImageSamplerDescriptor::linear()
     });
     img
-}
-
-fn alloc_filter() -> bevy::image::ImageSamplerDescriptor {
-    #[cfg(test)]
-    if gpu::NEAREST.load(std::sync::atomic::Ordering::Relaxed) {
-        return bevy::image::ImageSamplerDescriptor::nearest();
-    }
-    bevy::image::ImageSamplerDescriptor::linear()
 }
 
 /// Each frame: give a tagged planet its two city layers, step what is drawn toward the colony and paint the layers.
@@ -1184,10 +1208,6 @@ fn update_cities(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "planet_gpu.rs"]
-mod gpu;
 
 #[cfg(test)]
 mod tests {

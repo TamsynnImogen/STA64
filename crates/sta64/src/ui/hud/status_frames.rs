@@ -117,7 +117,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         );
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let cfg = std::env::var("STA64_TEST_CFG").expect("STA64_TEST_CFG");
@@ -316,7 +316,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         .expect("requested GPU test has no render adapter");
     eprintln!("status GPU adapter: {}", adapter.name);
     assert!(
-        !crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name),
+        !crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name),
         "requested hardware status test selected software adapter {}",
         adapter.name
     );

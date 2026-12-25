@@ -32,9 +32,10 @@
 //! Solids are tested by the shapes collision pushes craft off (`Obstacle::shape`: a station's
 //! shield outline in the Armada II family), with the contact tests collision and the planner use.
 //!
-//! Cost per tick: for each formation follower while its leader moves, two exact leg tests and a
-//! point test against every solid (`O(followers × solids)`, integer arithmetic), plus one point
-//! test per solid and group for the leader's exemptions. It reads the tick's collision solids,
+//! Cost per tick: for each formation follower while its leader moves, two leg tests and a point
+//! test against every solid (`O(followers × solids)`), plus one point test per solid and group for
+//! the leader's exemptions. A far solid costs a few integer comparisons and products; only near a
+//! shield outline do the tests take its square roots and divisions. It reads the tick's collision solids,
 //! which the step builds once anyway; nothing runs unless a formation group's leader moves. A filing
 //! follower whose leg is blocked plans it on the cached grid of its own body (SIM-23). A group
 //! move pays two point tests per shifted point and solid, once, when the order is given, and
