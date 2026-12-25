@@ -5935,9 +5935,9 @@ dependencies = [
  "image",
  "kira",
  "mlua",
- "naga",
  "png",
  "serde_json",
+ "sta64_render",
  "sta64_shared",
  "sta_ai",
  "sta_assets",
@@ -5955,6 +5955,26 @@ dependencies = [
  "sta_testkit",
  "sta_vfs",
  "winresource",
+]
+
+[[package]]
+name = "sta64_render"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "image",
+ "naga",
+ "sta64_shared",
+ "sta_assets",
+ "sta_bench",
+ "sta_bzn",
+ "sta_content",
+ "sta_core",
+ "sta_odf",
+ "sta_sim",
+ "sta_surface",
+ "sta_testkit",
+ "sta_vfs",
 ]
 
 [[package]]

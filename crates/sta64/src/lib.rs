@@ -30,13 +30,11 @@ mod input;
 mod map;
 mod mcp;
 mod media;
-mod render;
 mod ui;
 mod viewer;
-#[cfg(test)]
-mod import_guard;
 
-// The crate below, under the names its modules had here (ADR 0016 K5).
+// The crates below, under the names their modules had here (ADR 0016 K5).
+use sta64_render::render;
 use sta64_shared::{app, clock, engine, shared, sim_link};
 
 use app::LaunchConfig;

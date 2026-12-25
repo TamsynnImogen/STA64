@@ -264,7 +264,7 @@ mod tests {
         rs_files(&root.join("ui"), &mut files);
         rs_files(&root.join("frontend"), &mut files);
         // Text and picture code that `render` keeps for the UI.
-        files.extend(["gui_sprites.rs", "sprite_font.rs", "stock_font.rs", "ui_font.rs"].map(|f| root.join("render").join(f)));
+        files.extend(["gui_sprites.rs", "sprite_font.rs", "stock_font.rs", "ui_font.rs"].map(|f| root.join("../../sta64_render/src/render").join(f)));
         let mut report = vec![];
         for f in files {
             let rel = f
