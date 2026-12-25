@@ -259,3 +259,112 @@ impl HitRollRules {
         }
     }
 }
+
+/// What a transport and a boarding fight go by. One enum for several parts, because an engine does them together or
+/// not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Transporter {
+    /// The races' strengths alone, no key of the unit:
+    /// - every crewed craft or station may transport and be boarded, except a gemini duplicate;
+    /// - both sides of the fight count by their race's strength only;
+    /// - the range is centre to centre, and an enemy is open to boarders when its health pool is down;
+    /// - the carrier keeps its shields;
+    /// - the transport runs beside the carrier's orders: starting one ends nothing, and no other order ends it.
+    RacesOnly,
+    /// The keys of unit and race:
+    /// - a unit whose crew falls with its hits (`crew_loss_on_hit`) may transport, as `canCommandeer` and
+    ///   `canBeCommandeered` allow;
+    /// - each side counts by its unit's strength too, the defender with a factor on top;
+    /// - the range is surface to surface, and an enemy is open to boarders when its shields are down;
+    /// - the carrier's shields drop, if its class says so;
+    /// - the transport is an order: it ends the carrier's others, and another one ends it.
+    UnitAndRace,
+}
+
+impl Transporter {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S; that move, stop and attack do not end it is measured.
+            Profile::Sta1Classic => Self::RacesOnly,
+            // Measured in Armada II, but for the keys of the race: S. The hooks and Roots keep the routines: S.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::UnitAndRace,
+            Profile::Native => Self::UnitAndRace, // ours; reached only where a mod switches `crew_loss_on_hit` on
+        }
+    }
+}
+
+/// Whether a starbase taken by fighting boarders shows its new owner for a while what its old one sees.
+pub(crate) fn captured_starbase_shares_its_sight(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
+    }
+}
+
+/// What becomes of an order to an object without a controller (`aiName`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrdersWithoutController {
+    Taken,
+    Refused,
+    /// A mission script's cloak writes the object directly.
+    OnlyAScriptsCloak,
+}
+
+impl OrdersWithoutController {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::OnlyAScriptsCloak,
+            Profile::Sta1Classic => Self::Refused, // S; for a script's cloak: ?
+            Profile::Native => Self::Taken, // ours
+        }
+    }
+}
+
+/// How a dying craft moves on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DyingDrift {
+    /// It keeps its speed at first and coasts as a craft without power does.
+    KeepsSpeed,
+    /// Its speed is cut to its impulse speed at once and then decays.
+    CutAndDecays,
+}
+
+impl DyingDrift {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            Profile::Sta1Classic => Self::KeepsSpeed, // S
+            // The decay is measured at impulse speeds only; the cut stands in for the rest: interim.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::CutAndDecays,
+            Profile::Native => Self::CutAndDecays, // ours, not chosen
+        }
+    }
+}
+
+/// How shields a nebula or a cloak took away come back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShieldReturn {
+    /// The one health pool, on the first tick outside.
+    HealthPoolAtOnce,
+    /// After a short off-time and the craft's `shieldDelay`, or at once where that is zero. It is the craft's one
+    /// shield countdown: a hit or a boarding party starts it again, and it stands still while the shields could not
+    /// regenerate. A derelict's record waits for it to be crewed again.
+    AfterShieldDelay,
+    /// After a fixed wait, and only if the generator is on then.
+    AfterFixedWait,
+}
+
+impl ShieldReturn {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            Profile::Sta1Classic => Self::HealthPoolAtOnce, // measured, and S
+            Profile::Sta2Classic => Self::AfterShieldDelay, // the wait measured, the rest S
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::AfterShieldDelay, // S
+            Profile::Native => Self::AfterFixedWait, // interim, from one measurement in Armada II
+        }
+    }
+}

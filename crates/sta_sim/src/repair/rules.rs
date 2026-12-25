@@ -342,6 +342,20 @@ impl RetreatRules {
     }
 }
 
+// Orders to a ship in a priority repair.
+
+/// Whether Stop ends a priority repair; else the ship refuses it like every other order.
+pub(crate) fn stop_ends_a_priority_repair(profile: Profile) -> bool {
+    match profile {
+        // From its changelog.
+        Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        // ours
+        Profile::Native => false,
+    }
+}
+
 // Shields whose generator is off.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

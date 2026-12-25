@@ -28,3 +28,30 @@ fn each_game_gets_its_hit_roll() {
     assert_eq!(roll(|r| r.speed == SpeedShare::OfCombatSpeed), ARMADA_2_FAMILY);
     assert_eq!(roll(|r| r.reads_hit_chance_mod), [Fo4]);
 }
+
+#[test]
+fn each_game_gets_its_transporter() {
+    assert_eq!(games(|p| Transporter::of(p) == Transporter::RacesOnly), [Sta1Classic]);
+    assert_eq!(games(captured_starbase_shares_its_sight), ARMADA_2_FAMILY);
+}
+
+#[test]
+fn each_game_gets_its_objects_without_a_controller() {
+    let objects = |rule| games(|p| OrdersWithoutController::of(p) == rule);
+    assert_eq!(objects(OrdersWithoutController::Taken), [Native]);
+    assert_eq!(objects(OrdersWithoutController::Refused), [Sta1Classic]);
+    assert_eq!(objects(OrdersWithoutController::OnlyAScriptsCloak), ARMADA_2_FAMILY);
+}
+
+#[test]
+fn each_game_gets_its_dying_drift() {
+    assert_eq!(games(|p| DyingDrift::of(p) == DyingDrift::KeepsSpeed), [Sta1Classic]);
+}
+
+#[test]
+fn each_game_gets_its_shield_return() {
+    let shields = |rule| games(|p| ShieldReturn::of(p) == rule);
+    assert_eq!(shields(ShieldReturn::HealthPoolAtOnce), [Sta1Classic]);
+    assert_eq!(shields(ShieldReturn::AfterShieldDelay), ARMADA_2_FAMILY);
+    assert_eq!(shields(ShieldReturn::AfterFixedWait), [Native]);
+}

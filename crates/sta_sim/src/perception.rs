@@ -30,6 +30,13 @@ impl Sim {
         }
     }
 
+    /// Drops a perceived owner that has become the real one: only a differing one is kept and saved.
+    pub(crate) fn settle_perceived_owner(&mut self, id: EntityId) {
+        if self.units.get(id).is_some_and(|unit| self.perception.get(id) == Some(&unit.owner)) {
+            self.perception.remove(id);
+        }
+    }
+
     pub(crate) fn set_perceived_owner(&mut self, id: EntityId, to: PlayerId) -> bool {
         if !valid_destination(&self.players, to) {
             return false;

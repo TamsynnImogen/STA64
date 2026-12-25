@@ -1156,3 +1156,17 @@ fn a_landing_colony_ship_shrinks_in_the_view() {
     assert!(last < Fixed::ONE / Fixed::from_int(2), "near the surface the ship is drawn much smaller: {last:?}");
     assert!(sim.view().appearance.landing_scales.is_empty());
 }
+
+/// A colony ship whose pods fly, one that lands, or the planet changes sides.
+#[test]
+fn a_colonizing_ship_or_its_planet_changes_sides() {
+    use crate::snapshot::hand_over::Scene;
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    let pods = |s: &Sim| s.colonies.process(ship).is_some_and(|p| p.active);
+    Scene { what: "pods", units: &[ship, planet], state: &pods, ticks: [100, 60], after: 3 }.hand_over(sim.clone());
+    let landing = |s: &Sim| s.colonies.flights.is_landing(ship);
+    Scene { what: "landing", units: &[ship, planet], state: &landing, ticks: [3000, 40], after: 3 }.hand_over(sim);
+}
