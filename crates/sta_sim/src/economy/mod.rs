@@ -1115,6 +1115,10 @@ impl Economy {
             let Some(mut m) = self.miners.get(id).copied() else {
                 continue;
             };
+            // The station does the unloading, in its own update; a freighter on its way out flies by itself.
+            if m.phase == Phase::Unloading && self.docks.get(id).is_some_and(|t| t.motion != Some(DockMotion::Leaving) && world.paused.binary_search(&t.station).is_ok()) {
+                continue;
+            }
             let was = m.phase;
             let mut dock = None;
             // The work ended with no node to pick (not a record a script wrote).

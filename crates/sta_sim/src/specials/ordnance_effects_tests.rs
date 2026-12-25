@@ -23,7 +23,7 @@ fn files() -> Vec<(&'static str, String)> {
         // A craft takes orders only with a behaviour controller.
         ("mover", format!("{SHIP}aiName = \"{}\"\n", sta_content::Controller::Craft.ai_name())),
         ("ship_phys", "classLabel = \"physics\"\nimpulseSpeed = 100\ncombatSpeed = 100\n".to_owned()),
-        ("ball", "classLabel = \"u_ball_obj\"\nlifeTimer = 1\nweapon1 = \"make\"\n".to_owned()),
+        ("ball", "classLabel = \"u_ball_obj\"\nlifeTimer = 1\n".to_owned()),
         // Objects as mods write them: no hull, no controller, out of harm's way, and gone soon.
         ("orb", "classLabel = \"u_ball_obj\"\ninvincible = 1\nmaxSpecialEnergy = 60\nspecialEnergyRate = 0\nlifeTimer = 1\n".to_owned()),
         ("mote", "classLabel = \"u_ball_obj\"\ninvincible = 1\nlifeTimer = 0.2\n".to_owned()),

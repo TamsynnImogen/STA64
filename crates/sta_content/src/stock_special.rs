@@ -675,7 +675,8 @@ pub(crate) fn parse(
             shrink: 0,
             scale: Fixed::ONE,
         },
-        ("cannon", Some("utribeam")) => StockSpecial::Field {
+        // The beam makes the object, so the Fleet Operations cannon that fires one does it too.
+        ("cannon" | "cannonimp", Some("utribeam")) => StockSpecial::Field {
             kind: FieldKind::Ultritium,
             growth: ord.ticks("lifeSpan"),
             shrink: 0,

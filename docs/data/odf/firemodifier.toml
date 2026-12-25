@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Multiplier on weapon fire rate for affected objects"
 
 [support]
-status = { A1 = "yes", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Death chant and plasma overdrive classes (read case-insensitively; the class default is zero) in every game. STA64 treats absent as neutral (dormant; every shipped file sets them). Limit under all three hooks: ordnance a craft fires is complete, but an effect object (class `u_ball_obj`) fires no ordnance that drives a special effect in STA64 (#2573)."
+status = { A1 = "yes", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Death chant and plasma overdrive classes (read case-insensitively; the class default is zero) in every game. STA64 treats absent as neutral (dormant; every shipped file sets them). An effect object (class `u_ball_obj`) chants too, with an area launcher or a cannon that finds its own targets."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

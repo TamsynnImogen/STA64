@@ -10,7 +10,7 @@ use sta_content::weapon::OrdnanceEffect;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::a2::{give_shields, shield_room};
-use crate::Sim;
+use crate::{Sim, SimEvent};
 use crate::combat::ordnance_motion::{difference, length};
 use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
@@ -84,12 +84,24 @@ pub(crate) struct Shooter {
 }
 
 /// Where a shot lands.
-// The launch of the effect objects' weapons is its caller; without it only the tests are.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Landing {
     On(EntityId),
     At(Vec3),
+}
+
+/// A shot of the weapons step whose ordnance has an effect of its own. It acts in the same tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Landed {
+    pub shooter: Shooter,
+    pub weapon: ContentKey,
+    pub landing: Landing,
+}
+
+impl Landed {
+    pub(crate) fn new(shooter: &Entity, weapon: &sta_content::WeaponDef, landing: Landing) -> Landed {
+        Landed { shooter: Shooter { id: shooter.id, owner: shooter.owner }, weapon: weapon.key, landing }
+    }
 }
 
 fn craft(u: &Entity) -> bool {
@@ -98,7 +110,6 @@ fn craft(u: &Entity) -> bool {
 
 impl Sim {
     /// The shot of `weapon` that `shooter` fired lands. Returns whether it did anything; the shot is paid for either way.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn land_ordnance_effect(&mut self, db: &ContentDb, weapon: ContentKey, shooter: Shooter, landing: Landing) -> bool {
         let Some(effect) = db.weapon(weapon).and_then(|w| w.ordnance_effect.as_ref()) else { return false };
         let target = match landing {
@@ -127,8 +138,31 @@ impl Sim {
                 self.pause_craft_around(shooter, place, *radius, self.clock.saturating_add(*duration));
                 true
             }
+            OrdnanceEffect::DisableWeapons { duration } => {
+                let Some(target) = target.filter(|t| craft(t)).map(|t| t.id) else { return false };
+                let until = self.clock.saturating_add((*duration).max(1));
+                self.specials.disable_weapons_by(target, shooter.id, weapon, until);
+                true
+            }
             OrdnanceEffect::MakeObject { object } => {
                 place.zip(db.key(object)).is_some_and(|(place, class)| self.make_object(class, shooter.owner, place).is_some())
+            }
+        }
+    }
+
+    /// The hits among the events since `from` whose ordnance acts when it hits.
+    pub(crate) fn land_hit_effects(&mut self, db: &ContentDb, from: usize) {
+        let hits: Vec<_> = self.events[from..].iter().filter_map(|event| match *event {
+            SimEvent::Hit { by, target, weapon, .. }
+                if db.weapon(weapon).and_then(|w| w.ordnance_effect.as_ref()).is_some_and(|e| !e.at_once()) => Some((by, target, weapon)),
+            _ => None,
+        }).collect();
+        for (by, target, weapon) in hits {
+            let safe = self.units.get(target).is_none_or(|t| self.specials.phased(db, t))
+                || self.specials.stasis(target, self.clock) || self.specials.a2_invulnerable(target, self.clock);
+            if !safe {
+                let owner = self.units.get(by).map_or(PlayerId::SCRIPT, |u| u.owner);
+                self.land_ordnance_effect(db, weapon, Shooter { id: by, owner }, Landing::On(target));
             }
         }
     }

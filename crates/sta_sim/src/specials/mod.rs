@@ -63,6 +63,7 @@ mod a2;
 mod a1_support;
 pub(crate) mod automatic;
 pub(crate) mod ordnance_effects;
+pub(crate) use ordnance_effects::{Landed, Landing};
 pub(crate) mod probe;
 pub(crate) mod rules;
 pub(crate) mod weapon_hold;

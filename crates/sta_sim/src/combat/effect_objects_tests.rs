@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sta_content::def::{AreaVolley, CannonTargets};
 use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+use sta_content::weapon::OrdnanceEffect;
 use sta_content::{A2Effect, A2SpecialDef, A2Target, ClassLabel, ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
@@ -80,6 +81,12 @@ fn with_shared(db: Arc<ContentDb>) -> Sim {
 fn spawn(sim: &mut Sim, name: &str, owner: u8, x: i32) -> EntityId {
     let key = sim.content().unwrap().key(name).unwrap();
     sim.spawn_def(key, PlayerId(owner), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+}
+
+fn steps(sim: &mut Sim, count: usize) {
+    for _ in 0..count {
+        sim.step(&[]);
+    }
 }
 
 /// What `by` fires at over `ticks` steps, by step.
@@ -780,4 +787,225 @@ fn installed_effect_objects_fire_their_searching_cannons() {
         eprintln!("{profile:?}: {} of {} cannons fire, silent: {silent:?}", cannons.len() - silent.len(), cannons.len());
         assert!(silent.len() < cannons.len(), "{profile:?}");
     }
+}
+
+/// `launcher` with an ordnance that has an effect of its own. It keeps its damage, which does nothing.
+fn with_effect(mut launcher: WeaponDef, effect: OrdnanceEffect) -> WeaponDef {
+    launcher.ordnance_effect = Some(effect);
+    launcher
+}
+
+/// A game with [`ball`] and its `weapon`, a craft with shields, a moon and the object `made`, which lives 200 ticks.
+fn effect_sim(profile: Profile, weapon: WeaponDef, change: impl FnOnce(&mut UnitDef)) -> Sim {
+    let mut object = ball(Some(200), &weapon);
+    change(&mut object);
+    let mut craft = UnitDef::new("craft", "craft");
+    craft.hull = Fixed::from_int(1000);
+    craft.shields.max = Fixed::from_int(400);
+    let mut moon = UnitDef::new("moon", "moon");
+    moon.hull = Fixed::from_int(100);
+    let mut burst = launcher("areamissile");
+    (burst.odf, burst.refire) = ("second".into(), 1000);
+    let mut made = ball(Some(200), &burst);
+    made.odf = "made".into();
+    with(ContentDb::builder().profile(profile).features(profile.features())
+        .unit(object).unit(craft).unit(moon).unit(made).weapon(weapon).weapon(burst).build().unwrap())
+}
+
+fn count(sim: &Sim, name: &str) -> usize {
+    let key = sim.content().unwrap().key(name).unwrap();
+    sim.units.iter().filter(|u| u.def == key).count()
+}
+
+/// The effect comes in the tick of the shot; nothing flies, nothing is hit, and the ordnance's damage does nothing.
+#[test]
+fn an_effect_objects_pause_holds_the_enemies_around_its_target() {
+    for profile in FAMILY {
+        for class in ["areamissile", "areacannon"] {
+            let pause = OrdnanceEffect::Pause { radius: Fixed::from_int(50), duration: 30 };
+            let mut sim = effect_sim(profile, with_effect(launcher(class), pause), |_| {});
+            let object = spawn(&mut sim, "ball", 0, 0);
+            let (ally, enemy, near, away) = (spawn(&mut sim, "craft", 2, 110), spawn(&mut sim, "craft", 1, 100), spawn(&mut sim, "craft", 1, 140), spawn(&mut sim, "craft", 1, 900));
+            let events = sim.step(&[]).events;
+            assert!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object)), "{profile:?} {class}");
+            assert_eq!([ally, enemy, near, away].map(|id| sim.specials.stasis(id, sim.clock)), [false, true, true, false], "{profile:?} {class}");
+            let hits = (0..20).flat_map(|_| sim.step(&[]).events).chain(events).filter(|e| matches!(e, SimEvent::Hit { .. })).count();
+            assert_eq!(hits, 0, "{profile:?} {class}: does damage");
+        }
+    }
+}
+
+#[test]
+fn an_effect_object_chants_at_its_target_and_charges_its_shields() {
+    for profile in FAMILY {
+        let chant = OrdnanceEffect::Chant { fire: Fixed::ONE, repair: Fixed::ONE, damage: Fixed::from_int(3), speed: Fixed::ONE, duration: 50 };
+        let mut sim = effect_sim(profile, with_effect(launcher("areamissile"), chant), |_| {});
+        spawn(&mut sim, "ball", 0, 0);
+        let ship = spawn(&mut sim, "craft", 0, 100);
+        let free = spawn(&mut sim, "craft", 0, 900);
+        steps(&mut sim, 1);
+        let db = sim.content().unwrap();
+        assert_eq!([ship, free].map(|id| sim.specials.a2_chant(&db, id, sim.clock).is_some()), [true, false], "{profile:?}");
+
+        let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::ShieldCharge { rate: Fixed::from_int(60) });
+        weapon.refire = 1000;
+        let mut sim = effect_sim(profile, weapon, |object| (object.special_energy_max, object.special_energy_rate) = (Fixed::from_int(5), Fixed::ZERO));
+        spawn(&mut sim, "ball", 0, 0);
+        let ship = spawn(&mut sim, "craft", 0, 100);
+        sim.units.get_mut(ship).unwrap().shields.now[0] = Fixed::from_int(10);
+        steps(&mut sim, 2);
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).expect("loads");
+        steps(&mut sim, 60);
+        // Its craft has no recharge of its own: what it gained is the object's whole pool.
+        assert_eq!(sim.units.get(ship).unwrap().shields.now[0], Fixed::from_int(15), "{profile:?}");
+    }
+}
+
+/// A made object stands at the target, belongs to the maker's team and fires from the next tick on.
+#[test]
+fn an_effect_object_makes_an_object_that_fires_in_its_turn() {
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::MakeObject { object: "made".into() });
+        weapon.refire = 1000;
+        let mut sim = effect_sim(profile, weapon, |_| {});
+        spawn(&mut sim, "ball", 0, 0);
+        let ship = spawn(&mut sim, "craft", 1, 100);
+        steps(&mut sim, 1);
+        let key = sim.content().unwrap().key("made").unwrap();
+        let made = sim.units.iter().find(|u| u.def == key).map(|u| (u.id, u.owner, u.pos.x)).expect("made");
+        assert_eq!((made.1, made.2), (PlayerId(0), Fixed::from_int(100)), "{profile:?}");
+        assert_eq!(fired(&mut sim, made.0, 5), [vec![Target::Entity(ship)], vec![], vec![], vec![], vec![]], "{profile:?}");
+        // One shot of the made object, and nothing for the making.
+        steps(&mut sim, 20);
+        assert_eq!(sim.units.get(ship).unwrap().shields.now[0], Fixed::from_int(390), "{profile:?}");
+        assert_eq!(count(&sim, "made"), 1, "{profile:?}");
+    }
+}
+
+/// An area cannon with nobody in reach fires at a point, and its object stands there.
+#[test]
+fn an_area_cannon_makes_its_object_at_a_point_too() {
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("areacannon"), OrdnanceEffect::MakeObject { object: "made".into() });
+        weapon.refire = 1000;
+        let mut sim = effect_sim(profile, weapon, |_| {});
+        let object = spawn(&mut sim, "ball", 0, 0);
+        let shots = fired(&mut sim, object, 1).concat();
+        let key = sim.content().unwrap().key("made").unwrap();
+        let places: Vec<_> = sim.units.iter().filter(|u| u.def == key).map(|u| Target::Point(u.pos)).collect();
+        assert_eq!(shots.len(), 1, "{profile:?}");
+        assert_eq!(places, shots, "{profile:?}");
+    }
+}
+
+/// A cannon that gains energy finds a moon in Roots: the object is made there, and the moon takes no harm.
+#[test]
+fn a_moon_is_a_place_for_an_object_in_roots() {
+    let mut weapon = with_effect(cannon(1), OrdnanceEffect::MakeObject { object: "made".into() });
+    (weapon.refire, weapon.shot_energy) = (1000, Fixed::from_int(-7));
+    weapon.cannon_targets.as_mut().unwrap().relation = 1;
+    let mut sim = effect_sim(Profile::Fo4, weapon, |_| {});
+    spawn(&mut sim, "ball", 0, 0);
+    let moon = spawn(&mut sim, "moon", 7, 60);
+    steps(&mut sim, 5);
+    assert_eq!(count(&sim, "made"), 1);
+    assert_eq!(sim.units.get(moon).unwrap().hull[0], Fixed::from_int(100));
+}
+
+/// Only Roots triggers an object's `special` launchers.
+#[test]
+fn only_roots_makes_an_object_with_a_special_launcher() {
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::MakeObject { object: "made".into() });
+        weapon.base.special = Some(true);
+        weapon.refire = 1000;
+        let mut sim = effect_sim(profile, weapon, |_| {});
+        spawn(&mut sim, "ball", 0, 0);
+        spawn(&mut sim, "craft", 1, 100);
+        steps(&mut sim, 3);
+        assert_eq!(count(&sim, "made"), usize::from(profile == Profile::Fo4), "{profile:?}");
+    }
+}
+
+/// An object that makes its own kind makes one generation a tick, however fast its weapon is.
+#[test]
+fn a_chain_of_objects_grows_by_one_generation_a_tick() {
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::MakeObject { object: "ball".into() });
+        weapon.refire = 1000;
+        let mut sim = effect_sim(profile, weapon, |_| {});
+        spawn(&mut sim, "ball", 0, 0);
+        spawn(&mut sim, "craft", 1, 100);
+        let grown: Vec<usize> = (0..5).map(|_| { steps(&mut sim, 1); count(&sim, "ball") }).collect();
+        assert_eq!(grown, [2, 3, 4, 5, 6], "{profile:?}");
+    }
+}
+
+/// A ship's own regular weapon with such an ordnance does the same.
+#[test]
+fn a_ships_regular_weapon_makes_its_object() {
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("cannon"), OrdnanceEffect::MakeObject { object: "made".into() });
+        (weapon.area_launcher, weapon.area_volley, weapon.refire) = (false, None, 1000);
+        let mut sim = effect_sim(profile, weapon, |object| {
+            (object.class, object.life, object.hull, object.odf) = (ClassLabel::new("craft"), None, Fixed::from_int(100), "ball".into());
+            object.sensor = Fixed::from_int(1000);
+        });
+        let ship = spawn(&mut sim, "ball", 0, 0);
+        let target = spawn(&mut sim, "craft", 1, 100);
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target }) }]);
+        steps(&mut sim, 100);
+        assert_eq!(count(&sim, "made"), 1, "{profile:?}");
+    }
+}
+
+/// A disruptor flies: its target's weapons go off when it hits. The object pays for the shot.
+#[test]
+fn an_effect_objects_disruptor_switches_weapons_off() {
+    use crate::command::Subsystem::Weapons;
+    for profile in FAMILY {
+        let mut weapon = with_effect(launcher("areacannon"), OrdnanceEffect::DisableWeapons { duration: 60 });
+        weapon.area_volley = Some(AreaVolley { max_targets: 1, hit_condition: 2 });
+        (weapon.class, weapon.damage) = (ClassLabel::new("myotron"), Fixed::ZERO);
+        (weapon.refire, weapon.shot_energy) = (1000, Fixed::from_int(7));
+        let mut sim = effect_sim(profile, weapon, |object| object.special_energy_rate = Fixed::ZERO);
+        let object = spawn(&mut sim, "ball", 0, 0);
+        let (ally, enemy) = (spawn(&mut sim, "craft", 0, 50), spawn(&mut sim, "craft", 1, 100));
+        steps(&mut sim, 20);
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).expect("loads");
+        let db = sim.content().unwrap();
+        let def = db.unit(sim.units.get(object).unwrap().def).unwrap();
+        assert_eq!(sim.specials.energy_left(object, def), Fixed::from_int(93), "{profile:?}");
+        let off = |sim: &Sim| [ally, enemy].map(|id| sim.specials.a2_held(id, Weapons, sim.clock));
+        assert_eq!(off(&sim), [false, true], "{profile:?}");
+        steps(&mut sim, 70);
+        assert_eq!(off(&sim), [false, false], "{profile:?}: for its time only");
+    }
+}
+
+/// Roots: the higher values of `hitCondition` choose for ordnance without damage too.
+#[test]
+fn hit_condition_chooses_whom_an_effect_objects_special_ordnance_reaches() {
+    use crate::command::Subsystem::Weapons;
+    // The missile's 3: own and allied craft with worn shields.
+    let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::ShieldCharge { rate: Fixed::from_int(60) });
+    (weapon.area_volley, weapon.refire) = (Some(AreaVolley { max_targets: 20, hit_condition: 3 }), 1000);
+    let mut sim = effect_sim(Profile::Fo4, weapon, |object| (object.special_energy_max, object.special_energy_rate) = (Fixed::from_int(20), Fixed::ZERO));
+    spawn(&mut sim, "ball", 0, 0);
+    let ships = [(0, 100), (0, 50), (1, 60)].map(|(owner, x)| spawn(&mut sim, "craft", owner, x));
+    for worn in [ships[0], ships[2]] {
+        sim.units.get_mut(worn).unwrap().shields.now[0] = Fixed::from_int(10);
+    }
+    steps(&mut sim, 60);
+    assert_eq!(ships.map(|id| sim.units.get(id).unwrap().shields.now[0]), [30, 400, 10].map(Fixed::from_int));
+
+    // The cannon's 7: own and allied craft.
+    let mut weapon = with_effect(launcher("areacannon"), OrdnanceEffect::DisableWeapons { duration: 60 });
+    (weapon.class, weapon.damage) = (ClassLabel::new("myotron"), Fixed::ZERO);
+    (weapon.area_volley, weapon.refire) = (Some(AreaVolley { max_targets: 20, hit_condition: 7 }), 1000);
+    let mut sim = effect_sim(Profile::Fo4, weapon, |_| {});
+    spawn(&mut sim, "ball", 0, 0);
+    let ships = [(0, 100), (1, 60)].map(|(owner, x)| spawn(&mut sim, "craft", owner, x));
+    steps(&mut sim, 20);
+    assert_eq!(ships.map(|id| sim.specials.a2_held(id, Weapons, sim.clock)), [true, false]);
 }

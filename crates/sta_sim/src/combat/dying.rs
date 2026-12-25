@@ -413,6 +413,12 @@ impl Sim {
         if self.dying.is_empty() {
             return Vec::new();
         }
+        // A paused craft stays in its dying phase.
+        for id in self.paused_updates() {
+            if let Some(row) = self.dying.rows.get_mut(id) {
+                row.ends = row.ends.saturating_add(1);
+            }
+        }
         let due: Vec<(EntityId, Option<EntityId>)> =
             self.dying.rows.iter().filter(|(_, r)| r.ends <= self.clock).map(|(id, r)| (id, r.by)).collect();
         let mut owners = Vec::new();
@@ -430,7 +436,8 @@ impl Sim {
         }
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
         let drift = self.content.as_deref().map_or(DyingDrift::CutAndDecays, |db| DyingDrift::of(db.profile()));
-        let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
+        let paused = self.paused_updates();
+        let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).filter(|id| paused.binary_search(id).is_err()).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
             let dock = self.economy.collision_dock_of(id);
