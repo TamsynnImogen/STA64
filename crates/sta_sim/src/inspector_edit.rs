@@ -145,6 +145,7 @@ impl Sim {
             if next.perception.get(id) == Some(&owner) {
                 next.perception.remove(id);
             }
+            next.part_with_old_side(id, owner);
             next.refresh_ship_upgrades();
         }
         if let Some(race) = properties.race.as_deref() {

@@ -183,7 +183,6 @@ impl Sim {
             self.despawn_removed(child);
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
-        self.weapons.ammunition.forget_markers(id);
         self.economy.cancel(self.content.as_deref(), &self.units, from, &[id]);
         self.movement.clear(id);
         self.leave_group(id);
@@ -202,17 +201,11 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.ferengi.register(db, unit);
         }
-        self.economy.remove_docks(id);
-        self.economy.remove_trade_entity(&mut self.units, id);
-        self.production.transfer_research_pods(&mut self.units, id, to);
+        self.part_with_old_side(id, to);
         // An ownership change clears the special-forces flag (SIM-58; read from the executable, static), and the
         // craft's scripted order goes with its old owner's.
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.colonies_craft_transferred(id);
-        self.transports.end(id);
-        self.recrew.remove(id);
-        self.repairs.remove_entity(id);
-        self.recycles.remove_entity(id);
         self.switches.edit(id, |s| s.special_forces = false);
         if previous_owner != to {
             if !planet && self.content.as_deref().is_some_and(sta_content::ContentDb::has_owner_variants)
@@ -228,6 +221,28 @@ impl Sim {
             self.team_changes.push(id);
         }
         true
+    }
+
+    /// The unit left its side for `to`: its pods go with it, and both leave the old side's business.
+    pub(crate) fn part_with_old_side(&mut self, id: EntityId, to: PlayerId) {
+        self.leave_old_side(id);
+        for pod in self.production.transfer_research_pods(&mut self.units, id, to) {
+            self.leave_old_side(pod);
+            self.settle_perceived_owner(pod);
+        }
+    }
+
+    /// Ends what ties a unit to others of the side it leaves: docks, trade routes, resupply, repairs,
+    /// recycling, crew transports and recrewing. A saved match is refused where one of them joins
+    /// two sides.
+    fn leave_old_side(&mut self, id: EntityId) {
+        self.weapons.ammunition.forget_markers(id);
+        self.economy.remove_docks(id);
+        self.economy.remove_trade_entity(&mut self.units, id);
+        self.transports.end(id);
+        self.recrew.remove(id);
+        self.repairs.remove_entity(id);
+        self.recycles.remove_entity(id);
     }
 
     /// A2FOODFVariants only exchanges live vessel classes of the same
@@ -252,7 +267,9 @@ impl Sim {
         let mut changes = std::mem::take(&mut self.owner_changes);
         for id in changes.drain(..) {
             let Some(unit) = self.units.get(id) else { continue };
+            // A craft warping in goes to the side that called it in when it lands (`warp_in`).
             if unit.hull[0] <= Fixed::ZERO || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some()
+                || self.warp_ins.contains(id)
                 || self.specials.temporarily_controlled_by(unit, self.clock).is_some()
             {
                 continue;
