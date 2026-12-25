@@ -157,7 +157,7 @@ impl OrientedQueue {
                     let p = sta_content::repair_geometry::scale_position(node.origin, d.scale);
                     ([f(p.x), f(p.y), f(p.z)], [f(node.axes[2].x), f(node.axes[2].y), f(node.axes[2].z)])
                 }
-                None => ([0.0, 0.0, 1.5 * f(d.radius)], [0.0, 0.0, 1.0]),
+                None => ([0.0, 0.0, 1.5 * f(d.class_radius())], [0.0, 0.0, 1.0]),
             };
         }
         match d.dock.as_ref().filter(|p| p.node.is_some()) {
@@ -173,7 +173,7 @@ impl OrientedQueue {
         let Some(d) = c.alive(self.station).and_then(|u| c.def(u)) else { return ([0.0; 3], [0.0; 3], [0.0; 3]) };
         let (mut at, dir) = self.berth(d);
         let back = |p: V3, by: f64| [p[0] - dir[0] * by, p[1] - dir[1] * by, p[2] - dir[2] * by];
-        let radius = f(d.radius);
+        let radius = f(d.class_radius());
         if dir.iter().any(|&x| x != 0.0) {
             // Bounded: a station radius is far below 25 x 10,000 units.
             for _ in 0..10_000 {
@@ -183,7 +183,7 @@ impl OrientedQueue {
                 at = back(at, 25.0);
             }
         }
-        let length: f64 = line.iter().filter_map(|&id| c.alive(id).and_then(|u| c.def(u))).map(|d| 2.0 * f(d.radius)).sum();
+        let length: f64 = line.iter().filter_map(|&id| c.alive(id).and_then(|u| c.def(u))).map(|d| 2.0 * f(d.class_radius())).sum();
         (dir, at, back(at, length))
     }
 }

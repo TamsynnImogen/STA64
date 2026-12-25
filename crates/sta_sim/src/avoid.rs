@@ -773,6 +773,49 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
 }
 
+/// The shape the Armada II family measures `d` by; no other game has it.
+fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option<sta_content::def::ShieldGeometry> {
+    d.shield_geometry.filter(|_| db.profile().is_armada2())
+}
+
+/// Where the engine keeps `e`: the Armada II family's object position is the middle of the shape the class radius is
+/// measured about ([`sta_content::def::ShieldGeometry::centre`], turned with the object; read from the executable,
+/// static), off [`Entity::pos`] by the shape's own offset. Another game, or a class without that shape: `pos`.
+///
+/// [`Entity::pos`]: crate::world::Entity::pos
+pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entity) -> Vec3 {
+    let shape = db.unit(e.def).and_then(|d| shield_shape(db, d));
+    let heading = if e.heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { e.heading };
+    shape.map_or(e.pos, |shape| {
+        let offset = crate::group::rotate_offset(shape.centre, heading);
+        Vec3 { x: e.pos.x + offset.x, y: e.pos.y, z: e.pos.z + offset.z }
+    })
+}
+
+/// How far `a` is from `b`, surface to surface: the distance between the two [`object_centre`]s less both class radii.
+/// The class radius, unlike the hull circle, does not contain the shape's offset.
+pub(crate) fn surface_gap(db: &sta_content::ContentDb, a: &crate::world::Entity, b: &crate::world::Entity) -> Fixed {
+    let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+    let (p, q) = (object_centre(db, a), object_centre(db, b));
+    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
+    let (dx, dz) = (d(p.x, q.x), d(p.z, q.z));
+    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
+    Fixed::from_bits(sq).sqrt() - radius(a) - radius(b)
+}
+
+/// Whether `u`, sent to the solid station `s` without a berth, is within `limit` of it ([`surface_gap`]) or as near as
+/// steering brings it ([`Sim::steer_around`] ends an order into a solid within the craft's deploy reach of the
+/// outline). The second half is STA64's own: without it a slow-turning craft, or one before a station whose outline
+/// is longer than its class radius, would wait for ever.
+pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity, limit: Fixed) -> bool {
+    surface_gap(db, u, s) <= limit || db.unit(u.def).zip(db.unit(s.def)).is_some_and(|(craft, station)| {
+        let shape = collision_shape(db, s, station);
+        let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
+            + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+        matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
+    })
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
@@ -780,8 +823,8 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
 /// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
-    let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())
-        .then_some(d.shield_geometry)
+    let outline = (e.kind == EntityKind::Station)
+        .then(|| shield_shape(db, d))
         .flatten()
         .and_then(|shield| station_outline(shield, e.pos, e.heading));
     if let Some(ellipse) = outline {
