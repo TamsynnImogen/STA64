@@ -8,12 +8,16 @@ sources:
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
+  - crates/sta_sim/src/combat/weapons/
+  - crates/sta_sim/src/combat/hit_condition.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/weapon/specials.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/specials/a2.rs
+  - crates/sta_sim/src/specials/a2/
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/a2_federation.rs
@@ -129,11 +133,42 @@ Part of [ODF files](../). The key table is on that page.
   these two classes read `maxTargets` and `hitCondition`. `maxTargets` caps the
   targets of one shot; without it the class's own built-in cap applies (not
   unlimited).
-  `hitCondition = 2` skips allies, `1` skips enemies, any other value skips
-  nobody, and neutral ships are never skipped. In the Armada II family the
-  weapon's target masks (`targetEnemyCraft` and its neighbours) still decide
-  which allies and enemies a special takes. Any other launcher ignores both
-  keys and takes every target it finds.
+  `hitCondition = 2` skips allies and `1` skips enemies; neutral ships pass
+  both, and `0` skips nobody, your own ships and stations included. In the
+  Armada II family the weapon's target masks (`targetEnemyCraft` and its
+  neighbours) do not limit whom such a special hits, and at `0` to `2` it hits
+  cloaked ships too; the masks still decide what the player can click where
+  `needTarget = 1`. Set `hitCondition = 2` on a harmful one to spare your own
+  side. An `areacannon` hits planets only with both `targetEnemyPlanets = 1` and
+  `targetEnemyPlanetsOnly = 1`, and then nothing else. Any other launcher ignores both keys and takes every
+  target it finds.
+
+  In the Armada II family such a special looks for its targets around its own
+  ship. With `needTarget = 1` the player still clicks a unit, but the click only
+  starts the launch: the clicked unit is hit only if the search finds it. The
+  `specialEnergyCost` is paid and the weapon reloads even when nobody is found.
+  In Fleet Operations and Roots both launchers ask
+  their `validTargets` of every unit they find.
+
+  From 3 up the value alone decides, whatever the target masks say, and neutral
+  ships are never hit. "Own" includes every ship of the caster's side.
+
+  | `hitCondition` | `areacannon` (Fleet Operations 3.x, 4 and Roots) | `areamissile` (Roots) |
+  |---|---|---|
+  | 3 | own, allied and enemy, not cloaked | own and allied with shields up but not full |
+  | 4 | own and allied, not cloaked | the same, with a damaged hull as well |
+  | 5 | enemy, not cloaked | own and allied with a damaged hull |
+  | 6 | own, allied and enemy | as 5 |
+  | 7 | own and allied | as 5 |
+  | 8 | enemy | as 5 |
+  | 9 and up | nobody | as 5 |
+  | negative | nobody | skips nobody |
+
+  "Not cloaked" leaves out a full cloak in Roots, and any cloak state, also one
+  still engaging or disengaging, in Fleet Operations 3.x and 4. The other
+  values take cloaked ships too. From 3 up the area cannon hits no enemy marked
+  invalid for its team. Stations count as ships throughout. Where the table
+  has no column for the profile, these values skip nobody.
 - **Containment breach** (`containbreach` ordnance, every game). On its first
   update with a target it switches that target's life support off for
   `specialValue` seconds, then removes itself: it acts at once, also from an
@@ -712,7 +747,7 @@ not a special (`special = 0`) and whose ordnance has
 `classLabel = "probetorpedo"` fires probes. When its shot timer (`shotDelay`)
 allows, it picks every craft and station within its `range` along each ground
 axis (a square around the carrier; not the carrier itself, up to `maxTargets`,
-skipping enemies with `hitCondition = 1` and allies with `hitCondition = 2`)
+past its `hitCondition` and `validTargets`, see the area launchers above)
 and fires one probe from the carrier at each.
 With none in reach it fires one probe at a point `range` away.
 

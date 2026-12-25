@@ -91,6 +91,36 @@ fn the_followers_reach_their_slots_when_the_leader_is_sent_elsewhere() {
     assert!(sim.unit(ids[0]).unwrap().pos.z.to_f32() < -1000.0, "the leader went its own way");
 }
 
+/// A queued move finds the leader and the ship next in line idle: both start it at once. The
+/// next in line is not sent to the group's old destination first.
+#[test]
+fn every_idle_ship_of_a_group_starts_a_queued_move_at_once() {
+    let (mut sim, ids) = formation();
+    let order = |seq, to, queue| Command {
+        player: PlayerId(1),
+        seq,
+        kind: CommandKind::Order(Order::Move { units: ids.clone(), to, queue, mode: Some(crate::command::MoveMode::Formation) }),
+    };
+    sim.step(&[order(2, v(3000, 200), false)]);
+    run(&mut sim, 30);
+    let group = sim.groups().of_entity(ids[0]).expect("one group");
+    let leader = group.leader;
+    let next = group.members.iter().filter(|m| m.entity != leader).min_by_key(|m| (m.rank, m.slot)).unwrap().entity;
+    let busy = ids.iter().copied().find(|&id| id != leader && id != next).unwrap();
+    for id in [leader, next] {
+        sim.units.get_mut(id).unwrap().target = None;
+        sim.movement.clear(id);
+    }
+    let to = v(0, -4000);
+    sim.step(&[order(3, to, true)]);
+    for id in [leader, next] {
+        assert!(gap(sim.unit(id).unwrap().target.unwrap(), to) < 1000.0, "{id:?} starts the queued move");
+    }
+    assert!(gap(sim.unit(busy).unwrap().target.unwrap(), v(3000, 200)) < 1000.0, "the busy ship flies on");
+    let queued = sim.movement.course(busy).unwrap().waypoints.last().copied().unwrap();
+    assert!(gap(queued, to) < 1000.0, "and flies the queued move after");
+}
+
 #[test]
 fn armada_one_forms_three_dimensional_clusters_and_uses_the_clicked_grid_cell() {
     let db = db(Profile::Sta1Classic);

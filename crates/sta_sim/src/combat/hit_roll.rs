@@ -222,8 +222,9 @@ pub fn variance_for(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> Fixe
 /// base value, must be exactly one. The Fleet Operations hooks (3.x, 4 and Roots alike) ask this for every weapon
 /// class in the engine's fire test, before reach, arc and line of fire and besides the target masks: the shot of
 /// a regular weapon, an ordered special and the computer's pick of a special go through it. The cursor and the
-/// acceptance of an order do not, nor do shots at a point and the units an area effect reaches (read from the
-/// hooks and the executable, static). Only those profiles' content carries the table.
+/// acceptance of an order do not, nor do shots at a point and the units a blast or a wave reaches. An area
+/// launcher (`areacannon`, `areamissile`) asks it of each unit its own search finds (the missile measured in
+/// Roots; the rest read from the hooks and the executable, static). Only those profiles' content carries the table.
 pub(crate) fn valid_target(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> bool {
     weapon.valid_targets.as_ref().is_none_or(|table| {
         let odf = db.unit(target.def).map_or("", |d| d.odf.as_str());

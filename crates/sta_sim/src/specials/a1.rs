@@ -211,29 +211,15 @@ pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
 
 /// Which units an area pick or a seeking special may take, by the caster's
 /// relation to each unit's owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pick {
+#[derive(Debug, Clone, Copy)]
+enum Pick<'a> {
     Enemy,
-    /// An area launcher's `hitCondition` 2: every owner but allies, neutrals included.
-    NotAlly,
-    /// `hitCondition` 1: every owner but enemies, neutrals included.
-    NotEnemy,
     /// Armada I and native mines: every owner except a mutual ally, so neutral owners
     /// and one-sided allies too (read from the executable, static; measured).
     NotConfirmedAlly,
-    Any,
-}
-
-impl Pick {
-    /// A launcher's `hitCondition`: 2 skips allies, 1 skips enemies, anything else filters
-    /// nothing; neutrals always pass (read from the executable, static).
-    fn from_condition(condition: u32) -> Self {
-        match condition {
-            1 => Pick::NotEnemy,
-            2 => Pick::NotAlly,
-            _ => Pick::Any,
-        }
-    }
+    /// By an area launcher's `hitCondition` ([`crate::combat::hit_condition`]); where it leaves a
+    /// target open, neutrals pass too (read from the executable, static).
+    Launcher(&'a WeaponDef, u32),
 }
 
 pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
@@ -961,7 +947,7 @@ impl Sim {
             }
             (Kind::EngineOverload | Kind::ShieldDisruptor, Target::None) => {
                 let targets =
-                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::from_condition(data.hit_condition));
+                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Launcher(w, data.hit_condition));
                 for target in targets.into_iter().take(data.limit as usize) {
                     if data.kind == Kind::EngineOverload {
                         self.specials
@@ -1031,22 +1017,30 @@ impl Sim {
         caster: EntityId,
         at: Vec3,
         radius: Fixed,
-        pick: Pick,
+        pick: Pick<'_>,
     ) -> Vec<EntityId> {
+        use crate::combat::hit_condition::{Condition, hit_condition, passes_over};
         let dip = Diplomacy::new(&self.players, &self.relations);
+        let cloaked = |t: &Entity| t.flags.contains(UnitFlags::CLOAKED);
         let mut targets: Vec<_> = self
             .units
             .iter()
             .filter(|t| {
                 t.id != caster
                     && eligible(t, db)
-                    && !t.flags.contains(UnitFlags::CLOAKED)
                     && match pick {
-                        Pick::Enemy => dip.is_enemy(owner, t.owner),
-                        Pick::NotAlly => dip.view(owner, t.owner) != Relation::Ally,
-                        Pick::NotEnemy => !dip.is_enemy(owner, t.owner),
-                        Pick::NotConfirmedAlly => !dip.confirmed_ally(owner, t.owner),
-                        Pick::Any => true,
+                        Pick::Enemy => !cloaked(t) && dip.is_enemy(owner, t.owner),
+                        Pick::NotConfirmedAlly => !cloaked(t) && !dip.confirmed_ally(owner, t.owner),
+                        Pick::Launcher(w, mode) => {
+                            let relation = dip.view(owner, t.owner);
+                            crate::combat::hit_roll::valid_target(db, w, t)
+                                && !passes_over(db.profile(), w, mode, relation, self.specials.cloak_state(t.id), self.invalid_targets.marked(t.id, owner))
+                                && match hit_condition(db, w, mode, relation, t) {
+                                    Condition::Skip => false,
+                                    Condition::Take => true,
+                                    Condition::Open => !cloaked(t),
+                                }
+                        }
                     }
                     && in_range(at, t.pos, radius)
             })

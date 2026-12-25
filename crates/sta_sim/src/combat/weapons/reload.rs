@@ -1,0 +1,267 @@
+//! Reload times: a weapon's first wait, the wait after a shot, the cannon's numbered cycle and the crew's factor.
+
+use super::*;
+
+/// A draw from the sim's RNG in [0, 1).
+pub(in crate::combat) fn draw(rng: &mut Rng) -> Fixed {
+    Fixed::from_bits((rng.next_u64() >> 32) as i64)
+}
+
+/// Whole ticks of `refire` ticks scaled by `factor`.
+pub(super) fn scaled(refire: u64, factor: Fixed) -> u64 {
+    let t = Fixed::from_int(refire.min(i32::MAX as u64) as i32) * factor;
+    (t.to_bits() >> 32).max(0) as u64
+}
+
+/// Ticks of initial reload (SIM-35). `initialShotDelayModifier` m: absent
+/// reads as -1 (the engine's default; stock has no such key), 0 -> none,
+/// m > 0 -> `shotDelay` x m, m < 0 -> U[0, -m) x `shotDelay`. Evidence: a
+/// special launcher measured on stock and Roots; for regular weapons the
+/// rule is read from the engine's code only (not measured).
+fn initial_reload(w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
+    if w.refire == 0 {
+        return 0;
+    }
+    let m = w.initial_shot_delay_modifier.unwrap_or(-Fixed::ONE);
+    if m == Fixed::ZERO {
+        0
+    } else if m > Fixed::ZERO {
+        scaled(w.refire, m)
+    } else {
+        scaled(w.refire, draw(rng) * -m)
+    }
+}
+
+/// Ticks until the weapon may shoot again: `shotDelay` and, under
+/// `weapon_shot_timing`, 0 to 5 % jitter from the sim's RNG unless the
+/// weapon sets `ignoreShotDelayEffects`. Apply the supplied multipliers before
+/// rounding to whole ticks.
+pub(crate) fn shot_reload(timing: bool, w: &sta_content::WeaponDef, factor: Fixed, rng: &mut Rng) -> u64 {
+    reload_delay(w.refire, timing && !w.ignore_shot_delay_effects, factor, rng)
+}
+
+pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
+    if jitter && delay > 0 {
+        let jitter = draw(rng) * Fixed::from_int(5) / Fixed::from_int(100);
+        scaled(delay, factor * (Fixed::ONE + jitter)).max(1)
+    } else if factor != Fixed::ONE {
+        scaled(delay, factor).max(1)
+    } else {
+        delay.max(1)
+    }
+}
+
+/// CannonImp and numbered point defence state. The idle timer starts when the
+/// reload reaches zero (read from the executable, static).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub(crate) struct CannonProgress {
+    pub(super) next: u32,
+    pub(in crate::combat) reset_at: Option<u64>,
+}
+
+impl CannonProgress {
+    pub(super) fn shot(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
+        reload_delay(self.next_delay(tick, cycle), jitter, factor, rng)
+    }
+
+    /// Only call for a committed shot. Each weapon class applies its own
+    /// timer policy to the returned base delay.
+    pub(in crate::combat) fn next_delay(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef) -> u64 {
+        if self.reset_at.is_some_and(|reset| tick >= reset) {
+            self.next = 0;
+        }
+        let index = self.next as usize;
+        let delay = cycle.delays[index];
+        self.next = u32::try_from(if index + 1 < cycle.delays.len() { index + 1 } else { cycle.repeat_at }).expect("ODF index");
+        delay
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cannon_cycle_uses_indexed_reloads_and_resets_after_ready_idle_time() {
+    let cycle = sta_content::def::CannonCycleDef { delays: vec![3, 6, 9], repeat_at: 1, ready_idle_reset: 8 };
+    let mut progress = CannonProgress::default();
+    let mut rng = Rng::new(1);
+    for (tick, delay) in [(0, 3), (3, 6), (9, 9), (18, 6), (31, 3)] {
+        assert_eq!(progress.shot(tick, &cycle, false, Fixed::ONE, &mut rng), delay);
+        progress.reset_at = Some(tick + delay + cycle.ready_idle_reset - 1);
+    }
+}
+
+/// The numbered `shotDelay#` cycle of a Fleet Operations cannon. The Evolution and Roots hooks replace
+/// the engine's shot-delay getter with the cycle; the 3.x hook keeps the stock getter, so its cannons fire
+/// at the first numbered delay (read from the hooks, static). Native keeps the cycle.
+pub(super) fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Option<&'a sta_content::def::CannonCycleDef> {
+    use sta_content::Profile;
+    weapon.cannon_cycle.as_ref().filter(|cycle| {
+        let supported = if weapon.kind == WeaponKind::PointDefence {
+            db.weapon_features(weapon).point_defense_cycles
+        } else {
+            matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4 | Profile::Native)
+        };
+        supported && cycle.repeat_at < cycle.delays.len()
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn cannon_cycle_runs_where_the_hook_replaces_the_shot_delay() {
+    use sta_content::Profile;
+    let mut gun = sta_content::WeaponDef::new("gun", "cannonimp", WeaponKind::Projectile);
+    gun.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 6], repeat_at: 0, ready_idle_reset: 0 });
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let db = ContentDb::builder().profile(profile).weapon(gun.clone()).build().unwrap();
+        let weapon = db.weapons().next().unwrap();
+        assert_eq!(fleet_ops_cycle(&db, weapon).is_some(), matches!(profile, Profile::FleetOps4 | Profile::Fo4 | Profile::Native), "{profile:?}");
+    }
+}
+
+impl Weapons {
+    pub(crate) fn set_crew_delay(&mut self, mut rows: Vec<(EntityId, Fixed)>) {
+        rows.sort_by_key(|r| r.0);
+        rows.dedup_by_key(|r| r.0);
+        self.crew_delay = rows;
+    }
+
+    /// Make a unit's mounts with their initial reload when any of its weapons
+    /// uses `weapon_shot_timing` and it has none yet.
+    pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
+        if self.mounts.get(id).is_some() {
+            return;
+        }
+        let timed = |hp: &sta_content::Hardpoint| {
+            db.weapon(hp.weapon.key)
+                // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
+                .filter(|w| w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some()))
+        };
+        if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
+            return;
+        }
+        let cycle_first = crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot;
+        let ready: Vec<Mount> = def
+            .hardpoints
+            .iter()
+            .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| {
+                // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
+                // effect objects); Native starts its cycle at the first delay.
+                match fleet_ops_cycle(db, w).filter(|_| cycle_first) {
+                    Some(cycle) => cycle.delays[0],
+                    None => initial_reload(w, rng),
+                }
+            })) })
+            .collect();
+        self.first_waits.extend(ready.iter().enumerate().filter(|(_, m)| m.ready > tick).map(|(i, m)| (id, i, m.ready)));
+        self.mounts.insert(id, ready);
+    }
+
+    /// The initial reloads of the mounts made since the last call, for the specials that keep their wait outside
+    /// the mounts ([`crate::Sim::seed_first_waits`]).
+    pub(crate) fn take_first_waits(&mut self) -> Vec<(EntityId, usize, u64)> {
+        std::mem::take(&mut self.first_waits)
+    }
+
+    /// The ticks left on the timer of the point defence at hardpoint `index` of `id` (tests).
+    #[cfg(test)]
+    pub(crate) fn pd_reload(&self, id: EntityId, index: usize) -> Fixed {
+        self.pd.reload(id, index)
+    }
+
+    pub(crate) fn delay_point_defence(&mut self, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        self.pd.delay(id, mount_count, index, delay);
+    }
+
+    pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        if index >= mount_count {
+            return;
+        }
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; mount_count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|mounts| mounts.get_mut(index)) {
+            mount.ready = mount.ready.max(tick).saturating_add(delay);
+        }
+    }
+
+    /// Carries a hardpoint's shot timer to a new unit's hardpoint. A Fleet Operations cannon also
+    /// passes the delay its timer counts down (the tick held here covers both), not its place in
+    /// the delay cycle or its target list: the new cannon starts its cycle at the first delay
+    /// (read from the hooks, static).
+    /// An old hardpoint without a timer is ready, and passes that on over the new weapon's
+    /// initial delay.
+    pub(crate) fn copy_preserved_mount(&mut self, old: EntityId, new: EntityId, from: usize, to: usize, mount_count: usize) {
+        let mount = self.mounts.get(old).and_then(|mounts| mounts.get(from)).copied().unwrap_or(Mount { ready: 0 });
+        if self.mounts.get(new).is_none() {
+            if mount.ready == 0 { return; }
+            self.mounts.insert(new, vec![Mount { ready: 0 }; mount_count]);
+        }
+        if let Some(slot) = self.mounts.get_mut(new).and_then(|mounts| mounts.get_mut(to)) { *slot = mount; }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mount_ready(&self, id: EntityId, index: usize) -> Option<u64> {
+        self.mounts.get(id).and_then(|mounts| mounts.get(index)).map(|mount| mount.ready)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cannon_progress(&mut self, id: EntityId, index: u8, next: u32) {
+        self.cannon_cycles.insert((id, index), CannonProgress { next, reset_at: None });
+        self.cannon_history.insert((id, index), vec![id]);
+    }
+}
+
+/// SIM-74 `crew_weapon_delay` (read from the stock Armada II executable, static; not
+/// measured): a unit's reload multiplier from its crew status. At or below its race's
+/// `crewYellowStatus` (engine default 0.5) a reload takes `weaponYellow` (3) times as long,
+/// at or below `crewRedStatus` (0.25) `weaponRed` (9) times; above both, 1. The crew
+/// status is crew over maximum, capped at 1. A unit without a crew maximum is never slowed.
+pub(crate) fn crew_delay_factor(repair: sta_content::RaceRepair, crew: [Fixed; 2]) -> Fixed {
+    let [now, max] = crew;
+    if max <= Fixed::ZERO {
+        return Fixed::ONE;
+    }
+    let fraction = Fixed::from_bits(((i128::from(now.to_bits().max(0)) << 32) / i128::from(max.to_bits())).min(1 << 32) as i64);
+    let mut factor = Fixed::ONE;
+    if fraction <= repair.crew_yellow_status.unwrap_or(Fixed::from_bits(1 << 31)) {
+        factor = repair.weapon_yellow.unwrap_or(Fixed::from_int(3));
+    }
+    if fraction <= repair.crew_red_status.unwrap_or(Fixed::from_bits(1 << 30)) {
+        factor = repair.weapon_red.unwrap_or(Fixed::from_int(9));
+    }
+    factor
+}
+
+impl crate::Sim {
+    /// The units whose reloads [`crew_delay_factor`] slows, when any weapon has the switch.
+    pub(crate) fn crew_weapon_delays(&self, db: &ContentDb) -> Vec<(EntityId, Fixed)> {
+        if !db.features().crew_weapon_delay && !db.weapons().any(|w| db.weapon_features(w).crew_weapon_delay) {
+            return Vec::new();
+        }
+        // Runs twice a tick over every crewed unit. A match has only a few races, and
+        // `race_repair_of` allocates for each lookup, so each race's rules are looked up
+        // once per call. The answer depends on the race string alone, so the memo is exact.
+        let mut repairs: Vec<(&str, sta_content::RaceRepair)> = Vec::new();
+        self.units
+            .iter()
+            .filter_map(|u| {
+                let crew = u.crew?;
+                // Every game slows only a class whose `crewCost` is not 0 (read from the
+                // executables, static); Native keeps STA64's crew-maximum test alone.
+                if db.profile() != sta_content::Profile::Native && db.unit(u.def).is_none_or(|d| d.crew == Fixed::ZERO) {
+                    return None;
+                }
+                let race = self.unit_race(u.id).unwrap_or("");
+                let repair = match repairs.iter().find(|(r, _)| *r == race) {
+                    Some(&(_, repair)) => repair,
+                    None => {
+                        let repair = db.rules().race_repair_of(race).unwrap_or_default();
+                        repairs.push((race, repair));
+                        repair
+                    }
+                };
+                let factor = crew_delay_factor(repair, crew);
+                (factor != Fixed::ONE).then_some((u.id, factor))
+            })
+            .collect()
+    }
+}

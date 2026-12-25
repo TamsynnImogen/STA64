@@ -11,6 +11,7 @@ pub mod dying;
 pub mod flight;
 pub(crate) mod fire_node;
 pub(crate) mod ordnance_motion;
+pub(crate) mod hit_condition;
 pub mod hit_roll;
 pub(crate) mod rules;
 pub mod invalid_target;

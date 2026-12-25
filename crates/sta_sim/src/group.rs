@@ -423,40 +423,40 @@ impl Groups {
         GroupId(next)
     }
 
-    /// Remove `id` from its group, if any. If the leader left, the lowest-rank
-    /// remaining member takes over (G9) and `Some((new_leader, dest))` is
-    /// returned for a `MoveMode::Formation` group so it takes over the stored
-    /// destination; pace speeds are recomputed (G7, G10). An empty group is dropped.
-    pub(crate) fn leave(
-        &mut self,
-        id: EntityId,
-        units: &Entities,
-        db: Option<&ContentDb>,
-    ) -> Option<(EntityId, Vec3)> {
-        let pos = self.groups.iter().position(|g| g.contains(id))?;
-        let g = &mut self.groups[pos];
-        if let Ok(idx) = g.members.binary_search_by_key(&id, |m| m.entity) {
-            g.members.remove(idx);
-        }
-        if g.members.is_empty() {
-            self.groups.remove(pos);
-            return None;
-        }
-        let mut takeover = None;
-        if g.leader == id {
-            let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
-            if let Some(db) = armada_one {
-                a1::elect_a1_leader(g, units, db);
-            } else {
-                g.elect_leader();
+    /// Remove `ids` from their groups. In a group whose leader left, the lowest-rank member that
+    /// stays takes over (G9); of a `MoveMode::Formation` group it is returned with the stored
+    /// destination, which it takes over too. Pace speeds are recomputed (G7, G10). An empty group
+    /// is dropped.
+    ///
+    /// Craft that leave together must be given together: one by one, the next of them would be
+    /// handed the destination just before it leaves itself.
+    pub(crate) fn leave(&mut self, ids: &[EntityId], units: &Entities, db: Option<&ContentDb>) -> Vec<(EntityId, Vec3)> {
+        let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
+        let mut takeovers = Vec::new();
+        self.groups.retain_mut(|g| {
+            let before = g.members.len();
+            g.members.retain(|m| !ids.contains(&m.entity));
+            if g.members.len() == before {
+                return true;
             }
-            if g.mode == MoveMode::Formation {
-                let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
-                takeover = Some((g.leader, leader_destination_target(g, leader_pos, armada_one.is_some())));
+            if g.members.is_empty() {
+                return false;
             }
-        }
-        g.recompute_pace(units);
-        takeover
+            if ids.contains(&g.leader) {
+                if let Some(db) = armada_one {
+                    a1::elect_a1_leader(g, units, db);
+                } else {
+                    g.elect_leader();
+                }
+                if g.mode == MoveMode::Formation {
+                    let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
+                    takeovers.push((g.leader, leader_destination_target(g, leader_pos, armada_one.is_some())));
+                }
+            }
+            g.recompute_pace(units);
+            true
+        });
+        takeovers
     }
 
     /// Tests: put follower `id` into solo mode (ADR 0011 G6) toward `to`.
@@ -1101,11 +1101,17 @@ impl Sim {
     /// Remove `id` from its group, and if a new leader takes over a formation
     /// group, give it the stored destination (G9).
     pub(crate) fn leave_group(&mut self, id: EntityId) {
-        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units, self.content.as_deref())
-            && formation_move::is_formation_move_profile(self.content.as_deref())
-            && let Some(u) = self.units.get_mut(new_leader)
-        {
-            u.target = Some(dest);
+        self.leave_groups(&[id]);
+    }
+
+    /// [`Sim::leave_group`] of the craft of one order, all at once: none of them takes over.
+    pub(crate) fn leave_groups(&mut self, ids: &[EntityId]) {
+        for (new_leader, dest) in self.groups.leave(ids, &self.units, self.content.as_deref()) {
+            if formation_move::is_formation_move_profile(self.content.as_deref())
+                && let Some(u) = self.units.get_mut(new_leader)
+            {
+                u.target = Some(dest);
+            }
         }
     }
 
@@ -1144,16 +1150,11 @@ impl Sim {
         // craft start moving immediately without forming a new group.
         let start_now = !queue || ids.iter().all(|&id| is_idle(self, id));
         if start_now {
-            for &id in ids {
-                self.leave_group(id);
-            }
+            self.leave_groups(ids);
         } else {
             // Queued move on a mixed batch: any idle craft starts now and leaves its old group.
-            for &id in ids {
-                if is_idle(self, id) {
-                    self.leave_group(id);
-                }
-            }
+            let idle: Vec<EntityId> = ids.iter().copied().filter(|&id| is_idle(self, id)).collect();
+            self.leave_groups(&idle);
         }
 
         let rules = self.group_rules();
@@ -1450,11 +1451,10 @@ impl Sim {
             | Order::Trade { units, .. } => units,
             Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
-        for &id in units {
-            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.leave_group(id);
-            }
-        }
+        let leaving: Vec<EntityId> = units.iter().copied()
+            .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
+            .collect();
+        self.leave_groups(&leaving);
     }
 
     /// The rows of [`crate::attrs::AttrsView::order_rows`]: each craft in a movement group, with
