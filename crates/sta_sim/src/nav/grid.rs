@@ -257,6 +257,13 @@ impl Spec {
         (a, b)
     }
 
+    /// No open cell costs less: every cost is one of these, or the dearest of several.
+    fn cheapest(&self) -> u32 {
+        let outside = self.area.map(|a| a.outside);
+        let hazards = self.hazards.iter().map(|h| h.cost);
+        outside.into_iter().chain(hazards).filter(|&c| c != BLOCKED).fold(self.default_cost, u32::min)
+    }
+
     /// What each cell costs before the solids block theirs: open space, off the map and in the
     /// hazards. The same for every body radius.
     fn open_costs(&self) -> Arc<[u32]> {
@@ -633,13 +640,11 @@ impl Grid {
     /// a cell needs, towards that cell first (A*). The goal itself may be blocked; nothing else
     /// blocked is entered.
     pub(crate) fn field(&self, goal: u32) -> Field {
-        // A blocked goal is left at the default cost.
-        let cheapest = self.cost.iter().filter(|c| **c != BLOCKED).fold(self.spec.default_cost, |a, &c| a.min(c));
-        let mut dist = vec![FAR; self.len()];
-        dist[goal as usize] = 0;
+        let mut dist = Costs(vec![0; self.len()]);
+        dist.set(goal, 0);
         let mut heap = RadixHeap::default();
         heap.push(0, goal);
-        Field { goal, start: goal, cheapest: u64::from(cheapest), dist, heap, done: false }
+        Field { goal, start: goal, cheapest: u64::from(self.spec.cheapest()), dist, heap, done: false }
     }
 
     /// One search step: settle the next cell of `field` and relax its moves. False when the
@@ -652,7 +657,7 @@ impl Grid {
             if key > field.key(self, n) {
                 continue;
             }
-            let cost = field.dist[n as usize];
+            let cost = field.dist.get(n);
             let enter = self.enter(n);
             let (i, j) = (n % w, n / w);
             let open = |a: u32, b: u32| self.passable(b * w + a);
@@ -678,8 +683,8 @@ impl Grid {
                 }
                 let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
                 let nd = cost.saturating_add(step * enter).min(FAR - 1);
-                if nd < field.dist[m as usize] {
-                    field.dist[m as usize] = nd;
+                if nd < field.dist.get(m) {
+                    field.dist.set(m, nd);
                     field.heap.push(field.key(self, m), m);
                 }
             }
@@ -691,12 +696,12 @@ impl Grid {
     /// least step plus remaining cost, first in move order on a tie.
     pub(crate) fn descend(&self, field: &Field, k: u32) -> Option<u32> {
         debug_assert!(field.settled(self, k));
-        if k == field.goal || field.dist[k as usize] == FAR {
+        if k == field.goal || field.dist.get(k) == FAR {
             return None;
         }
         let mut best: Option<(u64, u32)> = None;
         for (m, w) in self.moves(k) {
-            let rest = field.dist[m as usize];
+            let rest = field.dist.get(m);
             if rest == FAR || (m != field.goal && !self.passable(m)) {
                 continue;
             }
@@ -952,6 +957,21 @@ impl AlongSteps {
     }
 }
 
+/// The cost found for every cell, [`FAR`] where none is. Kept inverted, so that a new table is
+/// all zeros: the system hands those out unwritten, and a cell never reached costs nothing.
+#[derive(Debug, Clone)]
+struct Costs(Vec<u64>);
+
+impl Costs {
+    fn get(&self, k: u32) -> u64 {
+        !self.0[k as usize]
+    }
+
+    fn set(&mut self, k: u32, cost: u64) {
+        self.0[k as usize] = !cost;
+    }
+}
+
 /// Cost-to-go to one goal cell, searched as far as the cells asked about need.
 ///
 /// A cell's key is its cost plus the least that could still lie between it and `start`, the cell
@@ -975,10 +995,10 @@ pub(crate) struct Field {
     pub goal: u32,
     /// The cell the search heads for.
     start: u32,
-    /// The least cost of entering any open cell.
+    /// No open cell costs less to enter ([`Spec::cheapest`]).
     cheapest: u64,
     /// Final at settled cells; at least the final cost elsewhere.
-    dist: Vec<u64>,
+    dist: Costs,
     heap: RadixHeap,
     /// The search is over: every cost is final.
     done: bool,
@@ -1018,21 +1038,21 @@ impl Field {
         let (a, b) = (grid.coords(k), grid.coords(self.start));
         let (di, dj) = ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs());
         let steps = DIAGONAL * di.min(dj) + ORTHOGONAL * di.abs_diff(dj);
-        self.dist[k as usize].saturating_add(steps * self.cheapest)
+        self.dist.get(k).saturating_add(steps * self.cheapest)
     }
 
     /// Whether the goal can be reached from `k`, a settled cell.
     pub(crate) fn reaches(&self, k: u32) -> bool {
-        self.dist[k as usize] != FAR
+        self.dist.get(k) != FAR
     }
 
     /// The cost to go from `k`, a settled cell.
     pub(crate) fn dist(&self, k: u32) -> u64 {
-        self.dist[k as usize]
+        self.dist.get(k)
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.dist.len()
+        self.dist.0.len()
     }
 }
 
@@ -1156,7 +1176,7 @@ mod search_tests {
                 _ => 100,
             })
             .collect();
-        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
+        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 1, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
         let mut g = Grid { spec, open: cost.clone().into(), cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new(), openings: Vec::new(), opening_at: Vec::new() };
         g.label();
         g
@@ -1217,9 +1237,13 @@ mod search_tests {
                 for k in 0..g.len() as u32 {
                     field.settle(&g, k);
                 }
-                assert_eq!(field.dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
+                assert_eq!(field.dist.0, inverted(&reference_field(&g, goal)), "seed {seed}, goal {goal}");
             }
         }
+    }
+
+    fn inverted(costs: &[u64]) -> Vec<u64> {
+        costs.iter().map(|c| !c).collect()
     }
 
     /// A quarter of the cells blocked, the rest at one of `costs`.
@@ -1249,7 +1273,7 @@ mod search_tests {
             let n = g.len() as u32;
             for goal in [0, 7, n / 2, n - 1] {
                 let mut full = g.field(goal);
-                full.dist = reference_field(&g, goal);
+                full.dist = Costs(inverted(&reference_field(&g, goal)));
                 full.done = true;
                 let mut field = g.field(goal);
                 for start in [n / 3, n - 5, 40, n / 2 + 9, n / 3 + 1] {
@@ -1278,7 +1302,7 @@ mod search_tests {
         let mut field = g.field(at(50, 50));
         for (start, most) in [(at(90, 50), 12), (at(10, 50), 6)] {
             field.settle(&g, start);
-            let reached = field.dist.iter().filter(|d| **d != FAR).count();
+            let reached = field.dist.0.iter().filter(|d| **d != 0).count();
             assert!(reached < g.len() / most, "{reached} of {} cells", g.len());
         }
     }
