@@ -77,6 +77,8 @@ impl Sim {
             return lost;
         }
         self.specials.a2.cooling.retain(|r| r.2 > self.clock);
+        let now = self.clock;
+        self.end_given_weapons(db, |e| e.until <= now);
         self.step_federation(db);
         let effects = self.specials.a2.effects.clone();
         self.specials.a2.effects.retain(|e| e.until > self.clock);

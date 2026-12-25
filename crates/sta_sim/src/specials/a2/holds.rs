@@ -265,7 +265,7 @@ impl Specials {
             let mut entries = std::collections::BTreeMap::new();
             for (source, slot, [entry, exit]) in self.a2.federation.gate_sources(tick) {
                 let effect = units.get(source).and_then(|unit| db.unit(unit.def)).and_then(|def| {
-                    weapon_at(db, def, slot).map(|(_, _, rule)| rule.effect)
+                    weapon_at_with(db, def, slot, self.a2.assimilated(source)).map(|(_, _, rule)| rule.effect)
                 });
                 if effect == Some(A2Effect::TranswarpGate) && units.contains(exit) {
                     exits.insert(source, exit);

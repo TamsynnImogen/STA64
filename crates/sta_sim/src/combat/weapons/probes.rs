@@ -38,39 +38,10 @@ impl Weapons {
             if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
                 continue;
             }
-            let mut aims = Vec::new();
-            for t in units.iter() {
-                if aims.len() as u32 >= probe.max_targets {
-                    break;
-                }
-                if t.id == u.id || !matches!(t.kind, EntityKind::Craft | EntityKind::Station) || t.hull[0] <= Fixed::ZERO
-                    || t.flags.contains(UnitFlags::DYING)
-                {
-                    continue;
-                }
-                let relation = teams.view(u.owner, t.owner);
-                if super::hit_condition::hit_condition(db, w, probe.hit_condition, relation, t) == super::hit_condition::Condition::Skip
-                    || super::hit_condition::passes_over(db.profile(), w, probe.hit_condition, relation, specials.cloak_state(t.id), self.invalid_for(t.id, u.owner))
-                    || !super::hit_roll::valid_target(db, w, t)
-                {
-                    continue;
-                }
-                let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-                let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
-                if dx.abs() > w.range || dz.abs() > w.range {
-                    continue;
-                }
-                if probe_reach((dx, dy, dz), radius(t) + radius(u), w.range) {
-                    aims.push((t.pos, t.id));
-                }
-            }
+            let mut aims: Vec<_> = self.area_candidates(db, units, u, w, probe.hit_condition, teams, specials)
+                .take(probe.max_targets as usize).map(|t| (t.pos, t.id)).collect();
             if aims.is_empty() {
-                // A point the launcher's range away, in a direction drawn from the sim's RNG on the ground plane
-                // (INTERIM: the original's draw is not traced).
-                let (x, z) = (draw(rng) * Fixed::from_int(2) - Fixed::ONE, draw(rng) * Fixed::from_int(2) - Fixed::ONE);
-                let length = (x * x + z * z).sqrt();
-                let (x, z) = if length > Fixed::ZERO { (x / length, z / length) } else { (Fixed::ONE, Fixed::ZERO) };
-                aims.push((Vec3 { x: u.pos.x + x * w.range, y: u.pos.y, z: u.pos.z + z * w.range }, EntityId::NONE));
+                aims.push((random_point(u.pos, w.range, rng), EntityId::NONE));
             }
             for (goal, target) in aims {
                 specials.launch_probe(db, tick, u.owner, w.key, u.pos, goal, target);
@@ -80,4 +51,42 @@ impl Weapons {
             }
         }
     }
+
+    /// Every craft and station but `u` itself that `u`'s non-special area launcher `w` may hit, ascending by id: past its
+    /// `hitCondition` and `validTargets`, and in reach. The area cannon has the engine's own reach ([`probe_reach`]),
+    /// the area missile the reach of every weapon.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::combat) fn area_candidates<'a>(&'a self, db: &'a ContentDb, units: &'a Entities, u: &'a Entity,
+        w: &'a sta_content::WeaponDef, condition: u32, teams: crate::relations::Diplomacy<'a>, specials: &'a Specials) -> impl Iterator<Item = &'a Entity> + 'a
+    {
+        let radius = move |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+        units.iter().filter(move |t| {
+            if t.id == u.id || !matches!(t.kind, EntityKind::Craft | EntityKind::Station) || t.hull[0] <= Fixed::ZERO
+                || t.flags.contains(UnitFlags::DYING)
+            {
+                return false;
+            }
+            let relation = teams.view(u.owner, t.owner);
+            if super::hit_condition::hit_condition(db, w, condition, relation, t) == super::hit_condition::Condition::Skip
+                || super::hit_condition::passes_over(db.profile(), w, condition, relation, specials.cloak_state(t.id), self.invalid_for(t.id, u.owner))
+                || !super::hit_roll::valid_target(db, w, t)
+            {
+                return false;
+            }
+            if w.is_area_missile() {
+                return in_fire_reach(db, u, t, w.range);
+            }
+            let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
+            dx.abs() <= w.range && dz.abs() <= w.range && probe_reach((dx, dy, dz), radius(t) + radius(u), w.range)
+        })
+    }
+}
+
+/// Where an area cannon shoots with nobody in reach: a point `range` away, in a direction drawn from the sim's RNG on
+/// the ground plane (INTERIM: the original's draw is not traced).
+pub(in crate::combat) fn random_point(from: Vec3, range: Fixed, rng: &mut Rng) -> Vec3 {
+    let (x, z) = (draw(rng) * Fixed::from_int(2) - Fixed::ONE, draw(rng) * Fixed::from_int(2) - Fixed::ONE);
+    let length = (x * x + z * z).sqrt();
+    let (x, z) = if length > Fixed::ZERO { (x / length, z / length) } else { (Fixed::ONE, Fixed::ZERO) };
+    Vec3 { x: from.x + x * range, y: from.y, z: from.z + z * range }
 }

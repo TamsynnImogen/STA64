@@ -67,7 +67,6 @@ pub(crate) mod rules;
 pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
-pub use automatic::computer_may_switch_on;
 pub(crate) use a1::pd_enabled;
 pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
@@ -1068,14 +1067,16 @@ impl Specials {
         // Pools start full and refill.
         let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
         for &id in &ids {
-            let Some(e) = units
+            let Some((e, keeps)) = units
                 .get(id)
                 .and_then(|u| db.unit(u.def))
-                .and_then(|d| self.pool(id, d))
+                // An effect object's own update refills nothing (read from the executables, static).
+                .and_then(|d| Some((self.pool(id, d)?, crate::combat::effect_objects::is_effect_object(db.profile(), d))))
             else {
                 continue;
             };
             match self.energy.get_mut(id) {
+                Some(_) if keeps => {}
                 // No refill in any cloak state (read from the executable, static).
                 Some(_) if self.cloak.get(id).is_some() => {}
                 Some(v) => {

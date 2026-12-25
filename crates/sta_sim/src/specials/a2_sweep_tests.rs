@@ -93,7 +93,7 @@ fn hit_condition_from_three_up_follows_the_launchers_own_table() {
     let own = &CRAFT.map(|c| c.0)[..5];
     let hits = |profile: Profile, class: &str, mode: u32| -> Vec<&str> {
         let mut weapon = special(A2Effect::Myotron, A2Target::Immediate);
-        weapon.class = sta_content::ClassLabel::new(class);
+        weapon.launcher = sta_content::ClassLabel::new(class);
         weapon.area_launcher = true;
         weapon.a2_special.as_mut().unwrap().hit_condition = mode;
         let mut target = ship("target", &[]);
@@ -143,7 +143,7 @@ fn an_area_launchers_search_asks_no_target_mask_and_no_cloak() {
             for (mode, wanted) in [(0, [true; 6]), (1, [true, true, false, true, true, false]), (2, [false, false, true, true, false, true])] {
                 for (masks, cloaked) in [(false, false), (false, true), (true, true)] {
                     let (mut sim, caster) = area_cannon(profile, mode, |w| {
-                        w.class = sta_content::ClassLabel::new(class);
+                        w.launcher = sta_content::ClassLabel::new(class);
                         let m = &mut w.base.targets;
                         for key in [&mut m.allied_craft, &mut m.allied_buildings, &mut m.enemy_craft, &mut m.enemy_buildings] {
                             *key = Some(masks);
@@ -177,7 +177,7 @@ fn an_area_launcher_takes_only_the_classes_its_table_names() {
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for (class, overload) in [("areacannon", false), ("areamissile", false), ("areacannon", true)] {
             let (mut sim, caster) = area_cannon(profile, 0, |w| {
-                w.class = sta_content::ClassLabel::new(class);
+                w.launcher = sta_content::ClassLabel::new(class);
                 w.valid_targets = Some(sta_content::Lookup { base: Fixed::ZERO, rows: vec![("station".into(), Fixed::ONE)].into() });
                 if overload {
                     w.a2_special = None;
@@ -208,7 +208,7 @@ fn an_area_cannon_with_both_planet_keys_takes_planets_only() {
             ("areacannon", [true, true], true, false), ("areamissile", [false, true], true, true),
         ] {
             let mut weapon = special(A2Effect::Myotron, A2Target::Immediate);
-            (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new(class), true);
+            (weapon.launcher, weapon.area_launcher) = (sta_content::ClassLabel::new(class), true);
             (weapon.base.targets.enemy_planets, weapon.base.targets.enemy_planets_only) = (Some(keys[0]), Some(keys[1]));
             let mut planet = ship("planet", &[]);
             planet.planet_role = Some(PlanetRole::Producer);
@@ -230,7 +230,7 @@ fn the_area_cannons_uncloaked_values_follow_each_games_cloak_test() {
     use crate::specials::CloakState;
     let hit_of = |profile: Profile, mode: u32, owner: u8, state: Option<CloakState>| {
         let mut weapon = special(A2Effect::Myotron, A2Target::Immediate);
-        weapon.class = sta_content::ClassLabel::new("areacannon");
+        weapon.launcher = sta_content::ClassLabel::new("areacannon");
         weapon.area_launcher = true;
         weapon.a2_special.as_mut().unwrap().hit_condition = mode;
         let mut sim = sim(profile, weapon, vec![ship("target", &[])]);
@@ -265,7 +265,7 @@ fn the_area_cannons_uncloaked_values_follow_each_games_cloak_test() {
 /// An area cannon in the Fleet Operations builds and Roots, its `hitCondition` `mode`, beside its caster.
 fn area_cannon(profile: Profile, mode: u32, edit: impl FnOnce(&mut WeaponDef)) -> (Sim, EntityId) {
     let mut weapon = special(A2Effect::Myotron, A2Target::Immediate);
-    weapon.class = sta_content::ClassLabel::new("areacannon");
+    weapon.launcher = sta_content::ClassLabel::new("areacannon");
     weapon.area_launcher = true;
     weapon.a2_special.as_mut().unwrap().hit_condition = mode;
     edit(&mut weapon);
@@ -302,7 +302,7 @@ fn the_area_cannons_own_values_take_stations_and_pass_over_marked_enemies() {
 fn an_area_launchers_shot_asks_for_the_side_again_on_arrival() {
     let arrives = |class: &str, mode: u32, owner: u8, turned: u8| {
         let (mut sim, caster) = area_cannon(Profile::Fo4, mode, |w| {
-            w.class = sta_content::ClassLabel::new(class);
+            w.launcher = sta_content::ClassLabel::new(class);
             w.a2_special.as_mut().unwrap().projectile = true;
             w.shot_speed = Fixed::from_int(100);
         });
@@ -360,7 +360,7 @@ fn a_clicked_area_launcher_searches_around_its_own_craft() {
     for (profile, own_values) in [(Profile::Sta2Classic, false), (Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Fo4, true)] {
         for friend in [None, Some(0), Some(2)] {
             let (mut sim, caster) = area_cannon(profile, 8, |w| {
-                w.class = sta_content::ClassLabel::new("areamissile");
+                w.launcher = sta_content::ClassLabel::new("areamissile");
                 w.energy_cost = Fixed::from_int(90);
                 w.refire = 300;
                 let rule = w.a2_special.as_mut().unwrap();
@@ -401,7 +401,7 @@ fn a_hologram_emitter_disguises_whom_its_launcher_finds() {
     for profile in A2_FAMILY {
         for class in ["areacannon", "areamissile"] {
             let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Entity);
-            (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new(class), true);
+            (weapon.launcher, weapon.area_launcher) = (sta_content::ClassLabel::new(class), true);
             weapon.a2_special.as_mut().unwrap().max_targets = 6;
             let mut station = ship("station", &[]);
             station.class = sta_content::ClassLabel::new("starbase");
@@ -440,7 +440,7 @@ fn a_hologram_emitter_disguises_whom_its_launcher_finds() {
 fn a_hologram_emitter_stops_whom_it_disguises_and_hits_nobody_else() {
     for profile in A2_FAMILY {
         let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Immediate);
-        (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new("areamissile"), true);
+        (weapon.launcher, weapon.area_launcher) = (sta_content::ClassLabel::new("areamissile"), true);
         // Two casts: the second finds the first one's disguises still on.
         weapon.a2_special.as_mut().unwrap().duration = 600;
         let mut base = ship("base", &[]);
@@ -497,7 +497,7 @@ fn armada_ones_hologram_emitter_keeps_to_ships() {
     let mut station = ship("station", &[]);
     station.class = sta_content::ClassLabel::new("starbase");
     let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Immediate);
-    (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new("areacannon"), true);
+    (weapon.launcher, weapon.area_launcher) = (sta_content::ClassLabel::new("areacannon"), true);
     let mut sim = sim(Profile::Sta1Classic, weapon, vec![ship("target", &[]), station]);
     let caster = spawn(&mut sim, "caster", 0, 0);
     let enemy = spawn(&mut sim, "target", 1, 80);

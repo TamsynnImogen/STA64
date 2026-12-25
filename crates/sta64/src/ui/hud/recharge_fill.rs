@@ -75,7 +75,7 @@ pub(crate) fn special_fill(feed: &HudFeed, key: u8) -> Option<f32> {
     let special = super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
     let &(_, slot) = special.members.iter().find(|(id, _)| *id == unit.id)?;
     let (_, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, def, &feed.view, unit.id).nth(usize::from(slot))?;
-    let reload = if FULL_RELOAD_CLASSES.contains(&weapon.class.0.as_str()) {
+    let reload = if weapon.launcher_in(FULL_RELOAD_CLASSES) {
         Reload::Full
     } else {
         // INTERIM: the hooks' own cannon class measures against a delay kept on the weapon itself (not decoded);
@@ -152,11 +152,12 @@ mod tests {
         use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
         use sta_sim::{Sim, WorldSource};
 
-        let fill = |profile: Profile, modifier: f64| {
+        let fill_of = |profile: Profile, modifier: f64, launcher: &str| {
             let mut ship = UnitDef::new("fx_carrier", "craft");
             ship.hull = n(100);
             ship.special_energy_max = n(10);
             let mut weapon = WeaponDef::new("fx_special", "fx_special", WeaponKind::Beam);
+            weapon.launcher = sta_content::ClassLabel::new(launcher);
             weapon.a2_special = Some(A2SpecialDef {
                 target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
                 duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
@@ -181,7 +182,10 @@ mod tests {
             };
             special_fill(&feed, 1)
         };
+        let fill = |profile, modifier| fill_of(profile, modifier, "launcher");
         for profile in [Profile::FleetOps4, Profile::Fo4] {
+            // The launcher's class counts, not its ordnance's.
+            assert_eq!(fill_of(profile, 0.5, FULL_RELOAD_CLASSES[0]), None, "{profile:?}: always full");
             let half = fill(profile, 0.5).expect("part-filled");
             assert!((0.5..0.51).contains(&half), "{profile:?}: {half}");
             assert_eq!(fill(profile, 0.0), None, "{profile:?}: full");

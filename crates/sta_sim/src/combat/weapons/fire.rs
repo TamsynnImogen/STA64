@@ -1,6 +1,7 @@
 //! One tick of the weapons: shots and beams in flight, then every mount that may fire.
 
 use super::*;
+use super::effect_objects::Volley;
 use crate::specials::CloakState;
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
@@ -220,6 +221,26 @@ impl Weapons {
             let passive = !crate::controller::fights_on_its_own(db, def);
             if db.profile().is_armada2() && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
+            }
+            if super::effect_objects::is_effect_object(db.profile(), def) {
+                for (i, volley) in self.object_volleys(tick, db, units, u, def, teams, &planets, specials, rng) {
+                    let Some(w) = db.weapon(def.hardpoints[i].weapon.key) else { continue };
+                    let targets = match volley {
+                        Volley::At(targets) => targets,
+                        Volley::Point(at) => {
+                            events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                            continue;
+                        }
+                    };
+                    let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                        damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
+                    for t in targets.into_iter().filter_map(|t| units.get(t)) {
+                        // An object whose model names no node fires from its centre.
+                        let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
+                        self.launch(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
+                    }
+                }
+                continue;
             }
             if def.hardpoints.is_empty() || (def.class.0 == "u_ball_obj" && !area_hazard) {
                 continue;
@@ -517,141 +538,180 @@ impl Weapons {
                     }
                     continue;
                 }
+                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades };
                 for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     if shift && let Some(node) = muzzle.index() {
                         self.shift_nodes.insert((u.id, i as u8), (w.key, node));
                     }
-                    events.push(SimEvent::Fired {
-                        shooter: u.id,
-                        weapon: w.key,
-                        hardpoint: i as u8,
-                        target: Target::Entity(t.id),
-                    });
-                    // SIM-73, both off by default: the hit roll (one draw, only for a
-                    // target that can be missed) and the target's own damage row.
-                    // A chant does not change the hit roll (`HitModifier` has no effect in any game,
-                    // read from the executable, static).
-                    let features = db.weapon_features(w);
-                    let interference = specials.auras(db, units, tick, t, teams)
-                        .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
-                        .max().unwrap_or(Fixed::ZERO);
-                    let chance = if features.weapon_hit_roll {
-                        // `engines_held` also counts Armada I's stasis hold, which the Armada II family
-                        // gets only from a special whose ordnance has Armada I's stasis class; whether
-                        // the original clears the engines flag there is not traced (todo).
-                        let state = super::hit_roll::TargetState {
-                            engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
-                            derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),
-                        };
-                        super::hit_roll::hit_chance(db, w, u, t, state)
-                    } else {
-                        (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
-                    };
-                    let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
-                        shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
-                    });
-                    if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
-                        // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
-                        events.extend(shot_nodes(None));
-                        continue;
-                    }
-                    // Armada II family: a craft's shot at a craft or station rolls its hit location
-                    // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
-                    // The firing node is the one the shot leaves from (`fire_node`), and the shot
-                    // aims at the rolled location's node nearest that (with no shooting craft,
-                    // nearest the target's centre).
-                    let rolled = (stock_upgrades && features.crew_loss_on_hit
-                        && matches!(t.kind, EntityKind::Craft | EntityKind::Station))
-                        .then(|| db.unit(t.def)).flatten()
-                        .map(|victim| {
-                            let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                                .then(|| muzzle.at(u));
-                            let row = subsystems.get(t.id).unwrap_or_default();
-                            let at = super::casualty::roll_at_fire(db, Some((&*specials, tick)), firing, t, victim, &row, rng);
-                            (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
-                        });
-                    let aim = rolled.map(|(at, _)| at);
-                    if let Some(at) = aim {
-                        events.push(SimEvent::HitLocationRolled {
-                            shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, location: at.index(),
-                        });
-                    }
-                    events.extend(shot_nodes(rolled.and_then(|(_, node)| node)));
-                    let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
-                    let team_damage = if stock_upgrades && (w.kind == WeaponKind::Projectile || lands_at_end(db.profile(), features, w)) {
-                        Fixed::ONE
-                    } else {
-                        upgrades.multiplier(u.owner, Effect::WeaponDamage)
-                    };
-                    let damage = base_damage * team_damage * damage_factor;
-                    let damage = match chant {
-                        Some(sta_content::A2Effect::DeathChant { damage: factor, .. }) => damage * factor,
-                        _ => damage,
-                    };
-                    if w.kind == WeaponKind::Projectile {
-                        self.next_shot += 1;
-                        let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
-                        let pose = turret.and_then(|mount| self.turret_angles.get(&(u.id, mount.slot)).copied());
-                        let native = super::muzzle::native(def, i, u.pos, u.heading, pose)
-                            .map(|at| (at, turret.is_some()));
-                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick, native, muzzle);
-                        self.shots.push(Shot {
-                            id: self.next_shot,
-                            shooter: u.id,
-                            weapon: w.key,
-                            target: t.id,
-                            pos,
-                            step,
-                            damage,
-                            flight,
-                            location: aim,
-                            aim_node: rolled.and_then(|(_, node)| node),
-                        });
-                    } else if lands_at_end(db.profile(), features, w) {
-                        let (damage, a1_aim) = if armada1 {
-                            let victim_def = db.unit(t.def);
-                            let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
-                            let (damage, location) = if let Some(victim_def) = rolled {
-                                let damage = super::casualty::varied(base_damage, w.damage_variance, rng) * damage_factor;
-                                let location = super::casualty::a1_locate(t, victim_def, &subsystems.get(t.id).unwrap_or_default(), rng);
-                                (damage, Some(location))
-                            } else {
-                                (damage, None)
-                            };
-                            (damage, super::a1_beam::BeamAim::new(u, def, i, t, victim_def, location))
-                        } else {
-                            (damage, None)
-                        };
-                        self.beams.push(Beam {
-                            shooter: u.id,
-                            weapon: w.key,
-                            target: t.id,
-                            ends: tick.saturating_add(w.duration),
-                            damage,
-                            range: w.range,
-                            a1_aim,
-                            location: aim,
-                        });
-                    } else {
-                        let face = shield_facing(t, u.pos);
-                        let multiplier = if stock_upgrades { team_damage } else { Fixed::ONE };
-                        if let Some(rule) = ImpactRule::for_hit(multiplier, aim) {
-                            impact_rules.push((events.len(), rule));
-                        }
-                        events.push(SimEvent::Hit {
-                            target: t.id,
-                            by: u.id,
-                            weapon: w.key,
-                            facing: face,
-                            shield: Fixed::ZERO,
-                            hull: damage,
-                            at: t.pos,
-                        });
-                    }
+                    self.launch(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
                 }
             }
         }
         impact_rules
+    }
+}
+
+/// What the shots of one volley share.
+pub(super) struct Launch<'a> {
+    pub tick: u64,
+    pub db: &'a ContentDb,
+    pub units: &'a Entities,
+    pub teams: crate::relations::Diplomacy<'a>,
+    pub subsystems: &'a Subsystems,
+    pub upgrades: &'a ShipUpgrades,
+    pub u: &'a Entity,
+    pub def: &'a sta_content::UnitDef,
+    pub w: &'a WeaponDef,
+    /// The hardpoint.
+    pub i: usize,
+    pub turret: Option<&'a sta_content::def::TurretMount>,
+    /// The aura's factor on the damage, and its factor on the hit roll.
+    pub damage_factor: Fixed,
+    pub enhancer: Fixed,
+    pub chant: Option<sta_content::A2Effect>,
+    /// The rules of Armada I, and of the Armada II family's upgrades.
+    pub armada1: bool,
+    pub stock_upgrades: bool,
+}
+
+impl Weapons {
+    /// One shot of a volley at `t`, leaving from `muzzle`: the hit roll, the hit location, and the projectile, beam or
+    /// hit it becomes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn launch(&mut self, volley: &Launch<'_>, t: &Entity, muzzle: super::fire_node::Muzzle, specials: &Specials,
+        rng: &mut Rng, events: &mut Vec<SimEvent>, impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
+    {
+        use sta_content::stock_special::Aura;
+        use super::damage::ImpactRule;
+
+        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades } = volley;
+        events.push(SimEvent::Fired {
+            shooter: u.id,
+            weapon: w.key,
+            hardpoint: i as u8,
+            target: Target::Entity(t.id),
+        });
+        // SIM-73, both off by default: the hit roll (one draw, only for a
+        // target that can be missed) and the target's own damage row.
+        // A chant does not change the hit roll (`HitModifier` has no effect in any game,
+        // read from the executable, static).
+        let features = db.weapon_features(w);
+        let interference = specials.auras(db, units, tick, t, teams)
+            .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
+            .max().unwrap_or(Fixed::ZERO);
+        let chance = if features.weapon_hit_roll {
+            // `engines_held` also counts Armada I's stasis hold, which the Armada II family
+            // gets only from a special whose ordnance has Armada I's stasis class; whether
+            // the original clears the engines flag there is not traced (todo).
+            let state = super::hit_roll::TargetState {
+                engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
+                derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),
+            };
+            super::hit_roll::hit_chance(db, w, u, t, state)
+        } else {
+            (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
+        };
+        let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
+            shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
+        });
+        if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
+            // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+            events.extend(shot_nodes(None));
+            return;
+        }
+        // Armada II family: a craft's shot at a craft or station rolls its hit location
+        // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
+        // The firing node is the one the shot leaves from (`fire_node`), and the shot
+        // aims at the rolled location's node nearest that (with no shooting craft,
+        // nearest the target's centre).
+        let rolled = (stock_upgrades && features.crew_loss_on_hit
+            && matches!(t.kind, EntityKind::Craft | EntityKind::Station))
+            .then(|| db.unit(t.def)).flatten()
+            .map(|victim| {
+                let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                    .then(|| muzzle.at(u));
+                let row = subsystems.get(t.id).unwrap_or_default();
+                let at = super::casualty::roll_at_fire(db, Some((specials, tick)), firing, t, victim, &row, rng);
+                (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
+            });
+        let aim = rolled.map(|(at, _)| at);
+        if let Some(at) = aim {
+            events.push(SimEvent::HitLocationRolled {
+                shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, location: at.index(),
+            });
+        }
+        events.extend(shot_nodes(rolled.and_then(|(_, node)| node)));
+        let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
+        let team_damage = if stock_upgrades && (w.kind == WeaponKind::Projectile || lands_at_end(db.profile(), features, w)) {
+            Fixed::ONE
+        } else {
+            upgrades.multiplier(u.owner, Effect::WeaponDamage)
+        };
+        let damage = base_damage * team_damage * damage_factor;
+        let damage = match chant {
+            Some(sta_content::A2Effect::DeathChant { damage: factor, .. }) => damage * factor,
+            _ => damage,
+        };
+        if w.kind == WeaponKind::Projectile {
+            self.next_shot += 1;
+            let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
+            let pose = turret.and_then(|mount| self.turret_angles.get(&(u.id, mount.slot)).copied());
+            let native = super::muzzle::native(def, i, u.pos, u.heading, pose)
+                .map(|at| (at, turret.is_some()));
+            let (pos, flight) = super::flight::launch(db, w, u, i, t, tick, native, muzzle);
+            self.shots.push(Shot {
+                id: self.next_shot,
+                shooter: u.id,
+                weapon: w.key,
+                target: t.id,
+                pos,
+                step,
+                damage,
+                flight,
+                location: aim,
+                aim_node: rolled.and_then(|(_, node)| node),
+            });
+        } else if lands_at_end(db.profile(), features, w) {
+            let (damage, a1_aim) = if armada1 {
+                let victim_def = db.unit(t.def);
+                let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
+                let (damage, location) = if let Some(victim_def) = rolled {
+                    let damage = super::casualty::varied(base_damage, w.damage_variance, rng) * damage_factor;
+                    let location = super::casualty::a1_locate(t, victim_def, &subsystems.get(t.id).unwrap_or_default(), rng);
+                    (damage, Some(location))
+                } else {
+                    (damage, None)
+                };
+                (damage, super::a1_beam::BeamAim::new(u, def, i, t, victim_def, location))
+            } else {
+                (damage, None)
+            };
+            self.beams.push(Beam {
+                shooter: u.id,
+                weapon: w.key,
+                target: t.id,
+                ends: tick.saturating_add(w.duration),
+                damage,
+                range: w.range,
+                a1_aim,
+                location: aim,
+            });
+        } else {
+            let face = shield_facing(t, u.pos);
+            let multiplier = if stock_upgrades { team_damage } else { Fixed::ONE };
+            if let Some(rule) = ImpactRule::for_hit(multiplier, aim) {
+                impact_rules.push((events.len(), rule));
+            }
+            events.push(SimEvent::Hit {
+                target: t.id,
+                by: u.id,
+                weapon: w.key,
+                facing: face,
+                shield: Fixed::ZERO,
+                hull: damage,
+                at: t.pos,
+            });
+        }
     }
 }

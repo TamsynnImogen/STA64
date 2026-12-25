@@ -275,7 +275,7 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
         return None;
     }
     old.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| {
-        w.class.0 == "fusingweapon"
+        w.launcher_in(&["fusingweapon"])
             && (w.stock_object.as_deref().is_some_and(|fused| fused.eq_ignore_ascii_case(&new.odf))
                 || matches!(&w.federation, Some(sta_content::def::FederationWeaponDef::Integrate { combined, .. })
                     if combined.eq_ignore_ascii_case(&new.odf)))
@@ -839,7 +839,8 @@ mod tests {
             for w in fake.weapons() {
                 b = b.weapon(w.clone());
             }
-            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "fusingweapon", sta_content::WeaponKind::Beam);
+            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "phaser", sta_content::WeaponKind::Beam);
+            fuse.launcher = sta_content::ClassLabel::new("fusingweapon");
             fuse.stock_object = Some(fused.to_owned());
             fuse.sounds.off = Some("fuse_off.wav".to_owned());
             b = b.weapon(fuse);

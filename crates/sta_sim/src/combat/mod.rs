@@ -8,6 +8,7 @@ pub(crate) mod cannon_targets;
 pub mod casualty;
 pub mod damage;
 pub mod dying;
+pub(crate) mod effect_objects;
 pub mod flight;
 pub(crate) mod fire_node;
 pub(crate) mod ordnance_motion;

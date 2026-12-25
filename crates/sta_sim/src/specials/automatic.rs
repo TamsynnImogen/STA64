@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile, UnitDef};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::combat::targeting::{self, Derelicts};
 use crate::command::{AlertState, SpecialWeaponPolicy, Target};
@@ -39,21 +39,7 @@ const HOOK_NOT_IN_USE_CLASSES: [&str; 4] = ["replaceweapon", "utilityweapon", "r
 fn counts_as_in_use(db: &ContentDb, kind: SpecialKind, weapon: &sta_content::WeaponDef) -> bool {
     kind != SpecialKind::Cloak
         && (kind != SpecialKind::PointDefence || weapon.base.special == Some(true))
-        && !(db.profile().has_fo_hook() && HOOK_NOT_IN_USE_CLASSES.contains(&weapon.class.0.as_str()))
-}
-
-/// Whether a computer player may switch the special `slot` of `unit` on as far as the craft's cloak and its other
-/// specials go: in the Armada II family only a `cloakEnable` one in every cloak state, and none while another is in
-/// use (what [`Sim::special_in_use`] and `Sim::computer_cloak_allows` ask of the sim).
-pub fn computer_may_switch_on(view: &crate::WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
-    if !super::rules::special_gate(db.profile()).one_trigger {
-        return true;
-    }
-    let Some(def) = view.unit(unit).and_then(|u| db.unit(u.def)) else { return false };
-    let special = |slot: u8| super::specials_indexed_in_view(db, def, view, unit).nth(usize::from(slot));
-    let in_use = view.a1_specials.active.iter().chain(&view.active_point_defence)
-        .any(|&(id, slot)| id == unit && special(slot).is_some_and(|(_, kind, weapon)| counts_as_in_use(db, kind, weapon)));
-    !in_use && (view.cloak_of(unit).is_none() || special(slot).is_some_and(|(_, _, weapon)| weapon.base.cloak_enable == Some(true)))
+        && !(db.profile().has_fo_hook() && weapon.launcher_in(&HOOK_NOT_IN_USE_CLASSES))
 }
 
 const DEFAULT_INTERVAL: Fixed = Fixed::from_int(5);
@@ -146,6 +132,14 @@ impl Teams {
             self.0.remove(&seat);
         } else {
             self.0.insert(seat, team);
+        }
+    }
+
+    /// `id`'s special in slot `gone` has left: a queued cast of a later one moves along. One of the
+    /// special itself finds another weapon there and is dropped.
+    pub(super) fn vacate_slot(&mut self, id: EntityId, gone: u8) {
+        for cast in self.0.values_mut().filter_map(|team| team.queued.as_mut()).filter(|cast| cast.caster == id) {
+            cast.slot = super::a2::slot_without(cast.slot, gone).unwrap_or(cast.slot);
         }
     }
 
@@ -279,12 +273,48 @@ impl Sim {
     /// a `special` point defence too, but not the craft's cloak (read from the executable, static); the Fleet Operations hooks and Roots also pass
     /// over [`HOOK_NOT_IN_USE_CLASSES`] (read from the hooks, static).
     pub(crate) fn special_in_use(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
-        let point_defence = || super::specials_indexed(db, def)
-            .any(|(mount, kind, weapon)| self.weapons.pd_is_on(unit.id, mount) && counts_as_in_use(db, kind, weapon));
-        self.specials.a1.reflector_of(unit.id).is_some() || point_defence() || self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
+        self.specials.a1.reflector_of(unit.id).is_some() || self.point_defence_in_use(db, unit, def) || self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
             super::with_assimilated(db, def, self.specials.assimilated(unit.id)).nth(usize::from(slot))
                 .is_some_and(|(_, kind, weapon)| counts_as_in_use(db, kind, weapon))
         })
+    }
+
+    /// Whether `unit` has a point defence switched on that stops the computer's special-weapon choice for it: so the
+    /// choice switches one on and never off again, only empty energy does (Armada I and the Armada II family: read
+    /// from the executables, static).
+    fn point_defence_in_use(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
+        super::specials_indexed(db, def)
+            .any(|(mount, kind, weapon)| self.weapons.pd_is_on(unit.id, mount) && counts_as_in_use(db, kind, weapon))
+    }
+
+    /// Armada II family: whether `unit`, at high special weapon autonomy, is still too far from the end of its course to
+    /// choose a special: a craft on a move or a guard chooses only within [`rules::CHOICE_NEAR_GOAL`] of it, one that
+    /// stands or hunts always does, and its specials ask for their own reach (read from the executable, static, the
+    /// same in every game of the family; measured in stock Armada II for moves and guards, in Roots for a craft that
+    /// stands).
+    fn far_from_goal(&self, unit: &Entity) -> bool {
+        if matches!(self.scripted.job(unit.id), Some(Job::SearchAndDestroy | Job::AttackAny)) {
+            return false;
+        }
+        self.end_of_way(unit).is_some_and(|goal| distance(unit.pos, goal) >= Fixed::from_int(rules::CHOICE_NEAR_GOAL))
+    }
+
+    /// The last point of the way `unit` is on: on a patrol the last point of its whole path, whichever leg it flies, as
+    /// the original has it (read from the executable, static). A formation's follower aims at its slot by its leader
+    /// all the way; in the original it has a path of its own, so here it takes its leader's end shifted by its slot.
+    fn end_of_way(&self, unit: &Entity) -> Option<Vec3> {
+        if let Some(Job::Patrol { points, .. }) = self.scripted.job(unit.id) {
+            return points.last().copied();
+        }
+        let own = |unit: &Entity| self.movement.course(unit.id).and_then(|course| course.waypoints.last().copied());
+        let led = || {
+            let group = self.groups.of_entity(unit.id).filter(|group| group.leader != unit.id)?;
+            let leader = self.units.get(group.leader)?;
+            let (end, offset) = (own(leader).or(leader.target)?, group.offset_from_leader(unit.id)?);
+            let slot = crate::group::rotate_offset(offset, leader.heading);
+            Some(Vec3 { x: end.x + slot.x, y: end.y + slot.y, z: end.z + slot.z })
+        };
+        own(unit).or_else(led).or(unit.target)
     }
 
     /// Armada II family: whether a unit running the starbase controller's idle routine (a station
@@ -306,14 +336,20 @@ impl Sim {
 
     fn select_automatic_special(&self, db: &ContentDb, def: &UnitDef, combat: &Situation<'_>, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Cast)> {
         let caster = combat.caster;
-        if db.profile().is_armada2() && self.special_in_use(db, caster, def) {
+        // Armada I asks every special too (read from the executable, static); STA64 asks its point defence only.
+        let in_use = if db.profile().is_armada2() { self.special_in_use(db, caster, def) } else { self.point_defence_in_use(db, caster, def) };
+        if in_use {
             return None;
         }
         let mut best = None;
         let slots = super::with_assimilated(db, def, self.specials.assimilated(caster.id));
-        for (slot, (_, _, weapon)) in (0..=u8::MAX).zip(slots) {
+        for (slot, (_, kind, weapon)) in (0..=u8::MAX).zip(slots) {
             let choice = if self.cease_fire_holds(weapon) {
                 None
+            } else if kind == SpecialKind::PointDefence {
+                self.ready_point_defence(db, caster, def, weapon, slot)
+                    .then(|| self.point_defence_utility(db, combat, weapon, rng)).flatten()
+                    .map(|score| (score, Target::None))
             } else if let Some(data) = weapon.a2_special {
                 // Ready first: the original scores, and draws for, only a weapon it could fire.
                 self.ready_automatic_a2(db, caster, def, weapon, slot)
@@ -333,11 +369,31 @@ impl Sim {
         best
     }
 
+    /// Whether the choice may switch the point defence `weapon` in `slot` on: a `special` one that its craft could use.
+    fn ready_point_defence(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &sta_content::WeaponDef, slot: u8) -> bool {
+        weapon.base.special == Some(true)
+            && weapon.a1_special.map_or_else(
+                || self.ready_automatic_a2(db, caster, def, weapon, slot),
+                |data| self.ready_automatic_a1(db, caster, def, weapon, data, slot),
+            )
+    }
+
     fn consume_automatic(&mut self, db: &ContentDb, owner: PlayerId, cast: Cast) {
         let Some(unit) = self.units.get(cast.caster).filter(|unit| unit.owner == owner) else { return };
         let Some(def) = db.unit(unit.def) else { return };
         let mount = super::with_assimilated(db, def, self.specials.assimilated(cast.caster)).nth(usize::from(cast.slot));
-        let Some((_, _, weapon)) = mount.filter(|(_, _, weapon)| weapon.key == cast.weapon) else { return };
+        let Some((mount, kind, weapon)) = mount.filter(|(_, _, weapon)| weapon.key == cast.weapon) else { return };
+        if kind == SpecialKind::PointDefence {
+            // The order is a switch: one switched on since the choice stays on.
+            if !self.weapons.pd_is_on(cast.caster, mount) && self.ready_point_defence(db, unit, def, weapon, cast.slot)
+                && !self.cease_fire_holds(weapon)
+            {
+                self.weapons.order_special(
+                    self.clock, db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, owner, &[cast.caster], cast.slot,
+                );
+            }
+            return;
+        }
         let ready = if let Some(data) = weapon.a1_special {
             self.ready_automatic_a1(db, unit, def, weapon, data, cast.slot)
         } else {
@@ -394,7 +450,7 @@ impl Sim {
                 return None;
             }
             let weapon = super::with_assimilated(db, def, self.specials.assimilated(unit.id))
-                .any(|(_, _, weapon)| weapon.a1_special.is_some() || weapon.a2_special.is_some());
+                .any(|(_, kind, weapon)| kind == SpecialKind::PointDefence || weapon.a1_special.is_some() || weapon.a2_special.is_some());
             weapon.then_some((unit.id, immediate(self, unit, def, team)))
         }).collect();
         if casters.is_empty() {
@@ -415,8 +471,7 @@ impl Sim {
             let Some(caster) = self.units.get(id) else { continue };
             let Some(def) = db.unit(caster.def) else { continue };
             // Armada II assesses the larger of its scan and regular weapon
-            // ranges. The separate 750-unit limit applies to high autonomy
-            // outside an active attack (static executable).
+            // ranges (static executable).
             let scan = if armada_two {
                 def.sensor.max(crate::movement::approach::attack_range(db, def).unwrap_or(Fixed::ZERO))
             } else {
@@ -448,9 +503,7 @@ impl Sim {
             if !armada_two && enemies.is_empty() {
                 continue;
             }
-            if armada_two && self.autonomy.levels(id)[1] == 2 && !attacking
-                && !enemies.iter().any(|target| distance(caster.pos, target.pos) < Fixed::from_int(750))
-            {
+            if armada_two && self.autonomy.levels(id)[1] == 2 && !attacking && self.far_from_goal(caster) {
                 continue;
             }
             let allies = nearby.filter(|target| dip.view(caster.owner, target.owner) == crate::view::Relation::Ally

@@ -32,6 +32,25 @@ fn initial_reload(w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
     }
 }
 
+/// Whether a weapon keeps a shot timer from the moment it is made.
+fn keeps_shot_timer(db: &ContentDb, w: &sta_content::WeaponDef) -> bool {
+    // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
+    w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some())
+}
+
+/// Ticks a weapon made now waits before its first shot.
+pub(crate) fn first_reload(db: &ContentDb, w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
+    if !keeps_shot_timer(db, w) {
+        return 0;
+    }
+    // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
+    // effect objects); Native starts its cycle at the first delay.
+    match fleet_ops_cycle(db, w).filter(|_| crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot) {
+        Some(cycle) => cycle.delays[0],
+        None => initial_reload(w, rng),
+    }
+}
+
 /// Ticks until the weapon may shoot again: `shotDelay` and, under
 /// `weapon_shot_timing`, 0 to 5 % jitter from the sim's RNG unless the
 /// weapon sets `ignoreShotDelayEffects`. Apply the supplied multipliers before
@@ -124,32 +143,30 @@ impl Weapons {
         self.crew_delay = rows;
     }
 
+    /// Has `id` its shot timers yet?
+    pub(in crate::combat) fn has_mounts(&self, id: EntityId) -> bool {
+        self.mounts.get(id).is_some()
+    }
+
+    /// Is a projectile `id` fired still in flight?
+    pub(crate) fn has_shot_by(&self, id: EntityId) -> bool {
+        self.shots.iter().any(|s| s.shooter == id)
+    }
+
     /// Make a unit's mounts with their initial reload when any of its weapons
     /// uses `weapon_shot_timing` and it has none yet.
     pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
         if self.mounts.get(id).is_some() {
             return;
         }
-        let timed = |hp: &sta_content::Hardpoint| {
-            db.weapon(hp.weapon.key)
-                // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
-                .filter(|w| w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some()))
-        };
+        let timed = |hp: &sta_content::Hardpoint| db.weapon(hp.weapon.key).filter(|w| keeps_shot_timer(db, w));
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
         }
-        let cycle_first = crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot;
         let ready: Vec<Mount> = def
             .hardpoints
             .iter()
-            .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| {
-                // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
-                // effect objects); Native starts its cycle at the first delay.
-                match fleet_ops_cycle(db, w).filter(|_| cycle_first) {
-                    Some(cycle) => cycle.delays[0],
-                    None => initial_reload(w, rng),
-                }
-            })) })
+            .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| first_reload(db, w, rng))) })
             .collect();
         self.first_waits.extend(ready.iter().enumerate().filter(|(_, m)| m.ready > tick).map(|(i, m)| (id, i, m.ready)));
         self.mounts.insert(id, ready);
@@ -169,6 +186,21 @@ impl Weapons {
 
     pub(crate) fn delay_point_defence(&mut self, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         self.pd.delay(id, mount_count, index, delay);
+    }
+
+    /// May the weapon at hardpoint `index` of `id` fire this tick?
+    pub(in crate::combat) fn may_fire(&self, id: EntityId, index: usize, tick: u64) -> bool {
+        self.mounts.get(id).and_then(|m| m.get(index)).is_none_or(|m| m.ready <= tick)
+    }
+
+    /// The weapon at hardpoint `index` of `id`, which has `count` of them, may fire again at tick `ready`.
+    pub(in crate::combat) fn set_mount_ready(&mut self, id: EntityId, count: usize, index: usize, ready: u64) {
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|m| m.get_mut(index)) {
+            mount.ready = ready;
+        }
     }
 
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {

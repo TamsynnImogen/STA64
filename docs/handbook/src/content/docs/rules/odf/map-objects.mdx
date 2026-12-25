@@ -24,6 +24,7 @@ sources:
   - crates/sta_sim/src/wormholes/transit.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/start_effects.rs
+  - crates/sta_sim/src/combat/effect_objects.rs
   - crates/sta_mission/src/api/transwarp.rs
   - crates/sta64/src/ui/hud/stock/selection_readouts.rs
   - crates/sta_sim/src/production/site.rs
@@ -87,10 +88,11 @@ Part of [ODF files](../). The key table is on that page.
   point (not a circle), once for each kind of nebula the ship is in: a ship in
   two different kinds of nebula takes `damage` twice, one outside any nebula
   takes nothing.
-- **Nebula reach** (`effectRadius`, every game). A nebula, ion storm or
-  utritium ball acts on craft within its `effectRadius` of its centre, taken
+- **Nebula reach** (`effectRadius`, every game). A nebula or ion
+  storm acts on craft within its `effectRadius` of its centre, taken
   as written with no lower or upper limit; no key anywhere in the ODF's parent
-  chain counts as `0`. An ion storm or ball with `0` reaches no craft. A nebula
+  chain counts as `0`. An ion storm with `0` reaches no craft. A utritium ball
+  acts only through its own weapons. A nebula
   acts on the map's grid cells whose centre lies within its radius, so with `0`
   it covers only a cell whose centre is exactly its own position. STA64 still
   draws such a nebula, at a size of its own.
@@ -149,6 +151,22 @@ Part of [ODF files](../). The key table is on that page.
   permanent. The timers count game time: they stop while the game is paused and
   follow the game speed. No other class reads `lifeTimer`: a pod or ship with
   only a `lifeTimer` stays (a Fleet Operations unit expires by `autoExpireTime`).
+- **Weapons of a utritium ball** (`u_ball_obj`, Armada II family). The ball
+  triggers its weapons by itself on every update, with no target, order, alert or
+  sight; only `shotDelay` and the special energy hold them back. Its energy
+  starts at `maxSpecialEnergy` and never comes back. Armada II and Fleet
+  Operations leave out weapons with `special = 1`; Roots fires those too, but no
+  `replaceweapon`. An `areacannon` or `areamissile` hits the nearest craft and
+  stations in its `range`, up to `maxTargets`, of the sides its `hitCondition`
+  names, the ball's own side included if you do not leave it out. It pays the
+  ordnance's `specialEnergyCost` and starts its `shotDelay` even with nobody in
+  reach. The ball does not fire in the update its `lifeTimer` ends in. A beam
+  (`phaser` ordnance) does its damage at the end of its own `lifeSpan` and ends
+  with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
+  flies on. What the ball destroys counts for its team. Its
+  own `damageValue` and `effectRadius` do nothing. **Not in STA64 yet:** the
+  ball's other launchers (`cannonimp`, `cannon`, `launcher`) and its `special`
+  weapons fire nothing.
 
 ## Station clearance in Armada II
 
