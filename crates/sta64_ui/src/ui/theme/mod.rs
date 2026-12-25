@@ -3,9 +3,6 @@
 //! the interaction systems in `GameSet::Ui`; `GalleryPlugin` (`--ui-gallery`)
 //! shows every widget.
 
-// The kit is for UI-04..08; the binary uses only the gallery for now.
-#![allow(unused_imports)]
-
 mod gallery;
 mod stock;
 mod systems;

@@ -37,7 +37,9 @@ dev = ["bevy/dynamic_linking"]
 perf-trace = ["bevy/trace", "bevy/debug"]
 
 [build-dependencies]
-winresource = "0.1.34"
+# Without `toml`: it turns on a feature that reaches Bevy's macros, so `-p sta64` would need a Bevy build of its own
+# (ADR 0016 K7). It only reads `[package.metadata.winresource]`; `build.rs` sets everything itself.
+winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 sta_testkit.workspace = true
