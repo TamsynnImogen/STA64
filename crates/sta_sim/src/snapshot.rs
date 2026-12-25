@@ -817,7 +817,7 @@ impl Sim {
             map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
             defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
-            downed_shields, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
+            downed_shields, retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
             engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
@@ -1044,7 +1044,7 @@ impl Sim {
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         // Appended in the development format: the spots computer craft without a yard retreat to.
-        out.extend(postcard::to_allocvec(&self.retreat_spots.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }

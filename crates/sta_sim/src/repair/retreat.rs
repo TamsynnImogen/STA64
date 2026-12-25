@@ -98,11 +98,12 @@ impl Sim {
         let Some(u) = self.units.get(id) else { return };
         let (def, pos) = (u.def, u.pos);
         let to = self.open_spot_among(db, def, id, site, self.spots_taken(db, id));
-        if flat(pos, to).1 <= RALLY_ARRIVED_RANGE {
-            self.retreat_spots.take(id, RetreatSpot { site, at: pos, parked: true });
+        let start = flat(pos, to).1;
+        if start <= RALLY_ARRIVED_RANGE {
+            self.retreat_spots.take(id, RetreatSpot { site, at: pos, start, parked: true });
         } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
             self.weapons.stop_attack(&self.units, owner, &[id]);
-            self.retreat_spots.take(id, RetreatSpot { site, at: to, parked: false });
+            self.retreat_spots.take(id, RetreatSpot { site, at: to, start, parked: false });
         }
     }
 

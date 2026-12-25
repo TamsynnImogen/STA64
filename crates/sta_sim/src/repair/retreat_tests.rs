@@ -626,6 +626,42 @@ fn craft_sent_on_the_same_tick_get_a_spot_each() {
     }
 }
 
+/// A flight that ends well short of the spot (here a stop order; the stuck watch and a blocked way end it alike) is tried
+/// again if it brought the craft nearer. One that did not is not repeated.
+#[test]
+fn a_craft_that_stops_short_of_its_spot_tries_again_only_after_getting_nearer() {
+    for profile in HOOKS {
+        for nearer in [true, false] {
+            let from = v(6000, 0);
+            let (mut sim, ships) = idle_at_base(profile, &[from]);
+            let ship = ships[0];
+            let flies = |sim: &Sim| sim.unit(ship).unwrap().target.is_some();
+            let flown = |sim: &Sim| crate::combat::weapons::flat(sim.unit(ship).unwrap().pos, from).1;
+            for _ in 0..30 * TICK_HZ {
+                sim.step(&[]);
+                if flies(&sim) && (!nearer || flown(&sim) > Fixed::from_int(500)) {
+                    break;
+                }
+            }
+            assert!(flies(&sim), "{profile:?}: on its way");
+            sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![ship] }) }]);
+            assert!(!flies(&sim), "{profile:?}: stopped");
+            let left = crate::combat::weapons::flat(sim.unit(ship).unwrap().pos, Vec3::ZERO).1;
+            assert!(left > Fixed::from_int(1000), "{profile:?}: far from its spot");
+            let mut again = false;
+            for _ in 0..3 * TICK_HZ {
+                sim.step(&[]);
+                again = flies(&sim);
+                if again {
+                    break;
+                }
+            }
+            assert_eq!(again, nearer, "{profile:?}");
+            assert_eq!(sim.retreat_spots.rows().iter().map(|(_, spot)| spot.parked).collect::<Vec<_>>(), [!nearer], "{profile:?}");
+        }
+    }
+}
+
 /// A parked craft leaves for the base its side moves to.
 #[test]
 fn a_parked_craft_follows_its_side_to_a_new_base() {
@@ -653,7 +689,7 @@ fn a_malformed_record_of_retreat_spots_is_refused() {
     use crate::snapshot::chain;
     // The last record before the build fingerprint.
     const RECORD: usize = chain::LEN - 2;
-    let spot = RetreatSpot { site: Vec3::ZERO, at: v(75, 0), parked: false };
+    let spot = RetreatSpot { site: Vec3::ZERO, at: v(75, 0), start: Fixed::from_int(500), parked: false };
     let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, RECORD, chain::enc(&rows));
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |_| {});

@@ -4,7 +4,8 @@
 //! STA64's own, an accepted difference (docs/DIFFERENCES.md). The original keeps no spot: a craft searches again on every
 //! step and counts itself as an obstacle, so by its code a parked craft moves on for as long as it is damaged, and craft
 //! that search at the same moment get the same spot (read from the executable and the hooks, static; not measured).
-//! Here a craft's spot is its own from the order on, and the craft stays where its flight ended.
+//! Here a craft's spot is its own from the order on, and the craft stays there. One whose flight ended short of its spot
+//! tries again as long as each flight brings it nearer.
 //!
 //! Saved in a record appended in the development format, and in the digest once any exists.
 
@@ -24,6 +25,8 @@ pub(crate) struct RetreatSpot {
     pub site: Vec3,
     /// Where the craft flies, or where it stopped.
     pub at: Vec3,
+    /// How far from `at` the flight began.
+    pub start: Fixed,
     pub parked: bool,
 }
 
@@ -72,6 +75,7 @@ impl RetreatSpots {
                         h.fixed(v);
                     }
                 }
+                h.fixed(spot.start);
                 h.u64(u64::from(spot.parked));
             }
         }
@@ -79,8 +83,10 @@ impl RetreatSpots {
 }
 
 impl Sim {
-    /// Follow the craft with a spot: one whose flight has ended has parked where it stopped, wherever that is (a spot it
-    /// cannot reach ends the flight short of it), and one that was sent elsewhere gives its spot up.
+    /// Follow the craft with a spot. One whose flight has ended at its spot has parked. One that stopped well short of it
+    /// (the way is blocked, or the stuck watch ended the order) gives the spot up and so looks again, but only if the
+    /// flight brought it nearer by more than the arrival range: else the next would end the same way, and it parks where
+    /// it is. One that was sent elsewhere gives its spot up.
     pub(super) fn step_retreat_spots(&mut self) {
         for (id, spot) in self.retreat_spots.rows() {
             let Some(u) = self.units.get(id) else {
@@ -96,7 +102,9 @@ impl Sim {
                 let stopped = u.target.is_none()
                     && self.weapons.attack_of(id).is_none()
                     && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
-                if stopped {
+                let left = flat(u.pos, spot.at).1;
+                let again = left > RALLY_ARRIVED_RANGE && left + RALLY_ARRIVED_RANGE < spot.start;
+                if stopped && !again {
                     self.retreat_spots.take(id, RetreatSpot { at: u.pos, parked: true, ..spot });
                 } else {
                     self.retreat_spots.remove(id);
