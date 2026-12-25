@@ -16,9 +16,13 @@ fn v(x: i32, z: i32) -> Vec3 {
 
 const GOAL: (i32, i32) = (0, 5000);
 
-/// Four craft on a formation move to [`GOAL`]: three have come near it, the last is far behind on its
-/// own way back into the formation (ADR 0011 G6), toward a point halfway.
-fn one_far_behind(profile: Profile, halfway: Vec3) -> (Sim, EntityId) {
+const PROFILES: [Profile; 6] =
+    [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4, Profile::Sta1Classic, Profile::Native];
+
+/// `n` craft on a formation move to [`GOAL`]: all but the last have come near it, the last is far behind
+/// on its own way back into the formation (ADR 0011 G6), toward a point halfway. Returns the leader and
+/// the last craft.
+fn one_far_behind(profile: Profile, n: i32, halfway: Vec3) -> (Sim, EntityId, EntityId) {
     let mut dart = UnitDef::new("fx_dart", "craft");
     dart.race = "fx".into();
     dart.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 0.2);
@@ -33,7 +37,7 @@ fn one_far_behind(profile: Profile, halfway: Vec3) -> (Sim, EntityId) {
         options: GameOptions::default(),
     });
     let key = sim.content().unwrap().key("fx_dart").unwrap();
-    let ids: Vec<EntityId> = (0..4).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 100 - 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+    let ids: Vec<EntityId> = (0..n).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 100 - 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
     let units = ids.clone();
     let order = Order::Move { units, to: v(GOAL.0, GOAL.1), queue: false, mode: Some(MoveMode::Formation) };
     sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
@@ -43,15 +47,15 @@ fn one_far_behind(profile: Profile, halfway: Vec3) -> (Sim, EntityId) {
         sim.unit_mut(id).unwrap().pos = if id == last { v(0, 2500) } else { v(i as i32 * 100 - 150, 4500) };
     }
     sim.groups.force_solo_target(last, halfway);
-    (sim, last)
+    (sim, leader, last)
 }
 
 /// Without the rule the last craft keeps the halfway point as its order and stops there.
 #[test]
 fn a_straggler_flies_on_to_its_place_when_the_formation_dissolves() {
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4, Profile::Sta1Classic, Profile::Native] {
+    for profile in PROFILES {
         let halfway = v(0, 3700);
-        let (mut sim, last) = one_far_behind(profile, halfway);
+        let (mut sim, _, last) = one_far_behind(profile, 4, halfway);
         sim.step(&[]);
         assert!(sim.group_of(last).is_none(), "{profile:?}: three of four are near the goal");
         assert_ne!(sim.unit(last).unwrap().target, Some(halfway), "{profile:?}: still bound for the halfway point");
@@ -64,5 +68,64 @@ fn a_straggler_flies_on_to_its_place_when_the_formation_dissolves() {
         let left = flat_dist_xz(u.pos, v(GOAL.0, GOAL.1));
         assert!(left < Fixed::from_int(400), "{profile:?}: {left:?} short of the goal after {ticks} ticks");
         assert!(u.target.is_none(), "{profile:?}: its move never ends, {left:?} from the goal, bound for {:?}", u.target);
+    }
+}
+
+/// The formation dissolves while the last craft is bound for `halfway`; returns the last craft's target then.
+fn target_after_dissolving(sim: &mut Sim, last: EntityId, halfway: Vec3) -> Vec3 {
+    sim.unit_mut(last).unwrap().target = Some(halfway);
+    sim.prune_groups();
+    assert!(sim.group_of(last).is_none(), "the formation dissolves");
+    sim.unit(last).unwrap().target.expect("still under way")
+}
+
+/// The leader has arrived and already flies its next order: the straggler's place is at the destination
+/// of the formation, not beside the leader's next goal.
+#[test]
+fn a_straggler_does_not_follow_a_leader_that_has_moved_on() {
+    for profile in PROFILES {
+        let halfway = v(0, 3700);
+        let (mut sim, leader, last) = one_far_behind(profile, 4, halfway);
+        sim.unit_mut(leader).unwrap().target = Some(v(9000, 5000));
+        let place = target_after_dissolving(&mut sim, last, halfway);
+        let off = flat_dist_xz(place, v(GOAL.0, GOAL.1));
+        assert!(off < Fixed::from_int(700), "{profile:?}: its place is {off:?} from the destination");
+    }
+}
+
+/// The leader is lost in the tick in which the formation dissolves.
+#[test]
+fn a_straggler_without_a_leader_flies_on_to_the_destination() {
+    for profile in PROFILES {
+        let halfway = v(0, 3700);
+        let (mut sim, leader, last) = one_far_behind(profile, 5, halfway);
+        assert!(sim.despawn(leader, None));
+        let place = target_after_dissolving(&mut sim, last, halfway);
+        let off = flat_dist_xz(place, v(GOAL.0, GOAL.1));
+        assert!(off < Fixed::from_int(700), "{profile:?}: its place is {off:?} from the destination");
+    }
+}
+
+/// A craft that attacks keeps the point it flies to.
+#[test]
+fn a_straggler_with_its_own_job_keeps_its_target() {
+    for profile in PROFILES {
+        let halfway = v(0, 3700);
+        let (mut sim, leader, last) = one_far_behind(profile, 4, halfway);
+        sim.weapons.set_attack(last, leader);
+        assert_eq!(target_after_dissolving(&mut sim, last, halfway), halfway, "{profile:?}");
+    }
+}
+
+/// Its place lies within the heights a move order may ask for.
+#[test]
+fn a_stragglers_place_is_within_the_height_band() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let halfway = v(0, 3700);
+        let (mut sim, leader, last) = one_far_behind(profile, 4, halfway);
+        let (_, ceiling) = sim.combat_band().expect("the Armada II family has one");
+        let above = Vec3 { y: ceiling + Fixed::from_int(500), ..v(GOAL.0, GOAL.1) };
+        sim.unit_mut(leader).unwrap().target = Some(above);
+        assert!(target_after_dissolving(&mut sim, last, halfway).y <= ceiling, "{profile:?}");
     }
 }

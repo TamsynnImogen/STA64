@@ -1602,20 +1602,25 @@ impl Sim {
     }
 
     /// The formation `g` has dissolved: a follower still farther than `near` from the destination
-    /// flies on to its own place beside the leader. Until now it steered at a point that moved with
-    /// the group, or at the solo point of its way back into it (ADR 0011 G6); kept as its order, an
-    /// old one of those would end its move halfway. `constrain_targets` then keeps the place on the map.
+    /// flies on to its own place there, beside the leader. Until now it steered at a point that moved
+    /// with the group, or at the solo point of its way back into it (ADR 0011 G6); kept as its order,
+    /// an old one of those would end its move halfway. `constrain_targets` then keeps the place on the map.
     ///
     /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
     /// follow the leader at their offset, not a point (read from the executable, static, in part,
     /// stock Armada II). The other games follow by STA64's own choice, not measured.
     fn send_stragglers_to_their_places(&mut self, g: &Group, near: Fixed, is_a1: bool) {
-        let leader = self.units.get(g.leader).filter(|_| g.contains(g.leader)).map(|l| (l.target.unwrap_or(l.pos), l.heading));
+        // A leader already on its next order, or after an enemy, no longer marks the destination.
+        let leader = self
+            .units
+            .get(g.leader)
+            .map(|l| (l.target.unwrap_or(l.pos), l.heading))
+            .filter(|&(anchor, _)| formation_move::within_xz(anchor, g.destination, near));
         for m in g.members.iter().filter(|m| m.entity != g.leader) {
             if self.has_own_job(m.entity) {
                 continue;
             }
-            let Some(u) = self.units.get_mut(m.entity) else { continue };
+            let Some(u) = self.units.get(m.entity) else { continue };
             if formation_move::within_xz(u.pos, g.destination, near) {
                 continue;
             }
@@ -1624,14 +1629,18 @@ impl Sim {
                     let rot = rotate_offset(offset, if is_a1 { (Fixed::ZERO, Fixed::ONE) } else { heading });
                     Vec3 { x: anchor.x + rot.x, y: anchor.y + rot.y, z: anchor.z + rot.z }
                 }
-                // The leader was lost in this very tick.
+                // No leader there, or it was lost in this very tick.
                 _ => destination_target(g, m.offset, u.pos, is_a1),
             };
+            let place = self.clamp_move_goal(place);
             // At rest in its place already: no new move.
-            if u.target.is_none() && formation_move::within_xz(u.pos, place, u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance())) {
+            let reach = u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance());
+            if u.target.is_none() && crate::kinematics::way_to_rest(u, place) <= reach {
                 continue;
             }
-            u.target = Some(place);
+            if let Some(u) = self.units.get_mut(m.entity) {
+                u.target = Some(place);
+            }
         }
     }
 
