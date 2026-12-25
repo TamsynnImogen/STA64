@@ -211,14 +211,14 @@ mod tests {
         assert!(player < pace, "player group (G7): held near the leader, {player:?} under {pace:?}");
     }
 
-    /// Three warp ships, staggered, sent far by one warp move in formation and run to the end, as
+    /// Three warp ships, staggered, sent far across the map by one warp move in formation and run to the end, as
     /// a player group or a script fleet: the leader, and per ship the tick its warp ended.
     fn warp_exits(script_fleet: bool) -> (EntityId, Vec<(EntityId, u64)>) {
         let db = std::sync::Arc::new(approach_tests::db(Profile::Sta2Classic, Some(1100)));
         let mut sim = approach_tests::sim_with(db.clone());
         let ship = db.key("st_destroy").unwrap();
         let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, -i * 400), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
-        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 60_000), queue: false };
+        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 7_500), queue: false };
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
         for g in &mut sim.groups.groups {
             g.mode = MoveMode::Formation;

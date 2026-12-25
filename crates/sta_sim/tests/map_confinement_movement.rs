@@ -180,6 +180,38 @@ fn active_formation_and_queued_waypoints_are_confined() {
     assert!(second, "queued leg never became active");
 }
 
+/// A formation led along the map's edge: the place of its outer craft lies outside the map's limits.
+/// It is moved onto the map, so the craft flies there and not to a solid far away.
+#[test]
+fn a_formation_place_beyond_the_edge_is_moved_onto_the_map() {
+    let rocks = Region {
+        kind: RegionKind::AsteroidField,
+        odf: "rocks".into(),
+        shape: RegionShape::Sphere { centre: p(1500, 1000), radius: n(200) },
+    };
+    let mut game = setup(content(false), vec![rocks], vec![]);
+    Arc::make_mut(&mut game.map).bounds = (p(-3000, -3000), p(3000, 3000));
+    let mut sim = Sim::from_setup(&game);
+    let ids = [spawn(&mut sim, 0, p(2500, -1500)), spawn(&mut sim, 0, p(2800, -1500))];
+    let line = Order::Formation { units: ids.to_vec(), kind: FORM_LINE };
+    accepted(&sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(line) }]).events);
+    accepted(&sim.step(&[mv(0, 2, &ids, p(2890, 1500), false)]).events);
+    let mut at_edge = false;
+    for _ in 0..2400 {
+        sim.step(&[]);
+        for target in ids.iter().filter_map(|&id| sim.unit(id).unwrap().target) {
+            at_edge |= target.x > n(2899);
+            assert!(target.x <= n(2900), "a place beyond the edge: {:?}", target.to_f32());
+        }
+    }
+    assert!(at_edge, "no place at the edge: the scene proves nothing");
+    for id in ids {
+        let unit = sim.unit(id).unwrap();
+        assert!(unit.target.is_none(), "{id:?} still under way at {:?}", unit.pos.to_f32());
+        assert!((unit.pos.z - n(1500)).abs() < n(300) && unit.pos.x > n(2400), "{id:?} stopped at {:?}", unit.pos.to_f32());
+    }
+}
+
 #[test]
 fn station_solid_blocks_craft_of_any_owner() {
     let db = content(true);
