@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use crate::app::AppState;
 
 /// Present when the app runs the front end flow (the map view then waits for the
-/// loading screen instead of building at start).
+/// loading screen instead of building at start). Written once, at the start, by `game::flow`.
 #[derive(Resource)]
 pub struct Flow;
 

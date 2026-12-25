@@ -110,6 +110,46 @@ fn app_with(profile: Profile, prepare: impl FnOnce(&mut App)) -> App {
     app
 }
 
+/// A source whose tick `n` delivers `n` to the local seat: a lost tick, or one counted twice, changes the sum.
+struct Deliveries(Arc<WorldView>);
+
+impl WorldSource for Deliveries {
+    fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+        let mut view = WorldView::clone(&self.0);
+        view.tick += 1;
+        self.0 = Arc::new(view);
+        let amount = Fixed::from_int(self.0.tick as i32);
+        sta_sim::TickOutput { view: self.0.clone(), events: vec![SimEvent::Delivered { player: PlayerId(0), resource: 0, amount }] }
+    }
+
+    fn view(&self) -> Arc<WorldView> {
+        self.0.clone()
+    }
+}
+
+/// The log follows every tick of a frame that runs several, each once and in order.
+#[test]
+fn the_log_counts_every_tick_of_a_frame_once() {
+    let mut app = app_with(Profile::Sta2Classic, |app| {
+        let view = app.world().resource::<SimLink>().real_curr().clone();
+        app.add_plugins(crate::sim_link::SimLinkPlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(4.0 / f64::from(sta_sim::TICK_HZ))))
+            .insert_resource(SimLink::new(Box::new(Deliveries(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+    });
+    let mut most = 0;
+    for _ in 0..5 {
+        let before = app.world().resource::<SimLink>().real_curr().tick;
+        app.update();
+        let tick = app.world().resource::<SimLink>().real_curr().tick;
+        most = most.max(tick - before);
+        let report = app.world().resource::<AdmiralsLog>().current.as_ref().unwrap();
+        assert_eq!(report.tick, tick);
+        let sum = tick * (tick + 1) / 2;
+        assert!(report.text().contains(&format!("{sum} gathered")), "tick {tick}: {}", report.text());
+    }
+    assert!(most > 1, "no frame ran several ticks");
+}
+
 #[test]
 fn local_log_and_text_export_keep_the_replay_map_name() {
     let app = app_with(Profile::Sta2Classic, |_| {});

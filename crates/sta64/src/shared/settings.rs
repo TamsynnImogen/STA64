@@ -219,7 +219,8 @@ impl Settings {
     }
 }
 
-/// The player's choice: the resolution the 3D view is drawn at.
+/// The player's choice: the resolution the 3D view is drawn at. As a resource it is written by
+/// `render::render_scale` (the start), `ui::graphics` (the player's setting) and `bench::perf`.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderScale {
     /// The display's logical resolution on a high-density display (one 3D pixel per point, as a
