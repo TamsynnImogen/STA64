@@ -183,7 +183,7 @@ jobs:
           printf '[profile.release.package.sta64]\ncodegen-units = 16\nopt-level = 1\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true # MEASUREMENT ONLY, revert
       - name: Build (main)
         if: github.event_name != 'pull_request'
         run: cargo build --locked -p sta64 --release
