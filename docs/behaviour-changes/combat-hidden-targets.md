@@ -16,4 +16,4 @@ Profiles: Fo3, FleetOps4, Fo4. Native too: the marker, the replacement and the w
 
 The reveal at the start of a Roots match follows from the mod's own data once the rules above hold; who gets it and for how long is read from that data and the hook (static), not measured in the original. A computer player's freighters do not ask whether a moon was seen, and its scouts go to random points, both as before.
 
-A placed hidden craft blocks no path and pushes no ship, cannot be selected or seen, is no automatic target and counts for no victory, defeat or unit limit; a save carries it.
+A placed hidden craft blocks no path and pushes no ship, cannot be selected or seen, is no automatic target and counts for no victory, defeat or unit limit; a save carries it. One that stands in a nebula that does damage dies there at once, as any craft with that little hull.
