@@ -889,6 +889,10 @@ impl Sim {
                     }
                     // `special_order_approach`: a new special order replaces one still closing in.
                     if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
+                        // Without a target it leaves an attack in its place (`orders::special_press`).
+                        if *target == command::Target::None {
+                            accepted |= self.drop_waiting_special(c.player, id);
+                        }
                         self.scripted.drop_special_attack(id);
                     }
                     // A special order on an object to a `missileDetonator` craft becomes that weapon's
@@ -901,6 +905,13 @@ impl Sim {
                         .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
                         .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)
                     {
+                        // Nothing fires. A press without a target still counts as one; an attack with a
+                        // special turns into a stop while the cease-fire is on (executable, static).
+                        accepted |= if *target == command::Target::None {
+                            self.press_special(&db, c.player, id, *slot, false)
+                        } else {
+                            self.stop_special_under_cease_fire(&db, c, id, *slot, *target)
+                        };
                         continue;
                     }
                     // A button resource weapon: the press switches it (Fleet Operations hooks).
@@ -911,6 +922,7 @@ impl Sim {
                         .and_then(|(index, kind, _)| (kind == specials::SpecialKind::Resource).then_some(index))
                     {
                         accepted |= self.toggle_resource_weapon(&db, id, index, *slot);
+                        accepted |= *target == command::Target::None && self.press_special(&db, c.player, id, *slot, false);
                         continue;
                     }
                     // The engine stores the targeted order, and with it the special's `beneficial`,
@@ -952,8 +964,9 @@ impl Sim {
                         // ends the warp (a stop), with it the warp is left alone.
                         Some(false) if !self.mine_cast && (self.a2_special_wants_approach(&db, c.player, id, *slot, *target)
                             || refire && self.a2_special_hold_valid(&db, c.player, id, *slot, *target)
-                            || *target != command::Target::None && self.take_unready_a2_special(&db, (c.player, c.seq), id, *slot, *target)) => {
-                            if self.special_warp_enabled(&db, id, *slot) {
+                            || *target != command::Target::None && self.take_unready_a2_special(&db, c.player, id, *slot, *target)) => {
+                            // A station has no warp to end, and keeps what it builds, as under an attack order.
+                            if self.special_warp_enabled(&db, id, *slot) || self.units.get(id).is_some_and(|u| u.kind == world::EntityKind::Station) {
                                 self.clear_orders_keeping_warp(c.player, id);
                             } else {
                                 self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
@@ -967,7 +980,8 @@ impl Sim {
                         }
                         // A special without a target that cannot fire now: tried once, nothing waits.
                         Some(false) if !self.mine_cast && *target == command::Target::None => {
-                            accepted |= self.take_unready_a2_special(&db, (c.player, c.seq), id, *slot, *target);
+                            accepted |= self.take_unready_a2_special(&db, c.player, id, *slot, *target)
+                                || self.press_special(&db, c.player, id, *slot, false);
                         }
                         Some(false) => {}
                         None if self.cloak_researched(&db, id, Some(*slot)) => legacy.push(id),
@@ -980,15 +994,27 @@ impl Sim {
                     return accepted;
                 }
                 let mut toggled = false;
+                let mut refused = Vec::new();
                 for &id in &legacy {
                     let took = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &[id], *slot);
                     if took {
                         self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
+                    } else {
+                        refused.push(id);
                     }
                     toggled |= took;
                 }
-                self.order_replacements(&db, c.player, &legacy, *slot, *target) || toggled || accepted
+                accepted |= self.order_replacements(&db, c.player, &legacy, *slot, *target) || toggled;
+                // The press reaches those whose weapon did not take it too (a replacement's new craft
+                // took its orders over already).
+                if *target == command::Target::None {
+                    for id in refused {
+                        accepted |= self.press_special(&db, c.player, id, *slot, false);
+                    }
+                }
+                accepted
             }
+            Order::SpecialPressed { units, slot } => self.apply_special_pressed(c.player, units, *slot),
             Order::A1SpecialAttack { caster, slot, target } => {
                 self.order_a1_special_attack(c.player, *caster, *slot, *target)
             }

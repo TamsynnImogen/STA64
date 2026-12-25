@@ -162,7 +162,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// the replacement tech test.
 /// 115 appends `CommandKind::BaseSite`, tag 9, a computer player's current base site.
 /// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
-pub const PROTOCOL_VERSION: u16 = 116;
+/// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
+pub const PROTOCOL_VERSION: u16 = 117;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2434,7 +2435,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 116);
+        assert_eq!(PROTOCOL_VERSION, 117);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2478,6 +2479,7 @@ mod tests {
             (35, Order::SetAlliedVictory(true)),
             (36, Order::TransportHero { source: EntityId(4), destination: EntityId(9) }),
             (37, Order::A1SpecialAttack { caster: EntityId(4), slot: 1, target: sta_sim::command::Target::None }),
+            (39, Order::SpecialPressed { units: vec![EntityId(4)], slot: 1 }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

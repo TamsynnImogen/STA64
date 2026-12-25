@@ -79,6 +79,7 @@ mod flow;
 #[cfg(test)]
 mod flow_tests;
 pub(crate) mod a1_special_attack;
+mod special_press;
 pub(crate) mod missile_detonator;
 pub use a1_scout::A1Scout;
 pub use a2_scout::ScoutWatch;

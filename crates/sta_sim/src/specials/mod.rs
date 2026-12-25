@@ -1464,7 +1464,8 @@ impl crate::Sim {
     /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
     /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
     /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
-    /// 0), and Roots' fire-from-cloak class. A held special order decloaks its craft the same way
+    /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks nobody: the engine
+    /// asks for a commanded target (read from the executable, static). A held special order decloaks its craft the same way
     /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
@@ -1473,7 +1474,8 @@ impl crate::Sim {
         let ids: Vec<EntityId> = self.specials.cloak.iter()
             .filter(|(id, state)| **state == CloakState::Cloaked && enhanced.binary_search(id).is_err())
             .map(|(id, _)| id)
-            .filter(|&id| self.held_special_decloaks(db, id) || self.weapons.attack_of(id).is_some())
+            .filter(|&id| self.held_special_decloaks(db, id)
+                || self.weapons.attack_of(id).is_some() && !self.attacks_without_a_target(id))
             .filter(|&id| {
                 let Some(unit) = self.units.get(id) else { return false };
                 let Some(def) = db.unit(unit.def) else { return false };

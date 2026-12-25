@@ -357,6 +357,17 @@ impl Sim {
         rows
     }
 
+    /// A special ordered at a target under a cease-fire its weapon does not override: the craft
+    /// stops instead ([`Sim::step_a1_special_attack`]). True when it did.
+    pub(crate) fn stop_special_under_cease_fire(&mut self, db: &ContentDb, c: &crate::command::Command, id: EntityId, slot: u8, target: Target) -> bool {
+        let stops = !self.ai_seats.contains(&c.player) && self.a2_special_hold_valid(db, c.player, id, slot, target)
+            && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft);
+        stops && self.apply_command(&crate::command::Command {
+            player: c.player, seq: c.seq,
+            kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+        })
+    }
+
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
     pub(crate) fn special_warp_enabled(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
         self.units.get(id).and_then(|u| db.unit(u.def))
@@ -391,6 +402,13 @@ impl Sim {
             self.finish_a1_special_attack(id);
             return;
         };
+        // The engine's attack routine turns the order into a stop while a cease-fire is on (read
+        // from the executable, static). STA64 lets a weapon that overrides the cease-fire go on.
+        if db.profile().is_armada2() && self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
+            self.finish_a1_special_attack(id);
+            self.set_target(id, None);
+            return;
+        }
         let at = match target {
             Target::None => None,
             Target::Point(at) => Some(at),

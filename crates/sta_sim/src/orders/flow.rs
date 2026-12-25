@@ -5,14 +5,16 @@
 //!   counts as off; [`sta_content::UnitDef::combat_orders_refused`]). Auto-fire does not read
 //!   the bit. Armada I has no such key.
 //! - **`warpEnable`.** A special-weapon order on a weapon without it (absent counts as off)
-//!   cancels the craft's warp: its movement and attack orders end, as a stop does.
-//! - **`switchToAttack` and `needTarget`**, after a commanded special fires (STA64 fires on
+//!   cancels the craft's warp: its movement and attack orders end, as a stop does (at a target; a
+//!   press without one ends the warp alone, [`super::special_press`]).
+//! - **`switchToAttack` and `needTarget`**, after a special ordered at a target fires (STA64 fires on
 //!   the order, so the follow-up runs when the special took): with `switchToAttack` (absent
 //!   on), an enemy target whose ordnance does not set `forceInvalidateTarget` becomes an
 //!   attack order on it, any other special an attack order without a target (taken by a craft
 //!   with the COMBAT type bit and a regular weapon). With the key
-//!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order,
-//!   except that a cloak stops a craft in an attack state.
+//!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order.
+//!   A computer player fires its specials without an order; STA64 gives its targeted ones the
+//!   follow-up all the same.
 //!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
 //!   ram is the craft's own run at its target, which any later order ends in STA64.
 //!
@@ -23,7 +25,6 @@
 use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, PlayerId};
 
-use super::Job;
 use crate::command::{Command, CommandKind, Order, Target};
 use crate::relations::Diplomacy;
 use crate::specials::SpecialKind;
@@ -39,17 +40,15 @@ impl Sim {
             .collect()
     }
 
-    /// Whether the craft is in an attack state: an attack row or a scripted attack job.
-    fn in_attack_state(&self, id: EntityId) -> bool {
-        self.weapons.attack_of(id).is_some()
-            || matches!(self.scripted.job(id), Some(
-                Job::SearchAndDestroy | Job::AttackAny | Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::TacticalAttack))
-    }
-
     /// What follows a commanded special of `id` in `slot` that took (see the module docs).
     /// `warp_left`: the order already dropped the craft's warp (a converted Mine attack), so no
     /// stop ends it here.
     pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool) {
+        // Without a target there is no order to follow up: the press alone counts ([`super::special_press`]).
+        if target == Target::None {
+            self.press_special(db, order.0, id, slot, true);
+            return;
+        }
         self.follow_commanded_special(db, order, id, slot, target, warp_left, true);
     }
 
@@ -77,15 +76,14 @@ impl Sim {
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
         let w = w.clone();
         let fires = matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_));
-        self.follow_commanded_weapon(db, (player, seq), id, &w, fires.then_some(kind == SpecialKind::Cloak), target, warp_left, mark);
+        self.follow_commanded_weapon(db, (player, seq), id, &w, fires, target, warp_left, mark);
     }
 
     /// What follows a shot of the weapon an order commanded, a special in its slot or a regular
-    /// `missileDetonator` weapon (see the module docs). `cloak`: `Some` when the shot takes a
-    /// follow-up, `true` for a cloak; `None` for a kind that fires nothing (the mark still
-    /// applies). `mark`: the shot marks its target invalid.
+    /// `missileDetonator` weapon (see the module docs). `fires`: the shot takes a follow-up;
+    /// a kind that fires nothing takes none (the mark still applies). `mark`: the shot marks its target invalid.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn follow_commanded_weapon(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, w: &sta_content::WeaponDef, cloak: Option<bool>, target: Target, warp_left: bool, mark: bool) {
+    pub(crate) fn follow_commanded_weapon(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, w: &sta_content::WeaponDef, fires: bool, target: Target, warp_left: bool, mark: bool) {
         if !db.profile().is_armada2() {
             return;
         }
@@ -103,8 +101,7 @@ impl Sim {
         // (the hook's ram process is not traced).
         let toggle = matches!(w.a2_special.map(|s| s.effect), Some(A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)));
         let ram = w.a2_special.is_some_and(|s| s.effect.is_ram());
-        let Some(cloak) = cloak else { return };
-        if toggle || ram || hull <= sta_core::Fixed::ZERO {
+        if !fires || toggle || ram || hull <= sta_core::Fixed::ZERO {
             return;
         }
         let order = |this: &mut Sim, order: Order| {
@@ -138,7 +135,7 @@ impl Sim {
                 }
                 None => {}
             }
-        } else if !stopped && (need_target || cloak && self.in_attack_state(id)) {
+        } else if !stopped && need_target {
             order(self, Order::Stop { units: vec![id] });
         }
     }

@@ -1421,6 +1421,7 @@ impl Sim {
             Order::Formation { .. }
             | Order::Cloak { .. }
             | Order::Special { .. }
+            | Order::SpecialPressed { .. }
             | Order::Autonomy { .. }
             | Order::Rally { .. }
             | Order::Recrew { .. }
