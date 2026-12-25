@@ -98,7 +98,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
     let specials = button_specials(db, def, view, u).into_iter().map(|(slot, kind, _)| (slot, kind)).collect();
     let t = transport_state(db, def, kind, u);
     let transport_has_crew = t.shown && u.crew.is_some_and(|crew| crew[0] > Fixed::ZERO)
-        && (db.profile() != sta_content::Profile::Sta1Classic || view.a1_specials.copies.binary_search(&u.id).is_err());
+        && (*rules::TransportCommand::of(db.profile()) != rules::TransportCommand::Rail || view.a1_specials.copies.binary_search(&u.id).is_err());
     let recrew = sta_sim::recrew::recrews(db, def, kind) && u.crew.is_some_and(|crew| crew[1] > Fixed::ZERO);
     let recrew_ready = recrew && u.crew.is_some_and(|crew| crew[0] < crew[1]);
     Capabilities {

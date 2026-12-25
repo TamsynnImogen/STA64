@@ -5,6 +5,7 @@ use sta_sim::world::EntityKind;
 use sta_sim::{EntityId, Fixed, UnitView};
 
 use super::super::model::HudFeed;
+use super::rules::TransportCommand;
 use super::{Capabilities, one};
 
 /// What the HUD says about one unit's transport command: whether the button is shown (a crewed ship or
@@ -31,16 +32,16 @@ pub(super) fn transport_state(db: &ContentDb, def: &sta_content::UnitDef, kind: 
     }
 }
 
-/// Whether the player's palette offers the transport command for a unit: in the Armada II family the unit's
-/// `transporter` flag, off when an original ODF (one with a classLabel) leaves it out (the engine's default; it
-/// gates the palette only, the sim takes the order without it; read from the executable, static). STA64's own
-/// content without the key: any crewed unit. Armada I reads no such key.
+/// Whether the player's palette offers the transport command for a unit: its `transporter` flag, and without the key
+/// any crewed unit that is no original ODF (one with a classLabel) or whose game says so ([`TransportCommand`]). The
+/// flag gates the palette only, the sim takes the order without it (read from the executable, static). Armada I reads
+/// no such key.
 fn palette_transporter(db: &ContentDb, def: &sta_content::UnitDef, crew_max: Fixed) -> bool {
     let crewed = crew_max > Fixed::ZERO;
-    if db.profile() == sta_content::Profile::Sta1Classic {
-        return crewed;
+    match TransportCommand::of(db.profile()) {
+        TransportCommand::Rail => crewed,
+        TransportCommand::Palette { without_flag } => def.transport.transporter.unwrap_or(crewed && (*without_flag || def.raw.class_label().is_none())),
     }
-    def.transport.transporter.unwrap_or(crewed && !(db.profile().is_armada2() && def.raw.class_label().is_some()))
 }
 
 /// How the Armada I transporter button stands for the own selection (all measured on the
@@ -56,7 +57,7 @@ pub struct RailTransport {
 }
 
 pub fn rail_transport(feed: &HudFeed) -> RailTransport {
-    if feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic) {
+    if !TransportCommand::is_rail(feed) {
         return RailTransport::default();
     }
     let own = feed.own_selection();
@@ -67,7 +68,7 @@ pub fn rail_transport(feed: &HudFeed) -> RailTransport {
 
 /// Armada I can aim with any crew aboard. Picking a target still checks the crew floor.
 pub fn transport_can_aim(feed: &HudFeed, caps: &Capabilities) -> bool {
-    if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+    if TransportCommand::is_rail(feed) {
         caps.transport_has_crew
     } else {
         caps.transport_ready
@@ -78,7 +79,7 @@ pub fn transport_can_aim(feed: &HudFeed, caps: &Capabilities) -> bool {
 /// out-of-range target at the pick (the invalid cursor, no order; measured), centre to centre.
 /// Other families leave range to the sim.
 pub fn in_transport_range(feed: &HudFeed, ids: Vec<EntityId>, target: EntityId) -> Vec<EntityId> {
-    let Some(db) = feed.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return ids };
+    let Some(db) = feed.content.as_deref().filter(|_| TransportCommand::is_rail(feed)) else { return ids };
     let Some(to) = feed.view.unit(target).map(|u| u.pos.to_f32()) else { return Vec::new() };
     let range = db.rules().transporter().range.to_f32();
     ids.into_iter().filter(|id| feed.view.unit(*id).is_some_and(|u| {

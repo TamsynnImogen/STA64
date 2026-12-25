@@ -28,7 +28,7 @@ pub(in crate::ui) mod tooltip_text;
 pub(crate) mod toggles;
 mod window;
 
-use super::commands::rules::{LitWhen, MergedLists};
+use super::commands::rules::{LitWhen, MergedLists, has_formations_menu};
 use super::layout::R;
 use super::{
     HudConfig, HudFeed, HudState,
@@ -259,7 +259,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     let shared_formation_page = page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_)));
     let native_formation_page = native_formation_menu.is_some()
         && super::commands::shared(feed).move_order
-        && feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic);
+        && feed.profile().is_none_or(has_formations_menu);
     if shared_formation_page || native_formation_page {
         let formations: Vec<_> = native
             .formations()

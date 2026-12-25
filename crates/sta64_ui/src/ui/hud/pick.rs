@@ -431,7 +431,7 @@ pub(super) fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Rally => c.rally,
         TargetMode::Colonize => c.colonize,
         TargetMode::Transport => commands::transport_can_aim(feed, &c),
-        TargetMode::HeroTransport => feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        TargetMode::HeroTransport => commands::rules::TransportCommand::is_rail(feed)
             && feed.selected_units().into_iter().any(|u| u.owner == feed.player && u.hull[0] > sta_core::Fixed::ZERO
                 && !u.flags.contains(UnitFlags::DYING) && feed.view.a1_hero_flags.can_arm(u.id)),
         TargetMode::TransportAttack => c.transport_attack_ready,
@@ -744,7 +744,7 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
         && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
         && def.planet_role.is_none()
         && t.crew.is_some_and(|c| c[1] >= sta_sim::Fixed::ONE)
-        && (db.profile() != sta_content::Profile::Sta1Classic || feed.view.a1_specials.copies.binary_search(&target).is_err())
+        && (!commands::rules::TransportCommand::is_rail(feed) || feed.view.a1_specials.copies.binary_search(&target).is_err())
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live

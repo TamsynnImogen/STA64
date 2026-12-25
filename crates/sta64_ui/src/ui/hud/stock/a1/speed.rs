@@ -118,12 +118,10 @@ fn unit_slots<'a>(feed: &'a HudFeed, db: &'a ContentDb, unit: &UnitView) -> ([Ra
             || kind == SpecialKind::Cloak && unit.flags.contains(UnitFlags::CLOAKED);
         let enabled = active || match kind {
             SpecialKind::Cloak => specials::a1_weapon_researched(&feed.view, db, unit.id, weapon),
-            SpecialKind::A2(_) if db.profile() == sta_content::Profile::Sta1Classic => {
-                specials::a2_special_researched(&feed.view, db, unit.id, slot)
-            }
-            _ if db.profile() == sta_content::Profile::Sta1Classic => {
-                specials::a1_special_researched(&feed.view, db, unit.id, slot)
-            }
+            _ if db.profile() == sta_content::Profile::Sta1Classic => match kind {
+                SpecialKind::A2(_) => specials::a2_special_researched(&feed.view, db, unit.id, slot),
+                _ => specials::a1_special_researched(&feed.view, db, unit.id, slot),
+            },
             _ => special_ready(feed, db, unit.id, slot, kind),
         };
         let priority = weapon.raw.i64("buttonPriority").unwrap_or_default();
