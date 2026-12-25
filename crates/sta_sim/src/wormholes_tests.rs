@@ -1599,9 +1599,10 @@ fn a_craft_standing_at_a_gate_does_not_move_the_goal_of_one_bound_for_it() {
     }
 }
 
-/// Craft that come out of a gate on top of each other, or inside a station, do not stay that way.
+/// Craft that come out of a gate on top of each other come apart, and those that come out inside a station are not
+/// caught there: they stand until ordered away, and then leave.
 #[test]
-fn craft_out_of_a_crowded_gate_come_apart_and_clear_a_station() {
+fn craft_out_of_a_crowded_gate_come_apart_and_can_leave_a_station() {
     let apart = |a: Vec3, b: Vec3| ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)).sqrt();
     let far = (6000, 6000);
     for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
@@ -1640,7 +1641,17 @@ fn craft_out_of_a_crowded_gate_come_apart_and_clear_a_station() {
                 let tag = format!("{profile:?}, station {station}, ship {i} of {:?}", at.iter().map(|p| p.to_f32()).collect::<Vec<_>>());
                 assert!(apart(p, v(far.0, far.1)) < Fixed::from_int(2500), "{tag}: not through");
                 assert!(at[..i].iter().all(|&q| apart(p, q) > Fixed::from_int(60)), "{tag}: still on top of another");
-                assert!(!station || apart(p, v(far.0 + 100, far.1)) > Fixed::from_int(900), "{tag}: still inside the station");
+            }
+            if station {
+                let away: Vec<_> = ships.iter().zip(0..).map(|(&id, i)| move_order(PlayerId(1), 10 + i as u32, vec![id], v(6000 + 300 * i, 4000))).collect();
+                sim.step(&away);
+                for _ in 0..120 * 30 {
+                    sim.step(&[]);
+                }
+                for &id in &ships {
+                    let p = sim.unit(id).unwrap().pos;
+                    assert!(apart(p, v(far.0 + 100, far.1)) > Fixed::from_int(900), "{profile:?}: caught in the station at {:?}", p.to_f32());
+                }
             }
         }
     }
