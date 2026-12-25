@@ -264,7 +264,7 @@ impl Cache {
             return e;
         }
         self.builds += 1;
-        let g = Grid::build(spec.clone());
+        let g = Grid::build_beside(spec.clone(), self.grids.iter().map(|(_, g)| &**g));
         // Shapes that moved and came to the same costs (as one cell centre leaves and another
         // enters) are the cached grid too.
         if let Some(i) = self.grids.iter().position(|(_, o)| o.same_cells(&g)) {
