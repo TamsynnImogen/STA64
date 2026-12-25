@@ -152,15 +152,17 @@ pub(crate) fn hologram_hits_only_whom_it_disguises(profile: Profile) -> bool {
     }
 }
 
-/// The automatic choice scores an area launcher that needs no target only while the nearest assessed enemy is within
-/// its `range`, unless it targets allied craft.
-pub(crate) fn untargeted_area_launcher_asks_reach(profile: Profile) -> bool {
+/// The automatic choice scores a special that needs no target only while the nearest assessed enemy is within its
+/// `range`, unless it targets allied craft. Every launcher class inherits this; a class with a score of its own, as
+/// the regeneration, does not ask.
+pub(crate) fn untargeted_special_asks_reach(profile: Profile) -> bool {
     match profile {
         // The automatic choice does not run here.
         Profile::Native => false,
         // Not compared.
         Profile::Sta1Classic => false,
-        // Read from the executables, static; no hook changes it.
+        // Read from the executables, static; no hook changes it. Measured in stock Armada II with a mine layer: none
+        // with nobody near nor with an enemy just outside its range, one after the other with an enemy inside.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }

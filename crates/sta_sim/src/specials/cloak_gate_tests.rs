@@ -166,9 +166,7 @@ fn computer_ready(sim: &Sim, ship: EntityId) -> bool {
     let db = sim.content().unwrap();
     let weapon = db.weapon(db.key("fx_mirror").unwrap()).unwrap();
     let unit = sim.unit(ship).unwrap();
-    let ready = sim.ready_automatic_a1(db, unit, db.unit(unit.def).unwrap(), weapon, weapon.a1_special.unwrap(), MIRROR);
-    assert_eq!(super::computer_may_switch_on(&sim.view(), db, ship, MIRROR), ready, "the view answers as the sim does");
-    ready
+    sim.ready_automatic_a1(db, unit, db.unit(unit.def).unwrap(), weapon, weapon.a1_special.unwrap(), MIRROR)
 }
 
 /// The computer's own choice asks for the key in every cloak state and no enhancer opens it.

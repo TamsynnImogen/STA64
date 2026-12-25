@@ -50,6 +50,7 @@ What this page is not:
 | Routes keep going round a nebula after it was removed. | All | Routes ignore it as soon as its effect is gone. Where a moved nebula leaves its effect behind unseen, routes still go round that place. | Ships should not avoid something that is not there. | ADR 0011 G15 (Cedric, 2026-12-20) |
 | The track of a moving asteroid belt costs the planner `ASTEROID_BELT_PATHING_COST`. | Armada I | The track costs nothing unless that entry makes it impassable. Ships judge the moving fields where they are, pass behind them or wait. | The track is only dangerous where a field is. | ADR 0011 G15 (Cedric, 2026-12-20) |
 | A move order to a point inside the ship's turning circle stays open, with the ship stopped beside the point. | Armada I | The order ends. | Only a mod with a very small `tooCloseToTurn` can show it. | Cedric, 2026-12-24 |
+| A ship at rest close to the last point of a route (within its `tooCloseToTurn`) ignores the order: it ends at once. Measured on Roots with moves along several points; the same code in stock Armada II (read from the executable, static), Fleet Operations derived. | Armada II family | The ship flies the route. | A player who lays waypoints wants them flown, and a ship that ignores them looks stuck. | Coordinator, 2026-12-25, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Combat, specials and sight
 
