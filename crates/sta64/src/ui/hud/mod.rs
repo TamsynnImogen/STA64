@@ -2734,9 +2734,7 @@ mod target_tests {
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
         app.world_mut().resource_mut::<crate::ui::ingame_menu::InGameMenu>().open = false;
-        let mut cheat = crate::shared::text_entry::CheatInput::default();
-        cheat.open = true;
-        app.insert_resource(cheat);
+        app.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
         app.world_mut().resource_mut::<crate::shared::text_entry::CheatInput>().open = false;

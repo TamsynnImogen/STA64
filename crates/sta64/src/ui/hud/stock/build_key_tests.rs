@@ -91,9 +91,7 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
 
 #[allow(clippy::field_reassign_with_default)] // The struct has private fields.
 fn open_chat(world: &mut World) {
-    let mut chat = crate::shared::text_entry::CheatInput::default();
-    chat.open = true;
-    world.insert_resource(chat);
+    world.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
 }
 
 /// F10 presses STA64's own function key saw.
