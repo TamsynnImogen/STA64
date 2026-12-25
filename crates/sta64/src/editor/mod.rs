@@ -337,6 +337,7 @@ fn load_map(
         }
     }
     commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
+    commands.insert_resource(EditorOpen);
     commands.remove_resource::<EditorLoad>();
     next.set(AppState::InGame);
 }
