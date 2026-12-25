@@ -97,7 +97,7 @@ fn active() -> &'static RwLock<HashMap<String, String>> {
 
 impl Strings {
     /// No text in `language`: every key shows as it is.
-    pub(crate) fn empty(language: &str) -> Strings {
+    pub fn empty(language: &str) -> Strings {
         Strings { language: language.to_owned(), ..default() }
     }
 
@@ -131,14 +131,12 @@ impl Strings {
         !self.game.is_empty()
     }
 
-    #[cfg(test)]
-    /// A game string table parsed from header text (tests).
+    /// A game string table parsed from header text (for tests).
     pub fn from_game(language: &str, header: &str) -> Strings {
         Strings { game: std::sync::Arc::new(StringTable::parse(header)), ..Strings::from_pairs(language, &[]) }
     }
 
-    #[cfg(test)]
-    /// A table straight from pairs (tests, mods built in code).
+    /// A table straight from pairs (for tests).
     pub fn from_pairs(language: &str, pairs: &[(&str, &str)]) -> Strings {
         Strings {
             language: language.to_owned(),
@@ -151,8 +149,7 @@ impl Strings {
         }
     }
 
-    #[cfg(test)]
-    /// The same table with `label.map` text authored by the test (`+ key {text}` lines).
+    /// The same table with `label.map` text (`+ key {text}` lines; for tests).
     pub fn with_labels(mut self, label_map: &str) -> Strings {
         self.labels = LabelMap::parse(label_map);
         self
@@ -170,7 +167,7 @@ impl Strings {
         self.game.clone()
     }
 
-    pub(crate) fn native_text(&self, key: &str) -> Option<&str> {
+    pub fn native_text(&self, key: &str) -> Option<&str> {
         self.game.get(key)
     }
 

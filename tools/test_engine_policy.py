@@ -28,7 +28,7 @@ def main():
                     libs[name] = Path(filename)
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / ("engine-tests.exe" if os.name == "nt" else "engine-tests")
-        test = ["rustc", "--test", "--edition=2024", "crates/sta64/src/engine/mod.rs",
+        test = ["rustc", "--test", "--edition=2024", "crates/sta64_shared/src/engine/mod.rs",
                 "-o", binary, "-A", "dead_code"]
         # The standalone harness has no game client calling the remaining APIs.
         for name in ("sta_content", "sta_sim"):

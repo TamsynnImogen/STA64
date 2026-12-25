@@ -2,17 +2,19 @@
 //! themselves are logged by `ui::radar_trace`, which inserts the [`Trace`] when it is asked for.
 use super::*;
 
+/// The radar click being followed and the units still waiting for it. Written by `ui::radar_trace`; `sim_link` takes
+/// out the units whose command came through.
 #[derive(Resource, Default)]
-pub(crate) struct Trace {
-    pub(crate) source: &'static str,
-    pub(crate) frame: u32,
+pub struct Trace {
+    pub source: &'static str,
+    pub frame: u32,
     /// A radar click was logged this frame.
-    pub(crate) clicked: bool,
-    pub(crate) waiting: BTreeMap<EntityId, (PlayerId, u32, u64)>,
+    pub clicked: bool,
+    pub waiting: BTreeMap<EntityId, (PlayerId, u32, u64)>,
 }
 
 impl Trace {
-    pub(super) fn commands(&mut self, link: &mut SimLink, batch: &[Command]) {
+    pub fn commands(&mut self, link: &mut SimLink, batch: &[Command]) {
         for command in batch.iter().filter(|c| c.player == link.player) {
             let Some(order) = command.kind.order() else {
                 continue;
@@ -38,7 +40,7 @@ impl Trace {
         }
     }
 
-    pub(super) fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent]) {
+    pub fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent]) {
         self.waiting.retain(|&id, &mut (player, seq, tick)| {
             let status = if events.contains(&SimEvent::Rejected { player, seq }) {
                 "rejected"

@@ -7,7 +7,7 @@ use sta_sim::{EntityId, PlayerId, WorldView};
 
 /// The units the client draws, hears and outlines: every unit with no local player; what
 /// `visible_to(local)` lists; and, while `reveal` (a cineractive), also every unit that is not cloaked.
-pub(crate) fn drawn_units(view: &WorldView, local: Option<PlayerId>, reveal: bool) -> Vec<&sta_sim::UnitView> {
+pub fn drawn_units(view: &WorldView, local: Option<PlayerId>, reveal: bool) -> Vec<&sta_sim::UnitView> {
     match local {
         None => view.units.iter().collect(),
         Some(p) if reveal => {

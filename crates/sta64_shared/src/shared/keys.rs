@@ -35,7 +35,8 @@ pub struct KeyBindings {
 /// The settings line of [`KeyBindings::shift_queues`].
 pub const SHIFT_QUEUES_SETTING: &str = "shift_queues_orders";
 
-pub(crate) fn plain_modifiers(keys: &ButtonInput<KeyCode>) -> bool {
+/// Whether no modifier key (Shift, Control, Alt, Super) is held.
+pub fn plain_modifiers(keys: &ButtonInput<KeyCode>) -> bool {
     !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight,
         KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
 }
@@ -52,7 +53,8 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-pub(crate) const PROFILES: [Profile; 6] = [
+/// The games with key bindings of their own, in the order of the settings file.
+pub const PROFILES: [Profile; 6] = [
     Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4,
 ];
 
@@ -125,7 +127,7 @@ impl Default for KeyBindings {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
+/// For tests.
 impl KeyBindings {
     pub fn keys(&self, a: Action) -> &[KeyCode] {
         self.keys.get(&a).map_or(&[], |v| v.as_slice())
@@ -235,7 +237,7 @@ impl KeyBindings {
     }
 
     /// The action the player rebound to `key` with the modifiers `kind` ([`chord_kind`]).
-    pub(crate) fn rebound_to(&self, key: KeyCode, kind: u8, profile: Profile) -> Option<Action> {
+    pub fn rebound_to(&self, key: KeyCode, kind: u8, profile: Profile) -> Option<Action> {
         Action::ALL.into_iter().filter(|&a| self.rebound(a)).find(|&a| {
             let chord = chord_kind(a, profile);
             self.game_keys(a, profile).contains(&key) && (chord == 0 || chord == kind)

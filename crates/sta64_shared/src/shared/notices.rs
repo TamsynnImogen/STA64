@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 
+/// How much a notice matters. Set by whoever writes the [`Notice`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Severity {
     #[default]

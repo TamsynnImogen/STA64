@@ -1255,7 +1255,7 @@ the order decides which of them sees the other's change. Such an order is declar
 click, a key, a save, an order, a sound and anything the simulation reads, and where a system copies a place every
 frame (the sky follows the camera).
 
-`InputStep`, `UiStep` and `AudioStep` (`crates/sta64/src/app.rs`) declare it for systems of several modules. A new
+`InputStep`, `UiStep` and `AudioStep` (`crates/sta64_shared/src/app.rs`) declare it for systems of several modules. A new
 system that shares such data joins the step it belongs to.
 
 To see what a change does to the order:
@@ -1280,7 +1280,7 @@ To see what a change does to the order:
    Every pair needs a rule in `tools/system_order_rules.toml` that says why its order does not matter. The tool exits
    with 1 if a pair has none, whether it changed sides or is new, and if a system is in only one of the listings. For
    moved modules give the old and the new path (`--rename ui::sprite_font=render::sprite_font`, repeatable, names
-   without `sta64::`) and rename moved systems and moved types in the rules file too: a rule that keeps an old name
+   without the client crate, `sta64::` or `sta64_shared::`) and rename moved systems and moved types in the rules file too: a rule that keeps an old name
    fits no pair, so pairs whose order did not change turn up without a rule. Name a system that was really added or
    removed with `--expect <name>`; the tool lists what that excused. `--all` also prints the settled pairs.
 
