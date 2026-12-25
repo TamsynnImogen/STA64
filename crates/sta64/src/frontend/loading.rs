@@ -70,6 +70,9 @@ use crate::render::textures::{Loader, TextureCache};
 use crate::ui::theme::{Fill, ProgressBar, Theme, ThemePlugin, mix};
 use crate::viewer::Mounted;
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub(crate) use crate::shared::camera::LoadingCamera;
+
 // ---------------------------------------------------------------------------
 // The load as stages
 // ---------------------------------------------------------------------------
@@ -396,9 +399,6 @@ type ScreenParts = Or<(With<LoadingRoot>, With<LoadingCamera>, With<LoadingSky>)
 
 /// The render layer of the sky, so nothing else of the app is drawn with it.
 pub const LOADING_LAYER: usize = 29;
-
-#[derive(Component)]
-pub(crate) struct LoadingCamera;
 
 #[derive(Component)]
 pub(super) struct BriefingCamera;

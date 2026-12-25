@@ -33,6 +33,12 @@ use sta_sim::command::LocalRouter;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Sim, TeamId, Vec3 as SimVec3};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera};
+pub(crate) use crate::shared::camera::SCENE_FAR;
+pub use crate::shared::match_markers::MapLightSource;
+pub(crate) use crate::shared::match_markers::{BackgroundObject, MatchEntity};
+
 #[derive(Resource)]
 pub struct MapBrowser {
     pub maps: Vec<String>,
@@ -597,37 +603,12 @@ impl CameraLimits {
     }
 }
 
-/// The render layer of what is drawn before the scene: the sky, the starfield and
-/// the background objects. Stock draws them, then clears the depth for the scene, so
-/// they never hide it; here the background camera draws this layer and the main
-/// camera draws the scene over it with its own depth.
-pub const BACKGROUND_LAYER: usize = 1;
-
-/// The camera that draws [`BACKGROUND_LAYER`], a child of the main camera.
-#[derive(Component)]
-pub struct BackgroundCamera;
-
-/// The main (scene) camera, for queries that want the one camera the player moves.
-pub type MainCamera = (
-    With<Camera3d>,
-    Without<BackgroundCamera>,
-    Without<crate::render::action_camera::ActionCamera>,
-    Without<crate::ui::bridge_scene::view::BridgeCamera>,
-    Without<crate::frontend::loading::LoadingCamera>,
-);
-
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
 pub(crate) struct Sky;
 
 #[derive(Component)]
 pub(crate) struct BackgroundCube(pub(crate) String);
-
-/// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
-/// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
-#[derive(Component)]
-#[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
-pub(crate) struct BackgroundObject;
 
 /// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
 /// shroud and the fog laid over them wherever those cover the ground behind (measured on the
@@ -731,11 +712,6 @@ fn follow_map_lights(
 /// An asteroid field's root (its rocks are its descendants); the performance run hides it.
 #[derive(Component)]
 pub(crate) struct AsteroidField;
-
-/// Whether the map's own `dlight` aimed this light (the Stock hull look uses only those;
-/// an unaimed one is the viewer's default).
-#[derive(Component, Default)]
-pub struct MapLightSource(pub bool);
 
 /// An asteroid field's rocks and the entities that draw them (`render::asteroid_field`).
 #[derive(Component)]
@@ -920,11 +896,6 @@ impl Plugin for MapPlugin {
     }
 }
 
-/// What the match's own cameras, lights and texts are tagged with, to take them
-/// down when the front end returns.
-#[derive(Component)]
-pub(crate) struct MatchEntity;
-
 /// Back at the front end: the map, its sky, the match's cameras and the match's unit and effect
 /// entities go, with what maps them (UI-34: nothing of the match may outlive it).
 #[allow(clippy::type_complexity)]
@@ -986,8 +957,6 @@ fn sight_gate(
         ))
         .id()
 }
-
-pub(crate) const SCENE_FAR: f32 = 400_000.0;
 
 fn setup(mut commands: Commands) {
     let projection = Projection::Perspective(PerspectiveProjection {

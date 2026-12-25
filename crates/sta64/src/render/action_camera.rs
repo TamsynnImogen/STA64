@@ -61,6 +61,9 @@ use sta_sim::command::Target;
 use sta_sim::Fixed;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::camera::ActionCamera;
+
 /// The layer of what only the map's own camera draws: selection rings and bars, the strategic view's bars, the map grid.
 pub const OVERLAY_LAYER: usize = 3;
 /// The layer of the fog and shroud layers: drawn under the scene (#1145), by the map's background camera
@@ -92,10 +95,6 @@ pub struct ActionView {
 /// The node that shows [`ActionView::image`]; its size decides the picture's.
 #[derive(Component)]
 pub struct ActionPicture;
-
-/// The scene camera of the action view (not the map's [`crate::map::MainCamera`]).
-#[derive(Component)]
-pub struct ActionCamera;
 
 /// The unit the action camera looks at.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]

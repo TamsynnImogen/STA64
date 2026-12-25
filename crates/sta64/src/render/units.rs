@@ -36,6 +36,9 @@ use crate::sim_link::{ContentRes, SimEntities};
 use crate::sim_link::{SimEntity, SimLink};
 use crate::viewer::{Mounted, TeamColours};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::local_player::LocalPlayer;
+
 mod diagnostics;
 mod swarm;
 
@@ -127,11 +130,6 @@ pub fn drawn_scale(unit: Option<&DrawnScale>) -> f32 {
 pub(crate) fn overview_camera(tactical: Option<&crate::input::camera_tactical::TacticalView>, cine: Option<&crate::ui::presentation::CineractiveState>) -> bool {
     !tactical.is_some_and(|t| t.is_active()) && !cine.is_some_and(|c| c.on)
 }
-
-/// Whose eyes the map is drawn through. `None` shows every unit in the view; `Some(p)` what
-/// `WorldView::visible_to(p)` lists, plus neutral scenery (see [`is_scenery_class`]), which stays drawn unseen.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct LocalPlayer(pub Option<PlayerId>);
 
 /// While a cineractive runs the sensors do not limit what is drawn, heard and outlined: a scripted
 /// shot's subject (an enemy fleet far from the player's sensors) must be in it. Grade: not measured
