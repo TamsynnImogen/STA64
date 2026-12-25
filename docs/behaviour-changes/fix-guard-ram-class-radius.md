@@ -1,4 +1,4 @@
-# PR #0000: Guards and rams measure by the class radius
+# PR #2796: Guards and rams measure by the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. Guards and rams were the last orders of the Armada II family that still added the model's hull circles, measured from the model origins.
 
