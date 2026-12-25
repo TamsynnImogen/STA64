@@ -2422,7 +2422,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
-        key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
+        key: _, odf: _, class: _, launcher: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
@@ -2493,6 +2493,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Only for the launchers that have it, so other content keeps its digest.
     if let Some(area) = w.area_volley {
         c.int("area_max_targets", area.max_targets).int("area_hit_condition", area.hit_condition);
+        if w.is_area_missile() {
+            c.flag("area_missile", true);
+        }
     }
     // Only when set, so content whose mining beams have a `lifeSpan` keeps its digest.
     if w.endless_mining_beam {
@@ -2648,6 +2651,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             .flag("projectile", s.projectile);
         if w.area_launcher {
             special.flag("area_launcher", true);
+            if w.is_area_missile() {
+                special.flag("area_missile", true);
+            }
         }
         if let Some(object) = &w.stock_object {
             special.text("spawned_object", object);

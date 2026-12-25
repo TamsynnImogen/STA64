@@ -2206,7 +2206,10 @@ pub struct WeaponDef {
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     pub odf: String,
+    /// The class of the ordnance, or the weapon's own without one.
     pub class: ClassLabel,
+    /// The weapon's own class (its launcher's `classLabel`), whatever it fires.
+    pub launcher: ClassLabel,
     pub kind: WeaponKind,
     pub range: Fixed,
     /// Damage per hit.
@@ -3014,6 +3017,11 @@ pub struct StatusMatch {
 }
 
 impl WeaponDef {
+    /// An `areamissile`, whose search has other rules than the `areacannon`'s.
+    pub fn is_area_missile(&self) -> bool {
+        self.launcher.0 == "areamissile"
+    }
+
     /// Whether `other` is this weapon's equivalent, the test the Fleet Operations hooks use to carry
     /// `preserveStatus` state to a new class: a ranged object affector matches another one with the
     /// same `affectorType`; any other weapon one of the same weapon type, the same `buttonSlot` and the
@@ -3062,6 +3070,7 @@ impl WeaponDef {
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
+            launcher: ClassLabel::new(class),
             kind,
             range: Fixed::ZERO,
             damage: Fixed::ZERO,
