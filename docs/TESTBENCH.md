@@ -1281,7 +1281,7 @@ To see what a change does to the order:
    with 1 if a pair has none, whether it changed sides or is new, and if a system is in only one of the listings.
    For moved modules give the old and the new path (`--rename ui::sprite_font=render::sprite_font`, repeatable, names
    without `sta64::`) and move the names in the rules file too; name a system that was really added or removed with
-   `--expect <name>`. `--all` also prints the settled pairs.
+   `--expect <name>`; the tool lists what that excused. `--all` also prints the settled pairs.
 
    It reports without failing: pairs that got a declared order against the one they had, and rules no pair needs any
    more (remove them).
