@@ -229,6 +229,17 @@ impl SimEvent {
             _ => None,
         }
     }
+
+    /// The unit hit and its attacker, when this is a registered hit by an enemy: what the original keeps as the time
+    /// of a unit's last enemy hit. `enemies(target, attacker)` is `None` when one of the two is no longer in the
+    /// world. A shot whose shooter is gone does not count, but an artillery round's ring does, whoever fired it: the
+    /// original asks the shot for its shooter, while the ring carries a team, which STA64 does not keep (Armada II
+    /// family: read from the executable and the Roots hooks, static; Armada I and Native follow the same rule, unread).
+    pub fn enemy_hit(&self, db: Option<&ContentDb>, enemies: impl FnOnce(EntityId, EntityId) -> Option<bool>) -> Option<(EntityId, EntityId)> {
+        let (target, by) = self.registered_hit(db)?;
+        let ring = matches!(self, SimEvent::Hit { weapon, .. } if *weapon == ContentKey::NONE);
+        enemies(target, by).unwrap_or(ring).then_some((target, by))
+    }
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

@@ -300,6 +300,9 @@ pub struct Sim {
     /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
     /// the digest once any exists.
     downed_shields: repair::downed_shields::DownedShields,
+    /// The spots at their base computer craft without a yard retreat to (`repair::retreat_spots`). Saved; in the digest
+    /// once any exists.
+    retreat_spots: repair::retreat_spots::RetreatSpots,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -349,8 +352,8 @@ pub struct Sim {
     /// Mission-set relations between seats (SIM-63); in the digest once any exists.
     relations: relations::Relations,
     /// Units whose team just changed (SIM-29): `activateOnTeamChange` weapons
-    /// engage on the tick's weapon pass. Filled by the tick's commands and
-    /// drained by the same tick, so it is empty between ticks and not saved.
+    /// engage on the next weapon pass. A change by the tick's commands is drained by the
+    /// same tick, a capture by boarding by the next one (`snapshot::NextTickRec`).
     team_changes: Vec<EntityId>,
     /// Pending permanent owner changes. Drained in command order before
     /// simulation and after boarding, never persisted across tick boundaries.
@@ -461,6 +464,7 @@ impl Sim {
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
             downed_shields: Default::default(),
+            retreat_spots: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -1661,6 +1665,7 @@ impl Sim {
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
         self.downed_shields.hash_into(&mut h);
+        self.retreat_spots.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
@@ -1882,8 +1887,9 @@ impl WorldSource for Sim {
         self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut captured, undecided, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.clock));
         if self.script_paused {
-            // Between ticks nothing is pending: the weapons pass that reads this list is not run, so
-            // a team change in a pause does not switch on `activateOnTeamChange` weapons (TODO.md).
+            // The weapons pass that reads this list is not run, and the list is not kept for the end
+            // of the pause: a team change in a pause does not switch on `activateOnTeamChange`
+            // weapons (TODO.md).
             self.team_changes.clear();
             return self.end_tick();
         }

@@ -15,6 +15,10 @@ pub(crate) type ShiftNodesRec = Vec<((EntityId, u8), (ContentKey, u16))>;
 /// [`Weapons::hit_locations_rec`]: `(shot id, location)` and `(beam index, location)` rows.
 pub(crate) type HitLocationsRec = (Vec<(u32, u8)>, Vec<(usize, u8)>);
 
+/// The current targets of the last tick, ascending unit id: by a held special, by a guard order, and
+/// in place of an attack order's.
+pub(crate) type LastTargets = (Vec<(EntityId, EntityId)>, Vec<(EntityId, EntityId)>, Vec<(EntityId, Option<EntityId>)>);
+
 /// [`Weapons`] as the snapshot stores it (SIM-10).
 #[derive(Serialize, Deserialize)]
 pub(crate) struct WeaponsRec {
@@ -27,6 +31,22 @@ pub(crate) struct WeaponsRec {
 }
 
 impl Weapons {
+    /// The rows [`Weapons::current_target`] reads before the next tick sets them anew
+    /// (`Sim::beneficial_picks`), for the snapshot.
+    pub(crate) fn last_targets(&self) -> LastTargets {
+        (self.special_fire.clone(), self.guard_fire.clone(), self.beneficial_picks.clone())
+    }
+
+    /// `None` for rows out of order.
+    pub(crate) fn restore_last_targets(&mut self, (special, guard, picks): LastTargets) -> Option<()> {
+        let ascending = |rows: &[(EntityId, EntityId)]| rows.windows(2).all(|w| w[0].0 < w[1].0);
+        if !ascending(&special) || !ascending(&guard) || !picks.windows(2).all(|w| w[0].0 < w[1].0) {
+            return None;
+        }
+        (self.special_fire, self.guard_fire, self.beneficial_picks) = (special, guard, picks);
+        Some(())
+    }
+
     pub(crate) fn to_rec(&self) -> WeaponsRec {
         WeaponsRec {
             attack: self.attack.iter().map(|(id, t)| (id, *t)).collect(),

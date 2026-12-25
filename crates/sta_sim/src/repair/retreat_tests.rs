@@ -303,6 +303,18 @@ fn starbase_and_special_forces_craft_are_skipped() {
     assert_eq!(sim.repairs().yard_of(sb_craft), None, "is_starbase craft skipped");
 }
 
+/// A craft without a yard looks for its spot once a second: `ship` is hit again and again until it breaks its attack
+/// off, for a second at most.
+fn under_fire_for_a_second(sim: &mut Sim, ship: EntityId) {
+    for _ in 0..TICK_HZ {
+        stamp_hit(sim, ship);
+        sim.step(&[]);
+        if sim.weapons.attack_of(ship).is_none() {
+            break;
+        }
+    }
+}
+
 /// A cruiser of the computer seat below its retreat strength, hit just now while attacking a cruiser of seat 2,
 /// under `profile` with no yard. `before` runs ahead of the tick that decides.
 fn yardless(profile: Profile, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, EntityId) {
@@ -321,8 +333,7 @@ fn yardless(profile: Profile, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, 
     sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(200);
     order_attack(&mut sim, PlayerId(1), ship, enemy);
     before(&mut sim);
-    stamp_hit(&mut sim, ship);
-    sim.step(&[]);
+    under_fire_for_a_second(&mut sim, ship);
     (sim, ship, enemy)
 }
 
@@ -446,15 +457,13 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
 #[test]
 fn a_malformed_record_of_downed_shields_is_refused() {
     use crate::snapshot::chain;
-    // The last record but one before the build fingerprint.
-    const RECORD: usize = chain::LEN - 3;
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
         let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
         (sim.snapshot(), db, ids)
     };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
     let one = Fixed::ONE;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
@@ -496,6 +505,205 @@ fn a_scripts_ai_team_flag_decides_whose_craft_retreat() {
             assert_eq!(sim.repairs().yard_of(ship), goes.then_some(yard), "{profile:?}, {edit:?}");
         }
     }
+}
+
+/// A computer side with its base site at the origin and no yard, and an idle cruiser too damaged to stay out at each
+/// of `at`.
+fn idle_at_base(profile: Profile, at: &[Vec3]) -> (Sim, Vec<EntityId>) {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), Vec3::ZERO);
+    let ships = at.iter().map(|&at| {
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), at, AHEAD).unwrap();
+        let u = sim.unit_mut(ship).unwrap();
+        (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+        ship
+    }).collect();
+    (sim, ships)
+}
+
+/// Too damaged to stay out.
+fn damage(sim: &mut Sim, ship: EntityId) {
+    let u = sim.unit_mut(ship).unwrap();
+    (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+}
+
+/// Accepted difference (docs/DIFFERENCES.md): a craft on its spot stays there when a spot nearer the base falls free and
+/// when another craft stands on its own. The original would send it on, as it counts the craft itself as an obstacle.
+#[test]
+fn a_craft_parked_at_a_crowded_base_stays_parked() {
+    for profile in HOOKS {
+        let (mut sim, _) = idle_at_base(profile, &[]);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let cruiser = db.key("fx_cruiser").unwrap();
+        let next = |sim: &Sim| sim.open_spot(&db, cruiser, EntityId::NONE, Vec3::ZERO);
+        // The inner rings and the first row of the fourth are taken: out of the arrival range of the site itself.
+        let others: Vec<EntityId> = (0..32).map(|_| {
+            let at = next(&sim);
+            sim.spawn_def(cruiser, PlayerId(1), at, AHEAD).unwrap()
+        }).collect();
+        let place = next(&sim);
+        let ship = sim.spawn_def(cruiser, PlayerId(1), place, AHEAD).unwrap();
+        damage(&mut sim, ship);
+        assert!(crate::combat::weapons::flat(place, next(&sim)).1 > Fixed::from_int(200), "{profile:?}: the next spot is far off");
+        let stays = |sim: &mut Sim, when: &str| for _ in 0..2 * TICK_HZ {
+            sim.step(&[]);
+            assert_eq!(sim.unit(ship).unwrap().target, None, "{profile:?}: {when}");
+        };
+        stays(&mut sim, "arrived");
+        sim.unit_mut(others[0]).unwrap().pos = v(6000, 6000);
+        stays(&mut sim, "the spot at the site is free");
+        sim.unit_mut(others[1]).unwrap().pos = sim.unit(ship).unwrap().pos;
+        stays(&mut sim, "another craft on its spot");
+    }
+}
+
+/// Each craft looks for its spot once a second, on a tick of its own. Before: on every tick.
+#[test]
+fn craft_look_for_a_spot_once_a_second() {
+    for profile in HOOKS {
+        let (mut sim, ships) = idle_at_base(profile, &[v(1500, 0), v(-1500, 0), v(0, 4000)]);
+        let mut left = vec![0];
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+            left.push(ships.iter().filter(|&&ship| sim.unit(ship).unwrap().target.is_some()).count());
+        }
+        assert_eq!(left.last(), Some(&3), "{profile:?}: all within a second");
+        assert!(left.windows(2).all(|w| w[1] - w[0] <= 1), "{profile:?}: one at a time, {left:?}");
+    }
+}
+
+/// Accepted difference (docs/DIFFERENCES.md): craft sent on the same tick get a spot each, fly there and park. By its code
+/// the original gives them the same one.
+#[test]
+fn craft_sent_on_the_same_tick_get_a_spot_each() {
+    for profile in HOOKS {
+        let (mut sim, ships) = idle_at_base(profile, &[v(3000, 0)]);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let cruiser = db.key("fx_cruiser").unwrap();
+        // Healthy craft far away take the ids between, so that both look on the same tick.
+        for i in 1..TICK_HZ as i32 {
+            sim.spawn_def(cruiser, PlayerId(1), v(-6000 + 200 * i, -6000), AHEAD).unwrap();
+        }
+        let ships = [ships[0], sim.spawn_def(cruiser, PlayerId(1), v(3000, 600), AHEAD).unwrap()];
+        assert_eq!(ships[1].0 - ships[0].0, TICK_HZ, "the same tick");
+        damage(&mut sim, ships[1]);
+        let mut goals = [None; 2];
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+            goals = ships.map(|ship| sim.unit(ship).unwrap().target);
+            if goals != [None; 2] {
+                break;
+            }
+        }
+        assert_eq!(goals, [Some(Vec3::ZERO), Some(v(-75, -75))], "{profile:?}");
+
+        // The spots are saved with the match.
+        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!((loaded.digest(), loaded.retreat_spots.rows()), (sim.digest(), sim.retreat_spots.rows()));
+        assert_eq!(loaded.retreat_spots.rows().len(), 2, "{profile:?}");
+
+        for _ in 0..60 * TICK_HZ {
+            sim.step(&[]);
+            if sim.retreat_spots.rows().iter().all(|(_, spot)| spot.parked) {
+                break;
+            }
+        }
+        let parked = sim.retreat_spots.rows();
+        assert_eq!(parked.iter().map(|row| row.0).collect::<Vec<_>>(), ships, "{profile:?}");
+        assert!(parked.iter().all(|(_, spot)| spot.parked), "{profile:?}: both arrive");
+        for _ in 0..2 * TICK_HZ {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.retreat_spots.rows(), parked, "{profile:?}: and stay");
+    }
+}
+
+/// A flight that ends well short of the spot (here as the stuck watch ends it) is tried
+/// again if it brought the craft nearer. One that did not is not repeated.
+#[test]
+fn a_craft_that_stops_short_of_its_spot_tries_again_only_after_getting_nearer() {
+    for profile in HOOKS {
+        for nearer in [true, false] {
+            let from = v(6000, 0);
+            let (mut sim, ships) = idle_at_base(profile, &[from]);
+            let ship = ships[0];
+            let flies = |sim: &Sim| sim.unit(ship).unwrap().target.is_some();
+            let flown = |sim: &Sim| crate::combat::weapons::flat(sim.unit(ship).unwrap().pos, from).1;
+            for _ in 0..30 * TICK_HZ {
+                sim.step(&[]);
+                if flies(&sim) && (!nearer || flown(&sim) > Fixed::from_int(500)) {
+                    break;
+                }
+            }
+            assert!(flies(&sim), "{profile:?}: on its way");
+            sim.movement.clear_waypoints(ship);
+            sim.scripted.remove(ship);
+            sim.approach_warp.remove(ship);
+            sim.unit_mut(ship).unwrap().target = None;
+            let left = crate::combat::weapons::flat(sim.unit(ship).unwrap().pos, Vec3::ZERO).1;
+            assert!(left > Fixed::from_int(1000), "{profile:?}: far from its spot");
+            let mut again = false;
+            for _ in 0..3 * TICK_HZ {
+                sim.step(&[]);
+                again = flies(&sim);
+                if again {
+                    break;
+                }
+            }
+            assert_eq!(again, nearer, "{profile:?}: {:?}", sim.unit(ship).unwrap().target);
+            assert_eq!(sim.retreat_spots.rows().iter().map(|(_, spot)| spot.parked).collect::<Vec<_>>(), [!nearer], "{profile:?}");
+        }
+    }
+}
+
+/// A parked craft leaves for the base its side moves to.
+#[test]
+fn a_parked_craft_follows_its_side_to_a_new_base() {
+    for profile in HOOKS {
+        let (mut sim, ships) = idle_at_base(profile, &[v(1500, 0)]);
+        for _ in 0..60 * TICK_HZ {
+            sim.step(&[]);
+            if sim.retreat_spots.rows().iter().any(|(_, spot)| spot.parked) {
+                break;
+            }
+        }
+        assert_eq!(sim.unit(ships[0]).unwrap().target, None, "{profile:?}: parked");
+        let second = v(-3000, 3000);
+        sim.set_base_site(PlayerId(1), second);
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.unit(ships[0]).unwrap().target, Some(second), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_malformed_record_of_retreat_spots_is_refused() {
+    use super::retreat_spots::RetreatSpot;
+    use crate::snapshot::chain;
+    let spot = RetreatSpot { site: Vec3::ZERO, at: v(75, 0), start: Fixed::from_int(500), parked: false };
+    let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, chain::RETREAT_SPOTS, chain::enc(&rows));
+    let scene = |profile| {
+        let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |_| {});
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
+        (sim.snapshot(), db, ids)
+    };
+    for profile in HOOKS {
+        let (bytes, db, [a, b]) = scene(profile);
+        assert!(Sim::from_snapshot(&with(&bytes, vec![(a, spot), (b, spot)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
+        for bad in [vec![(b, spot), (a, spot)], vec![(a, spot), (a, spot)], vec![(EntityId(999), spot)]] {
+            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "retreat spots out of order", "{profile:?}");
+        }
+    }
+    let (bytes, db, [a, _]) = scene(Profile::Sta2Classic);
+    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, spot)]), Some(db)), "retreat spots out of order", "stock Armada II has none");
 }
 
 /// Whether an idle, damaged cruiser of the computer seat leaves for its yard, at `alert`, with an enemy in reach
@@ -595,8 +803,7 @@ fn fo_can_shipyard_repair_false_falls_back_to_the_base_even_with_a_yard() {
     sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
     sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(200);
     order_attack(&mut sim, PlayerId(1), ship, enemy);
-    stamp_hit(&mut sim, ship);
-    sim.step(&[]);
+    under_fire_for_a_second(&mut sim, ship);
 
     assert_eq!(sim.repairs().yard_of(ship), None, "canShipyardRepair = 0 refuses yard repair");
     assert_eq!(sim.weapons.attack_of(ship), None, "attack cancelled when fallback warp accepted");
