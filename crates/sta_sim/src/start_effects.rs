@@ -32,6 +32,8 @@
 //!   unit-cap pods) are **not run**: removing `<race>_effectsS` would drop a
 //!   tech-tree requirement of the race's starbase, and what the original does
 //!   is not measured; they are listed as unsupported.
+//! - **Given weapons.** A replacement weapon a hit gives for a while (`extraWeapon`) runs the same timers from
+//!   the hit on, and loses them with the gift ([`Sim::schedule_granted_replacement`]).
 //! - **Roots' production hold.** A replacement weapon whose `requiredCrew` low byte is set does
 //!   nothing while its owner has anything queued ([`Sim::queue_holds_replacement`]): its first
 //!   row, once due, waits for the first tick the queue is empty; its cycle rows are put off by
@@ -45,8 +47,9 @@
 
 use sta_content::lifecycle::{Owner, ReplaceDef};
 use sta_content::{ContentDb, Warning};
-use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
+use crate::replacement::{GRANTED_SLOTS, granted_slot};
 use crate::world::{Fnv, NEUTRAL};
 use crate::Sim;
 
@@ -54,21 +57,22 @@ use crate::Sim;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Act {
     Expire,
-    /// Fire the replacement weapon at this hardpoint: its first, delayed activation.
-    Replace(u8),
+    /// Fire the replacement weapon in this slot, a hardpoint or a given weapon's
+    /// (`replacement::granted_slot`): its first, delayed activation.
+    Replace(usize),
     /// Fire it again: a later turn of its `replacementInstantCycle`. Kept apart from the first
     /// activation because Roots' production hold (see [`Sim::step_replacement_holds`]) stops the
     /// cycle's timer but lets the first delay run.
-    ReplaceCycle(u8),
+    ReplaceCycle(usize),
 }
 
 impl Act {
-    /// The row's code in the digest and the snapshot: 0 for expiry, `1 + hardpoint` for a
+    /// The row's code in the digest and the snapshot: 0 for expiry, `1 + slot` for a
     /// replacement, first or cycle alike (the snapshot row's flag tells them apart).
-    fn code(self) -> u16 {
+    fn code(self) -> u32 {
         match self {
             Act::Expire => 0,
-            Act::Replace(i) | Act::ReplaceCycle(i) => 1 + u16::from(i),
+            Act::Replace(i) | Act::ReplaceCycle(i) => u32::try_from(1 + i).expect("content keys are few"),
         }
     }
 }
@@ -90,9 +94,9 @@ pub(crate) struct StartEffects {
 }
 
 /// A snapshot row: `(tick, entity, act, cycle)`, with `act` 0 for expiry and
-/// `1 + hardpoint` for a replacement, and `cycle` set for a replacement's cycle row
+/// `1 + slot` for a replacement, and `cycle` set for a replacement's cycle row
 /// ([`Act::ReplaceCycle`]) only.
-pub(crate) type Rows = Vec<(u64, u32, u16, bool)>;
+pub(crate) type Rows = Vec<(u64, u32, u32, bool)>;
 
 impl StartEffects {
     fn add(&mut self, row: Row) {
@@ -143,8 +147,10 @@ impl StartEffects {
             let id = EntityId(id);
             let act = match (act, cycle) {
                 (0, false) => Act::Expire,
-                (n @ 1..=256, false) => Act::Replace((n - 1) as u8),
-                (n @ 1..=256, true) => Act::ReplaceCycle((n - 1) as u8),
+                (n, cycle) if (1..=256).contains(&n) || n as usize > GRANTED_SLOTS => {
+                    let slot = (n - 1) as usize;
+                    if cycle { Act::ReplaceCycle(slot) } else { Act::Replace(slot) }
+                }
                 _ => return None,
             };
             if !exists(id) {
@@ -166,9 +172,14 @@ impl StartEffects {
         self.rows.retain(|r| r.id != id);
     }
 
+    /// Drop the rows of the weapon in `slot` of `id`.
+    pub(crate) fn drop_slot(&mut self, id: EntityId, slot: usize) {
+        self.rows.retain(|r| r.id != id || !matches!(r.act, Act::Replace(s) | Act::ReplaceCycle(s) if s == slot));
+    }
+
     /// Puts off by one tick each cycle row `held` names: the timer of a weapon Roots' production
     /// hold stops.
-    pub(crate) fn hold_cycles(&mut self, held: impl Fn(EntityId, u8) -> bool) {
+    pub(crate) fn hold_cycles(&mut self, held: impl Fn(EntityId, usize) -> bool) {
         let mut moved = false;
         for row in &mut self.rows {
             if let Act::ReplaceCycle(hp) = row.act && held(row.id, hp) {
@@ -203,7 +214,6 @@ impl Sim {
         let Some(db) = self.content.clone() else { return };
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
-        let kind = self.owner_kind(u.owner);
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
         } else if expires_by_class(&db, def) {
@@ -220,25 +230,37 @@ impl Sim {
             self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
-            let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.replace.as_ref()) else { continue };
-            if db.profile().has_fo_hook() && r.options != Default::default() {
-                // The hooks test the instant triggers every tick against the current owner, so a
-                // weapon with any of them waits whoever owns it now (`instant_trigger`).
-                if !r.instant.iter().any(|&on| on) {
-                    continue;
-                }
-                self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
-                // The 4.x and Roots hooks build the cycle timer with the weapon, at the full
-                // cycle; it runs only once the first activation is done, except during a Roots
-                // energy wait (read from the hooks, static).
-                if cycle_from_spawn(db.profile()) && r.options.cycle > 0 {
-                    self.start_effects.add(Row { at: self.clock + r.options.cycle, id, act: Act::ReplaceCycle(i as u8) });
-                }
-            } else if r.fires_for(kind) && (r.options != Default::default()
-                || (r.required_officers.is_none() && (def.hidden || kind == Owner::Ai)))
-            {
-                self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
+            self.schedule_replacement(&db, id, i, hp.weapon.key);
+        }
+    }
+
+    /// Starts the timers of a `replaceweapon` that `id` is given for a while. It is built like any other weapon (read
+    /// from the hooks, static).
+    pub(crate) fn schedule_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
+        self.forget_granted_replacement(id, weapon);
+        self.schedule_replacement(db, id, granted_slot(weapon), weapon);
+    }
+
+    fn schedule_replacement(&mut self, db: &ContentDb, id: EntityId, slot: usize, weapon: ContentKey) {
+        let Some(r) = db.weapon(weapon).and_then(|w| w.replace.as_ref()) else { return };
+        let Some((kind, hidden)) = self.units.get(id).and_then(|u| Some((self.owner_kind(u.owner), db.unit(u.def)?.hidden))) else { return };
+        if db.profile().has_fo_hook() && r.options != Default::default() {
+            // The hooks test the instant triggers every tick against the current owner, so a
+            // weapon with any of them waits whoever owns it now (`instant_trigger`).
+            if !r.instant.iter().any(|&on| on) {
+                return;
             }
+            self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(slot) });
+            // The 4.x and Roots hooks build the cycle timer with the weapon, at the full
+            // cycle; it runs only once the first activation is done, except during a Roots
+            // energy wait (read from the hooks, static).
+            if cycle_from_spawn(db.profile()) && r.options.cycle > 0 {
+                self.start_effects.add(Row { at: self.clock + r.options.cycle, id, act: Act::ReplaceCycle(slot) });
+            }
+        } else if r.fires_for(kind) && (r.options != Default::default()
+            || (r.required_officers.is_none() && (hidden || kind == Owner::Ai)))
+        {
+            self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(slot) });
         }
     }
 
@@ -251,10 +273,9 @@ impl Sim {
     ///   negative, unless `warpInSpeed` is zero ([`Trigger::EnergyShort`]).
     ///
     /// A dying source runs nothing.
-    pub(crate) fn instant_trigger(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> Trigger {
+    pub(crate) fn instant_trigger(&self, db: &ContentDb, id: EntityId, hardpoint: usize) -> Trigger {
         let Some(unit) = self.units.get(id).filter(|u| !u.flags.contains(crate::view::UnitFlags::DYING)) else { return Trigger::Off };
-        let Some(def) = db.unit(unit.def) else { return Trigger::Off };
-        let Some(weapon) = def.hardpoints.get(usize::from(hardpoint)).and_then(|hp| db.weapon(hp.weapon.key)) else { return Trigger::Off };
+        let Some(weapon) = self.replacement_weapon(db, id, hardpoint) else { return Trigger::Off };
         let Some(rule) = weapon.replace.as_ref() else { return Trigger::Off };
         let kind = self.owner_kind(unit.owner);
         if !rule.fires_for(kind) {
@@ -281,12 +302,12 @@ impl Sim {
         if !db.profile().has_fo_hook() {
             return;
         }
-        let mut first_pending: Vec<(EntityId, u8)> = self.start_effects.rows.iter()
+        let mut first_pending: Vec<(EntityId, usize)> = self.start_effects.rows.iter()
             .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
         first_pending.sort_unstable();
         let off: Vec<bool> = self.start_effects.rows.iter().map(|r| {
             let (Act::Replace(hp) | Act::ReplaceCycle(hp)) = r.act else { return false };
-            if !self.hook_instant_rule(db, r.id, hp) || self.queue_holds_replacement(db, r.id, usize::from(hp)) {
+            if !self.hook_instant_rule(db, r.id, hp) || self.queue_holds_replacement(db, r.id, hp) {
                 return false;
             }
             match (self.instant_trigger(db, r.id, hp), r.act) {
@@ -308,9 +329,8 @@ impl Sim {
 
     /// Whether the replacement weapon at `hardpoint` of `id` runs under the hooks' instant rules
     /// (the Fleet Operations profiles, with the weapon's own options).
-    fn hook_instant_rule(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> bool {
-        db.profile().has_fo_hook() && self.units.get(id).and_then(|u| db.unit(u.def))
-            .and_then(|def| db.weapon(def.hardpoints.get(usize::from(hardpoint))?.weapon.key))
+    fn hook_instant_rule(&self, db: &ContentDb, id: EntityId, hardpoint: usize) -> bool {
+        db.profile().has_fo_hook() && self.replacement_weapon(db, id, hardpoint)
             .and_then(|w| w.replace.as_ref())
             .is_some_and(|r| r.options != Default::default())
     }
@@ -337,7 +357,7 @@ impl Sim {
         let due = self.start_effects.take_due(self.clock);
         // A 4.x cycle row due on the tick the first activation runs, or before it, waits for the
         // tick after (the hooks test the cycle only once the first activation is done).
-        let mut first: Vec<(EntityId, u8)> = due.iter().chain(&self.start_effects.rows)
+        let mut first: Vec<(EntityId, usize)> = due.iter().chain(&self.start_effects.rows)
             .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
         first.sort_unstable();
         for row in due {
@@ -345,7 +365,7 @@ impl Sim {
                 Act::Expire => {
                     self.retire(row.id);
                 }
-                Act::Replace(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
+                Act::Replace(hp) if self.queue_holds_replacement(&db, row.id, hp) => {
                     // Roots' production hold: a first delay that runs out during the hold (a
                     // zero one on the first held tick) marks the first activation done without
                     // firing it, so the weapon goes off only at the end of its cycle, counted
@@ -355,7 +375,7 @@ impl Sim {
                         self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
                     }
                 }
-                Act::ReplaceCycle(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
+                Act::ReplaceCycle(hp) if self.queue_holds_replacement(&db, row.id, hp) => {
                     // The hold stops the cycle timer (`step_replacement_holds`), so a due cycle
                     // waits for the release.
                     self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
@@ -370,11 +390,11 @@ impl Sim {
         }
     }
 
-    fn fire_replacement(&mut self, db: &ContentDb, row: Row, hardpoint: u8) {
+    fn fire_replacement(&mut self, db: &ContentDb, row: Row, hardpoint: usize) {
         let id = row.id;
         let Some(source) = self.units.get(id) else { return };
         let Some(def) = db.unit(source.def) else { return };
-        let Some(weapon) = def.hardpoints.get(hardpoint as usize).and_then(|hp| db.weapon(hp.weapon.key)) else { return };
+        let Some(weapon) = self.replacement_weapon(db, id, hardpoint) else { return };
         let Some(r) = weapon.replace.as_ref() else { return };
         if r.options != Default::default() {
             if db.profile().has_fo_hook() {
@@ -391,7 +411,7 @@ impl Sim {
             } else if !r.fires_for(self.owner_kind(source.owner)) {
                 return;
             }
-            let fired = self.execute_replacement(db, id, hardpoint as usize, weapon, crate::command::Target::None, false);
+            let fired = self.execute_replacement(db, id, hardpoint, weapon, crate::command::Target::None, false);
             if cycle_from_spawn(db.profile()) {
                 // The cycle row from the spawn runs on; a cycle activation starts the next cycle.
                 if matches!(row.act, Act::ReplaceCycle(_)) && r.options.cycle > 0 && self.units.contains(id) {

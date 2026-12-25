@@ -564,6 +564,7 @@ impl Sim {
     pub(crate) fn start_granted_wait(&mut self, db: &ContentDb, target: EntityId, weapon: ContentKey) {
         // What is left of an earlier grant's reload, and its last firing node, went with that weapon.
         self.weapons.forget_granted(target, weapon);
+        self.schedule_granted_replacement(db, target, weapon);
         self.specials.a2.effects.retain(|e| e.target != target || e.weapon != weapon || e.status != A2Status::Fleet(Status::ExtraCooldown));
         let Some(w) = db.weapon(weapon).filter(|w| crate::combat::weapons::attacks_units(w)) else { return };
         let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
