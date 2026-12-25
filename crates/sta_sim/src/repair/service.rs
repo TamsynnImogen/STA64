@@ -36,13 +36,14 @@
 //!   ends it; nothing is refunded (there is no cost).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, UnitDef};
+use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
 use super::rules::{ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
+use crate::avoid::{has_reached_station, surface_gap};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -100,7 +101,7 @@ impl Repairs {
         self.beams.iter().find(|(s, _, _)| *s == ship).map(|(_, t, _)| *t)
     }
 
-    pub(super) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
+    pub(crate) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
         self.end(ship);
         match self.beams.binary_search_by_key(&ship, |(s, _, _)| *s) {
             Ok(i) => self.beams[i] = (ship, target, unflagged),
@@ -166,9 +167,8 @@ impl Repairs {
         let mut ships: Vec<_> = self.motions.iter().map(|&(ship, _, _)| ship).collect();
         for (yard, line) in &self.queues {
             let Some(y) = units.get(*yard) else { continue };
-            let yr = db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius);
             ships.extend(line.iter().copied().filter(|&ship| {
-                units.get(ship).is_some_and(|u| surface(u, db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), y, yr) <= wait_reach)
+                units.get(ship).is_some_and(|u| has_reached_station(db, u, y, wait_reach))
             }));
         }
         ships.retain(|&ship| units.get(ship).is_some());
@@ -342,14 +342,6 @@ fn mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(((i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-/// Centre distance minus both radii, in 128-bit arithmetic.
-pub(super) fn surface(a: &Entity, ra: Fixed, b: &Entity, rb: Fixed) -> Fixed {
-    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
-    let (dx, dz) = (d(a.pos.x, b.pos.x), d(a.pos.z, b.pos.z));
-    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
-    Fixed::from_bits(sq).sqrt() - ra - rb
-}
-
 /// `per_second / TICK_HZ`: one tick's share.
 fn per_tick(per_second: Fixed) -> Fixed {
     Fixed::from_bits(per_second.to_bits() / i64::from(TICK_HZ))
@@ -406,14 +398,14 @@ impl Sim {
     }
 
     /// The yard a craft with no named one goes to.
-    fn choose_yard(&self, db: &ContentDb, u: &Entity, def: &UnitDef) -> Option<EntityId> {
+    fn choose_yard(&self, db: &ContentDb, u: &Entity) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
             .filter(|y| self.repair_yard_ok(db, y.id, u.owner))
             .map(|y| YardCandidate {
                 id: y.id,
-                surface_distance: surface(u, def.radius, y, db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius)),
+                surface_distance: surface_gap(db, u, y),
                 queued: self.repairs.len_at(y.id),
             })
             .collect();
@@ -423,7 +415,7 @@ impl Sim {
     /// Whether [`Sim::apply_repair`] without a named yard would send the craft `id` to one.
     pub(super) fn finds_yard(&self, db: &ContentDb, id: EntityId) -> bool {
         self.units.get(id).and_then(|u| Some((u, db.unit(u.def)?))).is_some_and(|(u, def)| {
-            def.repair.can_shipyard_repair != Some(false) && self.needs_repair(db, id) && self.choose_yard(db, u, def).is_some()
+            def.repair.can_shipyard_repair != Some(false) && self.needs_repair(db, id) && self.choose_yard(db, u).is_some()
         })
     }
 
@@ -465,7 +457,7 @@ impl Sim {
             }
             let chosen = match yard {
                 Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
-                None => self.choose_yard(&db, u, def),
+                None => self.choose_yard(&db, u),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
@@ -547,8 +539,7 @@ impl Sim {
                 Some(motion) => motion == DockMotion::Docked,
                 None => self.units.get(head).is_some_and(|u| {
                     let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
-                    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-                    !framed && surface(u, radius(u), y, radius(y)) <= dock_reach
+                    !framed && has_reached_station(db, u, y, dock_reach)
                 }),
             });
             let row = ProducerRow::entry(rows, *yard);
@@ -573,6 +564,9 @@ impl Sim {
         let queues = self.repairs.queues.clone();
         self.step_repair_departures(&db);
         for (yard, ships) in queues {
+            if self.specials.update_skipped(db.profile(), yard, self.clock) {
+                continue;
+            }
             // Drop what is no longer valid: a dead yard, a ship gone, moved to another owner,
             // or (after its own repair) no longer in need.
             let mut head = !self.repairs.motions.iter().any(|&(_, dock, motion)| dock == yard && motion == DockMotion::Leaving);
@@ -603,7 +597,7 @@ impl Sim {
                 if let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
                     && let Some(frame) = dock_frame(&db, y, bay, craft, waiting)
                 {
-                    waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
+                    waiting = waiting + (craft.class_radius() * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
                         self.step_repair_approach(&db, ship, yard, frame, motion);
                         head = false;
@@ -612,18 +606,17 @@ impl Sim {
                     }
                     continue;
                 }
-                let (ur, yr) = (db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius));
-                let gap = surface(u, ur, y, yr);
+                let (docks, waits) = (has_reached_station(&db, u, y, dock_reach), has_reached_station(&db, u, y, wait_reach));
                 let ypos = y.pos;
                 if head {
                     head = false;
-                    if gap <= dock_reach {
+                    if docks {
                         self.set_target(ship, None);
                         self.service(&db, ship);
                     } else {
                         self.set_target(ship, Some(ypos));
                     }
-                } else if gap <= wait_reach {
+                } else if waits {
                     self.set_target(ship, None);
                 } else {
                     self.set_target(ship, Some(ypos));
@@ -641,6 +634,10 @@ impl Sim {
     }
 
     fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+        // A paused ship does not follow the approach; the yard goes on working on a docked one.
+        if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
+            return;
+        }
         let entry = self.repair_entry(frame.entry);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
@@ -683,6 +680,9 @@ impl Sim {
             }
         }).collect();
         for (ship, yard, launch) in leaving {
+            if self.specials.update_skipped(db.profile(), ship, self.clock) {
+                continue;
+            }
             if let Some(exit) = launch {
                 if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
                     if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
@@ -818,6 +818,5 @@ mod rows_tests;
 /// however far the entry stepped.
 pub(super) fn dock_frame(db: &ContentDb, yard: &crate::world::Entity, bay: &sta_content::UnitDef, craft: &sta_content::UnitDef, waiting: Fixed) -> Option<DockFrame> {
     let head = DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO)?;
-    let reach = craft.radius * Fixed::from_int(3) / Fixed::from_int(4) + crate::avoid::clearance_margin();
-    Some(head.clear_of(&crate::avoid::collision_shape(db, yard, bay), reach).behind(waiting))
+    Some(head.clear_of_station(db, yard, craft).behind(waiting))
 }

@@ -172,9 +172,15 @@ fn ships(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
     (max, bottom - top)
 }
 
-/// A Ships entry's lines: the name, how it came, how it ended.
+/// A Ships entry's first line: the ship's own name, then its class in brackets. The engine writes the brackets after an
+/// empty name too (read from the executable, static).
+pub(in crate::ui::admirals_log) fn heading(name: &str, class: &str) -> String {
+    format!("{name} ({class})")
+}
+
+/// A Ships entry's lines: which ship it is, how it came, how it ended.
 fn ship_text(e: &ShipEntry, f: &Frame) -> String {
-    let mut lines = vec![e.name.clone()];
+    let mut lines = vec![heading(&e.name, &f.class_text(&e.class))];
     if e.says_origin() {
         let came = match change_label(e.origin) {
             Some((key, fallback)) => f.game_text(key, fallback),

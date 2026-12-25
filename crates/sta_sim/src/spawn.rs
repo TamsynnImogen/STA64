@@ -578,7 +578,8 @@ impl Sim {
         self.leave_group(id);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         self.wormhole_links.removed(id, a1);
-        self.remove_wormhole_actor(id);
+        let gate = self.is_gate_class(removed.def).then_some(removed.pos);
+        self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
             if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {

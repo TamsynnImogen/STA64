@@ -10,7 +10,7 @@ fn world() -> (Sim, EntityId, Arc<ContentDb>) {
 }
 
 fn row() -> crate::watchdog::Row {
-    crate::watchdog::Row { target: Vec3::ZERO, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false }
+    crate::watchdog::Row { target: Vec3::ZERO, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Default::default() }
 }
 
 #[test]
@@ -24,6 +24,8 @@ fn malformed_watch_records_are_rejected_for_the_right_reason() {
     assert_eq!(load(chain::enc(&WatchRec { version: 1, rows: vec![(EntityId(999), row())] })), "order watch entity is not a craft");
     let future = crate::watchdog::Row { since: u64::MAX, ..row() };
     assert_eq!(load(chain::enc(&WatchRec { version: 1, rows: vec![(id, future)] })), "order watch row from the future");
+    let asked = crate::watchdog::Look { asked: u64::MAX, ..Default::default() };
+    assert_eq!(load(chain::enc(&WatchRec { version: 1, rows: vec![(id, crate::watchdog::Row { look: asked, ..row() })] })), "order watch row from the future");
     assert_eq!(load(chain::enc(&WatchRec { version: 2, rows: Vec::new() })), "unknown order watch record version");
     let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, Some(db.clone())), "trailing bytes");

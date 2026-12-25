@@ -89,6 +89,19 @@ pub(crate) fn special_gate(profile: Profile) -> SpecialGate {
     }
 }
 
+/// The press of a special's button is a command to every craft that may use the weapon: it clears the ordered target,
+/// a waiting special and the warp, also of craft whose weapon it leaves as it is (`orders::special_press`).
+pub fn a_special_press_is_a_command(profile: Profile) -> bool {
+    match profile {
+        // Ours: the press is only the weapon's.
+        Profile::Native => false,
+        // Not compared here.
+        Profile::Sta1Classic => false,
+        // Read from the executable, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// A mission's weapon switch and the hold a cloak has on the weapons are two things: weapons a script
 /// switched off under a cloak stay off when it lifts. Else the end of the cloak switches them on.
 pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {
@@ -163,6 +176,20 @@ pub(crate) fn untargeted_special_asks_reach(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
         // Read from the executables, static; no hook changes it. Measured in stock Armada II with a mine layer: none
         // with nobody near nor with an enemy just outside its range, one after the other with an enemy inside.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A paused craft's whole update is skipped: it neither moves nor turns and keeps its speed, and its special energy, its
+/// cloaking device, its repairs, its crew and its own work stand still ([`super::Specials::update_skipped`]).
+pub(crate) fn pause_skips_update(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen: the craft stops, and the rest runs on.
+        Profile::Native => false,
+        // INTERIM: the craft stops, and the rest runs on. The original skips the whole update here too (read from the
+        // executable, static).
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; Fleet Operations 3.x derived.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }

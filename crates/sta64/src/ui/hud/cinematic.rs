@@ -461,12 +461,12 @@ cinematicDisplayArea = 20 30 360 240
         assert_eq!(panels, 1, "the old panel was despawned");
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, an Armada II family root, `STA64_TEST_CFG` the race sheet,
+    /// Install-gated (docs/GATED_TESTS.md; an Armada II family root, `STA64_TEST_CFG` the race sheet,
     /// default `gui_fed.cfg`): whatever the installed sheet authors, a panel it has lies inside the
     /// scaled sheet with its display inside it, at every window aspect.
     #[test]
     fn installed_sheet_panel_lies_inside_the_sheet_at_every_aspect() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let sheet = std::env::var("STA64_TEST_CFG").unwrap_or_else(|_| "gui_fed.cfg".into());
         // Sheets are named per race and per family; an install without this one is skipped.

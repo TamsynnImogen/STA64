@@ -45,8 +45,9 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::rules::RepairShipRules;
-use super::service::{alive, surface};
+use super::service::alive;
 use crate::Sim;
+use crate::avoid::{object_centre, surface_gap};
 use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
@@ -174,14 +175,12 @@ impl Sim {
             }
             let owner = u.owner;
             let reach = db.unit(u.def).map_or(Fixed::ZERO, |d| d.sensor);
-            let sr = db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius);
             let mut best: Option<(bool, EntityId)> = None;
             for t in self.units.iter() {
                 if !self.beam_target_ok(&db, ship, t.id) {
                     continue;
                 }
-                let tr = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-                if surface(u, sr, t, tr) >= reach {
+                if surface_gap(&db, u, t) >= reach {
                     continue;
                 }
                 let own = t.owner == owner;
@@ -224,18 +223,24 @@ impl Sim {
                 }
                 continue;
             }
+            if self.specials.update_skipped(db.profile(), ship, self.clock) {
+                continue;
+            }
             let (rate, range) = rs.unwrap_or_default();
             let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { continue };
-            let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+            let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let (sr, tr) = (radius(s), radius(t));
-            let gap = surface(s, sr, t, tr);
+            let gap = surface_gap(db, s, t);
             if gap > BEAM_APPROACH {
                 // The target is kept out of range (read from the Roots executable and hook, static).
                 let holds = unflagged
                     && RepairShipRules::of(db.profile()).searches_in_place_at_medium_autonomy
                     && self.autonomy.levels(ship)[0] == 1;
                 if !holds {
-                    let to = approach_point(t.pos, s.pos, sr + tr + BEAM_APPROACH);
+                    let centre = object_centre(db, s);
+                    let to = approach_point(object_centre(db, t), centre, sr + tr + BEAM_APPROACH);
+                    // Steering brings the craft's model origin to its goal.
+                    let to = Vec3 { x: to.x + s.pos.x - centre.x, y: t.pos.y, z: to.z + s.pos.z - centre.z };
                     self.set_target(ship, Some(to));
                 }
             } else {

@@ -630,14 +630,14 @@ fn a_click_or_a_key_press_neither_dismisses_the_tooltip_nor_restarts_its_clock()
 
 /// Installed assets are local-only: the mounted component definition gives the two delays and the
 /// string table resolves a class's world tooltip keys and the two separators. Compares structure,
-/// commits no text. Set `STA64_TOOLTIP_TESTS=1 STA64_TEST_INSTALL` (and optionally `STA64_TEST_MOD`).
+/// commits no text. Set `STA64_TOOLTIP_TESTS=1` and an install variable (docs/GATED_TESTS.md).
 #[test]
 fn installed_delays_and_world_tooltip_strings_resolve() {
     if std::env::var("STA64_TOOLTIP_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
@@ -676,7 +676,7 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
 
 /// Installed assets are local-only: the mounted table resolves the pieces of a command's tooltip, the
 /// cost line's keys and a build item's composition. Compares structure only and
-/// commits no text. Set `STA64_TOOLTIP_TESTS=1 STA64_TEST_INSTALL` (and optionally `STA64_TEST_MOD`).
+/// commits no text. Set `STA64_TOOLTIP_TESTS=1` and an install variable (docs/GATED_TESTS.md).
 #[test]
 fn installed_command_and_build_item_pieces_resolve() {
     use crate::ui::hud::stock::tooltip_text::*;
@@ -684,7 +684,7 @@ fn installed_command_and_build_item_pieces_resolve() {
         eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();

@@ -162,7 +162,10 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
             transports.pause_target_hold(u.id);
         }
-        if armada_two {
+        if specials.update_skipped(db.profile(), u.id, tick) {
+            transports.pause_carrier_hold(u.id);
+        }
+        if armada_two && !specials.update_skipped(db.profile(), u.id, tick) {
             regenerate_hull(u, db, switches, subsystems);
         }
         if specials.stasis(u.id, tick) || specials.shields_held(u.id, tick) {
@@ -341,6 +344,7 @@ impl ImpactRule {
 
 /// The native extension scales the resolved hit before shield absorption,
 /// then converts any remaining hull or system damage to the hull scale.
+/// A shields-only hit ([`sta_content::def::UniOrdnanceDef::shields_only`]) has a hull scale of zero.
 #[derive(Clone, Copy)]
 pub(super) struct DamageChannels {
     incoming: Fixed,
@@ -350,6 +354,9 @@ pub(super) struct DamageChannels {
 
 impl DamageChannels {
     fn resolve(weapon: &sta_content::WeaponDef, target: &sta_content::UnitDef, shields_up: bool) -> Option<Self> {
+        if weapon.uni_ordnance.as_deref().is_some_and(|rule| rule.shields_only()) {
+            return Some(Self { incoming: Fixed::ONE, hull: Fixed::ZERO, basis: Fixed::ONE });
+        }
         let policy = weapon.damage_controls.as_deref()?;
         let scale = |lookup: &sta_content::Lookup| {
             super::hit_roll::row(lookup, &target.odf).unwrap_or(lookup.base).max(Fixed::ZERO)
@@ -437,7 +444,7 @@ pub(crate) fn apply(
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
             let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
-                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
+                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.hull_only());
             let floor = hull_floor(t, CannotDieRules::of(db.profile()));
             let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
             let a1_damage = def.filter(|def| a1_health(t, def, db)

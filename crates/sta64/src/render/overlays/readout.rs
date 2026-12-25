@@ -31,7 +31,7 @@ use bevy::prelude::*;
 
 use crate::input::hover::HoverReadout;
 use crate::viewer::Mounted;
-use crate::ui::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::sim_link::ContentRes;
 use crate::ui::profile::UiProfile;
 

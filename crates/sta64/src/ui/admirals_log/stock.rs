@@ -230,6 +230,11 @@ impl Frame<'_> {
         self.strings.and_then(|s| s.native_text(key)).map_or_else(|| tr(fallback), str::to_owned)
     }
 
+    /// A class name as the game shows it: looked up in the string table, else as written.
+    fn class_text(&self, name: &str) -> String {
+        self.strings.and_then(|s| s.native_text(name)).unwrap_or(name).to_owned()
+    }
+
     fn label(&self, key: &str) -> String {
         self.strings.and_then(|s| s.section_label(LABEL_SECTION, key)).map_or_else(|| key.to_owned(), str::to_owned)
     }

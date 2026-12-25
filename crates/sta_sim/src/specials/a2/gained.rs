@@ -51,7 +51,11 @@ impl Sim {
             .position(|e| matches!(e.status, Status::Fleet(fleet_ops4::Status::ExtraWeapon(_))) && over(e))
         {
             let slot = self.specials.a2.gained_slot(db, &self.units, index);
-            let id = self.specials.a2.effects.remove(index).target;
+            let given = self.specials.a2.effects.remove(index);
+            let id = given.target;
+            if let Status::Fleet(fleet_ops4::Status::ExtraWeapon(weapon)) = given.status {
+                self.forget_granted_replacement(id, weapon);
+            }
             let Some(gone) = slot else { continue };
             self.specials.a1.vacate_slot(id, gone);
             self.specials.a2.vacate_slot(id, gone, self.clock);

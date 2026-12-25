@@ -60,11 +60,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, FireArc, WeaponDef, WeaponKind};
+use sta_content::{ContentDb, FireArc, Profile, WeaponDef, WeaponKind};
 use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::{damage::Subsystems, pd::{Pd, PdRec}};
+use super::{damage::Subsystems, pd::{Pd, PdRec}, rules::{self, BeamRules, IdleFire, ShotDamage}};
 use crate::Rng;
 use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
@@ -156,7 +156,10 @@ pub fn can_attack(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// stock Armada II accepts the order and closes in (measured, #1766), so a game profile
 /// accepts it.
 pub(crate) fn class_refuses_attack_order(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    db.profile() == sta_content::Profile::Native && !crate::movement::approach::class_may_attack(def)
+    match db.profile() {
+        Profile::Native => !crate::movement::approach::class_may_attack(def),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
 }
 
 /// A hardpoint whose weapon [`attacks_units`].
@@ -248,6 +251,10 @@ pub struct Weapons {
     /// Roots hook fighter whose carrier is at green or scouting, `fleet_ops4`). Ascending id. Set by
     /// the sim before each step; not state of its own.
     quiet: Vec<EntityId>,
+    /// Craft whose attack is one without a target, by the profiles of
+    /// [`super::rules::an_attack_outlives_its_target`]: the enemy they took is no ordered target, and is fired at only
+    /// while opportunity fire is allowed. Ascending id. Set by the sim before each step; not state of its own.
+    unordered: Vec<EntityId>,
     /// Craft that fire one weapon alone this tick, with that weapon (a missile controller whose
     /// detonator is a regular weapon, `orders::missile_detonator`). Ascending id. Set by the sim
     /// before each step; not state of its own.
@@ -393,6 +400,7 @@ impl Weapons {
             // Set anew by every tick before it reads them.
             held: _,
             quiet: _,
+            unordered: _,
             sole: _,
             attack_points: _,
             hidden: _,
@@ -476,6 +484,11 @@ impl Weapons {
         ids.sort_unstable();
         ids.dedup();
         self.quiet = ids;
+    }
+
+    /// The craft that attack without a target this tick, ascending (see the field).
+    pub(crate) fn set_unordered(&mut self, ids: Vec<EntityId>) {
+        self.unordered = ids;
     }
 
     pub(crate) fn fire_only(&mut self, rows: Vec<(EntityId, ContentKey)>) {

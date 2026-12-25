@@ -42,8 +42,10 @@ class Compare(unittest.TestCase):
         self.dir = Path(tmp.name)
         (self.dir / "rules.toml").write_text(RULES)
 
-    def listing(self, name, order, pairs=()):
-        """A folder with the same listing for every launch mode."""
+    def listing(self, name, order, pairs=(), filler=True):
+        """A folder with the same listing for every launch mode; the filler is a pair the rules settle."""
+        if filler:
+            order, pairs = [*order, "sta64::menu::a", "sta64::match::b"], [*pairs, "sta64::menu::a | sta64::match::b | x::Any"]
         folder = self.dir / name
         folder.mkdir()
         for mode in s.MODES:
@@ -112,7 +114,29 @@ class Compare(unittest.TestCase):
     def test_an_added_system_must_be_named(self):
         before, after = self.listing("a", ["sta64::x::a"]), self.listing("b", ["sta64::x::a", "sta64::x::b"])
         self.assertTrue(self.run_tool(before, after)[0])
-        self.assertFalse(self.run_tool(before, after, "--expect", "x::b")[0])
+        failed, out = self.run_tool(before, after, "--expect", "x::b")
+        self.assertFalse(failed, out)
+        self.assertIn("--expect x::b excused:\n  x::b: 0 -> 1 times", out)
+        failed, out = self.run_tool(before, after, "--expect", "x::b", "--expect", "x::c")
+        self.assertTrue(failed)
+        self.assertIn("--expect x::c matches nothing", out)
+
+    def test_a_pattern_for_every_system_is_refused(self):
+        same = self.listing("a", ["sta64::x::a"])
+        for wide in (".*", ".+", ".*::.*", r"[\w:]+"):
+            with self.assertRaises(SystemExit, msg=wide):
+                self.run_tool(same, same, "--expect", wide)
+
+    def test_half_a_rename_fails(self):
+        """Two of three moved systems are renamed, the third went elsewhere."""
+        before = self.listing("a", ["sta64::ui::font::draw", "sta64::ui::font::load", "sta64::ui::keys::read"])
+        after = self.listing("b", ["sta64::render::font::draw", "sta64::render::font::load", "sta64::shared::keys::read"])
+        failed, out = self.run_tool(before, after, "--rename", "ui::font=render::font")
+        self.assertTrue(failed)
+        self.assertIn("2 systems are not the same", out)
+        self.assertIn("ui::keys::read: 1 -> 0", out)
+        self.assertIn("shared::keys::read: 0 -> 1", out)
+        self.assertFalse(self.run_tool(before, after, "--rename", "ui::font=render::font", "--rename", "ui::keys=shared::keys")[0])
 
     def test_a_pair_declared_the_other_way_round_is_reported(self):
         before = self.listing("a", ["sta64::x::a", "sta64::x::b"], ["sta64::x::a | sta64::x::b | sta64::x::Keys"])
@@ -140,7 +164,9 @@ class Compare(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_tool(good, str(self.dir / "none"))
         with self.assertRaises(SystemExit):
-            self.run_tool(good, self.listing("empty", []))
+            self.run_tool(good, self.listing("empty", [], filler=False))
+        with self.assertRaises(SystemExit):
+            self.run_tool(good, self.listing("no_pairs", ["sta64::x::a"], filler=False))
 
 
 class CommittedRules(unittest.TestCase):

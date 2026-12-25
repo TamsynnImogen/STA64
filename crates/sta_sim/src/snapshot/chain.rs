@@ -232,6 +232,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>>(&mut rest, &mut out);
     cut::<NextTickRec>(&mut rest, &mut out);
     cut::<Vec<(EntityId, sta_core::PlayerId)>>(&mut rest, &mut out);
+    cut::<crate::specials::ordnance_effects::Rows>(&mut rest, &mut out);
     cut::<Vec<EntityId>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");

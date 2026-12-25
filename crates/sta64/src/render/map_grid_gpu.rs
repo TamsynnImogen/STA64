@@ -141,7 +141,7 @@ fn frame(name: &str, s: Setup) -> Option<image::RgbaImage> {
         .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return None;
     }
@@ -165,7 +165,7 @@ fn the_grid_is_one_dim_additive_line_under_the_cube_and_the_fog_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     // Stock look, MSAA off.
     let Some(stock) = frame("stock-msaa-off", Setup { tonemapping: Tonemapping::None, msaa: Msaa::Off, layers: both_layers() }) else { return };
     let lines = marks(&stock, LINE_ROW);

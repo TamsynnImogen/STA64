@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{GIVE_UP, KeepOut, REPLAN, REPLANS, Row, UNSET, Watchdog};
+use super::{GIVE_UP, JUMPS, KeepOut, Look, Looked, REPLAN, REPLANS, Row, UNSET, Watchdog};
 use crate::command::{Command, CommandKind, Edit, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
@@ -90,7 +90,12 @@ fn plugged_wall(db: Arc<ContentDb>, half: i32) -> Sim {
 
 /// [`plugged_wall`] at each of the given z.
 fn plugged_walls(db: Arc<ContentDb>, half: i32, walls: &[i32]) -> Sim {
-    let mut regions: Vec<Region> = walls.iter().flat_map(|&z| (-half / 800..=half / 800).filter(|i| *i != 0).map(move |i| field(i * 800, z, 400))).collect();
+    walls_of(db, half, 800, walls)
+}
+
+/// The same with a field every `step`: at 800 they touch, below that they overlap and no craft slips between two.
+fn walls_of(db: Arc<ContentDb>, half: i32, step: i32, walls: &[i32]) -> Sim {
+    let mut regions: Vec<Region> = walls.iter().flat_map(|&z| (-half / step..=half / step).filter(|i| *i != 0).map(move |i| field(i * step, z, 400))).collect();
     let first = regions.len();
     regions.extend(walls.iter().map(|&z| field(0, z, 400)));
     let mut sim = sim_with(regions, db);
@@ -180,7 +185,7 @@ fn two_held_up(at: Vec3, target: Vec3) -> (Watchdog, [EntityId; 2], (Vec3, Fixed
     let mut w = Watchdog::default();
     let ids = [EntityId(1), EntityId(2)];
     for id in ids {
-        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
+        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
     }
     let first = own_keep_out(at, target);
     let taken = w.shared_keep_out(ids[0], at, target, first, CELL);
@@ -245,7 +250,7 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     let mut w = Watchdog::default();
     let id = EntityId(1);
     let target = v(0, 9000);
-    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
+    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
     let mut tick = 1;
     // Whether the craft, `way` units from its goal and standing there, gets a replan within `ticks`.
     let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
@@ -578,6 +583,266 @@ fn the_path_debug_give_up_time_is_when_a_replanned_order_ends() {
     assert!(left.abs() <= tick, "ended {left:?} s before the give-up time shown ({w:?})");
 }
 
+/// A ship (guns to 400, sensors to 1200) whose attack has lost its target, with another enemy at `(0, z)`.
+fn chaser(sim: &mut Sim, z: i32) -> (EntityId, EntityId) {
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+    let target = db.key("st_target").unwrap();
+    let first = sim.spawn_def(target, PlayerId(2), v(200, 0), ahead).unwrap();
+    let second = sim.spawn_def(target, PlayerId(2), v(0, z), ahead).unwrap();
+    for id in [first, second] {
+        let u = sim.units.get_mut(id).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    sim.edit_alert(ship, crate::command::AlertState::Red);
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: first }) }]);
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Remove(first)) }]);
+    sim.step(&[]);
+    assert!(sim.attacks_without_a_target(ship) && sim.weapons.attack_of(ship) == Some(second), "goes over to the next");
+    (ship, second)
+}
+
+/// Runs until `ship` attacks no more or `limit` ticks pass, putting the enemy where `at` says each tick.
+fn chase(sim: &mut Sim, ship: EntityId, enemy: EntityId, limit: u64, at: impl Fn(u64, Vec3) -> Vec3) -> (u64, Vec<SimEvent>) {
+    let mut events = Vec::new();
+    let mut ticks = 0;
+    while sim.weapons.attack_of(ship).is_some() && ticks < limit {
+        let pos = sim.unit(ship).unwrap().pos;
+        sim.units.get_mut(enemy).unwrap().pos = at(ticks, pos);
+        events.extend(sim.step(&[]).events);
+        ticks += 1;
+    }
+    (ticks, events)
+}
+
+const ARMADA_TWO: [sta_content::Profile; 4] =
+    [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+/// An attack without a target ends when its enemy cannot be reached, whether that one stands or shuffles about.
+#[test]
+fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
+    for profile in ARMADA_TWO {
+        for shuffles in [false, true] {
+            let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+            sim.mission_switches.path_planning = Some(false);
+            let (ship, enemy) = chaser(&mut sim, 1000);
+            let place = |tick: u64, _| v(if shuffles && tick.is_multiple_of(2) { 5 } else { 0 }, 1000);
+            let (ticks, events) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), place);
+            let pos = sim.unit(ship).unwrap().pos;
+            let what = format!("{profile:?}, shuffles {shuffles}, {ticks} ticks, at {pos:?}");
+            assert!(pos.z < Fixed::from_int(500), "{what}: still before the wall");
+            assert!(ticks + 5 >= REPLAN + GIVE_UP && ticks < 2 * (REPLAN + GIVE_UP), "{what}");
+            assert!(sim.scripted.job(ship).is_none() && sim.unit(ship).unwrap().target.is_none(), "{what}: ended");
+            assert_eq!(abandoned(&events), 1, "{what}");
+        }
+    }
+}
+
+/// So does the chase of an enemy as fast as the ship; one it gains on goes on.
+#[test]
+fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 900);
+        let away = |ship: Vec3, by: i32| Vec3 { z: ship.z + Fixed::from_int(by), ..ship };
+        for _ in 0..REPLAN {
+            let pos = sim.unit(ship).unwrap().pos;
+            sim.units.get_mut(enemy).unwrap().pos = away(pos, 900);
+            sim.step(&[]);
+        }
+        // Saved in the middle of it, both go on alike.
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let (ticks, _) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, ship| away(ship, 900));
+        assert!(ticks + 5 >= GIVE_UP && ticks <= GIVE_UP + crate::TICK_HZ as u64, "{profile:?}: {ticks}");
+        assert!(sim.scripted.job(ship).is_none(), "{profile:?}");
+        let (again, _) = chase(&mut back, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, ship| away(ship, 900));
+        assert_eq!(again, ticks, "{profile:?}: restored");
+
+        // Eight units nearer every second: slow, but it gets there.
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        let (ship, enemy) = chaser(&mut sim, 900);
+        let limit = REPLAN + GIVE_UP + 10 * crate::TICK_HZ as u64;
+        let (ticks, _) = chase(&mut sim, ship, enemy, limit, |tick, ship| away(ship, 900 - (tick * 8 / crate::TICK_HZ as u64).min(600) as i32));
+        assert_eq!(ticks, limit, "{profile:?}: goes on");
+    }
+}
+
+/// An enemy that gets away once, as by slipping behind something, does not hold the craft to the
+/// way left before: it goes on while it makes headway from there, and arrives.
+#[test]
+fn an_attack_without_a_target_goes_on_after_the_way_left_jumps_up() {
+    let hz = crate::TICK_HZ as u64;
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        // The enemy flees along +z for as long as the ship follows. At the map's edge it would be held
+        // there, the ship would catch up and the attack would rightly not end; so this map is wide.
+        sim.bounds = Some((v(-90_000, -90_000), v(90_000, 90_000)));
+        let (ship, enemy) = chaser(&mut sim, 600);
+        // Five seconds at 600, then 1050 and from there eight units nearer every second: over a
+        // minute until it beats the 600.
+        let at = |tick: u64, ship: Vec3| {
+            let far = if tick < 5 * hz { 600 } else { 1050 - ((tick - 5 * hz) * 8 / hz).min(850) as i32 };
+            Vec3 { z: ship.z + Fixed::from_int(far), ..ship }
+        };
+        let limit = 5 * hz + 110 * hz;
+        let (ticks, events) = chase(&mut sim, ship, enemy, limit, at);
+        assert_eq!(ticks, limit, "{profile:?}: goes on");
+        assert_eq!(abandoned(&events), 0, "{profile:?}");
+        assert!(sim.attacks_without_a_target(ship) && sim.watchdog.closing_rec().is_empty(), "{profile:?}: in reach");
+    }
+}
+
+/// One that keeps getting away ends the attack all the same, also over a snapshot.
+#[test]
+fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
+    let hz = crate::TICK_HZ as u64;
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        // The enemy flees along +z for as long as the ship follows. At the map's edge it would be held
+        // there, the ship would catch up and the attack would rightly not end; so this map is wide.
+        sim.bounds = Some((v(-90_000, -90_000), v(90_000, 90_000)));
+        let (ship, enemy) = chaser(&mut sim, 600);
+        // Between 600 and 1000 every 20 seconds.
+        let at = |tick: u64, ship: Vec3| {
+            let far = if (tick / (20 * hz)).is_multiple_of(2) { 600 } else { 1000 };
+            Vec3 { z: ship.z + Fixed::from_int(far), ..ship }
+        };
+        let limit = 30 * (REPLAN + GIVE_UP);
+        let part = 30 * hz;
+        assert_eq!(chase(&mut sim, ship, enemy, part, at).0, part, "{profile:?}: not yet over");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let later = |tick: u64, ship: Vec3| at(tick + part, ship);
+        let (ticks, _) = chase(&mut sim, ship, enemy, limit, later);
+        assert!(ticks + part <= (u64::from(JUMPS) + 1) * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        assert!(sim.scripted.job(ship).is_none(), "{profile:?}: over");
+        assert_eq!(chase(&mut back, ship, enemy, limit, later).0, ticks, "{profile:?}: restored");
+    }
+}
+
+/// A computer's ship at red picks its enemies itself: it leaves out the one it could not get at,
+/// also after a snapshot, until its guns reach it.
+#[test]
+fn a_computers_ship_does_not_take_up_again_the_enemy_it_gave_up() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        let (ticks, _) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        assert!(ticks < 2 * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert!(back.a2_computer_seat(PlayerId(1)));
+        let mut ordered = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert!(ordered.watchdog.given_up(ship, enemy), "{profile:?}: kept in the snapshot");
+        ordered.clear_scripted(PlayerId(1), &[ship]);
+        assert!(!ordered.watchdog.given_up(ship, enemy), "{profile:?}: another order lifts it");
+        let script = |edit| [Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(edit) }];
+        for edit in [Edit::Kill(enemy), Edit::Team(enemy, PlayerId(1))] {
+            let mut gone = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+            gone.step(&script(edit.clone()));
+            gone.step(&[]);
+            assert!(gone.watchdog.given_up.is_empty(), "{profile:?}: no row is left behind {edit:?}");
+        }
+        // It takes the enemy up again out of reach when that one has come out of where it was, or hits it.
+        let place = |sim: &Sim, dz: i32| { let pos = sim.unit(ship).unwrap().pos; Vec3 { z: pos.z + Fixed::from_int(dz), ..pos } };
+        let mut out = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        out.units.get_mut(enemy).unwrap().pos = v(100, 1000);
+        out.step(&[]);
+        assert_eq!(out.weapons.attack_of(ship), None, "{profile:?}: a small move is none");
+        let at = place(&out, -700);
+        out.units.get_mut(enemy).unwrap().pos = at;
+        out.step(&[]);
+        out.step(&[]);
+        assert_eq!(out.weapons.attack_of(ship), Some(enemy), "{profile:?}: it came out");
+        assert!(out.attack_is_watched(ship), "{profile:?}: watched again");
+        let mut hit = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let shot = SimEvent::Hit { target: ship, by: enemy, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO };
+        let content = hit.content.clone();
+        hit.engagement.record(content.as_deref(), hit.clock, &[shot]);
+        hit.step(&[]);
+        assert_eq!(hit.weapons.attack_of(ship), Some(enemy), "{profile:?}: it hits the ship");
+        for sim in [&mut sim, &mut back] {
+            for _ in 0..10 * crate::TICK_HZ {
+                sim.step(&[]);
+                assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: stays off it");
+            }
+            let pos = sim.unit(ship).unwrap().pos;
+            sim.units.get_mut(enemy).unwrap().pos = Vec3 { z: pos.z - Fixed::from_int(200), ..pos };
+            for _ in 0..crate::TICK_HZ {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: takes it up in reach");
+        }
+    }
+}
+
+/// Two enemies it cannot get at: a computer's ship gives up one after the other, its own pick as well,
+/// and does not go back and forth between them.
+#[test]
+fn a_ship_gives_up_the_next_enemy_it_picks_itself_too() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        let def = sim.unit(enemy).unwrap().def;
+        let other = sim.spawn_def(def, PlayerId(2), v(200, 1000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let u = sim.units.get_mut(other).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        sim.step(&[]);
+        sim.step(&[]);
+        assert_eq!(sim.weapons.attack_of(ship), Some(other), "{profile:?}: picks the other");
+        assert!(sim.scripted.job(ship).is_none() && sim.attack_is_watched(ship), "{profile:?}: its own pick");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for sim in [&mut sim, &mut back] {
+            let mut last = 0;
+            for tick in 0..5 * (REPLAN + GIVE_UP) {
+                sim.step(&[]);
+                if sim.weapons.attack_of(ship).is_some() {
+                    last = tick;
+                }
+            }
+            assert!(last < 2 * (REPLAN + GIVE_UP), "{profile:?}: still attacks at {last}");
+            assert!(sim.watchdog.given_up(ship, enemy) && sim.watchdog.given_up(ship, other), "{profile:?}: both");
+        }
+    }
+}
+
+/// A way point that times out while the guns reach the enemy leaves the attack the ship's own: when the
+/// enemy then gets out of reach, the chase still ends.
+#[test]
+fn an_own_pick_stays_watched_when_only_its_way_point_times_out() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        let pos = sim.unit(ship).unwrap().pos;
+        sim.units.get_mut(enemy).unwrap().pos = Vec3 { z: pos.z - Fixed::from_int(200), ..pos };
+        for _ in 0..crate::TICK_HZ {
+            sim.step(&[]);
+        }
+        assert!(sim.weapons.attack_of(ship) == Some(enemy) && sim.attack_is_watched(ship), "{profile:?}: its own pick");
+        assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: in reach");
+        let target = v(900, 0);
+        sim.units.get_mut(ship).unwrap().target = Some(target);
+        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
+        sim.watchdog.rows.insert(ship, row);
+        let events = sim.step(&[]).events;
+        assert_eq!(abandoned(&events), 1, "{profile:?}: the way point timed out");
+        assert!(sim.weapons.attack_of(ship) == Some(enemy) && sim.attack_is_watched(ship), "{profile:?}: still its own pick");
+        let (ticks, _) = chase(&mut sim, ship, enemy, 6 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        assert!(ticks < 3 * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        assert!(sim.watchdog.given_up(ship, enemy), "{profile:?}: given up");
+    }
+}
+
 /// A goal moved off a stopped craft every tick is still the goal of the same order: big craft
 /// sent between two parked ones, which hand the goal to and fro, end their orders in time.
 #[test]
@@ -610,10 +875,25 @@ fn a_goal_handed_to_and_fro_between_parked_craft_does_not_restart_the_watch() {
 fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
     let mut watch = Watchdog::default();
     let id = EntityId(1);
-    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
     watch.rows.insert(id, old);
     watch.goal_displaced(id, v(0, 900), v(0, 1000));
     assert_eq!(watch.row(id), Some(old), "the displaced goal is another order's");
     watch.goal_displaced(id, v(0, 100), v(0, 200));
     assert_eq!(watch.row(id), Some(Row { target: v(0, 200), ..old }));
+}
+
+/// Waiting for the first look for a narrow way is excused; waiting for another one after a failed
+/// look is not, so an unreachable goal ends its order however many craft look at the same time.
+#[test]
+fn only_the_wait_for_the_first_look_stops_the_clock() {
+    let mut watch = Watchdog::default();
+    let (id, goal) = (EntityId(1), v(0, 1000));
+    watch.rows.insert(id, Row { target: goal, best: Fixed::ZERO, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
+    watch.note_look(id, goal, 50, Looked::Waits);
+    assert_eq!(watch.row(id).unwrap().since, 50);
+    watch.note_look(id, goal, 60, Looked::Failed);
+    watch.note_look(id, goal, 300, Looked::Waits);
+    let row = watch.row(id).unwrap();
+    assert_eq!((row.since, row.look.asked, row.look.failed), (50, 300, 1));
 }

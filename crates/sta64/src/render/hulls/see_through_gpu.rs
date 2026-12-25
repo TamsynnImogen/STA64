@@ -151,7 +151,7 @@ fn additive_parts_ignore_the_textures_alpha_and_take_the_light() {
         eprintln!("SKIP: no render adapter available");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

@@ -380,11 +380,11 @@ mod tests {
         assert_eq!(stem_of("\u{e9}"), "\u{e9}");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): the movies each campaign mission's script names,
+    /// With an install variable (docs/GATED_TESTS.md): the movies each campaign mission's script names,
     /// and whether the install has them.
     #[test]
     fn install_mission_movies_resolve() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).expect("mount");

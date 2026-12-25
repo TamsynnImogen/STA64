@@ -13,9 +13,8 @@ use crate::render::units::SelectRadius;
 use crate::sim_link::{SimEntity, SimLink};
 use crate::ui::hud::{HudFeed, HudPointer};
 
-/// The current live map hover, when one is valid.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HoveredUnit(pub Option<EntityId>);
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::HoveredUnit;
 
 /// The Armada II hover readout: how long the pointer has rested on one team's units, for the
 /// health bars (issue 1046). The bars appear above [`HoverReadout::BARS_ABOVE`] and brighten with

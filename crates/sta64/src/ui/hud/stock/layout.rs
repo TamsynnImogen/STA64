@@ -7,6 +7,9 @@ use super::super::layout::R;
 use super::super::model::{Info, Single};
 use crate::ui::profile::UiProfile;
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::settings::HudFit;
+
 /// A configured background piece, with its native SPR frame index.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
@@ -37,43 +40,6 @@ impl PaletteLayout {
 
 /// The canvas the palette origin keys (`popupPaletteXA`, `popupPaletteYA`) are authored on.
 const PALETTE_REFERENCE: Vec2 = Vec2::new(1600.0, 1200.0);
-
-/// How the stock HUD sits on a window whose aspect is not the sheet's, wider or narrower (ADR 0008 H7; the
-/// player's `hud_layout` setting). Governs the stock-look HUD only.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HudFit {
-    /// H2: one factor for both axes, centred; the sides belong to the world.
-    #[default]
-    Centred,
-    /// The sheet's canvas scaled to the whole window per axis, as the original engines do
-    /// (this changes the HUD on any window whose aspect is not the sheet's, wider or narrower).
-    Stretched,
-}
-
-impl HudFit {
-    pub const ALL: [Self; 2] = [Self::Centred, Self::Stretched];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Centred => "Centred",
-            Self::Stretched => "Stretched",
-        }
-    }
-
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Centred => "centred",
-            Self::Stretched => "stretched",
-        }
-    }
-
-    /// Case-insensitive; `centered` is accepted as `centred`.
-    pub fn from_key(key: &str) -> Option<Self> {
-        let key = key.trim().to_ascii_lowercase();
-        let key = if key == "centered" { "centred" } else { key.as_str() };
-        Self::ALL.into_iter().find(|fit| fit.key() == key)
-    }
-}
 
 /// CFG canvas coordinates mapped to the screen: by one factor for both axes and centred
 /// ([`HudFit::Centred`]) or per axis over the whole window ([`HudFit::Stretched`]). The
@@ -1031,7 +997,7 @@ mod tests {
         }
     }
 
-    /// With `STA64_TEST_INSTALL` and/or `STA64_TEST_A1_INSTALL` (install roots, read at run time): the
+    /// With any of `STA64_TEST_A2_STOCK_INSTALL`, `STA64_TEST_ROOTS_INSTALL` and `STA64_TEST_A1_INSTALL` (install roots, read at run time): the
     /// adjacency rule over every installed `gui*.cfg` and every piece set it declares.
     #[test]
     fn installed_gui_cfgs_have_no_gap_or_overlap_between_adjacent_pieces() {

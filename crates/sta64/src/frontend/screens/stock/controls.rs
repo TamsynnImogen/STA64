@@ -85,7 +85,7 @@ impl ControlsDraft {
             }
         }
         self.error = candidate.conflict().map(|(_, _, description)| description)
-            .or_else(|| candidate.map_stop_conflict(&self.stop));
+            .or_else(|| self.stop.conflict(&candidate));
         self.error.is_none().then_some(candidate)
     }
 }

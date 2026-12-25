@@ -120,6 +120,25 @@ pub(crate) struct Obstacle {
     pub(crate) misc: bool,
     /// The craft that fly over this station ([`over_stations`]).
     pub(crate) flown_over_by: Vec<EntityId>,
+    /// Centre and radius of the circle steering goes round ([`bounding_circle`] of `solid`).
+    circle: (Vec3, Fixed),
+}
+
+/// A sphere's own circle, a box's bounding one.
+fn bounding_circle(solid: &Solid) -> (Vec3, Fixed) {
+    match *solid {
+        Solid::Sphere { centre, radius } => (centre, radius),
+        Solid::Box { min, max } => {
+            let two = Fixed::from_int(2);
+            let c = Vec3 {
+                x: (min.x + max.x) / two,
+                y: Fixed::ZERO,
+                z: (min.z + max.z) / two,
+            };
+            let (hx, hz) = ((max.x - min.x) / two, (max.z - min.z) / two);
+            (c, (hx * hx + hz * hz).sqrt())
+        }
+    }
 }
 
 impl Obstacle {
@@ -127,24 +146,18 @@ impl Obstacle {
     /// cheap test that keeps far-off obstacles out of squared distances,
     /// which overflow past about 46000 units.
     fn near(&self, p: Vec3, slack: Fixed) -> bool {
-        let (c, r) = self.circle();
+        let (c, r) = self.circle;
         let reach = r + slack;
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach
     }
 
     /// An obstacle of `shape`: an ellipse keeps its bounding circle as `solid`.
     pub(crate) fn of(shape: Shape, source: Option<EntityId>, station: bool) -> Obstacle {
-        match shape {
-            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station, misc: false, flown_over_by: Vec::new() },
-            Shape::Ellipse(ellipse) => Obstacle {
-                solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
-                ellipse: Some(ellipse),
-                source,
-                station,
-                misc: false,
-                flown_over_by: Vec::new(),
-            },
-        }
+        let (solid, ellipse) = match shape {
+            Shape::Solid(solid) => (solid, None),
+            Shape::Ellipse(ellipse) => (Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() }, Some(ellipse)),
+        };
+        Obstacle { solid, ellipse, source, station, misc: false, circle: bounding_circle(&solid), flown_over_by: Vec::new() }
     }
 
     /// The shape collision pushes craft off.
@@ -159,23 +172,6 @@ impl Obstacle {
     /// Whether `actor`'s goal is moved out of it: also for a craft flying over it.
     pub(crate) fn bars_goals_of(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
         self.source.is_none_or(|source| source != actor && Some(source) != dock)
-    }
-
-    /// Centre and radius of the circle steering goes round.
-    fn circle(&self) -> (Vec3, Fixed) {
-        match self.solid {
-            Solid::Sphere { centre, radius } => (centre, radius),
-            Solid::Box { min, max } => {
-                let two = Fixed::from_int(2);
-                let c = Vec3 {
-                    x: (min.x + max.x) / two,
-                    y: Fixed::ZERO,
-                    z: (min.z + max.z) / two,
-                };
-                let (hx, hz) = ((max.x - min.x) / two, (max.z - min.z) / two);
-                (c, (hx * hx + hz * hz).sqrt())
-            }
-        }
     }
 }
 
@@ -193,6 +189,11 @@ impl Sim {
         self.content.as_ref().and_then(|db| db.unit(def)).map_or(Fixed::ZERO, |d| d.radius)
     }
 
+    /// The class radius of a definition ([`sta_content::UnitDef::class_radius`]; zero without one).
+    pub(crate) fn class_radius(&self, def: sta_core::ContentKey) -> Fixed {
+        self.content.as_ref().and_then(|db| db.unit(def)).map_or(Fixed::ZERO, |d| d.class_radius())
+    }
+
     pub(crate) fn obstacles(&self) -> Vec<Obstacle> {
         self.obstacles_with_planner_bounds(false)
     }
@@ -203,14 +204,7 @@ impl Sim {
         // this list only describes the stationary physical obstacles.
         let mut out: Vec<Obstacle> = crate::regions::solids_where(&self.regions, |i| !self.belts.moving(i))
             .into_iter()
-            .map(|solid| Obstacle {
-                solid,
-                ellipse: None,
-                source: None,
-                station: false,
-                misc: false,
-                flown_over_by: Vec::new(),
-            })
+            .map(|solid| Obstacle::of(Shape::Solid(solid), None, false))
             .collect();
         let Some(db) = self.content.as_ref() else {
             return out;
@@ -402,7 +396,7 @@ impl Sim {
             let mut hit: Option<(Fixed, Vec3, Fixed, Shape)> = None;
             let grow = ur + clearance_margin();
             for o in mine() {
-                let (c, r) = o.circle();
+                let (c, r) = o.circle;
                 let reach = r + grow;
                 // Compare boxes before squaring: distances here can be huge.
                 let (lo_x, hi_x) = (p.x.min(t.x) - reach, p.x.max(t.x) + reach);
@@ -570,9 +564,7 @@ impl Sim {
 
     /// Keep craft out of each other and out of solids, once per tick.
     pub(crate) fn separate_units(&mut self) {
-        if self.content.is_none() {
-            return;
-        }
+        let Some(profile) = self.content.as_ref().map(|db| db.profile()) else { return };
         self.clear_stations_by_height();
         let bodies: Vec<Body> = self
             .units
@@ -584,7 +576,8 @@ impl Sim {
                 id: u.id,
                 pos: u.pos,
                 radius: self.body_radius(u.def),
-                movable: !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
+                // A paused craft is not moved out of anybody's way: the others give way to it.
+                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();
@@ -785,6 +778,49 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
 }
 
+/// The shape the Armada II family measures `d` by; no other game has it.
+fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option<sta_content::def::ShieldGeometry> {
+    d.shield_geometry.filter(|_| db.profile().is_armada2())
+}
+
+/// Where the engine keeps `e`: the Armada II family's object position is the middle of the shape the class radius is
+/// measured about ([`sta_content::def::ShieldGeometry::centre`], turned with the object; read from the executable,
+/// static), off [`Entity::pos`] by the shape's own offset. Another game, or a class without that shape: `pos`.
+///
+/// [`Entity::pos`]: crate::world::Entity::pos
+pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entity) -> Vec3 {
+    let shape = db.unit(e.def).and_then(|d| shield_shape(db, d));
+    let heading = if e.heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { e.heading };
+    shape.map_or(e.pos, |shape| {
+        let offset = crate::group::rotate_offset(shape.centre, heading);
+        Vec3 { x: e.pos.x + offset.x, y: e.pos.y, z: e.pos.z + offset.z }
+    })
+}
+
+/// How far `a` is from `b`, surface to surface: the distance between the two [`object_centre`]s less both class radii.
+/// The class radius, unlike the hull circle, does not contain the shape's offset.
+pub(crate) fn surface_gap(db: &sta_content::ContentDb, a: &crate::world::Entity, b: &crate::world::Entity) -> Fixed {
+    let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+    let (p, q) = (object_centre(db, a), object_centre(db, b));
+    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
+    let (dx, dz) = (d(p.x, q.x), d(p.z, q.z));
+    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
+    Fixed::from_bits(sq).sqrt() - radius(a) - radius(b)
+}
+
+/// Whether `u`, sent to the solid station `s` without a berth, is within `limit` of it ([`surface_gap`]) or as near as
+/// steering brings it ([`Sim::steer_around`] ends an order into a solid within the craft's deploy reach of the
+/// outline). The second half is STA64's own: without it a slow-turning craft, or one before a station whose outline
+/// is longer than its class radius, would wait for ever.
+pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity, limit: Fixed) -> bool {
+    surface_gap(db, u, s) <= limit || db.unit(u.def).zip(db.unit(s.def)).is_some_and(|(craft, station)| {
+        let shape = collision_shape(db, s, station);
+        let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
+            + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+        matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
+    })
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
@@ -792,8 +828,8 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
 /// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
-    let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())
-        .then_some(d.shield_geometry)
+    let outline = (e.kind == EntityKind::Station)
+        .then(|| shield_shape(db, d))
         .flatten()
         .and_then(|shield| station_outline(shield, e.pos, e.heading));
     if let Some(ellipse) = outline {

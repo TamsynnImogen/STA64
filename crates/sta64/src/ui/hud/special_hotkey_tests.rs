@@ -47,12 +47,14 @@ fn aimed(allied: bool) -> impl Fn(&mut WeaponDef) {
     }
 }
 
-/// The (units, slot, target) of each special order of a press; panics on a pick.
+/// The (units, slot, target) of each special order of a press, without the word to the craft it leaves as they are;
+/// panics on a pick.
 fn orders(press: Option<SpecialHotkey>) -> Vec<(Vec<EntityId>, u8, Target)> {
     match press {
         None => Vec::new(),
-        Some(SpecialHotkey::Orders(orders)) => orders.into_iter().map(|(kind, _)| match kind {
-            CommandKind::Order(Order::Special { units, slot, target }) => (units, slot, target),
+        Some(SpecialHotkey::Orders(orders)) => orders.into_iter().filter_map(|(kind, _)| match kind {
+            CommandKind::Order(Order::Special { units, slot, target }) => Some((units, slot, target)),
+            CommandKind::Order(Order::SpecialPressed { .. }) => None,
             other => panic!("{other:?}"),
         }).collect(),
         Some(SpecialHotkey::Pick(mode)) => panic!("a pick of {mode:?}"),

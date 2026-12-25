@@ -9,7 +9,6 @@ pub mod objectives_panel;
 mod objectives_panel_gpu;
 pub mod profile;
 pub mod cursor;
-pub mod gui_sprites;
 pub mod hud;
 pub mod ingame_menu;
 pub mod pause_box;
@@ -22,12 +21,14 @@ pub mod radar;
 pub mod radar_fog;
 pub mod radar_layers;
 mod radar_ping;
+mod radar_trace;
 #[cfg(test)]
 mod radar_sampling;
 pub mod settings;
 pub mod display;
 pub mod graphics;
-pub mod sprite_font;
-pub mod stock_font;
 pub mod stock_tooltip;
 pub mod tooltip_frame;
+
+// Temporary, until INT-11: moved to `render/` (ADR 0016 K3, K5).
+pub use crate::render::{gui_sprites, sprite_font, stock_font};

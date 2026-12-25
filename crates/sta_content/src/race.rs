@@ -501,7 +501,7 @@ impl Races {
     fn load_internal(profile: Profile, a1_menu: bool, compat: Option<[i64; 3]>, loader: &mut Loader<'_>) -> (Races, Vec<Warning>) {
         let mut warnings = Vec::new();
         let root = loader("races.odf", 0);
-        let authoritative = root.is_some() || profile != Profile::Native;
+        let authoritative = root.is_some() || profile.is_original_game();
         // The Fleet Operations engines keep the stock race reader and no hook reads the start
         // lists, so they query the same nine slots (read from the executables and hooks, static).
         let stock_slots = profile == Profile::Sta1Classic || (profile == Profile::Sta2Classic && !a1_menu)
@@ -642,7 +642,7 @@ impl Races {
                     // Both stock loaders supply three crew per second (static).
                     // Preserve the existing handling of malformed explicit rates.
                     let missing = o.raw("crewaccumulationrate").is_none();
-                    if profile != Profile::Native || !missing {
+                    if profile.is_original_game() || !missing {
                         let num = |k: &str, default: f32| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
                         crew_rates.push((
                             name.clone(),
@@ -663,7 +663,7 @@ impl Races {
                         }),
                         // Only the Evolution and Roots hooks read the flags (read from the hooks, static).
                         unused: std::array::from_fn(|slot| {
-                            matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+                            profile.is_fleet_ops4_family()
                                 && o.bool(&format!("uses{}", crate::resources::KEYS[slot])) == Some(false)
                         }),
                     };

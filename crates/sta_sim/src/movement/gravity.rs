@@ -270,6 +270,12 @@ impl Sim {
             }
             let total = limited_speed(added(base, extra), speed_limit);
             let induced = delta(base, total);
+            // The pull adds to a paused craft's velocity; it does not move before its own update runs again (read from
+            // the executables, static).
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                self.black_hole_drift.0.insert(id, induced);
+                continue;
+            }
             unit.pos = added(unit.pos, scaled(induced, dt));
             let next = scaled(induced, decay);
             if magnitude(next) < Fixed::from_f64(0.005) {
@@ -295,13 +301,9 @@ impl Sim {
                 self.black_holes(db).map(move |(id, centre, hole)| (id, centre, safety_radius(hole.event_radius, safety)))
             })
             .filter(|(_, _, radius)| *radius > Fixed::ZERO)
-            .map(|(id, centre, radius)| crate::avoid::Obstacle {
-                solid: crate::spatial::Solid::Sphere { centre, radius },
-                ellipse: None,
-                source: Some(id),
-                station: false,
-                misc: false,
-                flown_over_by: Vec::new(),
+            .map(|(id, centre, radius)| {
+                let hole = crate::spatial::Shape::Solid(crate::spatial::Solid::Sphere { centre, radius });
+                crate::avoid::Obstacle::of(hole, Some(id), false)
             })
     }
 

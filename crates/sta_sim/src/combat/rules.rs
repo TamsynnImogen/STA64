@@ -98,6 +98,23 @@ pub(crate) fn a_lost_crew_ends_a_humans_attack(profile: Profile) -> bool {
     }
 }
 
+/// Whether an attack whose target dies, loses its crew or comes to be seen otherwise goes on without a target
+/// ([`crate::orders::Job::AttackAny`]) while the craft finds another enemy, and what the alert level then allows:
+/// at green such an attack ends, at yellow it fires only as opportunity fire does and takes no enemy that scores
+/// nothing.
+pub(crate) fn an_attack_outlives_its_target(profile: Profile) -> bool {
+    match profile {
+        // Measured, on a human's seat at all three alert levels and on a computer's at red.
+        Profile::Fo4 => true,
+        // Read from the executable, static; the Fleet Operations hooks leave the routine alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether every own pick of a target (assist, guard, attack without a target, search and destroy) leaves out a
 /// unit inside a hiding nebula the picker is outside of, not only the idle one.
 pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {
@@ -198,6 +215,132 @@ pub(crate) struct HitRollRules {
     pub speed: SpeedShare,
     /// The weapon key `hitChanceMod` counts.
     pub reads_hit_chance_mod: bool,
+}
+
+/// When a beam that lasts does its damage, and what stops it on the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BeamRules {
+    /// A regular beam lands at the end of its life, whatever `beam_damage_at_end` says.
+    pub regular_always_lands_at_its_end: bool,
+    /// The hooks' own beam class lands as the regular one does.
+    pub hook_class_lands_as_the_regular: bool,
+    /// The distance that breaks it is measured in space; else on the map plane.
+    pub breaks_by_distance_in_space: bool,
+    /// A hiding nebula's screen or a planet across it cancels it.
+    pub needs_a_clear_line: bool,
+    /// The random part of its damage and the place it hits are rolled when it starts, and the team's upgrade counts
+    /// when it lands ([`super::a1_beam`]).
+    pub rolled_at_its_start: bool,
+}
+
+impl BeamRules {
+    const ARMADA_1: BeamRules = BeamRules {
+        regular_always_lands_at_its_end: true, // S
+        hook_class_lands_as_the_regular: false, // no such class
+        breaks_by_distance_in_space: true, // S
+        needs_a_clear_line: false, // ?
+        rolled_at_its_start: true, // ?
+    };
+
+    const ARMADA_2: BeamRules = BeamRules {
+        regular_always_lands_at_its_end: false, // the switch is on
+        hook_class_lands_as_the_regular: false, // no such class
+        breaks_by_distance_in_space: true, // S
+        needs_a_clear_line: true, // S
+        rolled_at_its_start: false, // S for shots, inferred for beams
+    };
+
+    /// The Fleet Operations hooks and Roots.
+    const HOOKS: BeamRules = BeamRules {
+        hook_class_lands_as_the_regular: true, // S
+        ..BeamRules::ARMADA_2
+    };
+
+    /// All ours; that nothing cancels a beam was not chosen.
+    const NATIVE: BeamRules = BeamRules {
+        regular_always_lands_at_its_end: false,
+        hook_class_lands_as_the_regular: false,
+        breaks_by_distance_in_space: false,
+        needs_a_clear_line: false,
+        rolled_at_its_start: false,
+    };
+
+    pub(crate) fn of(profile: Profile) -> &'static BeamRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::HOOKS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+/// When the parts of a shot's damage are settled. One enum for the team's damage upgrade and the hit location,
+/// because an engine carries both with the shot or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShotDamage {
+    /// The upgrade counts at the launch and leaves the random part of the damage alone; the hit rolls its location.
+    UpgradedAtLaunch,
+    /// The upgrade counts when the shot lands and scales the random part too; a craft's shot rolls its location when
+    /// it is launched.
+    UpgradedAtHit,
+}
+
+impl ShotDamage {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S for projectiles, inferred for beams.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::UpgradedAtHit,
+            Profile::Sta1Classic => Self::UpgradedAtLaunch, // ?; its beams: `BeamRules::rolled_at_its_start`
+            Profile::Native => Self::UpgradedAtLaunch, // ours
+        }
+    }
+}
+
+/// Where a unit that scores its targets looks for the one it fires at by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdleFire {
+    /// Within its longest weapon range. An ordered target out of reach is left out.
+    WithinWeaponRange,
+    /// Within its scan radius: the best one is kept even out of reach, and the fire held for it, the ordered target
+    /// included.
+    WithinScanRadius,
+}
+
+impl IdleFire {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::WithinScanRadius,
+            Profile::Sta1Classic => Self::WithinWeaponRange, // ?
+            Profile::Native => Self::WithinWeaponRange, // ours; reached only where a mod switches `target_score` on
+        }
+    }
+}
+
+/// Whether a unit remembers one fire target, as long as it could still pick it. Return fire and the guards read it; the
+/// unit's other weapons may fire elsewhere.
+pub(crate) fn a_unit_remembers_its_fire_target(profile: Profile) -> bool {
+    match profile {
+        // ?
+        Profile::Sta1Classic => true,
+        // ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // ours
+        Profile::Native => false,
+    }
+}
+
+/// Whether an attack order at a point silences every weapon but artillery until it ends.
+pub(crate) fn a_point_order_silences_other_weapons(profile: Profile) -> bool {
+    match profile {
+        // Measured; the hooks and Roots were not compared.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // S
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => true,
+    }
 }
 
 /// What a unit's speed is measured against in the hit roll, and what happens without such a measure. One enum,

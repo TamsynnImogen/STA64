@@ -439,7 +439,7 @@ fn personnel_flags_and_zero_rectangles_suppress_only_authored_labels() {
 /// readouts exist; a live PlayerView supplies their values without rebuilding them.
 #[test]
 fn installed_sta2_classic_personnel_respects_race_cfg() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let root = found.root.clone();
     let mode = found.mod_string();
     if mode != "STA2 Classic" {
@@ -2246,7 +2246,7 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
 #[test]
 fn installed_a2_command_options_follow_producer_defaults_and_unit_roles() {
     use TargetMode as Target;
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond)
         .and_then(|install| install.mount()) else { return };
     check_installed_command_options(&vfs, &[
         ("fconst", true, Act::OpenBuild),
@@ -2261,7 +2261,7 @@ fn installed_a2_command_options_follow_producer_defaults_and_unit_roles() {
 
 #[test]
 fn installed_fo4_builders_keep_their_authored_command_options() {
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily)
         .filter(|install| install.mod_string() == "Fleet Ops 4.0")
         .and_then(|install| install.mount()) else { return };
     check_installed_command_options(&vfs, &[
@@ -2325,7 +2325,7 @@ fn installed_a2_command_parity_roles_read_authored_odfs() {
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{Sim, Vec3};
 
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond)
         .and_then(|install| install.mount()) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
@@ -2554,7 +2554,7 @@ fn the_movie_panel_and_the_window_read_the_same_keys_and_the_window_goes_quiet_w
     // `render::action_camera::tests::the_cameras_go_quiet_while_a_clip_plays_in_the_panel`.
 }
 
-/// Install-gated (`STA64_TEST_A2_STOCK_INSTALL`, `STA64_TEST_ROOTS_INSTALL` or `STA64_TEST_INSTALL`,
+/// Install-gated (`STA64_TEST_A2_STOCK_INSTALL` or `STA64_TEST_ROOTS_INSTALL`,
 /// read at run time, no numbers committed): for every mounted `gui_*.cfg`, the window exists exactly
 /// when the layout declares a visible cinematic panel; then its frame pieces and its still picture
 /// resolve in the install's GUI sprite tables. A layout that declares it off yields no window.
@@ -2896,7 +2896,7 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
 #[test]
 fn installed_stock_formation_orders_reach_a_moving_group() {
     use crate::input::orders::{Ground, OrderOut, OrderTargets, ground_order};
-    use crate::testsupport::{Kind, find};
+    use sta_testkit::{Kind, find};
     use sta_sim::command::Command;
     use sta_sim::group::{GroupFormation, decode_content_formation_kind};
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -2990,7 +2990,7 @@ fn installed_stock_formation_orders_reach_a_moving_group() {
 fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{Sim, Vec3};
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily)
         .filter(|install| install.active_mod.is_none())
         .and_then(|install| install.mount()) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
@@ -3036,35 +3036,58 @@ fn special_key(feed: &HudFeed, slot: u8) -> u8 {
         .unwrap_or_else(|| panic!("no button for slot {slot}")).key
 }
 
+/// The fake content with the replacement weapon `ui_swap`, `built_in` on the cruiser or on no unit.
+fn swap_content(profile: sta_content::Profile, built_in: bool, on: bool) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for weapon in fake.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
+    let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
+    swap.replace = sta_content::lifecycle::replace_def(&raw);
+    swap.base.special = Some(true);
+    swap.starts_toggled_on = on;
+    builder = builder.weapon(swap);
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        if built_in && unit.odf == "fx_cruiser" {
+            unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("ui_swap"), node: String::new(), arc: None });
+        }
+        builder = builder.unit(unit);
+    }
+    Arc::new(builder.build().unwrap())
+}
+
 /// #2021: a replacement weapon whose definition starts it toggled on (`isToggledOn`) shows its button lit from the
 /// start; the same weapon without the key does not.
 #[test]
 fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
     for on in [false, true] {
-        let fake = sta_content::fake::db();
-        let mut builder = ContentDb::builder().profile(sta_content::Profile::Fo4).features(fake.features().clone());
-        for weapon in fake.weapons() {
-            builder = builder.weapon(weapon.clone());
-        }
-        let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
-        let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
-        swap.replace = sta_content::lifecycle::replace_def(&raw);
-        swap.base.special = Some(true);
-        swap.starts_toggled_on = on;
-        builder = builder.weapon(swap);
-        for unit in fake.units() {
-            let mut unit = unit.clone();
-            if unit.odf == "fx_cruiser" {
-                unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("ui_swap"), node: String::new(), arc: None });
-            }
-            builder = builder.unit(unit);
-        }
-        let db = Arc::new(builder.build().unwrap());
+        let db = swap_content(sta_content::Profile::Fo4, true, on);
         let feed = feed(&db);
         let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
         let slot = sta_sim::specials::specials_indexed(&db, cruiser).position(|(_, _, w)| w.odf == "ui_swap").unwrap() as u8;
         let key = special_key(&feed, slot);
         assert_eq!(special_lit(&feed, key), on, "isToggledOn = {on}");
+    }
+}
+
+/// #2745: a replacement weapon a hit gave its craft for a while has a button, and its press orders that weapon.
+#[test]
+fn a_given_replacement_weapon_has_a_button_that_orders_it() {
+    use crate::ui::hud::{commands::SpecialPress, model};
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let db = swap_content(profile, false, false);
+        let mut feed = feed(&db);
+        Arc::make_mut(&mut feed.view).a1_specials.assimilated = vec![(EntityId(1), db.key("ui_swap").unwrap())];
+        let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let slot = sta_sim::specials::specials_indexed(&db, cruiser).count() as u8;
+        let key = special_key(&feed, slot);
+        assert_eq!(model::special_targeted(&feed, &[(EntityId(1), slot)]), Some(false), "{profile:?}: pressed without a target");
+        let orders: Vec<_> = model::special_press(&feed, key, SpecialPress::Plain).into_iter().map(|(kind, _)| kind).collect();
+        let order = Order::Special { units: vec![EntityId(1)], slot, target: sta_sim::command::Target::None };
+        assert_eq!(orders, [CommandKind::Order(order)], "{profile:?}");
     }
 }
 
@@ -3188,7 +3211,7 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
     let kinds = [Kind::ModFamily, Kind::StockSecond, Kind::Fo327, Kind::DominionWar, Kind::Evolution];
     let mut seen = std::collections::BTreeSet::new();
     for kind in kinds {
-        let Some(vfs) = crate::testsupport::find(kind).and_then(|found| found.mount()) else { continue };
+        let Some(vfs) = sta_testkit::find(kind).and_then(|found| found.mount()) else { continue };
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
         let (races, _) = sta_content::Races::load(&vfs, &index);

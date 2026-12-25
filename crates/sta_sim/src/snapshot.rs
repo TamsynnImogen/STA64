@@ -683,6 +683,12 @@ pub(crate) struct NextTickRec {
     miners: Vec<EntityId>,
     /// The craft inside a nebula whose entry voice was said, ascending.
     nebula_latch: Vec<EntityId>,
+    /// The attacks without a target or on an own pick that close in on an enemy (`watchdog`).
+    closing: Vec<(EntityId, crate::watchdog::Closing)>,
+    /// The enemies such attacks were ended on (`watchdog`).
+    given_up: crate::watchdog::GivenUpRec,
+    /// The enemies idle craft picked themselves and attack (`watchdog`).
+    own_picks: Vec<(EntityId, EntityId)>,
 }
 
 impl EntityRec {
@@ -1067,6 +1073,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         // Appended in the development format: the teams of effect objects that are gone.
         out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
+        // Appended in the development format: running shield charges.
+        out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
@@ -1082,6 +1090,9 @@ impl Sim {
             first_waits: self.weapons.first_waits.clone(),
             miners: self.economy.announce.clone(),
             nebula_latch: self.nav.nebula_latch.clone(),
+            closing: self.watchdog.closing_rec(),
+            given_up: self.watchdog.given_up_rec(),
+            own_picks: self.watchdog.own_picks_rec(),
         }
     }
 
@@ -1934,6 +1945,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: running shield charges.
+        let (ordnance_rows, rest): (crate::specials::ordnance_effects::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         // Appended in the development format: the craft flying over stations (`avoid::over_stations`).
         let (over_stations, rest): (Vec<EntityId>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
@@ -2149,10 +2166,16 @@ impl Sim {
         }) {
             return Err(corrupt("autonomy entity"));
         }
-        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
+        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock || r.look.asked > clock || r.look.after > clock.saturating_add(crate::watchdog::LOOK_AGAIN)) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows).ok_or_else(|| corrupt("order watch rows"))?;
+        if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("closing watch rows"));
+        }
+        if next_tick.given_up.iter().map(|(id, _)| id).chain(next_tick.own_picks.iter().map(|(id, _)| id)).any(|id| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("given-up enemies or own picks"));
+        }
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up, next_tick.own_picks).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }
@@ -2180,12 +2203,12 @@ impl Sim {
             return Err(SnapshotError::Corrupt("attack warp entity is not a craft".into()));
         }
         // A ramp the rules cannot have made is refused: too long, a shift below zero or beyond
-        // what the craft's hull allows, or begun after this snapshot was taken.
-        let hull = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.radius);
-        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
+        // what the craft's class radius allows, or begun after this snapshot was taken.
+        let radius = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.class_radius());
+        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, radius(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
-        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| crate::combat::invalid_target::units_get_marked(db.profile())) {
             return Err(corrupt("invalid-target marks outside the Armada II family"));
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
@@ -2216,6 +2239,8 @@ impl Sim {
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
         specials.restore_probes(probe_rows, content.as_deref()).ok_or_else(|| corrupt("probe torpedoes"))?;
+        specials.ordnance = crate::specials::ordnance_effects::State::from_rows(ordnance_rows, content.as_deref())
+            .ok_or_else(|| corrupt("ordnance effects"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
