@@ -844,7 +844,7 @@ impl Plugin for SavePlugin {
             .add_message::<StartGame>()
             .init_resource::<SaveAvailability>()
             .add_systems(OnEnter(AppState::FrontEnd), clear_match_state)
-            .add_systems(Update, list_saves.in_set(SavesRead).in_set(GameSet::Ui).after(UiStep::SaveMenu).before_weak(UiStep::SavePath))
+            .add_systems(Update, list_saves.in_set(SavesRead))
             .add_systems(
                 Update,
                 (

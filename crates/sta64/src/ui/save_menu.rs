@@ -896,6 +896,8 @@ impl Plugin for SaveMenuPlugin {
             .add_message::<LoadOutcome>()
             .add_message::<ListSaves>()
             .add_message::<SavesListed>()
+            // Asked, answered, drawn in one frame: `save` answers in `SavesRead`, wherever its plugin was added.
+            .configure_sets(Update, SavesRead.in_set(GameSet::Ui).after(crate::app::UiStep::SaveMenu).before_weak(crate::app::UiStep::SavePath))
             .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), take_list.after(SavesRead), rebuild, crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }

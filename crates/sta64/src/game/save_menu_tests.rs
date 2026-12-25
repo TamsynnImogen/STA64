@@ -342,6 +342,40 @@ fn two_saves(name: &str) -> (App, PathBuf) {
     (a, dir)
 }
 
+/// The rows on the screen after one frame, by their save's title.
+fn drawn_after_one_frame(app: &mut App) -> Vec<String> {
+    app.update();
+    let entries = screen(app).entries;
+    let mut rows: Vec<usize> = app.world_mut().query::<&SaveRow>().iter(app.world()).map(|r| r.0).collect();
+    rows.sort_unstable();
+    rows.into_iter().map(|n| entries[n].title()).collect()
+}
+
+/// `save` reads the folder between the menu's question and its drawing (`SavesRead`), so no frame shows a list that
+/// is still empty or out of date.
+#[test]
+fn the_list_is_drawn_in_the_frame_it_is_asked_for() {
+    let (mut a, dir) = two_saves("same-frame");
+    assert!(!screen(&a).open);
+    for mode in [SaveMode::Load, SaveMode::Save] {
+        a.world_mut().write_message(OpenSaveScreen(mode));
+        assert_eq!(drawn_after_one_frame(&mut a).len(), 2, "{mode:?}: the first frame of the screen");
+        click_where(&mut a, SaveAct::Back);
+    }
+    // From the in-game menu's button.
+    let load = a.world_mut().query::<(Entity, &MenuAct)>().iter(a.world()).find(|(_, act)| **act == MenuAct::Load).unwrap().0;
+    click(a.world_mut(), load);
+    assert_eq!(drawn_after_one_frame(&mut a).len(), 2);
+    // A deleted save is gone in the frame that deletes it.
+    let alpha = row_of(&a, "alpha");
+    select_row(&mut a, alpha);
+    click_where(&mut a, SaveAct::Delete);
+    let yes = a.world_mut().query::<(Entity, &SaveAct)>().iter(a.world()).find(|(_, act)| **act == SaveAct::Yes).unwrap().0;
+    click(a.world_mut(), yes);
+    assert_eq!(drawn_after_one_frame(&mut a), ["beta"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn row_of(app: &App, title: &str) -> usize {
     screen(app).entries.iter().position(|e| e.title() == title).unwrap_or_else(|| panic!("no row {title}"))
 }
