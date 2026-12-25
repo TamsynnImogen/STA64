@@ -181,6 +181,34 @@ fn shape_extent(shape: &Shape, grow: Fixed) -> (i64, i64, i64, i64) {
 /// Points of a leg out of a solid that [`Spec::leg_passes`] looks at; a leg is a few cells long.
 const LEG_POINTS: i32 = 8;
 
+/// A block of cells: the first and last column, then the first and last row; none where a last
+/// one is below its first.
+type Cells = (i64, i64, i64, i64);
+
+/// The solids of `old` that are not in `new` and those of `new` that are not in `old`. Side by
+/// side: a solid that moved keeps its place in the list. Where one is gone or new, more than that
+/// one may count as changed, which costs time only.
+fn changed<'a>(old: &'a [Shape], new: &'a [Shape]) -> (Vec<&'a Shape>, Vec<&'a Shape>) {
+    let (mut gone, mut come) = (Vec::new(), Vec::new());
+    let (mut a, mut b) = (old, new);
+    while a.first().or(b.first()).is_some() {
+        if a.first() == b.first() {
+            (a, b) = (&a[1..], &b[1..]);
+            continue;
+        }
+        let (left, right) = (a.len(), b.len());
+        if left >= right {
+            gone.push(&a[0]);
+            a = &a[1..];
+        }
+        if right >= left {
+            come.push(&b[0]);
+            b = &b[1..];
+        }
+    }
+    (gone, come)
+}
+
 impl Spec {
     /// The body and SIM-21's contact margin ([`crate::avoid::clearance_margin`]): how far
     /// beyond a solid a craft's centre must stay.
@@ -205,6 +233,27 @@ impl Spec {
             // The contact region collision, the leg tests and the goal push share
             // ([`crate::spatial::clear_of_ellipse`]), not the outline grown on both axes.
             Shape::Ellipse(e) => !crate::spatial::clear_of_ellipse(Vec3 { x: Fixed::from_bits(x), y: Fixed::ZERO, z: Fixed::from_bits(z) }, r, e),
+        }
+    }
+
+    /// The cells `solid` may block.
+    fn cells_of(&self, solid: &Shape) -> Cells {
+        let (x0, z0, x1, z1) = shape_extent(solid, self.reach(solid));
+        let ((i0, i1), (j0, j1)) = (self.range(x0, x1, self.origin.0, self.width), self.range(z0, z1, self.origin.1, self.height));
+        (i0, i1, j0, j1)
+    }
+
+    /// Block those of the cells `within` that `solid` covers.
+    fn block(&self, cost: &mut [u32], solid: &Shape, within: Cells) {
+        let r = self.reach(solid);
+        let (i0, i1, j0, j1) = within;
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let (x, z) = self.centre_bits(i, j);
+                if Spec::covers(solid, r, x, z) {
+                    cost[(j * i64::from(self.width) + i) as usize] = BLOCKED;
+                }
+            }
         }
     }
 
@@ -370,25 +419,31 @@ impl Grid {
         Grid::build_beside(spec, [])
     }
 
-    /// The grid of `spec`, taking the open costs from one of `others` that has the same.
+    /// The grid of `spec`. From `others` it takes the open costs where one has the same, and the
+    /// cells away from changed solids where one has the same body too. That saves work and changes
+    /// nothing.
     pub(crate) fn build_beside<'a>(spec: Spec, others: impl IntoIterator<Item = &'a Grid>) -> Grid {
-        let w = spec.width as i64;
-        let open = others.into_iter().find(|o| o.spec.same_open_costs(&spec)).map_or_else(|| spec.open_costs(), |o| o.open.clone());
-        let mut cost = open.to_vec();
-        for s in &spec.solids {
-            let r = spec.reach(s);
-            let (x0, z0, x1, z1) = shape_extent(s, r);
-            let (i0, i1) = spec.range(x0, x1, spec.origin.0, spec.width);
-            let (j0, j1) = spec.range(z0, z1, spec.origin.1, spec.height);
-            for j in j0..=j1 {
-                for i in i0..=i1 {
-                    let (x, z) = spec.centre_bits(i, j);
-                    if Spec::covers(s, r, x, z) {
-                        cost[(j * w + i) as usize] = BLOCKED;
-                    }
+        let mut open = None;
+        let mut moved = None;
+        for o in others {
+            if o.spec.same_open_costs(&spec) {
+                open.get_or_insert_with(|| o.open.clone());
+                if o.spec.body == spec.body {
+                    moved = o.costs_with(&spec);
                 }
             }
+            if moved.is_some() {
+                break;
+            }
         }
+        let open = open.unwrap_or_else(|| spec.open_costs());
+        let cost = moved.unwrap_or_else(|| {
+            let mut cost = open.to_vec();
+            for s in &spec.solids {
+                spec.block(&mut cost, s, spec.cells_of(s));
+            }
+            cost
+        });
         let mut grid = Grid {
             spec,
             component: vec![NO_COMPONENT; cost.len()],
@@ -400,6 +455,38 @@ impl Grid {
         };
         grid.label();
         grid
+    }
+
+    /// The cell costs of `spec`, which differs from this grid's own at most in the solids: only the
+    /// cells round those that moved, went or came are worked out again. `None` where so many did
+    /// that all may as well be.
+    fn costs_with(&self, spec: &Spec) -> Option<Vec<u32>> {
+        debug_assert!(self.openings.is_empty());
+        let (gone, come) = changed(&self.spec.solids, &spec.solids);
+        if 4 * (gone.len() + come.len()) > spec.solids.len() {
+            return None;
+        }
+        let mut cost = self.cost.clone();
+        // As if no solid were near where one is gone, then the solids there are.
+        let gone: Vec<Cells> = gone.into_iter().map(|s| self.spec.cells_of(s)).collect();
+        for (i0, i1, j0, j1) in &gone {
+            for j in *j0..=*j1 {
+                for i in *i0..=*i1 {
+                    let k = self.index((i, j)) as usize;
+                    cost[k] = self.open[k];
+                }
+            }
+        }
+        for s in &spec.solids {
+            let (i0, i1, j0, j1) = spec.cells_of(s);
+            for g in &gone {
+                spec.block(&mut cost, s, (i0.max(g.0), i1.min(g.1), j0.max(g.2), j1.min(g.3)));
+            }
+        }
+        for s in come {
+            spec.block(&mut cost, s, spec.cells_of(s));
+        }
+        Some(cost)
     }
 
     /// Whether this grid is the one `spec` would build, found without building it: `spec` is
@@ -437,7 +524,7 @@ impl Grid {
     }
 
     /// Whether `other` answers every query exactly as `self` does: the same frame
-    /// and cell costs. Nothing reads the solids or hazards once the costs are
+    /// and cell costs. Nothing reads this grid's solids or hazards once the costs are
     /// built (components, sizes and fields follow from the costs), so two grids
     /// that match here are interchangeable, whatever shapes made them.
     pub(crate) fn same_cells(&self, other: &Grid) -> bool {
@@ -578,25 +665,26 @@ impl Grid {
 
     /// The passable cell nearest `p`: its own, else the nearest within three
     /// cells (distance to `p`, then index), one the craft gets to without pressing
-    /// into a solid it stands at before any other. `None`: walled in.
-    pub(crate) fn entry(&self, p: Vec3) -> Option<u32> {
+    /// into a solid it stands at before any other. `None`: walled in. `spec` is the spec
+    /// asked for: a cached grid may hold where creeping solids were.
+    pub(crate) fn entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
         let own = self.cell_of(p);
         if self.passable(own) {
             return Some(own);
         }
         let near = self.near(p);
-        self.first_open(p, &near).or(near.first().map(|&(_, k)| k))
+        self.first_open(spec, p, &near).or(near.first().map(|&(_, k)| k))
     }
 
     /// [`Grid::entry`] without its last resort: `None` as well where the craft gets to no free cell.
-    pub(crate) fn open_entry(&self, p: Vec3) -> Option<u32> {
+    pub(crate) fn open_entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
         let own = self.cell_of(p);
-        if self.passable(own) { Some(own) } else { self.first_open(p, &self.near(p)) }
+        if self.passable(own) { Some(own) } else { self.first_open(spec, p, &self.near(p)) }
     }
 
     /// The first of `near` the craft gets to without pressing into a solid it stands at.
-    fn first_open(&self, p: Vec3, near: &[(i128, u32)]) -> Option<u32> {
-        near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y))).map(|&(_, k)| k)
+    fn first_open(&self, spec: &Spec, p: Vec3, near: &[(i128, u32)]) -> Option<u32> {
+        near.iter().find(|&&(_, k)| spec.leg_passes(p, self.centre(k, p.y))).map(|&(_, k)| k)
     }
 
     /// The passable cells within three cells of `p`, nearest first, then by index.
@@ -1332,6 +1420,65 @@ mod build_tests {
             several += usize::from(sizes.len() > 3);
         }
         assert!(several > 10, "{several} maps in more than three parts");
+    }
+
+    /// Carried over from an earlier grid of the same body or built from nothing, the cells are the
+    /// same: solids of every shape, crowded, that creep, jump, turn, go and come, also several at once.
+    #[test]
+    fn a_grid_that_follows_moved_solids_is_the_grid_built_new() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut below = |n: i32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as i32 % n
+        };
+        let f = Fixed::from_int;
+        let (mut followed, mut differ, mut thinned) = (0, 0, 0);
+        for round in 0..40 {
+            let mut grids = vec![Grid::build(spec(12 + round, 5 + round as i32, 300))];
+            for step in 0..8 {
+                let mut spec = grids[grids.len() - 1].spec.clone();
+                for _ in 0..=below(3) {
+                    let at = below(spec.solids.len() as i32) as usize;
+                    let far = [40, 2000][usize::from(below(5) == 0)];
+                    let (dx, dz) = (f(below(far) - far / 2), f(below(far) - far / 2));
+                    let shift = |p: Vec3| Vec3 { x: p.x + dx, y: p.y, z: p.z + dz };
+                    let moved = match spec.solids[at] {
+                        Shape::Solid(Solid::Sphere { centre, radius }) => Shape::Solid(Solid::Sphere { centre: shift(centre), radius }),
+                        Shape::Solid(Solid::Box { min, max }) => Shape::Solid(Solid::Box { min: shift(min), max: shift(max) }),
+                        Shape::Ellipse(e) => Shape::Ellipse(crate::spatial::Ellipse { centre: shift(e.centre), heading: (e.heading.1, -e.heading.0), ..e }),
+                    };
+                    match below(8) {
+                        0 => drop(spec.solids.remove(at)),
+                        1 => spec.solids.insert(at, moved),
+                        2 => {
+                            let centre = Vec3 { x: f(below(2000)), y: Fixed::ZERO, z: f(below(1500)) };
+                            let radii = (f(20 + below(200)), f(20 + below(60)));
+                            spec.solids.push(Shape::Ellipse(crate::spatial::Ellipse { centre, radii, heading: (f(3) / f(5), f(4) / f(5)) }));
+                        }
+                        _ => spec.solids[at] = moved,
+                    }
+                }
+                // Newest first, as the cache keeps them.
+                let grid = Grid::build_beside(spec.clone(), grids.iter().rev());
+                let new = Grid::build(spec.clone());
+                assert_eq!(grid.cost, new.cost, "round {round}, step {step}");
+                assert_eq!((&grid.component, &grid.sizes), (&new.component, &new.sizes), "round {round}, step {step}");
+                // The same place without some of its solids, as a craft that flies over stations plans, and back.
+                let mut fewer = spec.clone();
+                let mut n = step;
+                fewer.solids.retain(|_| { n += 1; n % 9 != 0 });
+                let (without, alone) = (Grid::build_beside(fewer.clone(), [&grid]), Grid::build(fewer.clone()));
+                assert_eq!((&without.cost, &without.component), (&alone.cost, &alone.component), "round {round}, step {step}");
+                assert_eq!(Grid::build_beside(spec.clone(), [&without]).cost, new.cost, "round {round}, step {step}");
+                thinned += usize::from(fewer.solids.len() < spec.solids.len() && grid.costs_with(&fewer).is_some());
+                followed += usize::from(grids.iter().any(|g| g.costs_with(&spec).is_some()));
+                differ += usize::from(!grids[grids.len() - 1].same_cells(&grid));
+                grids.push(grid);
+            }
+        }
+        assert!(followed > 200 && differ > 100 && thinned > 100, "{followed} of 320 followed, {differ} differ, {thinned} with fewer solids");
     }
 
     /// A grid built beside others is the one built alone, and shares their open costs only when

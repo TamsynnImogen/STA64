@@ -73,16 +73,49 @@ fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
     let craft = v(300, 250);
     assert!(!grid.passable(grid.cell_of(craft)));
     assert!(grid.passable(grid.cell_of(v(325, 375))));
-    let from = grid.centre(grid.entry(craft).unwrap(), Fixed::ZERO);
+    let from = grid.centre(grid.entry(&grid.spec, craft).unwrap(), Fixed::ZERO);
     assert_eq!(from, v(475, 225));
 
     let free = v(75, 75);
     assert!(grid.passable(grid.cell_of(free)));
-    assert_eq!(grid.entry(free), Some(grid.cell_of(free)));
+    assert_eq!(grid.entry(&grid.spec, free), Some(grid.cell_of(free)));
 
     // Shut in by walls on every side: the nearest cell, as good as any.
     let shut = build(vec![wall(240, 240, 360, 250), wall(240, 350, 360, 360), wall(240, 240, 250, 360), wall(350, 240, 360, 360)]);
-    assert!(shut.entry(v(300, 300)).is_some());
+    assert!(shut.entry(&shut.spec, v(300, 300)).is_some());
+}
+
+/// A cached grid stands for one whose solids crept without changing a cell; where a craft beside them enters it still
+/// follows where the solids are now, as on a new grid. Else a loaded match would plan another way.
+#[test]
+fn a_craft_enters_a_kept_grid_as_a_new_one() {
+    use super::grid::{Grid, Spec};
+    use crate::spatial::Solid;
+
+    let spec = |creep: i32| {
+        let wall = |x0, z0, x1, z1| Solid::Box { min: v(x0 + creep, z0 + creep), max: v(x1 + creep, z1 + creep) }.into();
+        let solids = vec![wall(0, 290, 270, 300), wall(330, 290, 600, 300), wall(150, 130, 450, 182)];
+        Spec { origin: (0, 0), cell: 50, width: 12, height: 12, default_cost: 100, body: Fixed::from_int(40), solids, hazards: Default::default(), area: None }
+    };
+    let kept = Grid::build(spec(0));
+    let (mut same, mut moved) = (0, 0);
+    for creep in [-3, -2, -1, 1, 2, 3] {
+        let now = spec(creep);
+        if !kept.matches_moved_solids(&now) {
+            continue;
+        }
+        same += 1;
+        let new = Grid::build(now.clone());
+        for x in 100..500 {
+            for z in 180..300 {
+                let craft = v(x, z);
+                assert_eq!(kept.entry(&now, craft), new.entry(&now, craft), "creep {creep}, craft at {x},{z}");
+                assert_eq!(kept.open_entry(&now, craft), new.open_entry(&now, craft), "creep {creep}, craft at {x},{z}");
+                moved += usize::from(kept.entry(&kept.spec, craft) != new.entry(&now, craft));
+            }
+        }
+    }
+    assert!(same > 0 && moved > 0, "{same} grids kept, {moved} starts differ by where the solids were");
 }
 
 /// A `nebula_obj` definition from ODF text, as the content loader makes one.

@@ -9,7 +9,7 @@ use super::loading_stock::{BarCfg, LoadScreenCfg, TipCfg, TipLayout};
 use super::*;
 
 #[allow(clippy::duplicate_mod)] // Its two users end in two crates.
-#[path = "../../ui/layout_app.rs"]
+#[path = "../../../../sta64_ui/src/ui/layout_app.rs"]
 mod layout_app;
 
 /// What the camera systems do in the game: a camera's target is the window.

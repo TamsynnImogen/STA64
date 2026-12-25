@@ -25,16 +25,15 @@ mod maintenance;
 mod diagnostics;
 mod footage;
 mod frontend;
-mod input;
 mod map;
 mod mcp;
 mod media;
-mod ui;
 mod viewer;
 
 // The crates below, under the names their modules had here (ADR 0016 K5).
 use sta64_render::render;
 use sta64_shared::{app, clock, engine, shared, sim_link};
+use sta64_ui::{input, ui};
 
 use app::LaunchConfig;
 use bevy::prelude::*;

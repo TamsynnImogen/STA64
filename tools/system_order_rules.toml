@@ -125,6 +125,18 @@ b = 'ui::presentation::(consume|skip_cineractive|apply_replies)|game::mission_ho
 reason = "remembers the map and seats once per match, whatever the mission does"
 
 [[harmless]]
+a = 'save::list_saves'
+b = 'ui::presentation::(consume|skip_cineractive|apply_replies)|game::mission_host::run_mission'
+data = ["shared::run::CineractiveState", "shared::mission_run::MissionRun"]
+reason = "the list reads neither: they come with the parameters it shares with the save itself, whose order is declared"
+
+[[harmless]]
+a = 'ui::save_menu::take_list'
+b = 'ui::notices::unit_tip'
+data = ["ui::save_menu::SaveScreen"]
+reason = "the tooltip asks only whether the screen is open, which the list does not change"
+
+[[harmless]]
 a = 'game::flow::drive_load'
 b = 'frontend::deployment::(refresh_controls|visuals::.*)'
 reason = "the briefing's controls show the end of loading a frame later, once"

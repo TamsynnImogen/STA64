@@ -24,7 +24,8 @@ pub struct CustomArc {
 }
 
 impl CustomArc {
-    fn new(yaw: f64, pitch: f64, yaw_width: f64, pitch_width: f64, cone: bool) -> Self {
+    /// An arc about `yaw` and `pitch` with full widths, in degrees; a cone uses `yaw_width` as its diameter.
+    pub fn new(yaw: f64, pitch: f64, yaw_width: f64, pitch_width: f64, cone: bool) -> Self {
         let yaw = (yaw % 360.0 + 180.0).rem_euclid(360.0) - 180.0;
         let pitch = pitch.clamp(-90.0, 90.0);
         let yaw_width = yaw_width.clamp(0.0, 360.0);

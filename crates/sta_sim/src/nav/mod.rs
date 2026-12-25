@@ -375,9 +375,9 @@ impl Cache {
     }
 
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
-    /// has no cell to plan from or sits in a pocket ([`POCKET`]).
-    fn ends(&mut self, id: u64, grid: &Grid, p: Vec3, t: Vec3) -> Option<Ends> {
-        let start = grid.entry(p)?;
+    /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
+    fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
+        let start = grid.entry(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -398,7 +398,7 @@ impl Cache {
     /// reach `t` or leaves the craft in a pocket, the one with the narrow ways opened, if that can.
     fn grid_to(&mut self, spec: &Spec, p: Vec3, t: Vec3) -> (u64, Arc<Grid>, Option<Ends>) {
         let (id, grid) = self.grid_for(spec);
-        let ends = self.ends(id, &grid, p, t);
+        let ends = self.ends(id, &grid, spec, p, t);
         if ends.is_some_and(|e| e.exact) {
             self.looked = Some(Looked::NotNeeded);
             return (id, grid, ends);
@@ -426,7 +426,7 @@ impl Cache {
         {
             self.looks += 1;
         }
-        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, p, t)?, open)));
+        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, spec, p, t)?, open)));
         let reached = better.as_ref().is_some_and(|b| b.1.exact);
         self.looked = Some(if reached { Looked::Reached(None) } else { Looked::Failed });
         match better {
@@ -1725,7 +1725,7 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
 /// ship in the footprint of the yard that built it does: the grid does not tell whether it can leave.
 fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
     let (id, grid) = cache.grid_for(spec);
-    let start = grid.entry(p)?;
+    let start = grid.entry(spec, p)?;
     let region = grid.component(start)?;
     (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
 }
@@ -1761,7 +1761,8 @@ fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
     if !inside(p, own - Fixed::ONE) || !inside(pushed_out(spec, p, own, WEDGE_PUSHES), own - Fixed::ONE) {
         return false;
     }
-    cache.grid_for(&Spec { body: own, ..spec.clone() }).1.open_entry(p).is_none()
+    let spec = Spec { body: own, ..spec.clone() };
+    cache.grid_for(&spec).1.open_entry(&spec, p).is_none()
 }
 
 /// [`shut_in`] on a grid of the bodies alone, narrow ways included ([`Cache::grid_to`]), where a craft without a free cell,
@@ -1775,7 +1776,7 @@ fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed) -> Op
         return Some(true);
     }
     let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);
-    let at_large = |grid: &Grid| grid.entry(p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
+    let at_large = |grid: &Grid| grid.entry(spec, p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
     let plain = cache.grid_for(spec).1;
     if at_large(&plain) || cache.grid_to(spec, p, t).2.is_some_and(|e| e.exact) {
         return Some(false);
@@ -1788,7 +1789,7 @@ fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed) -> Op
 /// Whether the region of a craft at `p` on the grid `spec` builds reaches `t`.
 fn reaches_from(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
     let (id, grid) = cache.grid_for(spec);
-    grid.entry(p)
+    grid.entry(spec, p)
         .and_then(|start| Some((start, grid.component(start)?)))
         .is_some_and(|(start, region)| reaches(cache, id, &grid, start, region, t))
 }
