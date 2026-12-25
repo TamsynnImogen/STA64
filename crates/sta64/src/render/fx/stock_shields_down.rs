@@ -37,6 +37,8 @@
 //!   return). The effect then ends when the row is gone and no pool is at zero.
 //! - **Spin**: the model's channels, step-keyed and evenly spaced over their period (read from data); the sense as
 //!   the original draws it (measured); run on the game clock (INTERIM: the clock the original spins on is not stated).
+//!   A band may have a size channel as well, as the Fleet Operations model's do (read from data): it multiplies the
+//!   pose of the other, STA64's rule for every model ([`node_channels`]; INTERIM: not measured on the bands).
 //! - **Flipbook**: the animation the model names for each band with its own time offset (read from data; the
 //!   evaluator the shots use; not measured for these bands: INTERIM).
 //! - **Colour and blend**: unlit, texel times [`GAIN`] times white (a product of stored numbers except in
@@ -63,7 +65,7 @@ use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
 use super::stock_shots::{ShotParams, StockShotMaterial, StockShots, shield_tint_style};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use crate::render::model_scene::to_bevy;
+use crate::render::model_scene::{NodeAnim, node_channels, to_bevy};
 use crate::render::profile::ProfileEffects;
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
@@ -102,8 +104,8 @@ pub struct BandGeometry {
     /// The node's own transform in render space without its channel, and its parent's.
     pub parent: Transform,
     pub local: Transform,
-    /// The channel: its period in seconds and the keyed transforms (render space), step-keyed.
-    pub keys: Option<(f32, Vec<Transform>)>,
+    /// The node's channels (render space), step-keyed: its movement, its size or both.
+    pub keys: Option<NodeAnim>,
     /// The flipbook: the animation's id and its time offset.
     pub flipbook: Option<(String, f32)>,
 }
@@ -113,9 +115,10 @@ pub struct BandsGeometry {
     pub r_db: f32,
 }
 
-/// The bands of `model`: every mesh node, its channel and its flipbook.
+/// The bands of `model`: every mesh node, its channels and its flipbook.
 pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
     let r_db = database_radius(model).filter(|r| *r > 0.0)?;
+    let channels = node_channels(model);
     let mut bands = Vec::new();
     for n in &model.nodes {
         let NodeKind::Mesh(m) = &n.kind else { continue };
@@ -154,14 +157,7 @@ pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count])
             .with_inserted_indices(Indices::U32(idx));
         let parent = n.parent.map_or(Transform::IDENTITY, |p| to_bevy(&model.model_transform(p)));
-        let keys = model
-            .channels
-            .iter()
-            .find(|c| c.node.eq_ignore_ascii_case(&n.name))
-            .and_then(|c| match &c.keys {
-                sta_assets::model::Keys::Matrix(k) if k.len() > 1 && c.period > 0.0 => Some((c.period, k.iter().map(to_bevy).collect())),
-                _ => None,
-            });
+        let keys = channels.get(&n.name.to_ascii_lowercase()).and_then(|c| c.track(to_bevy(&n.transform), 1.0)).map(|(track, _)| track);
         let flipbook = model.flipbooks.iter().find(|(node, _, _)| node.eq_ignore_ascii_case(&n.name)).map(|(_, a, o)| (a.clone(), *o));
         bands.push(BandGeometry { name: n.name.clone(), mesh, texture, parent, local: to_bevy(&n.transform), keys, flipbook });
     }
@@ -170,14 +166,8 @@ pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
 
 /// A band's transform at game time `t` seconds: its parent's, then its own, or the channel's key (step-keyed, the keys
 /// evenly spaced over the period, looping).
-pub fn band_transform(parent: &Transform, local: &Transform, keys: Option<&(f32, Vec<Transform>)>, t: f32) -> Transform {
-    let own = match keys {
-        Some((period, k)) => {
-            let phase = (t % period) / period;
-            k[((phase * k.len() as f32) as usize).min(k.len() - 1)]
-        }
-        None => *local,
-    };
+pub fn band_transform(parent: &Transform, local: &Transform, keys: Option<&NodeAnim>, t: f32) -> Transform {
+    let own = keys.map_or(*local, |k| k.loop_at(t));
     Transform::from_matrix(parent.to_matrix() * own.to_matrix())
 }
 
@@ -194,7 +184,7 @@ pub struct BandAsset {
     pub material: Handle<StockShotMaterial>,
     pub parent: Transform,
     pub local: Transform,
-    pub keys: Option<(f32, Vec<Transform>)>,
+    pub keys: Option<NodeAnim>,
     pub flipbook: Option<(String, f32)>,
 }
 

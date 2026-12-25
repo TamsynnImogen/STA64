@@ -101,6 +101,28 @@ fn a_band_spins_in_steps_of_its_channel_evenly_over_the_period_and_loops() {
     assert_eq!(band_transform(&l.parent, &l.local, l.keys.as_ref(), 2.7).translation, Vec3::new(-30.0, -30.0, 0.0));
 }
 
+/// A node may have a size channel beside its transform channel, whichever the file names first: the size multiplies the
+/// pose, each channel on its own period. A size channel alone keeps the node's place.
+#[test]
+fn a_bands_size_channel_works_with_its_transform_channel_and_alone() {
+    let sizes = |node: &str| Channel { node: node.into(), period: 1.0, keys: Keys::Scale(vec![1.0, 0.25]) };
+    let base = authored_model();
+    let spin = base.channels[0].clone();
+    for channels in [vec![sizes("SPIN"), spin.clone(), sizes("left")], vec![spin.clone(), sizes("spin"), sizes("left")]] {
+        let geo = band_geometry(&Model { channels, ..authored_model() }).unwrap();
+        let at = |band: usize, t: f32| {
+            let b = &geo.bands[band];
+            band_transform(&b.parent, &b.local, b.keys.as_ref(), t)
+        };
+        // Half a second in: the second size key, and the quarter turn of the two-second spin.
+        assert!((at(2, 0.5).scale - Vec3::splat(0.25)).length() < 1e-4, "{:?}", at(2, 0.5));
+        assert!(at(2, 0.5).rotation.angle_between(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)) < 1e-3, "{:?}", at(2, 0.5));
+        assert!((at(2, 1.0).scale - Vec3::ONE).length() < 1e-4, "the size starts again after its own period");
+        assert!((at(0, 0.5).scale - Vec3::splat(0.25)).length() < 1e-4);
+        assert_eq!(at(0, 0.5).translation, Vec3::new(-30.0, -30.0, 0.0));
+    }
+}
+
 #[test]
 fn the_effect_is_wanted_only_with_the_hold_and_a_pool_at_zero() {
     assert!(wanted(true, 0.0, 100.0));
@@ -479,15 +501,17 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
 }
 
 /// With an install variable (docs/GATED_TESTS.md): the shields-down model resolves and loads, has bands, each band's
-/// texture is mounted and its flipbook is an animation of the sprite table, and the radius of its database is positive.
-/// Skips without an install.
+/// texture is mounted, each band moves or changes its size, and the radius of its database is positive. A band's
+/// flipbook is an animation of the sprite table: every band has one in the two Armada games, the Fleet Operations model
+/// also has a band without. Skips without an install.
 #[test]
 fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-    let default = default_model(sta_content::Profile::detect(&vfs));
+    let profile = sta_content::Profile::detect(&vfs);
+    let default = default_model(profile);
     let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, default, "test") else {
         panic!("the shields-down model {default} is not in the install at {root}");
     };
@@ -498,10 +522,15 @@ fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     for b in &geo.bands {
         let tex = b.texture.as_deref().unwrap_or_else(|| panic!("band {} names no texture", b.name));
         assert!(sta_assets::find_texture(&vfs, tex).is_some(), "band {}: the texture {tex} is not mounted", b.name);
-        let (anim, _) = b.flipbook.as_ref().unwrap_or_else(|| panic!("band {} names no flipbook", b.name));
-        assert!(table.animation(anim).is_some(), "band {}: the flipbook {anim} is in no sprite table", b.name);
-        assert!(b.keys.as_ref().is_some_and(|(period, k)| *period > 0.0 && k.len() > 1), "band {} has no channel", b.name);
+        match &b.flipbook {
+            Some((anim, _)) => assert!(table.animation(anim).is_some(), "band {}: the flipbook {anim} is in no sprite table", b.name),
+            None => assert!(!profile.is_stock_armada(), "band {} names no flipbook", b.name),
+        }
+        let keys = b.keys.as_ref().unwrap_or_else(|| panic!("band {} has no channel", b.name));
+        let poses: Vec<_> = (0..200).map(|i| band_transform(&b.parent, &b.local, Some(keys), keys.period * i as f32 / 200.0)).collect();
+        assert!(poses.iter().any(|p| *p != poses[0]), "band {} stands still", b.name);
     }
+    assert!(geo.bands.iter().any(|b| b.flipbook.is_some()), "no band has a flipbook");
 }
 
 /// Every band's mesh carries the attributes the stock shot material reads (#1418).
