@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_render`, what is drawn on the map, and `sta64_shared`, the state they share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_ui`, the HUD, the menus' widgets and the input, `sta64_render`, what is drawn on the map, and `sta64_shared`, the state they share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
 
 ## Engine choice
 
@@ -69,8 +69,10 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                                  |
                      sta64_render (Bevy: what is drawn on the map)
                                  |
+                     sta64_ui (Bevy: HUD, menus' widgets, input)
+                                 |
                      sta64 client (Bevy)
-                     UI / audio / input
+                     menus / match / saves / audio
 ```
 
 `sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and

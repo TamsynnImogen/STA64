@@ -9,6 +9,7 @@ license.workspace = true
 bevy = { workspace = true, features = ["dds", "png", "jpeg"] }
 sta64_render.workspace = true
 sta64_shared.workspace = true
+sta64_ui.workspace = true
 sta_vfs.workspace = true
 sta_assets.workspace = true
 sta_bzn.workspace = true

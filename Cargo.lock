@@ -5939,6 +5939,7 @@ dependencies = [
  "serde_json",
  "sta64_render",
  "sta64_shared",
+ "sta64_ui",
  "sta_ai",
  "sta_assets",
  "sta_bench",
@@ -5986,6 +5987,26 @@ dependencies = [
  "serde_json",
  "sta_bzn",
  "sta_content",
+ "sta_mission",
+ "sta_odf",
+ "sta_sim",
+ "sta_testkit",
+ "sta_vfs",
+]
+
+[[package]]
+name = "sta64_ui"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "image",
+ "sta64_render",
+ "sta64_shared",
+ "sta_assets",
+ "sta_bench",
+ "sta_bzn",
+ "sta_content",
+ "sta_core",
  "sta_mission",
  "sta_odf",
  "sta_sim",

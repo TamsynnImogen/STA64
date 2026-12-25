@@ -6,7 +6,7 @@ the user's installs by `tools/data_inventory.py`; digit runs are `#`) and the
 string literals of the HUD code, and writes `docs/STOCK_HUD_CFG_AUDIT.md`:
 every key with its panel, the games that set it and one of four states.
 
-    drawn   the key is a string literal in `crates/sta64/src/ui/`
+    drawn   the key is a string literal in `crates/sta64_ui/src/ui/`
     typed   the key is a literal in `crates/sta_content/src/gui_cfg.rs` only
     built   the key ends in a suffix the code appends to a panel or element
             name (`format!("{prefix}TextArea")`, `k("backgroundpanel")`);
@@ -116,7 +116,7 @@ def read_keys(cfg_md):
 
 def report(repo):
     crates = repo / "crates"
-    ui = literals(sorted((crates / "sta64/src/ui").rglob("*.rs")))
+    ui = literals(sorted((crates / "sta64_ui/src/ui").rglob("*.rs")))
     gui = literals([crates / "sta_content/src/gui_cfg.rs"])
     # `k("backgroundpanel")` in gui_cfg.rs appends its argument to a panel prefix.
     gui_src = (crates / "sta_content/src/gui_cfg.rs").read_text()
@@ -142,7 +142,7 @@ def report(repo):
         "",
         "| state | meaning |",
         "|---|---|",
-        "| drawn | the key is a string literal in `crates/sta64/src/ui/` |",
+        "| drawn | the key is a string literal in `crates/sta64_ui/src/ui/` |",
         "| typed | the key is a literal in `crates/sta_content/src/gui_cfg.rs` only |",
         "| built | the key ends in a suffix the code appends to a panel or element name; which prefixes reach it is not checked |",
         "| missing | none of the above |",

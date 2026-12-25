@@ -1,6 +1,6 @@
 //! Install-gated: under Fleet Operations 4 and Roots a special weapon has a palette button only when the team's tech
 //! tree lists it as an object of its own and not as not buildable (the hooks' tree lookup, static; the rule
-//! `sta64::ui::hud::commands::possible` applies). On a real install most specials that the buildable units carry
+//! `sta64_ui::ui::hud::commands::possible` applies). On a real install most specials that the buildable units carry
 //! and that would take a list place keep their button: losing most of them would mean the rule or STA64's tree reading
 //! is wrong for that game. Prints the specials that lose it, for a check by eye; nothing from the install is kept.
 //!
