@@ -259,10 +259,12 @@ fn object_square(db: &ContentDb, unit: &sta_content::UnitDef, at: Vec3, heading:
 }
 
 /// The bounds of an existing object the client marks while a site is chosen: what keeps a site away from it, or a
-/// starbase's footprint, which the object layer passes over.
+/// starbase's footprint, which the object layer passes over, or the plain mark of a class that never blocks.
 pub fn marked_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let footprint = oriented_obstacle_bounds(db, def, at, heading)?;
-    let square = db.unit(def).filter(|unit| !unit.is_starbase).and_then(|unit| object_square(db, unit, at, heading));
+    let square = db.unit(def)
+        .filter(|unit| !unit.is_starbase && !crate::world::EntityKind::never_blocks(db.profile(), unit))
+        .and_then(|unit| object_square(db, unit, at, heading));
     Some(square.unwrap_or(footprint))
 }
 

@@ -113,6 +113,13 @@ fn an_existing_object_blocks_by_the_square_of_its_class_radius() {
             assert_eq!(body, Bounds::centered(v(0, -30), Fixed::from_int(class), Fixed::from_int(class)), "{profile:?}, class {class}");
         }
     }
+    // A class that never blocks keeps its plain mark, however large its sprites are.
+    let mut cloud = sta_content::UnitDef::new("cloud", "latinum");
+    cloud.build_radius = Fixed::from_int(800);
+    let db = ContentDb::builder().profile(Profile::Fo4).unit(cloud).build().unwrap();
+    let cloud = db.key("cloud").unwrap();
+    assert_eq!(obstacle(&db, cloud, v(0, 0), site::FORWARD, MapDepth::Normal), None);
+    assert_eq!(site::marked_bounds(&db, cloud, v(0, 0), site::FORWARD), Some(Bounds::centered(v(0, 0), Fixed::from_int(100), Fixed::from_int(100))));
     // Armada I and Native keep the footprint, whatever the class radius.
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let db = shaped(profile, "old", &odfs, (20, 80), v(30, 0));
