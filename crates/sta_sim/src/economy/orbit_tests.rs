@@ -6,6 +6,7 @@ use crate::command::{Command, CommandKind, Order};
 use crate::event::MinerPhase;
 use crate::world::NEUTRAL;
 use crate::{Sim, WorldSource};
+use std::sync::Arc;
 use sta_content::{DefRef, Hardpoint, WeaponDef, WeaponKind};
 
 const RANGE: i32 = 180;
