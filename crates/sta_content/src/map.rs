@@ -1026,7 +1026,7 @@ mod tests {
     }
 
     /// ODFs by name for the lookups, as text.
-    fn lookup(odfs: &'static [(&'static str, &'static str)]) -> impl FnMut(&str) -> Option<Arc<sta_odf::Odf>> {
+    fn lookup<'a>(odfs: &'a [(&'a str, &'a str)]) -> impl FnMut(&str) -> Option<Arc<sta_odf::Odf>> {
         move |name| {
             let load = &mut |n: &str| odfs.iter().find(|(k, _)| k.eq_ignore_ascii_case(n.trim_end_matches(".odf"))).map(|(_, v)| (*v).to_owned());
             sta_odf::resolve(name, load).ok().map(Arc::new)
