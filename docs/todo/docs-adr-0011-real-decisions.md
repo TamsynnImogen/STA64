@@ -1,4 +1,4 @@
-# ADR 0011 cut to its decisions (PR #NNNN)
+# ADR 0011 cut to its decisions (PR #2765)
 
 ## Follow-ups
 
