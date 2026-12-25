@@ -226,8 +226,8 @@ impl Attrs {
     }
 
     pub(crate) fn to_rec(&self) -> AttrsRec {
-        let v = self.view();
-        AttrsRec { version: 1, races: v.races, player_races: v.player_races }
+        let Attrs { races, player_races } = self;
+        AttrsRec { version: 1, races: races.iter().map(|(id, race)| (id, race.clone())).collect(), player_races: player_races.clone() }
     }
 
     /// Why a record is refused: an unknown version, rows out of order, an empty or over-long text.

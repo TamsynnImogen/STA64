@@ -98,7 +98,8 @@ impl MineArrays {
     }
 
     pub(crate) fn rows(&self) -> &[(EntityId, Mine)] {
-        &self.rows
+        let MineArrays { rows } = self;
+        rows
     }
 
     pub(crate) fn restore(rows: Vec<(EntityId, Mine)>) -> Option<MineArrays> {

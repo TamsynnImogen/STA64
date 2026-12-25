@@ -17,10 +17,11 @@
 //! content with the Director's Cut rules omitted.
 //! Lineage and packs are informational and never checked.
 //!
-//! Adding a subsystem's state (weapons from SIM-04, say) is one field on
-//! [`Body`], filled in [`Sim::snapshot`] and read back in
-//! [`Sim::from_snapshot`] (until the first alpha without a [`FORMAT_VERSION`]
-//! bump: the build fingerprint refuses other builds' snapshots). Format 50 loads
+//! Adding state to the match is one record appended in [`Sim::snapshot`] and
+//! read back in [`Sim::from_snapshot`]. The function that writes a struct's
+//! record names every field of it without `..`, so a new field does not
+//! compile until it is saved or listed there with the reason it is not (until
+//! the first alpha without a [`FORMAT_VERSION`] bump: the build fingerprint refuses other builds' snapshots). Format 50 loads
 //! with Director's Cut off. Earlier layouts are refused. Format 14 (SIM-28) appended the pending start-helper
 //! lifecycle rows; format 15 (CON-35) is the first with provenance and with
 //! the keyed content digest's hash. Formats 8 to 14, which earlier builds
@@ -666,30 +667,79 @@ fn kind_from(b: u8) -> Option<EntityKind> {
 
 impl EntityRec {
     fn of(e: &Entity) -> EntityRec {
+        let &Entity {
+            id,
+            kind,
+            def,
+            owner,
+            pos,
+            heading,
+            speed,
+            omega,
+            target,
+            ref stats,
+            hull,
+            shields,
+            flags,
+            progress,
+            // Records of their own (`Sim::snapshot`).
+            crew: _,
+            a1_flight: _,
+            borg: _,
+            attitude: _,
+            // Read from the definition again.
+            mobile_station: _,
+        } = e;
+        let &MoveStats {
+            max_speed,
+            forward_accel,
+            turn_omega,
+            turn_alpha,
+            turn_at_rest,
+            // `smooth_fields`.
+            combat_speed: _,
+            turn_alpha_at_rest: _,
+            too_close_to_turn: _,
+            path_lead: _,
+            turn_control_angle: _,
+            turn_control_squared: _,
+            forward_control_distance: _,
+            // Read from the definition again; a script's warp speed is a record of its own (`WarpRec`).
+            warp_speed: _,
+            too_close_for_warp: _,
+            heading_close_for_warp: _,
+            backward_accel: _,
+            brake_accel: _,
+            control: _,
+            borg: _,
+            attitude: _,
+        } = stats;
+        // The template and the armour rule are read from the definition again.
+        let Shields { now, max, directional, facing_template: _, armour: _ } = shields;
         EntityRec {
-            id: e.id,
-            kind: e.kind as u8,
-            def: e.def,
-            owner: e.owner,
-            pos: e.pos,
-            heading: e.heading,
-            speed: e.speed,
-            omega: e.omega,
-            target: e.target,
+            id,
+            kind: kind as u8,
+            def,
+            owner,
+            pos,
+            heading,
+            speed,
+            omega,
+            target,
             stats: StatsRec {
-                max_speed: e.stats.max_speed,
-                forward_accel: e.stats.forward_accel,
-                turn_omega: e.stats.turn_omega,
-                turn_alpha: e.stats.turn_alpha,
-                turn_at_rest: e.stats.turn_at_rest,
-                smooth: e.stats.smooth_fields(),
+                max_speed,
+                forward_accel,
+                turn_omega,
+                turn_alpha,
+                turn_at_rest,
+                smooth: stats.smooth_fields(),
             },
-            hull: e.hull,
-            shields_now: e.shields.now,
-            shields_max: e.shields.max,
-            shields_directional: e.shields.directional,
-            flags: e.flags,
-            progress: e.progress,
+            hull,
+            shields_now: now,
+            shields_max: max,
+            shields_directional: directional,
+            flags,
+            progress,
         }
     }
 
@@ -758,19 +808,51 @@ impl Sim {
     /// The whole simulation as bytes. Loading them with the same content
     /// database gives a sim that steps exactly as this one would.
     pub fn snapshot(&self) -> Vec<u8> {
+        // Every field of the match state is named here, without `..`: a new one does not compile until it
+        // is written below or listed as not saved, with the reason. The subsystems do the same where
+        // they make their records.
+        let Sim {
+            tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, base_sites,
+            idle_seats, scripted_mission, content, directors_cut, a1_maneuvers, match_warp_off,
+            map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
+            production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
+            defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
+            downed_shields, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
+            engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
+            replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
+            scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
+            transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
+            script_paused, held_orders, groups, dying, wormhole_links, region_states, wormhole_transit,
+            belts, mine_arrays, script_objects, craft_systems, script_draw,
+            // `ai_team_rows`, a method of `Sim`.
+            ai_team: _,
+            // Set and cleared around one command.
+            script_order: _,
+            mine_cast: _,
+            // A known gap: a craft captured by boarding waits here for the next tick, and a save made
+            // in between loses it (docs/todo).
+            team_changes: _,
+            // Empty between ticks.
+            owner_changes: _,
+            // `restore_ship_upgrade_memo` works it out from the units.
+            ship_upgrades: _,
+            // Memos, except `nav::Cache::nebula_latch`, a known gap: after a load the nebula entry
+            // voice can be said once more (docs/todo). New fields of the cache are not checked here.
+            nav: _,
+        } = self;
+        let (entities, next_entity) = units.saved();
         let body = Body {
-            tick: self.tick,
-            rng: self.rng.0,
-            players: self.players.clone(),
-            ai_seats: self.ai_seats.clone(),
-            starts: self.starts.clone(),
-            regions: self.regions.clone(),
-            next_entity: self.units.next_id().0,
-            entities: self.units.iter().map(EntityRec::of).collect(),
-            labels: self.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
-            events: self.events.clone(),
-            courses: self
-                .movement
+            tick: *tick,
+            rng: rng.0,
+            players: players.clone(),
+            ai_seats: ai_seats.clone(),
+            starts: starts.clone(),
+            regions: regions.clone(),
+            next_entity,
+            entities: entities.iter().map(EntityRec::of).collect(),
+            labels: labels.iter().map(|(id, l)| (id, l.clone())).collect(),
+            events: events.clone(),
+            courses: movement
                 .rows()
                 .into_iter()
                 .map(|(id, c)| {
@@ -783,182 +865,182 @@ impl Sim {
                     )
                 })
                 .collect(),
-            weapons: self.weapons.to_rec(),
-            economy: self.economy.to_rec(),
-            production: self.production.to_rec(),
-            victory: self.victory.to_rec(),
-            specials: self.specials.to_rec(),
+            weapons: weapons.to_rec(),
+            economy: economy.to_rec(),
+            production: production.to_rec(),
+            victory: victory.to_rec(),
+            specials: specials.to_rec(),
         };
         let mut out = Vec::new();
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         out.extend_from_slice(&SEAM_REV.to_le_bytes());
-        out.extend_from_slice(&self.content.as_ref().map_or(0, |c| c.hash()).to_le_bytes());
-        let provenance = self.content.as_ref().map_or_else(Provenance::default, |c| Provenance {
+        out.extend_from_slice(&content.as_ref().map_or(0, |c| c.hash()).to_le_bytes());
+        let provenance = content.as_ref().map_or_else(Provenance::default, |c| Provenance {
             lineage: c.lineage().to_owned(),
             packs: c.packs().to_vec(),
         });
         out.extend(postcard::to_allocvec(&provenance).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&body).expect("snapshot serialises"));
         // The new suffix is mandatory, even without content, bounds or actors.
-        out.extend(postcard::to_allocvec(&self.bounds).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&BoundaryRec { version: 1, rows: self.confinement.rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(bounds).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&BoundaryRec { version: 1, rows: confinement.rows() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&PerceptionRec {
             version: 1,
-            rows: self.perception.iter().map(|(id, player)| (id, *player)).collect(),
+            rows: perception.iter().map(|(id, player)| (id, *player)).collect(),
         }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&PersonnelRec { version: 1, rows: self.economy.personnel_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&PersonnelRec { version: 1, rows: economy.personnel_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&UnitCrewRec {
             version: 1,
-            rows: self.units.iter().filter_map(|unit| unit.crew.map(|pool| (unit.id, pool.map(Fixed::to_bits)))).collect(),
+            rows: units.iter().filter_map(|unit| unit.crew.map(|pool| (unit.id, pool.map(Fixed::to_bits)))).collect(),
         }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&StartEffectsRec { version: 1, rows: self.start_effects.to_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&crate::autonomy::AutonomyWire { version: 1, rows: self.autonomy.to_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&SubsystemsRec { version: 1, rows: self.subsystems.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&AttackRec { version: 1, warp: self.approach_warp.to_rec(), engagement: self.engagement.to_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&WatchRec { version: 1, rows: self.watchdog.to_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&ScriptedRec { version: 1, rows: self.scripted.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&SwitchesRec { version: 1, rows: self.switches.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.attrs.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&AppearanceRec { version: 1, factions: self.appearance_factions.clone() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&AdjustRec { version: 1, rows: self.economy.adjust_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&RelationsRec { version: 1, rows: self.relations.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.colonies.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&StartEffectsRec { version: 1, rows: start_effects.to_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&crate::autonomy::AutonomyWire { version: 1, rows: autonomy.to_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&SubsystemsRec { version: 1, rows: subsystems.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AttackRec { version: 1, warp: approach_warp.to_rec(), engagement: engagement.to_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&WatchRec { version: 1, rows: watchdog.to_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ScriptedRec { version: 1, rows: scripted.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&SwitchesRec { version: 1, rows: switches.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&attrs.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AppearanceRec { version: 1, factions: appearance_factions.clone() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AdjustRec { version: 1, rows: economy.adjust_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&RelationsRec { version: 1, rows: relations.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&colonies.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&WarpRec { version: 1, rows: self.warp_overrides() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.transports.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.recrew.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.alerts.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.mission_switches.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.repairs.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.recycles.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.nebula_shields.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.replacements.record()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&ZeroShieldHoldsRec { version: 1, rows: self.zero_shield_holds.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.production.research_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.dock_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.production.officer_upgrade_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.trade_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.directors_cut).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&transports.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&recrew.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&alerts.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&mission_switches.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&repairs.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&recycles.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&nebula_shields.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&replacements.record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ZeroShieldHoldsRec { version: 1, rows: zero_shield_holds.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&production.research_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.dock_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&production.officer_upgrade_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.trade_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(directors_cut).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&MoveModeRec { version: 1, rows: Vec::new() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&BeamsRec { version: 1, rows: self.weapons.beams_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&DyingRec { version: 1, rows: self.dying.to_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&WarpRampRec { version: 1, rows: self.approach_warp.ramps_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&!self.match_warp_off).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: self.weapons.flights_rec() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.idle_seats).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.region_states.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.wormhole_transit.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.latinum_traded_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.belts.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.repairs.dock_motions()).expect("snapshot serialises"));
-        let attack_modes: Vec<_> = self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
-        out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock, &self.held_orders)).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&(self.weapons.cannon_progress_rec(), self.colonies.beam_rec())).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.ranks.to_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&(self.fleet_ops4.record(), self.weapons.cannon_history_rec())).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.fleet_ops4.rules).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.ammunition.record()).expect("snapshot serialises"));
-        let delete_gates: Vec<EntityId> = self.wormhole_links.delete_gates().collect();
+        out.extend(postcard::to_allocvec(&BeamsRec { version: 1, rows: weapons.beams_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&DyingRec { version: 1, rows: dying.to_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&WarpRampRec { version: 1, rows: approach_warp.ramps_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&!*match_warp_off).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: weapons.flights_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&groups.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.legacy_damage_through()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: alerts.aim_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&wormhole_links.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(idle_seats).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&region_states.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&wormhole_transit.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.latinum_traded_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&belts.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(repairs.dock_motions()).expect("snapshot serialises"));
+        let attack_modes: Vec<_> = attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
+        out.extend(postcard::to_allocvec(&(repairs.priority_rows(), attack_modes, ferengi.record())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(script_paused, tick - clock, held_orders)).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(weapons.cannon_progress_rec(), colonies.beam_rec())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ranks.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(fleet_ops4.record(), weapons.cannon_history_rec())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&fleet_ops4.rules).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.ammunition.record()).expect("snapshot serialises"));
+        let delete_gates: Vec<EntityId> = wormhole_links.delete_gates().collect();
         out.extend(postcard::to_allocvec(&delete_gates).expect("snapshot serialises"));
-        let expiring_gates: Vec<EntityId> = self.wormhole_links.expiring_gates().collect();
+        let expiring_gates: Vec<EntityId> = wormhole_links.expiring_gates().collect();
         out.extend(postcard::to_allocvec(&expiring_gates).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.wormhole_transit.stuffed).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.colonies.flight_record()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.ferengi.policy).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.collect_latinum).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.match_flags).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.planet_majority).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.defended_planets).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.assault).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.trade_display_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.disabled_map_lights).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.automatic_specials.to_record()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.subsystems.a1_remainder_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.black_hole_drift.to_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.specials.a1.mine_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.flight_heading_y_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.economy.a1_dilithium_caps()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.a1_maneuvers.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.beam_aims()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.victory.armada_one).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.a1_hero_flags).expect("snapshot serialises"));
-        let legacy_a1_scouting = self.content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting());
-        out.extend(postcard::to_allocvec(&(&self.a1_exploration, legacy_a1_scouting)).expect("snapshot serialises"));
-        let flight: Vec<_> = self.units.iter().filter_map(|unit| unit.a1_flight.map(|flight| (unit.id, flight))).collect();
+        out.extend(postcard::to_allocvec(&wormhole_transit.stuffed).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(colonies.flight_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ferengi.policy).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(collect_latinum).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(match_flags).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(planet_majority).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(defended_planets).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(assault).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.trade_display_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(disabled_map_lights).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&automatic_specials.to_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&subsystems.a1_remainder_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&black_hole_drift.to_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.a1.mine_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.flight_heading_y_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(economy.a1_dilithium_caps()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&a1_maneuvers.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.beam_aims()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&victory.armada_one).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(a1_hero_flags).expect("snapshot serialises"));
+        let legacy_a1_scouting = content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting());
+        out.extend(postcard::to_allocvec(&(a1_exploration, legacy_a1_scouting)).expect("snapshot serialises"));
+        let flight: Vec<_> = units.iter().filter_map(|unit| unit.a1_flight.map(|flight| (unit.id, flight))).collect();
         out.extend(postcard::to_allocvec(&flight).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.scripted.a1_special_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.production.rotation_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.turret_angles()).expect("snapshot serialises"));
-        let borg: Vec<_> = self.units.iter().filter_map(|unit| unit.borg.map(|state| (unit.id, state))).collect();
+        out.extend(postcard::to_allocvec(&scripted.a1_special_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&production.rotation_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.turret_angles()).expect("snapshot serialises"));
+        let borg: Vec<_> = units.iter().filter_map(|unit| unit.borg.map(|state| (unit.id, state))).collect();
         out.extend(postcard::to_allocvec(&borg).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.pool_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.craft_names.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.specials.fleet_cloak_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.hit_locations_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.aim_nodes_rec()).expect("snapshot serialises"));
-        let attitudes: Vec<_> = self.units.iter().filter_map(|unit| unit.attitude.map(|a| (unit.id, a))).collect();
+        out.extend(postcard::to_allocvec(&economy.pool_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&craft_names.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.fleet_cloak_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.hit_locations_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.aim_nodes_rec()).expect("snapshot serialises"));
+        let attitudes: Vec<_> = units.iter().filter_map(|unit| unit.attitude.map(|a| (unit.id, a))).collect();
         out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.mine_arrays.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.specials.max_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.infinite_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.script_objects.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.crew_traded_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.craft_systems.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.seen_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.script_draw.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.remembered_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.plan_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.game_speed_setting).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.specials.invincible_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.ship_attack_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.freight_motions()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.weapons.shift_nodes_rec()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.production.build_time_percent()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.beam_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.mining_difficulty_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.invalid_targets.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.specials.probe_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.enemy_of_all.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.last_special_beneficial.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.replacements.pending_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.warp_ins.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.map_depth).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.production.ai_build_time_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.economy.ai_cost_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.economy.unit_cost()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.wormhole_transit.emptied).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(self.scout_plans.rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.plan_skips_tech).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(mine_arrays.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.max_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.infinite_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&script_objects.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.crew_traded_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&craft_systems.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.seen_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&script_draw.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.remembered_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.plan_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(game_speed_setting).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.invincible_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.ship_attack_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.freight_motions()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&weapons.shift_nodes_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&production.build_time_percent()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.beam_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.mining_difficulty_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&invalid_targets.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.probe_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&enemy_of_all.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&last_special_beneficial.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&replacements.pending_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&warp_ins.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(map_depth).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(production.ai_build_time_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(economy.ai_cost_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&economy.unit_cost()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&wormhole_transit.emptied).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(scout_plans.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(plan_skips_tech).expect("snapshot serialises"));
         // Appended in the development format: the Armada II family's fly-by runs.
-        let flyby_runs: Vec<_> = self.flyby_runs.iter().map(|(id, run)| (id, *run)).collect();
+        let flyby_runs: Vec<_> = flyby_runs.iter().map(|(id, run)| (id, *run)).collect();
         out.extend(postcard::to_allocvec(&flyby_runs).expect("snapshot serialises"));
         // Appended in the development format: the `warpIn` weapons' last points.
         out.extend(postcard::to_allocvec(&self.replacements.point_rows()).expect("snapshot serialises"));
         // Appended in the development format: whether the match is a scripted mission.
-        out.extend(postcard::to_allocvec(&self.scripted_mission).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(scripted_mission).expect("snapshot serialises"));
         // Appended in the development format: the unowned scavengers' homes and pursuits.
-        out.extend(postcard::to_allocvec(&self.ferengi.salvage_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ferengi.salvage_record()).expect("snapshot serialises"));
         // Appended in the development format: the AI-team flags mission scripts wrote.
         out.extend(postcard::to_allocvec(&self.ai_team_rows()).expect("snapshot serialises"));
         // Appended in the development format: the unowned scavengers on their way home with a tow.
-        out.extend(postcard::to_allocvec(&self.ferengi.homebound_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&ferengi.homebound_record()).expect("snapshot serialises"));
         // Appended in the development format: the computer players' current base sites.
-        out.extend(postcard::to_allocvec(self.base_sites.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(base_sites.rows()).expect("snapshot serialises"));
         // Appended in the development format: the teams' peak threats.
-        out.extend(postcard::to_allocvec(&self.threat_peaks.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&threat_peaks.rows()).expect("snapshot serialises"));
         // Appended in the development format: the seats out once the match is decided.
-        out.extend(postcard::to_allocvec(self.victory.undecided()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(victory.undecided()).expect("snapshot serialises"));
         // Appended in the development format: the flights of Roots' artillery rounds.
-        out.extend(postcard::to_allocvec(self.specials.a2.rounds()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(specials.a2.rounds()).expect("snapshot serialises"));
         // Appended in the development format: the craft whose weapons went down (`overrideSubSystem`).
-        out.extend(postcard::to_allocvec(&self.specials.weapons_dropped).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&specials.weapons_dropped).expect("snapshot serialises"));
         // Appended in the development format: the shield points of craft whose shield generator is off.
-        out.extend(postcard::to_allocvec(&self.downed_shields.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&downed_shields.rows()).expect("snapshot serialises"));
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);

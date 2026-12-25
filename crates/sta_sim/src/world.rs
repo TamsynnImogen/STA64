@@ -506,6 +506,12 @@ impl Entities {
         self.index(id).is_some()
     }
 
+    /// What the snapshot stores: the entities and the next id.
+    pub(crate) fn saved(&self) -> (&[Entity], u32) {
+        let Entities { list, next } = self;
+        (list, *next)
+    }
+
     /// The id the next spawn gets.
     pub fn next_id(&self) -> EntityId {
         EntityId(self.next)

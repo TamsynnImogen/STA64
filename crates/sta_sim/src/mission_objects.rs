@@ -103,10 +103,11 @@ impl ScriptObjects {
     }
 
     pub(crate) fn rows(&self) -> ScriptObjectRows {
+        let ScriptObjects { gate_names, beam_offsets, nebula_build } = self;
         (
-            self.gate_names.iter().map(|(&id, n)| (id, n.clone())).collect(),
-            self.beam_offsets.iter().map(|(&id, &n)| (id, n)).collect(),
-            self.nebula_build.iter().map(|(&id, &on)| (id, on)).collect(),
+            gate_names.iter().map(|(&id, n)| (id, n.clone())).collect(),
+            beam_offsets.iter().map(|(&id, &n)| (id, n)).collect(),
+            nebula_build.iter().map(|(&id, &on)| (id, on)).collect(),
         )
     }
 

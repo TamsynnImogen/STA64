@@ -238,11 +238,19 @@ impl WormholeLinks {
     }
 
     pub(crate) fn to_rec(&self) -> WormholeLinksRec {
+        let WormholeLinks {
+            gates,
+            waiting,
+            travel,
+            // Records of their own: `delete_gates`, `expiring_gates`.
+            deletes: _,
+            expires: _,
+        } = self;
         WormholeLinksRec {
             version: 1,
-            gates: self.gates().collect(),
-            waiting: self.waiting,
-            travel: self.travel.iter().map(|(&t, &on)| (t, on)).collect(),
+            gates: gates.iter().map(|(&id, &gate)| (id, gate)).collect(),
+            waiting: *waiting,
+            travel: travel.iter().map(|(&t, &on)| (t, on)).collect(),
         }
     }
 

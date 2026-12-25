@@ -129,9 +129,10 @@ impl StartEffects {
     }
 
     pub(crate) fn to_rec(&self) -> Rows {
-        self.rows
+        let StartEffects { rows } = self;
+        rows
             .iter()
-            .map(|r| (r.at, r.id.0, r.act.code(), matches!(r.act, Act::ReplaceCycle(_))))
+            .map(|&Row { at, id, act }| (at, id.0, act.code(), matches!(act, Act::ReplaceCycle(_))))
             .collect()
     }
 

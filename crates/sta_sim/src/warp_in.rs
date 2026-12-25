@@ -120,7 +120,8 @@ impl WarpIns {
 
     /// The snapshot record, ascending id.
     pub(crate) fn rows(&self) -> Vec<(EntityId, Flight)> {
-        self.0.iter().map(|(id, flight)| (id, *flight)).collect()
+        let WarpIns(rows) = self;
+        rows.iter().map(|(id, flight)| (id, *flight)).collect()
     }
 
     /// `None` for rows out of order or repeated, or for one `valid` refuses.

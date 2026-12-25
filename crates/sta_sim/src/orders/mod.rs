@@ -280,7 +280,12 @@ impl Scripted {
         }).collect()
     }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
-        self.rows.iter().map(|(id, j)| (id, j.clone())).collect()
+        let Scripted {
+            rows,
+            special_attacks: _, // `a1_special_rows`
+            guard_tick: _,      // made and read within one tick
+        } = self;
+        rows.iter().map(|(id, j)| (id, j.clone())).collect()
     }
     pub(crate) fn from_rows(rows: Vec<(EntityId, Job)>) -> Option<Scripted> {
         // A scout's explored cells ascend and its radius is a sane size (a

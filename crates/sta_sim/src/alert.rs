@@ -286,12 +286,13 @@ impl Alerts {
     }
 
     pub(crate) fn to_rec(&self) -> AlertRec {
+        let Alerts { level, enemy_hit: _ /* `hits` below */, aim: _ /* `aim_rows` */, ally, ally_last } = self;
         AlertRec {
             version: 1,
-            level: self.level.iter().map(|(id, c)| (id, *c)).collect(),
+            level: level.iter().map(|(id, c)| (id, *c)).collect(),
             enemy_hit: self.hits(),
-            ally: self.ally.clone(),
-            ally_last: self.ally_last.clone(),
+            ally: ally.clone(),
+            ally_last: ally_last.clone(),
         }
     }
 

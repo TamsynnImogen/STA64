@@ -85,7 +85,8 @@ impl CraftSystems {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, Row)> {
-        self.0.iter().map(|(&id, &r)| (id, r)).collect()
+        let CraftSystems(rows) = self;
+        rows.iter().map(|(&id, &r)| (id, r)).collect()
     }
 
     /// Rows out of order, of anything but a live craft or station, or default are refused.

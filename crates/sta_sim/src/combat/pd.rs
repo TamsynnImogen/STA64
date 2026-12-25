@@ -134,14 +134,15 @@ pub(crate) type PdRec = Vec<(EntityId, Vec<u64>)>;
 
 impl Pd {
     pub(crate) fn to_rec(&self) -> PdRec {
-        self.ready
+        let Pd { ready } = self;
+        ready
             .iter()
             .map(|(id, ms)| {
                 let row = if ms.iter().any(|mount| !mount.missed.is_empty()) {
                     let mut row = vec![WITH_MISSES];
-                    for mount in ms {
-                        row.extend([mount.ready, u64::from(mount.on), mount.timer.to_bits() as u64, mount.missed.len() as u64]);
-                        row.extend(mount.missed.iter().copied().map(u64::from));
+                    for Mount { ready, on, timer, missed } in ms {
+                        row.extend([*ready, u64::from(*on), timer.to_bits() as u64, missed.len() as u64]);
+                        row.extend(missed.iter().copied().map(u64::from));
                     }
                     row
                 } else if ms.iter().any(Mount::modelled) {

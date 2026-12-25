@@ -445,12 +445,13 @@ impl State {
     }
 
     pub(super) fn to_rec(&self) -> Record {
+        let State { holds, ready, ordnance, mines: _ /* `mine_rows` */, fields, next_effect } = self;
         Record {
-            holds: self.holds.iter().map(|(id, hold)| (id, *hold)).collect(),
-            ready: self.ready.clone(),
-            ordnance: self.ordnance.clone(),
-            fields: self.fields.clone(),
-            next_effect: self.next_effect,
+            holds: holds.iter().map(|(id, hold)| (id, *hold)).collect(),
+            ready: ready.clone(),
+            ordnance: ordnance.clone(),
+            fields: fields.clone(),
+            next_effect: *next_effect,
         }
     }
 

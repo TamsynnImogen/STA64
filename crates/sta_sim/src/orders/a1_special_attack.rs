@@ -139,7 +139,8 @@ impl LastSpecialBeneficial {
 
     /// The snapshot record: the listed crafts in id order.
     pub(crate) fn rows(&self) -> Vec<EntityId> {
-        self.0.iter().copied().collect()
+        let LastSpecialBeneficial(crafts) = self;
+        crafts.iter().copied().collect()
     }
 
     /// `None` for rows out of order, repeated or of an unknown entity.
