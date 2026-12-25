@@ -306,7 +306,7 @@ impl Production {
     pub(crate) fn research_rows(&self) -> ResearchRec {
         self.research
             .iter()
-            .map(|(id, link)| (id, link.station, link.slot as u32))
+            .map(|(id, &Attachment { station, slot })| (id, station, slot as u32))
             .collect()
     }
 

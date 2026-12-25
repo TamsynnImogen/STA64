@@ -80,7 +80,8 @@ impl ZeroShieldHolds {
         if row == [0; 4] { self.rows.remove(id); } else { self.rows.insert(id, row); }
     }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, [Tick; 4])> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let ZeroShieldHolds { rows } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
     pub(crate) fn from_rows(rows: Vec<(EntityId, [Tick; 4])>, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         let valid = rows.iter().all(|(id, row)| {
@@ -710,7 +711,12 @@ impl Subsystems {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, SubsystemRow)> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let Subsystems {
+            rows,
+            a1_remainders: _, // `a1_remainder_rows`
+            lost_crews: _,    // empty between ticks
+        } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
     /// `None` for rows out of order, with unknown switch bits or negative damage.

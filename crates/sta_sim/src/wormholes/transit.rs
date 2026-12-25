@@ -411,11 +411,12 @@ impl Transits {
     }
 
     pub(crate) fn to_rec(&self) -> TransitsRec {
+        let Transits { gates, pending, transits, stuffed: _, emptied: _ /* records of their own */ } = self;
         TransitsRec {
             version: 1,
-            gates: self.gates.iter().map(|(&k, &v)| (k, v)).collect(),
-            pending: self.pending.iter().map(|(&k, &v)| (k, v)).collect(),
-            transits: self.transits.iter().map(|(&k, &v)| (k, v)).collect(),
+            gates: gates.iter().map(|(&k, &v)| (k, v)).collect(),
+            pending: pending.iter().map(|(&k, &v)| (k, v)).collect(),
+            transits: transits.iter().map(|(&k, &v)| (k, v)).collect(),
         }
     }
 

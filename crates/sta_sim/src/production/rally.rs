@@ -193,7 +193,8 @@ impl Rallies {
     }
 
     pub(super) fn to_rec(&self) -> RallyRec {
-        self.targets.iter().map(|(id, r)| (id, r.owner, r.at)).collect()
+        let Rallies { targets } = self;
+        targets.iter().map(|(id, &Rally { owner, at })| (id, owner, at)).collect()
     }
 
     pub(super) fn from_rec(rec: &RallyRec) -> Option<Self> {

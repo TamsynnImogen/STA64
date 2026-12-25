@@ -96,7 +96,8 @@ impl Sim {
 
     /// The record for the snapshot.
     pub(crate) fn ai_team_rows(&self) -> AiTeamRows {
-        self.ai_team.iter().map(|(p, f)| (*p, f.ai, f.lobby_human)).collect()
+        let row = |&(seat, AiTeamFlag { ai, lobby_human }): &(PlayerId, AiTeamFlag)| (seat, ai, lobby_human);
+        self.ai_team.iter().map(row).collect()
     }
 
     /// Hash the script-written flags, once any exists.

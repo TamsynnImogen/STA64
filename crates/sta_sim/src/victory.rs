@@ -354,8 +354,14 @@ impl Victory {
 
     /// The eliminated seats for the snapshot. The Armada I mode is not part of this row.
     pub fn to_rec(&self) -> VictoryRec {
+        let Victory {
+            eliminated,
+            // Records of their own.
+            undecided: _,
+            armada_one: _,
+        } = self;
         VictoryRec {
-            eliminated: self.eliminated.iter().map(|p| p.0).collect(),
+            eliminated: eliminated.iter().map(|p| p.0).collect(),
         }
     }
 
