@@ -3063,10 +3063,10 @@ mod tests {
         // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
         // script AI-team flags, the unowned scavengers on their way home with a tow, the computer
         // players' base sites, the teams' peak threats, the seats out once the match is decided, the
-        // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields
-        // and the orders replacements hand on (ten empty lists, the last record having two).
-        assert_eq!(body[body.len() - 31], 100);
-        let mut numbered = body[..body.len() - 48].to_vec();
+        // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields,
+        // the orders replacements hand on and the retreat spots (eleven empty lists, the orders having two).
+        assert_eq!(body[body.len() - 32], 100);
+        let mut numbered = body[..body.len() - 49].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
