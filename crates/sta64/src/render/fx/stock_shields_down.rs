@@ -27,11 +27,17 @@
 //! - **Authored directional shields**: a resolved weapon that empties a sector
 //!   suppresses the paired collapse, as in A2FOExtensions. A separate disable
 //!   or a down event without that damage pair keeps the ordinary behaviour.
-//! - **One effect per craft**, started by the first `ShieldsDown` event for the craft and ended when none of its pools
-//!   is at zero (a craft under the hold has one pool in the original; a second simultaneous effect would add brightness
-//!   nobody measured). For a mod with directional pools this is INTERIM: what the original draws per pool is not
-//!   established. The effect is started by the event, never derived from the view alone: a pool can be at zero for
-//!   other reasons than the hold, and what the original draws then is not established.
+//! - **Start** (Armada II's rule, read from the executable, static; the Fleet Operations hooks leave it alone, read
+//!   from the hooks, static): the sim's `ShieldsDown` event; any hit on a craft whose shields are already at zero while
+//!   no effect runs; and three states with all pools at zero: a craft in the game's first view (a loaded save, a
+//!   map's stored craft), a craft created with empty shields, a craft that stops being derelict. Never for a
+//!   cloaked or derelict craft ([`may_start`]). A pool a nebula, a cloak or a transporter holds at zero starts
+//!   nothing by itself, so the effect is not derived from the pools alone. An authored directional sector's hit
+//!   starts nothing here (above).
+//! - **End**: when no pool is at zero, or when the craft becomes derelict (read from the executable, static).
+//! - **One effect per craft** (a craft under the hold has one pool in the original; a second simultaneous effect
+//!   would add brightness nobody measured). For a mod with directional pools this is INTERIM: what the original draws
+//!   per pool is not established.
 //! - **A Shield Disruptor's disable** (Armada I, `Effect::SpecialWeapons`): the same bands for the whole disable, from
 //!   the view's status row, whatever the features (measured: the original shows this model, untimed, until the shields
 //!   return). The effect then ends when the row is gone and no pool is at zero.
@@ -58,8 +64,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
 use sta_sim::specials::StatusKind;
-use sta_sim::{EntityId, Fixed, SimEvent};
-use std::collections::{BTreeSet, HashMap};
+use sta_sim::view::UnitFlags;
+use sta_sim::{EntityId, Fixed, SimEvent, UnitView};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
 use super::stock_shots::{ShotParams, StockShotMaterial, StockShots, shield_tint_style};
@@ -235,8 +242,64 @@ fn any_pool_down(pools: &[[Fixed; 2]; 4]) -> bool {
     pools.iter().any(|p| p[1] > Fixed::ZERO && p[0] <= Fixed::ZERO)
 }
 
-/// Start the effect of a craft's first `ShieldsDown` event; end it when none of the craft's pools is at zero, the unit is gone,
-/// or the Stock look is off.
+/// Whether every pool of the craft is at zero. A craft without directional shields shows its one pool four times.
+fn all_pools_down(pools: &[[Fixed; 2]; 4]) -> bool {
+    pools.iter().all(|p| p[1] > Fixed::ZERO && p[0] <= Fixed::ZERO)
+}
+
+/// Whether the craft is derelict: its crew is under one.
+fn derelict(unit: &UnitView) -> bool {
+    unit.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO)
+}
+
+/// Whether an effect may start on the craft now. A dying craft shows no shield drawing (the explosion plays on the bare
+/// hull).
+fn may_start(unit: &UnitView) -> bool {
+    !unit.flags.contains(UnitFlags::DYING) && !unit.flags.contains(UnitFlags::CLOAKED) && !derelict(unit)
+}
+
+/// The crafts of the last view looked at, with whether each was derelict: what tells a new craft and the end of a
+/// derelict state.
+#[derive(Default)]
+pub(super) struct Seen {
+    game: Option<u64>,
+    tick: u64,
+    derelict: BTreeMap<EntityId, bool>,
+}
+
+impl Seen {
+    /// Look at a new view: the crafts whose state starts the effect without an event.
+    fn starts(&mut self, link: &SimLink, content: &sta_content::ContentDb) -> Vec<EntityId> {
+        let view = link.curr();
+        let first = self.game != Some(link.game());
+        if !first && self.tick == view.tick {
+            return Vec::new();
+        }
+        let mut starts = Vec::new();
+        let mut now = BTreeMap::new();
+        // A building site is a new craft when it is finished.
+        for u in view.units.iter().filter(|u| !u.flags.contains(UnitFlags::BUILDING)) {
+            let is_derelict = derelict(u);
+            now.insert(u.id, is_derelict);
+            // The first tick may already hold a craft's shields down for another reason, so the view before it counts.
+            let empty = match link.prev().unit(u.id).filter(|_| first) {
+                Some(before) => all_pools_down(&before.shields),
+                None => match self.derelict.get(&u.id).filter(|_| !first) {
+                    Some(was) => *was && !is_derelict,
+                    None => content.unit(u.def).and_then(|d| d.initial_shields).is_some_and(|s| s <= Fixed::ZERO),
+                },
+            };
+            if empty && all_pools_down(&u.shields) {
+                starts.push(u.id);
+            }
+        }
+        *self = Seen { game: Some(link.game()), tick: view.tick, derelict: now };
+        starts
+    }
+}
+
+/// Start and end the effects by the rules of the module's head; end one as well when its unit is gone or the Stock look
+/// is off.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
     mut cmds: Commands,
@@ -244,49 +307,51 @@ pub(super) fn track(
     link: Res<SimLink>,
     content: Res<ContentRes>,
     ctx: StockShots,
-    mut live: Query<(Entity, &mut ShieldsDown)>,
+    mut seen: Local<Seen>,
+    live: Query<(Entity, &ShieldsDown)>,
 ) {
     let stock = ctx.shield_hits_stock();
     // Units whose shields a Shield Disruptor holds off (Armada I).
     let disabled = if ctx.special_weapons_stock() { super::stock_bubbles::units_with(&link.curr().a1_specials.statuses, StatusKind::ShieldsDisabled) } else { BTreeSet::new() };
     let mut have: BTreeSet<EntityId> = BTreeSet::new();
-    for (e, s) in &mut live {
+    for (e, s) in &live {
         match link.curr().unit(s.unit) {
-            Some(u) if stock && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && (any_pool_down(&u.shields) || disabled.contains(&s.unit)) => {
+            Some(u) if stock && !u.flags.contains(UnitFlags::DYING) && (any_pool_down(&u.shields) && !derelict(u) || disabled.contains(&s.unit)) => {
                 have.insert(s.unit);
             }
             _ => cmds.entity(e).try_despawn(),
         }
     }
+    // The crafts to start an effect on, each with the pool that must be at zero.
+    let mut starts: Vec<(EntityId, u8)> = seen.starts(&link, &content.0).into_iter().map(|id| (id, 0)).collect();
     let mut last = None;
     for SimMsg(ev) in msgs.read() {
         let previous = last.replace(ev);
-        let SimEvent::ShieldsDown { id, facing } = ev else { continue };
-        if !stock || have.contains(id) || super::shield_sectors::paired_down(previous, &content.0, link.curr(), *id, *facing) {
-            continue;
+        match ev {
+            SimEvent::ShieldsDown { id, facing } if !super::shield_sectors::paired_down(previous, &content.0, link.curr(), *id, *facing) => starts.push((*id, *facing)),
+            SimEvent::Hit { target, facing, .. } if super::shield_sectors::hit_reaches_pool(ev, &content.0, link.curr()) => starts.push((*target, *facing)),
+            _ => {}
         }
-        let Some(unit) = link.curr().unit(*id) else { continue };
-        // A craft that is dying shows no shield drawing (the explosion plays on the bare hull).
-        if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
-            continue;
-        }
-        let Some(def) = content.0.unit(unit.def) else { continue };
-        if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
-            continue;
-        }
-        let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        if !wanted(content.0.unit_features(def).shield_zero_hold, now, max) {
-            continue;
-        }
-        have.insert(*id);
-        let model = down_model_name(content.0.profile(), def);
-        cmds.spawn((ShieldsDown { unit: *id, shown: true, model }, Transform::IDENTITY, Visibility::Hidden));
     }
     if !stock {
         return;
     }
+    for (id, facing) in starts {
+        let Some(unit) = link.curr().unit(id).filter(|u| !have.contains(&id) && may_start(u)) else { continue };
+        let Some(def) = content.0.unit(unit.def) else { continue };
+        if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
+            continue;
+        }
+        let [now, max] = unit.shields[usize::from(facing).min(3)].map(|v| v.to_f32());
+        if !wanted(content.0.unit_features(def).shield_zero_hold, now, max) {
+            continue;
+        }
+        have.insert(id);
+        let model = down_model_name(content.0.profile(), def);
+        cmds.spawn((ShieldsDown { unit: id, shown: true, model }, Transform::IDENTITY, Visibility::Hidden));
+    }
     for id in disabled {
-        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)) && have.insert(id) {
+        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING)) && have.insert(id) {
             cmds.spawn((ShieldsDown { unit: id, shown: true, model: None }, Transform::IDENTITY, Visibility::Hidden));
         }
     }
@@ -311,7 +376,7 @@ pub(super) fn place(
             cmds.entity(e).try_despawn();
             continue;
         };
-        s.shown = ctx.object_visible(s.unit, &visibility) && !hidden_by_cloak(link.curr().unit(s.unit).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::CLOAKED)));
+        s.shown = ctx.object_visible(s.unit, &visibility) && !hidden_by_cloak(link.curr().unit(s.unit).is_some_and(|u| u.flags.contains(UnitFlags::CLOAKED)));
         let want = if s.shown { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;

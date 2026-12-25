@@ -59,3 +59,12 @@ pub(super) fn paired_down(previous: Option<&SimEvent>, db: &ContentDb, view: &Wo
     target == id && facing == side && shield > Fixed::ZERO
         && Sector::resolved(db, view, target, by, weapon, facing).is_some()
 }
+
+/// Whether a hit did damage by way of the shield pool and struck no authored sector: a weapon that ignores shields
+/// leaves the pool alone, and a sector that is empty shows no collapse.
+pub(super) fn hit_reaches_pool(ev: &SimEvent, db: &ContentDb, view: &WorldView) -> bool {
+    let &SimEvent::Hit { target, by, weapon, facing, shield, hull, .. } = ev else { return false };
+    (shield > Fixed::ZERO || hull > Fixed::ZERO)
+        && !db.weapon(weapon).is_some_and(|w| w.base.ignore_shield.unwrap_or(false))
+        && Sector::resolved(db, view, target, by, weapon, facing).is_none()
+}

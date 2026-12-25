@@ -12,7 +12,7 @@ use sta_assets::model::{Channel, Group, Keys, LightingMaterial, Maps, Mesh as Mo
 use sta_content::{ContentBuilder, ContentDb, Features, UnitDef, WeaponDef, WeaponKind};
 use sta_sim::command::LocalRouter;
 use sta_sim::fake::ScriptedSource;
-use sta_sim::{Fixed, PlayerId, TICK_HZ, TickOutput, WorldSource, WorldView};
+use sta_sim::{ContentKey, Fixed, PlayerId, TICK_HZ, TickOutput, WorldSource, WorldView};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -143,6 +143,8 @@ struct Pools {
     cloak: fn(u64) -> bool,
     /// Whether the view shows unit 2 dying at a tick.
     dying: fn(u64) -> bool,
+    /// Unit 2's crew of 100 at a tick.
+    crew: fn(u64) -> i32,
     tick: u64,
 }
 
@@ -157,6 +159,7 @@ impl Pools {
             if (self.dying)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
             }
+            u.crew = Some([Fixed::from_int((self.crew)(self.tick)), Fixed::from_int(100)]);
             for (f, &value) in now.iter().enumerate() {
                 u.shields[f] = [Fixed::from_int(value), Fixed::from_int(100)];
             }
@@ -205,11 +208,17 @@ fn run_cloak(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4
 /// [`run_cloak`] with a dying flag per tick as well.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, dying: fn(u64) -> bool, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
-    let db = content(hold);
+    play(content(hold), profile, (now, cloak, dying, |_| 100), 0, events, until, frames)
+}
+
+/// A world of `db` whose unit 2 enters the view at tick `from` and follows `script`: its pools, cloak, dying flag and crew.
+#[allow(clippy::type_complexity)]
+fn play(db: ContentDb, profile: Option<RenderProfile>, script: (fn(u64) -> [i32; 4], fn(u64) -> bool, fn(u64) -> bool, fn(u64) -> i32), from: u64, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
+    let (now, cloak, dying, crew) = script;
     let text = format!(
         "{{ units: [
             {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
-            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
+            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: {from}, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
         ], events: [{events}] }}",
         until.map_or(String::new(), |t| format!(", until: {t}"))
     );
@@ -225,7 +234,7 @@ fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4]
         .add_plugins(SimLinkPlugin)
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(SpriteTables(Arc::new(sheet_table())))
-        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, dying, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
+        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, dying, crew, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
     if let Some(p) = profile {
         app.insert_resource(p);
     }
@@ -261,6 +270,87 @@ fn the_effect_is_there_while_the_pool_is_at_zero_after_the_event_and_gone_when_i
     assert!((36..=40).contains(&last), "gone after frame {last}: the pool is above zero again from tick 40");
     assert!(rows[first..=last].iter().all(|r| r == &[2]), "one effect for the craft, all the while: {:?}", &rows[first..=last]);
     assert!(rows[last + 1..].iter().all(Vec::is_empty), "it does not come back");
+}
+
+/// Frames of a Stock-look world whose unit 2 follows `now`, `cloak` and `crew`: whether the effect is there.
+fn there(now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, crew: fn(u64) -> i32, events: &str) -> Vec<bool> {
+    let (rows, _, _) = play(content(true), Some(RenderProfile::Stock), (now, cloak, |_| false, crew), 0, events, None, 60);
+    rows.iter().map(|r| r == &[2]).collect()
+}
+
+fn empty(_: u64) -> [i32; 4] {
+    [0; 4]
+}
+
+fn from_ten(tick: u64) -> [i32; 4] {
+    if tick < 10 { [60; 4] } else { [0; 4] }
+}
+
+fn hit_at(at: u64, weapon: ContentKey, hull: i32) -> String {
+    format!("{{ at: {at}, event: {{ Hit: {{ target: 2, by: 1, weapon: {}, facing: 0, shield: 0, hull: {hull}, at: {{ x: 0, y: 0, z: 600 }} }} }} }},", weapon.0)
+}
+
+#[test]
+fn a_craft_whose_shields_are_empty_in_the_first_view_shows_the_effect() {
+    // As after loading a save: no event, the pools at zero until tick 40.
+    fn saved(tick: u64) -> [i32; 4] {
+        if tick < 40 { [0; 4] } else { [60; 4] }
+    }
+    let rows = there(saved, |_| false, |_| 100, "");
+    assert!(rows[5..35].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[45..].iter().all(|r| !r), "{rows:?}");
+    // Not for a cloaked craft, a derelict, or one of whose sectors only some are empty.
+    assert!(there(saved, |_| true, |_| 100, "").iter().all(|r| !r));
+    assert!(there(saved, |_| false, |_| 0, "").iter().all(|r| !r));
+    assert!(there(|_| [0, 60, 60, 60], |_| false, |_| 100, "").iter().all(|r| !r));
+}
+
+#[test]
+fn a_new_craft_shows_the_effect_only_when_its_class_starts_without_shields() {
+    for (initial, wanted) in [(Some(0), true), (None, false)] {
+        let mut db = content(true);
+        let key = db.key("t_target").unwrap();
+        let mut target = db.unit(key).unwrap().clone();
+        target.initial_shields = initial.map(Fixed::from_int);
+        db = ContentBuilder::default().weapon(WeaponDef::new("w_x", "phaser", WeaponKind::Beam)).unit(UnitDef::new("t_ship", "cruiser")).unit(target).build().unwrap();
+        // It enters the view at tick 20 with its shields down: with `None` something else (a nebula) holds them there.
+        let (rows, _, _) = play(db, Some(RenderProfile::Stock), (empty, |_| false, |_| false, |_| 100), 20, "", None, 40);
+        assert_eq!(rows.iter().any(|r| r == &[2]), wanted, "{initial:?}: {rows:?}");
+    }
+}
+
+#[test]
+fn a_hit_on_empty_shields_starts_the_effect_when_none_runs() {
+    let db = content(true);
+    let weapon = db.key("w_x").unwrap();
+    // The pool goes to zero without an event, as in a nebula: nothing until the hit.
+    let rows = there(from_ten, |_| false, |_| 100, &hit_at(30, weapon, 5));
+    assert!(rows[..28].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[33..].iter().all(|r| *r), "{rows:?}");
+    // A hit without damage, one on charged shields and one on a cloaked craft start nothing.
+    assert!(there(from_ten, |_| false, |_| 100, &hit_at(30, weapon, 0)).iter().all(|r| !r));
+    assert!(there(|_| [60; 4], |_| false, |_| 100, &hit_at(30, weapon, 5)).iter().all(|r| !r));
+    assert!(there(from_ten, |t| (20..40).contains(&t), |_| 100, &hit_at(30, weapon, 5)).iter().all(|r| !r));
+}
+
+#[test]
+fn a_hit_of_a_weapon_that_ignores_shields_starts_nothing() {
+    use crate::render::fx::shield_sectors::hit_reaches_pool;
+    for (ignores, reaches) in [(None, true), (Some(true), false)] {
+        let mut weapon = WeaponDef::new("w_x", "phaser", WeaponKind::Beam);
+        weapon.base.ignore_shield = ignores;
+        let db = ContentBuilder::default().weapon(weapon).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap();
+        let hit = SimEvent::Hit { target: EntityId(2), by: EntityId(1), weapon: db.key("w_x").unwrap(), facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: sta_sim::Vec3::default() };
+        assert_eq!(hit_reaches_pool(&hit, &db, &WorldView::default()), reaches);
+    }
+}
+
+#[test]
+fn the_effect_ends_when_the_craft_becomes_derelict_and_starts_again_when_it_is_crewed() {
+    let rows = there(from_ten, |_| false, |t| if (20..40).contains(&t) { 0 } else { 100 }, &down(10, 0));
+    assert!(rows[13..18].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[23..37].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[43..].iter().all(|r| *r), "{rows:?}");
 }
 
 #[test]
