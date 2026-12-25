@@ -68,6 +68,7 @@ pub(crate) mod rules;
 pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
+pub use rules::a_special_press_is_a_command;
 pub(crate) use a1::pd_enabled;
 pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
@@ -1483,7 +1484,8 @@ impl crate::Sim {
     /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
     /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
     /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
-    /// 0), and Roots' fire-from-cloak class. A held special order decloaks its craft the same way
+    /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks nobody: the engine
+    /// asks for a commanded target (read from the executable, static). A held special order decloaks its craft the same way
     /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
@@ -1492,7 +1494,8 @@ impl crate::Sim {
         let ids: Vec<EntityId> = self.specials.cloak.iter()
             .filter(|(id, state)| **state == CloakState::Cloaked && enhanced.binary_search(id).is_err())
             .map(|(id, _)| id)
-            .filter(|&id| self.held_special_decloaks(db, id) || self.weapons.attack_of(id).is_some())
+            .filter(|&id| self.held_special_decloaks(db, id)
+                || self.weapons.attack_of(id).is_some() && !self.attacks_without_a_target(id))
             .filter(|&id| {
                 let Some(unit) = self.units.get(id) else { return false };
                 let Some(def) = db.unit(unit.def) else { return false };

@@ -9,7 +9,7 @@ impl Sim {
     /// craft takes the order.
     ///
     /// - A special without a target gets one try and no order is stored, so nothing waits: it
-    ///   drops the craft's warp unless the weapon sets `warpEnable`; a weapon that is recharging
+    ///   drops the craft's warp and its ordered target as any press does ([`Sim::press_special`]); a weapon that is recharging
     ///   or short of energy or ammunition fires no shot and spends nothing, but its
     ///   `regularWeaponDelay` still holds the regular weapons. With the weapons off, or under a
     ///   cloak that does not let the weapon fire, the try does nothing more.
@@ -20,8 +20,9 @@ impl Sim {
     ///
     /// Computer players fire their specials by their own rule, which asks readiness first, and
     /// scripts keep theirs: neither gives such an order. A weapon with a multi-ship requirement
-    /// goes another way in the original and is left out.
-    pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target) -> bool {
+    /// stores no order in the original and is left out here; its press without a target still counts
+    /// (`orders::special_press`).
+    pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.features().special_order_approach || !player.is_player() || self.ai_seats.contains(&player) {
             return false;
         }
@@ -45,11 +46,7 @@ impl Sim {
         if rule.target != A2Target::Immediate {
             return false;
         }
-        if w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {
-            self.apply_command(&crate::command::Command {
-                player, seq, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
-            });
-        }
+        self.press_special(db, player, id, slot, true);
         if unready {
             self.hold_regular_weapons(db, &caster, def, w);
         }
