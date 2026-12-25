@@ -465,8 +465,10 @@ that wait again. A hit that leaves the pool above zero does not delay it.
 ## Firing reach
 
 In Armada II and Fleet Operations a weapon reaches a unit whose centre lies
-within its `range` plus the shooter's and the target's bounding radii, measured
-in 3D. The same reach decides whether an ordered special takes its target, and
+within its `range` plus the shooter's and the target's class radii, measured in
+3D. The class radius is the largest radius of the shield ellipsoid the engine
+fits to the model, `shieldPad` included, and the centre is the middle of that
+ellipsoid, not the model's origin. The same reach decides whether an ordered special takes its target, and
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
 
@@ -624,7 +626,7 @@ The score:
   or moving craft holds its fire at such a unit. An attack order from a script
   or the AI without a target still takes the nearest such unit when nothing
   scores higher. Nearest counts from surface to surface (the centre distance
-  less both ships' bounding radii, height included), so a large station can be
+  less both ships' class radii, height included), so a large station can be
   nearer than a small ship whose centre is closer.
 
 The value is not clamped. `0` makes a unit the last choice among ordinary
@@ -852,17 +854,17 @@ point it aims at is kept on the map.
 
 - **Fly-by.** The first run starts where the craft is, passing the target on a
   side drawn at random, at the smaller of the craft's longest weapon range and
-  twice the two bounding radii. The craft runs on past the target by most of its
+  twice the two class radii. The craft runs on past the target by most of its
   longest regular (non-special) weapon range. When it comes close to the end of
   the run, the next one starts from there and passes on the other side. A new
   attack starts a new run.
 - **Circle.** The craft orbits the target at `cfgDOGFIGHT_RADIUS_MODIFIER`
-  (`RTS_CFG.h`) times the target's bounding radius, at most its longest weapon
+  (`RTS_CFG.h`) times the target's class radius, at most its longest weapon
   range (special weapons included). A craft whose regular weapons include one
   aimed at a point (`targetLocation`) keeps a minimum radius. It steers at the
   point `ANCHOR_PURSUIT_POINT_ANGLE` radians ahead of itself on the circle, at its
   own height or lower, so that the circle stays within weapon range.
-- **Cloverleaf.** Lobes sized by the target's bounding radius times
+- **Cloverleaf.** Lobes sized by the target's class radius times
   `cfgCLOVERLEAF_RADIUS_MODIFIER`, limited by the weapon range and the craft's
   `scanRange`, turning into a circle round the target near the map edge.
 
