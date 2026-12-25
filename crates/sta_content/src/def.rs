@@ -906,7 +906,7 @@ pub struct UnitDef {
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
     /// `clearsFog` (Fleet Operations hooks, any game object; default 1): off, the object's sensors
-    /// clear no fog for anyone (read from the hooks, static).
+    /// clear no fog for anyone, and its owner sees it only through another scanner (read from the hooks, static).
     pub clears_fog: bool,
     pub yard_vanish: u8,
     pub yard_research: bool,

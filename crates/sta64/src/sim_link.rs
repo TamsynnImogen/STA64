@@ -555,13 +555,16 @@ pub(crate) struct DeathSample {
 }
 
 impl DeathSounds {
-    fn record(&mut self, before: &WorldView, events: &[SimEvent], local: Option<PlayerId>) {
+    fn record(&mut self, before: &WorldView, events: &[SimEvent], content: Option<&sta_content::ContentDb>, local: Option<PlayerId>) {
         for event in events {
             let SimEvent::Destroyed { id, .. } = event else { continue };
             let Some(unit) = before.unit(*id) else { continue };
             // Same ascending player and unit lists as WorldView::visible_to,
             // without constructing a list of every visible unit per casualty.
-            let visible = local.is_none_or(|p| p == unit.owner || before.visibility.is_empty()
+            // An own object is heard wherever it is, but not one with `clearsFog = 0` the player does not see
+            // (`audio::sfx::Sight`).
+            let own_is_seen = content.and_then(|db| db.unit(unit.def)).is_none_or(|def| def.clears_fog);
+            let visible = local.is_none_or(|p| p == unit.owner && own_is_seen || before.visibility.is_empty()
                 || before.visibility.binary_search_by_key(&p, |v| v.0).is_ok_and(|i| before.visibility[i].1.binary_search(id).is_ok()));
             self.0.insert(*id, DeathSample {
                 pos: unit.pos,
@@ -831,7 +834,7 @@ fn step_sim(
         if remapped || selected {
             selection_changed.write(SelectionChanged);
         }
-        deaths.record(link.prev(), &events, local.as_deref().and_then(|l| l.0));
+        deaths.record(link.prev(), &events, content.as_deref().map(|c| &*c.0), local.as_deref().and_then(|l| l.0));
         hit_shields.publish(events, link.real_curr(), content.as_deref().map(|c| &*c.0), &mut out);
     }
     // The session's game speed is lockstep state (a script's and the player's writes alike);
@@ -858,6 +861,9 @@ fn step_sim(
 /// keeps no dying member (the original's handling of both is not read). With the switch off no unit is ever
 /// flagged dying, so nothing here runs on any other profile.
 ///
+/// An own unit that is the whole selection leaves it too when the player no longer sees it, which only an object with
+/// `clearsFog = 0` can come to; one of several stays (Fleet Operations hooks and executable, static).
+///
 /// No `SelectionChanged` is sent: its reader plays the first selected unit's select voice, which a death must
 /// not trigger. The interface follows the `Selection` resource itself.
 ///
@@ -866,12 +872,17 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
+fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<ContentRes>>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
     let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
     if selection.0.iter().copied().any(unavailable) {
         selection.0.retain(|id| !unavailable(*id));
+    }
+    if let [id] = selection.0[..]
+        && crate::input::select::own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
+    {
+        selection.0.clear();
     }
     if let Some(mut groups) = groups
         && groups.groups.iter().flatten().any(|id| is_dying(view, *id))
@@ -970,6 +981,26 @@ fn apply_replacement_select<G: std::ops::DerefMut<Target = crate::input::select:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The death of an own object with `clearsFog = 0` is heard only if the player saw it.
+    #[test]
+    fn the_death_of_an_own_object_out_of_sight_is_silent_only_with_clears_fog_off() {
+        let mut def = sta_content::UnitDef::new("fx_drone", "craft");
+        for clears in [true, false] {
+            def.clears_fog = clears;
+            let db = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).unit(def.clone()).build().unwrap();
+            let mut sim = Sim::new(1);
+            let id = sim.spawn(0, SimVec3::ZERO, (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140.0, 100.0, 1.0, 1.0, 1.0));
+            let mut view = (*sim.view()).clone();
+            view.units[0].def = db.key("fx_drone").unwrap();
+            for (seen, heard) in [(vec![], clears), (vec![id], true)] {
+                view.visibility = vec![(PlayerId(0), seen)];
+                let mut deaths = DeathSounds::default();
+                deaths.record(&view, &[SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }], Some(&db), Some(PlayerId(0)));
+                assert_eq!(deaths.0[&id].visible, heard, "clearsFog {clears}");
+            }
+        }
+    }
 
     #[test]
     fn a_fleet_operations_replacement_selects_its_results_where_the_old_one_was() {
