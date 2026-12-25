@@ -872,7 +872,7 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
+fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<ContentRes>>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
     let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
@@ -880,8 +880,7 @@ fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Se
         selection.0.retain(|id| !unavailable(*id));
     }
     if let [id] = selection.0[..]
-        && view.unit(id).is_some_and(|unit| unit.owner == link.player())
-        && !crate::input::select::target_seen(view, Some(link.player()), id)
+        && crate::input::select::own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
     {
         selection.0.clear();
     }
