@@ -142,9 +142,11 @@ fn a_thin_crew_slows_a_granted_weapon_too() {
         s.sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(s.ship, n(4))) }]);
         s.attack(s.others[0]);
         let mut again = Scene { sim: s.sim.clone(), db: s.db.clone(), ship: s.ship, others: s.others };
-        let (own, given) = (gaps(&s.shots("fx_own", 200)), gaps(&again.shots("fx_gift", 200)));
-        assert!(own[1..].iter().all(|&gap| gap > 10), "{profile:?}: {own:?}");
-        assert_eq!(own[1..], given[1..], "{profile:?}");
+        let (own, given) = (gaps(&s.shots("fx_own", 500)), gaps(&again.shots("fx_gift", 500)));
+        // Past the reload that began before the crew was gone.
+        let slow = own[1];
+        assert!(slow > 10, "{profile:?}: {own:?}");
+        assert!(given.len() > 2 && own[1..].iter().chain(&given[1..]).all(|&gap| gap == slow), "{profile:?}: {own:?} {given:?}");
     }
 }
 
