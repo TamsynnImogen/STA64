@@ -181,6 +181,9 @@ there.
     simulated, the PR declares the order `main` had, with the reason in one
     line; if not, the pair is named as harmless, with the reason.
 
+  Where the launch modes disagree, the order `main` has after a start through
+  the front end counts.
+
   Two systems that share no data may change places; neither can see the
   other's work. The rule is stricter than before in one point: an order that
   matters becomes a declared one instead of holding by chance.
