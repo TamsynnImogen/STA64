@@ -135,7 +135,7 @@ impl Sim {
         let mut trail = Vec::new();
         // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
         let goal_rule = self.follower_obstacles();
-        let gates = if goal_rule.is_some() { self.gate_centres() } else { Vec::new() };
+        let gates = if goal_rule.is_some() { self.paired_gates() } else { Vec::new() };
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
         // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
         let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
@@ -229,7 +229,7 @@ impl Sim {
                 // point takes the plain-move rule in `crate::avoid::goal`).
                 let slot_point = match &goal_rule {
                     // On a gate the follower is bound for that gate like its leader: the slot stays.
-                    Some((db, obstacles)) if m.state.solo_target.is_none() && !crate::wormholes::on_any_gate(&gates, slot_point) => {
+                    Some((db, obstacles)) if m.state.solo_target.is_none() && !crate::wormholes::enters_gate_at(&gates, slot_point, u.owner) => {
                         match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
                             Some(point) => point,
                             // Held: no new steering, the target it had stays.

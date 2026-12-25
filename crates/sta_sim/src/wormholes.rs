@@ -106,9 +106,21 @@ fn ring_spots(centre: Vec3, step: Fixed) -> impl Iterator<Item = Vec3> {
     })
 }
 
-/// True when `dest` lies within `ON_GATE` of one of the gate centres `gates`.
-pub(crate) fn on_any_gate(gates: &[Vec3], dest: Vec3) -> bool {
-    gates.iter().any(|&gate| flat_distance(gate, dest) <= Fixed::from_int(ON_GATE))
+/// True when `dest` lies within `ON_GATE` of `gate`, a gate's centre.
+fn on_gate(gate: Vec3, dest: Vec3) -> bool {
+    flat_distance(gate, dest) <= Fixed::from_int(ON_GATE)
+}
+
+/// A gate with a partner: its centre and the only player it lets in (`SetWormholeTeam`; `None`: everyone).
+pub(crate) struct PairedGate {
+    centre: Vec3,
+    owner: Option<sta_core::PlayerId>,
+}
+
+/// Whether a craft of `player` with the goal `dest` goes into one of `gates`. On a gate shut to it a goal is a point in
+/// space like any other.
+pub(crate) fn enters_gate_at(gates: &[PairedGate], dest: Vec3, player: sta_core::PlayerId) -> bool {
+    gates.iter().any(|g| on_gate(g.centre, dest) && g.owner.is_none_or(|owner| owner == player))
 }
 
 impl Sim {
@@ -288,12 +300,20 @@ impl Sim {
 
     /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
     pub(crate) fn is_gate_destination(&self, dest: Vec3) -> bool {
-        on_any_gate(&self.gate_centres(), dest)
+        self.paired_gates().iter().any(|g| on_gate(g.centre, dest))
     }
 
-    /// The centres of the paired gates, for [`on_any_gate`].
-    pub(crate) fn gate_centres(&self) -> Vec<Vec3> {
-        self.gate_pairs().into_iter().filter_map(|(gate, _)| self.units.get(gate).map(|g| g.pos)).collect()
+    /// The paired gates, for [`enters_gate_at`].
+    pub(crate) fn paired_gates(&self) -> Vec<PairedGate> {
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
+        let gates = self.gate_pairs().into_iter();
+        gates
+            .filter_map(|(gate, _)| {
+                // Armada I asks for no owner.
+                let owner = self.wormhole_links.owner(gate).filter(|_| !a1);
+                self.units.get(gate).map(|g| PairedGate { centre: g.pos, owner })
+            })
+            .collect()
     }
 
     /// Craft flying their last leg onto a paired gate: `(craft, gate, partner)`. Asked before
@@ -302,7 +322,6 @@ impl Sim {
         if pairs.is_empty() {
             return Vec::new();
         }
-        let on_gate = Fixed::from_int(ON_GATE);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         let mut out = Vec::new();
         for e in self.units.iter() {
@@ -314,7 +333,7 @@ impl Sim {
             }
             let Some(goal) = e.target else { continue };
             for &(gate, partner) in pairs {
-                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate)
+                if self.units.get(gate).is_some_and(|g| on_gate(g.pos, goal))
                     && (a1 || self.wormhole_links.owner_allows(gate, e.owner))
                 {
                     out.push((e.id, gate, partner));

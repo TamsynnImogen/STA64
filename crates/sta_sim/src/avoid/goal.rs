@@ -203,7 +203,7 @@ impl Sim {
         if obstacles.is_empty() {
             return;
         }
-        let gates = self.gate_centres();
+        let gates = self.paired_gates();
         let mut moved = Vec::new();
         for u in self.units.iter() {
             if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
@@ -215,7 +215,7 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             // Pushed off its gate a craft would stop beside it.
-            if crate::wormholes::on_any_gate(&gates, goal) {
+            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
                 continue;
             }
             let group = self.groups.of_entity(u.id);

@@ -1637,24 +1637,29 @@ fn a_gate_is_entered_and_left_by_the_class_radii_from_every_side() {
     }
 }
 
+/// The fixture with a cruiser whose circle covers a gate it stands beside.
+fn wide_cruiser_db(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let fake = db_of(profile, false);
+    let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for w in fake.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned() {
+        if u.odf == "fx_cruiser" {
+            (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(20));
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
 /// Armada II family: craft standing at a gate do not push another's goal off it (read from the executable, static), so a
 /// ship and a formation ordered onto it go in. Before: the goal moved beside the gate, and the ship stopped there.
 #[test]
 fn a_craft_standing_at_a_gate_does_not_move_the_goal_of_one_bound_for_it() {
     let far = (6000, 6000);
     for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
-        let fake = db_of(profile, false);
-        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
-        for w in fake.weapons().cloned() {
-            b = b.weapon(w);
-        }
-        for mut u in fake.units().cloned() {
-            if u.odf == "fx_cruiser" {
-                (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(20));
-            }
-            b = b.unit(u);
-        }
-        let db = Arc::new(b.build().unwrap());
+        let db = wide_cruiser_db(profile);
         for count in [1, 3] {
             let tag = format!("{profile:?}, {count} ships");
             let (mut sim, a, b) = world_of(&db, &[(0, 0), far], &[]);
@@ -1678,6 +1683,40 @@ fn a_craft_standing_at_a_gate_does_not_move_the_goal_of_one_bound_for_it() {
             }
             assert!(through.contains(&lead), "{tag}: the ship bound for the gate did not go in");
             assert!(!through.contains(&parked), "{tag}: the parked craft went in");
+        }
+    }
+}
+
+/// A gate that does not let the owner in is a point in space like any other: the goal on it is moved off a craft standing
+/// there. Its own player's gate still takes the ship in.
+#[test]
+fn a_goal_on_a_gate_shut_to_the_owner_is_moved_off_a_craft_standing_there() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let db = wide_cruiser_db(profile);
+        for (team, open) in [(PlayerId(1), true), (PlayerId(2), false)] {
+            let tag = format!("{profile:?}, gate of {team:?}");
+            let (mut sim, a, b) = world_of(&db, &[(0, 0), (6000, 6000)], &[]);
+            for other in [a, b] {
+                sim.despawn(other, None);
+            }
+            let gate = sim.units.iter().find(|u| u.pos.x == Fixed::ZERO && u.pos.z == Fixed::ZERO).unwrap().id;
+            assert!(sim.wormhole_links.set_owner(gate, Some(team)), "{tag}");
+            let cruiser = db.key("fx_cruiser").unwrap();
+            let parked = sim.spawn_def(cruiser, PlayerId(1), v(30, 50), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            let ship = sim.spawn_def(cruiser, PlayerId(1), v(-1200, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            let order = Order::Move { units: vec![ship], to: v(0, 0), queue: false, mode: None };
+            sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) }]);
+            let mut through = false;
+            for _ in 0..60 * 60 {
+                let out = sim.step(&[]);
+                through |= out.events.iter().any(|e| matches!(e, SimEvent::WormholeTransported { craft, .. } if *craft == ship));
+            }
+            assert_eq!(through, open, "{tag}");
+            if !open {
+                let (at, stands) = (sim.units.get(ship).unwrap(), sim.units.get(parked).unwrap().pos);
+                assert!(at.target.is_none(), "{tag}: still on its way");
+                assert!(super::flat_distance(at.pos, stands) > Fixed::from_int(100), "{tag}: stopped in the parked craft");
+            }
         }
     }
 }
