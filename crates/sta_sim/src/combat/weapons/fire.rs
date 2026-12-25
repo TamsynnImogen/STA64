@@ -490,7 +490,7 @@ impl Weapons {
                 }
                 // A second mount does not move it, except onto the ordered target.
                 if let Some((t, _)) = first
-                    && !resupply && rules::a_unit_keeps_one_fire_target(db.profile()) && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
+                    && !resupply && rules::a_unit_remembers_its_fire_target(db.profile()) && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
                 {
                     alerts.set_aim(u.id, t.id);
                 }

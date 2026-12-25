@@ -318,10 +318,11 @@ impl IdleFire {
     }
 }
 
-/// Whether a unit fires at one target at a time by itself: it keeps the one it has while it could still pick it.
-pub(crate) fn a_unit_keeps_one_fire_target(profile: Profile) -> bool {
+/// Whether a unit remembers one fire target, as long as it could still pick it. Return fire and the guards read it; the
+/// unit's other weapons may fire elsewhere.
+pub(crate) fn a_unit_remembers_its_fire_target(profile: Profile) -> bool {
     match profile {
-        // S, measured
+        // ?
         Profile::Sta1Classic => true,
         // ?
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
