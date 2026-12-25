@@ -236,18 +236,23 @@ fn a_formation_out_of_a_ring_goes_round_the_next_station() {
         let to = v(5000, 0);
         let order = Order::Move { units: ships.to_vec(), to, queue: false, mode: Some(MoveMode::Formation) };
         sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) }]);
-        let mut over = false;
+        let (mut over, mut arrived) = (false, [false; 3]);
         for _ in 0..9000 {
             sim.step(&[]);
             for id in sim.over_stations.rows() {
                 over = true;
                 assert!(from_middle(&sim, id) < 1200.0, "{profile:?}: {id:?} at {:?}", pos(&sim, id).to_f32());
             }
+            for (arrived, &id) in arrived.iter_mut().zip(&ships) {
+                *arrived |= gap(pos(&sim, id), to) < 700.0;
+            }
+            // Once there, the craft may leave again to attack the stations.
+            if arrived == [true; 3] {
+                break;
+            }
         }
         assert!(over, "{profile:?}");
-        for id in ships {
-            assert!(gap(pos(&sim, id), to) < 700.0, "{profile:?}: {id:?} at {:?}", pos(&sim, id).to_f32());
-        }
+        assert_eq!(arrived, [true; 3], "{profile:?}: {:?}", ships.map(|id| pos(&sim, id).to_f32()));
     }
 }
 

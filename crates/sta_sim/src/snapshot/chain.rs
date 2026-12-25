@@ -82,7 +82,8 @@ pub(crate) const DEV_RECORDS: usize = 93;
 pub(crate) const LAST_BENEFICIAL: usize = 113;
 pub(crate) const DOWNED_SHIELDS: usize = 134;
 pub(crate) const RETREAT_SPOTS: usize = 136;
-pub(crate) const OVER_STATIONS: usize = 140;
+pub(crate) const FILED: usize = 140;
+pub(crate) const OVER_STATIONS: usize = 141;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
