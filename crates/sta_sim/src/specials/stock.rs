@@ -1377,6 +1377,9 @@ impl Sim {
                 if !self.set_perceived_owner(unit.id, shot.owner) {
                     return None;
                 }
+                if crate::specials::rules::hologram_stops_its_target(db.profile()) {
+                    self.give_stop(PlayerId::SCRIPT, unit.id);
+                }
                 Status::Disguise {
                     previous,
                     as_owner: shot.owner,

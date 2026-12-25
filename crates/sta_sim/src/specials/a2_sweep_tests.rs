@@ -434,6 +434,63 @@ fn a_hologram_emitter_disguises_whom_its_launcher_finds() {
     }
 }
 
+/// A disguised unit gets a stop order: its attack, its course and its waypoints go. A unit the emitter reaches but does
+/// not disguise keeps its orders and does not count as hit (read from the executables, static).
+#[test]
+fn a_hologram_emitter_stops_whom_it_disguises_and_hits_nobody_else() {
+    for profile in A2_FAMILY {
+        let mut weapon = special(A2Effect::Stock(StockSpecial::HoloEmitter), A2Target::Immediate);
+        (weapon.class, weapon.area_launcher) = (sta_content::ClassLabel::new("areamissile"), true);
+        // Two casts: the second finds the first one's disguises still on.
+        weapon.a2_special.as_mut().unwrap().duration = 600;
+        let mut base = ship("base", &[]);
+        base.class = sta_content::ClassLabel::new("starbase");
+        base.is_starbase = true;
+        let mut sim = sim(profile, weapon, vec![ship("target", &[]), base]);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let enemy = spawn(&mut sim, "target", 1, 80);
+        let traveller = spawn(&mut sim, "target", 1, 100);
+        let own = spawn(&mut sim, "target", 0, 120);
+        let home = spawn(&mut sim, "base", 1, 160);
+        let prey = spawn(&mut sim, "target", 0, 3000);
+        sim.step(&[]);
+        let far = |x: i32| Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO };
+        let go = |player, unit, x, queue| Command {
+            player: PlayerId(player), seq: 0,
+            kind: CommandKind::Order(Order::Move { units: vec![unit], to: far(x), queue, mode: None }),
+        };
+        sim.step(&[go(1, traveller, 4000, false), go(1, traveller, 5000, true), go(0, own, 4000, false), go(0, own, 5000, true)]);
+        sim.weapons.set_attack(enemy, prey);
+        sim.specials.a2.cooling.clear();
+        let hits = |out: &crate::TickOutput| -> Vec<EntityId> {
+            let mut ids: Vec<_> = out.events.iter().filter_map(|e| match e {
+                crate::SimEvent::Hit { target, by, .. } if *by == caster => Some(*target),
+                _ => None,
+            }).collect();
+            ids.sort();
+            ids
+        };
+        let mut first = hits(&sim.step(&[cast(caster, Target::None)]));
+        first.extend(hits(&sim.step(&[])));
+        let name = format!("{profile:?}");
+        assert!([enemy, traveller].iter().all(|&id| sim.specials.holographic_team(id, sim.clock).is_some()), "{name}: disguised");
+        assert_eq!(first, [enemy, traveller], "{name}: hits");
+        assert_eq!(sim.weapons.attack_of(enemy), None, "{name}: the attack ends");
+        let legs = |sim: &Sim, id| sim.course(id).map_or(0, |c| c.waypoints.len());
+        assert!(sim.units.get(traveller).unwrap().target.is_none() && legs(&sim, traveller) == 0, "{name}: the course ends");
+        assert!(sim.units.get(own).unwrap().target.is_some() && legs(&sim, own) == 1, "{name}: its own ship goes on");
+        assert!(sim.units.contains(home));
+
+        // The disguised keep new orders, and are not hit again.
+        sim.step(&[go(1, traveller, 4000, false)]);
+        sim.specials.a2.cooling.clear();
+        let mut again = hits(&sim.step(&[cast(caster, Target::None)]));
+        again.extend(hits(&sim.step(&[])));
+        assert!(again.is_empty(), "{name}: nobody new: {again:?}");
+        assert!(sim.units.get(traveller).unwrap().target.is_some(), "{name}: the new order stays");
+    }
+}
+
 /// Armada I's emitter keeps to ships (not compared with the original).
 #[test]
 fn armada_ones_hologram_emitter_keeps_to_ships() {

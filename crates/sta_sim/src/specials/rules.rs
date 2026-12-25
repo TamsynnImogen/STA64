@@ -92,6 +92,30 @@ pub(crate) fn hologram_takes_stations(profile: Profile) -> bool {
     }
 }
 
+/// A hologram emitter gives each unit it disguises a stop order.
+pub(crate) fn hologram_stops_its_target(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A unit the hologram emitter reaches but does not disguise does not count as hit.
+pub(crate) fn hologram_hits_only_whom_it_disguises(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// The automatic choice scores an area launcher that needs no target only while the nearest assessed enemy is within
 /// its `range`, unless it targets allied craft.
 pub(crate) fn untargeted_area_launcher_asks_reach(profile: Profile) -> bool {

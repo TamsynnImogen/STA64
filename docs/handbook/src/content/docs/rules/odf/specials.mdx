@@ -174,7 +174,9 @@ Part of [ODF files](../). The key table is on that page.
   the Armada II family also from an `areamissile`; it acts at once and does not
   fly. In the Armada II family it disguises ships and stations, but no unit of the
   caster's own team, none that is disguised already and none whose class sets
-  `is_starbase = 1`; such a unit still takes one of the `maxTargets` places. The
+  `is_starbase = 1`; such a unit still takes one of the `maxTargets` places, but
+  does not count as hit. A unit it disguises gets a stop order: it drops its
+  attack, its course and its queued waypoints, and takes new orders. The
   Armada I profile disguises ships only. Set `hitCondition = 2` to leave allies
   alone.
 - **Containment breach** (`containbreach` ordnance, every game). On its first
