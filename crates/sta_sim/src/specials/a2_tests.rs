@@ -3850,7 +3850,7 @@ fn a_repair_team_and_a_ship_copier_can_miss() {
                 let hits = chance == Fixed::ONE;
                 let case = format!("{profile:?} {kind:?}, chance {chance:?}");
                 let took = match kind {
-                    Kind::Gemini => events.iter().any(|event| matches!(event, SimEvent::Spawned { .. })),
+                    Kind::Gemini => sim.units.iter().count() > 2,
                     _ => sim.subsystem_state(target, Subsystem::Sensors) == Some((true, Fixed::ZERO)),
                 };
                 assert_eq!(took, hits, "{case}");
