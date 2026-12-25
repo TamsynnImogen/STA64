@@ -475,6 +475,32 @@ In Fleet Operations 4.0 and Roots only a `cannonimp` cannon and a point defence
 weapon reload by numbered delays (`shotDelay0` and on). Any other weapon that has
 them but no plain `shotDelay` reloads every second.
 
+## Shots that cost special energy
+
+In stock Armada II, Fleet Operations 3.x and 4.0, and Roots, `specialEnergyCost` in the
+**ordnance** ODF is what each volley takes from the ship's special energy, also for a
+regular gun. The key in the weapon ODF does not count for a weapon that fires an
+ordnance, special or not; cloaks, point defence, regeneration and generators pay their
+own key.
+
+- With less energy than the cost the gun is silent. Its attack order stands, and it fires
+  again as soon as the energy is there: one shot per refill for a ship with an empty
+  pool, never again for one without `specialEnergyRate`.
+- A multi-target cannon (`cannonimp`) pays once per volley, however many targets it hits.
+  With `alwaysDeductValues = 1` a volley that finds nobody pays and reloads too.
+- A negative cost gives energy, up to `maxSpecialEnergy`.
+- A weapon granted by an effect pays from the pool of the ship that carries it, and a
+  `resupplyweapon` from the provider's. A provider short of energy goes on resupplying
+  and only its weapon stays silent; leave the key out of the ordnance to keep it free.
+
+In Armada I regular guns are free.
+
+```ini title="myheavybolt.odf (ordnance)"
+classLabel = "photontorpedo"
+damageBase = 40
+specialEnergyCost = 15
+```
+
 ## Firing nodes
 
 In Armada II and Fleet Operations each shot leaves from one node of its weapon's

@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] `alwaysDeductValues` (`cannonimp`, Fleet Operations hooks): a fire cycle that made no shot still charges the weapon's energy and resource costs, plays the fire voice and resets the cooldown. Trace which costs the hook charges (the weapon's energy-cost call and the class's resource-cost flag) and map them onto STA64's cannon fire path in `crates/sta_sim/src/combat/weapons.rs`.
+- [ ] `alwaysDeductValues` (`cannonimp`, Fleet Operations hooks): a fire cycle that made no shot also charges the class's resource costs and plays the fire voice. The energy (the ordnance's cost) and the cooldown are done; the resource costs go with the class's use costs (`docs/todo/odf-r1-special-weapon-rules.md`).
 - [x] `toggle`: a `needTarget` special with `toggle` set, ordered again at a new target while active, re-fires at that target in the original; STA64 has no such case yet. A channelled special ends on any untargeted repeat in STA64, whatever its `toggle` (not traced). (done: branch `wp/odf-roots-leftovers-buttons-move`; traced: the repeat switches it off, in reach the order ends there, out of reach the craft closes in and fires anew; every sustained-beam class forces `toggle` on, so the untargeted end matches; the shot-timer case is in `docs/todo/odf-roots-leftovers-buttons-move.md`)
 - [ ] `toggle`, Fleet Operations hooks: the toggle cannon (a cannon with `toggle` set flips on each activation) is not modelled.
 - [ ] `showChoiceDialog`, FO 3.x: its hook opens the command info bar once, when the unit is made; Evolution and Roots re-open it whenever it is hidden. STA64 re-opens it in every hook profile.
