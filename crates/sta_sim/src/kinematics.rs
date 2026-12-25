@@ -68,7 +68,9 @@
 //! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit on
 //!   its path and moves at cruise speed, at rest on the last leg. A unit
 //!   moves on to the next waypoint once within `pathLeadDistance` of the
-//!   current one, so it flies through waypoints without stopping.
+//!   current one, or within its bounding radius and ten units where that is
+//!   more ([`Model::waypoint_radius`]), so it flies through waypoints without
+//!   stopping.
 //! - *Arrival.* Within `tooCloseToTurn` of the final point and below half
 //!   of `combatSpeed`, the unit is told to stop: it brakes to rest where it
 //!   is, without snapping onto the point.
