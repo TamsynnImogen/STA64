@@ -1190,8 +1190,10 @@ impl SkirmishController {
             .filter(|o| matches!(o.role, Role::Rig | Role::Evolver) && o.finished && !o.welding
                 && !self.rig_jobs.contains_key(&o.id) && !self.queued.contains_key(&o.id))
             .collect();
-        // Orbit slots of planets, nearest to a rig first; each is used once.
+        // Orbit slots of planets, nearest to a rig first; each is used once. A rig on its way holds its slot, as in the
+        // match.
         let (planets, mut taken) = sta_sim::production::orbit::from_view(&db, view);
+        taken.extend(self.rig_jobs.values().filter(|(def, ..)| db.unit(*def).is_some_and(sta_sim::production::orbit::is_orbital)).map(|&(_, _, at)| at));
         let orbit_site = |taken: &[Vec3], from: Vec3| -> Option<Vec3> {
             let mut order: Vec<_> = planets.iter().collect();
             order.sort_by_key(|p| {

@@ -1810,6 +1810,57 @@ fn check_last_socket(profile: sta_content::Profile, first: &str) {
     assert_eq!(plan(&mut ai, &mut loaded, &events).0, [(b, key("second"))]);
 }
 
+/// A planet a construction ship is on its way to is taken: the next one goes to the other planet, and a third to none.
+#[test]
+fn construction_ships_go_to_a_planet_each_for_an_orbital_station() {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(fake.features().clone());
+    for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in fake.units().cloned() { b = b.unit(unit); }
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.race = "fx".into();
+    rig.build.list = vec![DefRef::new("fx_orbital")];
+    let mut orbital = sta_content::UnitDef::new("fx_orbital", "p_mining");
+    orbital.orbit_time = Some(Fixed::from_int(120));
+    let mut world = sta_content::UnitDef::new("fx_world", "planet");
+    world.radius = Fixed::from_int(200);
+    world.can_have_orbital_station = true;
+    let db = Arc::new(b.unit(rig).unit(orbital).unit(world).build().unwrap());
+    let key = |name| db.key(name).unwrap();
+    let mut cfg = SkirmishConfig {
+        player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
+        enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
+    };
+    cfg.params.miners = 0;
+    cfg.params.build_list = vec![BuildItem { unit: "fx_orbital".into(), count: Fixed::from_int(3), base: None, max: None, tech_level: None }];
+    let me = PlayerView {
+        crew: None, id: P0, team: TeamId(0), resources: vec![Fixed::from_int(10_000); 4],
+        officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
+    };
+    let unit = |id, def, owner, x: i32| sta_sim::view::UnitView {
+        id: EntityId(id), def, owner, pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        crew: None, energy: None, autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+    };
+    let mut units = vec![
+        unit(1, key("fx_station"), P0, 0), unit(2, key("fx_world"), sta_sim::world::NEUTRAL, 1000), unit(3, key("fx_world"), sta_sim::world::NEUTRAL, 3000),
+    ];
+    let mut ai = SkirmishController::new(cfg);
+    // One construction ship more at every plan.
+    let sent: Vec<Vec<i32>> = (4..7).map(|id| {
+        units.push(unit(id, key("fx_rig"), P0, 0));
+        let mut out = Vec::new();
+        ai.plan(&WorldView { units: units.clone(), ..WorldView::default() }, &me, &mut out, true);
+        out.iter().filter_map(|c| match c.kind {
+            CommandKind::Order(Order::Build { builder, at: Some(at), .. }) if builder == EntityId(id) => Some(at.x.to_f32().round() as i32),
+            _ => None,
+        }).collect()
+    }).collect();
+    assert_eq!(sent, [vec![1000], vec![3000], vec![]]);
+}
+
 /// The AI build step of the Armada II family (computer players only): a craft class with
 /// `shipIsBuiltByShips` goes down the station path, so a builder that places it builds it and no
 /// yard queues it; `shipIsBuiltByEvolution` is tested first and makes the AI ignore
