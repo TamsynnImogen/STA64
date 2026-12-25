@@ -432,7 +432,7 @@ mod tests {
             missed += 1;
             let open = plain.opened(&plain.spec, None).unwrap_or_else(|| panic!("nothing opened at {x}"));
             assert!(joined(&open), "the strip at {x} is not joined");
-            let mut field = open.field(open.cell_of(to), open.cell_of(from));
+            let mut field = open.field(open.cell_of(to));
             let mut k = open.cell_of(from);
             field.settle(&open, k);
             while let Some(n) = open.descend(&field, k) {
