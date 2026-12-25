@@ -493,7 +493,6 @@ pub struct CameraLimits {
     /// `OVERVIEW_INIT_ROTATION` and the look point's height, the middle of
     /// `SHIP_COMBAT_FLOOR` / `SHIP_COMBAT_CEILING`.
     pub start: StartCamera,
-    pub(crate) tactical: crate::input::camera_tactical::TacticalConfig,
 }
 
 /// The original's strategy camera at a mission's start (A1 `Armada.exe` and A2 `Armada2.exe`,
@@ -551,7 +550,6 @@ impl CameraLimits {
             min_height: cfg.and_then(|c| c.f32("OVERVIEW_MIN_HEIGHT")).filter(|v| v.is_finite()),
             max_height: cfg.and_then(|c| c.f32("OVERVIEW_MAX_HEIGHT")).filter(|v| v.is_finite() && *v > 0.0),
             start: StartCamera::from_cfg(cfg),
-            tactical: crate::input::camera_tactical::TacticalConfig::from_cfg(cfg),
         }
     }
 }
@@ -786,6 +784,7 @@ impl Plugin for MapPlugin {
         } else {
             app.add_systems(Startup, setup);
         }
+        app.init_resource::<crate::input::camera_tactical::TacticalConfig>();
         crate::platform::keep_surfaces(app);
         app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
         app.add_systems(Update, follow_map_lights.after(MapRebuild).after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
@@ -797,10 +796,11 @@ impl Plugin for MapPlugin {
                             .or_else(resource_exists::<crate::sim_link::SimHeld>)
                             .or_else(not(crate::editor::play_mode)),
                     ),
-                    input.run_if(crate::ui::ingame_menu::menu_closed)
+                    // The camera's Home key and a new map's own view win over a script's shot of the same frame.
+                    input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free)
                         .run_if(not(crate::ui::presentation::cutscene_running)),
-                    rebuild.in_set(MapRebuild),
+                    rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
@@ -1437,7 +1437,7 @@ fn rebuild(
         // The map grid's first mode per view, from the mounted `RTS_CFG.h` (a new match starts from it again).
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
         commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(rts.as_ref()));
-        limits.tactical = crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref());
+        commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),
             max: Vec2::new(hi.x.to_f32(), hi.z.to_f32()),

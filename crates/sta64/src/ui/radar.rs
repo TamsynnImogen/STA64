@@ -592,8 +592,8 @@ pub fn refresh(
     mut commands: Commands,
     theme: Res<Theme>,
     feed: Res<RadarFeed>,
-    teams: Option<Res<crate::viewer::TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    teams: Option<Res<crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     state: Res<RadarState>,
     mut ents: ResMut<BlipEntities>,
     square: Query<(Entity, &Node, Has<StockRadar>), (With<RadarSquare>, Without<RadarCamera>)>,
@@ -642,7 +642,7 @@ pub fn refresh(
             }
         };
         let mark = b.owner.is_player()
-            .then(|| crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), b.owner))
+            .then(|| crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), b.owner))
             .flatten();
         let bg = mark.unwrap_or_else(|| blip_colour(t, b));
         let ring = if b.selected && !stock { mark.unwrap_or(Color::WHITE) } else { Color::NONE };
@@ -1460,7 +1460,7 @@ minimapDisplayArea = 16 19 320 320
 
     #[test]
     fn player_blips_and_selected_ring_follow_mark_palette_changes() {
-        use crate::viewer::{MapTeamColours, TeamColours};
+        use crate::shared::team_colours::{MapTeamColours, TeamColours};
 
         let (mut log, db, flagship) = log();
         let mut app = App::new();

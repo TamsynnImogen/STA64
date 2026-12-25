@@ -35,7 +35,7 @@ pub(super) struct QueueClick(Entity);
 pub(super) fn on_queue_click(
     mut click: On<PointerClick>,
     cells: Query<(), With<QueueCancel>>,
-    lifecycle: Option<Res<crate::platform::LifecycleGate>>,
+    lifecycle: Option<Res<crate::engine::lifecycle::LifecycleGate>>,
     mut clicks: MessageWriter<QueueClick>,
 ) {
     if cells.contains(click.entity) {
@@ -939,7 +939,7 @@ pub(super) fn press_queue(
     feed: Res<HudFeed>,
     source: Res<StatusFeed>,
     avatar: Option<Res<super::avatar::ChoiceState>>,
-    cheat: Option<Res<crate::cheats::input::CheatInput>>,
+    cheat: Option<Res<crate::shared::text_entry::CheatInput>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,

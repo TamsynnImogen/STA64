@@ -790,7 +790,7 @@ fn run_voices(
     mut orders: MessageReader<OrderIssued>,
     mut sim: MessageReader<SimMsg>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::media::Movies>>),
+    (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::shared::movies::MoviesPlaying>>),
     mut was_cutscene: Local<bool>,
     mut st: ResMut<VoiceState>,
     mut out: MessageWriter<PlaySound>,

@@ -17,7 +17,7 @@ use sta_sim::{EntityId, Fixed, PlayerId, UnitView, WorldView};
 use super::*;
 use crate::ui::gui_sprites::{GuiSkin, GuiSprites};
 use crate::ui::sprite_font::SpriteFontPlugin;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 const SIZE: UVec2 = UVec2::new(1600, 1200);
 const BUILDER: EntityId = EntityId(71);
@@ -124,7 +124,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
         .expect("requested status test install");
     let gui =
-        crate::game::gui_layout(&vfs, &cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
+        crate::ui::hud::gui_sheet::gui_layout(&vfs, &cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
     let mut yard = sta_content::UnitDef::new("status_yard", "shipyard");
     yard.build
         .list

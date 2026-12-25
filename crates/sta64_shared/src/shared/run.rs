@@ -105,3 +105,23 @@ pub struct MatchFogLifted {
 /// A movie plays in a panel of the HUD, or waits for one. Written by `media`.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelMovie(pub bool);
+
+/// The map picker opens authored placements for sandbox test play. Inserted and removed by `editor`.
+#[derive(Resource)]
+pub struct AuthoringRun;
+
+/// Leave the match for the front end. Read by `game::flow`.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaveMatch;
+
+/// The name of the map the match is played on. Inserted by `game` with the match's `ActiveMatch` and removed with it.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct MatchMap(pub String);
+
+/// The setup of the network game, whose link keeps no replay. Inserted and removed by `game::net_match`, together with
+/// the match's peer (`NetGame`).
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct NetSetup {
+    pub map: String,
+    pub races: Vec<(sta_sim::PlayerId, String)>,
+}

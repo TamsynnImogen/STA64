@@ -636,3 +636,18 @@ fn input_is_taken_while_an_unskippable_movie_plays_and_the_next_starts_in_the_sa
     assert!(!gap, "no frame between the movies");
     assert_eq!(finished(&app)[1].0, second);
 }
+
+#[test]
+fn an_armada_i_bridge_movie_goes_to_the_bridge_screen_and_other_movies_keep_their_target() {
+    let mut images = Assets::<Image>::default();
+    let bridge = BridgeScreen { image: images.add(Image::default()) };
+    let panel = PanelScreen { image: images.add(Image::default()), kind: PanelKind::Cinematic };
+    // Armada I: the HUD's panel is not used for the call.
+    assert!(matches!(mission::target_for(true, Some(&bridge), Some(&panel)), MovieTarget::Panel(h) if h.id() == bridge.image.id()));
+    assert!(matches!(mission::target_for(true, Some(&bridge), None), MovieTarget::Panel(h) if h.id() == bridge.image.id()));
+    // Armada II: the HUD's panel, or full screen when it has none.
+    assert!(matches!(mission::target_for(true, None, Some(&panel)), MovieTarget::Panel(h) if h.id() == panel.image.id()));
+    assert!(matches!(mission::target_for(true, None, None), MovieTarget::Fullscreen));
+    // A full-screen request stays full screen (the bridge screen is for the bridge call only).
+    assert!(matches!(mission::target_for(false, Some(&bridge), Some(&panel)), MovieTarget::Fullscreen));
+}

@@ -181,7 +181,7 @@ pub(crate) fn sync_object_footprints(
         commands.spawn((
             Name::new("occupied object footprint"),
             key,
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             Mesh3d(mesh),
             MeshMaterial3d(assets.occupied.clone()),
             Transform::from_xyz(pose.x, y, -pose.z).with_scale(scale),
@@ -373,7 +373,7 @@ mod tests {
         for (name, radius) in [
             ("planet", 80.0),
             ("gate", 35.0),
-            ("latinum", crate::map::FIELD_RADIUS),
+            ("latinum", crate::shared::map_objects::FIELD_RADIUS),
         ] {
             let key = db.key(name).unwrap();
             assert_eq!(

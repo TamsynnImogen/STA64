@@ -10,7 +10,7 @@ use sta_assets::spr_anim::{self, SpriteBlend};
 
 use super::{BridgeState, GuiImageSampling, GuiSprites, SceneFit, WINDOW_KEY, absolute, gui_sprites};
 use crate::clock::AnimClock;
-use crate::media::{BridgeScreen, Movies};
+use crate::shared::movies::{BridgeScreen, MoviesPlaying};
 use crate::sim_link::SimLink;
 use crate::ui::hud::stock::layout::StockLayout;
 use crate::ui::radar_layers::AdditiveImage;
@@ -130,7 +130,7 @@ pub(super) fn animate(
     state: Res<BridgeState>,
     clock: Option<Res<AnimClock>>,
     link: Option<Res<SimLink>>,
-    movies: Option<Res<Movies>>,
+    movies: Option<Res<MoviesPlaying>>,
     screen: Option<Res<BridgeScreen>>,
     mut animations: Local<LayerClock>,
     mut materials: Option<ResMut<Assets<AdditiveImage>>>,

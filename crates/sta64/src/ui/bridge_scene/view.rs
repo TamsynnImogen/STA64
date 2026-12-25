@@ -12,7 +12,8 @@ use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
 
-use crate::map::{BackgroundCamera, MainCamera, MatchEntity};
+use crate::shared::camera::{BackgroundCamera, MainCamera};
+use crate::shared::match_markers::MatchEntity;
 use crate::render::nebula_lowres::NebulaLowRes;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
@@ -110,7 +111,7 @@ fn sync(
             BridgeSky,
             BackgroundCamera,
             Camera3d::default(),
-            sky_layers.unwrap_or_else(|| RenderLayers::layer(crate::map::BACKGROUND_LAYER)),
+            sky_layers.unwrap_or_else(|| RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER)),
             Camera { order: -12, ..default() },
             RenderTarget::from(view.image.clone()),
             projection,

@@ -42,7 +42,7 @@ use crate::ui::{
     stock_font::{StockCanvas, StockTextCanvas},
     theme::{ButtonClicked, Theme, UiButton, WidgetState},
 };
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use bevy::{picking::Pickable, prelude::*};
 use commands::{NativeCommand, NativeCommands};
 use layout::{PaletteLayout, StockLayout};
@@ -814,7 +814,7 @@ pub(super) fn refresh(
     (action, more, net, networked): (
         Option<Res<crate::render::action_camera::ActionView>>,
         Res<buttons::ShowMore>,
-        Option<Res<crate::game::net_match::NetGame>>,
+        Option<Res<crate::shared::run::NetGameRunning>>,
         Option<Res<crate::ui::ingame_menu::NetworkedMatch>>,
     ),
     roots: Query<Entity, With<HudRoot>>,
@@ -1200,7 +1200,7 @@ pub(super) fn key_executes_at_once(state: Option<&StockState>, feed: &HudFeed, a
     !units.is_empty() && units.iter().all(|u| orders::executes_at_once(feed, meta, u, target))
 }
 
-pub(super) fn navigate(mut clicks: MessageReader<ButtonClicked>, nav: Query<&StockNav>, mut state: ResMut<StockState>, cheat: Option<Res<crate::cheats::input::CheatInput>>) {
+pub(super) fn navigate(mut clicks: MessageReader<ButtonClicked>, nav: Query<&StockNav>, mut state: ResMut<StockState>, cheat: Option<Res<crate::shared::text_entry::CheatInput>>) {
     if cheat.is_some_and(|c| c.open || c.blocked_this_frame) {
         clicks.read().for_each(drop);
         return;

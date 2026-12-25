@@ -1467,7 +1467,7 @@ mod tests {
             text.to_owned()
         });
         let mut app = rig();
-        app.insert_resource(crate::viewer::Mounted(vfs))
+        app.insert_resource(crate::shared::mounted::Mounted(vfs))
             .add_plugins(crate::ui::i18n::I18nPlugin);
         app.update();
         let e = app.world_mut().spawn(Tooltip::new(short).verbose(verbose)).id();

@@ -29,7 +29,7 @@ fn cursor_ray(window: &Window, cam: (&Camera, &GlobalTransform)) -> Option<(Vec2
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Pointer<'w, 's> {
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
-    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), crate::map::MainCamera>,
+    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), crate::shared::camera::MainCamera>,
 }
 
 impl Pointer<'_, '_> {
@@ -104,11 +104,11 @@ impl Plugin for InputPlugin {
                     // The in-game menu (UI-34) is over the match: nothing under it takes a click or a key.
                     .distributive_run_if(crate::ui::ingame_menu::menu_closed)
                     .distributive_run_if(crate::ui::hud::avatar_choice_closed)
-                    .distributive_run_if(crate::cheats::input::game_input_free)
-                    .distributive_run_if(crate::editor::play_mode)
+                    .distributive_run_if(crate::shared::text_entry::game_input_free)
+                    .distributive_run_if(crate::shared::run::play_mode)
                     .distributive_run_if(not(in_state(crate::app::AppState::Loading)))
                     .after(orders::aim)
-                    .after(crate::editor::toggle_key),
+                    .after(crate::app::InputStep::EditorKey),
             );
     }
 }

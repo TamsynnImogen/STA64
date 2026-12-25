@@ -165,7 +165,7 @@ pub fn update(
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
     hud_stop: Option<Res<StopControls>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
 ) {
     let open = match state.get() {

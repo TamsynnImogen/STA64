@@ -675,6 +675,23 @@ fn a_remount_invalidates_the_name_caches() {
     assert!(app.world().resource::<TextureCache>().map.is_empty(), "the old mount's misses do not survive");
 }
 
+/// The bridge's and the objectives panel's pictures are read again from the new mount too (what an empty store does then
+/// is tested in `ui`).
+#[test]
+fn a_remount_puts_empty_picture_stores_in_place_of_the_old_ones() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::ui::bridge_scene::BridgeArt;
+    use crate::ui::objectives_panel::ObjectivesArt;
+    let mut world = World::new();
+    world.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()));
+    world.init_resource::<BridgeArt>();
+    world.init_resource::<ObjectivesArt>();
+    world.clear_trackers();
+    assert!(!world.is_resource_changed::<BridgeArt>() && !world.is_resource_changed::<ObjectivesArt>());
+    world.run_system_once(invalidate_mount_caches).unwrap();
+    assert!(world.is_resource_changed::<BridgeArt>() && world.is_resource_changed::<ObjectivesArt>());
+}
+
 /// Two races, the second not playable, each with a music file.
 fn musical_races(profile: sta_content::Profile) -> sta_content::Races {
     let files = [

@@ -285,7 +285,7 @@ pub enum Act {
     OpenBuild,
     ConfigureModules(ModulePage),
     Communications(Option<PlayerId>),
-    ChatTarget(crate::game::net_match::ChatTarget),
+    ChatTarget(crate::shared::text_entry::ChatTarget),
     SetAlliedVictory(bool),
     GiftUnits(PlayerId),
     SetDiplomacy(PlayerId, Relation),
@@ -1494,7 +1494,7 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
 
 /// Armada I multiplayer choices, through STA64's command grid.
 pub(super) fn a1_communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) -> Vec<Button> {
-    use crate::game::net_match::ChatTarget;
+    use crate::shared::text_entry::ChatTarget;
     use sta_sim::setup::ArmadaOneDiplomacy;
     let Some(me) = feed.view.player(feed.player).filter(|me| !me.eliminated) else {
         return vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications"))];

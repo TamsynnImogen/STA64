@@ -55,6 +55,9 @@ use bevy::ui::FocusPolicy;
 use bevy::window::PrimaryWindow;
 
 use crate::app::GameSet;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::movies::{BridgeScreen, MovieFinished, MovieId, MovieOutcome, PanelKind, PanelScreen};
+use crate::shared::movies::MoviesPlaying;
 use crate::shared::run::PanelMovie;
 use crate::audio::{Mixer, Volumes};
 use crate::sim_link::Bus;
@@ -81,10 +84,6 @@ const STALL_TIMEOUT: f64 = 10.0;
 const AUDIO_STALL: f64 = 0.25;
 /// Enough picture to start: this many frames, or this much time (slow frame rates).
 const START_SPAN: Duration = Duration::from_millis(400);
-
-/// Names one request, chosen by whoever asks (see [`MovieIds`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MovieId(pub u64);
 
 /// Hands out ids.
 #[derive(Resource, Default)]
@@ -120,64 +119,11 @@ pub struct PlayMovie {
 #[derive(Message, Debug, Clone, Copy)]
 pub struct StopMovie(pub Option<MovieId>);
 
-/// A request is over.
-#[derive(Message, Debug, Clone)]
-pub struct MovieFinished {
-    pub id: MovieId,
-    pub name: String,
-    pub outcome: MovieOutcome,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MovieOutcome {
-    /// Played to its end.
-    Completed,
-    /// The player skipped it.
-    Skipped,
-    /// Stopped by a [`StopMovie`].
-    Stopped,
-    /// Could not be played (or broke off); the reason was logged.
-    Failed(String),
-}
-
-impl MovieOutcome {
-    /// Whatever the reason, the request is over: a script waiting for it goes on.
-    pub fn is_done(&self) -> bool {
-        true
-    }
-}
-
 /// How names are opened, when not from the mounted install (tests supply synthetic movies).
 #[derive(Resource)]
 pub(crate) struct MovieOpener(pub Box<OpenFn>);
 
 pub(crate) type OpenFn = dyn Fn(&str) -> Result<locate::Opened, String> + Send + Sync;
-
-/// Which HUD panel a [`PanelScreen`] feeds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelKind {
-    /// The stock HUD's cinematic window (`cinematic*Area` of the gui cfg).
-    Cinematic,
-    /// The viewscreen panel of the generic (LCARS) HUD.
-    Viewscreen,
-}
-
-/// The image a mission's in-panel movie is written to, and the kind of panel that shows it.
-/// The HUD panel that shows it inserts this resource (and removes it when it has no panel
-/// rectangle); without one, a mission's in-panel movie plays full screen.
-#[derive(Resource, Clone)]
-pub struct PanelScreen {
-    pub image: Handle<Image>,
-    pub kind: PanelKind,
-}
-
-/// The image an Armada I mission's bridge movie (`PlayBridgeMovie`) is written to. The bridge
-/// scene's overlay ([`crate::ui::bridge_scene`]) inserts it while an Armada I game runs and shows
-/// the picture inside the bridge frame. `PlayCinematicMovie` uses [`PanelScreen`].
-#[derive(Resource, Clone)]
-pub struct BridgeScreen {
-    pub image: Handle<Image>,
-}
 
 /// The player a movie is fitted into: its picture's size, to place it in the window.
 #[derive(Component)]
@@ -238,40 +184,23 @@ impl Movies {
     pub(crate) fn set_panel_feather(&mut self, image: &Handle<Image>, edges: [bool; 4], margin: u32) {
         self.panel_feather.insert(image.id(), (edges, margin));
     }
-    /// A movie waiting for the screen, as a test of another module needs one without a file.
-    #[cfg(test)]
-    pub(crate) fn busy_for_test() -> Self {
-        let mut m = Self::default();
-        m.pending.push_back(PlayMovie { id: MovieId(1), name: String::new(), target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
-        m
-    }
-
     /// A movie is on screen or waiting for the screen.
     pub fn busy(&self) -> bool {
         self.fullscreen.is_some() || !self.pending.is_empty() || !self.panels.is_empty()
     }
 
-    /// A movie is playing in the panel that shows `image`, or waits for it.
-    pub fn panel_busy_for(&self, image: &Handle<Image>) -> bool {
-        self.panels.iter().any(|p| p.image.id() == image.id())
-            || self.pending.iter().any(|p| matches!(&p.target, MovieTarget::Panel(h) if h.id() == image.id()))
+    /// The images of the panels a movie plays in or waits for.
+    fn panel_images(&self) -> Vec<AssetId<Image>> {
+        let waiting = self.pending.iter().filter_map(|p| match &p.target {
+            MovieTarget::Panel(image) => Some(image.id()),
+            MovieTarget::Fullscreen => None,
+        });
+        self.panels.iter().map(|p| p.image.id()).chain(waiting).collect()
     }
 
     /// A movie is playing in some panel, or waits for one.
     pub fn panel_busy(&self) -> bool {
         !self.panels.is_empty() || self.pending.iter().any(|p| matches!(p.target, MovieTarget::Panel(_)))
-    }
-
-    /// A request waiting for the decoder, as a HUD test needs one without a movie file.
-    #[cfg(test)]
-    pub(crate) fn queue_for_test(&mut self, request: PlayMovie) {
-        self.pending.push_back(request);
-    }
-
-    /// Drop every waiting request, as a test of another module ends a clip it queued.
-    #[cfg(test)]
-    pub(crate) fn stop_for_test(&mut self) {
-        self.pending.clear();
     }
 
     /// A fullscreen movie is playing or queued.
@@ -298,7 +227,8 @@ impl Plugin for MediaPlugin {
             .init_resource::<Movies>()
             .init_resource::<MovieIds>()
             .init_resource::<PanelMovie>()
-            .add_systems(OnEnter(crate::app::AppState::FrontEnd), (stop_panel_movies, share_panel_movie).chain())
+            .init_resource::<MoviesPlaying>()
+            .add_systems(OnEnter(crate::app::AppState::FrontEnd), (stop_panel_movies, share_movies).chain())
             .add_systems(PreUpdate, skip_keys.after(InputSystems))
             .add_systems(
                 Update,
@@ -308,7 +238,7 @@ impl Plugin for MediaPlugin {
                     // A save asked for in the frame a movie starts is still made.
                     intake.after_weak(crate::app::UiStep::SavePath),
                     drive,
-                    share_panel_movie,
+                    share_movies,
                     fit_overlays,
                     // A fullscreen movie mutes the music after the settings gave it its volume, not before.
                     duck_music.after_weak(crate::ui::ingame_menu::apply_volumes),
@@ -397,9 +327,10 @@ fn skip_keys(
     }
 }
 
-/// Tell the action view whether a movie has its panel.
-fn share_panel_movie(movies: Res<Movies>, mut panel: ResMut<PanelMovie>) {
+/// Tell the rest of the client what plays: the action view, the panels that show a movie, the voices that wait for one.
+fn share_movies(movies: Res<Movies>, mut panel: ResMut<PanelMovie>, mut playing: ResMut<MoviesPlaying>) {
     panel.set_if_neq(PanelMovie(movies.panel_busy()));
+    playing.set_if_neq(MoviesPlaying { busy: movies.busy(), panels: movies.panel_images() });
 }
 
 /// The match is over (the front end is entered): a panel movie of it must not play on in the menus

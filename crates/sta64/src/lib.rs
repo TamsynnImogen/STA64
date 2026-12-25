@@ -11,7 +11,6 @@ mod editor;
 pub mod bench;
 mod cheats;
 pub mod game;
-pub mod placement;
 pub mod plugins;
 
 mod platform;
@@ -300,6 +299,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(game::flow::FlowConfig { install_root: cfg.install_root.clone() })
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
             .insert_resource(viewer::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
@@ -314,6 +314,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(map::MapSeat(None))
                     .insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+                    .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
                     .insert_resource(viewer::Mounted(vfs))
                     .insert_resource(maps)
                     .insert_resource(launch);
@@ -336,6 +337,7 @@ pub fn run(mut cfg: LaunchConfig) {
         app.insert_resource(map::MapSeat(seat))
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
             .insert_resource(viewer::Mounted(vfs))
             .insert_resource(maps);
     } else {

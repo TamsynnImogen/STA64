@@ -287,7 +287,7 @@ fn every_game_profile_reads_the_component_definitions_delays() {
         let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
         assert_eq!(Profile::detect(&vfs), profile);
         let mut app = rig(look, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
-        app.insert_resource(crate::viewer::Mounted(vfs));
+        app.insert_resource(crate::shared::mounted::Mounted(vfs));
         app.update();
         assert_eq!(*app.world().resource::<TipDelays>(), expected, "{profile:?}");
         // STA64's own look keeps its delays on any content.
@@ -565,7 +565,7 @@ fn the_delays_are_read_once_per_mount_not_on_every_hud_rebuild() {
     let (a, b) = (scratch_install("a", "0.25"), scratch_install("b", "0.75"));
     let mut app = stock_rig();
     assert_eq!(app.world().resource::<TipDelayCache>().reads, 0, "no mount, no read");
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&a, None).unwrap()));
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&a, None).unwrap()));
     app.update();
     assert_eq!(app.world().resource::<TipDelayCache>().reads, 1);
     assert_eq!(app.world().resource::<TipDelays>().short, 0.25);
@@ -586,7 +586,7 @@ fn the_delays_are_read_once_per_mount_not_on_every_hud_rebuild() {
     assert_eq!(app.world().resource::<TipDelayCache>().reads, 1);
     assert_eq!(app.world().resource::<TipDelays>().short, 0.25);
     // New content: read again.
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&b, None).unwrap()));
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&b, None).unwrap()));
     app.update();
     assert_eq!(app.world().resource::<TipDelayCache>().reads, 2);
     assert_eq!(app.world().resource::<TipDelays>().short, 0.75);
@@ -965,7 +965,7 @@ fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
         return;
     };
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).expect("the install mounts");
-    let gui = crate::game::gui_layout(&vfs, "gui_fed.cfg").expect("the race sheet");
+    let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, "gui_fed.cfg").expect("the race sheet");
     assert!(crate::ui::tooltip_frame::FrameKeys::from_layout(&gui).is_some(), "the sheet has the frame keys");
     let size = UVec2::new(800, 600);
     let mut app = App::new();
@@ -982,7 +982,7 @@ fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
     app.insert_resource(UiProfile::Armada2)
         .insert_resource(fonts())
         .insert_resource(canvas(hud, hud, HudFit::Centred))
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
         .insert_resource(HudConfig { gui: Some(gui), ..default() })
         .insert_resource(TooltipMode::Framed)

@@ -13,7 +13,7 @@ use sta_assets::Rgba;
 use sta_vfs::Vfs;
 
 use crate::ui::{gui_sprites::GuiButton, profile::UiProfile, theme::{DropdownSkin, WidgetState}};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 pub(crate) const A1_LOAD_PICTURE: &str = "bitmaps/misc/loadbg";
 pub(crate) const A1_CONFIRM_PICTURE: &str = "bitmaps/misc/dbsmall2bg";

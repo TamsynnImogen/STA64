@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::Orbit;
+pub use crate::shared::camera::{Orbit, OrbitButtons};
 pub use crate::shared::mounted::Mounted;
 pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
 
@@ -319,14 +319,6 @@ fn rebuild(
     }
 }
 
-/// Which mouse buttons orbit and pan the camera. The viewer uses left/right;
-/// the map uses middle to orbit and keeps left/right for selecting and orders.
-#[derive(Resource, Clone, Copy)]
-pub struct OrbitButtons {
-    pub rotate: MouseButton,
-    pub pan: Option<MouseButton>,
-}
-
 pub fn orbit_camera(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -391,3 +383,6 @@ fn hud(browser: Res<Browser>, teams: Res<TeamColours>, mut q: Query<&mut Text, W
         );
     }
 }
+
+#[cfg(test)]
+mod tactical_camera_tests;

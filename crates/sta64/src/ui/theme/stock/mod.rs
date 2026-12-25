@@ -83,7 +83,7 @@ pub fn kit_panel(theme: &Theme, title: &str, content: impl Bundle) -> impl Bundl
 /// What a click on `e` does for the widgets of this module (the LCARS kit's `click`
 /// handles buttons, toggles and list rows). Public so tests click without a pointer.
 pub fn kit_click(w: &mut World, e: Entity) {
-    if w.get_resource::<crate::platform::LifecycleGate>().is_some_and(|gate| !gate.is_foreground()) {
+    if w.get_resource::<crate::engine::lifecycle::LifecycleGate>().is_some_and(|gate| !gate.is_foreground()) {
         return;
     }
     checkbox::click(w, e);
