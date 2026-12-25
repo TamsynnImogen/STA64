@@ -2281,6 +2281,41 @@ fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
     }
 }
 
+/// A special ordered to a whole formation ends its move for every caster: none is handed the old
+/// destination as the next leader, so none flies there when the special's target is lost.
+#[test]
+fn a_special_held_by_a_whole_formation_ends_its_move_for_every_caster() {
+    use crate::command::MoveMode;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["jammer"])).unit(ship("target", &[]))
+            .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+            .build().unwrap();
+        let mut sim = setup(db);
+        let casters: Vec<EntityId> = (0..4).map(|i| spawn(&mut sim, "caster", 0, i * 60)).collect();
+        let target = spawn(&mut sim, "target", 1, 1500);
+        let order = |order| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) };
+        sim.step(&[order(Order::Move { units: casters.clone(), to: pos(-6000), queue: false, mode: Some(MoveMode::Formation) })]);
+        let group = sim.groups().of_entity(casters[0]).expect("one group");
+        assert_eq!(group.members.len(), 4, "{profile:?}");
+        assert_ne!(group.leader, casters[3], "{profile:?}: others come after the leader");
+        sim.step(&[order(Order::Special { units: casters.clone(), slot: 0, target: Target::Entity(target) })]);
+        for &id in &casters {
+            assert!(sim.scripted.a1_special_pending(id), "{profile:?}: held");
+            assert!(sim.groups().of_entity(id).is_none(), "{profile:?}: out of the group");
+        }
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert!(sim.despawn(target, None));
+        sim.step(&[]);
+        for &id in &casters {
+            assert!(!sim.scripted.a1_special_pending(id), "{profile:?}: the order is over");
+            assert_eq!(sim.unit(id).unwrap().target, None, "{profile:?}: nowhere to go");
+        }
+    }
+}
+
 /// A held special that comes in reach while it is not ready is spent: the engine triggers the
 /// weapon once and its own update drops the shot (read from the executable, static). Here its
 /// cooldown runs on arrival: nothing fires, the order ends, and the special does not fire later

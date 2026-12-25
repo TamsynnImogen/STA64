@@ -872,6 +872,7 @@ impl Sim {
                 let Some(db) = self.content.clone() else { return false };
                 let mut legacy = Vec::new();
                 let mut accepted = false;
+                let mut held = Vec::new();
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
                 for &id in units.iter().filter(|&&id| seen.insert(id)) {
@@ -951,6 +952,7 @@ impl Sim {
                                 self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
+                            held.push(id);
                             if let command::Target::Entity(t) = *target {
                                 self.clear_invalid_mark_on_order(&[id], t);
                             }
@@ -965,6 +967,8 @@ impl Sim {
                         None => {}
                     }
                 }
+                // The held order replaced the move of every caster, so they leave their group together.
+                self.leave_groups(&held);
                 if legacy.is_empty() {
                     return accepted;
                 }
