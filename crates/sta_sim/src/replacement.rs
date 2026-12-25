@@ -939,7 +939,9 @@ impl Sim {
     ) -> bool {
         let Some(rule) = weapon.replace.as_ref() else { return false };
         let options = &rule.options;
-        let Some(source) = self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO
+        // Only a craft or station can have lost its hull: an effect object has none, and the hooks' weapon does not ask
+        // (read from the hooks, static).
+        let Some(source) = self.units.get(id).filter(|u| (u.hull[0] > Fixed::ZERO || !matches!(u.kind, EntityKind::Craft | EntityKind::Station))
             && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)).cloned() else { return false };
         if manual && weapon.base.need_target == Some(true) && target == Target::None {
             return false;
@@ -1958,6 +1960,28 @@ CrewCost = -30
         sim.step(&[use_weapon(source, Target::None)]);
         assert!(!sim.units.contains(source));
         assert_eq!(sim.units.iter().filter(|u| u.def == old).count(), 1);
+    }
+
+    /// An effect object has no hull and is no wreck: its instant replacement weapon acts. A craft at zero hull does nothing.
+    #[test]
+    fn an_effect_object_without_hull_replaces_itself() {
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            for class in [sta_content::lifecycle::U_BALL_CLASS, "craft"] {
+                let odf = "replacementInstantPlayer = 1\nreplacementInstantDelay = 0.1\nreplacementInstantCycle = 10\n";
+                let (mut sim, _, old, new) = fixture_class_with(Some(profile), class, odf, |def| {
+                    if def.odf == "replace_base" {
+                        (def.hull, def.life) = (Fixed::ZERO, Some(60));
+                    }
+                });
+                sim.spawn_def(old, OWNER, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+                for _ in 0..10 {
+                    sim.step(&[]);
+                }
+                let result: Vec<_> = sim.units.iter().filter(|unit| unit.def == new).collect();
+                assert_eq!(result.len(), usize::from(class != "craft"), "{profile:?} {class}");
+                assert!(result.iter().all(|unit| unit.owner == OWNER && unit.hull[0] == unit.hull[1]), "{profile:?} {class}: whole and the owner's");
+            }
+        }
     }
 
     /// Without `replacementKeepOwner` the 3.x hook retries a failed instant replacement every tick;
