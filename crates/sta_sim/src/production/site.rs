@@ -241,14 +241,22 @@ impl From<Bounds> for Obstacle {
     }
 }
 
+/// The class radius of a class whose model has a mesh.
+///
+/// INTERIM: an effect object without one (an ion storm) would block a site by the radius of its nodes in the original
+/// (read from the executable, static), many times what is seen of it. Not measured, so it keeps its footprint here.
+fn mesh_radius(unit: &sta_content::UnitDef) -> Option<Fixed> {
+    unit.shield_geometry.map(|_| unit.class_radius()).filter(|&radius| radius > Fixed::ZERO)
+}
+
 /// What the object layer of the Armada II family tests of an existing object: the square whose half side is its class
 /// radius ([`sta_content::UnitDef::class_radius`]) round the centre of its shape, the point the engine keeps as its
-/// position (read from the executable, static). `None`: another game, or a class whose radius is not known.
+/// position (read from the executable, static). `None`: another game, or a class without a mesh ([`mesh_radius`]).
 ///
 /// INTERIM: an orbital station keeps its footprint; how the original tests the sites round a planet is not read.
 fn object_square(db: &ContentDb, unit: &sta_content::UnitDef, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
-    let radius = unit.class_radius();
-    if SiteRule::of(db.profile()) != SiteRule::ThreeLayers || radius <= Fixed::ZERO || super::orbit::is_orbital(unit) {
+    let radius = mesh_radius(unit)?;
+    if SiteRule::of(db.profile()) != SiteRule::ThreeLayers || super::orbit::is_orbital(unit) {
         return None;
     }
     let centre = unit.shield_geometry.map_or(at, |shape| {
@@ -295,7 +303,7 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     let grid = (buffer > Fixed::ZERO && planned).then(|| grow(footprint, buffer));
     // Below the deep map depth the object layer passes over starbases (read from the executable, static).
     let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
-    let radius = if rule == SiteRule::ThreeLayers && unit.class_radius() > Fixed::ZERO { unit.class_radius() } else { obstacle_radius(db, def) };
+    let radius = mesh_radius(unit).filter(|_| rule == SiteRule::ThreeLayers).unwrap_or_else(|| obstacle_radius(db, def));
     Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)) })
 }
 
@@ -467,8 +475,8 @@ const OBJECT_SEARCH_MARGIN: Fixed = Fixed::from_int(50);
 /// the centre is within [`OBJECT_SEARCH_MARGIN`] of that box (the object search reaches no
 /// farther). STA64 tests the same as a square of half side min(radius, margin) around the
 /// centre. INTERIM: the original's radius is the nebula's class radius and its search rounds the
-/// margin out to whole cells of a grid whose size is not read; STA64 takes that radius when one is
-/// read, else `effectRadius`, and no cell rounding.
+/// margin out to whole cells of a grid whose size is not read; STA64 takes that radius for a
+/// model with a mesh, else the model's footprint radius or `effectRadius`, and no cell rounding.
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
@@ -481,7 +489,7 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     let body = def
         .filter(|d| d.nebula_effects.is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking))
         .map(|d| {
-            let reach = if d.class_radius() > Fixed::ZERO { d.class_radius() } else { radius };
+            let reach = mesh_radius(d).or(Some(d.radius).filter(|&r| r > Fixed::ZERO)).unwrap_or(radius);
             let half = reach.min(OBJECT_SEARCH_MARGIN);
             Bounds::centered(centre, half, half)
         });

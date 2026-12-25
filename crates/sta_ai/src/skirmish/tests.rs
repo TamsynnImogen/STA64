@@ -502,7 +502,16 @@ fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
     let view = sim.view();
     let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
     let product = setup.content.key("fx_station").unwrap();
-    assert_eq!(ai.construction_site(&view, builder, product), Some((1, ai.site(1))));
+    // The first free point of the grid lies behind the station, seen from the rig; the one taken does not.
+    use sta_sim::production::site;
+    let (db, rig, station) = (&setup.content, view.unit(builder).unwrap(), view.units.iter().find(|u| u.def == product).unwrap());
+    let crosses = |at| site::station_blocks_approach(rig.pos, at, station.pos, Fixed::from_int(120), Fixed::from_int(30));
+    let stands = |at| site::check_candidate(Some(&setup.map.bounds), site::candidate(db, product, at, site::FORWARD, view.attrs.map_depth),
+        view.units.iter().filter(|u| u.id != builder).filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, view.attrs.map_depth))).is_ok();
+    let on_grid = |(x, z): (i32, i32)| Vec3 { x: Fixed::from_int(x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(z * station_sites::STEP) };
+    let expected = station_sites::cells().map(on_grid).enumerate().find(|&(_, at)| stands(at) && !crosses(at)).unwrap();
+    assert!(station_sites::cells().map(on_grid).any(|at| stands(at) && crosses(at)), "the setting tests nothing");
+    assert_eq!(ai.construction_site(&view, builder, product), Some(expected));
 }
 
 #[test]
@@ -542,10 +551,9 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     let request = |at| Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
         builder, what, at: Some(at),
     }) };
-    let old = sim.step(&[request(ai.site(0))]);
+    let old = sim.step(&[request(Vec3::from_f32([550.0, 0.0, 0.0]))]);
     assert!(old.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
-    let (index, at) = ai.construction_site(&view, builder, what).unwrap();
-    assert_eq!((index, at), (1, ai.site(1)));
+    let (_, at) = ai.construction_site(&view, builder, what).unwrap();
     let admitted = sim.step(&[Command { seq: 2, ..request(at) }]);
     assert!(!admitted.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
     assert!(sim.production_view().iter().any(|row| {
@@ -577,26 +585,26 @@ fn a_rig_searches_the_sites_the_deep_map_depth_leaves_open() {
     let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
     cfg.home = Vec3::ZERO;
     let ai = SkirmishController::new(cfg);
-    let first = ai.site(0);
+    let first = Vec3::ZERO; // the base's middle, the grid's first point
     let place = |odf: &str, pos| sta_content::MapObject {
         odf: odf.into(), owner: Some(0), pos, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
     };
     Arc::make_mut(&mut setup.map).objects = vec![
-        place("fx_rig", Vec3::from_f32([50.0, 0.0, 0.0])),
+        place("fx_rig", Vec3::from_f32([950.0, 0.0, 0.0])),
         place("fx_blocker", Vec3 { y: Fixed::from_int(1_000), ..first }),
     ];
-    for (depth, index) in [(MapDepth::Normal, 1), (MapDepth::Skinny, 1), (MapDepth::Deep, 0)] {
+    for (depth, blocked) in [(MapDepth::Normal, true), (MapDepth::Skinny, true), (MapDepth::Deep, false)] {
         setup.options.map_depth = depth;
         let mut sim = Sim::from_setup(&setup);
         let view = sim.view();
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
         let (n, at) = ai.construction_site(&view, builder, what).unwrap();
-        assert_eq!(n, index, "{depth:?}");
+        assert_eq!(n > 0, blocked, "{depth:?}");
         let out = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
         assert!(!out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{depth:?}: the sim takes the site the AI chose");
         let again = sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::Order(Order::Build { builder, what, at: Some(first) }) }]);
-        assert_eq!(again.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), index == 1, "{depth:?}: the sim refuses what the AI skipped");
+        assert_eq!(again.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), blocked, "{depth:?}: the sim refuses what the AI skipped");
     }
 }
 
@@ -668,8 +676,10 @@ fn a_rig_tests_and_reserves_the_snapped_site_of_an_aligned_station() {
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
         let (index, at) = ai.construction_site(&view, builder, what).unwrap();
-        assert_ne!(at, ai.site(index), "{profile:?}: off the grid");
-        assert_eq!(at, site::aligned(&setup.content, what, ai.site(index)), "{profile:?}");
+        let (x, z) = station_sites::cells().nth(index).unwrap();
+        let raw = Vec3 { x: Fixed::from_int(7 + x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(3 + z * station_sites::STEP) };
+        assert_ne!(at, raw, "{profile:?}: off the placement grid");
+        assert_eq!(at, site::aligned(&setup.content, what, raw), "{profile:?}");
         let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
             builder, what, at: Some(at),
         }) }]);

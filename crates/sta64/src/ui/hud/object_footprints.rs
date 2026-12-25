@@ -84,7 +84,8 @@ fn pending_footprints(
             {
                 return None;
             }
-            let bounds = site::placement_bounds(db, pending.def, pending.pos, pending.heading);
+            // As the station itself will be marked: the square that keeps the next site away.
+            let bounds = site::marked_bounds(db, pending.def, pending.pos, pending.heading)?;
             Some((FootprintKey::Pending(row.builder), bounds_pose(bounds)))
         })
         .collect()

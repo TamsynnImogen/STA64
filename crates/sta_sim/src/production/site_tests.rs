@@ -121,6 +121,12 @@ fn an_existing_object_blocks_by_the_square_of_its_class_radius() {
     let cloud = db.key("cloud").unwrap();
     assert_eq!(obstacle(&db, cloud, v(0, 0), site::FORWARD, MapDepth::Normal), None);
     assert_eq!(site::marked_bounds(&db, cloud, v(0, 0), site::FORWARD), Some(Bounds::centered(v(0, 0), Fixed::from_int(100), Fixed::from_int(100))));
+    // An object without a mesh keeps its footprint.
+    let mut storm = sta_content::UnitDef::new("storm", "ion_storm");
+    (storm.radius, storm.build_radius) = (Fixed::from_int(40), Fixed::from_int(900));
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(storm).build().unwrap();
+    let storm = db.key("storm").unwrap();
+    assert_eq!(obstacle(&db, storm, v(0, 0), site::FORWARD, MapDepth::Normal).and_then(|o| o.body), Some(site::placement_bounds(&db, storm, v(0, 0), site::FORWARD)));
     // Armada I and Native keep the footprint, whatever the class radius.
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let db = shaped(profile, "old", &odfs, (20, 80), v(30, 0));
