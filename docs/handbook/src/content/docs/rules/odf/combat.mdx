@@ -201,10 +201,13 @@ normal `shieldRate`.
 
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
-sector runs out, its impact effect stops. A hit from a known attacker
-that empties a sector also suppresses the accompanying shields-down effect. An
-explosion ring's hit does neither.
-A separately triggered shield failure can still appear. Special weapon
+sector runs out, its impact effect stops.
+
+The shields-down effect needs every sector to be empty, and it ends when one has
+charge again. A shot from a known attacker that leaves its sector empty never
+starts it, and ends one that is running. So in an ordinary fight a ship with
+directional shields does not show it; it can appear after an explosion, on a
+loaded ship and on one crewed again. Special weapon
 models and an always-visible outline have their own lifetimes.
 
 ## Explosions and shockwaves
