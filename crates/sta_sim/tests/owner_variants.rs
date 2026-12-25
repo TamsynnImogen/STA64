@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 use sta_content::{ContentDb, MapDef, MapObject, OdfIndex, Profile};
 use sta_core::{Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::{Sim, SimEvent, WorldSource};
-use sta_sim::command::{Command, CommandKind, Edit, Order, Target};
+use sta_sim::command::{Command, CommandKind, Edit};
 use sta_sim::replay::{Recorder, Replay};
 use sta_sim::setup::{Control, GameSetup, PlayerSetup};
 
@@ -29,8 +29,6 @@ fn load(profile: Profile, borg: &str) -> Arc<ContentDb> {
     for (name, max) in [("probe", 100), ("probe_b", 150), ("probe_k", 300), ("probe_b_k", 999)] {
         fs::write(base.join(format!("{name}.odf")), format!("classLabel=craft\nmaxHealth={max}\nmaxShields={max}\nmaxSpecialEnergy={max}\ncrewCost=40\nenginesHitPoints={max}\n")).unwrap();
     }
-    fs::write(base.join("caller.odf"), "classLabel=craft\nmaxHealth=100\nmaxSpecialEnergy=100\nweapon1=call\nweaponHardPoints1=hp01\n").unwrap();
-    fs::write(base.join("call.odf"), "classLabel=replaceweapon\nspecial=1\nshotDelay=1\ninitialShotDelayModifier=0\nreplacement0Class0=probe\nreplacementKeepOwner=1\nwarpIn=1\nwarpInSpeed=100\n").unwrap();
     fs::write(child.join("probe_b.odf"), "classLabel=craft\nmaxHealth=200\nmaxShields=200\nmaxSpecialEnergy=200\ncrewCost=80\nenginesHitPoints=200\n").unwrap();
     let vfs = sta_vfs::Vfs::mount_install(&tmp.0, Some("Child")).unwrap();
     let (index, _) = OdfIndex::build(&vfs);
@@ -109,45 +107,4 @@ fn captures_rebase_without_stacking_and_preserve_the_damaged_ship() {
     let digest = rec.sim().digest();
     let replay = Replay::decode(&rec.finish().encode()).unwrap();
     assert_eq!(replay.play(db).unwrap().digest(), digest);
-}
-
-/// A craft that is still warping in is given to a side with a class of its own for it: the craft is exchanged
-/// at once, as any other, and the flight ends with the old one, so it does not go back to the side that called
-/// it in. A side without one leaves it its flight, and it goes back.
-#[test]
-fn an_exchanged_craft_stays_with_its_new_side_in_the_middle_of_its_warp_in() {
-    let db = load(Profile::Fo4, "");
-    let mut map = MapDef::empty();
-    let corner = |xz, y| Vec3 { x: Fixed::from_int(xz), y: Fixed::from_int(y), z: Fixed::from_int(xz) };
-    map.bounds = (corner(-2000, -500), corner(2000, 500));
-    map.objects.push(MapObject {
-        odf: "caller".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
-    });
-    let mut sim = Sim::from_setup(&GameSetup {
-        seed: 4, map: Arc::new(map), content: db.clone(),
-        players: [(0, "fed"), (1, "borg"), (2, "fed")].into_iter().map(|(id, race)| PlayerSetup {
-            id: PlayerId(id), team: TeamId(id), race: race.into(), control: Control::Idle,
-        }).collect(), options: Default::default(),
-    });
-    let caller = sim.view().units[0].id;
-    let point = Vec3 { x: Fixed::from_int(300), ..Vec3::ZERO };
-    let call = Order::Special { units: vec![caller], slot: 0, target: Target::Point(point) };
-    let out = sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(call) }]);
-    let probe = db.key("probe").unwrap();
-    let flying = out.view.units.iter().find(|u| u.def == probe).expect("called in").id;
-    assert!(!sim.unit(flying).unwrap().owner.is_player(), "no side in flight");
-    let play = |to: u8| {
-        let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
-        let mut commands = vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Team(flying, PlayerId(to))) }];
-        for tick in 0..400 {
-            let mut back = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap_or_else(|e| panic!("to {to}, tick {tick}: {e}"));
-            assert_eq!(back.step(&commands).view.digest, sim.step(&commands).view.digest, "to {to}, tick {tick}");
-            commands.clear();
-        }
-        let view = sim.view();
-        let ship = view.units.iter().find(|u| u.id != caller).expect("still there").clone();
-        (ship.id == flying, ship.def, ship.owner, sim.perceived_owner(ship.id))
-    };
-    assert_eq!(play(1), (false, db.key("probe_b").unwrap(), PlayerId(1), Some(PlayerId(1))), "exchanged");
-    assert_eq!(play(2), (true, probe, PlayerId(0), Some(PlayerId(0))), "the flight goes on");
 }

@@ -678,6 +678,49 @@ fn a_result_a_script_gives_away_in_flight_goes_to_its_caller_all_the_same() {
     }
 }
 
+/// A result is given to a side that has a class of its own for it: it is exchanged at once, as any other craft,
+/// and its flight ends with it, so it stays with that side. Without such a class it goes to its caller.
+#[test]
+fn a_result_exchanged_for_its_new_sides_class_stays_with_that_side() {
+    use crate::command::Edit;
+    let given = content(Profile::Fo4, "warpInSpeed = 900\n", false);
+    let mut db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(ship("wi_called_x"));
+    for weapon in given.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for unit in given.units() {
+        db = db.unit(unit.clone());
+    }
+    let db = Arc::new(db.build().unwrap().with_owner_suffixes(&[("other".into(), "_x".into())]));
+    let mut map = MapDef::empty();
+    map.bounds = (Vec3 { x: n(-EDGE), y: n(-500), z: n(-EDGE) }, Vec3 { x: n(EDGE), y: n(500), z: n(EDGE) });
+    for (race, class, side) in [("other", "wi_called_x", ENEMY), ("test", "wi_called", OWNER)] {
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7, content: db.clone(), map: Arc::new(map.clone()),
+            players: vec![
+                PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                PlayerSetup { id: ENEMY, team: TeamId(2), race: race.into(), control: Control::Idle },
+            ],
+            options: GameOptions::default(),
+        });
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+        let result = called(&sim)[0];
+        assert!(sim.warp_ins.contains(result));
+        let mut commands = vec![Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Team(result, ENEMY)) }];
+        for tick in 0..ARRIVAL_HOLD + 5 {
+            let mut back = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap_or_else(|e| panic!("{race}, tick {tick}: {e}"));
+            assert_eq!(back.step(&commands).view.digest, sim.step(&commands).view.digest, "{race}, tick {tick}");
+            commands.clear();
+        }
+        let ship = sim.units.iter().find(|u| u.id != source).expect("still there");
+        assert_eq!((ship.def, ship.owner), (db.key(class).unwrap(), side), "{race}");
+        assert_eq!(sim.perceived_owner(ship.id), Some(side), "{race}");
+        assert_eq!(ship.id == result, side == OWNER, "{race}: exchanged or not");
+        assert!(!sim.warp_ins.contains(ship.id), "{race}: no flight left");
+    }
+}
+
 /// A refused result on its way out changes sides.
 #[test]
 fn a_refused_result_changes_sides_as_it_leaves() {
