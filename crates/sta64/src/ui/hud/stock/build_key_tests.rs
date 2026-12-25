@@ -387,7 +387,7 @@ fn the_plugin_takes_an_items_key_before_the_games_own_keys_and_only_in_play() {
         ("chat", &|w| open_chat(w)),
         ("pause", &|w| w.insert_resource(PlayerPause(true))),
         ("cutscene", &|w| w.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..Default::default() })),
-        ("editor", &|w| w.insert_resource(crate::editor::Editing::default())),
+        ("editor", &|w| w.insert_resource(crate::shared::run::EditorOpen)),
     ];
     for (name, set) in closed {
         assert_eq!(ten(set), (Vec::new(), 1), "{name}");

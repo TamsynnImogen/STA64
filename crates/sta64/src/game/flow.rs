@@ -42,10 +42,8 @@ use crate::sim_link::{CommandQueue, Selection, SimLink};
 use crate::ui::notices::{Notice, Severity};
 use crate::viewer::{Mounted, TeamColours};
 
-/// Present when the app runs the front end flow (the map view then waits for the
-/// loading screen instead of building at start).
-#[derive(Resource)]
-pub struct Flow;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::run::{Flow, match_running};
 
 /// The match being started or played, from the setup screen.
 #[derive(Resource, Debug, Clone)]
@@ -114,15 +112,6 @@ pub struct FlowConfig {
 pub const LEAD_FRAMES: u32 = 3;
 /// Frames a build may take with no builder to answer before it is given up.
 const GIVE_UP_FRAMES: u32 = 3600;
-
-/// Whether the map view's systems run: always outside the front end flow, and
-/// from loading to the match's end inside it.
-pub fn match_running(state: Option<Res<State<AppState>>>, flow: Option<Res<Flow>>) -> bool {
-    match (flow, state) {
-        (Some(_), Some(s)) => matches!(s.get(), AppState::Loading | AppState::InGame),
-        _ => true,
-    }
-}
 
 /// Validate the offline roster and return the local participant, if playing.
 fn local_seat(setup: &GameSetup) -> Result<Option<PlayerId>, &'static str> {
@@ -489,7 +478,7 @@ type MatchUi = Or<(With<crate::ui::hud::HudRoot>, With<crate::ui::radar::RadarRo
 fn show_match_ui(
     state: Option<Res<State<AppState>>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    editor: Option<Res<crate::editor::Editing>>,
+    editor: Option<Res<crate::shared::run::EditorOpen>>,
     mut ui: Query<(&mut Visibility, Has<crate::ui::radar::RadarRoot>), MatchUi>,
 ) {
     // Not over a script's cineractive either: the cinematic view has no HUD panel (Refit, static).
@@ -724,14 +713,14 @@ pub(crate) fn browser_for(data: &ScreenData, summary: String) -> MapBrowser {
 #[test]
 fn authoring_keeps_only_the_radar_and_play_restores_the_hud() {
     let mut app = App::new();
-    app.insert_resource(State::new(AppState::InGame)).init_resource::<crate::editor::Editing>()
+    app.insert_resource(State::new(AppState::InGame)).init_resource::<crate::shared::run::EditorOpen>()
         .add_systems(Update, show_match_ui);
     let radar = app.world_mut().spawn((crate::ui::radar::RadarRoot, Visibility::Hidden)).id();
     let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
     app.update();
     assert_eq!(app.world().get::<Visibility>(radar), Some(&Visibility::Inherited));
     assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Hidden));
-    app.world_mut().remove_resource::<crate::editor::Editing>();
+    app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
     app.update();
     assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Inherited));
     app.insert_resource(State::new(AppState::FrontEnd));

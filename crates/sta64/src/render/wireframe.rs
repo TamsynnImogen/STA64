@@ -35,29 +35,8 @@ use crate::render::appearance::ModelPart;
 use crate::render::hulls::HullMaterial;
 use crate::sim_link::SimEntity;
 
-/// What `--wireframe` draws (module docs).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WireframeMode {
-    /// Lines over the filled models.
-    #[default]
-    Overlay,
-    /// Lines only, background as usual.
-    Lines,
-    /// Lines only, on black, everything else hidden.
-    Only,
-}
-
-impl WireframeMode {
-    /// The value after `--wireframe`: `overlay`, `lines` or `only`.
-    pub fn parse(s: &str) -> Option<WireframeMode> {
-        match s {
-            "overlay" => Some(WireframeMode::Overlay),
-            "lines" => Some(WireframeMode::Lines),
-            "only" => Some(WireframeMode::Only),
-            _ => None,
-        }
-    }
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::launch_options::WireframeMode;
 
 /// Line width when `--wireframe-width` gives none, in pixels. Bevy draws widths above 1 as quads
 /// pulled from the vertex buffer, which break when an edge crosses the camera's near plane

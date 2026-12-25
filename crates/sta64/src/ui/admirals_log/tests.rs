@@ -225,7 +225,7 @@ fn a_game_left_to_load_another_opens_no_log() {
 #[test]
 fn the_map_editor_has_no_log() {
     let mut app = app();
-    app.world_mut().insert_resource(crate::editor::Editing::default());
+    app.world_mut().insert_resource(crate::shared::run::EditorOpen);
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::FrontEnd);
     app.update();
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::InGame);
@@ -618,7 +618,7 @@ fn installed_log_window_renders_on_gpu() {
     crate::app::configure_sets(&mut app);
     app.init_state::<AppState>()
         .insert_resource(UiProfile::Armada2)
-        .insert_resource(UiProfile::Armada2.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
         .insert_resource(colours)
         .insert_resource(crate::viewer::Mounted(vfs))
         .init_resource::<ButtonInput<KeyCode>>()

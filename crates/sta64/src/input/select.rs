@@ -59,6 +59,10 @@ use crate::render::strategic::Strategic;
 use crate::render::units::{DrawnScale, SelectRadius};
 use crate::sim_link::{ContentRes, Selection, SelectionChanged, SimEntity, SimLink, SimMsg};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::ControlGroups;
+pub(crate) use crate::shared::selection::{own_unseen, selectable, target_seen};
+
 /// Seconds within which a second click counts as a double click.
 pub(crate) const DOUBLE: f64 = 0.4;
 /// Seconds within which a second group tap centres the camera (stock: 750 ms).
@@ -107,13 +111,6 @@ impl Default for MaxSelection {
 /// Keep the first `max` units.
 fn cap(v: &mut Vec<EntityId>, max: MaxSelection) {
     v.truncate(max.0);
-}
-
-/// Control groups 1..=9 and the last recall, for the double tap.
-#[derive(Resource, Default, Debug)]
-pub struct ControlGroups {
-    pub groups: [Vec<EntityId>; 9],
-    last_tap: Option<(f64, usize)>,
 }
 
 /// Ask the camera to centre on this map-space point (a double-tapped group).
@@ -187,21 +184,9 @@ fn is_own(link: &SimLink, id: EntityId) -> bool {
     link.curr().unit(id).is_some_and(|u| u.owner == link.player() && selectable(u))
 }
 
-/// Whether `id` is an object of `player` with `clearsFog = 0` that the player does not see. The engine selects nothing its
-/// user does not see (Fleet Operations hooks and executable, static); every other own object is always seen.
-pub(crate) fn own_unseen(view: &sta_sim::WorldView, content: Option<&sta_content::ContentDb>, player: sta_sim::PlayerId, id: EntityId) -> bool {
-    view.unit(id).is_some_and(|u| u.owner == player && content.and_then(|db| db.unit(u.def)).is_some_and(|def| !def.clears_fog))
-        && !target_seen(view, Some(player), id)
-}
-
 /// [`is_own`] and seen by the player: what a key may pick.
 fn is_own_seen(link: &SimLink, content: Option<&ContentRes>, id: EntityId) -> bool {
     is_own(link, id) && !own_unseen(link.curr(), content.map(|c| &*c.0), link.player(), id)
-}
-
-pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
-    let flags = unit.flags;
-    flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
 }
 
 /// Whether `id` is a ship: a craft by its definition's class. Without content
@@ -320,20 +305,6 @@ fn def_of(link: &SimLink, id: EntityId) -> Option<ContentKey> {
 /// What picking reads of an object: its sim id, click radius, place, icon and the scale it is drawn at beyond its
 /// model's (the click radius grows with it, [`crate::render::units::drawn_scale`]).
 pub(crate) type Targetable<'w, 's> = Query<'w, 's, (&'static SimEntity, &'static SelectRadius, &'static GlobalTransform, Option<&'static Strategic>, Option<&'static DrawnScale>)>;
-
-/// Whether `id` may be targeted by the local player: with a local player, only what its team sees
-/// (a kept-drawn planet outside every sensor is no target, so no order, cursor or HUD click goes
-/// through the fog); without one (the bench, a view with no seat) everything drawn is, as is
-/// everything in a view that carries no visibility data. Click selection, right-click orders, the order
-/// cursor and HUD targeting apply this rule. Hover (`hover.rs`) filters by the seat the link speaks as
-/// instead, with or without a `LocalPlayer` (kept as it was; its fog test relies on it).
-pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::PlayerId>, id: EntityId) -> bool {
-    let Some(player) = local else { return true };
-    if view.visibility.is_empty() {
-        return true;
-    }
-    view.visibility.binary_search_by_key(&player, |v| v.0).is_ok_and(|i| view.visibility[i].1.binary_search(&id).is_ok())
-}
 
 /// [`target_seen`] and selectable: what a click, right click, order cursor, or HUD target may pick. A dying unit cannot be picked, so a right click on a dying enemy is what a click on
 /// the ground there would be, not an attack. INTERIM: the original's rule for picking or ordering

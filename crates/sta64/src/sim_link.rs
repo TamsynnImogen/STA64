@@ -15,7 +15,7 @@
 //! mirrors Z when it places things.
 
 #[path = "radar_trace.rs"]
-mod radar_trace;
+pub(crate) mod radar_trace;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,6 +32,11 @@ use sta_sim::{EntityId, PlayerId, SimEvent, Vec3 as SimVec3, WorldSource, WorldV
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
+use crate::shared::camera::CinematicCamera;
+use crate::shared::local_player::LocalPlayer;
+use crate::shared::mcp_seat::SeatControl;
+use crate::shared::run::play_mode;
+use crate::shared::selection::{ControlGroups, own_unseen, selectable};
 
 #[cfg(test)]
 #[path = "sim_link_warp_tests.rs"]
@@ -79,7 +84,7 @@ pub struct SimLink {
     match_fog_lifted: bool,
     /// A read-only client with no player seat. Only presentation views are unrestricted.
     observer: bool,
-    pub(crate) mcp: Option<crate::mcp::SeatControl>,
+    pub(crate) mcp: Option<SeatControl>,
     /// Commands handed to the router that no tick has taken yet (single player: the router is local).
     /// A save keeps them with the client's state, so a load applies them on the next tick as the
     /// uninterrupted game would (UI-55).
@@ -154,7 +159,7 @@ impl SimLink {
     }
 
     pub(crate) fn with_mcp_seat(mut self, player: PlayerId, bounds: (sta_sim::Vec3, sta_sim::Vec3)) -> Self {
-        self.mcp = Some(crate::mcp::SeatControl::new(player, bounds));
+        self.mcp = Some(SeatControl::new(player, bounds));
         self
     }
 
@@ -394,7 +399,7 @@ impl SimLink {
         // Snap between linked gates or from off-map holding into an exit spline.
         let moved_gate = self.curr.transit(id).is_some_and(|current| match self.prev.transit(id) {
             Some(previous) => previous.gate != current.gate,
-            None => self.prev.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit)),
+            None => self.prev.unit(id).is_some_and(|unit| !selectable(unit)),
         });
         let then = self.prev.unit(id).filter(|_| !moved_gate).unwrap_or(now);
         let pos = Vec3::from(then.pos.to_f32()).lerp(Vec3::from(now.pos.to_f32()), alpha);
@@ -762,7 +767,6 @@ pub struct SimLinkPlugin;
 
 impl Plugin for SimLinkPlugin {
     fn build(&self, app: &mut App) {
-        radar_trace::install(app);
         app.add_message::<SimMsg>()
             .add_message::<OrderIssued>()
             .add_message::<SelectionChanged>()
@@ -780,12 +784,28 @@ impl Plugin for SimLinkPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
             .add_systems(Update, drop_unselectable_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
-            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(not(resource_exists::<crate::frontend::deployment::Deployment>)).run_if(crate::editor::play_mode));
+            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(play_mode).in_set(StepSim));
     }
 }
 
-/// The admiral's log, the content and the scripted camera, which `step_sim` reads when present.
-type StepExtras<'w> = (Option<ResMut<'w, crate::ui::admirals_log::AdmiralsLog>>, Option<Res<'w, ContentRes>>, Option<Res<'w, crate::input::camera_cinematic::CinematicCamera>>);
+/// The set of [`step_sim`] alone: whoever makes the match wait (the briefing) gives it a run condition.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct StepSim;
+
+/// The ticks this frame ran, for a reader that follows the game tick by tick (the admiral's log). Kept only
+/// where such a reader inserted it. Written by `step_sim`; the reader runs after [`StepSim`] and empties it.
+#[derive(Resource, Default)]
+pub(crate) struct SteppedTicks(pub(crate) Vec<SteppedTick>);
+
+pub(crate) struct SteppedTick {
+    pub(crate) before: Arc<WorldView>,
+    pub(crate) after: Arc<WorldView>,
+    /// Every event of the tick, scripted removals included.
+    pub(crate) events: Vec<SimEvent>,
+}
+
+/// The ticks' record, the content and the scripted camera, which `step_sim` reads when present.
+type StepExtras<'w> = (Option<ResMut<'w, SteppedTicks>>, Option<Res<'w, ContentRes>>, Option<Res<'w, CinematicCamera>>);
 
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn step_sim(
@@ -797,12 +817,12 @@ fn step_sim(
     mut out: ResMut<Messages<SimMsg>>,
     mut hit_shields: ResMut<HitShields>,
     mut deaths: ResMut<DeathSounds>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<LocalPlayer>>,
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
-    mut groups: Option<ResMut<crate::input::select::ControlGroups>>,
+    mut groups: Option<ResMut<ControlGroups>>,
     removals: Option<Res<ScriptRemovals>>,
-    (mut admirals_log, content, cinematic): StepExtras<'_>,
+    (mut stepped, content, cinematic): StepExtras<'_>,
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
@@ -818,10 +838,8 @@ fn step_sim(
         };
         let Some(mut events) = result else { break };
         clock.ticked();
-        if let (Some(log), Some(content)) = (&mut admirals_log, &content)
-            && log.has_current()
-        {
-            log.observe(&link.prev, link.real_curr(), &events, &content.0);
+        if let Some(stepped) = &mut stepped {
+            stepped.0.push(SteppedTick { before: link.prev.clone(), after: link.curr.clone(), events: events.clone() });
         }
         // A unit the script removed with a removal call raises no death effect, sound, notice or
         // music weight, at any tick of the mission (the script itself still sees the event). A
@@ -872,15 +890,15 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<ContentRes>>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
+fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<ContentRes>>, mut selection: ResMut<Selection>, groups: Option<ResMut<ControlGroups>>) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
-    let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
+    let unavailable = |id| view.unit(id).is_some_and(|unit| !selectable(unit));
     if selection.0.iter().copied().any(unavailable) {
         selection.0.retain(|id| !unavailable(*id));
     }
     if let [id] = selection.0[..]
-        && crate::input::select::own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
+        && own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
     {
         selection.0.clear();
     }
@@ -927,7 +945,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && crate::input::select::selectable(u)
+            && selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;
@@ -943,14 +961,14 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
 /// whether value 1 selects another player's results is not measured); an old object that is gone
 /// leaves the selection. With `group` the first result joins every numbered group of the old
 /// object.
-fn apply_replacement_select<G: std::ops::DerefMut<Target = crate::input::select::ControlGroups>>(
+fn apply_replacement_select<G: std::ops::DerefMut<Target = ControlGroups>>(
     selection: &mut Selection, mut groups: Option<G>,
     events: &[SimEvent], view: &WorldView, player: PlayerId,
 ) -> bool {
     let mut changed = false;
     for event in events {
         let SimEvent::ReplacementSelect { old, results, always, group } = event else { continue };
-        let pickable = |id: &EntityId| view.unit(*id).is_some_and(|u| u.hull[0] > sta_sim::Fixed::ZERO && crate::input::select::selectable(u));
+        let pickable = |id: &EntityId| view.unit(*id).is_some_and(|u| u.hull[0] > sta_sim::Fixed::ZERO && selectable(u));
         let ours = |id: &EntityId| pickable(id) && view.unit(*id).is_some_and(|u| u.owner == player);
         let at = selection.0.iter().position(|id| id == old);
         if at.is_some() || *always {
@@ -1015,17 +1033,17 @@ mod tests {
         let select = |always, group| [SimEvent::ReplacementSelect { old: gone, results: vec![a, b], always, group }];
         // Value 0: the old one was selected, so are the results, in its place, and the first joins its group.
         let mut selection = Selection(vec![first, gone, other]);
-        let mut groups = crate::input::select::ControlGroups::default();
+        let mut groups = ControlGroups::default();
         groups.groups[3] = vec![gone];
         assert!(apply_replacement_select(&mut selection, Some(&mut groups), &select(false, true), &view, PlayerId(0)));
         assert_eq!(selection.0, [first, a, b, other]);
         assert_eq!(groups.groups[3], [gone, a]);
         // Value 0, the old one not selected: nothing is selected.
         let mut selection = Selection(vec![first]);
-        assert!(!apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(false, false), &view, PlayerId(0)));
+        assert!(!apply_replacement_select(&mut selection, None::<&mut ControlGroups>, &select(false, false), &view, PlayerId(0)));
         assert_eq!(selection.0, [first]);
         // Value 1 selects them anyway.
-        assert!(apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(true, false), &view, PlayerId(0)));
+        assert!(apply_replacement_select(&mut selection, None::<&mut ControlGroups>, &select(true, false), &view, PlayerId(0)));
         assert_eq!(selection.0, [first, a, b]);
     }
 

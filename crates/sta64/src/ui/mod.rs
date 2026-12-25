@@ -22,6 +22,7 @@ pub mod radar;
 pub mod radar_fog;
 pub mod radar_layers;
 mod radar_ping;
+mod radar_trace;
 #[cfg(test)]
 mod radar_sampling;
 pub mod settings;

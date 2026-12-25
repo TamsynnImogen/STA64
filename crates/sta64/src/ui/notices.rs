@@ -1513,7 +1513,7 @@ mod tests {
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);
 
-        let new_theme = crate::ui::profile::UiProfile::FleetOps.theme();
+        let new_theme = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
         app.world_mut().insert_resource(new_theme.clone());
         app.update();
         assert_eq!(app.world().resource::<Notices>().active[0].text, "Shields low");
