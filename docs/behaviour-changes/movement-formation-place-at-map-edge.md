@@ -1,4 +1,4 @@
-# PR #0: A formation place past the map's edge is moved onto the map
+# PR #2788: A formation place past the map's edge is moved onto the map
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
