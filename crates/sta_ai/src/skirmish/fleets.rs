@@ -1,7 +1,7 @@
 //! The Armada II family computer player's fleets and strike forces (the fourth part of the
 //! strategic planner): they turn the goals the scheduler carries out ([`super::goals`]) into
 //! orders. Every rule here is read from the executable (stock Armada II), static, unless a line
-//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine (no patch site,
+//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine but who defends (`send_defenders`) (no patch site,
 //! static) and Roots changes a few constants and the explore order, as noted where they apply,
 //! and takes a colony ship out of its fleet when it accepts a colonize order.
 //!

@@ -23,7 +23,8 @@ pub(super) enum Planner {
 impl Planner {
     pub(super) fn of(profile: Profile) -> Self {
         match profile {
-            // S for the cycle and the goals; ? for the support forces and the targets.
+            // S for the cycle, the goals and who is escorted; ? for the exploring force, how escorts are picked, and
+            // every enemy craft as a target.
             Profile::Sta1Classic => Self::ArmadaOne,
             // S
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Strategic,
