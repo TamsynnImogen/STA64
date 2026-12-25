@@ -1450,6 +1450,173 @@ fn roots_routes_no_zero_warning_craft_through_a_gate_but_a_move_onto_it_still_en
     }
 }
 
+/// Nine cruisers in three rows west of the first gate of two (at (-3000, 0) and (2000, 0)), wide
+/// enough apart that one move order makes several clusters of them (ADR 0011 G1).
+fn fleet_world(profile: sta_content::Profile) -> (Arc<ContentDb>, Sim, Vec<EntityId>) {
+    let d = db_of(profile, false);
+    let (mut sim, a, b) = world_of(&d, &[(-3000, 0), (2000, 0)], &[]);
+    for id in [a, b] {
+        sim.despawn_removed(id);
+    }
+    let cruiser = d.key("fx_cruiser").unwrap();
+    let h = (Fixed::ONE, Fixed::ZERO);
+    let ids = (0..9).map(|i| sim.spawn_def(cruiser, PlayerId(1), v(-6000 - 300 * (i % 3), 900 * (i / 3 - 1)), h).unwrap()).collect();
+    (d, sim, ids)
+}
+
+const FLEET_PROFILES: [sta_content::Profile; 3] = [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::Fo4];
+
+fn fleet_move(ids: &[EntityId], to: Vec3, mode: crate::command::MoveMode) -> Command {
+    Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(ids.to_vec(), to, false).with_move_mode(mode)) }
+}
+
+/// Step `ticks` ticks; the craft that went through a gate, in the order they did.
+fn step_through(sim: &mut Sim, ticks: u32) -> Vec<EntityId> {
+    let mut out = Vec::new();
+    for _ in 0..ticks {
+        for e in sim.step(&[]).events {
+            if let SimEvent::WormholeTransported { craft, .. } = e {
+                out.push(craft);
+            }
+        }
+    }
+    out
+}
+
+/// No ship of `ids` still has somewhere to go, and no two stand in one another.
+fn at_rest_apart(sim: &Sim, ids: &[EntityId]) {
+    for (i, &id) in ids.iter().enumerate() {
+        let u = sim.unit(id).unwrap();
+        assert!(u.target.is_none() && !sim.wormhole_transit.in_transit(id), "{id:?} still under way at {:?}", pos(sim, id));
+        for &other in &ids[i + 1..] {
+            let gap = super::flat_distance(u.pos, sim.unit(other).unwrap().pos);
+            assert!(gap >= Fixed::from_int(super::MIN_SPACING), "{id:?} and {other:?} stand {gap:?} apart");
+        }
+    }
+}
+
+const FLEET_TICKS: u32 = sta_core::TICK_HZ * 240;
+
+#[test]
+fn every_craft_of_a_wide_fleet_goes_through_the_gate_in_both_move_modes() {
+    use crate::command::MoveMode;
+    for profile in FLEET_PROFILES {
+        for mode in [MoveMode::Formation, MoveMode::Group] {
+            let (_, mut sim, ids) = fleet_world(profile);
+            sim.step(&[fleet_move(&ids, v(-3000, 0), mode)]);
+            assert_eq!(sim.groups.iter().count(), 0, "each flies to the gate by itself");
+            let mut through = step_through(&mut sim, FLEET_TICKS);
+            through.sort_unstable();
+            assert_eq!(through, ids, "{profile:?} {mode:?}");
+            at_rest_apart(&sim, &ids);
+            assert!(ids.iter().all(|&id| pos(&sim, id).0 > 1000.0));
+        }
+    }
+}
+
+/// A gate that belongs to another team takes none of them in: the order is an ordinary group move to its place.
+#[test]
+fn a_fleet_ordered_onto_a_gate_closed_to_it_moves_there_as_a_group() {
+    use crate::command::MoveMode;
+    for profile in FLEET_PROFILES {
+        for mode in [MoveMode::Formation, MoveMode::Group] {
+            let (_, mut sim, ids) = fleet_world(profile);
+            let gate = sim.gate_pairs()[0].0;
+            script(&mut sim, crate::command::WormholeEdit::Team(gate, Some(PlayerId(2))));
+            sim.step(&[fleet_move(&ids, v(-3000, 0), mode)]);
+            assert!(sim.groups.iter().count() > 0, "{profile:?} {mode:?}");
+            assert!(step_through(&mut sim, FLEET_TICKS).is_empty());
+            at_rest_apart(&sim, &ids);
+        }
+    }
+}
+
+#[test]
+fn a_fleet_whose_gate_closes_to_it_on_the_way_comes_to_rest() {
+    let (_, mut sim, ids) = fleet_world(sta_content::Profile::Sta2Classic);
+    let gate = sim.gate_pairs()[0].0;
+    sim.step(&[fleet_move(&ids, v(-3000, 0), crate::command::MoveMode::Formation)]);
+    assert!(step_through(&mut sim, sta_core::TICK_HZ * 5).is_empty());
+    script(&mut sim, crate::command::WormholeEdit::Team(gate, Some(PlayerId(1))));
+    assert_eq!(sim.groups.iter().count(), 0, "still open to them");
+    script(&mut sim, crate::command::WormholeEdit::Team(gate, Some(PlayerId(2))));
+    step_through(&mut sim, FLEET_TICKS);
+    at_rest_apart(&sim, &ids);
+}
+
+#[test]
+fn a_craft_the_gate_refuses_does_not_hold_the_others() {
+    let (_, mut sim, ids) = fleet_world(sta_content::Profile::Sta2Classic);
+    // Without engines no gate takes it into its queue.
+    sim.units.get_mut(ids[0]).unwrap().stats.max_speed = Fixed::ZERO;
+    sim.step(&[fleet_move(&ids, v(-3000, 0), crate::command::MoveMode::Formation)]);
+    let mut through = step_through(&mut sim, FLEET_TICKS);
+    through.sort_unstable();
+    assert_eq!(through, ids[1..]);
+    at_rest_apart(&sim, &ids[1..]);
+}
+
+#[test]
+fn a_craft_stopped_on_the_way_leaves_the_gate_to_the_others() {
+    let (_, mut sim, ids) = fleet_world(sta_content::Profile::Sta2Classic);
+    sim.step(&[fleet_move(&ids, v(-3000, 0), crate::command::MoveMode::Formation)]);
+    let mut through = step_through(&mut sim, sta_core::TICK_HZ * 5);
+    let one = ids[4];
+    let stop = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![one] }) };
+    sim.step(&[stop]);
+    through.extend(step_through(&mut sim, FLEET_TICKS));
+    through.sort_unstable();
+    let others: Vec<EntityId> = ids.iter().copied().filter(|&id| id != one).collect();
+    assert_eq!(through, others);
+    at_rest_apart(&sim, &ids);
+}
+
+#[test]
+fn a_craft_an_enemy_disables_on_the_way_does_not_hold_the_others() {
+    let (_, mut sim, ids) = fleet_world(sta_content::Profile::Sta2Classic);
+    sim.step(&[fleet_move(&ids, v(-3000, 0), crate::command::MoveMode::Formation)]);
+    let mut through = step_through(&mut sim, sta_core::TICK_HZ * 5);
+    let one = ids[4];
+    sim.units.get_mut(one).unwrap().stats.max_speed = Fixed::ZERO;
+    through.extend(step_through(&mut sim, FLEET_TICKS));
+    through.sort_unstable();
+    let others: Vec<EntityId> = ids.iter().copied().filter(|&id| id != one).collect();
+    assert_eq!(through, others);
+}
+
+#[test]
+fn a_fleet_whose_gate_goes_half_way_through_comes_to_rest() {
+    let (_, mut sim, ids) = fleet_world(sta_content::Profile::Sta2Classic);
+    let gate = sim.gate_pairs()[0].0;
+    sim.step(&[fleet_move(&ids, v(-3000, 0), crate::command::MoveMode::Formation)]);
+    let mut through = 0;
+    while through < 4 {
+        through += step_through(&mut sim, 1).len();
+        assert!(sim.tick < u64::from(FLEET_TICKS));
+    }
+    sim.despawn_removed(gate);
+    assert!(step_through(&mut sim, FLEET_TICKS).is_empty());
+    at_rest_apart(&sim, &ids);
+}
+
+#[test]
+fn a_save_while_half_the_fleet_is_through_plays_on_the_same() {
+    let (d, mut sim, ids) = fleet_world(sta_content::Profile::Fo4);
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), true));
+    sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(ids.clone(), v(7000, 0), false)) }]);
+    let mut through = 0;
+    while through < 4 {
+        through += step_through(&mut sim, 1).len();
+        assert!(sim.tick < u64::from(FLEET_TICKS));
+    }
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(d)).unwrap();
+    for _ in 0..FLEET_TICKS {
+        let (x, y) = (sim.step(&[]), loaded.step(&[]));
+        assert_eq!(x.events, y.events);
+        assert_eq!(x.view.digest, y.view.digest);
+    }
+}
+
 /// A craft on its way into a gate or between the two changes sides.
 #[test]
 fn a_craft_in_a_gate_changes_sides() {
