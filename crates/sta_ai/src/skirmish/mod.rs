@@ -78,6 +78,7 @@
 mod a2_support;
 mod base_sites;
 mod params;
+mod rules;
 pub mod fleets;
 pub mod goals;
 pub mod plan;
@@ -96,6 +97,8 @@ use sta_sim::command::{Command, CommandKind, Order, ResourcePlan, ScoutPlan};
 use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
+
+use rules::Planner;
 
 pub use params::{Params, SupportGoals};
 pub use a1_goals::ArmyGoals;
@@ -655,7 +658,7 @@ impl SkirmishController {
 
     fn a1_strategy_period(&self) -> Option<Tick> {
         self.cfg.params.strategy_period.filter(|&period| {
-            period > 0 && self.cfg.content.profile() == sta_content::Profile::Sta1Classic
+            period > 0 && Planner::of(self.cfg.content.profile()) == Planner::ArmadaOne
         })
     }
 
@@ -669,7 +672,7 @@ impl SkirmishController {
     }
 
     pub(crate) fn reset_a1_strategy_cycle(&mut self, clock: Tick) -> bool {
-        if self.cfg.content.profile() != sta_content::Profile::Sta1Classic {
+        if Planner::of(self.cfg.content.profile()) != Planner::ArmadaOne {
             return false;
         }
         self.strategy_epoch = clock;
@@ -870,7 +873,7 @@ impl SkirmishController {
                 let role = role_of(&db, u.def);
                 let kind = EntityKind::of_def(def);
                 if role != Role::Other || kind == EntityKind::Station
-                    || (db.profile() == sta_content::Profile::Sta1Classic && kind == EntityKind::Craft)
+                    || (Planner::of(db.profile()) == Planner::ArmadaOne && kind == EntityKind::Craft)
                 {
                     foes.push(Foe {
                         id: u.id, pos: u.pos, armed: role == Role::Warship, base: def.is_starbase,
@@ -1464,7 +1467,7 @@ impl SkirmishController {
 
     /// Defence and attack waves.
     fn military(&mut self, tick: Tick, own: &[Own], foes: &[Foe], stations: &[Vec3], home: Vec3, out: &mut Vec<Command>) {
-        let a1 = self.cfg.content.profile() == sta_content::Profile::Sta1Classic;
+        let a1 = Planner::of(self.cfg.content.profile()) == Planner::ArmadaOne;
         let a1_rules = self.cfg.params.army_goals;
         let geography = self.cfg.map.as_ref().filter(|_| a1).map_or_else(a1_goals::Geography::default, |map| {
             let bases = own.iter().filter(|unit| unit.finished && self.cfg.content.unit(unit.def).is_some_and(|def| def.is_starbase))
