@@ -507,6 +507,14 @@ impl Groups {
         }
     }
 
+    /// `new` flies on along the waypoints of `old`: those in a file stay marked as such, so that it
+    /// can leave the file too (`Sim::leave_stalled_files`).
+    pub(crate) fn hand_on_file(&mut self, old: EntityId, new: EntityId) {
+        if let Some(points) = self.filed.get(old).cloned() {
+            self.filed.insert(new, points);
+        }
+    }
+
     pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
         if let Some(points) = self.filed.remove(old) {
             self.filed.insert(new, points);
