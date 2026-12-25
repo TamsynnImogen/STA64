@@ -631,6 +631,10 @@ impl Sim {
         }
     }
 
+    /// One tick of a ram's run at `target`. It strikes as soon as the weapon can hit the target, as any special
+    /// shot: the hooks' ram has no test of contact of its own (read from the hooks, static). The engine's test asks
+    /// for the reach and the fire arc and tries again every update (read from the executable, static), so a target
+    /// in reach but outside the arc keeps the run going.
     fn step_ram(&mut self, db: &ContentDb, effect: Effect, target: EntityId) -> Option<PlayerId> {
         let w = db.weapon(effect.weapon)?;
         let ability = match w.a2_special?.effect { A2Effect::FleetOps(ability) => ability, _ => return None };
@@ -640,17 +644,15 @@ impl Sim {
             self.stop_order(effect.source);
             return None;
         };
-        let distance = crate::combat::weapons::flat(caster.pos, victim.pos).1;
-        let radius = |unit: &Entity| db.unit(unit.def).map_or(Fixed::ZERO, |def| def.radius);
-        if distance > (radius(&caster) + radius(victim)).max(Fixed::ONE) + Fixed::from_int(2) {
+        let in_arc = !db.rules().custom_fire_arcs() || w.custom_arc.is_none_or(|arc| arc.allows(caster.heading, caster.pos, victim.pos));
+        if !in_arc || !super::special_in_reach(db, &caster, victim, w.range) {
             self.set_target(effect.source, Some(victim.pos));
             return None;
         }
         let def = db.unit(caster.def)?;
         let mount = def.hardpoints.iter().position(|hp| hp.weapon.key == w.key).unwrap_or(0) as u8;
-        let in_arc = !db.rules().custom_fire_arcs() || w.custom_arc.is_none_or(|arc| arc.allows(caster.heading, caster.pos, victim.pos));
         self.stop_order(effect.source);
-        if !in_arc || !self.weapons.ammunition.spend(&caster, def, w.ammunition_cost) { return None; }
+        if !self.weapons.ammunition.spend(&caster, def, w.ammunition_cost) { return None; }
         self.events.push(SimEvent::Fired { shooter: caster.id, weapon: w.key, hardpoint: mount, target: Target::Entity(target) });
         self.impact_fleet_special(db, w, Shot { source: caster.id, owner: caster.owner, target,
             weapon: w.key, at: caster.pos, expires: self.clock, aim: EntityId::NONE }, ability.kind);

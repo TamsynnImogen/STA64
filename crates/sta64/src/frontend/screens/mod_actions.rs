@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use super::{Act, Browse, ScreenData};
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::theme::ButtonClicked;
 
 /// Platforms with a direct, argument-based URL opener.

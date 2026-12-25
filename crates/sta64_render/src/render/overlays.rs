@@ -9,7 +9,8 @@
 //!   not carry queued waypoints (SIM-02), so only that one target is drawn.
 //!
 //! Under the Armada I stock presentation the ring is the install's own marker sprite instead, and
-//! the unit under the cursor gets one too, see [`marker`] (RND-37).
+//! the unit under the cursor gets one too, see [`marker`] (RND-37). Armada II and the Fleet Operations
+//! games show bars by rules of their own, see [`readout`].
 //!
 //! Rings and bars are children of the unit root, so they go with it when
 //! the unit is destroyed; [`sync_overlays`] despawns the rest when the
@@ -42,6 +43,7 @@ use crate::app::GameSet;
 use hover_readout::HoverReadout;
 use crate::shared::selection::{HoveredUnit, OrderTargets};
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour, to_bevy};
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
 use crate::shared::ui_profile::UiProfile;
 use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
@@ -76,13 +78,14 @@ pub struct BarFill {
 #[derive(Component)]
 struct Billboard;
 
-/// What the Armada II hover readout needs in [`sync_overlays`], in one parameter.
+/// What the rules of [`readout`] need in [`sync_overlays`], in one parameter.
 #[derive(SystemParam)]
 struct ReadoutInputs<'w> {
     profile: Option<Res<'w, UiProfile>>,
     readout: Res<'w, HoverReadout>,
     content: Option<Res<'w, ContentRes>>,
     art: Res<'w, readout::BarArt>,
+    local: Option<Res<'w, LocalPlayer>>,
 }
 
 /// A selection outline follows its current owner's mark colour, even on roots placed by a map.
@@ -215,22 +218,31 @@ fn sync_overlays(
     existing: Query<(Entity, &Overlay, Has<marker::Marker>, Has<ReadoutBar>, Option<&MeshMaterial3d<StandardMaterial>>)>,
 ) {
     let mut want: BTreeMap<(EntityId, OverlayKind), Entity> = BTreeMap::new();
-    let ReadoutInputs { profile, readout, content, art: bar_art } = inputs;
+    let ReadoutInputs { profile, readout, content, art: bar_art, local } = inputs;
     let bubble_look = armada2_look(profile.as_deref());
     let readout_look = readout::bars_look(profile.as_deref());
-    let damage_bars = readout::damage_bars(profile.as_deref());
-    let roots = marker::roots_look(profile.as_deref(), content.as_deref());
+    let fleet_ops = readout::fleet_ops_look(profile.as_deref());
     let cutscene = crate::shared::run::cutscene_running(cine);
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
+    };
+    let hovered = hovered.as_ref().and_then(|h| h.0);
+    let fleet_ops_unit = |u: &UnitView| readout::FleetOpsUnit {
+        hovered: hovered == Some(u.id),
+        selected: selection.0.contains(&u.id),
+        own: local.as_ref().is_some_and(|l| l.0 == Some(u.owner)),
+        damaged: readout::damaged(u),
+        plain_planet: readout::plain_planet(content.as_deref(), u.def),
+        terrain: readout::terrain(content.as_deref(), u.def),
     };
     // The Armada I marker also shows under the hovered unit, selected or not. While a cineractive
     // runs there is no marker and no bar, hovered or selected (measured on Armada I). Only the
     // overlays are gated: the selection is kept, and hover for the HUD is unchanged.
     if art.art.is_some()
         && !cutscene
-        && let Some(id) = hovered.as_ref().and_then(|h| h.0)
+        && let Some(id) = hovered
         && let Some(&root) = ents.0.get(&id)
+        && (!fleet_ops || link.curr().unit(id).is_some_and(|u| fleet_ops_unit(u).marker()))
     {
         want.insert((id, OverlayKind::Ring), root);
     }
@@ -240,8 +252,8 @@ fn sync_overlays(
             continue;
         }
         // The Armada II look shows the selection as the bubble (see [`bubble`]) instead of the team
-        // annulus; Roots shows only the bars on a selected unit.
-        if !bubble_look && !cutscene && !roots {
+        // annulus; the Fleet Operations games show only the bars on a selected unit.
+        if !bubble_look && !cutscene && !fleet_ops {
             want.insert((*id, OverlayKind::Ring), root);
         }
         if !readout_look && !cutscene {
@@ -254,28 +266,37 @@ fn sync_overlays(
             want.insert((*id, OverlayKind::Line), root);
         }
     }
-    // Armada II: bars are a hover readout, not a permanent overlay (see [`readout`]). Selection alone
-    // shows none (in Roots it shows them, measured), and the team annulus gives way to the selection bubble.
-    // Interim: none while a cineractive runs (not established for the original).
-    if readout_look && !cutscene && (readout.bars_up() || damage_bars) {
-        let mut candidates: BTreeSet<EntityId> = selection.0.iter().copied().chain(readout.unit).collect();
-        if damage_bars {
-            candidates.extend(ents.0.keys().copied());
+    // Interim, for both rules below: no bars while a cineractive runs (not established for the originals).
+    if fleet_ops && !cutscene {
+        for (&id, &root) in &ents.0 {
+            let Some(u) = link.curr().unit(id) else { continue };
+            if units.get(root).is_err() || !fleet_ops_unit(u).bars() {
+                continue;
+            }
+            let [shield, hull, _] = readout::shares(u);
+            for (kind, share) in [(OverlayKind::ShieldBar, shield), (OverlayKind::HullBar, hull)] {
+                if share.is_some() {
+                    want.insert((id, kind), root);
+                }
+            }
         }
+    }
+    // Armada II: bars are a hover readout, not a permanent overlay (see [`readout`]). Selection alone
+    // shows none, and the team annulus gives way to the selection bubble.
+    if bubble_look && !cutscene && readout.bars_up() {
+        let candidates: BTreeSet<EntityId> = selection.0.iter().copied().chain(readout.unit).collect();
         for id in candidates {
             let (Some(&root), Some(u)) = (ents.0.get(&id), link.curr().unit(id)) else { continue };
             if units.get(root).is_err() {
                 continue;
             }
             let selected = selection.0.contains(&id);
-            let shown = readout::shows(&readout, id, u.owner, selected, readout::is_starbase(content.as_deref(), u.def));
-            if !shown && !(roots && selected) && !(damage_bars && readout::damaged(u)) {
+            if !readout::shows(&readout, id, u.owner, selected, readout::is_starbase(content.as_deref(), u.def)) {
                 continue;
             }
             let [shield, hull, energy] = readout::shares(u);
             for (kind, share) in [(OverlayKind::ShieldBar, shield), (OverlayKind::HullBar, hull), (OverlayKind::EnergyBar, energy)] {
-                // Roots draws the shield and hull bars only (measured).
-                if share.is_some() && !(roots && kind == OverlayKind::EnergyBar) {
+                if share.is_some() {
                     want.insert((id, kind), root);
                 }
             }
@@ -314,7 +335,7 @@ fn sync_overlays(
             OverlayKind::Ring if art.art.is_some() => {
                 let a = art.art.as_ref().unwrap();
                 let def = link.curr().unit(id).map(|u| u.def);
-                let scale = content.as_ref().filter(|_| roots).map_or(1.0, |c| bubble::shield_scale_factor(c.0.profile(), def.and_then(|d| c.0.unit(d))));
+                let scale = content.as_ref().filter(|_| fleet_ops).map_or(1.0, |c| bubble::shield_scale_factor(c.0.profile(), def.and_then(|d| c.0.unit(d))));
                 let marker = match a.bracket {
                     Some(bracket) => {
                         let (fitted, bounds) = frames.get(root).unwrap_or_default();
@@ -393,15 +414,20 @@ fn sync_overlays(
 }
 
 /// Set each fill from the hull share or the view's shields; the readout's bars also take their colour.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_bars(
     link: Res<SimLink>,
+    profile: Option<Res<UiProfile>>,
     readout: Res<HoverReadout>,
+    hovered: Option<Res<HoveredUnit>>,
     hulls: Query<&HullShare>,
     ents: Res<SimEntities>,
     bars: Query<(&Overlay, &Children, Has<ReadoutBar>)>,
     mut fills: Query<(&mut BarFill, &mut Transform, &MeshMaterial3d<StandardMaterial>, Option<&EnergyCrop>)>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
+    let hovered = hovered.and_then(|h| h.0);
+    let fleet_ops = readout::fleet_ops_look(profile.as_deref());
     for (o, kids, is_readout) in &bars {
         let share = match o.kind {
             OverlayKind::HullBar => ents.0.get(&o.unit).and_then(|e| hulls.get(*e).ok()).map(|h| h.0),
@@ -410,8 +436,7 @@ fn update_bars(
             _ => continue,
         };
         let Some(share) = share else { continue };
-        // Bars that are up without the hover (damage bars) are at full brightness.
-        let f = if readout.bars_up() { readout.fade } else { 1.0 };
+        let f = if fleet_ops { readout::fleet_ops_strength(hovered == Some(o.unit)) } else { readout.fade };
         let colour = match o.kind {
             OverlayKind::ShieldBar => readout::shield_colour(share, f),
             OverlayKind::HullBar => readout::hull_colour(share, f),
@@ -527,7 +552,8 @@ mod tests {
     use super::*;
     use crate::render::sprite_font::SpriteText;
     use crate::app::configure_sets;
-    use crate::render::units::{LocalPlayer, add_view_systems};
+    use crate::render::units::add_view_systems;
+    use crate::shared::local_player::LocalPlayer;
     use crate::sim_link::SimLinkPlugin;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::time::TimeUpdateStrategy;
@@ -662,8 +688,25 @@ mod tests {
         assert!(bar_units(&mut app).is_empty());
     }
 
+    /// A camera looking at the origin from the front, with a size; returns its place.
+    fn add_camera(app: &mut App) -> Transform {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        let size = UVec2::new(1280, 720);
+        let camera_tf = Transform::from_xyz(0.0, 0.0, 60.0).looking_at(Vec3::ZERO, Vec3::Y);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            camera_tf,
+            Camera {
+                computed: ComputedCameraValues { target_info: Some(RenderTargetInfo { physical_size: size, scale_factor: 1.0 }), ..default() },
+                viewport: Some(Viewport { physical_size: size, ..default() }),
+                ..default()
+            },
+        ));
+        camera_tf
+    }
+
     #[test]
-    fn the_group_number_exists_only_in_the_armada_ii_look() {
+    fn a_group_number_goes_when_nothing_can_place_it() {
         use crate::shared::selection::ControlGroups;
         for profile in [None, Some(UiProfile::Lcars), Some(UiProfile::Armada1), Some(UiProfile::FleetOps), Some(UiProfile::Armada2)] {
             let mut app = rig(MIXED);
@@ -687,24 +730,13 @@ mod tests {
     #[test]
     fn the_group_number_draws_at_the_anchor_in_the_armada_ii_look() {
         use crate::shared::selection::ControlGroups;
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
         let mut app = rig(MIXED);
         app.update();
         app.world_mut().insert_resource(UiProfile::Armada2);
         let mut groups = ControlGroups::default();
         groups.groups[2] = vec![EntityId(1)];
         app.insert_resource(groups);
-        let size = UVec2::new(1280, 720);
-        let camera_tf = Transform::from_xyz(0.0, 0.0, 60.0).looking_at(Vec3::ZERO, Vec3::Y);
-        app.world_mut().spawn((
-            Camera3d::default(),
-            camera_tf,
-            Camera {
-                computed: ComputedCameraValues { target_info: Some(RenderTargetInfo { physical_size: size, scale_factor: 1.0 }), ..default() },
-                viewport: Some(Viewport { physical_size: size, ..default() }),
-                ..default()
-            },
-        ));
+        let camera_tf = add_camera(&mut app);
         select(&mut app, &[1]);
         let run = |app: &mut App| {
             app.world_mut().run_system_once(extras::sync_extras).unwrap();
@@ -750,36 +782,6 @@ mod tests {
             sync(&mut app);
             assert_eq!(bar_units(&mut app).len(), 2, "{profile:?}: the fade does not matter");
         }
-    }
-
-    const DAMAGED: &str = "{ units: [
-        { id: 1, owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
-        { id: 2, owner: 0, hull: 100, hull_now: 40, rails: [{ at: 0, pos: { x: 9, y: 0, z: 0 } }] },
-        { id: 3, owner: 1, hull: 100, hull_now: 90, rails: [{ at: 0, pos: { x: 18, y: 0, z: 0 } }] },
-    ] }";
-
-    #[test]
-    fn roots_shows_bars_over_damaged_units_and_over_the_hovered_one() {
-        let mut app = rig(DAMAGED);
-        app.update();
-        app.world_mut().insert_resource(UiProfile::FleetOps);
-        // Nothing hovered, nothing selected: the damaged units alone, undamaged unit 1 none.
-        sync(&mut app);
-        assert_eq!(bar_units(&mut app), vec![(EntityId(2), OverlayKind::HullBar), (EntityId(3), OverlayKind::HullBar)]);
-        // Hovering the undamaged unit past the threshold adds its bars.
-        hover(&mut app, Some((1, 0)), 0.6);
-        sync(&mut app);
-        assert_eq!(bar_units(&mut app).len(), 3);
-        // Selection alone adds none.
-        hover(&mut app, None, 0.0);
-        select(&mut app, &[1]);
-        sync(&mut app);
-        assert_eq!(bar_units(&mut app), vec![(EntityId(2), OverlayKind::HullBar), (EntityId(3), OverlayKind::HullBar)]);
-        // Armada II keeps hover-only bars: damage alone shows none.
-        app.world_mut().insert_resource(UiProfile::Armada2);
-        select(&mut app, &[]);
-        sync(&mut app);
-        assert!(bar_units(&mut app).is_empty());
     }
 
     fn give_marker_art(app: &mut App) {
@@ -852,26 +854,193 @@ mod tests {
         }
     }
 
-    #[test]
-    fn roots_shows_bars_on_a_selected_unit_and_a_bracket_only_on_the_hovered_one() {
-        let mut app = roots_rig(sta_content::Profile::Fo4);
-        select(&mut app, &[1]);
-        sync(&mut app);
-        assert!(markers(&mut app).is_empty(), "selected: no marker");
-        assert_eq!(counts_now(&mut app).rings, 0);
-        assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
-        for (hovered, selected) in [(2, vec![1]), (1, vec![1]), (1, vec![])] {
-            select(&mut app, &selected);
-            app.world_mut().insert_resource(HoveredUnit(Some(EntityId(hovered))));
-            sync(&mut app);
-            assert_eq!(markers(&mut app), vec![EntityId(hovered)]);
+    use sta_content::Profile;
+
+    /// The six games, in the order of the tables below.
+    const GAMES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+    /// `game`'s own look over units with special energy, the local player being 0:
+    /// 1 own; 2 own, damaged; 3 enemy; 4 enemy, damaged; 5 neutral, damaged; 6 own station, damaged; 7 own planet, damaged;
+    /// 8 moon and 9 background planet, unowned.
+    fn game_rig(game: Profile) -> App {
+        let mut station = sta_content::UnitDef::new("tx_station", "starbase");
+        station.is_starbase = true;
+        let mut planet = sta_content::UnitDef::new("tx_planet", "planet");
+        planet.planet_role = Some(sta_content::PlanetRole::Producer);
+        let mut backdrop = sta_content::UnitDef::new("tx_backdrop", "planet_obj");
+        backdrop.planet_role = Some(sta_content::PlanetRole::Background);
+        let db = sta_content::ContentDb::builder().profile(game)
+            .unit(sta_content::UnitDef::new("tx_ship", "craft")).unit(station).unit(planet)
+            .unit(sta_content::UnitDef::new("tx_moon", "moon")).unit(backdrop).build().unwrap();
+        let unit = |id: u32, def: &str, owner: u8, hull_now: u32| {
+            format!("{{ id: {id}, def: \"{def}\", owner: {owner}, hull: 100, hull_now: {hull_now}, energy: [3, 10], rails: [{{ at: 0, pos: {{ x: {id}, y: 0, z: 0 }} }}] }},")
+        };
+        let neutral = sta_sim::world::NEUTRAL.0;
+        let units = [
+            unit(1, "tx_ship", 0, 100), unit(2, "tx_ship", 0, 40), unit(3, "tx_ship", 1, 100), unit(4, "tx_ship", 1, 40),
+            unit(5, "tx_ship", neutral, 40), unit(6, "tx_station", 0, 40), unit(7, "tx_planet", 0, 40),
+            unit(8, "tx_moon", neutral, 100), unit(9, "tx_backdrop", neutral, 100),
+        ].concat();
+        let source = ScriptedSource::from_json5(&format!("{{ units: [{units}] }}"), &db).unwrap();
+        let mut app = rig(TWO);
+        app.insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
+        app.update();
+        let look = UiProfile::from_game(game);
+        if marker::wanted(Some(&look)) {
+            give_marker_art(&mut app);
         }
-        // Evolution keeps the marker on both.
-        let mut app = roots_rig(sta_content::Profile::FleetOps4);
+        app.insert_resource(LocalPlayer(Some(PlayerId(0)))).insert_resource(look);
+        app
+    }
+
+    /// Point at `unit` for `seconds`, or at nothing, as the game's own systems do.
+    fn point(app: &mut App, unit: Option<u32>, seconds: f32) {
+        let id = unit.map(EntityId);
+        app.insert_resource(HoveredUnit(id));
+        let owner = id.and_then(|id| app.world().resource::<SimLink>().curr().unit(id).map(|u| u.owner)).filter(|o| *o != sta_sim::world::NEUTRAL);
+        let mut readout = HoverReadout::default();
+        readout.tick(0.0, id, owner);
+        readout.tick(seconds, id, owner);
+        app.insert_resource(readout);
+    }
+
+    /// Every unit with bars, as `unit:rows` (s shield, h hull, e special energy).
+    fn bars_text(app: &mut App) -> String {
+        let mut rows: BTreeMap<u32, String> = BTreeMap::new();
+        for (id, kind) in bar_units(app) {
+            rows.entry(id.0).or_default().push(match kind {
+                OverlayKind::HullBar => 'h',
+                OverlayKind::ShieldBar => 's',
+                _ => 'e',
+            });
+        }
+        rows.iter().map(|(id, r)| format!("{id}:{r}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Every unit with a mark: `r` the plain team ring, `m` the install's marker.
+    fn marks_text(app: &mut App) -> String {
+        let mut q = app.world_mut().query::<(&Overlay, Has<marker::Marker>)>();
+        let marks: BTreeMap<u32, char> = q.iter(app.world()).filter(|(o, _)| o.kind == OverlayKind::Ring).map(|(o, m)| (o.unit.0, if m { 'm' } else { 'r' })).collect();
+        marks.iter().map(|(id, c)| format!("{id}{c}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// (selected, hovered, seconds of hover, the answer of each game in the order of [`GAMES`])
+    type Case = (&'static [u32], Option<u32>, f32, [&'static str; 6]);
+
+    fn check(cases: &[Case], answer: impl Fn(&mut App) -> String) {
+        for (i, game) in GAMES.into_iter().enumerate() {
+            let mut app = game_rig(game);
+            for (selected, hovered, seconds, want) in cases {
+                select(&mut app, selected);
+                point(&mut app, *hovered, *seconds);
+                assert_eq!(answer(&mut app), want[i], "{game:?}: selected {selected:?}, hovered {hovered:?} for {seconds} s");
+            }
+        }
+    }
+
+    #[test]
+    fn which_units_show_bars_in_each_game() {
+        // Fleet Operations 4 and Roots leave the planet out, 3.x does not.
+        let (fo3, fo4) = ("2:h 6:h 7:h", "2:h 6:h");
+        check(&[
+            (&[], None, 5.0, ["", "", "", fo3, fo4, fo4]),
+            // Selecting: any team, at once.
+            (&[1], None, 5.0, ["1:h", "1:h", "", "1:h 2:h 6:h 7:h", "1:h 2:h 6:h", "1:h 2:h 6:h"]),
+            (&[3], None, 5.0, ["3:h", "3:h", "", "2:h 3:h 6:h 7:h", "2:h 3:h 6:h", "2:h 3:h 6:h"]),
+            (&[6, 7], None, 5.0, ["6:h 7:h", "6:h 7:h", "", fo3, fo4, fo4]),
+            // Hovering: no delay in Fleet Operations, a second in Armada II.
+            (&[], Some(1), 0.0, ["", "", "", "1:h 2:h 6:h 7:h", "1:h 2:h 6:h", "1:h 2:h 6:h"]),
+            (&[], Some(1), 1.5, ["", "", "1:he", "1:h 2:h 6:h 7:h", "1:h 2:h 6:h", "1:h 2:h 6:h"]),
+            (&[], Some(4), 1.5, ["", "", "4:he", "2:h 4:h 6:h 7:h", "2:h 4:h 6:h", "2:h 4:h 6:h"]),
+            (&[], Some(5), 1.5, ["", "", "", "2:h 5:h 6:h 7:h", "2:h 5:h 6:h", "2:h 5:h 6:h"]),
+            (&[], Some(7), 1.5, ["", "", "7:he", fo3, fo4, fo4]),
+            // Terrain shows none in Fleet Operations, selected, hovered or both.
+            (&[8, 9], None, 5.0, ["8:h 9:h", "8:h 9:h", "", fo3, fo4, fo4]),
+            (&[8], Some(8), 1.5, ["8:h", "8:h", "", fo3, fo4, fo4]),
+            (&[], Some(9), 1.5, ["", "", "", fo3, fo4, fo4]),
+            // Both: Armada II adds the selected units of the hovered unit's team, a station only when hovered itself.
+            (&[1, 3, 6], Some(2), 1.5, ["1:h 3:h 6:h", "1:h 3:h 6:h", "1:he 2:he", "1:h 2:h 3:h 6:h 7:h", "1:h 2:h 3:h 6:h", "1:h 2:h 3:h 6:h"]),
+            (&[1], Some(6), 1.5, ["1:h", "1:h", "1:he 6:he", "1:h 2:h 6:h 7:h", "1:h 2:h 6:h", "1:h 2:h 6:h"]),
+        ], |app| {
+            sync(app);
+            bars_text(app)
+        });
+    }
+
+    #[test]
+    fn which_units_show_a_marker_in_each_game() {
+        // Armada II has its bubble instead ([`bubble`]).
+        check(&[
+            (&[], None, 0.0, ["", "", "", "", "", ""]),
+            (&[1, 3], None, 0.0, ["1r 3r", "1m 3m", "", "", "", ""]),
+            (&[], Some(2), 0.0, ["", "2m", "", "2m", "2m", "2m"]),
+            (&[1], Some(1), 0.0, ["1r", "1m", "", "1m", "1m", "1m"]),
+            (&[1], Some(4), 0.0, ["1r", "1m 4m", "", "4m", "4m", "4m"]),
+            (&[], Some(5), 0.0, ["", "5m", "", "5m", "5m", "5m"]),
+            (&[], Some(6), 0.0, ["", "6m", "", "6m", "6m", "6m"]),
+            (&[7], Some(7), 0.0, ["7r", "7m", "", "7m", "", ""]),
+            (&[], Some(8), 0.0, ["", "8m", "", "8m", "8m", "8m"]),
+            (&[], Some(9), 0.0, ["", "9m", "", "9m", "", ""]),
+        ], |app| {
+            sync(app);
+            marks_text(app)
+        });
+    }
+
+    #[test]
+    fn which_units_show_their_group_number_in_each_game() {
+        check(&[
+            (&[], None, 0.0, ["", "", "", "", "", ""]),
+            (&[1], None, 0.0, ["", "", "1:3", "1:3", "1:3", "1:3"]),
+            // Hovering alone shows it in Armada II only.
+            (&[], Some(1), 0.0, ["", "", "1:3", "", "", ""]),
+            // A selected station: not in Armada II, unless it is hovered.
+            (&[6], None, 0.0, ["", "", "", "6:4", "6:4", "6:4"]),
+            (&[1, 6], Some(6), 0.0, ["", "", "1:3 6:4", "1:3 6:4", "1:3 6:4", "1:3 6:4"]),
+            // In no group.
+            (&[2], Some(2), 0.0, ["", "", "", "", "", ""]),
+        ], |app| {
+            if app.world().get_resource::<crate::shared::selection::ControlGroups>().is_none() {
+                add_camera(app);
+                let mut groups = crate::shared::selection::ControlGroups::default();
+                groups.groups[2] = vec![EntityId(1)];
+                groups.groups[3] = vec![EntityId(6)];
+                app.insert_resource(groups);
+            }
+            app.world_mut().run_system_once(extras::sync_extras).unwrap();
+            app.world_mut().flush();
+            let mut q = app.world_mut().query::<(&extras::GroupNumber, &SpriteText)>();
+            let numbers: BTreeMap<u32, String> = q.iter(app.world()).map(|(g, t)| (g.unit.0, t.text.clone())).collect();
+            numbers.iter().map(|(id, n)| format!("{id}:{n}")).collect::<Vec<_>>().join(" ")
+        });
+    }
+
+    #[test]
+    fn only_the_local_player_s_damaged_units_show_bars_and_a_spectator_has_none() {
+        let mut app = game_rig(Profile::Fo4);
+        for (local, want) in [(Some(0), "2:h 6:h"), (Some(1), "4:h"), (None, "")] {
+            app.insert_resource(LocalPlayer(local.map(PlayerId)));
+            sync(&mut app);
+            assert_eq!(bars_text(&mut app), want, "{local:?}");
+        }
+    }
+
+    #[test]
+    fn fleet_operations_bars_are_a_little_brighter_under_the_pointer() {
+        let mut app = game_rig(Profile::Fo4);
         select(&mut app, &[1]);
-        sync(&mut app);
-        assert_eq!(markers(&mut app), vec![EntityId(1)]);
-        assert!(bar_units(&mut app).is_empty());
+        for (hovered, strength) in [(None, 0.9), (Some(1), 1.0)] {
+            point(&mut app, hovered, 0.0);
+            sync(&mut app);
+            app.world_mut().run_system_once(update_bars).unwrap();
+            let mut q = app.world_mut().query::<(&Overlay, &Children)>();
+            let fills: Vec<Entity> = q.iter(app.world()).filter(|(o, _)| o.unit == EntityId(1) && o.kind == OverlayKind::HullBar).flat_map(|(_, c)| c.iter()).collect();
+            let fill = fills.into_iter().find(|e| app.world().get::<BarFill>(*e).is_some()).unwrap();
+            let material = app.world().get::<MeshMaterial3d<StandardMaterial>>(fill).unwrap().0.clone();
+            let got = app.world().resource::<Assets<StandardMaterial>>().get(&material).unwrap().base_color.to_srgba();
+            assert!((got.blue - strength).abs() < 1e-5, "{hovered:?}: {got:?}");
+        }
     }
 
     #[test]
@@ -1066,14 +1235,14 @@ mod tests {
     }
 
     #[test]
-    fn fleet_ops_ring_tracks_the_current_seat_palette_without_root_colours() {
+    fn a_ring_tracks_the_current_seat_palette_without_root_colours() {
         const SECOND_SEAT: &str = "{ units: [
             { id: 1, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
         ] }";
         let mut app = rig(SECOND_SEAT);
         let red = Color::srgb(0.9, 0.1, 0.1);
         let blue = Color::srgb(0.1, 0.3, 0.9);
-        app.insert_resource(UiProfile::FleetOps);
+        app.insert_resource(UiProfile::Lcars);
         app.insert_resource(TeamColours(vec![("mpcolor01".into(), Color::WHITE), ("mpcolor02".into(), red)]));
         select(&mut app, &[1]);
         app.update();
@@ -1089,6 +1258,12 @@ mod tests {
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(ring).unwrap().0, material);
         assert_eq!(app.world().resource::<Assets<StandardMaterial>>().get(&material).unwrap().base_color, blue);
+
+        // The Fleet Operations look has no ring under a selected unit, not even where the marker's art is missing.
+        app.insert_resource(UiProfile::FleetOps);
+        app.update();
+        app.update();
+        assert_eq!(counts(&app).rings, 0);
     }
 
     #[test]

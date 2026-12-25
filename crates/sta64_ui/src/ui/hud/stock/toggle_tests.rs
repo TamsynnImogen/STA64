@@ -12,11 +12,11 @@ use sta_sim::{EntityId, Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 use super::commands::{CommandHotkey, NativeCommand, NativeCommands};
 use super::*;
 use crate::input::input_map::InputMap;
-use crate::input::keys::{Action, KeyBindings};
-use crate::input::orders::OrderTargets;
+use crate::shared::keys::{Action, KeyBindings};
+use crate::shared::selection::OrderTargets;
 use crate::sim_link::{CommandQueue, OrderIssued, Selection, SelectionChanged};
 use crate::ui::hud::HudState;
-use crate::ui::notices::Notice;
+use crate::shared::notices::Notice;
 use crate::ui::theme::ButtonClicked;
 
 const ME: PlayerId = PlayerId(1);
@@ -78,7 +78,7 @@ pub(super) fn app(f: HudFeed, native: NativeCommands) -> App {
         .add_message::<ButtonClicked>()
         .add_message::<SelectionChanged>()
         .insert_resource(f)
-        .insert_resource(StockState { native, loaded: true, profile: Some(UiProfile::Armada2), ..Default::default() })
+        .insert_resource(StockState { native, loaded: true, profile: Some(crate::shared::ui_profile::UiProfile::Armada2), ..Default::default() })
         .init_resource::<HudState>()
         .init_resource::<CommandQueue>()
         .init_resource::<OrderTargets>()
@@ -132,7 +132,7 @@ fn a_toggle_command_pressed_while_active_gives_its_off_order() {
 
 #[test]
 fn the_transport_button_is_active_while_a_selected_unit_transports_in_the_armada_two_family() {
-    let state = StockState { native: native(true, false, None), loaded: true, profile: Some(UiProfile::Armada2), ..Default::default() };
+    let state = StockState { native: native(true, false, None), loaded: true, profile: Some(crate::shared::ui_profile::UiProfile::Armada2), ..Default::default() };
     assert!(toggles::transport_active(Some(&state), &feed(Profile::Sta2Classic, &[1, 2], &[1], &[])), "any one transporting");
     assert!(!toggles::transport_active(Some(&state), &feed(Profile::Sta2Classic, &[1], &[], &[])));
     assert!(!toggles::transport_active(Some(&state), &feed(Profile::Sta1Classic, &[1], &[1], &[])), "Armada I keeps its own rule");
@@ -142,7 +142,7 @@ fn the_transport_button_is_active_while_a_selected_unit_transports_in_the_armada
 #[test]
 fn the_hotkey_table_resolves_known_labels_and_skips_the_rest() {
     let pairs = [("recrew", "tt_crew"), ("zz_unknown_label", "tt_fix"), ("repair", "tt_fix"), ("attack", "tt_hit"), ("transport", "tt_gone")];
-    let state = StockState { native: native(false, false, Some(&pairs)), loaded: true, profile: Some(UiProfile::Armada2), ..Default::default() };
+    let state = StockState { native: native(false, false, Some(&pairs)), loaded: true, profile: Some(crate::shared::ui_profile::UiProfile::Armada2), ..Default::default() };
     let bindings = KeyBindings::default();
     let key = |action, act| toggles::TableKey { action: Some(action), trigger: toggles::Trigger::Action(action), act };
     assert_eq!(toggles::hotkey_acts(Some(&state), &bindings), Some(vec![
@@ -150,7 +150,7 @@ fn the_hotkey_table_resolves_known_labels_and_skips_the_rest() {
         key(Action::Repair, Act::NativeOrder("tt_fix".into())),
         key(Action::Attack, Act::Target(TargetMode::Attack)),
     ]));
-    let a1 = StockState { profile: Some(UiProfile::Armada1), ..state };
+    let a1 = StockState { profile: Some(crate::shared::ui_profile::UiProfile::Armada1), ..state };
     assert_eq!(toggles::hotkey_acts(Some(&a1), &bindings), None);
     assert_eq!(toggles::hotkey_acts(None, &bindings), None);
 }

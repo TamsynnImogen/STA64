@@ -15,12 +15,11 @@ use sta_sim::production::view::{ProductionView, ResearchBlock};
 use sta_sim::view::Relation;
 use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, UnitView, WorldView};
 
-use crate::ui::i18n::{tr, trf, tooltip_key};
+use crate::shared::i18n::{tr, trf, tooltip_key};
 use super::layout::{GRID_COLS, GRID_ROWS, InfoHeight};
 use super::commands;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::craft_names;
+use crate::shared::craft_names;
 #[path = "module_yard.rs"]
 pub(super) mod module_yard;
 pub use module_yard::ModulePage;
@@ -39,7 +38,7 @@ pub struct HudFeed {
     /// Queues and production eligibility from the same tick as `view`.
     pub production: Vec<ProductionView>,
     /// The names the map gave its objects (host-only, see [`super::instance_names`]).
-    pub names: super::instance_names::InstanceNames,
+    pub names: crate::shared::instance_names::InstanceNames,
     /// The game's string table in the installed language, for the unit names the HUD shows (empty: names
     /// show as the definition writes them).
     pub texts: Arc<sta_content::strings::StringTable>,
@@ -55,7 +54,7 @@ impl HudFeed {
     /// The selected units still in the world, in selection order.
     pub fn selected_units(&self) -> Vec<&UnitView> {
         self.selected.iter().filter_map(|&id| self.view.unit(id))
-            .filter(|u| crate::input::select::selectable(u)).collect()
+            .filter(|u| crate::shared::selection::selectable(u)).collect()
     }
 
     fn player_race(&self) -> &str {
@@ -2355,7 +2354,7 @@ mod tests {
             assert_eq!(opener.tip, if expected_label == "RESEARCH" { "Research menu" } else { "Build" }, "{odf}");
             assert_eq!(opener.sprite_names, [expected_sprite], "{odf}");
             if expected_label == "RESEARCH" {
-                let strings = crate::ui::i18n::Strings::from_game("english", r#""GUI_CP_RESEARCH_TOOLTIP", "Native short", "GUI_CP_RESEARCH_VTOOLTIP", "Native verbose","#);
+                let strings = crate::shared::i18n::Strings::from_game("english", r#""GUI_CP_RESEARCH_TOOLTIP", "Native short", "GUI_CP_RESEARCH_VTOOLTIP", "Native verbose","#);
                 assert_eq!(strings.tooltip_text(&opener.tip), "Native short");
                 assert_eq!(strings.tooltip_text(opener.verbose.as_deref().unwrap()), "Native verbose");
             }
@@ -3661,7 +3660,7 @@ mod tests {
         assert_eq!(openers(&f), [(0, vec!["b_evolve".to_string()])]);
         let b = grid(&f, Page::Top).into_iter().find(|b| b.act == Act::OpenBuild).unwrap();
         assert_eq!((b.label.as_str(), b.tip.as_str(), b.verbose.as_deref()), ("EVOLVE", "Evolve menu", Some("Open the evolve menu.")));
-        let strings = crate::ui::i18n::Strings::from_game("english", r#""GUI_CP_EVOLVE_TOOLTIP", "s", "GUI_CP_EVOLVE_VTOOLTIP", "v","#);
+        let strings = crate::shared::i18n::Strings::from_game("english", r#""GUI_CP_EVOLVE_TOOLTIP", "s", "GUI_CP_EVOLVE_VTOOLTIP", "v","#);
         assert_eq!((strings.tooltip_text(&b.tip), strings.tooltip_text(b.verbose.as_deref().unwrap())), ("s", "v"));
         assert!(grid(&f, Page::Build).iter().any(|b| matches!(b.act, Act::Build { .. })), "the same item page");
         // Research keeps winning (one button).
@@ -3833,7 +3832,7 @@ mod tests {
             .list("sprites")
             .into_iter()
             .filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("gui_") && f.ends_with(".spr")))
-            .map(|p| crate::ui::gui_sprites::read_table(&vfs, &p))
+            .map(|p| crate::render::gui_sprites::read_table(&vfs, &p))
             .collect();
         for name in ["b_build", "b_research", "b_evolve"] {
             assert!(tables.iter().any(|t| t.sprite(name).is_some() || t.sprite(&format!("{name}.0")).is_some()), "{name} resolves");

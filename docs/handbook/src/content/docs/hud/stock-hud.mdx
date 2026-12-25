@@ -7,6 +7,9 @@ sidebar:
 sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
   - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
+  - crates/sta64_render/src/render/overlays/readout.rs
+  - crates/sta64_render/src/render/overlays/marker.rs
+  - crates/sta64_render/src/render/overlays/extras.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64_ui/src/ui/hud/stock/layout.rs
   - crates/sta64_render/src/render/gui_sprites.rs
@@ -224,6 +227,24 @@ a craft carries several equivalent weapons, special or not, the first one in its
 counts for all of them: two such guns with different ranges both show the first one's ring.
 Give them different `buttonSlot`s to tell them apart. An enemy you no longer see has no ring. The rings of weapons are
 red, in Fleet Operations 3.x dark purple; no key changes the colours.
+
+### Bars, marker and group number over units
+
+When a unit on the map shows its status bars and its marks depends on the game
+the mod belongs to. A mod does not switch these rules; it can replace the art.
+
+| | Armada I | Armada II | Fleet Operations 3.x, 4 and Roots |
+|---|---|---|---|
+| Status bars | selected units | the unit under the pointer and the selected units of its team, after a second | selected units, the unit under the pointer at once, and the player's own damaged units |
+| Special-energy bar | no | yes | no |
+| Marker | flat, under selected units and the unit under the pointer | bubble around the unit | bracket on the unit under the pointer |
+| Control-group number | no | selected units and the unit under the pointer | selected units |
+
+In the Fleet Operations games only ships, stations and colony planets have bars:
+moons, asteroids and background planets show none. In Fleet Operations 4 and
+Roots, planets show neither bars nor bracket. The
+bracket is the sprite in the selection model of the player's race, or in the
+plain selection model where the race has none.
 
 ### Effect bar
 

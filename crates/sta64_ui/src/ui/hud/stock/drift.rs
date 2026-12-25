@@ -37,7 +37,7 @@ use sta_core::{TICK_HZ, Tick};
 
 use super::{StockBody, StockState, layout::StockLayout};
 use crate::ui::hud::{HudFeed, layout::R, model};
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::radar::RadarRoot;
 
 /// A rectangle in whole screen pixels, edges exclusive on the right and bottom.

@@ -14,9 +14,8 @@ use bevy::prelude::*;
 use sta_sim::SimEvent;
 use sta_sim::present::{Arg, Presentation};
 
-use super::{BridgeScreen, MovieFinished, MovieId, MovieIds, MovieOutcome, MovieTarget, PanelScreen, PlayMovie, StopMovie};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::movies::Requested;
+use super::{MovieIds, MovieTarget, PlayMovie, StopMovie};
+use crate::shared::movies::{BridgeScreen, MovieFinished, MovieId, MovieOutcome, PanelScreen, Requested};
 use crate::sim_link::SimMsg;
 
 /// Place a generic panel movie or an Armada I bridge clip. Armada I HUD

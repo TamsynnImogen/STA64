@@ -9,13 +9,13 @@ use sta_sim::command::{CommandKind, Order};
 use sta_sim::{EntityId, Vec3 as SimVec3};
 
 use super::Pointer;
-use super::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use super::select::{AimState, Targetable, own_selection, pickable, unit_under_where};
-use super::where_point::{WaypointPath, WherePoint, WhereRule};
+use super::where_point::{WherePoint, WhereRule};
+use crate::shared::selection::WaypointPath;
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::selection::OrderTargets;
+use crate::shared::selection::OrderTargets;
 
 /// The cursor, its ray and the camera projection this frame, shared by
 /// selection and orders. Filled by [`aim`]; tests set it.
@@ -44,7 +44,7 @@ type OrderPath<'w> = (
     Option<Res<'w, super::input_map::CancelControls>>,
     Option<ResMut<'w, super::input_map::WithheldStop>>,
     Option<Res<'w, super::input_map::StopControls>>,
-    Option<Res<'w, super::input_map::BuildKeys>>,
+    Option<Res<'w, crate::shared::keys::BuildKeys>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -58,7 +58,7 @@ pub(crate) fn order(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
     (pointer, hud, drag): OrderPointer,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
@@ -355,7 +355,7 @@ pub fn radar_order(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
     hud: Option<Res<crate::ui::hud::HudState>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
@@ -431,7 +431,7 @@ fn prune(view: &sta_sim::WorldView, targets: &mut OrderTargets, underway: &mut U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::select::target_seen;
+    use crate::shared::selection::target_seen;
     use sta_sim::command::LocalRouter;
     use crate::render::units::SelectRadius;
     use crate::sim_link::SimEntity;
@@ -567,7 +567,7 @@ mod tests {
         }
         for (seen, want_attack) in [(false, false), (true, true)] {
             let (mut app, [a, b, e]) = app();
-            app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+            app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
             let mut view = (**app.world().resource::<SimLink>().curr()).clone();
             view.visibility = vec![(PlayerId(0), [a, b].into_iter().chain(seen.then_some(e)).collect::<std::collections::BTreeSet<_>>().into_iter().collect())];
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
@@ -592,7 +592,7 @@ mod tests {
         }
         for (front_seen, attack) in [(false, true), (true, false)] {
             let (mut app, [a, b, e]) = app();
-            app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(0))));
+            app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
             let mut view = (**app.world().resource::<SimLink>().curr()).clone();
             view.visibility = vec![(PlayerId(0), if front_seen { vec![a, b, e] } else { vec![a, e] })];
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn rebinding_stop_moves_the_key() {
-        use super::super::keys::Action;
+        use crate::shared::keys::Action;
         let (mut app, [a, ..]) = app();
         app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Stop, KeyCode::KeyX);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyS);
@@ -775,7 +775,7 @@ mod tests {
         app.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
         // After the order point is placed, as in the input plugin (the minimap's warp move takes its height).
         app.add_message::<RadarClick>()
-            .init_resource::<crate::ui::presentation::CineractiveState>()
+            .init_resource::<crate::shared::run::CineractiveState>()
             .add_systems(Update, radar_order.after(super::super::where_point::track));
         (app, ids)
     }
@@ -1028,7 +1028,7 @@ mod tests {
             .init_resource::<CommandQueue>()
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
-            .init_resource::<crate::ui::presentation::CineractiveState>()
+            .init_resource::<crate::shared::run::CineractiveState>()
             .init_resource::<WherePoint>()
             .insert_resource(ContentRes(std::sync::Arc::new(able_to_warp(&db))))
             .insert_resource(Selection(vec![a]))
@@ -1146,13 +1146,13 @@ mod tests {
     fn a_minimap_click_issues_nothing_during_a_cutscene() {
         let (mut app, [a, ..]) = radar_app();
         let at = Vec2::new(2000.0, 700.0);
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         let (cmds, msgs) = radar_click(&mut app, at, SEC, true, &[]);
         assert!(cmds.is_empty() && msgs.is_empty(), "{cmds:?}");
         // After it the minimap orders again.
         app.update();
         app.update();
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let (cmds, _) = radar_click(&mut app, at, SEC, true, &[]);
         assert_eq!(cmds.len(), 1, "{a:?} orders again after it");
     }

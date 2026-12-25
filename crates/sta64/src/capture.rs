@@ -29,13 +29,13 @@ use sta_sim::view::UnitFlags;
 use sta_sim::EntityId;
 
 use crate::app::GameSet;
-use crate::input::hover::HoveredUnit;
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::selection::HoveredUnit;
+use crate::shared::keys::{Action, KeyBindings};
 use crate::input::orders::Aim;
-use crate::map::MainCamera;
+use crate::shared::camera::MainCamera;
 use crate::sim_link::{ContentRes, Selection, SimLink};
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::Orbit;
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::camera::Orbit;
 
 /// What a capture needs to know about the match that the link does not.
 #[derive(Resource, Debug, Clone)]

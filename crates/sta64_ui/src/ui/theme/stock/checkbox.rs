@@ -4,7 +4,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::{Focusable, Theme, WidgetState, kit_text};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 
 
 #[derive(Component, Debug, Clone, Copy)]

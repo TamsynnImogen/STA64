@@ -12,7 +12,8 @@ use sta_sim::{ContentKey, EffectBarKind, EffectBarRow, EntityId, UnitView};
 
 use super::super::{HudFeed, layout::R};
 use super::{StockState, node};
-use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
+use crate::ui::notices::Tooltip;
+use crate::render::gui_sprites::GuiImage;
 
 /// The bar holds ten icons; the rest are dropped without a sign.
 const SLOTS: usize = 10;
@@ -178,9 +179,9 @@ pub(super) fn spawn(
 /// alone, or with a verbose text the title, the string table's separator and the verbose text joined in one box (Fleet
 /// Operations hooks' tooltip helper, read from the hooks, static).
 fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
-    let tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(title)).stock_verbose_class_details();
+    let tooltip = Tooltip::new(crate::shared::i18n::tooltip_key(title)).stock_verbose_class_details();
     match verbose {
-        Some(verbose) => tooltip.verbose(crate::ui::i18n::tooltip_key(verbose)),
+        Some(verbose) => tooltip.verbose(crate::shared::i18n::tooltip_key(verbose)),
         None => tooltip,
     }
 }

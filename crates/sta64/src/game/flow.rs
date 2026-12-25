@@ -31,7 +31,8 @@ use sta_content::MapDef;
 use sta_sim::PlayerId;
 use sta_sim::setup::{Control, GameSetup};
 
-use super::{LocalRace, MatchOutcome, SkirmishCfg};
+use super::SkirmishCfg;
+use crate::shared::{local_player::LocalRace, outcome::MatchOutcome};
 use crate::app::{AppState, GameSet, UiStep};
 use crate::shared::run::{MatchFogLifted, MatchMap};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
@@ -40,11 +41,10 @@ use crate::frontend::scene::{MenuMap, MenuSceneConfig};
 use crate::frontend::screens::{ActiveMod, Browse, MapEntry, ModChosen, ModLaunchOptions, Screen, ScreenData, SelectedMod, SetupDraft, StartGame};
 use crate::map::{Catalogue, MapBrowser, MapSeat};
 use crate::sim_link::{CommandQueue, Selection, SimLink};
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::{mounted::Mounted, team_colours::TeamColours};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::run::{Flow, LeaveMatch, match_running};
+use crate::shared::run::{Flow, LeaveMatch};
 
 /// The match being started or played, from the setup screen.
 #[derive(Resource, Debug, Clone)]
@@ -193,7 +193,7 @@ pub(crate) fn invalidate_mount_caches(
         }
     }
     // A table from the old mount's map names entries of another palette.
-    commands.remove_resource::<crate::viewer::MapTeamColours>();
+    commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();
     reset(textures);
     reset(parts);
     reset(models);
@@ -376,10 +376,10 @@ pub(crate) fn drive_load(
 }
 
 /// F10 leaves the match at any time, unless a selected producer builds with that key; Enter or the game menu's key (Esc unless rebound) once it is decided.
-pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, function_keys: crate::input::input_map::FunctionKeys, outcome: MatchOutcome,
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, function_keys: crate::shared::keys::FunctionKeys, outcome: MatchOutcome,
     mut leave: MessageWriter<LeaveMatch>,
     log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
-    bindings: Option<Res<crate::input::keys::KeyBindings>>,
+    bindings: Option<Res<crate::shared::keys::KeyBindings>>,
 ) {
     if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
     let Some(keys) = keys.filter(|_| outcome.link.is_some()) else { return };
@@ -425,7 +425,7 @@ fn clear_match(
         commands.remove_resource::<MatchPaletteBackup>();
     }
     // The map's own team colours end with its match: the menu scene's ships take the palette's.
-    commands.remove_resource::<crate::viewer::MapTeamColours>();
+    commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();
     commands.remove_resource::<SimLink>();
     commands.remove_resource::<SkirmishCfg>();
     commands.remove_resource::<LocalRace>();
@@ -448,8 +448,8 @@ fn clear_match(
 /// control groups, move targets, the drag, the cursor aim, a placement or target waiting for a
 /// click, and the animation clock's pause.
 fn reset_input(
-    groups: Option<ResMut<crate::input::select::ControlGroups>>,
-    targets: Option<ResMut<crate::input::orders::OrderTargets>>,
+    groups: Option<ResMut<crate::shared::selection::ControlGroups>>,
+    targets: Option<ResMut<crate::shared::selection::OrderTargets>>,
     drag: Option<ResMut<crate::input::select::Drag>>,
     aim: Option<ResMut<crate::input::orders::Aim>>,
     hud: Option<ResMut<crate::ui::hud::HudState>>,
@@ -481,7 +481,7 @@ type MatchUi = Or<(With<crate::ui::hud::HudRoot>, With<crate::ui::radar::RadarRo
 /// The HUD and the radar belong to the match: hidden in the front end and the load.
 fn show_match_ui(
     state: Option<Res<State<AppState>>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     editor: Option<Res<crate::shared::run::EditorOpen>>,
     mut ui: Query<(&mut Visibility, Has<crate::ui::radar::RadarRoot>), MatchUi>,
 ) {
@@ -622,7 +622,7 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
 }
 
 type RemountIntro<'w> = (
-    Option<Res<'w, crate::media::IntroSettings>>,
+    Option<Res<'w, crate::shared::movies::IntroSettings>>,
     Option<ResMut<'w, crate::media::MovieIds>>,
     Option<ResMut<'w, Messages<crate::media::PlayMovie>>>,
 );

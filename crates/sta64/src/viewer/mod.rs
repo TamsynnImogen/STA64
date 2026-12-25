@@ -12,10 +12,9 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::{Orbit, OrbitButtons};
-pub use crate::shared::mounted::Mounted;
-pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
+use crate::shared::camera::{Orbit, OrbitButtons};
+use crate::shared::mounted::Mounted;
+use crate::shared::team_colours::TeamColours;
 
 #[derive(Resource)]
 pub struct Browser {
@@ -68,7 +67,7 @@ impl Plugin for ViewerPlugin {
                     model_scene::animate,
                     crate::render::anim::play_idle,
                     crate::render::anim::play_events,
-                    sprites::animate.before(crate::render::fx::specials::apply_fade).before(crate::ui::hud::ghost::tint_ghost),
+                    sprites::animate.before(crate::render::fx::specials::apply_fade).before(crate::render::ghost::tint_ghost),
                     sprites::face_camera,
                     crate::render::particles::simulate,
                     crate::render::particles::draw,
@@ -325,12 +324,12 @@ pub fn orbit_camera(
     scroll: Res<AccumulatedMouseScroll>,
     config: Option<Res<OrbitButtons>>,
     limits: Option<Res<crate::map::CameraLimits>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut q: Query<(&mut Orbit, &mut Transform)>,
 ) {
     // In a match the zoom is limited here, before the camera is placed: limiting it a frame
     // later (in the map's pan) made the view jump out and back at the overview heights.
-    let limits = limits.filter(|_| !crate::ui::presentation::cutscene_running(cine));
+    let limits = limits.filter(|_| !crate::shared::run::cutscene_running(cine));
     let cfg = config.map(|c| *c).unwrap_or(OrbitButtons {
         rotate: MouseButton::Left,
         pan: Some(MouseButton::Right),

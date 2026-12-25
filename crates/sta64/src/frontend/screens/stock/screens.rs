@@ -15,12 +15,12 @@ use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
 use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot};
-use crate::frontend::screens::{Act, Col, OptionsPage, Screen};
-use crate::ui::i18n::{tr, trf};
+use crate::frontend::screens::{Act, Col, Screen};
+use crate::ui::options::OptionsPage;
+use crate::shared::i18n::{tr, trf};
 use crate::ui::options::{options_node, options_page};
-use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label};
-// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
-pub use crate::ui::options::options_body;
+use crate::ui::theme::{disabled_button, dropdown, kit_button, kit_text, label};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A control placed by the layout: which slot, so tests and systems find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub(crate) enum CaptionBox {
 
 pub(crate) fn fit_captions(
     boxes: Query<(Ref<ComputedNode>, &Children, &CaptionBox)>,
-    mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::ui::sprite_font::SpriteText>>,
+    mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::render::sprite_font::SpriteText>>,
 ) {
     for (area, children, style) in &boxes {
         let mut space = area.content_box().size();
@@ -946,7 +946,7 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
             let mut bt = at_height(t, r.height());
             bt.caps_buttons = false;
             bt.text_size = (r.height() * 0.54).clamp(11.0, t.text_size);
-            put(p, Slot::OptionsEntry(i), r, (kit_button(&bt, &label, r.width()), crate::frontend::shell_art::ShellButton::Main, act));
+            put(p, Slot::OptionsEntry(i), r, (kit_button(&bt, &label, r.width()), crate::ui::shell_art::ShellButton::Main, act));
         }
         Screen::Main
     };
@@ -957,7 +957,7 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
     back_theme.text_size = (back_rect.height() * 0.46).clamp(10.0, t.text_size);
     put(p, Slot::OptionsBack, back_rect, (
         kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back_rect.width()),
-        crate::frontend::shell_art::ShellButton::OptionsBack,
+        crate::ui::shell_art::ShellButton::OptionsBack,
         Act::Goto(back),
     ));
 }

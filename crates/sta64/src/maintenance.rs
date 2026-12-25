@@ -1,10 +1,6 @@
 //! Packaged desktop bridge. No supervisor dependency in Android or bench runs.
-use crate::{
-    app::{AppState, LaunchConfig},
-    frontend::screens::{ActiveMod, Screen, ScreenData, Settings},
-    game::flow::ActiveMatch,
-    ui::ingame_menu::InGameMenu,
-};
+use crate::{app::{AppState, LaunchConfig}, frontend::screens::{ActiveMod, Screen, ScreenData}, game::flow::ActiveMatch};
+use crate::shared::{settings::Settings, run::InGameMenu};
 use bevy::prelude::*;
 use serde_json::json;
 use std::{
@@ -73,7 +69,7 @@ pub fn launch(cfg: &LaunchConfig) -> Option<File> {
         return Some(file);
     }
     let program = helper()?;
-    let root = crate::platform::data_dir()?.join("maintenance");
+    let root = crate::shared::user_dirs::data_dir()?.join("maintenance");
     if !program.is_file() || fs::create_dir_all(&root).is_err() {
         return None;
     }

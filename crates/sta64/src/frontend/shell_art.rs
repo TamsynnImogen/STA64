@@ -9,12 +9,19 @@ use bevy::ui::widget::NodeImageMode;
 use sta_assets::Rgba;
 use sta_vfs::Vfs;
 
-use crate::frontend::screens::{Col, OptionsPage, Screen, ScreenRoot, ScreensConfig, stock::{Placed, ScreenLayout, SeatDrop, Slot, StockBoxNode}};
-use crate::ui::{gui_sprites::GuiButton, profile::UiProfile, theme::{DropdownSkin, Fill, Slider, Theme, UiButton, WidgetState}};
-use crate::viewer::Mounted;
+use crate::frontend::screens::{
+    Col, Screen, ScreenRoot, ScreensConfig, stock::{Placed, ScreenLayout, SeatDrop, Slot, StockBoxNode},
+};
+use crate::ui::options::OptionsPage;
+use crate::ui::theme::{DropdownSkin, Fill, Slider, Theme};
+use crate::render::gui_sprites::GuiButton;
+use crate::shared::{ui_profile::UiProfile, widgets::{UiButton, WidgetState}};
+use crate::shared::mounted::Mounted;
 
-// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
-pub(crate) use crate::ui::shell_art::{A1_LOAD_PICTURE, OPTIONS_PICTURE, BackdropImage, ShellArt, ShellButton, ShellButtonImage, ShellStyle, apply_shell_key, load_button, read, upload};
+use crate::ui::shell_art::{
+    A1_LOAD_PICTURE, OPTIONS_PICTURE, BackdropImage, ShellArt, ShellButton, ShellButtonImage, ShellStyle,
+    apply_shell_key, load_button, read, upload,
+};
 #[cfg(test)]
 use crate::ui::shell_art::decode;
 
@@ -213,8 +220,8 @@ pub(crate) struct A1SpriteButton(pub [&'static str; 3]);
 /// Tracks the active looping hover Bink(s) for stock Armada II shell buttons.
 #[derive(Resource, Default)]
 pub(crate) struct A2HoverBikState {
-    primary: Option<(Entity, &'static str, crate::media::MovieId, Handle<Image>)>,
-    emblem: Option<(&'static str, crate::media::MovieId, Handle<Image>)>,
+    primary: Option<(Entity, &'static str, crate::shared::movies::MovieId, Handle<Image>)>,
+    emblem: Option<(&'static str, crate::shared::movies::MovieId, Handle<Image>)>,
 }
 
 /// Graphics selectors whose stock ComboBox uses the medium shared button art.
@@ -1100,7 +1107,8 @@ pub(crate) fn paint_buttons(
 
 #[cfg(test)]
 mod tests {
-    use super::{ADVANCED_PICTURE, MAIN_PICTURE, OPTIONS_PICTURE, STOCK_A2_MISSION_LIST_PICTURE, apply_shell_key, backdrop_opacity, decode};
+    use super::{ADVANCED_PICTURE, MAIN_PICTURE, STOCK_A2_MISSION_LIST_PICTURE, backdrop_opacity, decode};
+    use crate::ui::shell_art::{OPTIONS_PICTURE, apply_shell_key};
     use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
     use std::io::Cursor;
 
@@ -1158,7 +1166,8 @@ mod tests {
 
     #[test]
     fn fleet_ops_prefers_dedicated_screen_backdrops_and_main_button_art() {
-        use crate::frontend::screens::{OptionsPage, Screen};
+        use crate::frontend::screens::Screen;
+        use crate::ui::options::OptionsPage;
         assert_eq!(
             super::backdrop_stems(Screen::SettingsPage(OptionsPage::Graphics), true),
             &[super::FO_GRAPHICS_PICTURE, OPTIONS_PICTURE]
@@ -1184,18 +1193,17 @@ mod tests {
             super::backdrop_stems(Screen::MapEditorPicker, true),
             &[super::FO_MAP_EDITOR_PICTURE, super::MAP_PICKER_PICTURE]
         );
-        assert!(super::ShellButton::Main.fo_stems().is_some());
+        assert!(crate::ui::shell_art::ShellButton::Main.fo_stems().is_some());
     }
 
     #[test]
     fn a2_hover_bik_starts_looping_primary_and_emblem_on_hover_and_stops_on_unhover() {
         use bevy::prelude::*;
         use crate::media::{MovieIds, MovieTarget, PlayMovie, StopMovie};
-        use crate::ui::theme::{KitFocus, WidgetState};
-        use super::{
-            A2HoverBik, A2HoverBikOverlay, A2HoverBikState, A2SingleEmblemOverlay, ShellArt,
-            sync_a2_hover_biks,
-        };
+        use crate::ui::theme::KitFocus;
+        use crate::shared::widgets::WidgetState;
+        use super::{A2HoverBik, A2HoverBikOverlay, A2HoverBikState, A2SingleEmblemOverlay, sync_a2_hover_biks};
+        use crate::ui::shell_art::ShellArt;
 
         let mut app = App::new();
         app.insert_resource(ShellArt { enabled: true, overlay_mount: false, ..default() })

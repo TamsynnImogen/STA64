@@ -47,10 +47,10 @@
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
 //!
-//! While a script's cineractive is on ([`crate::ui::presentation::CineractiveState`]) all of
+//! While a script's cineractive is on ([`crate::shared::run::CineractiveState`]) all of
 //! these are dropped, not queued; scripted voice lines are unaffected.
 //!
-//! Race: [`sync_race`] passes on the race the local player chose ([`crate::game::LocalRace`]),
+//! Race: [`sync_race`] passes on the race the local player chose ([`crate::shared::local_player::LocalRace`]),
 //! else the race most of its units belong to ([`sta_content::dominant_race`]), when it changes.
 //! It applies to every event-named sound, so advisor lines of AUD-02 and AUD-04 follow it too.
 
@@ -66,7 +66,7 @@ use sta_sim::{EntityId, PlayerId};
 
 use super::{Resolver, pause_warning, play_sounds};
 use crate::app::GameSet;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, OrderIssued, OrderKind, PlaySound, Selection, SelectionChanged, SimLink, SimMsg, StopSounds};
 
 /// Event names for alerts, which no ODF carries.
@@ -708,7 +708,7 @@ fn sync_race(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
-    chosen: Option<Res<crate::game::LocalRace>>,
+    chosen: Option<Res<crate::shared::local_player::LocalRace>>,
     mut resolver: ResMut<Resolver>,
     mut st: ResMut<VoiceState>,
     mut sent: Local<Option<Option<String>>>,
@@ -791,14 +791,14 @@ fn run_voices(
     mut selected: MessageReader<SelectionChanged>,
     mut orders: MessageReader<OrderIssued>,
     mut sim: MessageReader<SimMsg>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::shared::movies::MoviesPlaying>>),
     mut was_cutscene: Local<bool>,
     mut st: ResMut<VoiceState>,
     mut out: MessageWriter<PlaySound>,
     mut stop: MessageWriter<StopSounds>,
 ) {
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     // A line of ours still playing when the cutscene starts is cut. Only `Bus::Voice`'s static
     // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::Ui` and a movie's
     // sound is a stream the mixer does not list, so neither is touched.
@@ -2330,7 +2330,7 @@ mod tests {
             hit(200, 1)
         );
         let mut r = rig(&tl);
-        r.app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        r.app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         // The start edge cuts a speech line still playing: one stop of the voice bus, once.
         r.app.update();
         let stops = r.log.drain().into_iter().filter(|c| matches!(c, Call::StopBus { bus: Bus::Voice })).count();
@@ -2348,7 +2348,7 @@ mod tests {
         r.app.update();
         assert!(r.log.drain().iter().any(|c| matches!(c, Call::Play { name, .. } if name == "Narration")));
         // Control returns: the dropped base alert is not replayed, a new event announces.
-        r.app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        r.app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let mut after = Vec::new();
         for _ in 0..150 {
             after.extend(r.frame());
@@ -2558,7 +2558,7 @@ mod tests {
     fn the_chosen_race_wins_over_the_units_and_enemies_do_not_speak() {
         let mut r = rig(WORLD);
         // Federation (the units say so); the player chose Romulan.
-        r.app.world_mut().insert_resource(crate::game::LocalRace { name: "romulan".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None });
+        r.app.world_mut().insert_resource(crate::shared::local_player::LocalRace { name: "romulan".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None });
         r.frame();
         assert_eq!(*r.races.lock().unwrap(), [Some("federation".to_owned()), Some("romulan".to_owned())]);
         // An enemy warbird being selected is silent; an own unit speaks.

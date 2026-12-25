@@ -8,7 +8,7 @@
 //! - the five colours are read once from the shared button ODF; a colour in a command ODF has no effect;
 //! - a colour the file leaves out keeps the engine's own default, a grey per state ([`ENGINE_DEFAULTS`]); a value
 //!   is read as up to three numbers, a part the value does not give is zero, and a part outside 0..1 is used as
-//!   written (STA64 clamps the product per channel, [`crate::ui::gui_sprites::display_multiply`]);
+//!   written (STA64 clamps the product per channel, [`crate::render::gui_sprites::display_multiply`]);
 //! - the face takes the colour of the first state that applies: disabled, pressed, active (an armed command, a lit
 //!   special), mouse over, normal;
 //! - the colour multiplies the picture in display values (a vertex colour), see [`DisplayTint`];
@@ -22,7 +22,7 @@
 
 use bevy::prelude::*;
 
-use crate::ui::gui_sprites::DisplayTint;
+use crate::render::gui_sprites::DisplayTint;
 use crate::shared::mounted::Mounted;
 
 /// A standard button of the original: its face takes the shared button ODF's colours ([`FaceTint`]).
@@ -151,7 +151,7 @@ impl Plugin for ButtonFacePlugin {
                 .chain()
                 .in_set(crate::app::GameSet::Ui)
                 .after(crate::ui::theme::WidgetPaint)
-                .before(crate::ui::gui_sprites::paint),
+                .before(crate::render::gui_sprites::paint),
         );
     }
 }

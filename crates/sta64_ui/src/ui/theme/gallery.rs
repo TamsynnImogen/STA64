@@ -6,8 +6,8 @@ use bevy::ecs::spawn::SpawnWith;
 use bevy::prelude::*;
 
 use super::{Theme, ThemePlugin, stock, widgets::*};
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{FontRole, SpriteTextStyle, sprite_text_styled};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{FontRole, SpriteTextStyle, sprite_text_styled};
 
 #[derive(Component)]
 pub struct GalleryRoot;

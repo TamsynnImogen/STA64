@@ -14,7 +14,7 @@ use crate::render::textures::TextureCache;
 use crate::render::units::{UnitModels, attach_models, pick_bodies, sync_units, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimEntity};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): a skirmish
 /// with a miner near a resource node. Every resource node the local seat sees is drawn from the

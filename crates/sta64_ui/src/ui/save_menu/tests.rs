@@ -8,8 +8,9 @@ use bevy::state::app::StatesPlugin;
 use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
 use crate::app::configure_sets;
-use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, OpenInGameMenu};
-use crate::ui::sprite_font::SpriteText;
+use crate::ui::ingame_menu::{InGameMenuPlugin, MenuAct, OpenInGameMenu};
+use crate::shared::run::InGameMenu;
+use crate::render::sprite_font::SpriteText;
 use crate::shared::widgets::WidgetState;
 
 fn settle(app: &mut App, frames: usize) {
@@ -230,7 +231,7 @@ fn the_installs_caption_keys_win_over_the_screens_own_text() {
     .unwrap();
     let mut vfs = sta_vfs::Vfs::default();
     vfs.push_dir("authored".into(), dir.clone()).unwrap();
-    let strings = Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     assert_eq!(caption(Some(&strings), "load_game", "Load game"), "Authored load");
     assert_eq!(caption(Some(&strings), "no_such_key", "Own text"), "Own text", "the screen's own text where the install has no key");
     let refused = entry("a.stasave", Some("another version"));

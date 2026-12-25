@@ -15,7 +15,8 @@
 //! The one thing that can take time is the opener itself (a device open, on the main
 //! thread), and it runs at most once per backoff step.
 
-use super::mixer::{AudioBackend, MixBus, Sound, StreamFault};
+use super::mixer::{AudioBackend, Sound, StreamFault};
+use crate::shared::sound::MixBus;
 use super::null::{CallLog, NullAudio};
 use crate::media::PcmStream;
 use crate::sim_link::Bus;
@@ -563,7 +564,7 @@ mod tests {
             r.play(&snd("sfx", 1), Bus::Sfx, None);
             r.advance(0.016);
         }
-        r.set_bus_volume(MixBus::Sfx, 0.5);
+        r.set_bus_volume(crate::shared::sound::MixBus::Sfx, 0.5);
         assert_eq!(r.lines_logged, 6);
         // The next retry (device is back) recovers.
         run(&mut r, 70.0, 0.5);
@@ -589,8 +590,8 @@ mod tests {
     fn recovery_restores_volumes_listener_and_music() {
         let w = Rc::new(RefCell::new(World::default()));
         let mut r = make(&w);
-        r.set_bus_volume(MixBus::Master, 0.4);
-        r.set_bus_volume(MixBus::Music, 0.2);
+        r.set_bus_volume(crate::shared::sound::MixBus::Master, 0.4);
+        r.set_bus_volume(crate::shared::sound::MixBus::Music, 0.2);
         r.set_listener([1.0; 3], [1.0, 0.0, 0.0]);
         r.play(&snd("theme", 30), Bus::Music, None);
         r.play(&snd("zap", 1), Bus::Sfx, None);
@@ -599,8 +600,8 @@ mod tests {
         assert_eq!(r.state(), State::Live);
         let w = w.borrow();
         let on_new: Vec<_> = w.volumes.iter().filter(|v| v.0 == 2).collect();
-        assert!(on_new.iter().any(|v| v.1 == MixBus::Master && v.2 == 0.4));
-        assert!(on_new.iter().any(|v| v.1 == MixBus::Music && v.2 == 0.2));
+        assert!(on_new.iter().any(|v| v.1 == crate::shared::sound::MixBus::Master && v.2 == 0.4));
+        assert!(on_new.iter().any(|v| v.1 == crate::shared::sound::MixBus::Music && v.2 == 0.2));
         // The music restarts; the short effect is not replayed.
         assert!(w.plays.iter().any(|p| p.0 == 2 && p.1 == "theme"));
         assert!(!w.plays.iter().any(|p| p.0 == 2 && p.1 == "zap"));

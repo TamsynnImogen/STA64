@@ -5,8 +5,9 @@
 use bevy::prelude::*;
 
 use super::{Theme, WidgetState, kit_text};
-use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::{ButtonText, Toggle, UiButton};
+use crate::render::sprite_font::SpriteText;
+use crate::ui::theme::{ButtonText, Toggle};
+use crate::shared::widgets::UiButton;
 
 /// Marks a pill label the kit colours with `kit_text_on`.
 #[derive(Component, Debug, Clone, Copy)]

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use crate::shared::settings::{SettingKey, Settings};
 use crate::render::post::PostFx;
 use crate::render::quality::RenderQuality;
-use crate::render::render_scale::RenderScale;
+use crate::shared::settings::RenderScale;
 
 pub struct GraphicsPlugin;
 
@@ -229,18 +229,18 @@ mod tests {
     #[test]
     fn the_render_scale_choice_applies_and_automatic_restores_the_startup_one() {
         let mut app = app();
-        app.insert_resource(RenderScale::Percent(75));
+        app.insert_resource(crate::shared::settings::RenderScale::Percent(75));
         app.update();
-        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(75), "untouched: the startup choice");
-        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Percent(50);
+        assert_eq!(*app.world().resource::<RenderScale>(), crate::shared::settings::RenderScale::Percent(75), "untouched: the startup choice");
+        app.world_mut().resource_mut::<Settings>().render_scale = crate::shared::settings::RenderScale::Percent(50);
         app.update();
-        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(50));
-        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Percent(100);
+        assert_eq!(*app.world().resource::<RenderScale>(), crate::shared::settings::RenderScale::Percent(50));
+        app.world_mut().resource_mut::<Settings>().render_scale = crate::shared::settings::RenderScale::Percent(100);
         app.update();
-        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(100));
-        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Automatic;
+        assert_eq!(*app.world().resource::<RenderScale>(), crate::shared::settings::RenderScale::Percent(100));
+        app.world_mut().resource_mut::<Settings>().render_scale = crate::shared::settings::RenderScale::Automatic;
         app.update();
-        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(75));
+        assert_eq!(*app.world().resource::<RenderScale>(), crate::shared::settings::RenderScale::Percent(75));
     }
 
     #[test]

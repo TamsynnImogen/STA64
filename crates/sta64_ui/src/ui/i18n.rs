@@ -3,8 +3,9 @@
 
 use bevy::prelude::*;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::i18n::{Language, Strings, tooltip_key, tr, trf};
+use crate::shared::i18n::{Language, Strings};
+#[cfg(test)]
+use crate::shared::i18n::tr;
 
 /// Reloads the table when [`Language`] or the mounted install changes.
 /// With no install the table stays empty.

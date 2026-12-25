@@ -26,14 +26,14 @@ use sta_sim::specials::specials_in_view;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, UnitView};
 
-use super::super::ghost::{Ghost, PinnedBlueprint};
+use crate::render::ghost::{Ghost, PinnedBlueprint};
 use super::super::model::{selected_special_weapon, tech_state};
 use super::super::panels::GridCell;
 use super::super::readouts::{Readout, ReadoutTarget};
 use super::super::{Act, HudFeed, TargetMode};
 use super::info::{SENSORS, WEAPONS};
 use super::weapon_icons::{WeaponIcon, tech_locked};
-use crate::input::select::target_seen;
+use crate::shared::selection::target_seen;
 use crate::render::units::to_bevy;
 use crate::sim_link::SimEntities;
 use crate::ui::notices::TipHover;

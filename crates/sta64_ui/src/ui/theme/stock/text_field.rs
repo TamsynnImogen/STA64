@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 use super::focus::{KitFocus, KitKey};
 use super::{Focusable, Theme, WidgetState, kit_text};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextFilter {

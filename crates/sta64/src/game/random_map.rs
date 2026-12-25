@@ -85,6 +85,6 @@ pub(crate) fn preview(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, value: u32) -
     let seed = Seed { value, generation };
     let bzn = build(vfs, index, db, seed, &table, gaussian.as_ref());
     let mut map = MapDef::convert_bzn_named_in(&bzn, &seed.name(), db, vfs, index).map;
-    map.label = Some(crate::ui::i18n::tr("Random Map"));
+    map.label = Some(crate::shared::i18n::tr("Random Map"));
     map
 }

@@ -9,7 +9,7 @@ use crate::shared::camera::{CinematicCamera, Orbit};
 use crate::shared::keys::{Action, KeyBindings};
 use crate::shared::run::CineractiveState;
 use crate::sim_link::{CommandQueue, Selection, SimLink, radar_trace::Trace};
-use crate::input::camera_tactical::TacticalView;
+use crate::shared::camera::TacticalView;
 use crate::ui::radar::RadarClick;
 
 pub(super) fn install(app: &mut App) {

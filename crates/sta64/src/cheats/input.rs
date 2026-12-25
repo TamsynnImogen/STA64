@@ -7,14 +7,12 @@ use bevy::prelude::*;
 
 use crate::frontend::scene::MenuScene;
 use crate::game::mission_host::MissionHandle;
-use crate::game::net_match::{ChatTarget, NetGame};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::text_entry::{CheatInput, game_input_free};
-use crate::shared::text_entry::TextEntryKeys;
+use crate::game::net_match::NetGame;
+use crate::shared::text_entry::{ChatTarget, CheatInput, game_input_free, TextEntryKeys};
 use crate::sim_link::SimLink;
-use crate::ui::ingame_menu::InGameMenu;
+use crate::shared::run::InGameMenu;
 use crate::ui::presentation::ObjectivesView;
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{KitFocus, Theme, kit_text};
 
 const MAX_CHARS: usize = 128;
@@ -60,9 +58,9 @@ pub(crate) fn handle_input(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     scroll: Option<ResMut<AccumulatedMouseScroll>>,
     wheel: Option<ResMut<Messages<MouseWheel>>>,
-    flow: Option<Res<crate::game::flow::Flow>>,
+    flow: Option<Res<crate::shared::run::Flow>>,
     state: Option<Res<State<crate::app::AppState>>>,
-    lifecycle: Option<Res<crate::platform::LifecycleGate>>,
+    lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
     mission: Option<Res<MissionHandle>>,
     objectives: Option<Res<ObjectivesView>>,
 ) {

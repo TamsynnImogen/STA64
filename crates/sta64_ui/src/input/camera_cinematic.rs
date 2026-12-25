@@ -43,9 +43,7 @@ use crate::sim_link::{SimLink, SimMsg};
 use crate::ui::presentation::{ScriptReply, Unhandled};
 use crate::shared::camera::Orbit;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::camera::{CinematicCamera, Pose, camera_translation, pose_looking};
-use crate::shared::camera::Place;
+use crate::shared::camera::{CinematicCamera, Pose, camera_translation, pose_looking, Place};
 
 /// The map's named paths in game space, file order (the mission's `A2.paths` / `A1` paths).
 #[derive(Resource, Default, Debug, Clone)]

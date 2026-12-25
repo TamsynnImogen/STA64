@@ -18,14 +18,11 @@ use super::{
     panels::HudRoot,
     stock::{StockState, layout::StockLayout},
 };
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::CommandQueue;
-use crate::ui::{
-    gui_sprites::{GuiButton, GuiButtonLabel},
-    i18n::tr,
-    notices::Tooltip,
-    theme::{ButtonClicked, Theme, UiButton, WidgetState, label},
-};
+use crate::ui::{notices::Tooltip, theme::{ButtonClicked, Theme, label}};
+use crate::render::gui_sprites::{GuiButton, GuiButtonLabel};
+use crate::shared::{i18n::tr, widgets::{UiButton, WidgetState}};
 
 #[derive(Component)]
 pub(super) struct Dialog;
@@ -131,14 +128,14 @@ pub(super) fn refresh(
     theme: Res<Theme>,
     stock: Option<Res<StockState>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
-    menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut state: ResMut<ChoiceState>,
 ) {
     let available = local.and_then(|local| local.0) == Some(feed.player)
         && scene.is_none()
-        && crate::ui::ingame_menu::menu_closed(menu)
-        && !crate::ui::presentation::cutscene_running(cine);
+        && crate::shared::run::menu_closed(menu)
+        && !crate::shared::run::cutscene_running(cine);
     let next = if available && root.single().is_ok() {
         starter(&feed)
     } else {
@@ -193,7 +190,7 @@ pub(super) fn refresh(
                     r.w,
                     r.h,
                 )),
-                crate::ui::gui_sprites::GuiImage::new(piece.name).with_frame(piece.frame),
+                crate::render::gui_sprites::GuiImage::new(piece.name).with_frame(piece.frame),
                 Pickable::IGNORE,
                 ChildOf(dialog),
             ));
@@ -406,7 +403,7 @@ mod tests {
                     sim.step(&[]);
                 }
                 let mut app = App::new();
-                app.insert_resource(crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps))
+                app.insert_resource(crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::FleetOps))
                     .insert_resource(HudFeed {
                         content: Some(db.clone()),
                         view: sim.view(),

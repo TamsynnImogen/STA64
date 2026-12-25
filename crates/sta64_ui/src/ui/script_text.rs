@@ -30,9 +30,9 @@ use sta_sim::SimEvent;
 use sta_sim::present::Presentation;
 
 use crate::sim_link::{SimLink, SimMsg};
-use crate::ui::i18n::Strings;
+use crate::shared::i18n::Strings;
 use crate::ui::presentation::TITLES_Z;
-use crate::ui::sprite_font::{Align, SpriteTextStyle, sprite_text_styled};
+use crate::render::sprite_font::{Align, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{Theme, font_role};
 
 /// The canvas a script's text points are on, stretched over the window per axis: the GUI canvas the
@@ -220,7 +220,7 @@ fn draw(
     link: Option<Res<SimLink>>,
     mut text: ResMut<ScriptText>,
     layer: Query<(Entity, Option<&Children>), With<ScriptTextLayer>>,
-    mut drawn: Query<(&LineText, &mut crate::ui::sprite_font::SpriteText)>,
+    mut drawn: Query<(&LineText, &mut crate::render::sprite_font::SpriteText)>,
 ) {
     let now = game_seconds(link.as_deref());
     let key = (text.lines.iter().map(|l| (l.id, l.text.clone())).collect::<Vec<_>>(), text.team_text.clone());
@@ -332,12 +332,12 @@ mod tests {
     #[test]
     fn by_line_justifications_align_each_line_and_the_plain_ones_do_not() {
         for plain in [0, 1, 2, 6, 9, 10] {
-            assert_eq!(line_align(plain), Align::Left, "{plain}");
+            assert_eq!(line_align(plain), crate::render::sprite_font::Align::Left, "{plain}");
         }
-        assert_eq!(line_align(16), Align::Left, "top left by line");
-        assert_eq!(line_align(17), Align::Right, "top right by line");
-        assert_eq!(line_align(26), Align::Center, "centre by line");
-        assert_eq!(line_align(22), Align::Center, "bottom centre by line");
+        assert_eq!(line_align(16), crate::render::sprite_font::Align::Left, "top left by line");
+        assert_eq!(line_align(17), crate::render::sprite_font::Align::Right, "top right by line");
+        assert_eq!(line_align(26), crate::render::sprite_font::Align::Center, "centre by line");
+        assert_eq!(line_align(22), crate::render::sprite_font::Align::Center, "bottom centre by line");
     }
 
     /// A point low on the canvas is on screen.
@@ -383,7 +383,7 @@ mod tests {
     /// The drawn nodes: (left %, top %, justify, align, text, colour) per anchored text, in spawn order.
     fn drawn(app: &mut App) -> Vec<(Val, Val, JustifyContent, AlignItems, String, Color)> {
         let mut q = app.world_mut().query::<(&Node, &Children)>();
-        let mut t = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>();
+        let mut t = app.world_mut().query::<&crate::render::sprite_font::SpriteText>();
         let mut out = Vec::new();
         for (n, kids) in q.iter(app.world()) {
             for k in kids {
