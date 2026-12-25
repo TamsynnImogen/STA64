@@ -503,14 +503,14 @@ fn a_formation_move_of_large_craft_ends_close_to_rotated_slots_and_the_plane() {
 }
 
 /// How far separation moves two craft of one long class, the second set down `at` the first and each with its own
-/// heading. Semi-axes 20 across, 10 up and 80 along; the shape's middle lies `ahead` of the model's origin.
-fn long_pair(profile: Profile, ahead: i32, headings: [(i32, i32); 2], at: (i32, i32)) -> [Vec3; 2] {
+/// heading. Model radius 50, semi-axes 20 across, 10 up and 80 along; the shape's middle lies `ahead` of the model's origin.
+fn long_pair(profile: Profile, class_radius: i32, ahead: i32, headings: [(i32, i32); 2], at: (i32, i32)) -> [Vec3; 2] {
     let mut ship = UnitDef::new("st_long", "craft");
     ship.race = "st".into();
     ship.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
     ship.hull = n(1000);
     ship.radius = n(50);
-    ship.build_radius = n(80);
+    ship.build_radius = n(class_radius);
     ship.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: p3(0, 0, ahead), axes: p3(20, 10, 80) });
     let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(ship).build().unwrap());
     let mut sim = with_content(db.clone());
@@ -529,7 +529,7 @@ fn long_pair(profile: Profile, ahead: i32, headings: [(i32, i32); 2], at: (i32, 
 fn long_craft_pass_close_side_by_side_and_keep_their_length_nose_to_tail() {
     const AHEAD: [(i32, i32); 2] = [(0, 1), (0, 1)];
     for profile in Profile::ALL {
-        let moved = |at| long_pair(profile, 0, AHEAD, at);
+        let moved = |at| long_pair(profile, 80, 0, AHEAD, at);
         let still = |at| moved(at) == [Vec3::ZERO; 2];
         if !profile.is_armada2() {
             assert!(!still((45, 0)) && still((0, 150)), "{profile:?}: a circle, whatever the shape");
@@ -545,10 +545,18 @@ fn long_craft_pass_close_side_by_side_and_keep_their_length_nose_to_tail() {
     }
 }
 
+/// The class radius, fitted with the model's sprites, can be shorter than the shield shape: craft still push from
+/// the first touch of their shapes.
+#[test]
+fn a_class_radius_shorter_than_the_shape_does_not_delay_the_push() {
+    let [a, b] = long_pair(Profile::Fo4, 45, 0, [(0, 1), (0, 1)], (0, 150));
+    assert!((fl(a.z) + 5.0).abs() < 0.01 && (fl(b.z) - 5.0).abs() < 0.01, "{a:?} {b:?}");
+}
+
 /// The ellipsoid turns with the craft and sits at the middle of the shape, not at the model's origin.
 #[test]
 fn the_push_turns_with_the_craft_and_starts_from_the_middle_of_its_shape() {
-    let touch = |ahead, headings, at| long_pair(Profile::Fo4, ahead, headings, at) != [Vec3::ZERO; 2];
+    let touch = |ahead, headings, at| long_pair(Profile::Fo4, 80, ahead, headings, at) != [Vec3::ZERO; 2];
     let along_x = [(1, 0), (1, 0)];
     assert!(touch(0, along_x, (150, 0)) && !touch(0, along_x, (0, 45)));
     // One across the other: 20 and 80 along X.

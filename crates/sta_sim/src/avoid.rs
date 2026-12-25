@@ -20,7 +20,8 @@
 //! # Who blocks whom
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
-//!   each pair moving half the overlap, once per tick after kinematics.
+//!   each pair moving half the overlap, once per tick after kinematics. In the Armada II family
+//!   the pair's shield ellipsoids decide the overlap and their speeds share it ([`separate_3d`]).
 //! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes
 //!   (never a latinum field, Armada I aside: it has no latinum class), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
 //!   the key for craft only), and asteroid fields. Craft are
@@ -550,7 +551,10 @@ impl Sim {
             .iter()
             .filter_map(|b| {
                 let def = db.unit(self.units.get(b.id)?.def)?;
-                (!def.skip_craft_separation).then_some(Body { pos: object_centre(db, self.units.get(b.id)?), radius: def.class_radius(), ..*b })
+                // The pair search has to reach as far as `reach` below: the class radius can be shorter,
+                // since it is fitted with the model's sprites and the shield shape without them.
+                let radius = shield_shape(db, def).map_or(def.class_radius(), |s| crate::combat::ordnance_motion::max_axis(s.axes));
+                (!def.skip_craft_separation).then_some(Body { pos: object_centre(db, self.units.get(b.id)?), radius, ..*b })
             })
             .collect();
         let speed = |id: EntityId| self.units.get(id).map_or(Fixed::ZERO, |u| u.speed);
@@ -789,7 +793,8 @@ fn facing(heading: (Fixed, Fixed)) -> (Fixed, Fixed) {
     if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading }
 }
 
-/// How far `shape` reaches from its middle along the unit direction `dir`, on an object facing `heading`.
+/// How far `shape` reaches from its middle along the unit direction `dir`, on an object facing `heading`
+/// (its pitch and bank do not turn the shape here).
 fn shield_reach(shape: &sta_content::def::ShieldGeometry, heading: (Fixed, Fixed), dir: Vec3) -> Fixed {
     let (x, z) = facing(heading);
     let local = crate::group::rotate_offset(dir, (-x, z));
