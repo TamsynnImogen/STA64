@@ -751,7 +751,8 @@ fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
                     Patrolling(first, last) => {
                         unit.target = Some(to(first));
                         sim.movement.set_waypoints(craft, vec![to(last)]);
-                        sim.scripted.rows.insert(craft, Job::Patrol { points: vec![to(first), to(last)], leg: 0, by_script: true });
+                        let patrol = Job::Patrol { points: vec![to(first), to(last)], leg: 0, by_script: true };
+                        sim.scripted = crate::orders::Scripted::from_rows(vec![(craft, patrol)]).unwrap();
                     }
                     Standing | Guarding(_) | Following(_) => {}
                 }
