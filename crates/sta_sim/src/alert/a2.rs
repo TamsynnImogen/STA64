@@ -41,7 +41,8 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, TICK_HZ};
 
 use crate::Sim;
-use crate::combat::targeting::{Derelicts, best, candidate, scan_radius};
+use crate::combat::target_lists::TargetLists;
+use crate::combat::targeting::{Derelicts, best, candidate, in_scan_reach, scan_radius, unit_may_pick};
 use crate::command::AlertState;
 use crate::view::UnitFlags;
 
@@ -124,13 +125,17 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let mut lists = TargetLists::new(db, &self.units, dip, &self.perception, &self.switches);
         let pick = |id: EntityId| {
             let u = self.units.get(id)?;
             let def = db.unit(u.def).filter(|def| crate::combat::weapons::armed(db, def))?;
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
             let reach = scan_radius(def, crate::movement::approach::attack_range(db, def).unwrap_or(def.sensor));
-            let enemies = self.units.iter().filter(|t| {
-                candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+            // With the owner's list: `targeting::candidate`.
+            let enemies = lists.enemies(u.owner, seen).iter().copied().filter(|t| {
+                in_scan_reach(db, u, t, reach)
+                    && unit_may_pick(db, u, t, dip, &self.perception, derelicts)
+                    && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
                     && !self.weapons.screened(u.id, t.id)
                     && !self.marked_for(u, t)
                     && !self.watchdog.given_up(u.id, t.id)
