@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sta_content::def::AreaVolley;
+use sta_content::def::{AreaVolley, CannonTargets};
 use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
 use sta_content::{A2Effect, A2SpecialDef, A2Target, ClassLabel, ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
@@ -417,6 +417,146 @@ fn a_shot_of_an_object_without_a_hull_takes_the_teams_upgrade() {
     let upgrades = ShipUpgrades::of_team(PlayerId(0), Effect::WeaponDamage, Fixed::from_int(2));
     assert_eq!(ordnance_damage_multiplier(&sim.units, &upgrades, object), Fixed::from_int(2));
     assert_eq!(ordnance_damage_multiplier(&sim.units, &upgrades, wreck), Fixed::ONE, "destroyed");
+}
+
+/// The Fleet Operations cannon with its own search, `hitMode` 4 (enemies), `count` targets a volley.
+fn cannon(count: i32) -> WeaponDef {
+    let mut w = launcher("cannonimp");
+    (w.area_launcher, w.area_volley) = (false, None);
+    w.cannon_targets = Some(CannonTargets { base: count, extra: 0, primary: false, repeat_targets: false,
+        self_target: false, closest: true, relation: 4, invalid: 0, cloaked: 0 });
+    w
+}
+
+const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// A cannon that finds its targets itself fires at the nearest ones; one that waits for a primary target has none on an
+/// effect object.
+#[test]
+fn a_searching_cannon_on_an_effect_object_fires_at_the_nearest() {
+    for profile in HOOKS {
+        for primary in [false, true] {
+            let mut weapon = cannon(2);
+            weapon.refire = 1000;
+            weapon.cannon_targets.as_mut().unwrap().primary = primary;
+            let mut sim = sim(profile, Some(1000), weapon);
+            let object = spawn(&mut sim, "ball", 0, 0);
+            let ids = [(1, 200), (1, 100), (1, 150), (0, 50)].map(|(owner, x)| spawn(&mut sim, "craft", owner, x));
+            let wanted = if primary { vec![] } else { vec![Target::Entity(ids[1]), Target::Entity(ids[2])] };
+            assert_eq!(fired(&mut sim, object, 20).concat(), wanted, "{profile:?}, primary {primary}");
+        }
+    }
+}
+
+/// With nobody to hit the cannon pays nothing and searches again on the next update; `alwaysDeductValues` pays and
+/// reloads all the same.
+#[test]
+fn a_searching_cannon_pays_only_for_a_shot() {
+    for profile in HOOKS {
+        for always in [false, true] {
+            let mut weapon = cannon(1);
+            weapon.refire = 1000;
+            weapon.shot_energy = Fixed::from_int(40);
+            weapon.always_deduct_values = always;
+            let mut sim = sim(profile, Some(1000), weapon);
+            let object = spawn(&mut sim, "ball", 0, 0);
+            assert_eq!(fired(&mut sim, object, 5).concat(), [], "{profile:?} {always}: nobody");
+            let energy = |sim: &Sim| sim.specials.energy_of(object).unwrap();
+            assert_eq!(energy(&sim), Fixed::from_int(if always { 60 } else { 100 }), "{profile:?} {always}: paid once or not");
+            let enemy = spawn(&mut sim, "craft", 1, 100);
+            let shots = fired(&mut sim, object, 5).concat();
+            assert_eq!(shots, if always { vec![] } else { vec![Target::Entity(enemy)] }, "{profile:?} {always}");
+            assert_eq!(energy(&sim), Fixed::from_int(60), "{profile:?} {always}: one volley");
+        }
+    }
+}
+
+/// `hitMode` 0 takes only what the object's team sees, and the object itself sees nothing; the named modes ask no sight.
+#[test]
+fn only_hit_mode_zero_asks_the_teams_sight() {
+    for profile in HOOKS {
+        for (mode, scout, hits) in [(0, false, false), (0, true, true), (4, false, true)] {
+            let mut weapon = cannon(1);
+            weapon.cannon_targets.as_mut().unwrap().relation = mode;
+            let mut craft = UnitDef::new("craft", "craft");
+            craft.hull = Fixed::from_int(100_000);
+            let mut eye = frail();
+            eye.sensor = Fixed::from_int(1000);
+            let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ball(Some(1000), &weapon)).unit(craft).unit(eye).weapon(weapon).build().unwrap());
+            let object = spawn(&mut sim, "ball", 0, 0);
+            spawn(&mut sim, "craft", 1, 100);
+            if scout {
+                spawn(&mut sim, "frail", 0, 50);
+            }
+            assert_eq!(!fired(&mut sim, object, 5).concat().is_empty(), hits, "{profile:?} hitMode {mode}, scout {scout}");
+        }
+    }
+}
+
+/// An ordnance with a negative cost gives the object energy. In Roots its cannon also finds what is no craft or station;
+/// such a thing takes no damage.
+#[test]
+fn a_cannon_that_gains_energy_finds_any_object_in_roots() {
+    for profile in HOOKS {
+        let mut weapon = cannon(1);
+        weapon.refire = 1000;
+        weapon.shot_energy = Fixed::from_int(-7);
+        weapon.cannon_targets.as_mut().unwrap().relation = 1;
+        let mut object = ball(Some(1000), &weapon);
+        object.special_energy_max = Fixed::from_int(100);
+        let mut craft = UnitDef::new("craft", "craft");
+        craft.hull = Fixed::from_int(100_000);
+        let mut moon = UnitDef::new("moon", "moon");
+        moon.hull = Fixed::from_int(100);
+        let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(object).unit(craft).unit(moon).weapon(weapon).build().unwrap());
+        let object = spawn(&mut sim, "ball", 0, 0);
+        let (moon, ship) = (spawn(&mut sim, "moon", 7, 60), spawn(&mut sim, "craft", 1, 100));
+        assert!(!super::super::cannon_targets::is_unit(sim.units.get(moon).unwrap()), "{profile:?}: the fixture");
+        let def = sim.content().unwrap().unit(sim.units.get(object).unwrap().def).unwrap().clone();
+        sim.specials.pay_energy(object, &def, Fixed::from_int(50));
+        let wanted = if profile == Profile::Fo4 { moon } else { ship };
+        assert_eq!(fired(&mut sim, object, 20).concat(), [Target::Entity(wanted)], "{profile:?}");
+        assert_eq!(sim.units.get(moon).unwrap().hull[0], Fixed::from_int(100), "{profile:?}: no damage");
+        assert_eq!(sim.specials.energy_of(object), Some(Fixed::from_int(57)), "{profile:?}");
+    }
+}
+
+/// Roots triggers an object's `special` weapons as well, the other games do not.
+#[test]
+fn only_roots_fires_an_effect_objects_specials() {
+    for profile in HOOKS {
+        for mut weapon in [cannon(1), launcher("areacannon"), launcher("areamissile")] {
+            weapon.base.special = Some(true);
+            let class = weapon.launcher.0.clone();
+            let mut sim = sim(profile, Some(1000), weapon);
+            let object = spawn(&mut sim, "ball", 0, 0);
+            spawn(&mut sim, "craft", 1, 100);
+            assert_eq!(!fired(&mut sim, object, 5).concat().is_empty(), profile == Profile::Fo4, "{profile:?} {class}");
+        }
+    }
+}
+
+/// The numbered delays run on an object as on a ship, and an object saved with its place in them and in `targetLoop`'s
+/// list goes on the same.
+#[test]
+fn an_effect_objects_cannon_keeps_its_cycle_and_its_loop_through_a_save() {
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let mut weapon = cannon(1);
+        weapon.cannon_targets.as_mut().unwrap().repeat_targets = true;
+        weapon.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 7], repeat_at: 1, ready_idle_reset: 0 });
+        let mut sim = sim(profile, Some(1000), weapon);
+        let object = spawn(&mut sim, "ball", 0, 0);
+        let ids = [100, 150].map(|x| spawn(&mut sim, "craft", 1, x));
+        let volleys = fired(&mut sim, object, 12);
+        let at: Vec<_> = volleys.iter().enumerate().filter(|(_, v)| !v.is_empty()).map(|(tick, v)| (tick, v[0])).collect();
+        let first = at[0].0;
+        assert_eq!(at, [(first, Target::Entity(ids[0])), (first + 3, Target::Entity(ids[1])), (first + 10, Target::Entity(ids[0]))], "{profile:?}");
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!(fired(&mut loaded, object, 30), fired(&mut sim, object, 30), "{profile:?}");
+        assert_eq!(loaded.digest(), sim.digest(), "{profile:?}");
+    }
 }
 
 /// Stock Armada II's own ultritium burst, cast by a ship that carries it: its ball damages a ship beside it, at most

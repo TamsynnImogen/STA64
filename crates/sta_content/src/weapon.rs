@@ -817,7 +817,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             max_targets: max_targets(&mut r),
             hit_condition: hit_condition(&mut r, &own),
         });
-    } else if profile.is_armada2() && d.area_launcher && d.base.special != Some(true) {
+    } else if profile.is_armada2() && d.area_launcher {
         d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {

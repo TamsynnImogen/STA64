@@ -23,10 +23,18 @@ use super::weapons::{ArcGate, Weapons, in_fire_reach, squared_3d};
 
 pub(crate) type Record = Vec<((EntityId, u8), Vec<EntityId>)>;
 
+/// Is `target` a craft or station? Another object is only ever found by a weapon that gains energy
+/// ([`super::rules::negative_cost_finds_any_object`]).
+pub(super) fn is_unit(target: &Entity) -> bool {
+    matches!(target.kind, EntityKind::Craft | EntityKind::Station)
+}
+
 impl Weapons {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, units: &'a Entities, owner: &'a Entity,
-        weapon: &WeaponDef, mount: u8, arc: ArcGate, primary: Option<&'a Entity>,
+        weapon: &WeaponDef,
+        // The hardpoint, which `targetLoop` keeps its list under. A weapon without one (a granted weapon) has no such memory.
+        mount: Option<u8>, arc: ArcGate, primary: Option<&'a Entity>,
         // Whether a node of the mount can fire at the candidate (`validTargets` and the line of fire): one it cannot
         // fire at takes no place in the count (read from the hooks, static).
         clear: &dyn Fn(&Entity) -> bool,
@@ -37,8 +45,8 @@ impl Weapons {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
         let primary = if rule.self_target { Some(owner) } else { primary };
         if rule.primary && primary.is_none() { return Vec::new(); }
-        let key = (owner.id, mount);
-        if self.cannon_cycles.get(&key).and_then(|progress| progress.reset_at).is_some_and(|reset| tick >= reset) {
+        let key = mount.map(|mount| (owner.id, mount));
+        if let Some(key) = key && self.cannon_cycles.get(&key).and_then(|progress| progress.reset_at).is_some_and(|reset| tick >= reset) {
             self.cannon_history.remove(&key);
         }
         let extra = if rule.extra == 0 { 0 } else { rng.next_u64() % (u64::from(rule.extra) + 1) };
@@ -48,9 +56,10 @@ impl Weapons {
         if selected.len() >= count { return selected; }
         let quota = count - selected.len();
         let changing_counts = super::rules::cannon_counts_a_changing_cloak(db.profile());
+        let any_object = weapon.shot_energy < Fixed::ZERO && super::rules::negative_cost_finds_any_object(db.profile());
         let mut candidates: Vec<_> = units.iter().filter_map(|candidate| {
             if candidate.id == owner.id || selected.iter().any(|unit| unit.id == candidate.id)
-                || !matches!(candidate.kind, EntityKind::Craft | EntityKind::Station) || candidate.hull[0] <= Fixed::ZERO
+                || !(is_unit(candidate) && candidate.hull[0] > Fixed::ZERO || any_object && !is_unit(candidate) && candidate.kind != EntityKind::Projectile)
                 || candidate.flags.contains(UnitFlags::DYING) || candidate.is_unfinished()
                 || !arc.allows(owner, candidate.pos)
             { return None; }
@@ -82,10 +91,10 @@ impl Weapons {
             (takes && in_fire_reach(db, owner, candidate, range) && clear(candidate)).then(|| (candidate, squared_3d(owner.pos, candidate.pos)))
         }).collect();
         if rule.closest { candidates.sort_unstable_by_key(|(entity, distance)| (*distance, entity.id)); }
-        if !rule.repeat_targets {
+        let Some(key) = key.filter(|_| rule.repeat_targets) else {
             selected.extend(candidates.into_iter().take(quota).map(|(target, _)| target));
             return selected;
-        }
+        };
         let history = self.cannon_history.entry(key).or_default();
         let available: Vec<_> = candidates.iter().filter(|(target, _)| history.binary_search(&target.id).is_err())
             .take(quota).map(|(target, _)| *target).collect();
@@ -215,7 +224,7 @@ mod tests {
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let (relations, rows) = (Default::default(), Subsystems::default());
         let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
-        let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0, Default::default(), None, &|_| true,
+        let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
             (&switches, no_derelicts(&rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen), &|_| meets.changing,
             Fixed::from_int(30), usize::MAX, &mut Rng::new(3));
         !hit.is_empty()
@@ -386,7 +395,7 @@ mod tests {
             spawn(1, 65_536, 0, 0);
             let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
             let relations = Default::default();
-            let hit: Vec<_> = Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0, Default::default(), None, &|_| true,
+            let hit: Vec<_> = Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, Some(0), Default::default(), None, &|_| true,
                 (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false,
                 Fixed::from_int(30), usize::MAX, &mut Rng::new(3)).iter().map(|u| u.id).collect();
             assert_eq!(hit, [above, edge], "{profile:?}");
@@ -404,6 +413,37 @@ mod tests {
                 assert_eq!(takes(profile, &base(None)), ordinary, "{profile:?} hitCloaked {cloaked}");
                 assert_eq!(takes(profile, &base(class)), if roots { exempt } else { ordinary }, "{profile:?} hitCloaked {cloaked}: the class");
             }
+        }
+    }
+
+    /// A weapon without a hardpoint of its own (a granted one) searches by the same rules, without `targetLoop`'s memory,
+    /// which a save keeps by hardpoint.
+    #[test]
+    fn a_weapon_without_a_hardpoint_searches_without_a_memory() {
+        for profile in HOOKS {
+            let mut armament = WeaponDef::new("fixture_burst", "cannonimp", WeaponKind::Beam);
+            armament.cannon_targets = Some(CannonTargets { base: 1, extra: 0, primary: false, repeat_targets: true,
+                self_target: false, closest: true, relation: 4, invalid: 0, cloaked: 0 });
+            let mut craft = UnitDef::new("fighter_fixture", "craft");
+            craft.hull = Fixed::from_int(40);
+            let db = ContentDb::builder().profile(profile).features(profile.features()).weapon(armament).unit(craft).build().unwrap();
+            let craft = db.unit(db.key("fighter_fixture").unwrap()).unwrap();
+            let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
+            let mut units = Entities::default();
+            let mut spawn = |player, z| units.spawn(Entity::from_def(craft, db.features(), PlayerId(player),
+                Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
+            let (source, near) = (spawn(0, 0), spawn(1, 10));
+            spawn(1, 20);
+            let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
+            let relations = Default::default();
+            let mut weapons = Weapons::default();
+            for _ in 0..2 {
+                let hit: Vec<_> = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, None, Default::default(), None, &|_| true,
+                    (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, &|_| false,
+                    Fixed::from_int(30), usize::MAX, &mut Rng::new(3)).iter().map(|u| u.id).collect();
+                assert_eq!(hit, [near], "{profile:?}");
+            }
+            assert!(weapons.cannon_history_rec().is_empty(), "{profile:?}");
         }
     }
 

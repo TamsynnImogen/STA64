@@ -203,6 +203,23 @@ impl Weapons {
         }
     }
 
+    /// The weapon `w` at hardpoint `index` of the effect object `id` has fired: its next shot waits its `shotDelay`, or
+    /// the next delay of its numbered cycle. Neither a crew nor an upgrade slows or speeds it.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::combat) fn reload_object_weapon(&mut self, tick: u64, db: &ContentDb, id: EntityId, count: usize, index: usize, w: &sta_content::WeaponDef, rng: &mut Rng) {
+        let key = (id, index as u8);
+        let cycle = fleet_ops_cycle(db, w);
+        let reload = match cycle {
+            Some(cycle) => self.cannon_cycles.entry(key).or_default().shot(tick, cycle, !w.ignore_shot_delay_effects, Fixed::ONE, rng),
+            None => shot_reload(db.weapon_features(w).weapon_shot_timing, w, Fixed::ONE, rng),
+        };
+        let ready = tick.saturating_add(reload);
+        self.set_mount_ready(id, count, index, ready);
+        if let Some(cycle) = cycle && let Some(progress) = self.cannon_cycles.get_mut(&key) {
+            progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
+        }
+    }
+
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         if index >= mount_count {
             return;

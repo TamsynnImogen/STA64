@@ -223,7 +223,14 @@ impl Weapons {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
             }
             if super::effect_objects::is_effect_object(db.profile(), def) {
-                for (i, volley) in self.object_volleys(tick, db, units, u, def, teams, &planets, specials, rng) {
+                let seen = (!teams.players.is_empty() && self.object_asks_sight(tick, db, u, def)).then(|| {
+                    let visibility = visibility.get_or_insert_with(|| {
+                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
+                    });
+                    visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
+                });
+                let scene = super::effect_objects::Scene { teams, switches, derelicts, perception, seen };
+                for (i, volley) in self.object_volleys(tick, db, units, u, def, &scene, &planets, specials, rng) {
                     let Some(w) = db.weapon(def.hardpoints[i].weapon.key) else { continue };
                     let targets = match volley {
                         Volley::At(targets) => targets,
@@ -235,6 +242,11 @@ impl Weapons {
                     let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
+                        if !super::cannon_targets::is_unit(t) {
+                            // Damage is for craft and stations: a moon or a wreck is only shot at.
+                            events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Entity(t.id) });
+                            continue;
+                        }
                         // An object whose model names no node fires from its centre.
                         let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
                         self.launch(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
@@ -436,7 +448,7 @@ impl Weapons {
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
                     // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
+                    self.cannon_targets(tick, db, units, u, w, Some(i as u8), arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
                         &|id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_))), w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
