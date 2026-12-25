@@ -69,12 +69,12 @@ fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
     let wall = |x0, z0, x1, z1| Solid::Box { min: v(x0, z0), max: v(x1, z1) }.into();
     // Two thin walls end to end, with a gap narrower than the craft between them; it touches both, and behind it a
     // block leaves only cells farther off than the first ones beyond the gap.
-    let grid = build(vec![wall(0, 290, 270, 300), wall(330, 290, 600, 300), wall(200, 130, 400, 182)]);
-    let craft = v(305, 250);
+    let grid = build(vec![wall(0, 290, 270, 300), wall(330, 290, 600, 300), wall(150, 130, 450, 182)]);
+    let craft = v(300, 250);
     assert!(!grid.passable(grid.cell_of(craft)));
     assert!(grid.passable(grid.cell_of(v(325, 375))));
     let from = grid.centre(grid.entry(craft).unwrap(), Fixed::ZERO);
-    assert_eq!(from, v(175, 225));
+    assert!(from == v(475, 225) || from == v(175, 225), "{from:?}");
 
     let free = v(75, 75);
     assert!(grid.passable(grid.cell_of(free)));
