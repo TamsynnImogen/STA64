@@ -2725,6 +2725,7 @@ pub enum A1AreaRelation {
 /// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UniOrdnanceDef {
+    /// `damageMode`: 1 [`Self::hull_only`], 2 [`Self::shields_only`]; every other value splits the damage as usual.
     pub damage_mode: i32,
     pub rolls: u16,
     pub effects: [(Lookup, Lookup); 11],
@@ -2733,6 +2734,19 @@ pub struct UniOrdnanceDef {
     pub extra_timer_reset: bool,
     pub boarding_rate: Fixed,
     pub boarding_subtract: bool,
+}
+
+impl UniOrdnanceDef {
+    /// All damage goes past the shields, which lose nothing (read from the hooks and the executable, static).
+    pub fn hull_only(&self) -> bool {
+        self.damage_mode == 1
+    }
+
+    /// Only the shields take damage: what goes through them or is more than they hold is lost, so hull, systems and
+    /// crew behind them take none (read from the hooks and the executable, static).
+    pub fn shields_only(&self) -> bool {
+        self.damage_mode == 2
+    }
 }
 
 /// The rows of a [`Lookup`]: `(name, value)` in file order.
