@@ -1,4 +1,4 @@
-# PR #0: a replacement weapon may turn into a class the tech tree does not name
+# PR #2742: A replacement weapon admits a class the tech tree does not name (FO4, Roots)
 
 Evidence grade: read from the hooks, static (the 4.0 and Roots routines are byte-identical).
 
