@@ -9,6 +9,7 @@ use sta_content::{
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::Job;
+use crate::world::EntityKind;
 use crate::command::{Command, CommandKind, Order, Target};
 use crate::movement::approach_tests;
 use crate::{Sim, WorldSource};
@@ -367,6 +368,37 @@ fn a_press_without_a_target_drops_the_warp_and_the_move_goes_on() {
     }
 }
 
+/// A special that needs several ships and finds too few still counts as pressed.
+#[test]
+fn a_press_of_a_special_that_needs_several_ships_forgets_the_ordered_target() {
+    for alone in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |w| {
+            untargeted(w);
+            w.multi_ship = true;
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        // Too little energy, so nothing fires.
+        s.sim.unit_mut(me).unwrap().energy[0] = Fixed::ZERO;
+        s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+        assert!(s.sim.apply_command(&if alone { left_alone(0, me) } else { press(0, me) }), "left alone {alone}");
+        assert_eq!(attacking(&s), None, "left alone {alone}");
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "left alone {alone}");
+    }
+}
+
+/// An attack at a point goes on without the point.
+#[test]
+fn a_press_without_a_target_ends_an_attack_at_a_point() {
+    for alone in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+        let me = s.me;
+        s.sim.apply_command(&order(ME, Order::AttackPoint { units: vec![me], at: v(0, 900) }));
+        assert!(matches!(job(&s), Some(Job::AttackPoint { .. })), "left alone {alone}: attacks the point first");
+        assert!(s.sim.apply_command(&if alone { left_alone(2, me) } else { press(2, me) }));
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "left alone {alone}");
+    }
+}
+
 /// A special order still waiting for its target ends with a press without one.
 #[test]
 fn a_press_without_a_target_drops_a_waiting_special() {
@@ -386,19 +418,23 @@ fn a_press_without_a_target_drops_a_waiting_special() {
 /// target has come into reach.
 #[test]
 fn a_craft_that_cannot_move_waits_for_the_target_of_its_special() {
-    let mut s = scene(Profile::Fo4, "st_caster", |_| {});
-    let (me, enemy) = (s.me, s.enemy);
-    s.sim.unit_mut(me).unwrap().stats.max_speed = Fixed::ZERO;
-    assert!(!s.sim.unit(me).unwrap().mobile());
-    s.sim.unit_mut(enemy).unwrap().pos = v(0, 3000);
-    s.sim.step(&[order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Entity(enemy) })]);
-    for _ in 0..20 {
+    for kind in [EntityKind::Craft, EntityKind::Station] {
+        let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+        let (me, enemy) = (s.me, s.enemy);
+        let unit = s.sim.unit_mut(me).unwrap();
+        unit.stats.max_speed = Fixed::ZERO;
+        unit.kind = kind;
+        assert!(!unit.mobile(), "{kind:?}");
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 3000);
+        s.sim.step(&[order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Entity(enemy) })]);
+        for _ in 0..20 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.scripted.a1_special_pending(me), "{kind:?}: it waits");
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 150);
         s.sim.step(&[]);
+        assert!(!s.sim.scripted.a1_special_pending(me), "{kind:?}: it fired");
     }
-    assert!(s.sim.scripted.a1_special_pending(me), "it waits");
-    s.sim.unit_mut(enemy).unwrap().pos = v(0, 150);
-    s.sim.step(&[]);
-    assert!(!s.sim.scripted.a1_special_pending(me), "it fired");
 }
 
 /// A cease-fire turns a waiting special order into a stop and refuses a new one the same way. A

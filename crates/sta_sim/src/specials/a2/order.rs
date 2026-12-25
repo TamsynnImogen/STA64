@@ -20,7 +20,8 @@ impl Sim {
     ///
     /// Computer players fire their specials by their own rule, which asks readiness first, and
     /// scripts keep theirs: neither gives such an order. A weapon with a multi-ship requirement
-    /// goes another way in the original and is left out.
+    /// stores no order in the original and is left out here; its press without a target still counts
+    /// (`orders::special_press`).
     pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.features().special_order_approach || !player.is_player() || self.ai_seats.contains(&player) {
             return false;
