@@ -1,6 +1,13 @@
 //! Formation move and the group's route (SIM-77, ADR 0011 G5, G6, G8, G10;
 //! Armada II family).
 //!
+//! A follower steers at the leader's aim point plus its slot offset, or at the leader's position
+//! plus the offset while the leader has no move order. The offset is rotated by the leader's
+//! facing, taken each tick, so the slots turn rigidly with the leader and outer slots swing wide;
+//! the final point is the leader's last waypoint plus the rotated offset. Armada I does not rotate
+//! it (`crate::group::a1`). The Armada II family has a rule for a follower whose slot lies behind
+//! it (it does not steer for the slot) that was read only in part and is not implemented.
+//!
 //! Evidence: read from the executable, static, not measured (TOOL-26); the
 //! leader's grid-radius choice (largest body radius in the group) is STA64's,
 //! as is keeping followers out of hazard nebulae (#1543): while the leader flies
@@ -9,8 +16,8 @@
 //! instead; and a follower whose leg to its slot point passes a hazard nebula
 //! its slot is not in plans that leg. On the leader's last leg slots stay where
 //! they are: a destination slot in a nebula is flown into, as stock Armada I's
-//! group move does (measured). A follower whose slot lane meets a solid the leader is clear of
-//! files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
+//! group move does (measured; the formation move near a nebula is not). A follower whose slot
+//! lane meets a solid the leader is clear of files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};

@@ -30,7 +30,8 @@
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
 //!   explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`) stay
 //!   valid and keep their SIM-02 layout on all content until UI-54 replaces
-//!   the HUD formations page.
+//!   the HUD formations page. Roots takes its scale from another per-class
+//!   value that is not identified; INTERIM: the Armada II rule.
 //! - **Leader (G2).** Armada II family: the member in the lowest-rank slot
 //!   taken (first in file order on a tie; STA64's tie-break).
 //! - **Move mode (G4).** Resolved from `Order::Move`'s `mode` or the content's
@@ -41,7 +42,13 @@
 //!   order, removed, transferred or dying leaves its group; the group's
 //!   minimum cruise and warp speeds are recomputed, and if the leader left,
 //!   the lowest-rank remaining member takes over without recomputing offsets
-//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
+//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27). That is stock
+//!   Armada II's rule. Fleet Operations 3.2.7 and Roots choose a new leader
+//!   but do not give it the order, so the group probably stops there (static;
+//!   the Roots readme says the followers continue); Armada I's followers
+//!   probably stop (inferred).
+//! - **End of a move (G10).** `Sim::prune_groups`. Roots appears never to
+//!   dissolve a group (inferred); INTERIM: the Armada II rule.
 
 pub mod a1;
 pub mod formation_move;
