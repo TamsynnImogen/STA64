@@ -1,0 +1,6 @@
+# PR #2787: Formation followers no longer crawl behind a leader whose hull points another way
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Pace of a formation's followers | Armada II family | a follower level with its place or ahead of it, measured along the leader's hull, was held back: the more the farther ahead, down to a fifth of the leader's speed. Behind a leader that flies without turning its hull (Borg flight control), sent the way its hull does not point, the followers that were behind crawled | a follower is held back when it has no farther to go to its place at the point the leader steers for (`pathLeadDistance` ahead) than the leader has to that point, or when it is within `tooCloseToTurn` of its place; the farther it is from its place, the more | the original's rule (read from the executable, static). Different: a follower past its place at that point flies at a fifth of the leader's speed (`docs/DIFFERENCES.md`) |
+| The same, a leader that has no goal any more | Armada II family | it held back every follower past its place | it holds back only followers within `tooCloseToTurn` of their places, while it still moves | as the original (read from the executable, static) |

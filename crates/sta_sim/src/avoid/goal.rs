@@ -56,7 +56,7 @@ const SEARCH_HALF: i32 = 500;
 
 /// An obstacle at or below this speed, units per second, counts as stopped (read from the
 /// executable, static).
-const STOPPED_SPEED: i32 = 5;
+pub(crate) const STOPPED_SPEED: i32 = 5;
 
 fn length(x: Fixed, y: Fixed, z: Fixed) -> Fixed {
     (x * x + y * y + z * z).sqrt()
