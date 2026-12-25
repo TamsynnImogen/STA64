@@ -306,7 +306,8 @@ impl Repairs {
     }
 
     pub(crate) fn to_rec(&self) -> RepairsRec {
-        RepairsRec { version: 2, queues: self.queues.clone(), beams: self.beams.clone() }
+        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */ } = self;
+        RepairsRec { version: 2, queues: queues.clone(), beams: beams.clone() }
     }
 
     /// Ascending yards, no empty queue, no ship twice, every id in the world; beams by

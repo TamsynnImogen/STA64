@@ -1115,6 +1115,13 @@ impl Sim {
         self.route(wells, &[], Some(followers))
     }
 
+    /// The planner's resolution in world units; `None` while it is switched off.
+    pub(crate) fn planner_cell(&self) -> Option<Fixed> {
+        let rules = self.pathing_rules();
+        let cell = ceil_units(rules.resolution).clamp(1, i64::from(i32::MAX)) as i32;
+        self.mission_switches.path_planning.unwrap_or(rules.enabled).then(|| Fixed::from_int(cell))
+    }
+
     /// Hazards that can cut across a shifted formation lane.
     pub(crate) fn formation_keep_out(&mut self) -> Option<KeepOut> {
         let rules = self.pathing_rules();

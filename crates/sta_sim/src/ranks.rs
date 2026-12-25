@@ -24,7 +24,8 @@ impl RankProgress {
     }
 
     pub(crate) fn to_rec(&self) -> RankProgressRec {
-        self.0.iter().map(|(id, xp)| (id, *xp)).collect()
+        let RankProgress(rows) = self;
+        rows.iter().map(|(id, xp)| (id, *xp)).collect()
     }
 
     pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {

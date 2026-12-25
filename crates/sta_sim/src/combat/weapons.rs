@@ -91,7 +91,7 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
-pub(crate) use reach::{flat, in_fire_reach, reach_radii, within_3d};
+pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
@@ -364,6 +364,45 @@ impl Weapons {
     /// The units ordered to attack `target`, ascending.
     pub(crate) fn attackers_of(&self, target: EntityId) -> Vec<EntityId> {
         self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
+    }
+
+    /// Every field is named here, without `..`: a new one does not compile until it is saved in a
+    /// record or listed with the reason it is not.
+    fn _every_field_is_saved_or_not(&self) {
+        let Weapons {
+            // `to_rec`.
+            attack: _,
+            mounts: _,
+            shots: _,
+            next_shot: _,
+            pd: _,
+            // Records of their own.
+            ammunition: _,
+            turret_angles: _,
+            cannon_cycles: _,
+            cannon_history: _,
+            shift_nodes: _,
+            beams: _,
+            legacy_damage_through: _,
+            // Set anew by every tick before it reads them.
+            held: _,
+            quiet: _,
+            sole: _,
+            attack_points: _,
+            hidden: _,
+            crew_delay: _,
+            invalid: _,
+            // Set anew by every tick, but `Sim::beneficial_picks` reads the last tick's rows first
+            // (`current_target`): a known gap, that one read finds nothing after a load (docs/todo).
+            beneficial_picks: _,
+            guard_fire: _,
+            special_fire: _,
+            // Empty between ticks.
+            ended: _,
+            // A known gap (docs/todo): a special ordered in the step in which a script pauses the
+            // match keeps its row until the pause ends, and a save made in between loses it.
+            first_waits: _,
+        } = self;
     }
 
     /// The crafts that hold fire on the next step (ascending, deduplicated).

@@ -3,7 +3,7 @@
 //!
 //! Each value carries its evidence:
 //! **S** read from the game's executable or hook, static; **interim** a stand-in until the original is known;
-//! **ours** STA64's own choice; **?** kept from before these rules, no evidence written down.
+//! **C** from its changelog; **ours** STA64's own choice; **?** kept from before these rules, no evidence written down.
 //!
 //! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
 
@@ -202,6 +202,110 @@ impl BerthApproach {
             BerthApproach::GuidedWithBuffer => docking_buffer.unwrap_or(Fixed::from_int(70)), // S
             BerthApproach::GuidedToNode | BerthApproach::SteeredToNode => Fixed::ZERO,
         }
+    }
+}
+
+// Recycling.
+
+/// What a decommissioned unit returns and how long it takes. The keys a unit sets itself (`recycleTime`, the
+/// `recycle*` amounts) come on top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecycleRules {
+    /// The cost the recycling fractions are taken of, to choose the yard and to pay.
+    pub cost: RecycleCost,
+    /// A unit without `recycle*` amounts returns the fractions of its cost. Else it returns its crew alone.
+    pub pays_fractions: bool,
+    pub time: RecycleTime,
+    /// A station refuses the order while a hostile boarding party is on its way to it.
+    pub boarding_party_blocks_station: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecycleCost {
+    /// The unit's own cost keys.
+    Listed,
+    /// What the owner would pay for the unit now.
+    PricePaid,
+    /// What the owner would pay for the unit now: S; of a unit with `recycle*` amounts, where the cost only chooses
+    /// the yard, its own cost keys: interim. Older recordings always use the cost keys.
+    PricePaidWithoutAmounts,
+}
+
+/// How the match's build time options scale the recycling time. One enum for several parts, because an engine does
+/// them together or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecycleTime {
+    /// Recycling takes its share of the build time that the options have already scaled. They do not scale a unit's
+    /// own `recycleTime`.
+    ShareOfScaledBuildTime,
+    /// Each part S:
+    /// - the options scale the recycling time itself, a unit's own `recycleTime` included;
+    /// - a computer player's factor counts for every class, the match's option only for some.
+    ScaledAfterwards,
+}
+
+impl RecycleRules {
+    /// The game's own rule is another one and not built.
+    const ARMADA_1: RecycleRules = RecycleRules {
+        cost: RecycleCost::Listed, // ?
+        pays_fractions: true, // ?
+        time: RecycleTime::ShareOfScaledBuildTime, // ?
+        boarding_party_blocks_station: false, // ?
+    };
+
+    const ARMADA_2: RecycleRules = RecycleRules {
+        cost: RecycleCost::PricePaid, // S
+        pays_fractions: true, // S
+        time: RecycleTime::ShareOfScaledBuildTime, // S
+        boarding_party_blocks_station: false, // ?
+    };
+
+    const FLEET_OPS_3: RecycleRules = RecycleRules {
+        cost: RecycleCost::Listed, // interim; it only chooses the yard
+        pays_fractions: false, // S
+        time: RecycleTime::ScaledAfterwards, // S
+        ..RecycleRules::ARMADA_2
+    };
+
+    const FLEET_OPS_4: RecycleRules = RecycleRules {
+        cost: RecycleCost::PricePaidWithoutAmounts,
+        pays_fractions: true, // S
+        ..RecycleRules::FLEET_OPS_3
+    };
+
+    const ROOTS: RecycleRules = RecycleRules {
+        boarding_party_blocks_station: true, // C
+        ..RecycleRules::FLEET_OPS_4
+    };
+
+    /// All ours.
+    const NATIVE: RecycleRules = RecycleRules {
+        cost: RecycleCost::Listed,
+        pays_fractions: true,
+        time: RecycleTime::ShareOfScaledBuildTime,
+        boarding_party_blocks_station: false,
+    };
+
+    pub fn of(profile: Profile) -> &'static RecycleRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 => &Self::FLEET_OPS_3,
+            Profile::FleetOps4 => &Self::FLEET_OPS_4,
+            Profile::Fo4 => &Self::ROOTS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+// Trade.
+
+/// Whether a mission script can load a cargo ship, and is told which ones have stopped or are full.
+pub(super) fn scripts_work_with_cargo_ships(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic => false, // ?; the game has no trade
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // ?
+        Profile::Native => false, // ours
     }
 }
 

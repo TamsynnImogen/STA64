@@ -27,7 +27,8 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn record(&self) -> Record {
-        (self.fighters.iter().map(|(&id, &link)| (id, link)).collect(), self.ally_yards.iter().copied().collect())
+        let State { fighters, ally_yards, rules: _ /* a record of its own */ } = self;
+        (fighters.iter().map(|(&id, &link)| (id, link)).collect(), ally_yards.iter().copied().collect())
     }
 
     pub(crate) fn restore((fighters, yards): Record, db: Option<&ContentDb>, units: &Entities, now: Tick) -> Option<Self> {

@@ -625,14 +625,37 @@ impl Specials {
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
+        let Specials {
+            energy,
+            cloak,
+            pending,
+            recloak,
+            muted,
+            a1,
+            a2,
+            // Records of their own.
+            max: _,
+            invincible: _,
+            probes: _,
+            weapons_dropped: _,
+            // Known gaps (docs/todo): a cloak order in the step in which a script pauses the match
+            // keeps both rows until the pause ends, and a craft that engages as a yard finishes it
+            // keeps `started` until the next tick; a save made in between loses them.
+            recloak_due: _,
+            started: _,
+            // Set anew by every tick before it reads them.
+            crew_delay: _,
+            enhanced_for_orders: _,
+            ordnance_pass: _,
+        } = self;
         SpecialsRec {
-            energy: self.energy.iter().map(|(i, e)| (i, *e)).collect(),
-            cloak: self.cloak.iter().map(|(i, c)| (i, *c)).collect(),
-            pending: self.pending.iter().map(|(i, _)| i).collect(),
-            recloak: self.recloak.iter().map(|(i, n)| (i, *n)).collect(),
-            muted: self.muted.iter().map(|(i, _)| i).collect(),
-            a1: self.a1.to_rec(),
-            a2: self.a2.clone(),
+            energy: energy.iter().map(|(i, e)| (i, *e)).collect(),
+            cloak: cloak.iter().map(|(i, c)| (i, *c)).collect(),
+            pending: pending.iter().map(|(i, _)| i).collect(),
+            recloak: recloak.iter().map(|(i, n)| (i, *n)).collect(),
+            muted: muted.iter().map(|(i, _)| i).collect(),
+            a1: a1.to_rec(),
+            a2: a2.clone(),
         }
     }
 

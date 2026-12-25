@@ -2660,6 +2660,7 @@ pub struct CannonTargets {
     pub primary: bool,
     pub repeat_targets: bool,
     pub self_target: bool,
+    /// `autoTargetClosest`: the nearest candidates first, also when the key is absent (read from the hooks, static).
     pub closest: bool,
     pub relation: u8,
     pub invalid: u8,

@@ -365,9 +365,10 @@ impl Economy {
     }
 
     pub(crate) fn dock_rows(&self) -> DockRec {
+        let row = |(id, &Ticket { station, joined, motion: _ /* `freight_motions` */ }): (EntityId, &Ticket)| (id, station, joined);
         self.docks
             .iter()
-            .map(|(id, ticket)| (id, ticket.station, ticket.joined))
+            .map(row)
             .collect()
     }
 
