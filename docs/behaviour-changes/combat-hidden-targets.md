@@ -1,4 +1,4 @@
-# PR #0000: Searching cannons find hidden craft, and a resource marker places its moon's hidden craft
+# PR #2821: Searching cannons find hidden craft, and a resource marker places its moon's hidden craft
 
 Profiles: Fo3, FleetOps4, Fo4; the planner row also Sta2Classic. Evidence grade: read from the hooks (the planner row: from the executable), static; which objects stand on a map is read from the data. Not measured in a running game.
 
