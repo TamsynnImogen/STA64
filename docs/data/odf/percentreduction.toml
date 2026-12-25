@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Fractional change to hit chance of ordnance aimed at affected craft (affectorType 2)"
 
 [support]
-status = "yes"
-note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check)."
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check). Limit: a special fired on order never rolls to hit in STA64; in the originals it can miss a craft under a sensor scrambler (the same gap as hitChance)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

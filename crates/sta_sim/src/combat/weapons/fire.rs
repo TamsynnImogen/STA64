@@ -686,8 +686,9 @@ impl Weapons {
             target: Target::Entity(t.id),
         });
         // Most ordnance with an effect of its own acts at its target in its first update: it does not fly, hits nothing
-        // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the executables, static).
-        // An area launcher asks no hit roll for it. A `cannonimp` does, which STA64 leaves out (todo). A moon or a wreck a cannon finds for its energy is a target like any other.
+        // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the
+        // executables, static). An area launcher asks no hit roll for it. A `cannonimp` does, except at a stored point;
+        // STA64 leaves that out (todo). A moon or a wreck a cannon finds for its energy is a target like any other.
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             self.landings.push(Landed::new(u, w, Landing::On(t.id)));
             return;
