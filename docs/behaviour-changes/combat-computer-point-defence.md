@@ -2,7 +2,7 @@
 
 Until now the computer player of STA64 followed a rule of its own for point defence, in every game. In the originals it is one of the specials a craft chooses for itself, and STA64 now has it there too.
 
-Evidence grade: read from the executables and the hooks, static; no hook changes the laser's choice. That a Roots craft with high special weapon autonomy fires its free ordnance defence without an order is measured. The rest is not measured. Native keeps STA64's own rule and loses only the switching off.
+Evidence grade: read from the executables and the hooks, static; no hook changes the laser's choice. Measured in Roots, on a computer player's and a player's craft with high special weapon autonomy: a free ordnance defence comes on by itself with no enemy near, and the craft then never uses its other special, whichever comes first in its class. The rest is not measured. Native keeps STA64's own rule and loses only the switching off.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
@@ -12,6 +12,7 @@ Evidence grade: read from the executables and the hooks, static; no hook changes
 | Other specials of a craft whose point defence is on | Sta1Classic | Chosen all the same | None | As above; the Armada II family had this already |
 | A player's craft with medium or high special weapon autonomy | Sta2Classic, Fo3, FleetOps4, Fo4 | Never switches point defence on | Switches it on by the same rules | The original asks the autonomy, not who owns the craft |
 | A player's craft sent out to attack anything it meets | Sta1Classic | Never switches point defence on | Switches it on by the same rules | It already chooses its other specials there |
+| A craft with high special weapon autonomy choosing any special, outside an attack | Sta2Classic, Fo3, FleetOps4, Fo4 | Only with an enemy within 750 | Whenever it stands or hunts; on a move or a guard only within 750 of the end of its course | The original's 750 is the way still to go, not the enemy's distance |
 | An `OrdnanceDefenseWeapon` with a `specialEnergyCost` | Fo3, FleetOps4, Fo4 | The computer switched it on as a laser | Left to orders | Its score asks for a target, which it never gets |
 | An `OrdnanceDefenseWeapon` without one | Fo4 | As above | On as soon as the craft may choose, hit or not; the craft then chooses no other special | Roots gives it the full score |
 | The same | Fo3, FleetOps4 | As above | Left to orders | Its score asks for a target |

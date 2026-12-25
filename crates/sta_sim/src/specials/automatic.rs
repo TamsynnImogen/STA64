@@ -279,6 +279,18 @@ impl Sim {
             .any(|(mount, kind, weapon)| self.weapons.pd_is_on(unit.id, mount) && counts_as_in_use(db, kind, weapon))
     }
 
+    /// Armada II family: whether `unit`, at high special weapon autonomy, is still too far from the end of its course to
+    /// choose a special: a craft on a move or a guard chooses only within [`rules::CHOICE_NEAR_GOAL`] of it, one that
+    /// stands or hunts always does, whether an enemy is near or not (read from the executable, static; no hook changes
+    /// it. A Roots craft standing alone measured).
+    fn far_from_goal(&self, unit: &Entity) -> bool {
+        if matches!(self.scripted.job(unit.id), Some(Job::SearchAndDestroy | Job::AttackAny)) {
+            return false;
+        }
+        let last = self.movement.course(unit.id).and_then(|course| course.waypoints.last().copied());
+        last.or(unit.target).is_some_and(|goal| distance(unit.pos, goal) >= Fixed::from_int(rules::CHOICE_NEAR_GOAL))
+    }
+
     /// Armada II family: whether a unit running the starbase controller's idle routine (a station
     /// by default; `controller::idle_routine`) with no attack under way runs the computer's
     /// special-weapon choice. Only a computer player's stations do, in every game; stock Armada II
@@ -433,8 +445,7 @@ impl Sim {
             let Some(caster) = self.units.get(id) else { continue };
             let Some(def) = db.unit(caster.def) else { continue };
             // Armada II assesses the larger of its scan and regular weapon
-            // ranges. The separate 750-unit limit applies to high autonomy
-            // outside an active attack (static executable).
+            // ranges (static executable).
             let scan = if armada_two {
                 def.sensor.max(crate::movement::approach::attack_range(db, def).unwrap_or(Fixed::ZERO))
             } else {
@@ -466,9 +477,7 @@ impl Sim {
             if !armada_two && enemies.is_empty() {
                 continue;
             }
-            if armada_two && self.autonomy.levels(id)[1] == 2 && !attacking
-                && !enemies.iter().any(|target| distance(caster.pos, target.pos) < Fixed::from_int(750))
-            {
+            if armada_two && self.autonomy.levels(id)[1] == 2 && !attacking && self.far_from_goal(caster) {
                 continue;
             }
             let allies = nearby.filter(|target| dip.view(caster.owner, target.owner) == crate::view::Relation::Ally

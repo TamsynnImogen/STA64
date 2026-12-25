@@ -26,6 +26,10 @@ pub(super) enum PointDefenceScore {
     DrawnAfterHit,
 }
 
+/// Armada II family: how near the end of its course a moving or guarding craft at high special weapon autonomy must be
+/// before it chooses a special, units (read from the executable, static).
+pub(super) const CHOICE_NEAR_GOAL: i32 = 750;
+
 /// The allies a craft must have near before the choice switches its point defence on, besides itself.
 pub(super) const POINT_DEFENCE_ALLIES: usize = 3;
 
@@ -47,7 +51,7 @@ pub(super) fn free_ordnance_defence_always_on(profile: Profile) -> bool {
         Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => false,
         // Read from the hooks, static.
         Profile::Fo3 | Profile::FleetOps4 => false,
-        // Read from the hooks, static; a craft at high special weapon autonomy measured.
+        // Read from the hooks, static; at high special weapon autonomy measured, with no enemy near.
         Profile::Fo4 => true,
     }
 }

@@ -688,6 +688,27 @@ fn idle_stations_cast_by_game_and_never_for_a_human_player() {
     }
 }
 
+/// Armada II family, high special weapon autonomy: a craft on its way chooses a special only near the end of its course;
+/// one that stands chooses, however far the enemy it sees is. Before: only with an enemy within 750.
+#[test]
+fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
+    let to = |z: i32| Vec3 { x: Fixed::from_int(-100), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    for profile in ARMADA_TWO {
+        for (goal, then, chooses) in [(None, None, true), (Some(-2000), None, false), (Some(-600), None, true), (Some(-600), Some(-2000), false)] {
+            let (mut sim, _, [moving, _], foe) = scene_with_weapon(
+                profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
+            );
+            // In the scan and the weapon's range, further than 750.
+            sim.units.get_mut(foe).unwrap().pos = to(850);
+            sim.units.get_mut(moving).unwrap().target = goal.map(to);
+            if let Some(then) = then {
+                sim.movement.push_waypoint(moving, to(then));
+            }
+            assert_eq!(casts(&sim.step(&[raise_autonomy(&[moving])])), if chooses { vec![moving] } else { vec![] }, "{profile:?} {goal:?} {then:?}");
+        }
+    }
+}
+
 /// #2400: the idle-station rule follows the controller's idle routine in the Armada II family. A
 /// human player's station that names the craft controller casts on its own as a ship does; a ship
 /// that names the starbase controller takes the idle-station rule and does not.
