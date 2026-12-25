@@ -23,7 +23,8 @@ use super::screens::{ScreenData, Settings, preview::PreviewCache};
 use crate::app::{AppState, GameSet};
 use crate::game::flow::ActiveMatch;
 use crate::map::{Catalogue, PreparedMatch};
-use crate::sim_link::SimLink;
+use crate::shared::settings::DeploymentOptions as Options;
+use crate::sim_link::{SimLink, StepSim};
 use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{
     ButtonClicked, Theme, ToggleChanged, WidgetState, button, disabled_button, font_role, kit_text,
@@ -38,23 +39,6 @@ const TIPS: &[&str] = &[
     "Scout before sending construction ships to an unprotected expansion.",
     "Pull damaged ships out of combat so they can fight again.",
 ];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Options {
-    pub cinematics: bool,
-    pub auto_entry: bool,
-    pub arrival: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            cinematics: true,
-            auto_entry: false,
-            arrival: true,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Effect {
@@ -350,7 +334,9 @@ impl Plugin for DeploymentPlugin {
                 Update,
                 // A click or key that enters the match counts in this frame's step of the load.
                 (actions.before_weak(crate::game::flow::drive_load), refresh_controls).chain().in_set(GameSet::Ui),
-            );
+            )
+            // The match stands still behind the briefing.
+            .configure_sets(Update, StepSim.run_if(not(resource_exists::<Deployment>)));
         visuals::register(app);
     }
 }

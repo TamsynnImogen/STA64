@@ -108,7 +108,7 @@ fn a_cut_out_part_shows_what_is_behind_it_under_a_depth_prepass() {
         eprintln!("SKIP: no render adapter available");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

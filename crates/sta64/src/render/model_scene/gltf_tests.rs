@@ -378,7 +378,7 @@ fn glb_vfs_draws_checker_offscreen() {
             "GPU adapter: {} ({:?}, {:?})",
             info.name, info.device_type, info.backend
         );
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }

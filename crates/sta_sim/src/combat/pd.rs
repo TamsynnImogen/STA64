@@ -255,6 +255,11 @@ impl Pd {
         }
     }
 
+    /// The tick each hardpoint may cycle again, by its unit (the other model's timers run only while its unit's do).
+    pub(super) fn waits(&mut self) -> impl Iterator<Item = (EntityId, &mut u64)> {
+        self.ready.iter_mut().flat_map(|(id, mounts)| mounts.iter_mut().map(move |m| (id, &mut m.ready)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.ready.is_empty()
     }

@@ -117,7 +117,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         );
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let cfg = std::env::var("STA64_TEST_CFG").expect("STA64_TEST_CFG");
@@ -250,7 +250,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
     );
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(profile)
-        .insert_resource(profile.theme())
+        .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(UiScale(SIZE.y as f32 / 1080.0))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin {
@@ -316,7 +316,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         .expect("requested GPU test has no render adapter");
     eprintln!("status GPU adapter: {}", adapter.name);
     assert!(
-        !crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name),
+        !crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name),
         "requested hardware status test selected software adapter {}",
         adapter.name
     );
@@ -352,7 +352,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
                     .resource_mut::<crate::ui::profile::UiProfile>() =
                     crate::ui::profile::UiProfile::Lcars;
                 *app.world_mut().resource_mut::<Theme>() =
-                    crate::ui::profile::UiProfile::Lcars.theme();
+                    crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::Lcars);
                 app.world_mut().resource_mut::<HudConfig>().gui = None;
             }
             6 => {

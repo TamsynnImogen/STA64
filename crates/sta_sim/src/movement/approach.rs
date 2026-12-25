@@ -442,6 +442,13 @@ impl Warp {
         }
     }
 
+    /// The ramp of `id` stands still for a tick.
+    pub(crate) fn hold_ramp(&mut self, id: EntityId) {
+        if let Some(ramp) = self.ramps.get_mut(id) {
+            ramp.start += 1;
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.on.remove(id);
         self.ramps.remove(id);
@@ -563,6 +570,17 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
         .max()
 }
 
+/// Whether `t` lies beyond weapons of `range` on `u`: the weapons' own reach under
+/// `fire_reach_radii`, else centre to centre on the map plane.
+pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        !crate::combat::weapons::in_fire_reach(db, u, t, range)
+    } else {
+        let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+        (dx * dx + dz * dz).sqrt() > range
+    }
+}
+
 /// The class key `canAttack` (default 1).
 pub(crate) fn class_may_attack(def: &UnitDef) -> bool {
     def.stats.can_attack.unwrap_or(true)
@@ -587,7 +605,7 @@ fn goal_gap() -> Fixed {
 }
 
 /// The engine's warp lead: drop out of warp when the goal is nearer than
-/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `k` the stretch factor ([`stretch`]; read
+/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `R` the class radius and `k` the stretch factor ([`stretch`]; read
 /// from the executable, static).
 pub(crate) fn warp_lead(vw: Fixed, vi: Fixed, r: Fixed) -> Fixed {
     let k = stretch(vw, vi);
@@ -899,13 +917,7 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
-            // centre on the map plane.
-            let out_of_reach = if f.fire_reach_radii {
-                !crate::combat::weapons::in_fire_reach(&db, u, t, range)
-            } else {
-                centre > range
-            };
+            let out_of_reach = out_of_reach(&db, u, t, range);
             // Armada II family: a planet across the line from the attacker's centre to the target
             // keeps it closing, whatever the distance (read from the executable, static).
             let blocked = planets.block(u.pos, t.pos, t.id);
@@ -916,6 +928,10 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
+            // The stuck-order watch ends an attack without a target or on an own pick that gets no nearer (`watchdog`),
+            // but none whose guns reach the enemy from where the craft stands.
+            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
+            self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
             let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));

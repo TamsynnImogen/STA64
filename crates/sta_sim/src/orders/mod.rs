@@ -38,7 +38,9 @@
 //!   from its owner's strategic grid and expands the search around the order's origin.
 //! - **Attack without a target** (`AttackAny`): take the best enemy in sensor
 //!   range, approach and fight it, take the next after it dies, and stop when
-//!   none is seen. Not an attack-move. Low autonomy's end state (the engine
+//!   none is seen. Not an attack-move. In the Armada II family an attack whose target dies, loses
+//!   its crew or changes sides goes on as one (`Sim::lose_targets`); at green alert it ends, at
+//!   yellow the craft closes in but fires only as its opportunity fire does (measured in Roots). Low autonomy's end state (the engine
 //!   probably holds) is not measured; every autonomy stops here.
 //! - **Attack at a point** (`AttackPoint`; also the player's armed Attack on open
 //!   space, #1151): fly to within weapon range minus 50 of the point at combat
@@ -256,6 +258,10 @@ impl Scripted {
             self.rows.insert(id, Job::AttackAny);
         }
     }
+    /// The craft that attack without a target, ascending.
+    pub(crate) fn attacking_without_a_target(&self) -> Vec<EntityId> {
+        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::AttackAny).then_some(id)).collect()
+    }
     pub(crate) fn tactical_attack(&mut self, ids: &[EntityId]) {
         for &id in ids {
             self.rows.insert(id, Job::TacticalAttack);
@@ -387,7 +393,7 @@ impl Sim {
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
         let ramming = self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
             && self.specials.has_fleet_ram();
-        if self.scripted.is_empty() && !ramming {
+        if self.scripted.is_empty() && !ramming && !self.watchdog.minds_orders() {
             return;
         }
         for &id in ids {
@@ -395,6 +401,7 @@ impl Sim {
                 continue;
             }
             if ramming { self.specials.cancel_fleet_ram(id); }
+            self.watchdog.ordered(id);
             self.scripted.special_attacks.remove(id);
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);
@@ -557,7 +564,9 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
-                if player.is_player() && self.armada1() {
+                if player.is_player()
+                    && self.content.as_deref().is_some_and(|db| crate::alert::rules::a_guard_order_sets_red(db.profile()))
+                {
                     self.order_alert(player, &ids, crate::command::AlertState::Red);
                 }
                 for &id in &ids {
@@ -574,7 +583,8 @@ impl Sim {
     pub(crate) fn replace_job_for_queued_move(&mut self, player: PlayerId, ids: &[EntityId]) {
         if self.scripted.is_empty() { return; }
         let replaced: Vec<_> = ids.iter().copied()
-            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)))
+            // An attack without a target ends with the enemy it is on, as an ordered one does before a queued move.
+            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)) || self.attacks_without_a_target(id))
             .collect();
         self.clear_scripted(player, &replaced);
     }
@@ -585,7 +595,8 @@ impl Sim {
     ///
     /// It is appended as a queued plain move is (`move_group`): a craft that is flying or
     /// attacking keeps what it is doing and its earlier legs and gets `to` as its last leg;
-    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down.
+    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down, and an attack
+    /// without a target becomes one on the enemy it is on.
     ///
     /// Warp is a property of the craft's whole course ([`Job::Warp`] ends when no leg is
     /// left), not of one leg: from this order on the craft warps on every leg that is far
@@ -759,8 +770,21 @@ impl Sim {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
                     let derelicts = if matches!(job, Job::SearchAndDestroy) { derelicts.searching() } else { derelicts };
+                    // Armada II family: an attack without a target looks for none at green, and at yellow only
+                    // for the best-scoring one (measured in Roots but for the score, which is static).
+                    let level = if matches!(job, Job::AttackAny) && crate::combat::rules::an_attack_outlives_its_target(db.profile()) {
+                        self.alerts.state(id)
+                    } else {
+                        crate::command::AlertState::Red
+                    };
+                    if level == crate::command::AlertState::Green {
+                        self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+                        self.set_target(id, None);
+                        self.scripted.remove(id);
+                        continue;
+                    }
                     // A target marked invalid for the craft's team is no pick (`combat::invalid_target`).
-                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t);
+                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(id, t.id);
                     // The current target is kept within the same scan reach the picks test (3D in the
                     // Armada II family, `targeting::scan_distance`).
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && targeting::scan_distance(&db, u, t) <= reach).map(|t| t.id);
@@ -768,7 +792,7 @@ impl Sim {
                     // below the floor is no best.
                     let pick = current.or_else(|| {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
-                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .or_else(|| (db.profile().is_armada2() && level == crate::command::AlertState::Red).then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     }).or_else(|| {
                         // No living enemy: a computer's unit stays on the target that became a derelict.
@@ -956,7 +980,7 @@ impl Sim {
             // `headingCloseEnoughForWarp` band; STA64's warp flies straight, so the
             // tight gate stays for keyed units too (the band is read, not used).
             let too_close = if keyed { u.stats.too_close_for_warp } else { too_close_to_warp(self) };
-            let radius = db_radius(self, u);
+            let radius = self.class_radius(u.def);
             // `warp_shape`: the heading is tested to enter warp, not to stay at it.
             let on_line = aligned || (shape && was);
             let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && on_line

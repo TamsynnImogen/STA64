@@ -18,6 +18,7 @@ pub(crate) mod rules;
 pub mod invalid_target;
 pub mod muzzle;
 pub mod pd;
+pub(crate) mod target_lists;
 pub mod targeting;
 pub mod weapons;
 #[cfg(test)]
@@ -65,6 +66,8 @@ mod first_shot_tests;
 mod automatic_target_tests;
 #[cfg(test)]
 mod targeting_tests;
+#[cfg(test)]
+mod lost_target_tests;
 #[cfg(test)]
 mod special_fire_tests;
 #[cfg(test)]

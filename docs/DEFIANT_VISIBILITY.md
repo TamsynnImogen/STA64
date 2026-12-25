@@ -80,7 +80,7 @@ Use the repository's low-priority, two-job Cargo workflow:
 
 ```sh
 STA64_DEFIANT_TESTS=1 STA64_TEST_MODEL=fdestroy2 \
-STA64_TEST_INSTALL=/path/to/install STA64_TEST_MOD='STA2 Classic' \
+STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD='STA2 Classic' \
 STA64_GPU_TESTS=1 STA64_GPU_OUT=/path/to/output \
 cargo test -p sta64 --lib --jobs 2 defiant -- --nocapture --test-threads=1
 ```

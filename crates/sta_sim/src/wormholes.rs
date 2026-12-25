@@ -92,6 +92,37 @@ fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
     (dx * dx + dz * dz).sqrt()
 }
 
+/// The exit spots round `centre`, eight directions to a ring, the nearest ring first.
+fn ring_spots(centre: Vec3, step: Fixed) -> impl Iterator<Item = Vec3> {
+    // Unit vectors of eight directions, in thousandths.
+    const DIRS: [(i32, i32); 8] = [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
+    (0..EXIT_SPOTS).map(move |k| {
+        let (ring, dir) = (Fixed::from_int(k / 8 + 1), DIRS[(k % 8) as usize]);
+        Vec3 {
+            x: centre.x + Fixed::from_int(dir.0) / Fixed::from_int(1000) * ring * step,
+            y: centre.y,
+            z: centre.z + Fixed::from_int(dir.1) / Fixed::from_int(1000) * ring * step,
+        }
+    })
+}
+
+/// True when `dest` lies within `ON_GATE` of `gate`, a gate's centre.
+fn on_gate(gate: Vec3, dest: Vec3) -> bool {
+    flat_distance(gate, dest) <= Fixed::from_int(ON_GATE)
+}
+
+/// A gate with a partner: its centre and the only player it lets in (`SetWormholeTeam`; `None`: everyone).
+pub(crate) struct PairedGate {
+    centre: Vec3,
+    owner: Option<sta_core::PlayerId>,
+}
+
+/// Whether a craft of `player` with the goal `dest` goes into one of `gates`. On a gate shut to it a goal is a point in
+/// space like any other.
+pub(crate) fn enters_gate_at(gates: &[PairedGate], dest: Vec3, player: sta_core::PlayerId) -> bool {
+    gates.iter().any(|g| on_gate(g.centre, dest) && g.owner.is_none_or(|owner| owner == player))
+}
+
 impl Sim {
     /// A new entity: an Armada I gate (`wormhole_obj`) joins the links, pairing in creation order.
     pub(crate) fn wormhole_made(&mut self, id: EntityId) {
@@ -269,10 +300,20 @@ impl Sim {
 
     /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
     pub(crate) fn is_gate_destination(&self, dest: Vec3) -> bool {
-        let on_gate = Fixed::from_int(ON_GATE);
-        self.gate_pairs()
-            .into_iter()
-            .any(|(gate, _)| self.units.get(gate).is_some_and(|g| flat_distance(g.pos, dest) <= on_gate))
+        self.paired_gates().iter().any(|g| on_gate(g.centre, dest))
+    }
+
+    /// The paired gates, for [`enters_gate_at`].
+    pub(crate) fn paired_gates(&self) -> Vec<PairedGate> {
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
+        let gates = self.gate_pairs().into_iter();
+        gates
+            .filter_map(|(gate, _)| {
+                // Armada I asks for no owner.
+                let owner = self.wormhole_links.owner(gate).filter(|_| !a1);
+                self.units.get(gate).map(|g| PairedGate { centre: g.pos, owner })
+            })
+            .collect()
     }
 
     /// Craft flying their last leg onto a paired gate: `(craft, gate, partner)`. Asked before
@@ -281,7 +322,6 @@ impl Sim {
         if pairs.is_empty() {
             return Vec::new();
         }
-        let on_gate = Fixed::from_int(ON_GATE);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         let mut out = Vec::new();
         for e in self.units.iter() {
@@ -293,7 +333,7 @@ impl Sim {
             }
             let Some(goal) = e.target else { continue };
             for &(gate, partner) in pairs {
-                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate)
+                if self.units.get(gate).is_some_and(|g| on_gate(g.pos, goal))
                     && (a1 || self.wormhole_links.owner_allows(gate, e.owner))
                 {
                     out.push((e.id, gate, partner));
@@ -394,8 +434,8 @@ impl Sim {
         for &(id, gate, _) in goers {
             let Some(g) = self.units.get(gate) else { continue };
             let Some(u) = self.units.get(id) else { continue };
-            let radius = self.full_radius(u.def);
-            let reach = if a2 { (self.full_radius(g.def) + radius) * Fixed::from_int(2) } else { out };
+            let radii = self.class_radius(g.def) + self.class_radius(u.def);
+            let reach = if a2 { radii * Fixed::from_int(2) } else { out };
             if u.flags.contains(UnitFlags::DYING) || (a2 && !u.mobile())
                 || flat_distance(u.pos, g.pos) > u.stats.too_close_to_turn + reach
             {
@@ -404,7 +444,7 @@ impl Sim {
             let (from, heading, plane) = (u.pos, u.heading, u.pos.y);
             let centre = if a2 { g.pos } else { self.gate_centre(gate, plane).expect("live gate") };
             let post = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post);
-            let spline = if a2 { Spline::a2_entry(from, heading, centre, radius) } else { Spline::entry(from, heading, centre) };
+            let spline = if a2 { Spline::a2_entry(from, heading, centre, radii) } else { Spline::entry(from, heading, centre) };
             self.wormhole_transit.transits.insert(id, Transit { gate, phase: Phase::Entering, t: Fixed::ZERO, spline, centre, heading, plane, post });
             if let Some(u) = self.units.get_mut(id) {
                 u.target = None;
@@ -699,14 +739,17 @@ impl Sim {
     /// near the arrival heading. Reserve ends for ships already going out.
     fn stock_a2_exit(&self, id: EntityId, partner: EntityId, plane: Fixed, heading: (Fixed, Fixed)) -> Option<(Vec3, Spline, (Fixed, Fixed))> {
         let centre = self.units.get(partner)?.pos;
-        let radius = self.full_radius(self.units.get(id)?.def);
-        let tangent = self.gate_params(partner).scale_range.max(radius) + radius;
+        let gate = self.class_radius(self.units.get(partner)?.def);
+        let own = self.class_radius(self.units.get(id)?.def);
+        // The larger of the gate's `ScaleEffectRange` and its class radius, plus the craft's (read from the
+        // executable, static).
+        let tangent = self.gate_params(partner).scale_range.max(gate) + own;
         let dist = tangent * Fixed::from_int(2);
         let on_plane = Vec3 { y: plane, ..centre };
         let ahead = Vec3 { x: centre.x + heading.0 * dist, z: centre.z + heading.1 * dist, ..on_plane };
-        let to = self.free_exit_spot(id, on_plane, Some(ahead)).unwrap_or_else(|| self.crowded_exit_spot(on_plane, heading, dist));
+        let to = self.free_exit_spot(id, on_plane, Some(ahead)).unwrap_or_else(|| self.crowded_exit_spot(id, on_plane, heading, dist));
         let heading = crate::world::unit_heading((to.x - centre.x, to.z - centre.z));
-        Some((centre, Spline::a2_exit(centre, to, heading, tangent, radius), heading))
+        Some((centre, Spline::a2_exit(centre, to, heading, tangent, gate + own), heading))
     }
 
     /// Armada I: send `id` through `gate`, carrying `post` (its order replaced by a move onto the
@@ -875,29 +918,49 @@ impl Sim {
     }
 
     /// Where a craft comes out when every spot round the partner is taken: at the point it wanted, `dist` ahead of the
-    /// gate and on the map (read from the executable, static). The craft there push each other apart, so none waits in a
-    /// gate for ever. Behind the gate when the gate stands on the map's edge: STA64's own choice.
-    fn crowded_exit_spot(&self, centre: Vec3, heading: (Fixed, Fixed), dist: Fixed) -> Vec3 {
+    /// gate and on the map (read from the executable, static), so none waits in a gate for ever. Behind the gate when the
+    /// gate stands on the map's edge: STA64's own choice. So is this: with another craft on that very point it takes the
+    /// ring spot furthest from every craft. Two on one point are pushed up and down only and would stay there.
+    fn crowded_exit_spot(&self, id: EntityId, centre: Vec3, heading: (Fixed, Fixed), dist: Fixed) -> Vec3 {
         let on_map = |dist: Fixed| {
             let (x, z) = (centre.x + heading.0 * dist, centre.z + heading.1 * dist);
             let (x, z) = self.bounds.map_or((x, z), |(lo, hi)| (x.clamp(lo.x, hi.x), z.clamp(lo.z, hi.z)));
             Vec3 { x, z, ..centre }
         };
         let ahead = on_map(dist);
-        if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) }
+        let wanted = if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) };
+        let room = |p: Vec3| {
+            let craft = self.units.iter().filter(|o| o.id != id && o.kind == crate::world::EntityKind::Craft && !o.flags.contains(UnitFlags::DYING));
+            craft.map(|o| {
+                let end = self.wormhole_transit.transits.get(&o.id).filter(|tr| tr.phase == Phase::Exiting).map_or(o.pos, |tr| tr.spline.p1);
+                flat_distance(end, p).min(flat_distance(o.pos, p))
+            }).min().unwrap_or(Fixed::from_bits(i64::MAX))
+        };
+        if room(wanted) >= Fixed::from_int(MIN_SPACING) {
+            return wanted;
+        }
+        let spots = ring_spots(centre, self.ring_step(id)).filter(|&p| self.on_map(p));
+        spots.map(|p| (room(p), p)).reduce(|best, next| if next.0 > best.0 { next } else { best }).map_or(wanted, |(_, p)| p)
+    }
+
+    /// The distance between two rings of exit spots for a craft.
+    fn ring_step(&self, id: EntityId) -> Fixed {
+        let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def));
+        (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP))
+    }
+
+    fn on_map(&self, p: Vec3) -> bool {
+        self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z)
     }
 
     /// Pick a free endpoint for a stock exit spline or a ring exit.
     /// When the preferred point is blocked, try eight directions per ring.
     fn free_exit_spot(&self, id: EntityId, centre: Vec3, preferred: Option<Vec3>) -> Option<Vec3> {
         let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def));
-        let step = (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP));
-        // Unit vectors of eight directions, in thousandths.
-        const DIRS: [(i32, i32); 8] = [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
-        let inside = |p: Vec3| self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z);
+        let step = self.ring_step(id);
         let free = |p| {
             use crate::world::EntityKind;
-            inside(p) && !self.units.iter().any(|o| {
+            self.on_map(p) && !self.units.iter().any(|o| {
                 if o.id == id || o.flags.contains(UnitFlags::DYING) { return false; }
                 if preferred.is_none() {
                     return o.kind == EntityKind::Craft && flat_distance(o.pos, p) < step;
@@ -919,18 +982,7 @@ impl Sim {
         if let Some(ahead) = preferred.filter(|&p| flat_distance(p, centre) > Fixed::ZERO && free(p)) {
             return Some(ahead);
         }
-        for k in 1..=EXIT_SPOTS {
-            let (ring, dir) = (Fixed::from_int((k - 1) / 8 + 1), DIRS[((k - 1) % 8) as usize]);
-            let p = Vec3 {
-                x: centre.x + Fixed::from_int(dir.0) / Fixed::from_int(1000) * ring * step,
-                y: centre.y,
-                z: centre.z + Fixed::from_int(dir.1) / Fixed::from_int(1000) * ring * step,
-            };
-            if free(p) {
-                return Some(p);
-            }
-        }
-        None
+        ring_spots(centre, step).find(|&p| free(p))
     }
 }
 

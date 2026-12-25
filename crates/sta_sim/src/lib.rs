@@ -1159,7 +1159,7 @@ impl Sim {
             self.decloak_attackers(&db, &cloak_enhanced);
             self.time_recloaks(&db);
             let unresearched = self.unresearched_cloaks(&db);
-            self.specials.step(&mut self.units, &db, &self.subsystems, &mut self.events, &cloak_enhanced, &unresearched);
+            self.specials.step(&mut self.units, &db, &self.subsystems, &mut self.events, &cloak_enhanced, &unresearched, self.clock);
             self.toggle_off_for_cloak(&db, cloak_from);
             self.forget_hits_of_cloakers(cloak_from);
             self.raise_alert_of_cloakers(cloak_from);
@@ -1190,6 +1190,7 @@ impl Sim {
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
+            self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });
             let guard_fire = self.guard_fire_targets();
             self.weapons.set_guard_fire(guard_fire);
             let special_fire = self.special_fire_targets(&db);
@@ -1200,8 +1201,10 @@ impl Sim {
             let cease_fire = self.fleet_cease_fire();
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
+            self.step_ordnance_effects(&db);
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             self.seed_first_waits(&db);
+            self.hold_weapon_waits(db.profile());
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
@@ -1214,6 +1217,9 @@ impl Sim {
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
             for id in self.weapons.take_ended() {
+                if self.attack_goes_on(id) {
+                    self.scripted.attack_on_without_a_target(id);
+                }
                 if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
                     u.target = None;
                 }
@@ -1297,15 +1303,17 @@ impl Sim {
         if let Some(content) = self.content.clone() {
             let db = &content;
             let computer_seats = self.computer_seats();
+            let paused = self.specials.skipped_updates(db.profile(), self.clock);
             let world = economy::ChoiceWorld {
                 computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 subsystems: &self.subsystems,
                 bounds: self.bounds,
+                paused: &paused,
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
-                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production }, &mut self.rng);
+                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production, paused: &paused }, &mut self.rng);
             self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();

@@ -248,6 +248,10 @@ pub struct Weapons {
     /// Roots hook fighter whose carrier is at green or scouting, `fleet_ops4`). Ascending id. Set by
     /// the sim before each step; not state of its own.
     quiet: Vec<EntityId>,
+    /// Craft whose attack is one without a target, by the profiles of
+    /// [`super::rules::an_attack_outlives_its_target`]: the enemy they took is no ordered target, and is fired at only
+    /// while opportunity fire is allowed. Ascending id. Set by the sim before each step; not state of its own.
+    unordered: Vec<EntityId>,
     /// Craft that fire one weapon alone this tick, with that weapon (a missile controller whose
     /// detonator is a regular weapon, `orders::missile_detonator`). Ascending id. Set by the sim
     /// before each step; not state of its own.
@@ -393,6 +397,7 @@ impl Weapons {
             // Set anew by every tick before it reads them.
             held: _,
             quiet: _,
+            unordered: _,
             sole: _,
             attack_points: _,
             hidden: _,
@@ -476,6 +481,11 @@ impl Weapons {
         ids.sort_unstable();
         ids.dedup();
         self.quiet = ids;
+    }
+
+    /// The craft that attack without a target this tick, ascending (see the field).
+    pub(crate) fn set_unordered(&mut self, ids: Vec<EntityId>) {
+        self.unordered = ids;
     }
 
     pub(crate) fn fire_only(&mut self, rows: Vec<(EntityId, ContentKey)>) {

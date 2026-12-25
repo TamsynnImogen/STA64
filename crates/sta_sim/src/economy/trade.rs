@@ -103,6 +103,8 @@ pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
     pub tick: u64,
+    /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
+    pub paused: &'a [EntityId],
 }
 
 impl<'a> TradeRules<'a> {
@@ -699,6 +701,7 @@ impl Economy {
         let ids: Vec<_> = self
             .traders
             .iter()
+            .filter(|(id, _)| step.paused.binary_search(id).is_err())
             .filter(|(_, t)| t.route.is_some() || matches!(t.dock.and_then(|d| d.phase), Some(Phase::Depart(_))))
             .map(|(id, _)| id)
             .collect();

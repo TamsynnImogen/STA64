@@ -796,14 +796,14 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, a Roots install with the STA2 Classic mod; override the
-    /// folder with `STA64_TEST_MOD`): base mount, switch to the mod, switch back. For every race
+    /// Install-gated (`STA64_TEST_ROOTS_INSTALL`, a Roots install with the STA2 Classic mod; override the
+    /// folder with `STA64_TEST_ROOTS_MOD`): base mount, switch to the mod, switch back. For every race
     /// of the Instant Action list, the select and acknowledge events of its units resolve through
     /// the live resolver as they do on a fresh mount of the same layers. Prints the table.
     #[test]
     fn real_install_voices_follow_the_front_end_mod_switch() {
         use crate::viewer::Mounted;
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let root = found.root_string();
         let modname = found.active_mod.clone().unwrap_or_else(|| "STA2 Classic Mod".into());
         let root = std::path::PathBuf::from(root);

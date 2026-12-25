@@ -236,7 +236,7 @@ fn row_text_is_light_on_dark_row_art_and_dark_on_light_art() {
     let d = open_dropdown(&mut app, &["One", "Two"]);
     kit_click(app.world_mut(), d);
     app.update();
-    let theme = UiProfile::Armada2.theme();
+    let theme = crate::ui::theme::Theme::from(UiProfile::Armada2);
     app.insert_resource(theme.clone());
     assert_ne!(theme.kit_text_on, theme.text_on, "the stock skins have a light and a dark ink");
     for (row, highlighted, want) in [([10, 15, 25], [170, 175, 185], [theme.text_on, theme.kit_text_on]), ([110, 115, 130], [50, 85, 130], [theme.kit_text_on, theme.text_on])] {
@@ -612,7 +612,7 @@ fn gallery(profile: UiProfile) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     configure_sets(&mut app);
-    app.insert_resource(profile).insert_resource(profile.theme());
+    app.insert_resource(profile).insert_resource(crate::ui::theme::Theme::from(profile));
     app.add_plugins(GalleryPlugin);
     app.update();
     app
@@ -642,7 +642,7 @@ fn the_gallery_shows_every_widget_in_every_profile() {
         let dd = app.world_mut().query_filtered::<&BackgroundColor, With<Dropdown>>().single(app.world()).unwrap().0;
         assert_eq!(dd, theme.button, "{profile:?}");
     }
-    assert_ne!(UiProfile::Lcars.theme().track, UiProfile::Armada2.theme().track);
+    assert_ne!(crate::ui::theme::Theme::from(UiProfile::Lcars).track, crate::ui::theme::Theme::from(UiProfile::Armada2).track);
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn the_profile_tabs_rebuild_the_gallery_in_the_other_skin() {
     assert_ne!(app.world().resource::<Theme>().track, lcars_track);
     assert_eq!(count::<GalleryRoot>(&mut app), 1, "the old gallery is replaced, not added to");
     let field = app.world_mut().query_filtered::<&BackgroundColor, With<TextField>>().single(app.world()).unwrap().0;
-    assert_eq!(field, UiProfile::Armada2.theme().track);
+    assert_eq!(field, crate::ui::theme::Theme::from(UiProfile::Armada2).track);
     // The new bar shows the new profile as selected.
     let bar = app.world_mut().query_filtered::<&TabBar, With<crate::ui::theme::GalleryProfileBar>>().single(app.world()).unwrap();
     assert_eq!(bar.selected, 1);
@@ -667,7 +667,7 @@ fn the_profile_tabs_rebuild_the_gallery_in_the_other_skin() {
 #[test]
 fn stock_labels_are_light_on_the_dark_pills() {
     for profile in [UiProfile::Armada2, UiProfile::FleetOps] {
-        let t = profile.theme();
+        let t = crate::ui::theme::Theme::from(profile);
         let lum = |c: Color| {
             let c = c.to_srgba();
             0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
@@ -793,7 +793,7 @@ fn a_locked_hud_style_label_still_dims() {
 fn hud_visible_tokens_and_painter_output_are_unchanged() {
     let c = Color::srgb_u8;
     for profile in [UiProfile::Armada2, UiProfile::FleetOps] {
-        let t = profile.theme();
+        let t = crate::ui::theme::Theme::from(profile);
         assert_eq!(t.text_on, c(8, 15, 19), "{profile:?}");
         assert_eq!(t.text, c(222, 232, 237), "{profile:?}");
         assert_eq!(t.text_dim, c(151, 170, 179), "{profile:?}");
@@ -807,12 +807,12 @@ fn hud_visible_tokens_and_painter_output_are_unchanged() {
     assert_eq!(l.text_on, Color::srgb_u8(0, 0, 0));
     // The kit's own token is the only thing the stock skins add; LCARS keeps its look.
     assert_eq!(l.kit_text_on, l.text_on);
-    assert_ne!(UiProfile::Armada2.theme().kit_text_on, UiProfile::Armada2.theme().text_on);
+    assert_ne!(crate::ui::theme::Theme::from(UiProfile::Armada2).kit_text_on, crate::ui::theme::Theme::from(UiProfile::Armada2).text_on);
 
     // The shared painter still colours plain-Text button labels (the HUD's) text_on, or
     // text_off when the cell is disabled.
     let mut app = app();
-    app.insert_resource(UiProfile::Armada2.theme());
+    app.insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2));
     let theme = app.world().resource::<Theme>().clone();
     let cell = |app: &mut App, state| {
         let cell = app.world_mut().spawn((state, BackgroundColor(Color::NONE), Node::default())).id();
@@ -831,7 +831,7 @@ fn hud_visible_tokens_and_painter_output_are_unchanged() {
 fn label_colours_split_between_the_hud_and_the_kit() {
     use crate::ui::sprite_font::{SpriteTextStyle, sprite_text};
     let mut app = app();
-    app.insert_resource(UiProfile::Armada2.theme());
+    app.insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2));
     let theme = app.world().resource::<Theme>().clone();
     let tile = app.world_mut().spawn((WidgetState::Normal, BackgroundColor(Color::NONE), Node::default())).id();
     let hud = app.world_mut().spawn((crate::ui::theme::ButtonText, sprite_text("A", 12.0, Color::WHITE), ChildOf(tile))).id();

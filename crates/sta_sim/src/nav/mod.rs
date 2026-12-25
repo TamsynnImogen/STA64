@@ -64,7 +64,7 @@
 //!   goal lies in does not count; the craft leaves warp at its edge by the gate. Read from the
 //!   executable, static; measured (a warp leg aimed through a field goes round it at warp).
 //!   STA64's own, INTERIM: the footprint is grown by the larger of the buffer and the craft's
-//!   own bounding radius. The measured craft kept the buffer's distance (its hull is smaller);
+//!   own class radius. The measured craft kept the buffer's distance (its hull is smaller);
 //!   the gate counts the hull, so a craft wider than the buffer would otherwise be stopped
 //!   while going round. A cost at or below open space makes no layer at all (nothing to go
 //!   round, and the planner must not be drawn into a field); a cost below zero is the
@@ -151,8 +151,9 @@ const LIMIT: i64 = 1 << 30;
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
-/// Cache sizes: grid cells in all (about 64 MB: 32 grids of [`MAX_SIDE`] a side, far more on a
-/// usual map), field cells in all (about 64 MB), nearest answers. A match needs one grid per body
+/// Cache sizes: grid cells in all (about 64 MB, and up to 32 MB for the open costs where no grids
+/// share them: 32 grids of [`MAX_SIDE`] a side, far more on a usual map), field cells in all (about
+/// 64 MB), nearest answers. A match needs one grid per body
 /// radius and per stuck-order keep-out at the same time; with room for fewer, each one asked for
 /// pushes out the next, and all of them are built again every tick.
 const GRID_CELLS: usize = 8 << 20;
@@ -264,7 +265,7 @@ impl Cache {
             return e;
         }
         self.builds += 1;
-        let g = Grid::build(spec.clone());
+        let g = Grid::build_beside(spec.clone(), self.grids.iter().map(|(_, g)| &**g));
         // Shapes that moved and came to the same costs (as one cell centre leaves and another
         // enters) are the cached grid too.
         if let Some(i) = self.grids.iter().position(|(_, o)| o.same_cells(&g)) {
@@ -422,12 +423,6 @@ pub(crate) fn segment_near(a: Vec3, b: Vec3, c: Vec3, r: Fixed) -> bool {
 /// not count): the planner's blocked-leg test, on the shape itself.
 fn leg_touches(a: Vec3, b: Vec3, shape: &Shape, clearance: Fixed) -> bool {
     use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
-    let (c, r) = shape_circle(shape);
-    let reach = r + clearance;
-    // Far from the leg's box: clear without the exact arithmetic.
-    if c.x + reach < a.x.min(b.x) || c.x - reach > a.x.max(b.x) || c.z + reach < a.z.min(b.z) || c.z - reach > a.z.max(b.z) {
-        return false;
-    }
     !keeps_clear(a, shape, clearance) || !leg_keeps_clear(a, b, shape, clearance)
 }
 
@@ -468,14 +463,6 @@ fn inside_shape(p: Vec3, shape: &Shape) -> bool {
             let square = |v: i64| u128::from(v.unsigned_abs()) * u128::from(v.unsigned_abs());
             square(x) + square(z) <= 1u128 << 64
         }),
-    }
-}
-
-/// A shape's bounding circle: an ellipse's, else [`circle`].
-fn shape_circle(shape: &Shape) -> (Vec3, Fixed) {
-    match shape {
-        Shape::Solid(solid) => circle(solid),
-        Shape::Ellipse(e) => (e.centre, e.bounding_radius()),
     }
 }
 
@@ -979,11 +966,6 @@ impl Sim {
         let mut goal = t;
         // Out of every solid by the clearance, as the grid blocks it, so the goal's cell is free.
         for s in &solids {
-            let (c, r) = shape_circle(s);
-            let r = r + clearance;
-            if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
-                continue;
-            }
             let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
@@ -997,7 +979,7 @@ impl Sim {
             && warp_routing(db, u);
         let mut fields = black_holes.to_vec();
         if use_warp_layer {
-            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
+            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius()));
             fields.extend(wells
                 .planet_fields()
                 .iter()
@@ -1009,8 +991,7 @@ impl Sim {
             // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
             // flies to its edge. A box never is. A shield outline is only while the craft rests
             // against it: its contact region is not convex, so a craft clear of it may have no
-            // straight way to the edge point its target is pushed to. The cheap reject in
-            // `leg_touches` runs first.
+            // straight way to the edge point its target is pushed to.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {

@@ -30,5 +30,5 @@ Tests cover inherited/literal/missing/blank display keys, native table lookup an
 fallback, UTF-8/Windows-1252 table decoding, same-language mount changes, actual
 rendered setup labels, caption refresh and unchanged launched race IDs. The
 optional `installed_race_display_keys_resolve_federation_caption` (name as in `sta64/src/frontend/screens/tests.rs`) test uses
-`STA64_TEST_INSTALL` and `STA64_TEST_MOD` to exercise an installed Classic/FO4
+`STA64_TEST_ROOTS_INSTALL` and `STA64_TEST_ROOTS_MOD` to exercise an installed Classic/FO4
 faction and its real string table without launching a window.

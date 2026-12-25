@@ -123,7 +123,7 @@ graphics adapter, but creates no window and sends no desktop input:
 
 ```sh
 STA64_GPU_TESTS=1 STA64_CONSTRUCTION_TESTS=1 \
-STA64_TEST_INSTALL="<install root>" STA64_TEST_MOD="<active mod>" \
+STA64_TEST_ROOTS_INSTALL="<install root>" STA64_TEST_ROOTS_MOD="<active mod>" \
 STA64_TEST_MODEL=<station model name> STA64_GPU_OUT="<new output directory>" \
 cargo test -p sta64 --lib --jobs 2 \
   installed_station_reveals_opaque_chunks_offscreen -- --nocapture --test-threads=1

@@ -308,7 +308,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
 /// entity (`Added<SimEntity>`): a definition does not change in place, so the radius follows the
 /// definition the entity was spawned with, and an entity that gets none is not rescanned.
 #[allow(clippy::type_complexity)]
-fn pick_bodies(mut commands: Commands, link: Res<SimLink>, content: Res<ContentRes>, bare: Query<(Entity, &SimEntity), (Added<SimEntity>, Without<SelectRadius>)>) {
+pub fn pick_bodies(mut commands: Commands, link: Res<SimLink>, content: Res<ContentRes>, bare: Query<(Entity, &SimEntity), (Added<SimEntity>, Without<SelectRadius>)>) {
     for (e, id) in &bare {
         let Some(r) = link.curr().unit(id.0).and_then(|u| content.0.unit(u.def)).and_then(crate::map::ghost_pick_radius) else { continue };
         commands.entity(e).insert(SelectRadius(r));
@@ -761,7 +761,7 @@ impl UnitModels {
 /// Build the model of every root that [`NeedsModel`], in the owner's team
 /// colour. A craft of the sim has its state nodes present (switched by [`show_damage`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn attach_models(
+pub fn attach_models(
     mut commands: Commands,
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
     )>,

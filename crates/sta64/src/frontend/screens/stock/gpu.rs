@@ -306,7 +306,7 @@ fn main_menu_renders_without_a_window() {
     }
     capture(UVec2::new(1920, 1080), "short-mod", Some("Roots"), None, Screen::Main, None);
     capture(UVec2::new(1920, 1080), "long-mod", Some("Expanded Fleet Operations and Starship Construction Project"), None, Screen::Main, None);
-    if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+    if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("main-menu capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Main, None);
@@ -330,7 +330,7 @@ fn graphics_options_render_without_a_window() {
     ] {
         capture(size, name, None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
     }
-    if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+    if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("graphics capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
@@ -342,8 +342,8 @@ fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let Some(roots) = crate::testsupport::find(sta_testkit::Kind::ModFamily) else { return };
-    let Some(a2) = crate::testsupport::find(sta_testkit::Kind::StockSecond) else { return };
+    let Some(roots) = sta_testkit::find(sta_testkit::Kind::ModFamily) else { return };
+    let Some(a2) = sta_testkit::find(sta_testkit::Kind::StockSecond) else { return };
     let game = sta_vfs::Vfs::mount_install(&roots.root, roots.active_mod.as_deref()).unwrap();
     let art = sta_vfs::Vfs::mount_install(&a2.root, a2.active_mod.as_deref()).unwrap();
     for (name, screen) in [
@@ -358,7 +358,7 @@ fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
 #[test]
 fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) else { return };
     let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;
@@ -372,7 +372,7 @@ fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
 #[test]
 fn open_side_and_team_lists_show_every_row_of_the_mounted_content() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) else { return };
     let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;

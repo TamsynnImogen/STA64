@@ -1555,9 +1555,9 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
-    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
-    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
-    /// collision radius.
+    /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
+    /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
+    /// else the collision radius.
     pub fn class_radius(&self) -> Fixed {
         if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
     }
@@ -2247,6 +2247,8 @@ pub struct WeaponDef {
     pub a1_special: Option<A1SpecialDef>,
     /// Typed Armada II special class parameters.
     pub a2_special: Option<A2SpecialDef>,
+    /// What the ordnance does when it lands, whatever launched it (Armada II family).
+    pub ordnance_effect: Option<crate::weapon::OrdnanceEffect>,
     pub federation: Option<FederationWeaponDef>,
     /// ODF reference authored by a stock special that creates a map object.
     pub stock_object: Option<String>,
@@ -3099,6 +3101,7 @@ impl WeaponDef {
             a1_special: None,
             a2_special: None,
             federation: None,
+            ordnance_effect: None,
             stock_object: None,
             a1_utritium_scale: None,
             special_wave: None,

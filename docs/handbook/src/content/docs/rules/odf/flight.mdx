@@ -9,6 +9,8 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/movement.rs
+  - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_sim/src/wormholes.rs
   - crates/sta_content/src/rules.rs
   - crates/sta64/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
@@ -71,6 +73,20 @@ A station whose model cannot be read is a circle round its origin, or its
 footprint box where the station-rotation option is on. In Armada I and
 Native every station keeps the circle.
 
+## Object size at warp and at wormholes
+
+In Armada II and the Fleet Operations profiles a ship's size for warp is the
+radius of its shield ellipsoid: the model's box, grown until the model fits,
+plus `shieldPad`. A larger radius makes the ship jump further forward as it
+enters and leaves warp, leave warp earlier before its goal, and lose warp
+further out from a planet. The field round a planet or a black hole that
+stops warp is measured the same way: the object's own shield ellipsoid times the
+multiplier in `RTS_CFG.h`. At a wormhole both sizes count, the ship's and the
+wormhole's: the ship joins the queue within twice their sum (plus its
+`tooCloseToTurn`), and it comes out twice as far as the larger of
+`ScaleEffectRange` and the wormhole's radius, plus its own. Armada I and Native
+use the model's own radius for warp, and no size at a wormhole.
+
 ## Move goals inside a stopped object
 
 In Armada II and the Fleet Operations profiles, a craft whose move goal lies
@@ -97,6 +113,8 @@ the two objects' full bounding radii added together.
   behind and flies its own point back takes the plain move-goal rule on it.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
+- A craft ordered onto a wormhole gate keeps the gate as its goal, whatever
+  stands there.
 - A craft on its way to a yard for repair keeps the point the yard gives it.
 - A goal on the straight line from the craft through the object's centre is
   left as it is, as in the original; a goal exactly at the centre is left as
