@@ -49,6 +49,31 @@ const MISSILE_PLANET_AIM_RADII: f64 = 1.5;
 /// (read from the executables, static).
 const PLANET_CLASSES: [&str; 2] = ["planet", "planet_obj"];
 
+/// What becomes of the craft key `missileDetonator` (see the module notes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DetonatorUse {
+    /// The key is ignored.
+    Ignored,
+    /// The attack approach closes to the detonator's range, and the attack ends once it fires.
+    EndsTheAttack,
+    /// The attack is the order to use the weapon, with all that belongs to it: the missile controller, a special
+    /// order on an object that becomes the detonator's, and what follows a shot.
+    IsTheOrder,
+}
+
+impl DetonatorUse {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // Read from the executables, static; the Fleet Operations hooks and the Roots engine leave it alone.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::IsTheOrder,
+            // Read from the executable, static: it has no such key.
+            Profile::Sta1Classic => Self::Ignored,
+            // Ours, STA64's earlier rule.
+            Profile::Native => Self::EndsTheAttack,
+        }
+    }
+}
+
 /// How the missile controller moves its craft this tick ([`missile_course`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum MissileCourse {
@@ -60,10 +85,10 @@ pub(crate) enum MissileCourse {
     Coast,
 }
 
-/// The weapon `def` names in `missileDetonator`, when the profile reads the key and the
+/// The weapon `def` names in `missileDetonator`, when the game reads the key and the
 /// craft carries it: its special slot (none for a regular weapon) and the weapon.
 pub(crate) fn detonator<'a>(db: &'a ContentDb, def: &'a UnitDef) -> Option<(Option<u8>, &'a WeaponDef)> {
-    if db.profile() == Profile::Sta1Classic {
+    if DetonatorUse::of(db.profile()) == DetonatorUse::Ignored {
         return None;
     }
     let name = def.stats.missile_detonator.as_deref()?;
@@ -79,10 +104,10 @@ pub(crate) fn attack_order_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed>
     detonator(db, def).map(|(_, w)| w.range).or_else(|| crate::movement::approach::attack_range(db, def))
 }
 
-/// Does `def` run the missile controller: an Armada II family craft whose `aiName` names it
-/// and which carries its `missileDetonator` weapon?
+/// Does `def` run the missile controller: its `aiName` names it and it carries its
+/// `missileDetonator` weapon, where that weapon is the attack ([`DetonatorUse::IsTheOrder`])?
 pub(crate) fn missile_controller(db: &ContentDb, def: &UnitDef) -> bool {
-    db.profile().is_armada2() && def.stats.missile_controller && detonator(db, def).is_some()
+    DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && def.stats.missile_controller && detonator(db, def).is_some()
 }
 
 /// The gap between the bounding spheres of `u` and `t`, in 3D (negative when they overlap),
@@ -151,7 +176,7 @@ pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, i
 /// order on an object is redirected to the `missileDetonator` weapon, as an attack order is
 /// (Armada II family, read from the executables, static); a location order is not.
 pub(crate) fn converts_special_order(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId, target: EntityId) -> bool {
-    db.profile().is_armada2() && takes_attack(db, units, player, id, target)
+    DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && takes_attack(db, units, player, id, target)
 }
 
 impl Sim {
@@ -224,7 +249,7 @@ impl Sim {
     /// the missile controller (Armada II family, read from the executables, static): the
     /// follow-up of a commanded special-weapon shot ([`Sim::follow_commanded_weapon`]).
     pub(crate) fn follow_regular_detonator_shots(&mut self, db: &ContentDb, from: usize) {
-        if !db.profile().is_armada2() {
+        if DetonatorUse::of(db.profile()) != DetonatorUse::IsTheOrder {
             return;
         }
         let mut shots: Vec<(EntityId, EntityId, ContentKey)> = self.events[from..].iter().filter_map(|e| match *e {
@@ -256,7 +281,8 @@ impl Sim {
     /// cease-fire. Otherwise the cast is a commanded special's, followed as one
     /// ([`Sim::after_commanded_special`]). Native: a fired detonator ends the attack.
     pub(crate) fn step_missile_detonators(&mut self, db: &ContentDb) {
-        if db.profile() == Profile::Sta1Classic {
+        let detonator_use = DetonatorUse::of(db.profile());
+        if detonator_use == DetonatorUse::Ignored {
             return;
         }
         let cease_fire = self.fleet_cease_fire();
@@ -278,10 +304,9 @@ impl Sim {
             }
             let Some(slot) = slot else { continue };
             if self.order_a2_special(db, owner, id, slot, Target::Entity(target)) == Some(true) {
-                if db.profile().is_armada2() {
-                    self.after_commanded_special(db, (owner, 0), id, slot, Target::Entity(target), false);
-                } else {
-                    self.weapons.stop_attack(&self.units, owner, &[id]);
+                match detonator_use {
+                    DetonatorUse::IsTheOrder => self.after_commanded_special(db, (owner, 0), id, slot, Target::Entity(target), false),
+                    DetonatorUse::EndsTheAttack | DetonatorUse::Ignored => self.weapons.stop_attack(&self.units, owner, &[id]),
                 }
             }
         }

@@ -30,6 +30,8 @@ mod boarding_tests;
 #[cfg(test)]
 mod casualty_tests;
 #[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
 mod shield_zero_tests;

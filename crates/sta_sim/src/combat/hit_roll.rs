@@ -84,6 +84,7 @@
 use sta_content::{ContentDb, Lookup, WeaponDef};
 use sta_core::Fixed;
 
+use super::rules::{HitRollRules, SpeedShare};
 use crate::world::{Entity, EntityKind};
 
 /// The row of `table` for the unit ODF `odf`, if any ([`Lookup::row`]).
@@ -91,16 +92,15 @@ pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
     table.row(odf)
 }
 
-/// Speed as a fraction of top speed, capped at 1. In the Armada II family the top speed is the
-/// combat speed with the team's engine upgrade (the engines' movement control value; read from
-/// the executable, static), elsewhere the impulse speed. `None`: in the Armada II family, a craft
-/// or station the engines give no movement control and that stands still (the engines' zero over
-/// zero, see the module notes); elsewhere a unit with no top speed. In the Armada II family a
-/// unit with a control and no combat speed in the simulation's resolution has a share of zero,
-/// or one while it moves anyway.
-fn speed_fraction(db: &ContentDb, u: &Entity) -> Option<Fixed> {
+/// Speed as a fraction of top speed, capped at 1. Of the combat speed: with the team's engine
+/// upgrade (the engines' movement control value; read from the executable, static); `None` for a
+/// craft or station the engines give no movement control and that stands still (the engines' zero
+/// over zero, see the module notes); a unit with a control and no combat speed in the simulation's
+/// resolution has a share of zero, or one while it moves anyway. Of the impulse speed: `None` for a
+/// unit with no top speed.
+fn speed_fraction(measure: SpeedShare, db: &ContentDb, u: &Entity) -> Option<Fixed> {
     let speed = u.speed.abs();
-    if !db.profile().is_armada2() {
+    if measure == SpeedShare::OfImpulse {
         let top = u.stats.max_speed;
         return (top > Fixed::ZERO).then(|| (speed / top).min(Fixed::ONE));
     }
@@ -117,9 +117,9 @@ fn speed_fraction(db: &ContentDb, u: &Entity) -> Option<Fixed> {
     })
 }
 
-/// Roots' `hitChanceMod` of `weapon`, or `None` outside the Roots profile.
-fn roots_mode(db: &ContentDb, weapon: &WeaponDef) -> Option<i32> {
-    (db.profile() == sta_content::Profile::Fo4).then_some(weapon.base.hit_chance_mode)
+/// `hitChanceMod` of `weapon`, or `None` where the key does not count.
+fn hit_chance_mod(rules: &HitRollRules, weapon: &WeaponDef) -> Option<i32> {
+    rules.reads_hit_chance_mod.then_some(weapon.base.hit_chance_mode)
 }
 
 /// What the hit roll needs to know of the target beyond its entity, resolved by the caller.
@@ -141,20 +141,25 @@ impl Default for TargetState {
 /// The chance, before the draw, that `weapon` fired by `shooter` hits `target`.
 /// `None`: the target is always hit and no draw is made.
 pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity, state: TargetState) -> Option<Fixed> {
+    chance_by(HitRollRules::of(db.profile()), db, weapon, shooter, target, state)
+}
+
+/// [`hit_chance`] under `rules`.
+pub(super) fn chance_by(rules: &HitRollRules, db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity, state: TargetState) -> Option<Fixed> {
     // The sure hits, in the original's order (read from the executable, static): a target that is
     // not a craft; Roots: a derelict, then engines offline unless `hitChanceMod` is 1 or 2;
     // elsewhere: engines offline, then a derelict.
     if !matches!(target.kind, EntityKind::Craft | EntityKind::Station) {
         return None;
     }
-    let mode = roots_mode(db, weapon);
+    let mode = hit_chance_mod(rules, weapon);
     let rolls_offline = mode.is_some_and(|mode| mode == 1 || mode == 2);
     if state.derelict || (!state.engines_online && !rolls_offline) {
         return None;
     }
     // Roots: with `hitChanceMod` 1 or 2 a target with no movement control is rolled, as a
     // stopped target, instead of always hit (read from the executable, static).
-    let t = match speed_fraction(db, target) {
+    let t = match speed_fraction(rules.speed, db, target) {
         Some(t) => t,
         None if rolls_offline => Fixed::ZERO,
         None => return None,
@@ -163,15 +168,17 @@ pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: 
     let target_odf = db.unit(target.def).map_or("", |d| d.odf.as_str());
     let mut chance = base.hit_chance.as_ref().map_or(Fixed::ONE, |l| row(l, target_odf).unwrap_or(l.base));
     let term = |m: Option<Fixed>, share: Fixed| m.unwrap_or(Fixed::ZERO) * share;
-    // The engines give a shooter that is not a craft no terms (read from the executable, static).
     let craft_shooter = matches!(shooter.kind, EntityKind::Craft | EntityKind::Station);
-    match speed_fraction(db, shooter) {
-        Some(s) if craft_shooter || !db.profile().is_armada2() => {
-            chance = chance + term(base.to_hit.impulse_to_hit, s) + term(base.to_hit.stop_to_hit, Fixed::ONE - s);
-        }
-        // Armada II family: a shooter with no movement control always hits (see the module notes).
-        None if craft_shooter && db.profile().is_armada2() => return None,
-        _ => {}
+    let shooters_share = match (rules.speed, speed_fraction(rules.speed, db, shooter)) {
+        (SpeedShare::OfImpulse, share) => share,
+        // The engines give a shooter that is not a craft no terms (read from the executable, static).
+        (SpeedShare::OfCombatSpeed, _) if !craft_shooter => None,
+        // A shooter with no movement control always hits (see the module notes).
+        (SpeedShare::OfCombatSpeed, None) => return None,
+        (SpeedShare::OfCombatSpeed, share) => share,
+    };
+    if let Some(s) = shooters_share {
+        chance = chance + term(base.to_hit.impulse_to_hit, s) + term(base.to_hit.stop_to_hit, Fixed::ONE - s);
     }
     chance = chance + term(base.to_hit.to_hit_impulse, t) + term(base.to_hit.to_hit_stop, Fixed::ONE - t);
     Some(chance)
@@ -192,7 +199,7 @@ pub fn will_hit(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &E
 /// whenever the target can be missed and the enhancer does not count.
 pub(super) fn misses(db: &ContentDb, weapon: &WeaponDef, chance: Option<Fixed>, scrambled: Fixed, enhancer: Fixed, draw: impl FnOnce() -> Fixed) -> bool {
     let Some(chance) = chance else { return false };
-    let mode = roots_mode(db, weapon);
+    let mode = hit_chance_mod(HitRollRules::of(db.profile()), weapon);
     let chance = match mode {
         Some(mode) if mode >= 2 => chance,
         Some(_) if enhancer < Fixed::ZERO => chance - scrambled - enhancer,
