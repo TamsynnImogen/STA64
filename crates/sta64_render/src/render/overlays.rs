@@ -1234,14 +1234,14 @@ mod tests {
     }
 
     #[test]
-    fn fleet_ops_ring_tracks_the_current_seat_palette_without_root_colours() {
+    fn a_ring_tracks_the_current_seat_palette_without_root_colours() {
         const SECOND_SEAT: &str = "{ units: [
             { id: 1, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
         ] }";
         let mut app = rig(SECOND_SEAT);
         let red = Color::srgb(0.9, 0.1, 0.1);
         let blue = Color::srgb(0.1, 0.3, 0.9);
-        app.insert_resource(UiProfile::FleetOps);
+        app.insert_resource(UiProfile::Lcars);
         app.insert_resource(TeamColours(vec![("mpcolor01".into(), Color::WHITE), ("mpcolor02".into(), red)]));
         select(&mut app, &[1]);
         app.update();
@@ -1257,6 +1257,12 @@ mod tests {
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(ring).unwrap().0, material);
         assert_eq!(app.world().resource::<Assets<StandardMaterial>>().get(&material).unwrap().base_color, blue);
+
+        // The Fleet Operations look has no ring under a selected unit, not even where the marker's art is missing.
+        app.insert_resource(UiProfile::FleetOps);
+        app.update();
+        app.update();
+        assert_eq!(counts(&app).rings, 0);
     }
 
     #[test]
