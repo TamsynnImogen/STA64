@@ -237,7 +237,7 @@ impl Hearing {
 /// sight each frame only; stock Armada II starts none then and ends a running one (both read, static). Armada I and
 /// Native keep STA64's rule: none starts.
 pub(super) fn plays_on_unheard(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// One sound wanted this frame.

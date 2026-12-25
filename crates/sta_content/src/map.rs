@@ -912,7 +912,7 @@ pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup)
     let mut out = Vec::new();
     // The swap is the Fleet Operations hooks' replace weapon: Armada I and stock Armada II have no
     // such class and place a marker as its own class (read from the executables and hooks, static).
-    if matches!(db.profile(), crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) {
+    if db.profile().is_stock_armada() {
         return out;
     }
     // The weapon is read from the unit's own ODF keys: the database does not define

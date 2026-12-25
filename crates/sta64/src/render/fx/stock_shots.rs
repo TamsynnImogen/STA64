@@ -1769,7 +1769,7 @@ pub(super) fn update_shots(
                         }
                     }
                     let spatial_flight = ctx.content.as_ref().is_some_and(|content| {
-                        matches!(content.0.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                        content.0.profile().is_stock_armada()
                     });
                     let pos = if spatial_flight || s.native_mount.is_some() {
                         sim_at

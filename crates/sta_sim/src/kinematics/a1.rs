@@ -223,15 +223,15 @@ fn cone() -> Fixed {
 }
 
 /// One tick of `u` under the model. `plan` is the attack approach's request
-/// this tick, if any.
-pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>, pace: Option<PaceCap>) {
+/// this tick, if any. `end`: the end of the course where `queued` is left out for a detour.
+pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], end: Option<Vec3>, plan: Option<Plan>, pace: Option<PaceCap>) {
     let dt = dt();
     let authority = match pace {
         Some(PaceCap::A1LeaderThrottle(scale)) => scale,
         _ => Fixed::ONE,
     };
     let cmd = if u.stats.max_speed > crate::speed_override::HELD_SPEED {
-        decide(u, p, queued, plan, authority)
+        decide(u, p, queued, end, plan, authority)
     } else {
         // A held craft (impulse at the crawl): nothing to fly with.
         Cmd {
@@ -258,7 +258,7 @@ pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Pla
 }
 
 /// The throttle and the steering for this tick.
-fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>, authority: Fixed) -> Cmd {
+fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], end: Option<Vec3>, plan: Option<Plan>, authority: Fixed) -> Cmd {
     let st = u.stats;
     let imp = st.max_speed;
     let none = Cmd {
@@ -380,7 +380,7 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>, autho
     let m = multiplier(&st);
     let order_allows_warp = !plan.is_some_and(|pl| pl.a1_no_warp);
     // The stock steering helper checks the distance in XYZ to the end of the path.
-    let allow = order_allows_warp && length(difference(final_point, pos)) >= st.too_close_for_warp;
+    let allow = order_allows_warp && length(difference(end.unwrap_or(final_point), pos)) >= st.too_close_for_warp;
     let mut tmax = if allow { m } else { Fixed::ONE } * authority;
     if let Some(cap) = plan.and_then(|pl| pl.cap) {
         tmax = tmax.min(cap / imp);

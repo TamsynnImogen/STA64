@@ -304,7 +304,7 @@ fn value(unit: &UnitView, field: InfoBarField, sign: &str) -> Option<(String, Op
 /// Fleet Operations hooks, so by the three FO profiles; every other profile, and an absent key, keeps
 /// the stock percentage, mode 0 (read from the executable and the hooks, static).
 fn special_energy_display_mode(profile: Profile, def: &UnitDef) -> i64 {
-    if matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+    if profile.has_fo_hook() {
         def.raw.i64("specialEnergyDisplayMode").unwrap_or(0)
     } else {
         0

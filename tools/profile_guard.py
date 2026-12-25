@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # The enums that name a game, and the crate that defines each.
 ENUMS = {"Profile": "sta_content", "UiProfile": "sta64"}
 # Methods of `Profile` that answer for a group of games.
-FAMILIES = ("is_armada2", "has_fo_hook")
+FAMILIES = ("is_armada2", "has_fo_hook", "is_fleet_ops4_family", "is_stock_armada", "is_original_game")
 # The modules of `sta_content` that read game data, with their submodules. A new or renamed loader is
 # entered here.
 LOADERS = frozenset("""admirals_log aip ammunition build_availability confinement coverage db explosion

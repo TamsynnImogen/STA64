@@ -96,7 +96,7 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     // Armada I's ordnance hits the ellipsoid; every Armada II family engine also collides by it
     // (byte-identical routines in Roots, read from the executable; assumed for the packed Fleet
     // Operations 3.x and Evolution engines).
-    let stock_shields = profile == Profile::Sta1Classic || profile.is_armada2();
+    let stock_shields = profile.is_original_game();
     let mut geometry = BTreeMap::new();
     let mut classes: BTreeMap<(String, u32, u32), Fixed> = BTreeMap::new();
     let mut table: Option<a2fmt::spr::SpriteTable> = None;
@@ -229,7 +229,7 @@ pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
 fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     if !profile.is_armada2() || def.class.0 != "starbase" {
         let mut point = dock_point(def, sod);
-        if profile != Profile::Native && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
+        if profile.is_original_game() && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
             point.node = Some("root".into());
         }
         return point;

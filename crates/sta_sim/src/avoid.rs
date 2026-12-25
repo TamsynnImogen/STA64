@@ -316,9 +316,18 @@ impl Sim {
             }
             if t != real {
                 // A craft cannot always land on a point it must approach
-                // along an arc: the order is done within the craft's own
-                // deploy reach of the edge (the same reach rigs use).
-                let reach = crate::production::deploy_reach(&u.stats, model);
+                // along an arc: the order is done within the craft's own arrival
+                // reach of the edge (the same reach rigs use). A waypoint with more legs
+                // behind it is passed a lead distance before it, as one clear of solids is.
+                // A point of the planner is only on the way: the target comes back after the tick.
+                let planned = on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real);
+                // An attacker's legs wait until its attack ends.
+                let more_legs = flows && self.weapons.attack_of(id).is_none() && self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty());
+                let reach = match (planned, more_legs) {
+                    (true, _) => crate::production::deploy_reach(&u.stats, model),
+                    (false, true) => crate::production::arrival_reach(&u.stats, model, u.speed).max(u.stats.path_lead),
+                    (false, false) => crate::production::arrival_reach(&u.stats, model, u.speed),
+                };
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {
                     u.target = None;
@@ -436,17 +445,22 @@ impl Sim {
                 }
             }
             let Some((_, c, ring, solid)) = hit else { continue };
-            let round = |dir: (Fixed, Fixed)| match solid {
+            let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
-                Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far),
-                Shape::Ellipse(ellipse) => ellipse_detours(p, dir, &ellipse.grown(ur + margin), t.y, far)
-                    .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far)),
+                Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far, aim),
+                Shape::Ellipse(ellipse) => ellipse_detours(p, dir, &ellipse.grown(ur + margin), t.y, far, aim)
+                    .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far, aim)),
             };
-            let preferred = round((ux, uz))[0];
+            let preferred = round((ux, uz), Aim::Beyond)[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
-                let [a, b] = round((ux, uz));
+                let [a, b] = round((ux, uz), Aim::Beyond);
                 [a, b].into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids))
+                    // The way to a point beyond the tangent point cuts into the ring, near a large
+                    // solid by more than the margin. The way to the tangent point itself keeps the
+                    // whole margin, so a craft just outside the ring flies there. Before the
+                    // contact point, which lies ahead of a craft near the solid and counts as reached.
+                    .or_else(|| round((ux, uz), Aim::Tangent).into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids)))
                     .or_else(|| contact(&volume, p, t, &solid, ur, margin, &solids))
                     // No legal detour: fly the leg itself when it is legal, or
                     // when it leads away from the blocker to a clear point (a
@@ -816,7 +830,7 @@ fn leg_hits_ellipse(p: Vec3, t: Vec3, ellipse: &Ellipse) -> bool {
 /// [`detours`] round an ellipse (already grown by the craft's radius and the margin): the
 /// tangent points found where the ellipse is the unit circle, mapped back (an affine map keeps
 /// tangents tangent). `None` where the craft's point does not scale.
-fn ellipse_detours(p: Vec3, dir: (Fixed, Fixed), ring: &Ellipse, y: Fixed, far: Fixed) -> Option<[Vec3; 2]> {
+fn ellipse_detours(p: Vec3, dir: (Fixed, Fixed), ring: &Ellipse, y: Fixed, far: Fixed, aim: Aim) -> Option<[Vec3; 2]> {
     let (ux, uz) = ring.unit(p)?;
     let (lx, lz) = ring.local(dir)?;
     let (dx, dz) = (lx / ring.radii.0, lz / ring.radii.1);
@@ -827,7 +841,7 @@ fn ellipse_detours(p: Vec3, dir: (Fixed, Fixed), ring: &Ellipse, y: Fixed, far: 
     // Kept beyond `far` in the world wherever the scale is least.
     let near = far / ring.radii.0.min(ring.radii.1);
     let here = Vec3 { x: Fixed::from_bits(ux), y, z: Fixed::from_bits(uz) };
-    let [a, b] = detours(here, (dx / length, dz / length), Vec3::ZERO, Fixed::ONE, y, near);
+    let [a, b] = detours(here, (dx / length, dz / length), Vec3::ZERO, Fixed::ONE, y, near, aim);
     Some([ring.from_unit((a.x.to_bits(), a.z.to_bits()), y)?, ring.from_unit((b.x.to_bits(), b.z.to_bits()), y)?])
 }
 
@@ -866,10 +880,19 @@ fn box_detours(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, grow
     [a, second.or(first).unwrap_or(fallback)]
 }
 
+/// Which points of a round solid [`detours`] gives.
+#[derive(Clone, Copy, PartialEq)]
+enum Aim {
+    /// The tangent points advanced round the solid, so that a craft never reaches them.
+    Beyond,
+    /// The tangent points themselves, for a craft outside the ring.
+    Tangent,
+}
+
 /// The tangent points round the circle (`c`, `ring`) from `p` heading `dir`,
-/// each advanced round the circle by a fixed angle so it is never reached. The
-/// old preferred side comes first; confinement alone may select the other.
-fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fixed) -> [Vec3; 2] {
+/// under [`Aim::Beyond`] each advanced round the circle by a fixed angle so it is never reached.
+/// The old preferred side comes first; confinement alone may select the other.
+fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fixed, aim: Aim) -> [Vec3; 2] {
     let (vx, vz) = (p.x - c.x, p.z - c.z);
     let d = (vx * vx + vz * vz).sqrt();
     let (nx, nz) = if d == Fixed::ZERO {
@@ -911,6 +934,9 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
     // the sideways lead but aim along the tangent to the outer ring.
     if d <= ring && cos * ring < d {
         cos = Fixed::ONE;
+    }
+    if aim == Aim::Tangent && d > ring {
+        (cos, sin) = (ca, sa);
     }
     let cand = |sgn: Fixed| (nx * cos - sgn * nz * sin, sgn * nx * sin + nz * cos);
     let side = dir.0 * (c.z - p.z) - dir.1 * (c.x - p.x);
