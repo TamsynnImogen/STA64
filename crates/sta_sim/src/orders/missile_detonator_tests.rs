@@ -64,6 +64,15 @@ fn attack(unit: EntityId, target: EntityId) -> Command {
 }
 
 #[test]
+fn each_game_gets_its_use_of_the_detonator() {
+    use super::DetonatorUse;
+    let games = |detonator_use| Profile::ALL.into_iter().filter(|&p| DetonatorUse::of(p) == detonator_use).collect::<Vec<_>>();
+    assert_eq!(games(DetonatorUse::IsTheOrder), [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic]);
+    assert_eq!(games(DetonatorUse::EndsTheAttack), [Profile::Native]);
+    assert_eq!(games(DetonatorUse::Ignored), [Profile::Sta1Classic]);
+}
+
+#[test]
 fn an_unarmed_craft_takes_an_attack_order_through_its_detonator_except_in_armada_one() {
     for profile in DETONATING.into_iter().chain([Profile::Sta1Classic]) {
         let mut sim = sim(profile);

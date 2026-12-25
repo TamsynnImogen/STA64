@@ -58,7 +58,7 @@ use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
 use crate::kinematics::Plan;
-use crate::orders::missile_detonator::{self, MissileCourse};
+use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
@@ -916,7 +916,7 @@ impl Sim {
             // The stuck-order watch ends an attack without a target that gets no nearer (`watchdog`).
             let closes_in = closer && self.attacks_without_a_target(id);
             self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
-            let to_centre = db.profile().is_armada2() && !missile_detonator::is_planet(&db, t)
+            let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
             let goal = if let Some(MissileCourse::Move { goal, .. }) = missile {
