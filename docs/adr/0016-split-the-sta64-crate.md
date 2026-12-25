@@ -4,7 +4,8 @@
 - **Date:** 2026-12-17, amended and accepted 2026-12-24 (a trial first, with
   fixed go and stop numbers; what moves where; test support; kept folders);
   K6 amended 2026-12-25 (what "the same order of systems" means; accepted by
-  merging)
+  merging); K5, K6 and K8 amended 2026-12-25 (how it was carried out; accepted
+  by merging)
 - **Deciders:** Cedric (2026-12-24); accepted with the merge of #2637.
 - **Relates to:** [ADR 0001](0001-engine-choice.md) (Bevy only in the client),
   [ADR 0009](0009-sprite-colours-in-a-storage-buffer.md) (its code moves
@@ -254,6 +255,10 @@ from WORKPLAN.
 After INT-07 the same cases are timed again on `main`, before INT-08 starts.
 If the test build after a change in render is less than 25 % faster, INT-08 to
 INT-10 are dropped.
+
+*Amended 2026-12-25:* INT-08 and INT-09 ran beside INT-03 to INT-07, then came
+INT-10, and INT-11 last. Cedric dropped the second timing in favour of going
+ahead, and let the steps follow each other without the day's notice of K6.
 
 **K9. Embedded shader paths.** Embedded assets are keyed by crate, so
 `embedded://sta64/render/…` becomes `embedded://sta64_render/render/…`; only

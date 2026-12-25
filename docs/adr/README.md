@@ -22,7 +22,7 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
 | [0014](0014-desktop-maintenance.md) | Desktop maintenance, updates from GitHub Releases, optional mod update metadata | accepted | 2026-12-14, amended and accepted 2026-12-24 |
 | [0015](0015-enforced-simulation-determinism.md) | Enforcing ADR 0002 mechanically: clippy rules per simulation crate, constants as `Fixed`, a mission golden scenario, E1 to E7 | proposed | 2026-12-17 |
-| [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_shared`, `sta64_render`, `sta64_ui` and `sta64`, if a throwaway trial meets fixed numbers, K1 to K9 | accepted | 2026-12-17, amended and accepted 2026-12-24, K6 amended 2026-12-25 |
+| [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_shared`, `sta64_render`, `sta64_ui` and `sta64`, if a throwaway trial meets fixed numbers, K1 to K9 | accepted | 2026-12-17, amended and accepted 2026-12-24, K5, K6 and K8 amended 2026-12-25 |
 | [0017](0017-simulation-state-and-profile-rules.md) | Rules per game in one place per subject, and a CI guard against new scattered game checks, R4 to R10 and R12 | accepted | 2026-12-17, cut to its rules half and accepted 2026-12-24, R10 amended after the client split |
 | [0018](0018-client-engine-boundaries.md) | Client policy, Bevy adapters and incremental migration gates, B1 to B3 | proposed | 2026-12-21 |
 
