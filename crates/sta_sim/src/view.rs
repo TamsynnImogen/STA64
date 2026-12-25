@@ -174,7 +174,7 @@ pub struct WorldView {
     /// cost handicap), ascending seat. Derived from the economy's rows; no state of its own.
     #[serde(default)]
     pub cost_rules: Vec<CostRule>,
-    /// AI-seat craft currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
+    /// Craft of computer sides, in missions the mission's own too, currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
     /// Producers a craft they built is still leaving through their build output (the way out the production node
