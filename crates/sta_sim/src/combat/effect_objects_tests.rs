@@ -419,19 +419,17 @@ fn a_shot_of_an_object_without_a_hull_takes_the_teams_upgrade() {
     assert_eq!(ordnance_damage_multiplier(&sim.units, &upgrades, wreck), Fixed::ONE, "destroyed");
 }
 
-/// Each installed game's own ultritium burst, cast by a ship that carries it: its ball damages a ship beside it, at
-/// most once for each of its shots, with the caster gone as well.
+/// Stock Armada II's own ultritium burst, cast by a ship that carries it: its ball damages a ship beside it, at most
+/// once for each of its shots, with the caster gone as well. The other games make their effect objects by replacement:
+/// [`installed_effect_objects_damage_a_ship_beside_them`].
 ///
-/// Install-gated (docs/GATED_TESTS.md), over every game of the family that is set.
+/// Install-gated (docs/GATED_TESTS.md).
 #[test]
 fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
     use crate::command::Edit;
     use crate::world::EntityKind;
     use sta_testkit::Kind;
-    for (kind, profile) in [
-        (Kind::StockSecond, Profile::Sta2Classic), (Kind::DominionWar, Profile::Fo3),
-        (Kind::Evolution, Profile::FleetOps4), (Kind::ModFamily, Profile::Fo4),
-    ] {
+    for (kind, profile) in [(Kind::StockSecond, Profile::Sta2Classic)] {
         let Some(vfs) = sta_testkit::install_with_mod(kind).and_then(|found| found.mount()) else { continue };
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
@@ -492,5 +490,58 @@ fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
         assert!((1..=shots).contains(&hits), "{profile:?}: {hits} hits by {shots} shots");
         assert!(health[after] < health[89], "{profile:?}: damaged");
         eprintln!("{profile:?}: {shots} shots, {hits} hits");
+    }
+}
+
+/// Every effect object of the installed games with a damaging area launcher that takes enemies: placed beside an enemy
+/// ship, it damages it, at most once for each of its shots.
+///
+/// Install-gated (docs/GATED_TESTS.md), over every game of the family that is set.
+#[test]
+fn installed_effect_objects_damage_a_ship_beside_them() {
+    use crate::world::EntityKind;
+    use sta_testkit::Kind;
+    for (kind, profile) in [
+        (Kind::StockSecond, Profile::Sta2Classic), (Kind::DominionWar, Profile::Fo3),
+        (Kind::Evolution, Profile::FleetOps4), (Kind::ModFamily, Profile::Fo4),
+    ] {
+        let Some(vfs) = sta_testkit::install_with_mod(kind).and_then(|found| found.mount()) else { continue };
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        assert_eq!(db.profile(), profile);
+        let target = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && !u.hidden && u.hardpoints.is_empty() && !u.invalid_as_target)
+            .filter(|u| u.hull > Fixed::ZERO).max_by_key(|u| (u.hull, u.key)).expect("an unarmed craft").key;
+        let balls: Vec<_> = db.units().filter(|ball| ball.life.is_some_and(|life| life > 1) && ball.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w|
+            w.damage > Fixed::ZERO && w.area_volley.is_some_and(|area| matches!(area.hit_condition, 0 | 2 | 3)) && super::fires(&db, ball, w)))).map(|u| u.key).collect();
+        if balls.is_empty() {
+            sta_testkit::skip(&format!("{profile:?}: no effect object damages enemies by an area launcher"));
+            continue;
+        }
+        let db = Arc::new(db);
+        for (n, &ball) in balls.iter().enumerate() {
+            let mut sim = with_shared(db.clone());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let object = sim.spawn_def(ball, PlayerId(0), Vec3::ZERO, ahead).unwrap();
+            let victim = sim.spawn_def(target, PlayerId(1), Vec3 { x: Fixed::from_int(40), ..Vec3::ZERO }, ahead).unwrap();
+            let health = |sim: &Sim| sim.units.get(victim).map(|u| u.hull[0] + u.shields.now.iter().fold(Fixed::ZERO, |sum, s| sum + *s));
+            let (full, mut lowest) = (health(&sim), health(&sim));
+            let (mut shots, mut hits) = (0, 0);
+            for _ in 0..1200 {
+                for event in sim.step(&[]).events {
+                    match event {
+                        SimEvent::Fired { shooter, target: Target::Entity(t), .. } if shooter == object && t == victim => shots += 1,
+                        SimEvent::Hit { target, by, .. } if target == victim => {
+                            assert_eq!(by, object, "{profile:?} object {n}: only it does damage");
+                            hits += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                lowest = lowest.min(health(&sim));
+            }
+            assert!((1..=shots).contains(&hits), "{profile:?} object {n}: {hits} hits by {shots} shots");
+            assert!(lowest < full, "{profile:?} object {n}: damaged");
+        }
+        eprintln!("{profile:?}: {} objects", balls.len());
     }
 }
