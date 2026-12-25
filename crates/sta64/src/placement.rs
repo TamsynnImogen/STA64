@@ -89,22 +89,17 @@ pub fn ghost_site_with_context(
     } else {
         None
     };
-    let (at, heading, parent) = match orbit {
-        Some(Ok(slot)) => (slot.at, slot.heading, Some(slot.planet)),
-        Some(Err(e)) => {
-            return GhostSite {
-                at: cursor,
-                heading: facing,
-                status: Err(SiteError::Blocked),
-                orbit: Some(Err(e)),
-            };
-        }
-        None => (site::aligned(db, what, cursor), facing, None),
-    };
+    // The orbit asks for nothing but a free slot, as the sim does.
+    match orbit {
+        Some(Ok(slot)) => return GhostSite { at: slot.at, heading: slot.heading, status: Ok(()), orbit },
+        Some(Err(_)) => return GhostSite { at: cursor, heading: facing, status: Err(SiteError::Blocked), orbit },
+        None => {}
+    }
+    let (at, heading) = (site::aligned(db, what, cursor), facing);
     let others = view
         .units
         .iter()
-        .filter(|unit| unit.id != builder && Some(unit.id) != parent)
+        .filter(|unit| unit.id != builder)
         .filter(|unit| {
             db.unit(unit.def).is_some_and(|def| {
                 sta_sim::world::EntityKind::of_def(def) != sta_sim::world::EntityKind::Projectile
@@ -115,9 +110,8 @@ pub fn ghost_site_with_context(
         site::obstacle(db, pending.def, pending.pos, pending.heading, depth)
             .unwrap_or_else(|| site::placement_bounds(db, pending.def, pending.pos, pending.heading).into())
     });
-    let limits = if parent.is_some() { None } else { bounds };
     let status = site::check_candidate(
-        limits,
+        bounds,
         site::candidate(db, what, at, heading, depth),
         others
             .chain(reserved)
@@ -266,6 +260,29 @@ mod tests {
         assert_eq!(built[0].0, g.at);
         assert!((built[0].1.0 - g.heading.0).abs() < Fixed::from_f64(1e-6) && (built[0].1.1 - g.heading.1).abs() < Fixed::from_f64(1e-6));
         assert_eq!(ghost_site(&db, None, &sim.view(), what, rig, cursor).status, Err(SiteError::Blocked), "the planet is taken now");
+    }
+
+    /// The orbit asks for nothing but a free slot (read from the executable, static): a nebula and a station on the spot
+    /// refuse neither the ghost nor the order.
+    #[test]
+    fn a_nebula_or_a_station_on_the_orbit_refuses_no_orbital_station() {
+        let spot = v(1275, 0);
+        let nebula = Region { kind: RegionKind::Nebula, odf: "synthetic_nebula".into(),
+            shape: RegionShape::Sphere { centre: spot, radius: Fixed::from_int(300) } };
+        for (station, regions) in [(false, vec![nebula]), (true, Vec::new())] {
+            let (mut sim, db, rig) = world_with_regions(&[1000], regions.clone());
+            let (what, other) = (db.key("fx_orbital").unwrap(), db.key("fx_station").unwrap());
+            fund(&mut sim);
+            assert_eq!(ghost_site_with_context(&db, None, &sim.view(), other, rig, spot, 0, &regions, &[]).status, Err(SiteError::Blocked), "an ordinary station cannot stand there");
+            if station {
+                spawn_at(&mut sim, &db, "fx_station", spot);
+            }
+            let g = ghost_site_with_context(&db, None, &sim.view(), what, rig, v(1100, 0), 0, &regions, &[]);
+            assert_eq!((g.status, g.at), (Ok(()), spot), "station {station}");
+            assert!(build(&mut sim, rig, what, v(1100, 0)), "station {station}");
+            let built: Vec<_> = sites(&mut sim, what, 1).into_iter().map(|b| b.0).collect();
+            assert_eq!(built, [spot], "station {station}");
+        }
     }
 
     /// The click's order carries the raw cursor point: with two planets in reach the sim builds where the

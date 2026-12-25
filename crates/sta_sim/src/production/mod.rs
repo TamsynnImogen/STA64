@@ -768,7 +768,6 @@ impl Production {
                 // An orbital station replaces the site rule with the orbit's:
                 // the sim snaps the cursor point to the planet's slot.
                 let mut outward = None;
-                let mut parent_planet = None;
                 let at = if db.unit(what).is_some_and(orbit::is_orbital) {
                     let (planets, mut orbiters) = orbit::from_entities(db, units);
                     orbiters.extend(
@@ -786,7 +785,6 @@ impl Production {
                     match orbit::snap(&planets, &orbiters, at) {
                         Ok(slot) => {
                             outward = Some(slot.heading);
-                            parent_planet = Some(slot.planet);
                             slot.at
                         }
                         Err(_) => return false,
@@ -794,21 +792,14 @@ impl Production {
                 } else {
                     site::aligned(db, what, at)
                 };
-                let skipped = |id| id == builder || Some(id) == parent_planet;
-                let obstacles = self.site_obstacles(db, units, skipped, regions.iter(), retained, depth);
-                // An orbital station must overlap its attachment planet. It
-                // still cannot encroach on another object, region or site.
-                let limits = if parent_planet.is_some() {
-                    None
-                } else {
-                    bounds
-                };
-                if site::check_candidate(
-                    limits,
-                    site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns)), depth),
-                    obstacles,
-                )
-                .is_err()
+                // The orbit asks for nothing but a free slot: no object, region or map edge refuses it.
+                if outward.is_none()
+                    && site::check_candidate(
+                        bounds,
+                        site::candidate(db, what, at, site::cardinal_heading(turns), depth),
+                        self.site_obstacles(db, units, |id| id == builder, regions.iter(), retained, depth),
+                    )
+                    .is_err()
                 {
                     return false;
                 }

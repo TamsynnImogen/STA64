@@ -236,7 +236,9 @@ cell's centre; the ghost, the clearance test and the finished station all use
 that point, for the player's and the computer's orders alike. Under the Roots
 profile the station goes to the cell's corner instead when the class's
 `freighterSize` is `0` (more exactly, when its lowest byte is zero, so `256`
-does the same). Orbital stations keep their orbit slot. Stock Armada II and
+does the same). Orbital stations keep their orbit slot;
+a planet in reach whose slot is free is all they need, whatever else stands
+there. Stock Armada II and
 Fleet Operations 3.x do not read the key.
 
 ```ini
