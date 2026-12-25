@@ -19,9 +19,7 @@ use crate::render::planet_rules::{self, PlanetKeys};
 use crate::render::space;
 use crate::render::textures::Loader;
 use bevy::asset::{embedded_asset, AssetPath};
-use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::NoAutoAabb;
-use bevy::math::Vec3A;
+use bevy::camera::primitives::MeshAabb;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -164,7 +162,7 @@ impl Material for PlanetMaterial {
     fn enable_shadows() -> bool {
         false
     }
-    /// A planet's layers are sorted by its centre (the city layer through [`city_bounds`]), so the sort would tie and
+    /// A planet's layers are sorted by its centre (the city layer through [`city_half`]), so the sort would tie and
     /// the entities' numbers would decide. The city layer (mode.z 3) is pushed back so the shell's clouds are drawn over the lights, as the engine draws them after
     /// the ground. The halo (mode.z 2), which the engine does not have, comes last: the light of the air is added over
     /// the clouds.
@@ -1010,10 +1008,23 @@ struct CityLayer {
     shown: Option<(String, Vec<u8>)>,
 }
 
-/// The bounds of one half of the city layer: the whole sphere's. Transparent meshes are sorted by the centre of their
-/// bounds, and a half sphere's own lies to its side, so the half facing the camera would be drawn over the clouds.
-fn city_bounds(radius: f32) -> (Aabb, NoAutoAabb) {
-    (Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(radius) }, NoAutoAabb)
+/// One half of the city layer. Transparent meshes are sorted by the centre of the box around their vertices, and a half
+/// sphere's lies to its side, so the half facing the camera would be drawn over the clouds. One more vertex on the far
+/// side, in no triangle, puts that centre at the planet's.
+fn city_half(half: usize, radius: f32) -> Mesh {
+    let mut mesh = space::sphere(2 * half, 2, 2, radius);
+    let Some(bounds) = mesh.get_aabb() else { return mesh };
+    let far = Vec3::from(bounds.center) * -2.0;
+    if let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        positions.push(far.to_array());
+    }
+    if let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+        normals.push(far.normalize_or_zero().to_array());
+    }
+    if let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        uvs.push([0.0, 0.0]);
+    }
+    mesh
 }
 
 /// The city layers of a [`PlanetColony`] planet and what they are drawn at.
@@ -1131,8 +1142,7 @@ fn update_cities(
                     body.materials.push(material.clone());
                     let entity = commands
                         .spawn((
-                            Mesh3d(meshes.add(space::sphere(2 * h, 2, 2, body.radius * CITY_RADIUS))),
-                            city_bounds(body.radius * CITY_RADIUS),
+                            Mesh3d(meshes.add(city_half(h, body.radius * CITY_RADIUS))),
                             MeshMaterial3d(material.clone()),
                             Transform::IDENTITY,
                             Visibility::Hidden,
@@ -1228,9 +1238,7 @@ fn update_cities(
 #[cfg(test)]
 mod tests {
     use crate::render::space;
-    use bevy::camera::primitives::{Aabb, MeshAabb};
-    use bevy::camera::visibility::NoAutoAabb;
-    use bevy::math::Vec3A;
+    use bevy::camera::primitives::MeshAabb;
     use bevy::prelude::*;
 
     /// The path `embedded_asset!` registers must be the one the material asks for.
@@ -1647,14 +1655,16 @@ mod tests {
         };
         let (shell, halo, city) = (bias(1.0), bias(2.0), bias(3.0));
         for radius in [1.0, 5000.0] {
-            let shell_box = space::sphere(0, 4, 4, radius * 1.01).get_aabb().unwrap();
-            let halo_box = space::sphere(0, 4, 4, radius * 1.03).get_aabb().unwrap();
-            let city_box = super::city_bounds(radius).0;
-            for toward_camera in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z, Vec3::ONE.normalize()] {
-                // As the transparent pass sorts: nearer to the camera and a larger bias are drawn later.
-                let place = |b: &Aabb, bias: f32| Vec3::from(b.center).dot(toward_camera) + bias;
-                let (c, s, h) = (place(&city_box, city), place(&shell_box, shell), place(&halo_box, halo));
-                assert!(c < s && s < h, "radius {radius} from {toward_camera}: {c} {s} {h}");
+            let centre = |mesh: Mesh| Vec3::from(mesh.get_aabb().unwrap().center);
+            let shell_at = centre(space::sphere(0, 4, 4, radius * 1.01));
+            let halo_at = centre(space::sphere(0, 4, 4, radius * 1.03));
+            for city_at in [0, 1].map(|half| centre(super::city_half(half, radius))) {
+                for toward_camera in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z, Vec3::ONE.normalize()] {
+                    // As the transparent pass sorts: nearer to the camera and a larger bias are drawn later.
+                    let place = |centre: Vec3, bias: f32| centre.dot(toward_camera) + bias;
+                    let (c, s, h) = (place(city_at, city), place(shell_at, shell), place(halo_at, halo));
+                    assert!(c < s && s < h, "radius {radius} from {toward_camera}: {c} {s} {h}");
+                }
             }
         }
     }
@@ -1814,9 +1824,8 @@ mod tests {
         assert_eq!(layers.len(), 2);
         assert!(layers.iter().all(|&e| !visible(&app, e)), "hidden until painted");
         for &e in &layers {
-            let layer = app.world().entity(e);
-            assert_eq!(layer.get::<Aabb>().unwrap().center, Vec3A::ZERO, "sorted by the planet's centre");
-            assert!(layer.contains::<NoAutoAabb>(), "the engine leaves the bounds alone");
+            let mesh = app.world().resource::<Assets<Mesh>>().get(&app.world().get::<Mesh3d>(e).unwrap().0).unwrap();
+            assert!(Vec3::from(mesh.get_aabb().unwrap().center).length() < 1e-3, "sorted by the planet's centre");
         }
         frame(&mut app, 0);
         assert_eq!(drawn(&mut app), super::Drawn { race: Some("fx".into()), pop: 2500.0 }, "no fill-in at first sight");
