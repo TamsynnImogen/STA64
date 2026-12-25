@@ -1253,7 +1253,7 @@ mod search_tests {
         for c in &mut g.cost {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let r = (s >> 33) as usize;
-            *c = if r % 4 == 0 { BLOCKED } else { costs[r / 4 % costs.len()] };
+            *c = if r.is_multiple_of(4) { BLOCKED } else { costs[r / 4 % costs.len()] };
         }
         g.spec.default_cost = *costs.iter().min().expect("a cost");
         g.open = g.cost.clone().into();
