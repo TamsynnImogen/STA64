@@ -36,7 +36,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::Sim;
@@ -160,7 +160,13 @@ impl Sim {
     /// `team`'s unit pass on the current state.
     fn threat_peak(&mut self, db: &ContentDb, team: PlayerId) -> Option<Peak> {
         let grid = ThreatGrid::new(db, self.bounds)?;
-        let hooks = db.profile().has_fo_hook();
+        // Shields add to a unit's value, and units in a cloak state or left out of the victory count do not count.
+        let hooks = match db.profile() {
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // Read from the hooks, static.
+            Profile::Sta2Classic => false, // Read from the executable, static.
+            // They keep no peak ([`ContentDb::reads_threat_peak`]).
+            Profile::Sta1Classic | Profile::Native => false,
+        };
         let dip = Diplomacy::new(&self.players, &self.relations);
         let own = crate::sensors::compute_memo(
             &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock,
