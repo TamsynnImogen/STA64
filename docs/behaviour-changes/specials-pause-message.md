@@ -1,4 +1,4 @@
-# PR #0000: The computer warns of a pause, with the event `hitChanceMod` picks in Roots
+# PR #2800: The computer warns of a pause, with the event `hitChanceMod` picks in Roots
 
 Profiles: Sta2Classic, Fo3, FleetOps4, Fo4. Evidence grade of every row: read from the executables, static; not measured in a running game.
 
