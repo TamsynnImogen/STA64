@@ -224,6 +224,11 @@ impl State {
         });
         self.cooling.iter_mut().map(|r| (r.0, &mut r.2)).chain(granted)
     }
+
+    /// The times of the weapons given for a while and of what ends with them, by the craft that has them.
+    pub(super) fn gift_times(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
+        self.effects.iter_mut().filter(|e| matches!(e.status, Status::Fleet(status) if status.is_or_follows_grant())).map(|e| (e.target, &mut e.until))
+    }
 }
 
 impl Effect {

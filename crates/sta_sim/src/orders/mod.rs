@@ -981,7 +981,7 @@ impl Sim {
             // `headingCloseEnoughForWarp` band; STA64's warp flies straight, so the
             // tight gate stays for keyed units too (the band is read, not used).
             let too_close = if keyed { u.stats.too_close_for_warp } else { too_close_to_warp(self) };
-            let radius = db_radius(self, u);
+            let radius = self.class_radius(u.def);
             // `warp_shape`: the heading is tested to enter warp, not to stay at it.
             let on_line = aligned || (shape && was);
             let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && on_line

@@ -1555,9 +1555,9 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
-    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
-    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
-    /// collision radius.
+    /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
+    /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
+    /// else the collision radius.
     pub fn class_radius(&self) -> Fixed {
         if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
     }

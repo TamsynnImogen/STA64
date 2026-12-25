@@ -104,6 +104,19 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
     mode == 1 && profile != sta_content::Profile::Fo3
 }
 
+/// The slots of weapons a hit gave for a while (`extraWeapon`), above every hardpoint's: this plus the weapon's key,
+/// since a unit has a given class once and its place in the list moves when another gift ends.
+pub(crate) const GRANTED_SLOTS: usize = 1 << 16;
+
+pub(crate) fn granted_slot(weapon: ContentKey) -> usize {
+    GRANTED_SLOTS + weapon.0 as usize
+}
+
+/// The weapon of a [`granted_slot`].
+fn granted_weapon(slot: usize) -> Option<ContentKey> {
+    slot.checked_sub(GRANTED_SLOTS).and_then(|key| u32::try_from(key).ok()).map(ContentKey)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
@@ -178,7 +191,7 @@ impl Replacements {
     /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
     pub(crate) fn restore(record: Record, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         let cap = |id: EntityId, index: usize| db.map(|db| units.get(id).and_then(|unit| db.unit(unit.def))
-            .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key))
+            .and_then(|def| db.weapon(granted_weapon(index).or_else(|| Some(def.hardpoints.get(index)?.weapon.key))?))
             .and_then(|weapon| weapon.replace.as_ref())
             .map_or(0, |rule| rule.options.concurrent_children));
         let bad_mount = |id: EntityId, index: usize, mount: &Mount| {
@@ -309,6 +322,13 @@ impl Replacements {
         Some(&actor.mounts[at].1)
     }
 
+    /// The given `weapon` of `id` is gone, and what it kept with it.
+    fn forget_granted(&mut self, id: EntityId, weapon: ContentKey) {
+        if let Some(actor) = self.actors.get_mut(id) {
+            actor.mounts.retain(|(index, _)| *index != granted_slot(weapon));
+        }
+    }
+
     fn set_mount(&mut self, id: EntityId, index: usize, mount: Mount) {
         if self.actors.get(id).is_none() {
             self.actors.insert(id, Actor::default());
@@ -344,6 +364,30 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    /// The weapon in `slot` of `id`: a hardpoint's, or one it was given ([`granted_slot`]) and still has.
+    pub(crate) fn replacement_weapon<'a>(&self, db: &'a ContentDb, id: EntityId, slot: usize) -> Option<&'a WeaponDef> {
+        match granted_weapon(slot) {
+            Some(key) => self.specials.fleet_extra_weapons(id, self.clock).any(|given| given == key).then(|| db.weapon(key))?,
+            None => db.weapon(db.unit(self.units.get(id)?.def)?.hardpoints.get(slot)?.weapon.key),
+        }
+    }
+
+    /// A `replaceweapon` that `id` is given for a while starts on its first wait, as a built-in one does.
+    pub(crate) fn seed_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
+        if !crate::specials::rules::weapon_start(db.profile()).specials_wait { return; }
+        let Some(w) = db.weapon(weapon).filter(|w| w.replace.is_some()) else { return };
+        let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
+        if wait > 0 {
+            self.replacements.seed_wait(id, granted_slot(weapon), self.clock.saturating_add(wait));
+        }
+    }
+
+    /// The given `weapon` of `id` ends: its timers and child slots are in the weapon object the engine deletes.
+    pub(crate) fn forget_granted_replacement(&mut self, id: EntityId, weapon: ContentKey) {
+        self.start_effects.drop_slot(id, granted_slot(weapon));
+        self.replacements.forget_granted(id, weapon);
+    }
+
     /// The 4.0 hook also admits a replacement without its tech test when its owner is a computer
     /// player (the team's AI flag, not whether its strategy is switched on) whose current plan sets
     /// `checkTechnologyAvailable` to 0 or leaves it out: the team's plan starts from the base plan
@@ -739,8 +783,7 @@ impl Sim {
         // The hook tests one byte of the integer it loads: a value of 256 holds nothing.
         db.profile() == sta_content::Profile::Fo4
             && self.production.has_queue(id)
-            && self.units.get(id).and_then(|unit| db.unit(unit.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(hardpoint)?.weapon.key))
+            && self.replacement_weapon(db, id, hardpoint)
                 .and_then(|weapon| weapon.replace.as_ref())
                 .is_some_and(|rule| rule.options.required_crew as u8 != 0)
     }
@@ -775,7 +818,7 @@ impl Sim {
         }
         if !self.start_effects.is_empty() {
             let mut start_effects = std::mem::take(&mut self.start_effects);
-            start_effects.hold_cycles(|id, hardpoint| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
+            start_effects.hold_cycles(|id, slot| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, slot));
             self.start_effects = start_effects;
         }
     }
@@ -791,7 +834,10 @@ impl Sim {
         for id in ids {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
-            let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            let Some((mount, SpecialKind::Replace, weapon)) = self.ordered_special(db, id, slot) else { continue };
+            // A given one keeps its state under its own slot, which it shares with its timers.
+            let index = if mount < def.hardpoints.len() { mount } else { granted_slot(weapon.key) };
+            if self.replacement_weapon(db, id, index).is_none() { continue; }
             if db.profile().has_fo_hook() && !weapon.fleet_policy.override_subsystem
                 && (source.flags.contains(UnitFlags::WEAPONS_OFF)
                     || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
@@ -1176,13 +1222,11 @@ impl Sim {
         // captain voice on the newest vessel when the source goes (`replacementKeepOwner` 0), or
         // on the source when it stays; when that object is not a vessel the other one speaks,
         // and when neither is, nobody does. An absent or unknown event is silent.
-        if db.profile().has_fo_hook() && options.event.is_some()
-            && let Some(key) = def.hardpoints.get(index).map(|hp| hp.weapon.key)
-        {
+        if db.profile().has_fo_hook() && options.event.is_some() {
             let vessel = |id: EntityId| self.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
             let (first, second) = if options.keep_owner { (id, last) } else { (last, id) };
             if let Some(speaker) = [first, second].into_iter().find(|&who| vessel(who)) {
-                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: key });
+                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: weapon.key });
             }
         }
         if options.keep_owner {
@@ -1256,8 +1300,7 @@ impl Sim {
             if self.specials.update_skipped(db.profile(), id, self.clock) {
                 continue;
             }
-            let Some(weapon) = self.units.get(id).and_then(|u| db.unit(u.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key)) else { continue };
+            let Some(weapon) = self.replacement_weapon(db, id, index) else { continue };
             if self.queue_holds_replacement(db, id, index) {
                 if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
                     mount.pending = None;

@@ -190,6 +190,11 @@ pub(crate) fn leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> 
     if reach >= Fixed::ZERO && Leg::new(a, b, reach).is_some_and(|leg| leg.far(shape)) {
         return true;
     }
+    near_leg_keeps_clear(a, b, shape, reach)
+}
+
+/// [`leg_keeps_clear`] without its shortcut for far solids.
+fn near_leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
     if !keeps_clear(b, shape, reach) {
         return false;
     }

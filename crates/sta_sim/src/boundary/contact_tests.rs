@@ -1,6 +1,6 @@
 use sta_core::{Fixed, Vec3};
 
-use super::{Leg, clear, contact, distance, legal_target, product, visible};
+use super::{Leg, clear, contact, distance, legal_target, near_leg_keeps_clear, product, visible};
 use crate::boundary::BoundaryVolume;
 use crate::spatial::{Shape, Solid};
 
@@ -391,6 +391,7 @@ fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
         if Leg::new(a, b, radius).is_some_and(|leg| leg.far(&solid)) {
             far += 1;
             assert!(clear(b, &solid, radius) && visible(a, b, &solid, radius), "{a:?} -> {b:?} by {solid:?} at {radius:?}");
+            assert!(near_leg_keeps_clear(a, b, &solid, radius), "{a:?} -> {b:?} by {solid:?} at {radius:?}");
         } else {
             near += 1;
         }

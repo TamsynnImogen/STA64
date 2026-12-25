@@ -901,9 +901,8 @@ impl Sim {
                         accepted |= self.take_detonator_order(&db, c.player, id, t);
                         continue;
                     }
-                    if cease_fire && !self.units.get(id).and_then(|unit| db.unit(unit.def))
-                        .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
-                        .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)
+                    if cease_fire && !self.ordered_special(&db, id, *slot)
+                        .is_some_and(|(_, _, weapon)| weapon.fleet_policy.override_cease_fire)
                     {
                         // Nothing fires. A press without a target still counts as one; an attack with a
                         // special turns into a stop while the cease-fire is on (executable, static).
