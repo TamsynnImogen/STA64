@@ -8,6 +8,7 @@ use bevy::picking::backend::HitData;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 
 use super::*;
 use crate::app::configure_sets;
@@ -16,9 +17,10 @@ use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{GalleryPlugin, GalleryRoot, ListSelected, Slider, SliderChanged, ThemePlugin, click, label};
 use crate::shared::widgets::UiButton;
 
+/// The clock stands still: Bevy drops messages after two fixed steps, and [`msgs`] counts them.
 fn app() -> App {
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins);
+    app.add_plugins(MinimalPlugins).insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO));
     configure_sets(&mut app);
     app.add_plugins(ThemePlugin);
     app.update();
