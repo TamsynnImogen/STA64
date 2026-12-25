@@ -614,6 +614,7 @@ mod tests {
     use sta_core::{TeamId, Vec3};
     use std::sync::Arc;
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use crate::WorldSource;
 
     const HZ: Tick = TICK_HZ as Tick;
 
