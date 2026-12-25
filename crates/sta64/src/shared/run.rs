@@ -85,8 +85,7 @@ pub struct DebugOverlay(pub bool);
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissionRunning;
 
-/// The match is a network game. Inserted by `map` with the match's peer (`game::net_match::NetGame`) and removed with
-/// it by `game::net_match`.
+/// The match is a network game. Inserted and removed by `game::net_match`, together with the match's peer (`NetGame`).
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetGameRunning;
 

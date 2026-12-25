@@ -149,9 +149,7 @@ fn build_match(mut commands: Commands, active: Res<ActiveMatch>, mut browser: Re
         Ok(side) => {
             let local = side.seats.local.clone();
             let (link, game) = link(nm, &side.setup, side.sim, &data.races, side.controllers, &net.options()).expect("the peer");
-            commands.insert_resource(link);
-            commands.insert_resource(game);
-            commands.insert_resource(crate::shared::run::NetGameRunning);
+            enter(&mut commands, link, game);
             commands.insert_resource(local);
             commands.insert_resource(crate::sim_link::ContentRes(data.content.clone()));
         }
@@ -311,6 +309,7 @@ fn launch(relay: &Relay, n_guests: usize, map: usize, computers: &[usize], o: &N
     pump_apps(&mut refs(&mut apps), "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
     press(&mut apps[0], MpAct::Launch);
     until(&mut apps, "every app is in the match", |a| a.iter().all(playing));
+    assert!(apps.iter().all(|a| a.world().contains_resource::<crate::shared::run::NetGameRunning>()), "the renderer is told of the network game");
     apps
 }
 

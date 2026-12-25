@@ -139,7 +139,6 @@ pub(crate) fn canvas_input_free(editing: Option<Res<Editing>>) -> bool {
     editing.is_none_or(|editing| editing.inspected.is_none() && !editing.map_settings)
 }
 
-
 /// Tell the renderer where and how the editor draws units when that differs from the simulation: the unit being
 /// dragged, and those whose map record has a pitch or a roll.
 fn share_poses(editing: Option<Res<Editing>>, document: Option<Res<Document>>, ids: Option<Res<AuthoredIds>>, mut poses: ResMut<EditedPoses>) {

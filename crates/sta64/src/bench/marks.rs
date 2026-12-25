@@ -22,7 +22,6 @@ pub fn text(bench: &Bench) -> String {
     sta_bench::run::marks::render(bench, &bench.marks())
 }
 
-
 /// Write the render marks if the environment asks for a marks file.
 pub fn write_render_if_requested(marks: &RenderMarks) {
     if let Some(dir) = out_dir()

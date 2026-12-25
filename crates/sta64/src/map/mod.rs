@@ -1987,11 +1987,7 @@ fn rebuild(
     match net_match {
         // The link steps only through the lockstep peer (the sim's replay is the peer's).
         Some(nm) => match crate::game::net_match::link(nm, &setup, sim, &races, controllers, &net.options()) {
-            Ok((link, game)) => {
-                commands.insert_resource(link);
-                commands.insert_resource(game);
-                commands.insert_resource(crate::shared::run::NetGameRunning);
-            }
+            Ok((link, game)) => crate::game::net_match::enter(&mut commands, link, game),
             Err(why) => net_error = Some(why),
         },
         None => {
