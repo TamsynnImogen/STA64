@@ -96,6 +96,11 @@ fn active() -> &'static RwLock<HashMap<String, String>> {
 }
 
 impl Strings {
+    /// No text in `language`: every key shows as it is.
+    pub(crate) fn empty(language: &str) -> Strings {
+        Strings { language: language.to_owned(), ..default() }
+    }
+
     /// Reads the layers above from `vfs`; a missing file contributes nothing.
     pub fn load(vfs: &Vfs, language: &str) -> Strings {
         let read = |p: &str| {
@@ -254,12 +259,6 @@ mod tests {
         }
     }
 
-    fn mount(path: &std::path::Path) -> crate::shared::mounted::Mounted {
-        let mut vfs = Vfs::default();
-        vfs.push_dir("test".into(), path.to_owned()).unwrap();
-        crate::shared::mounted::Mounted(vfs)
-    }
-
     #[test]
     fn falls_back_to_the_key_and_formats() {
         assert_eq!(tr("Zzz unlikely key"), "Zzz unlikely key");
@@ -303,39 +302,6 @@ mod tests {
     }
 
     #[test]
-    fn same_language_mount_insert_replace_and_remove_reload_strings() {
-        let root = TempRoot::new();
-        let first = root.0.join("first");
-        let second = root.0.join("second");
-        std::fs::create_dir(&first).unwrap();
-        std::fs::create_dir(&second).unwrap();
-        std::fs::write(first.join("Dynamic_Localized_Strings.h"), "\"RACE\", \"First\"").unwrap();
-        std::fs::write(second.join("Dynamic_Localized_Strings.h"), "\"RACE\", \"Second\"").unwrap();
-        std::fs::write(first.join("label.map"), "+ ol_normal {First Limit}\n").unwrap();
-        std::fs::write(second.join("label.map"), "+ ol_normal {Second Limit}\n").unwrap();
-        let mut app = App::new();
-        app.add_plugins(I18nPlugin);
-        app.update();
-        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "RACE");
-
-        app.insert_resource(mount(&first));
-        app.update();
-        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "First");
-        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), Some("First Limit"));
-        assert_eq!(app.world().resource::<Strings>().language, "english");
-
-        app.insert_resource(mount(&second));
-        app.update();
-        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "Second");
-        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), Some("Second Limit"));
-
-        app.world_mut().remove_resource::<crate::shared::mounted::Mounted>();
-        app.update();
-        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "RACE");
-        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), None);
-    }
-
-    #[test]
     fn tooltip_native_entries_win_and_only_missing_entries_fall_back() {
         let root = TempRoot::new();
         std::fs::write(root.0.join("Dynamic_Localized_Strings.h"),
@@ -376,20 +342,5 @@ mod tests {
         assert_eq!(strings.tooltip_text("Communications"), "Communications");
         assert_eq!(strings.tooltip_text("Show current mission objectives."), "Show current mission objectives.");
         assert!(!strings.map.contains_key("Menu"));
-    }
-
-    #[test]
-    fn language_switch_reloads_the_table() {
-        let mut app = App::new();
-        app.add_plugins(I18nPlugin);
-        app.update();
-        app.world_mut().resource_mut::<Language>().0 = "german".into();
-        // No install: the table reloads empty for the new language.
-        app.update();
-        assert_eq!(app.world().resource::<Strings>().language, "german");
-        Strings::from_pairs("german", &[("Hold", "Halten")]).activate();
-        assert_eq!(tr("Hold"), "Halten");
-        Strings::default().activate();
-        assert_eq!(tr("Hold"), "Hold");
     }
 }

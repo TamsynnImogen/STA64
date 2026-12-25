@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::i18n::{Language, Strings, tr, trf};
+pub use crate::shared::i18n::{Language, Strings, tooltip_key, tr, trf};
 
 /// Reloads the table when [`Language`] or the mounted install changes.
 /// With no install the table stays empty.
@@ -22,10 +22,7 @@ fn reload(
     }
     *strings = match vfs {
         Some(v) => Strings::load(&v.0, &lang.0),
-        None => Strings {
-            language: lang.0.clone(),
-            ..default()
-        },
+        None => Strings::empty(&lang.0),
     };
     strings.activate();
 }
@@ -42,6 +39,82 @@ impl Plugin for I18nPlugin {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    struct TempRoot(std::path::PathBuf);
+
+    impl TempRoot {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!("sta64_i18n_{}_{stamp}", std::process::id()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mount(path: &std::path::Path) -> crate::shared::mounted::Mounted {
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("test".into(), path.to_owned()).unwrap();
+        crate::shared::mounted::Mounted(vfs)
+    }
+
+    #[test]
+    fn same_language_mount_insert_replace_and_remove_reload_strings() {
+        let root = TempRoot::new();
+        let first = root.0.join("first");
+        let second = root.0.join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("Dynamic_Localized_Strings.h"), "\"RACE\", \"First\"").unwrap();
+        std::fs::write(second.join("Dynamic_Localized_Strings.h"), "\"RACE\", \"Second\"").unwrap();
+        std::fs::write(first.join("label.map"), "+ ol_normal {First Limit}\n").unwrap();
+        std::fs::write(second.join("label.map"), "+ ol_normal {Second Limit}\n").unwrap();
+        let mut app = App::new();
+        app.add_plugins(I18nPlugin);
+        app.update();
+        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "RACE");
+
+        app.insert_resource(mount(&first));
+        app.update();
+        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "First");
+        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), Some("First Limit"));
+        assert_eq!(app.world().resource::<Strings>().language, "english");
+
+        app.insert_resource(mount(&second));
+        app.update();
+        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "Second");
+        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), Some("Second Limit"));
+
+        app.world_mut().remove_resource::<crate::shared::mounted::Mounted>();
+        app.update();
+        assert_eq!(app.world().resource::<Strings>().game_text("RACE"), "RACE");
+        assert_eq!(app.world().resource::<Strings>().native_label("ol_normal"), None);
+    }
+
+    #[test]
+    fn language_switch_reloads_the_table() {
+        let mut app = App::new();
+        app.add_plugins(I18nPlugin);
+        app.update();
+        app.world_mut().resource_mut::<Language>().0 = "german".into();
+        // No install: the table reloads empty for the new language.
+        app.update();
+        assert_eq!(app.world().resource::<Strings>().language, "german");
+        Strings::from_pairs("german", &[("Hold", "Halten")]).activate();
+        assert_eq!(tr("Hold"), "Halten");
+        Strings::default().activate();
+        assert_eq!(tr("Hold"), "Hold");
+    }
+
     /// Helpers whose string arguments are shown to the player. A literal (or a
     /// `format!`) handed to one of these directly is a violation; wrap it in
     /// [`tr`] / [`trf`]. Empty literals are fine (placeholders filled later).
