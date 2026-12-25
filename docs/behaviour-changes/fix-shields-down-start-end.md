@@ -1,4 +1,4 @@
-# PR #0: Shields-down effect starts and ends by the original rules
+# PR #2777: Shields-down effect starts and ends by the original's rules
 
 Evidence grade: read from the Armada II executable and the Fleet Operations hooks, static; the hooks leave these rules alone. Not measured on the original.
 
