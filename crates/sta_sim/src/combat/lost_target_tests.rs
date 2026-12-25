@@ -111,7 +111,7 @@ fn an_attack_goes_over_to_an_enemy_the_ship_sees_and_ends_without_one() {
     }
 }
 
-/// The reach is the larger one of sensors and guns.
+/// The reach is the larger one of sensors and guns, for an enemy the ship's side sees.
 #[test]
 fn guns_that_outreach_the_sensors_decide_the_reach() {
     for profile in ARMADA_TWO {
@@ -129,6 +129,11 @@ fn guns_that_outreach_the_sensors_decide_the_reach() {
                 b = b.unit(u);
             }
             let mut s = scene_with(b.build().unwrap().with_rules(base.rules().clone()), distance, AlertState::Red);
+            // An own ship with long sensors shows it the enemies; its weapons are off.
+            let seer = s.sim.content.as_ref().unwrap().key("st_seer").unwrap();
+            let seer = s.sim.spawn_def(seer, ME, v(0, -1000), AHEAD).unwrap();
+            let u = s.sim.units.get_mut(seer).unwrap();
+            u.flags = u.flags.with(UnitFlags::WEAPONS_OFF, true).with(UnitFlags::ENGINES_OFF, true);
             s.first_dies();
             assert_eq!(s.goes_on(), on, "{profile:?}: {distance}");
         }
