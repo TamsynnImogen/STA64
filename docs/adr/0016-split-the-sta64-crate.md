@@ -2,7 +2,9 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-17, amended and accepted 2026-12-24 (a trial first, with
-  fixed go and stop numbers; what moves where; test support; kept folders)
+  fixed go and stop numbers; what moves where; test support; kept folders);
+  K6 amended 2026-12-25 (what "the same order of systems" means; accepted by
+  merging)
 - **Deciders:** Cedric (2026-12-24); accepted with the merge of #2637.
 - **Relates to:** [ADR 0001](0001-engine-choice.md) (Bevy only in the client),
   [ADR 0009](0009-sprite-colours-in-a-storage-buffer.md) (its code moves
@@ -161,11 +163,27 @@ there.
   freeze is open.
 - **Nothing changes in play.** Every PR shows: the same number of tests before
   and after, summed over the crates; the sim-only digest test and the golden
-  scenarios unchanged; the systems per `GameSet` in the same order; the
+  scenarios unchanged; the systems in the same order, as defined below; the
   frame tests of `crates/sta64/tests/` equal before and after (they need a
   graphics card and an install, so they run on a developer's machine, not in
   CI). The moves also run with `full-ci`, because embedded paths and the
   Android and Windows builds are platform risk.
+- **What "the same order of systems" means** (amended 2026-12-25; accepted by
+  merging). Before, K6 asked for the systems per `GameSet` in the same order.
+  Bevy cannot give that: it keeps only a declared order (`.before`, `.after`,
+  `.chain`, ordered sets) and starts all other systems in an order that can
+  change when a system or a set is added anywhere. Every PR now shows
+  instead:
+  - the declared order is unchanged, except for additions the PR names;
+  - every pair of systems that shares data, one of them writing it, without a
+    declared order, and that starts the other way round than before, is
+    settled: if the order can change what is drawn, heard, chosen or
+    simulated, the PR declares the order `main` had, with the reason in one
+    line; if not, the pair is named as harmless, with the reason.
+
+  Two systems that share no data may change places; neither can see the
+  other's work. The rule is stricter than before in one point: an order that
+  matters becomes a declared one instead of holding by chance.
 
 **K7. CI, tools and Cargo features.**
 
@@ -284,7 +302,7 @@ largest compiler process should shrink to about half.
 - The compiler starts to refuse imports in the wrong direction. The split does
   not tidy anything inside a crate.
 - The likeliest visible mistake is a changed order of systems, which is why K6
-  asks for the list.
+  asks for the comparison.
 - ADR 0001's "only the `sta64` crate has to change" becomes "only the `sta64*`
   crates"; ARCHITECTURE.md and the Bevy upgrade checklist likewise, with
   INT-06.
