@@ -301,10 +301,25 @@ impl<'a> Diplomacy<'a> {
     /// the other's real owner is a seat, exactly when their classes differ; else [`Self::is_enemy`]
     /// of the owners (see the module docs).
     pub(crate) fn units_enemy(&self, a: Side, b: Side) -> bool {
-        if (self.unlike.contains(a.id) && self.is_seat(b.real)) || (self.unlike.contains(b.id) && self.is_seat(a.real)) {
-            return a.class != b.class;
-        }
-        self.is_enemy(a.owner, b.owner)
+        self.flag_enemy(a, b).unwrap_or_else(|| self.is_enemy(a.owner, b.owner))
+    }
+
+    /// What the enemy-of-all-unlike flag says about `b` as `a`'s enemy, or `None` where the owners decide.
+    fn flag_enemy(&self, a: Side, b: Side) -> Option<bool> {
+        let flagged = (self.unlike.contains(a.id) && self.is_seat(b.real)) || (self.unlike.contains(b.id) && self.is_seat(a.real));
+        flagged.then_some(a.class != b.class)
+    }
+
+    /// What `a`'s enemy-of-all-unlike flag says about `b` as its ally, or `None` where the owners decide.
+    fn flag_ally(&self, a: Side, b: Side) -> Option<bool> {
+        (self.unlike.contains(a.id) && self.is_seat(b.real)).then_some(a.class == b.class)
+    }
+
+    /// Whether unit `b` is unit `a`'s enemy, and whether it is its ally: the flag where it decides, else `a`'s owner's own
+    /// view.
+    pub(crate) fn units_view(&self, a: Side, b: Side) -> (bool, bool) {
+        let view = self.view(a.owner, b.owner);
+        (self.flag_enemy(a, b).unwrap_or(view == Relation::Enemy), self.flag_ally(a, b).unwrap_or(view == Relation::Ally))
     }
 
     /// May a unit of `a` be the enemy of one whose owner it takes for `b`, as far as the owners decide it? While any
@@ -322,10 +337,7 @@ impl<'a> Diplomacy<'a> {
     /// real owner is a seat, exactly when they are of one class; else [`Self::confirmed_ally`] of
     /// the owners. Only the asking unit's flag counts, as in the engine.
     pub(crate) fn units_ally(&self, a: Side, b: Side) -> bool {
-        if self.unlike.contains(a.id) && self.is_seat(b.real) {
-            return a.class == b.class;
-        }
-        self.confirmed_ally(b.owner, a.owner)
+        self.flag_ally(a, b).unwrap_or_else(|| self.confirmed_ally(b.owner, a.owner))
     }
 
     /// Mutual allies, which share sight and count as friends in victory.

@@ -501,6 +501,33 @@ fn only_hit_mode_zero_asks_the_teams_sight() {
     }
 }
 
+/// A `hitMode` that names a relation finds a hidden craft; mode 0 does not.
+#[test]
+fn only_hit_mode_zero_passes_over_a_hidden_craft() {
+    for profile in HOOKS {
+        for mode in 0..=6 {
+            let mut weapon = cannon(1);
+            weapon.cannon_targets.as_mut().unwrap().relation = mode;
+            let mut beacon = UnitDef::new("beacon", "craft");
+            (beacon.hull, beacon.hidden) = (Fixed::from_int(100_000), true);
+            let mut eye = frail();
+            eye.sensor = Fixed::from_int(1000);
+            let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ball(Some(1000), &weapon)).unit(beacon).unit(eye).weapon(weapon).build().unwrap());
+            let object = spawn(&mut sim, "ball", 0, 0);
+            // Modes 3, 5 and 6 want the owner's own side, the others take an enemy.
+            let own = matches!(mode, 3 | 5 | 6);
+            let hidden = spawn(&mut sim, "beacon", u8::from(!own), 100);
+            if !own {
+                // Mode 0 asks the side's sight, so somebody looks.
+                spawn(&mut sim, "frail", 0, 500);
+            }
+            let shots = fired(&mut sim, object, 12).concat();
+            assert_eq!(shots.contains(&Target::Entity(hidden)), mode != 0, "{profile:?} hitMode {mode}: {shots:?}");
+        }
+    }
+}
+
 /// An ordnance with a negative cost gives the object energy. In Roots its cannon also finds what is no craft or station;
 /// such a thing takes no damage.
 #[test]

@@ -726,8 +726,11 @@ targets among the units in range. `hitMode` decides how:
   marked units too. `hitInvalid` and `hitCloaked` do nothing here.
 - `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
   allies, `6` the owner's own units. These modes ask the two keys below, and not
-  whether a mission has taken the unit off limits, whether the ship's side sees it or
-  whether a nebula hides it.
+  whether a mission has taken the unit off limits, whether the ship's side sees it,
+  whether a nebula hides it or whether its class sets `hidden = 1` or
+  `ignoredAsTarget = 1`. A cannon with
+  such a mode can therefore find a `hidden` helper object; `0` never does, and
+  neither do a ship's own choice of target, a player or a computer player.
 
 | value | `hitInvalid` | `hitCloaked` |
 |---|---|---|

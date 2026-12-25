@@ -999,7 +999,7 @@ impl Sim {
         let ahead = on_map(dist);
         let wanted = if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) };
         let room = |p: Vec3| {
-            let craft = self.units.iter().filter(|o| o.id != id && o.kind == crate::world::EntityKind::Craft && !o.flags.contains(UnitFlags::DYING));
+            let craft = self.units.iter().filter(|o| o.id != id && o.kind == crate::world::EntityKind::Craft && !o.flags.contains(UnitFlags::DYING) && !self.never_seen(o));
             craft.map(|o| {
                 let end = self.wormhole_transit.transits.get(&o.id).filter(|tr| tr.phase == Phase::Exiting).map_or(o.pos, |tr| tr.spline.p1);
                 flat_distance(end, p).min(flat_distance(o.pos, p))
@@ -1022,6 +1022,11 @@ impl Sim {
         self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z)
     }
 
+    /// Whether `o` is of a class nobody ever sees (`hidden`): it takes no room at an exit.
+    fn never_seen(&self, o: &crate::world::Entity) -> bool {
+        self.content.as_ref().and_then(|db| db.unit(o.def)).is_some_and(crate::world::EntityKind::hidden)
+    }
+
     /// Pick a free endpoint for a stock exit spline or a ring exit.
     /// When the preferred point is blocked, try eight directions per ring.
     fn free_exit_spot(&self, id: EntityId, centre: Vec3, preferred: Option<Vec3>) -> Option<Vec3> {
@@ -1030,7 +1035,7 @@ impl Sim {
         let free = |p| {
             use crate::world::EntityKind;
             self.on_map(p) && !self.units.iter().any(|o| {
-                if o.id == id || o.flags.contains(UnitFlags::DYING) { return false; }
+                if o.id == id || o.flags.contains(UnitFlags::DYING) || self.never_seen(o) { return false; }
                 if preferred.is_none() {
                     return o.kind == EntityKind::Craft && flat_distance(o.pos, p) < step;
                 }
