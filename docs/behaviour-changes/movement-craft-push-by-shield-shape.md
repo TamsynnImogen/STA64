@@ -1,4 +1,4 @@
-# PR #0: Craft push each other apart by their shield shape
+# PR #2792: Craft push each other apart by their shield shape
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
