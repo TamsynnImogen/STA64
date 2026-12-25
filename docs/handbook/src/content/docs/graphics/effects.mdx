@@ -212,6 +212,11 @@ of the default one. Without the key, or if the model is not in the mounted files
 the default model is drawn; the log names a model that does not load. Armada I and
 Armada II do not read the key.
 
+The effect starts when a hit empties the shields, or hits a craft whose shields are
+already at zero. A craft that is loaded, created or crewed again with empty shields
+has it too. It ends when the shields return or the craft becomes derelict, and it
+never starts on a cloaked craft.
+
 Each mesh node of the model plays its own keyed animation: its movement, its size, or
 both at once, each on its own period. A size close to zero hides the node for that
 moment, which makes it flicker.

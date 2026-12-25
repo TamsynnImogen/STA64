@@ -138,25 +138,42 @@ fn the_effect_is_wanted_only_with_the_hold_and_a_pool_at_zero() {
 /// A scripted source whose units 2 and above show pools that follow the tick: `now(tick)` per facing, 100 at most.
 struct Pools {
     inner: ScriptedSource,
-    now: fn(u64) -> [i32; 4],
-    /// Whether the view shows unit 2 cloaked at a tick.
-    cloak: fn(u64) -> bool,
-    /// Whether the view shows unit 2 dying at a tick.
-    dying: fn(u64) -> bool,
+    script: Script,
     tick: u64,
+}
+
+/// What unit 2 is at a tick.
+#[derive(Clone, Copy)]
+struct Script {
+    now: fn(u64) -> [i32; 4],
+    /// Whether the view shows it cloaked.
+    cloak: fn(u64) -> bool,
+    /// Whether the view shows it dying.
+    dying: fn(u64) -> bool,
+    /// Its crew of 100.
+    crew: fn(u64) -> i32,
+    /// The health of its shield generator while that is off.
+    generator_off: Option<Fixed>,
+}
+
+impl Script {
+    fn of(now: fn(u64) -> [i32; 4]) -> Script {
+        Script { now, cloak: |_| false, dying: |_| false, crew: |_| 100, generator_off: None }
+    }
 }
 
 impl Pools {
     fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
         let mut v = (*view).clone();
-        let now = (self.now)(self.tick);
+        let now = (self.script.now)(self.tick);
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
-            if (self.cloak)(self.tick) {
+            if (self.script.cloak)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::CLOAKED;
             }
-            if (self.dying)(self.tick) {
+            if (self.script.dying)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
             }
+            u.crew = Some([Fixed::from_int((self.script.crew)(self.tick)), Fixed::from_int(100)]);
             for (f, &value) in now.iter().enumerate() {
                 u.shields[f] = [Fixed::from_int(value), Fixed::from_int(100)];
             }
@@ -174,6 +191,10 @@ impl WorldSource for Pools {
     }
     fn view(&self) -> Arc<WorldView> {
         self.patch(self.inner.view())
+    }
+    fn system_view(&self) -> Vec<SystemView> {
+        let row = |health| SystemView { entity: EntityId(2), health: [Fixed::ONE, Fixed::ONE, health, Fixed::ONE, Fixed::ONE], on: [true, true, false, true, true] };
+        self.script.generator_off.map(row).into_iter().collect()
     }
 }
 
@@ -205,11 +226,16 @@ fn run_cloak(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4
 /// [`run_cloak`] with a dying flag per tick as well.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, dying: fn(u64) -> bool, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
-    let db = content(hold);
+    play(content(hold), profile, Script { cloak, dying, ..Script::of(now) }, 0, events, until, frames)
+}
+
+/// A world of `db` whose unit 2 enters the view at tick `from` and follows `script`.
+#[allow(clippy::type_complexity)]
+fn play(db: ContentDb, profile: Option<RenderProfile>, script: Script, from: u64, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
     let text = format!(
         "{{ units: [
             {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
-            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
+            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: {from}, pos: {{ x: 0, y: 0, z: 600 }} }}]{} }},
         ], events: [{events}] }}",
         until.map_or(String::new(), |t| format!(", until: {t}"))
     );
@@ -225,7 +251,7 @@ fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4]
         .add_plugins(SimLinkPlugin)
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(SpriteTables(Arc::new(sheet_table())))
-        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, dying, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
+        .insert_resource(SimLink::new(Box::new(Pools { inner, script, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
     if let Some(p) = profile {
         app.insert_resource(p);
     }
@@ -261,6 +287,86 @@ fn the_effect_is_there_while_the_pool_is_at_zero_after_the_event_and_gone_when_i
     assert!((36..=40).contains(&last), "gone after frame {last}: the pool is above zero again from tick 40");
     assert!(rows[first..=last].iter().all(|r| r == &[2]), "one effect for the craft, all the while: {:?}", &rows[first..=last]);
     assert!(rows[last + 1..].iter().all(Vec::is_empty), "it does not come back");
+}
+
+/// Whether the effect is there, per frame of a Stock-look world whose unit 2 follows `script`.
+fn there(script: Script, events: &str) -> Vec<bool> {
+    let (rows, _, _) = play(content(true), Some(RenderProfile::Stock), script, 0, events, None, 60);
+    rows.iter().map(|r| r == &[2]).collect()
+}
+
+fn never(rows: Vec<bool>) -> bool {
+    rows.iter().all(|r| !r)
+}
+
+fn from_ten(tick: u64) -> [i32; 4] {
+    if tick < 10 { [60; 4] } else { [0; 4] }
+}
+
+fn hit_at(at: u64, hull: i32) -> String {
+    let weapon = content(true).key("w_x").unwrap().0;
+    format!("{{ at: {at}, event: {{ Hit: {{ target: 2, by: 1, weapon: {weapon}, facing: 0, shield: 0, hull: {hull}, at: {{ x: 0, y: 0, z: 600 }} }} }} }},")
+}
+
+#[test]
+fn a_craft_whose_shields_are_empty_in_the_first_view_shows_the_effect() {
+    // As after loading a save: no event, the pools at zero until tick 40.
+    fn saved(tick: u64) -> [i32; 4] {
+        if tick < 40 { [0; 4] } else { [60; 4] }
+    }
+    let script = Script::of(saved);
+    let rows = there(script, "");
+    assert!(rows[5..35].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[45..].iter().all(|r| !r), "{rows:?}");
+    assert!(never(there(Script { cloak: |_| true, ..script }, "")));
+    assert!(never(there(Script { crew: |_| 0, ..script }, "")));
+    assert!(never(there(Script::of(|_| [0, 60, 60, 60]), "")), "only one sector is empty");
+    // A generator that is switched off hides charged shields; a destroyed one does not.
+    assert!(never(there(Script { generator_off: Some(Fixed::ONE), ..script }, "")));
+    assert!(there(Script { generator_off: Some(Fixed::ZERO), ..script }, "")[5..35].iter().all(|r| *r));
+}
+
+#[test]
+fn a_side_without_a_pool_does_not_keep_the_others_from_being_empty() {
+    let pool = |now: i32, max: i32| [Fixed::from_int(now), Fixed::from_int(max)];
+    assert!(all_pools_down(&[pool(0, 0), pool(0, 100), pool(0, 100), pool(0, 100)]));
+    assert!(!all_pools_down(&[pool(0, 0), pool(0, 100), pool(5, 100), pool(0, 100)]));
+    assert!(!all_pools_down(&[pool(0, 0); 4]), "no shields at all");
+}
+
+#[test]
+fn a_new_craft_shows_the_effect_only_when_its_class_starts_without_shields() {
+    for (initial, wanted) in [(Some(0), true), (None, false)] {
+        let base = content(true);
+        let mut target = base.unit(base.key("t_target").unwrap()).unwrap().clone();
+        target.initial_shields = initial.map(Fixed::from_int);
+        let db = ContentBuilder::default().weapon(WeaponDef::new("w_x", "phaser", WeaponKind::Beam)).unit(UnitDef::new("t_ship", "cruiser")).unit(target).build().unwrap();
+        // It enters the view at tick 20 with its shields down: with `None` something else (a nebula) holds them there.
+        let (rows, _, _) = play(db, Some(RenderProfile::Stock), Script::of(|_| [0; 4]), 20, "", None, 40);
+        assert_eq!(rows.iter().any(|r| r == &[2]), wanted, "{initial:?}: {rows:?}");
+    }
+}
+
+#[test]
+fn a_hit_on_empty_shields_starts_the_effect_when_none_runs() {
+    // The pool goes to zero without an event, as in a nebula: nothing until the hit.
+    let script = Script::of(from_ten);
+    let rows = there(script, &hit_at(30, 5));
+    assert!(rows[..28].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[33..].iter().all(|r| *r), "{rows:?}");
+    assert!(never(there(script, &hit_at(30, 0))), "no damage");
+    assert!(never(there(Script::of(|_| [60; 4]), &hit_at(30, 5))), "charged shields");
+    assert!(never(there(Script { cloak: |t| (20..40).contains(&t), ..script }, &hit_at(30, 5))), "cloaked");
+    // Shields a special weapon switched off keep their charge, though the view shows them at zero.
+    assert!(never(there(Script { generator_off: Some(Fixed::ONE), ..script }, &hit_at(30, 5))));
+}
+
+#[test]
+fn the_effect_ends_when_the_craft_becomes_derelict_and_starts_again_when_it_is_crewed() {
+    let rows = there(Script { crew: |t| if (20..40).contains(&t) { 0 } else { 100 }, ..Script::of(from_ten) }, &down(10, 0));
+    assert!(rows[13..18].iter().all(|r| *r), "{rows:?}");
+    assert!(rows[23..37].iter().all(|r| !r), "{rows:?}");
+    assert!(rows[43..].iter().all(|r| *r), "{rows:?}");
 }
 
 #[test]

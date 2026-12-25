@@ -927,6 +927,18 @@ fn sector_rule_requires_a_matching_weapon_hit_and_keeps_an_unrelated_down_event(
 }
 
 #[test]
+fn a_hit_on_an_empty_authored_sector_starts_no_collapse_whoever_fired() {
+    for (authored, by, want) in [(true, 1, 0), (true, 71, 0), (false, 71, 1)] {
+        let mut scene = sector_scene(authored, false).hit(4, "w_torp", 0, 20);
+        scene.events[0].1 = scene.events[0].1.replace("by: 1", &format!("by: {by}"));
+        scene.sides = Some([[0, 100], [100, 100], [100, 100], [100, 100]]);
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 6);
+        assert_eq!(down_count(&mut app), want, "authored {authored}, by {by}");
+    }
+}
+
+#[test]
 fn sector_stock_fallback_stops_its_ripple_when_a_full_sector_drains() {
     let mut scene = sector_scene(true, false).hit(4, "w_torp", 5, 0).hit(8, "w_torp", 100, 0);
     scene.sides = Some([[100, 100]; 4]);
