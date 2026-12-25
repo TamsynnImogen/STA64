@@ -63,9 +63,10 @@ fn a_hit_among_three_allies_switches_point_defence_on_until_the_energy_is_empty(
 fn a_hit_of_more_than_a_second_ago_is_forgotten() {
     for profile in GAMES {
         let (mut sim, squad) = squad(profile, Control::Ai("skirmish".into()), true, true, 0.0, laser);
-        let now = Tick::from(TICK_HZ) * 2;
-        sim.clock = now;
-        sim.alerts.stamp(squad[0], now - Tick::from(TICK_HZ));
+        for _ in 0..TICK_HZ * 2 {
+            assert!(switched(&sim.step(&[])).is_empty(), "{profile:?}: quiet");
+        }
+        sim.alerts.stamp(squad[0], sim.clock - Tick::from(TICK_HZ));
         assert!(switched(&sim.step(&[])).is_empty(), "{profile:?}");
     }
 }
