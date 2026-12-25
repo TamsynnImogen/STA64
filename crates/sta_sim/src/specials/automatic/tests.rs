@@ -688,23 +688,61 @@ fn idle_stations_cast_by_game_and_never_for_a_human_player() {
     }
 }
 
-/// Armada II family, high special weapon autonomy: a craft on its way chooses a special only near the end of its course;
-/// one that stands chooses, however far the enemy it sees is. Before: only with an enemy within 750.
+/// What the craft of [`a_craft_on_its_way_chooses_only_near_the_end_of_its_course`] is doing.
+#[derive(Debug, Clone, Copy)]
+enum Doing {
+    Standing,
+    /// On a move to this far away, with a further leg to that far.
+    Moving(i32, Option<i32>),
+    /// Guarding a craft this far away.
+    Guarding(i32),
+    /// On an attack, its course ending this far away.
+    Attacking(i32),
+}
+
+/// Armada II family, high special weapon autonomy, a player's craft or a computer player's: on a move or a guard it
+/// chooses a special only within 750 of the end of its course; one that stands or attacks always chooses, however far
+/// the enemy it sees is. Before: outside an attack only with an enemy within 750.
 #[test]
 fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
+    use Doing::*;
     let to = |z: i32| Vec3 { x: Fixed::from_int(-100), y: Fixed::ZERO, z: Fixed::from_int(z) };
     for profile in ARMADA_TWO {
-        for (goal, then, chooses) in [(None, None, true), (Some(-2000), None, false), (Some(-600), None, true), (Some(-600), Some(-2000), false)] {
-            let (mut sim, _, [moving, _], foe) = scene_with_weapon(
-                profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
-            );
-            // In the scan and the weapon's range, further than 750.
-            sim.units.get_mut(foe).unwrap().pos = to(850);
-            sim.units.get_mut(moving).unwrap().target = goal.map(to);
-            if let Some(then) = then {
-                sim.movement.push_waypoint(moving, to(then));
+        for control in [Control::Human, Control::Ai("skirmish".into())] {
+            for (doing, chooses) in [
+                (Standing, true), (Moving(-2000, None), false), (Moving(-600, None), true), (Moving(-600, Some(-2000)), false),
+                (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
+            ] {
+                let tag = format!("{profile:?} {control:?} {doing:?}");
+                let (mut sim, _, [craft, other], foe) = scene_with_weapon(
+                    profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
+                );
+                for id in [craft, other] {
+                    sim.autonomy.set_for_test(id, [0, 0]);
+                }
+                // In the scan and the weapon's range, further than 750.
+                sim.units.get_mut(foe).unwrap().pos = to(850);
+                sim.units.get_mut(other).unwrap().pos = to(if let Guarding(z) = doing { z } else { -5000 });
+                if let Guarding(_) = doing {
+                    let guard = Order::Guard { units: vec![craft], ward: other };
+                    for order in [vec![Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(guard) }], vec![], vec![]] {
+                        assert!(casts(&sim.step(&order)).is_empty(), "{tag}: low autonomy");
+                    }
+                }
+                let unit = sim.units.get_mut(craft).unwrap();
+                match doing {
+                    Moving(z, _) | Attacking(z) => unit.target = Some(to(z)),
+                    Standing | Guarding(_) => {}
+                }
+                if let Moving(_, Some(then)) = doing {
+                    sim.movement.push_waypoint(craft, to(then));
+                }
+                if let Attacking(_) = doing {
+                    sim.weapons.set_attack(craft, foe);
+                }
+                sim.autonomy.set_for_test(craft, [0, 2]);
+                assert_eq!(casts(&sim.step(&[])), if chooses { vec![craft] } else { vec![] }, "{tag}");
             }
-            assert_eq!(casts(&sim.step(&[raise_autonomy(&[moving])])), if chooses { vec![moving] } else { vec![] }, "{profile:?} {goal:?} {then:?}");
         }
     }
 }
