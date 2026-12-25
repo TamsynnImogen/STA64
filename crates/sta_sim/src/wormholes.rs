@@ -92,6 +92,20 @@ fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
     (dx * dx + dz * dz).sqrt()
 }
 
+/// The exit spots round `centre`, eight directions to a ring, the nearest ring first.
+fn ring_spots(centre: Vec3, step: Fixed) -> impl Iterator<Item = Vec3> {
+    // Unit vectors of eight directions, in thousandths.
+    const DIRS: [(i32, i32); 8] = [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
+    (0..EXIT_SPOTS).map(move |k| {
+        let (ring, dir) = (Fixed::from_int(k / 8 + 1), DIRS[(k % 8) as usize]);
+        Vec3 {
+            x: centre.x + Fixed::from_int(dir.0) / Fixed::from_int(1000) * ring * step,
+            y: centre.y,
+            z: centre.z + Fixed::from_int(dir.1) / Fixed::from_int(1000) * ring * step,
+        }
+    })
+}
+
 /// True when `dest` lies within `ON_GATE` of one of the gate centres `gates`.
 pub(crate) fn on_any_gate(gates: &[Vec3], dest: Vec3) -> bool {
     gates.iter().any(|&gate| flat_distance(gate, dest) <= Fixed::from_int(ON_GATE))
@@ -714,7 +728,7 @@ impl Sim {
         let dist = tangent * Fixed::from_int(2);
         let on_plane = Vec3 { y: plane, ..centre };
         let ahead = Vec3 { x: centre.x + heading.0 * dist, z: centre.z + heading.1 * dist, ..on_plane };
-        let to = self.free_exit_spot(id, on_plane, Some(ahead)).unwrap_or_else(|| self.crowded_exit_spot(on_plane, heading, dist));
+        let to = self.free_exit_spot(id, on_plane, Some(ahead)).unwrap_or_else(|| self.crowded_exit_spot(id, on_plane, heading, dist));
         let heading = crate::world::unit_heading((to.x - centre.x, to.z - centre.z));
         Some((centre, Spline::a2_exit(centre, to, heading, tangent, gate + own), heading))
     }
@@ -884,30 +898,50 @@ impl Sim {
         (gates, transits)
     }
 
-    /// Where a craft comes out when every spot round the partner is taken: `dist` ahead of the gate on the map, or behind
-    /// it when the gate stands on the map's edge. The craft there push each other apart, so none waits in a gate for
-    /// ever. STA64's own choice; the original too always answers with a spot (read from the executable, static).
-    fn crowded_exit_spot(&self, centre: Vec3, heading: (Fixed, Fixed), dist: Fixed) -> Vec3 {
+    /// Where a craft comes out when every spot round the partner is taken: at the point it wanted, `dist` ahead of the
+    /// gate and on the map (read from the executable, static), so none waits in a gate for ever. Behind the gate when the
+    /// gate stands on the map's edge: STA64's own choice. So is this: with another craft on that very point it takes the
+    /// ring spot furthest from every craft. Two on one point are pushed up and down only and would stay there.
+    fn crowded_exit_spot(&self, id: EntityId, centre: Vec3, heading: (Fixed, Fixed), dist: Fixed) -> Vec3 {
         let on_map = |dist: Fixed| {
             let (x, z) = (centre.x + heading.0 * dist, centre.z + heading.1 * dist);
             let (x, z) = self.bounds.map_or((x, z), |(lo, hi)| (x.clamp(lo.x, hi.x), z.clamp(lo.z, hi.z)));
             Vec3 { x, z, ..centre }
         };
         let ahead = on_map(dist);
-        if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) }
+        let wanted = if flat_distance(ahead, centre) > Fixed::ONE { ahead } else { on_map(-dist) };
+        let room = |p: Vec3| {
+            let craft = self.units.iter().filter(|o| o.id != id && o.kind == crate::world::EntityKind::Craft && !o.flags.contains(UnitFlags::DYING));
+            craft.map(|o| {
+                let end = self.wormhole_transit.transits.get(&o.id).filter(|tr| tr.phase == Phase::Exiting).map_or(o.pos, |tr| tr.spline.p1);
+                flat_distance(end, p).min(flat_distance(o.pos, p))
+            }).min().unwrap_or(Fixed::from_bits(i64::MAX))
+        };
+        if room(wanted) >= Fixed::from_int(MIN_SPACING) {
+            return wanted;
+        }
+        let spots = ring_spots(centre, self.ring_step(id)).filter(|&p| self.on_map(p));
+        spots.map(|p| (room(p), p)).reduce(|best, next| if next.0 > best.0 { next } else { best }).map_or(wanted, |(_, p)| p)
+    }
+
+    /// The distance between two rings of exit spots for a craft.
+    fn ring_step(&self, id: EntityId) -> Fixed {
+        let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def));
+        (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP))
+    }
+
+    fn on_map(&self, p: Vec3) -> bool {
+        self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z)
     }
 
     /// Pick a free endpoint for a stock exit spline or a ring exit.
     /// When the preferred point is blocked, try eight directions per ring.
     fn free_exit_spot(&self, id: EntityId, centre: Vec3, preferred: Option<Vec3>) -> Option<Vec3> {
         let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def));
-        let step = (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP));
-        // Unit vectors of eight directions, in thousandths.
-        const DIRS: [(i32, i32); 8] = [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
-        let inside = |p: Vec3| self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z);
+        let step = self.ring_step(id);
         let free = |p| {
             use crate::world::EntityKind;
-            inside(p) && !self.units.iter().any(|o| {
+            self.on_map(p) && !self.units.iter().any(|o| {
                 if o.id == id || o.flags.contains(UnitFlags::DYING) { return false; }
                 if preferred.is_none() {
                     return o.kind == EntityKind::Craft && flat_distance(o.pos, p) < step;
@@ -929,18 +963,7 @@ impl Sim {
         if let Some(ahead) = preferred.filter(|&p| flat_distance(p, centre) > Fixed::ZERO && free(p)) {
             return Some(ahead);
         }
-        for k in 1..=EXIT_SPOTS {
-            let (ring, dir) = (Fixed::from_int((k - 1) / 8 + 1), DIRS[((k - 1) % 8) as usize]);
-            let p = Vec3 {
-                x: centre.x + Fixed::from_int(dir.0) / Fixed::from_int(1000) * ring * step,
-                y: centre.y,
-                z: centre.z + Fixed::from_int(dir.1) / Fixed::from_int(1000) * ring * step,
-            };
-            if free(p) {
-                return Some(p);
-            }
-        }
-        None
+        ring_spots(centre, step).find(|&p| free(p))
     }
 }
 
