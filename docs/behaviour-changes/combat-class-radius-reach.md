@@ -2,7 +2,7 @@
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 added the model's unpadded bounding circles instead, which can be larger or smaller, and measured between the model origins.
 
-Evidence grade: weapon reach measured on stock Armada II; everything else read from the executable, static. Armada I and Native do not change.
+Evidence grade: weapon reach measured on stock Armada II; everything else read from the executable, static. Armada I and Native change in the last row only.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
@@ -12,3 +12,4 @@ Evidence grade: weapon reach measured on stock Armada II; everything else read f
 | Boarding by transporter, and the break distance of holding, assimilation, disruptor and plasma beams | the same | Hull circles | Class radii | As above |
 | Mine array noticing an enemy (`detectRange`) | the same | Within `detectRange` plus the enemy's hull circle | Squared distance at most the product of both class radii, each with `detectRange` added | The original compares these two |
 | Mine array's last step (half the target's radius) | the same | Hull circle | Class radius | The original's measure |
+| A ship under attack orders whose guns reach the target, but which others keep from closing the last bit | all | Its order was reported as stuck and ended after a minute; it took the target up again and kept firing | Keeps its order without a report | The watch on stuck orders is STA64's own; such a ship is where it needs to be |

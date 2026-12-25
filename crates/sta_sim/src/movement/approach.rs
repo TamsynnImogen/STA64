@@ -932,6 +932,10 @@ impl Sim {
             // but none whose guns reach the enemy from where the craft stands.
             let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
             self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
+            // Nor is a craft stuck that others keep from the last bit of its way, once its guns reach the target.
+            if !(out_of_reach || blocked || missile.is_some()) {
+                self.watchdog.excuse(id, self.clock);
+            }
             let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));

@@ -639,6 +639,37 @@ fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
     }
 }
 
+/// An attacker that cannot close the last of its way, but whose guns reach the target from where it stands, keeps its
+/// order; held out of reach, the order ends. (The guns reach 400 between the edges, the ship wants to get within 350.)
+#[test]
+fn an_attacker_held_within_its_reach_is_not_stuck() {
+    for profile in ARMADA_TWO {
+        for (between_edges, ends) in [(375, false), (425, true)] {
+            let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+            sim.mission_switches.path_planning = Some(false);
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+            let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, 1000), ahead).unwrap();
+            let u = sim.units.get_mut(enemy).unwrap();
+            u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+            for _ in 0..REPLAN / 2 {
+                sim.step(&[]);
+            }
+            let held = sim.unit(ship).unwrap().pos;
+            sim.units.get_mut(enemy).unwrap().pos = Vec3 { z: held.z + Fixed::from_int(12 + 12 + between_edges), ..held };
+            let mut events = Vec::new();
+            for _ in 0..2 * (REPLAN + GIVE_UP) {
+                events.extend(sim.step(&[]).events);
+            }
+            let what = format!("{profile:?}, {between_edges} between the edges, from {held:?} to {:?}", sim.unit(ship).unwrap().pos);
+            assert_eq!(abandoned(&events) > 0, ends, "{what}");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship)), !ends, "{what}");
+        }
+    }
+}
+
 /// So does the chase of an enemy as fast as the ship; one it gains on goes on.
 #[test]
 fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
