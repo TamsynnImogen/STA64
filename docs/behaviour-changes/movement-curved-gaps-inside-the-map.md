@@ -1,4 +1,4 @@
-# PR #0: A ship in a curved gap between stations flies on instead of standing still
+# PR #2770: A ship in a curved gap between stations flies on instead of standing still
 
 Steering looks for a way round a station that keeps clear of every solid and stays on the map. In a curved gap a straight leg as long as such a detour touches one side or the other, so it found none, and the ship held at speed 0.
 
