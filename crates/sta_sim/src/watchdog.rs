@@ -122,8 +122,19 @@ pub(crate) struct Row {
     pub born: u64,
     /// The replans so far, at most [`REPLANS`].
     pub replans: u8,
+    /// The centre of the craft's own keep-out, where it plans round another craft's
+    /// ([`Watchdog::shared_keep_out`]); the same as `keep_out` otherwise.
+    pub own_keep_out: Vec3,
     /// The craft made progress of its own since the last replan (an excuse is none).
     pub headway: bool,
+}
+
+/// A replan's keep-out: the one planned round and the centre of the craft's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeepOut {
+    centre: Vec3,
+    radius: Fixed,
+    own: Vec3,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -231,7 +242,7 @@ impl Watchdog {
         may && tick.saturating_sub(r.since) >= REPLAN
     }
 
-    fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
+    fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<KeepOut>) {
         if let Some(r) = self.rows.get_mut(id) {
             r.replanned = tick.max(1);
             r.replans = r.replans.saturating_add(1);
@@ -239,31 +250,40 @@ impl Watchdog {
             r.best = UNSET;
             r.since = tick;
             // Without a new one the last stays: the way round it is the way the craft is on.
-            if let Some((c, radius)) = keep_out {
-                r.keep_out = c;
-                r.keep_out_radius = radius;
+            if let Some(k) = keep_out {
+                r.keep_out = k.centre;
+                r.own_keep_out = k.own;
+                r.keep_out_radius = k.radius;
                 self.keep_outs = true;
             }
         }
     }
 
     /// The keep-out for `id` at `pos`, flying to `target`: `own`, or the one another craft already
-    /// plans round at the same place. Craft held up together so share one planner grid, of which
-    /// the cache holds a few only, instead of one each.
-    fn shared_keep_out(&self, id: EntityId, pos: Vec3, target: Vec3, own: (Vec3, Fixed), cell: Fixed) -> (Vec3, Fixed) {
+    /// plans round at the same place (within a quarter of its radius, so it covers nearly the same).
+    /// Craft held up together so share one planner grid, of which the cache holds a few only,
+    /// instead of one each. Never the one `id` planned round until now: that did not free it.
+    fn shared_keep_out(&self, id: EntityId, pos: Vec3, target: Vec3, own: (Vec3, Fixed), cell: Fixed) -> KeepOut {
         let (centre, radius) = own;
-        self.rows
+        let last = self.rows.get(id).filter(|r| r.replans > 0).map(|r| r.keep_out);
+        let shared = self
+            .rows
             .iter()
-            .filter(|(other, r)| *other != id && r.keep_out_radius == radius)
+            .filter(|(other, r)| *other != id && r.keep_out_radius == radius && Some(r.keep_out) != last)
             .map(|(_, r)| r.keep_out)
-            .find(|&c| flat_dist_xz(c, centre) <= radius / Fixed::from_int(2) && flat_dist_xz(c, pos) > radius + cell && flat_dist_xz(c, target) > radius + cell)
-            .map_or(own, |c| (c, radius))
+            .find(|&c| flat_dist_xz(c, centre) <= radius / Fixed::from_int(4) && flat_dist_xz(c, pos) > radius + cell && flat_dist_xz(c, target) > radius + cell);
+        KeepOut { centre: shared.unwrap_or(centre), radius, own: centre }
     }
 
     /// Drop the keep-out of `id` (it would close the only way to the goal); the replan stands.
+    /// Another craft's gives way to the craft's own first, which the next tick tries.
     pub(crate) fn drop_keep_out(&mut self, id: EntityId) {
         if let Some(r) = self.rows.get_mut(id) {
-            r.keep_out_radius = Fixed::ZERO;
+            if r.keep_out == r.own_keep_out {
+                r.keep_out_radius = Fixed::ZERO;
+            } else {
+                r.keep_out = r.own_keep_out;
+            }
         }
         self.refresh_keep_outs();
     }
@@ -348,7 +368,7 @@ impl Sim {
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 _ => {
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, headway: false };
+                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }

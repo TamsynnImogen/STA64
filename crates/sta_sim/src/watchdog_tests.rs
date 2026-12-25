@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{GIVE_UP, REPLAN, REPLANS, Row, UNSET, Watchdog};
+use super::{GIVE_UP, KeepOut, REPLAN, REPLANS, Row, UNSET, Watchdog};
 use crate::command::{Command, CommandKind, Edit, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
@@ -174,26 +174,68 @@ fn a_pinned_craft_with_a_goal_at_the_edge_of_the_map_gets_past() {
     assert!(gap(end, goal) < 200.0, "ended at {end:?}, goal {goal:?}");
 }
 
-/// Craft held up at one place plan round one keep-out, unless it covers the craft or its goal.
-#[test]
-fn craft_at_the_same_place_share_a_keep_out() {
-    let (body, cell) = (Fixed::from_int(75), Fixed::from_int(50));
+/// Two craft at a blocked place on their way to `target`, the first with a keep-out planned from
+/// `at`; and the keep-out the second would take at a position of its own.
+fn two_held_up(at: Vec3, target: Vec3) -> (Watchdog, [EntityId; 2], (Vec3, Fixed)) {
     let mut w = Watchdog::default();
     let ids = [EntityId(1), EntityId(2)];
-    let target = v(0, 5000);
     for id in ids {
-        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, headway: false });
+        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
     }
-    let own = |pos: Vec3| super::keep_out(pos, target, target, body, cell).unwrap();
-    let first = own(v(0, 0));
-    assert_eq!(w.shared_keep_out(ids[0], v(0, 0), target, first, cell), first, "nobody else is there");
-    w.replan(ids[0], 700, Some(first));
-    assert_eq!(w.shared_keep_out(ids[0], v(0, 0), target, first, cell), first, "its own is not another's");
-    assert_eq!(w.shared_keep_out(ids[1], v(100, 0), target, own(v(100, 0)), cell), first, "beside the first");
-    let far = own(v(2000, 0));
-    assert_eq!(w.shared_keep_out(ids[1], v(2000, 0), target, far, cell), far, "at another place");
-    let ahead = own(v(0, 150));
-    assert_eq!(w.shared_keep_out(ids[1], v(0, 150), target, ahead, cell), ahead, "the first one covers its place");
+    let first = own_keep_out(at, target);
+    let taken = w.shared_keep_out(ids[0], at, target, first, CELL);
+    assert_eq!(taken, KeepOut { centre: first.0, radius: first.1, own: first.0 }, "nobody else is there");
+    w.replan(ids[0], 700, Some(taken));
+    (w, ids, first)
+}
+
+const CELL: Fixed = Fixed::from_int(50);
+
+fn own_keep_out(pos: Vec3, target: Vec3) -> (Vec3, Fixed) {
+    super::keep_out(pos, target, target, Fixed::from_int(75), CELL).unwrap()
+}
+
+/// Craft held up at one place plan round one keep-out, if it lies within a quarter of its radius
+/// of the craft's own and does not cover the craft.
+#[test]
+fn craft_at_the_same_place_share_a_keep_out() {
+    let target = v(0, 5000);
+    let (w, [_, second], first) = two_held_up(v(0, 0), target);
+    let taken = |pos: Vec3| w.shared_keep_out(second, pos, target, own_keep_out(pos, target), CELL).centre;
+    let quarter = (first.1 / Fixed::from_int(4)).to_f32() as i32;
+    assert_eq!(taken(v(quarter - 5, 0)), first.0, "beside the first");
+    for (pos, why) in [(v(quarter + 20, 0), "too far off to cover the same place"), (v(2000, 0), "at another place"), (v(0, quarter - 5), "the first one is nearer than its own place allows")] {
+        assert_eq!(taken(pos), own_keep_out(pos, target).0, "{why}");
+    }
+}
+
+/// A shared keep-out that closes the only way gives way to the craft's own, and only that one to
+/// none.
+#[test]
+fn a_dropped_shared_keep_out_falls_back_to_the_crafts_own() {
+    let target = v(0, 5000);
+    let (mut w, [_, second], first) = two_held_up(v(0, 0), target);
+    let own = own_keep_out(v(60, 0), target);
+    let taken = w.shared_keep_out(second, v(60, 0), target, own, CELL);
+    w.replan(second, 701, Some(taken));
+    assert_eq!(w.keep_out(second), Some(first));
+    w.drop_keep_out(second);
+    assert_eq!(w.keep_out(second), Some(own));
+    w.drop_keep_out(second);
+    assert_eq!(w.keep_out(second), None);
+}
+
+/// A craft held up again at the same place does not plan round the keep-out it already had, which
+/// others there may still have.
+#[test]
+fn a_second_replan_does_not_take_the_same_shared_keep_out_again() {
+    let target = v(0, 5000);
+    let (mut w, [_, second], first) = two_held_up(v(0, 0), target);
+    let own = own_keep_out(v(60, 0), target);
+    let taken = w.shared_keep_out(second, v(60, 0), target, own, CELL);
+    assert_eq!(taken.centre, first.0);
+    w.replan(second, 701, Some(taken));
+    assert_eq!(w.shared_keep_out(second, v(60, 0), target, own, CELL).centre, own.0);
 }
 
 /// The replans of one order are bounded: the first stall gives one, a second one only after
@@ -203,7 +245,7 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     let mut w = Watchdog::default();
     let id = EntityId(1);
     let target = v(0, 9000);
-    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, headway: false });
+    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
     let mut tick = 1;
     // Whether the craft, `way` units from its goal and standing there, gets a replan within `ticks`.
     let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
