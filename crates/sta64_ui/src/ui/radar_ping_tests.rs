@@ -185,3 +185,29 @@ fn a_lua_minimap_mark_draws_the_ring_at_its_position_in_its_colour() {
     send(&mut app, "UI.addMinimapMark", vec![n(640.0), n(50.0), n(960.0), Arg::Int(0), n(0.5), n(1.0), n(0.0), n(0.0)]);
     assert_eq!(pieces(&mut app), [], "an empty mark draws nothing");
 }
+
+/// The ring of an event's `Marker` starts again until its time is over; the ring that runs then is finished.
+#[test]
+fn an_events_mark_starts_again_until_its_time_is_over() {
+    use crate::sim_link::{EventMarker, EventShow};
+    for (time, rings) in [(0.0, 1), (3.0, 1), (3.5, 2), (7.0, 3)] {
+        let mut app = app();
+        let marker = Some(EventMarker { radius: 6, shrink: 0.5, time, color: [1.0, 0.0, 1.0] });
+        app.world_mut().write_message(EventShown { at: SimVec3::from_f32([640.0, 0.0, 960.0]), show: EventShow { text: None, marker } });
+        app.update();
+        for ring in 0..rings {
+            near(circle(&mut app), Vec2::new(64.0, 32.0), 7.0);
+            run(&mut app, 2.5);
+            near(circle(&mut app), Vec2::new(64.0, 32.0), 2.0);
+            run(&mut app, 0.5);
+            assert_eq!(pieces(&mut app).is_empty(), ring + 1 == rings, "time {time}, ring {ring}");
+        }
+    }
+    let mut app = app();
+    for (radius, shrink) in [(0, 0.5), (-3, 0.5), (6, 0.0)] {
+        let marker = Some(EventMarker { radius, shrink, time: 0.0, color: [1.0; 3] });
+        app.world_mut().write_message(EventShown { at: SimVec3::ZERO, show: EventShow { text: None, marker } });
+    }
+    app.update();
+    assert_eq!(pieces(&mut app), []);
+}
