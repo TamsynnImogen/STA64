@@ -1,4 +1,4 @@
-# PR #0000: Small faults from the playtest of 1.0.3-alpha
+# PR #2823: Small faults from the playtest of 1.0.3-alpha
 
 Evidence for the originals' side: read from the executables of Armada I and Armada II, static; not measured.
 
