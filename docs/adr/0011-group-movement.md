@@ -78,7 +78,8 @@ handled.
 **G1. A move order to more than one craft creates groups in the simulation.**
 A group records its members, its leader, its formation, each member's slot
 offset, the destination, the move mode (G4), its pace speeds (G7) and, in a
-group move, the stretches it flies in file past a solid (G5). It is
+group move, the stretches it flies in file past a solid (G5). Each craft's
+points in a file are kept beside the group, as it may outlive it. It is
 simulation state: in snapshots and in the digest (ADR 0002). Craft are
 clustered as the originals do: a craft joins the nearest cluster whose centre
 is within 1200 and which has the same formation, otherwise it starts one.
@@ -218,11 +219,17 @@ the solid, in both modes:
   not fit. It never slows below a fifth of the cruise speed of the slower of
   the two. The craft behind gives way, so none waits for one behind it, and
   never for one that is dead, disabled, captured or under another order.
-  No craft is stuck in a file: that comes before keeping the group together.
-  None waits for one that has come to a stand (under a tenth of its cruise
-  speed), and one that makes no progress for 10 s leaves the file and plans its
-  own way, before the stuck-order watch replans it at 20 s. Being held does not
-  excuse a craft from the watch.
+  Not getting stuck comes before keeping the group together. No craft waits
+  for one that has come to a stand (under a tenth of the top speed of the
+  group's slowest craft; a held craft keeps at least twice that). A craft that
+  stands without progress for 10 s leaves the file and plans its own way to the
+  point after it. One that still moves without getting on leaves it after 20 s,
+  when the stuck-order watch replans it. Both hold as long as a craft has
+  points in the file, also when it has become the leader or its group has
+  dissolved. Being held does not excuse a craft from the watch, but the watch
+  measures its progress by the speed it is held to, so a slow craft is not
+  taken out of a file that works. A craft that finds no other way ends its
+  order as any other stuck craft does.
   Craft on a warp move order are not held. A move queued behind another gets
   no file: it has no shared route, each craft plans its own legs. The file is
   fixed when the order is given: round a station built later each craft plans

@@ -111,7 +111,6 @@ impl Sim {
     /// solids, for ADR 0011 G5's solids rule).
     pub(crate) fn update_and_steer_formation_followers(&mut self, wells: &crate::movement::gravity::GravityWells, routed: &[(EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) -> Vec<(EntityId, Vec3)> {
         self.nav.formation_trail.clear();
-        self.nav.file_pace = self.file_pace(routed);
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
         }

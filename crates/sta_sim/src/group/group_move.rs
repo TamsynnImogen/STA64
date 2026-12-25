@@ -24,7 +24,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::group::a1::is_a1_profile;
-use crate::group::solids::{ShiftedLeg, Stretch, Track};
+use crate::group::solids::{GroupRoutes, ShiftedLeg, Track};
 use crate::group::{Member, formation_move::is_formation_move_profile, rotate_offset, unit_vec_xz};
 
 impl Sim {
@@ -43,14 +43,14 @@ impl Sim {
         leader_dest: Vec3,
         cluster_dest: Vec3,
         has_offsets: bool,
-    ) -> (Vec<(EntityId, Vec<Vec3>)>, Vec<Stretch>) {
+    ) -> GroupRoutes {
         let is_a1 = is_a1_profile(self.content.as_deref());
         if !is_formation_move_profile(self.content.as_deref()) || members.len() < 2 {
             let routes = members
                 .iter()
                 .map(|m| (m.entity, vec![cluster_dest]))
                 .collect();
-            return (routes, Vec::new());
+            return GroupRoutes { routes, ..GroupRoutes::default() };
         }
 
         let leader_start = self.units.get(leader).map_or(cluster_dest, |u| u.pos);
@@ -75,6 +75,8 @@ impl Sim {
         let most = |f: &dyn Fn(&crate::world::Entity) -> Fixed| members.iter().filter_map(|m| self.units.get(m.entity)).map(f).fold(Fixed::ZERO, Fixed::max);
         let (radius, lead) = (most(&|u| self.full_radius(u.def)), most(&|u| u.stats.path_lead).max(crate::kinematics::arrive_distance()));
         let mut files = Vec::new();
+        // By index in `out`.
+        let mut filed: Vec<Vec<Vec3>> = vec![Vec::new(); members.len()];
         let mut out: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(members.len());
         // Each follower with offsets: its index in `out`, its slot offset from the leader and its start.
         let mut followers: Vec<(usize, EntityId, Vec3, Vec3)> = Vec::new();
@@ -150,7 +152,9 @@ impl Sim {
                     for ((n, leg), own) in legs.iter().zip(&extents) {
                         let rank = places.iter().position(|p| p.2 == *n).unwrap_or(0);
                         for s in stretches.iter().filter(|s| own.iter().any(|e| e.0 >= s.0 && e.1 <= s.1)) {
-                            out[*n].1.extend(lanes.file_past(leg, &track, *s, rank));
+                            let points = lanes.file_past(leg, &track, *s, rank);
+                            filed[*n].extend_from_slice(&points);
+                            out[*n].1.extend(points);
                         }
                     }
                     files.extend(stretches.into_iter().map(|s| track.stretch(s)));
@@ -161,6 +165,7 @@ impl Sim {
             }
             prev = pt;
         }
-        (out, files)
+        let filed = out.iter().zip(filed).filter(|(_, points)| !points.is_empty()).map(|((id, _), points)| (*id, points)).collect();
+        GroupRoutes { routes: out, files, filed }
     }
 }

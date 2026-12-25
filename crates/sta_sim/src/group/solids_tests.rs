@@ -256,7 +256,7 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
     for &id in &ids[1..] {
         sim.units.get_mut(id).unwrap().target = Some(v(0, 3500));
     }
-    let held = |sim: &Sim| sim.file_pace(&[]);
+    let held = |sim: &Sim| sim.file_pace();
     let speed = sim.units.get(ids[2]).unwrap().stats.max_speed;
     for &id in &ids {
         sim.units.get_mut(id).unwrap().speed = speed;
@@ -336,32 +336,124 @@ fn an_armada_one_craft_at_warp_gives_way_in_file() {
     assert!(gap(&sim) > fx(30), "the one behind drops back: {:?}", gap(&sim));
 }
 
-/// A craft that makes no progress in the file leaves it for its own way to the next point after
-/// it, and the stuck-order watch's time runs on.
+/// A craft that stands in the file without progress leaves it after a while for its own way to the
+/// next point after it, one that still moves leaves it when the stuck-order watch replans, and the
+/// watch's time runs on: as a follower, after it has become the leader and when its group has
+/// dissolved. Its place at the destination is kept though it lies on the leader's track, with a
+/// queued move after it.
 #[test]
 fn a_stalled_craft_leaves_the_file_before_the_watch_replans() {
+    use crate::watchdog::{LEAVE_FILE, REPLAN};
+    const { assert!(LEAVE_FILE < REPLAN) };
     let north = (Fixed::ZERO, Fixed::ONE);
-    let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(Profile::Sta2Classic, None));
-    let key = sim.content.as_deref().unwrap().key("st_destroy").unwrap();
-    let ids = [v(0, 400), v(40, 200)].map(|p| sim.spawn_def(key, PlayerId(1), p, north).unwrap());
-    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.to_vec(), to: v(0, 9000), queue: false, mode: Some(MoveMode::Group) }) }]);
-    sim.groups.groups[0].leader = ids[0];
-    sim.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 3000), gap: fx(100) }];
-    let slot = v(300, 9000);
+    let mut start = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(Profile::Sta2Classic, None));
+    let key = start.content.as_deref().unwrap().key("st_destroy").unwrap();
+    let ids = [v(0, 400), v(40, 200)].map(|p| start.spawn_def(key, PlayerId(1), p, north).unwrap());
+    start.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.to_vec(), to: v(0, 9000), queue: false, mode: Some(MoveMode::Group) }) }]);
+    start.groups.groups[0].leader = ids[0];
+    start.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 3000), gap: fx(100) }];
+    let (slot, queued) = (v(0, 9000), v(500, 12_000));
     let file = [v(0, 1000), v(0, 2000), v(0, 3500)];
-    sim.units.get_mut(ids[1]).unwrap().target = Some(file[0]);
-    sim.movement.set_waypoints(ids[1], vec![file[1], file[2], slot]);
+    start.units.get_mut(ids[1]).unwrap().target = Some(file[0]);
+    start.movement.set_waypoints(ids[1], vec![file[1], file[2], slot, queued]);
+    start.groups.filed.insert(ids[1], file.to_vec());
     let since = 1;
     let row = crate::watchdog::Row { target: file[0], best: fx(1), since, reported: false, keep_out: v(0, 0), replanned: 0, keep_out_radius: Fixed::ZERO, born: 1 };
-    sim.watchdog = crate::watchdog::Watchdog::from_rec(vec![(ids[1], row)]).unwrap();
-    let target = |sim: &Sim| sim.units.get(ids[1]).unwrap().target;
-    sim.clock = since + crate::watchdog::LEAVE_FILE - 1;
-    sim.leave_stalled_files();
-    assert_eq!(target(&sim), Some(file[0]), "not yet");
-    sim.clock += 1;
-    sim.leave_stalled_files();
-    assert_eq!(target(&sim), Some(slot), "past every point of the file");
-    assert!(sim.movement.course(ids[1]).is_none_or(|c| c.waypoints.is_empty()));
-    assert_eq!(sim.watchdog.row(ids[1]).map(|r| (r.target, r.since)), Some((slot, since)));
-    const { assert!(crate::watchdog::LEAVE_FILE < crate::watchdog::REPLAN) };
+    start.watchdog = crate::watchdog::Watchdog::from_rec(vec![(ids[1], row)]).unwrap();
+
+    type Change = fn(&mut Sim, EntityId);
+    let places: [(&str, Change); 3] = [
+        ("a follower", |_, _| ()),
+        ("the leader now", |s, id| s.groups.groups[0].leader = id),
+        ("its group dissolved", |s, _| s.groups.groups.clear()),
+    ];
+    let fifth = start.units.get(ids[1]).unwrap().stats.max_speed / fx(5);
+    for (who, change) in places {
+        for (speed, after) in [(Fixed::ZERO, LEAVE_FILE), (fifth, REPLAN)] {
+            let mut sim = start.clone();
+            change(&mut sim, ids[1]);
+            sim.units.get_mut(ids[1]).unwrap().speed = speed;
+            let target = |sim: &Sim| sim.units.get(ids[1]).unwrap().target;
+            sim.clock = since + after - 1;
+            sim.step_files();
+            assert_eq!(target(&sim), Some(file[0]), "{who}, {speed:?}: not yet");
+            sim.clock += 1;
+            sim.step_files();
+            assert_eq!(target(&sim), Some(slot), "{who}, {speed:?}: past every point of the file");
+            assert_eq!(sim.movement.course(ids[1]).unwrap().waypoints, [queued], "{who}");
+            assert_eq!(sim.watchdog.row(ids[1]).map(|r| (r.target, r.since)), Some((slot, since)), "{who}");
+            sim.step_files();
+            assert!(sim.groups.filed.is_empty(), "{who}: nothing left of the file");
+        }
+    }
+}
+
+/// Craft of top speed 30 and radius 60 in one group's file: `n` side by side at z = 1000, their
+/// points in the file far ahead, the leader farther still.
+fn slow_file(n: i32) -> (Sim, Vec<EntityId>) {
+    let north = (Fixed::ZERO, Fixed::ONE);
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = fx(100);
+    ship.radius = fx(60);
+    ship.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
+    let content = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(ship).build().unwrap();
+    let key = content.key("ship").unwrap();
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::new(content), players: vec![seat], options: GameOptions::default() });
+    let ids: Vec<EntityId> = (0..n).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 130 - n * 65, 1000), north).unwrap()).collect();
+    let leader = sim.spawn_def(key, PlayerId(0), v(0, 1900), north).unwrap();
+    let units = ids.iter().copied().chain([leader]).collect();
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units, to: v(0, 12_000), queue: false, mode: Some(MoveMode::Group) }) }]);
+    assert_eq!(sim.groups.groups.len(), 1);
+    sim.groups.groups[0].leader = leader;
+    sim.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 9000), gap: fx(120) }];
+    for (i, &id) in ids.iter().enumerate() {
+        let point = v(0, 6000 - 130 * i as i32);
+        sim.units.get_mut(id).unwrap().target = Some(point);
+        sim.movement.set_waypoints(id, vec![v(i as i32 * 130, 12_000)]);
+        sim.groups.filed.insert(id, vec![point]);
+    }
+    (sim, ids)
+}
+
+/// Slow craft that start side by side and are held in file one behind the other keep in it: being
+/// held is progress at the speed they are held to.
+#[test]
+fn slow_craft_held_in_file_stay_in_it() {
+    let (mut sim, ids) = slow_file(12);
+    let mut held = false;
+    for tick in 0..2 * crate::watchdog::REPLAN {
+        sim.step(&[]);
+        held |= sim.file_pace().iter().any(|c| c.1 < fx(8));
+        for &id in &ids {
+            assert!(sim.groups.filed.get(id).is_some(), "{id:?} left the file at tick {tick}");
+            assert!(sim.watchdog.row(id).is_none_or(|r| r.replanned == 0), "{id:?} replanned at tick {tick}");
+        }
+    }
+    assert!(held, "some were held to about a fifth of their speed");
+}
+
+/// A craft that crawls in the file without getting on, and so never stands, is the stuck-order
+/// watch's: it leaves the file and replans when the watch does for any craft, held or not.
+#[test]
+fn a_crawling_craft_in_file_is_replanned_by_the_watch() {
+    let (mut sim, ids) = slow_file(2);
+    let places = [v(0, 1050), v(0, 1000)];
+    let (mut left, mut held) = ([None; 2], false);
+    for tick in 0..=crate::watchdog::REPLAN + 5 {
+        for (&id, at) in ids.iter().zip(places) {
+            let u = sim.units.get_mut(id).unwrap();
+            (u.pos, u.speed) = (at, fx(6));
+        }
+        held |= sim.file_pace().iter().any(|c| c.0 == ids[1]);
+        sim.step(&[]);
+        for (left, &id) in left.iter_mut().zip(&ids) {
+            if left.is_none() && sim.watchdog.row(id).is_some_and(|r| r.replanned != 0) {
+                *left = Some(tick);
+                assert_eq!(sim.units.get(id).unwrap().target.map(|t| t.z), Some(fx(12_000)), "{id:?} flies on beyond the file");
+            }
+        }
+    }
+    assert!(held, "the one behind was held");
+    assert!(left.iter().all(|t| t.is_some_and(|t| t > crate::watchdog::LEAVE_FILE)), "both replanned, not before: {left:?}");
 }

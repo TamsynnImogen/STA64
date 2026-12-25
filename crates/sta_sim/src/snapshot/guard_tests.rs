@@ -235,7 +235,7 @@ fn forged_groups_records_are_refused_through_the_chain() {
         base_group(GroupFormation::Fallback(1), Vec::new(), a),
     ];
     for g in cases {
-        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 2, groups: vec![g] }));
+        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 2, groups: vec![g], filed: Vec::new() }));
         assert!(!chain::corrupt(&bad, content.clone()).is_empty());
     }
 }

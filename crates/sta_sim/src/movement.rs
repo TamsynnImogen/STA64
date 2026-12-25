@@ -184,6 +184,7 @@ impl Sim {
                 for target in &mut course.waypoints { *target = volume.check(*target, true).position; }
             }
             for end in self.replacements.orders.queued_mut(unit.id).into_iter().flatten() { *end = volume.check(*end, true).position; }
+            for point in self.groups.file_points_mut(unit.id) { *point = volume.check(*point, true).position; }
         }
     }
 

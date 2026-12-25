@@ -16,8 +16,9 @@
 //!   below the last one. Pacing back and forth across a cell border is not
 //!   progress: only a new least counts.
 //! - **Leaving a file**: a craft filing past a solid in a group move ([`Sim::leave_stalled_files`])
-//!   leaves it after [`LEAVE_FILE`] (10 s) with no progress, before the replan. Being held in the
-//!   file is not excused.
+//!   leaves it after [`LEAVE_FILE`] (10 s) at a stand with no progress, before the replan; one that
+//!   still moves leaves it with the replan. Being held in the file is not excused, but its progress
+//!   is judged by the speed it is held to.
 //! - **Replan**: after [`REPLAN`] (20 s) with no progress the craft's route
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
@@ -228,9 +229,9 @@ impl Watchdog {
         }
     }
 
-    /// Whether the order of `id` to `target` has made no progress for [`LEAVE_FILE`].
-    pub(crate) fn stalled(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
-        self.rows.get(id).is_some_and(|r| r.target == target && tick.saturating_sub(r.since) >= LEAVE_FILE)
+    /// For how many ticks the order of `id` to `target` has made no progress.
+    pub(crate) fn idle(&self, id: EntityId, target: Vec3, tick: u64) -> u64 {
+        self.rows.get(id).filter(|r| r.target == target).map_or(0, |r| tick.saturating_sub(r.since))
     }
 
     /// The order of `id` goes on to `target`, a later point of the same move: the way left is
@@ -363,10 +364,13 @@ impl Sim {
         }
     }
 
-    /// The top speed the watch judges `id` by: its own, or its group's pace when slower.
+    /// The top speed the watch judges `id` by: its own, or its group's pace or the one it is held
+    /// to in file ([`Sim::file_pace`]) when slower. So a slow craft held in file makes progress
+    /// while it flies at that pace, and none when it crawls below it.
     fn watch_speed(&self, u: &crate::world::Entity) -> Fixed {
         let pace = self.groups.of_entity(u.id).map_or(u.stats.max_speed, |g| g.min_cruise_speed);
-        u.stats.max_speed.min(pace)
+        let file = self.nav.file_pace.binary_search_by_key(&u.id, |c| c.0).map_or(pace, |i| self.nav.file_pace[i].1);
+        u.stats.max_speed.min(pace).min(file)
     }
 
     /// The craft whose top speed a cap holds at [`HELD_SPEED`](crate::speed_override::HELD_SPEED)
