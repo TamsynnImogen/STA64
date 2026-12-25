@@ -20,9 +20,9 @@ data = [
     "bevy_ui::widget::text::Text",
     "bevy_text::text::TextColor",
     "render::sprites::UvFlipbook",
-    "ui::sprite_font::SpriteText",
-    "ui::sprite_font::SpriteTextStyle",
-    "ui::gui_sprites::GuiImage",
+    "render::sprite_font::SpriteText",
+    "render::sprite_font::SpriteTextStyle",
+    "render::gui_sprites::GuiImage",
 ]
 
 # Except these: the follower copies a place from the source every frame, so the wrong order lags for good.
@@ -37,7 +37,7 @@ source = 'render::units::place|render::fx::(stock_transport|commando_fall)::.*'
 # Messages that may be read one frame later: Bevy keeps a message for two frames, so none is lost and their sequence
 # stays.
 [messages]
-types = ["ui::notices::Notice", "ui::notices::ChatMsg", "media::StopMovie", "media::PlayMovie"]
+types = ["shared::notices::Notice", "ui::notices::ChatMsg", "media::StopMovie", "media::PlayMovie"]
 
 # Systems that run only in some app states (their `run_if`): two without a common state never meet in a frame.
 [[state]]
@@ -393,7 +393,7 @@ reason = "both only ask to quit"
 [[harmless]]
 a = 'editor::load_map|game::mission_host::on_start_mission'
 b = 'save::(request_load|begin_pending_load)'
-data = ["map::MapBrowser", "Messages<ui::notices::Notice>"]
+data = ["map::MapBrowser", "Messages<shared::notices::Notice>"]
 reason = "one frame starts a mission, opens a map in the editor or loads a save, never two of them"
 
 [[harmless]]
