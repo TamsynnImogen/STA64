@@ -263,12 +263,13 @@ impl Production {
         children
     }
 
+    /// The pods of `station` go to `to` with it; returns them.
     pub(crate) fn transfer_research_pods(
         &mut self,
         units: &mut Entities,
         station: EntityId,
         to: PlayerId,
-    ) {
+    ) -> Vec<EntityId> {
         // A separately captured yard can no longer consume a socket on
         // the enemy root. Save validation requires same-owner links.
         if let Some(link) = self.research.get(station)
@@ -276,15 +277,18 @@ impl Production {
         {
             self.research.remove(station);
         }
-        for (id, _) in self
+        let pods: Vec<EntityId> = self
             .research
             .iter()
             .filter(|(_, link)| link.station == station)
-        {
+            .map(|(id, _)| id)
+            .collect();
+        for &id in &pods {
             if let Some(pod) = units.get_mut(id) {
                 pod.owner = to;
             }
         }
+        pods
     }
 
     pub(crate) fn update_research_poses(&self, db: &ContentDb, units: &mut Entities) {
