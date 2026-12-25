@@ -100,9 +100,11 @@ impl Grid {
         }
         // Every move ends in one of the nine cells round the opening.
         let mut near = Near::new(spec, 1, |k| grid.opening_at[k as usize] != NO_OPENING && stale(k));
-        let links: Vec<u8> = grid.openings.iter().map(|o| if stale(o.cell) { grid.links_of(o, near.of(o.cell)) } else { o.links }).collect();
-        for (o, links) in grid.openings.iter_mut().zip(links) {
-            o.links = links;
+        for at in 0..grid.openings.len() {
+            let cell = grid.openings[at].cell;
+            if stale(cell) {
+                grid.openings[at].links = grid.links_of(at, near.of(cell));
+            }
         }
         grid.label_joined(self);
         Some(grid)
@@ -189,9 +191,10 @@ impl Grid {
         self.openings == other.openings && self.same_cells(other)
     }
 
-    /// The moves out of `o` that can be flown, `near` being the solids whose reach may touch the
-    /// nine cells round it.
-    fn links_of(&self, o: &Opening, near: &[(u32, u32)]) -> u8 {
+    /// The moves out of opening `at` that can be flown, those of the openings before it being
+    /// known; `near` are the solids whose reach may touch the nine cells round it.
+    fn links_of(&self, at: usize, near: &[(u32, u32)]) -> u8 {
+        let o = &self.openings[at];
         let (i, j) = self.coords(o.cell);
         let clearance = self.spec.clearance();
         let near: Vec<_> = near.iter().map(|&(_, s)| &self.spec.solids[s as usize]).map(|s| (s, shape_extent(s, self.spec.reach(s)))).collect();
@@ -208,6 +211,10 @@ impl Grid {
             // descent of its field see the same ones. The ends are clear: no solid's reach covers a
             // passable cell's centre or an opening's point.
             if !self.passable(m) {
+                continue;
+            }
+            if m < o.cell && let Some(before) = self.opening(m) {
+                links |= u8::from(before.links & (1 << back(d)) != 0) << d;
                 continue;
             }
             let to = self.centre(m, Fixed::ZERO);
@@ -260,8 +267,17 @@ impl Grid {
             solids.clear();
             let (x, z) = spec.centre_bits(self.coords(k).0, self.coords(k).1);
             // One farther from the centre than its reach and the rim covers no point of the cell.
-            let away = |s: &Shape, r: Fixed| matches!(s, Shape::Solid(_)) && !Spec::covers(s, r + rim, x, z);
+            let away = |s: &Shape, r: Fixed| match s {
+                Shape::Solid(_) => !Spec::covers(s, r + rim, x, z),
+                // An ellipse by its bounding circle, with a unit for the rounding of its outline.
+                Shape::Ellipse(e) => {
+                    let r = e.bounding_radius() + r + Fixed::ONE;
+                    !Spec::covers(&Shape::Solid(Solid::Sphere { centre: e.centre, radius: r }), r + rim, x, z)
+                }
+            };
             solids.extend(near.of(k).iter().map(|&(_, s)| &spec.solids[s as usize]).map(|s| (s, spec.reach(s))).filter(|&(s, r)| !away(s, r)));
+            // The dearest to ask last.
+            solids.sort_by_key(|(s, _)| matches!(s, Shape::Ellipse(_)));
             out.extend(clear_point(spec, self.coords(k), &solids, &shut).map(|point| Opening { cell: k, point, links: 0 }));
         }
         out

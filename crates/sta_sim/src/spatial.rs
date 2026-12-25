@@ -301,13 +301,31 @@ pub fn inside_unit((ux, uz): (i64, i64)) -> bool {
 /// coordinate does not fit (it touches nothing) or a semi-axis is not positive. At dead centre
 /// the direction is the ellipse's own x axis.
 fn centre_line_contact(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<(i128, i128)> {
+    let (distance, norm) = centre_line(p, ellipse)?;
+    // The outline's distance from the centre in `p`'s direction: |p - c| / |u|.
+    let outline = if norm == 0 { i128::from(ellipse.radii.0.to_bits()) } else { (distance << 32) / norm };
+    Some((distance, outline + i128::from(radius.to_bits())))
+}
+
+/// The distance of `p` from the centre and the length of [`Ellipse::unit`], raw 32.32 bits, for
+/// [`centre_line_contact`].
+fn centre_line(p: Vec3, ellipse: &Ellipse) -> Option<(i128, i128)> {
     let (wx, wz) = (i128::from((p.x - ellipse.centre.x).to_bits()), i128::from((p.z - ellipse.centre.z).to_bits()));
     let distance = i128::try_from((wx.unsigned_abs().pow(2).checked_add(wz.unsigned_abs().pow(2))?).isqrt()).ok()?;
     let (ux, uz) = ellipse.unit(p)?;
     let norm = i128::try_from((u128::from(ux.unsigned_abs()).pow(2) + u128::from(uz.unsigned_abs()).pow(2)).isqrt()).ok()?;
-    // The outline's distance from the centre in `p`'s direction: |p - c| / |u|.
-    let outline = if norm == 0 { i128::from(ellipse.radii.0.to_bits()) } else { (distance << 32) / norm };
-    Some((distance, outline + i128::from(radius.to_bits())))
+    Some((distance, norm))
+}
+
+/// Whether the distance [`centre_line_contact`] gives is at least its contact distance, without the
+/// division: `floor(a / n) <= g` is `a < (g + 1) * n`.
+fn clear_along_centre_line(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
+    let Some((distance, norm)) = centre_line(p, ellipse) else { return true };
+    let gap = distance - i128::from(radius.to_bits());
+    if norm == 0 {
+        return gap >= i128::from(ellipse.radii.0.to_bits());
+    }
+    gap >= 0 && (gap + 1).checked_mul(norm).is_none_or(|most| distance << 32 < most)
 }
 
 /// Whether a round body of `radius` at `p` lies beyond `ellipse`'s bounding circle along X or Z:
@@ -346,7 +364,7 @@ fn by_circles(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<bool> {
 /// contact): touching keeps clear.
 pub fn clear_of_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
     beyond_ellipse(p, radius, ellipse)
-        || by_circles(p, radius, ellipse).unwrap_or_else(|| centre_line_contact(p, radius, ellipse).is_none_or(|(distance, contact)| distance >= contact))
+        || by_circles(p, radius, ellipse).unwrap_or_else(|| clear_along_centre_line(p, radius, ellipse))
 }
 
 /// How far a disc of `radius` at `p` must move to clear `ellipse`, in XZ; zero when it does not
@@ -853,6 +871,7 @@ mod tests {
             for p in points {
                 let exact = centre_line_contact(p, radius, &e).is_none_or(|(distance, contact)| distance >= contact);
                 assert_eq!(clear_of_ellipse(p, radius, &e), exact, "{p:?} {radius:?} {e:?}");
+                assert_eq!(clear_along_centre_line(p, radius, &e), exact, "{p:?} {radius:?} {e:?}");
                 quick += u32::from(by_circles(p, radius, &e).is_some());
                 clear += u32::from(exact);
             }
