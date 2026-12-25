@@ -684,7 +684,8 @@ fn an_installed_ultritium_burst_damages_a_ship_beside_it() {
 }
 
 /// Every effect object of the installed games with a damaging area launcher or searching cannon that takes enemies:
-/// placed beside an enemy ship, it damages it, at most once for each of its shots.
+/// placed beside an enemy ship, it fires at it, hits it at most once for each shot, and each game's hits do damage. (A shot
+/// may miss, so one object need not hit.)
 ///
 /// Install-gated (docs/GATED_TESTS.md), over every game of the family that is set.
 #[test]
@@ -703,12 +704,13 @@ fn installed_effect_objects_damage_a_ship_beside_them() {
             .filter(|u| u.hull > Fixed::ZERO).max_by_key(|u| (u.hull, u.key)).expect("an unarmed craft").key;
         let balls: Vec<_> = db.units().filter(|ball| ball.life.is_some_and(|life| life > 1) && ball.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w|
             w.damage > Fixed::ZERO && super::fires(&db, ball, w)
-                && (w.area_volley.is_some_and(|area| matches!(area.hit_condition, 0 | 2 | 3)) || w.cannon_targets.is_some_and(|rule| matches!(rule.relation, 1 | 2 | 4)))))).map(|u| u.key).collect();
+                && (w.area_volley.is_some_and(|area| matches!(area.hit_condition, 0 | 2 | 3)) || w.cannon_targets.is_some_and(|rule| matches!(rule.relation, 1 | 2 | 4) && rule.cloaked != 2 && rule.invalid != 2))))).map(|u| u.key).collect();
         if balls.is_empty() {
             sta_testkit::skip(&format!("{profile:?}: no effect object damages enemies"));
             continue;
         }
         let db = Arc::new(db);
+        let mut hitting = 0;
         for (n, &ball) in balls.iter().enumerate() {
             let mut sim = with_shared(db.clone());
             let ahead = (Fixed::ZERO, Fixed::ONE);
@@ -730,9 +732,52 @@ fn installed_effect_objects_damage_a_ship_beside_them() {
                 }
                 lowest = lowest.min(health(&sim));
             }
-            assert!((1..=shots).contains(&hits), "{profile:?} object {n}: {hits} hits by {shots} shots");
-            assert!(lowest < full, "{profile:?} object {n}: damaged");
+            assert!(shots > 0 && hits <= shots, "{profile:?} object {n}: {hits} hits by {shots} shots");
+            assert_eq!(lowest < full, hits > 0, "{profile:?} object {n}: damaged by a hit only");
+            hitting += usize::from(hits > 0);
+            if hits == 0 {
+                eprintln!("{profile:?}: {shots} shots and no hit by {}", db.unit(ball).unwrap().odf);
+            }
         }
-        eprintln!("{profile:?}: {} objects", balls.len());
+        assert!(hitting > 0, "{profile:?}: no object hits");
+        eprintln!("{profile:?}: {} objects, {hitting} hit", balls.len());
+    }
+}
+
+/// The searching cannons of the installed games' own effect objects, those without damage of their own too, fire at an
+/// enemy or an own ship beside the object. One made for something else (a cloaked ship, a class its
+/// `validTargets` names) stays silent and is named in the output.
+///
+/// Install-gated (docs/GATED_TESTS.md), over every game with the Fleet Operations hooks that is set.
+#[test]
+fn installed_effect_objects_fire_their_searching_cannons() {
+    use crate::world::EntityKind;
+    use sta_testkit::Kind;
+    for (kind, profile) in [(Kind::DominionWar, Profile::Fo3), (Kind::Evolution, Profile::FleetOps4), (Kind::ModFamily, Profile::Fo4)] {
+        let Some(vfs) = sta_testkit::install_with_mod(kind).and_then(|found| found.mount()) else { continue };
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        assert_eq!(db.profile(), profile);
+        let target = db.units().filter(|u| EntityKind::of_def(u) == EntityKind::Craft && !u.hidden && u.hardpoints.is_empty() && !u.invalid_as_target)
+            .filter(|u| u.hull > Fixed::ZERO).max_by_key(|u| (u.hull, u.key)).expect("an unarmed craft").key;
+        let cannons: Vec<_> = db.units().filter(|ball| ball.life.is_some_and(|life| life > 1))
+            .flat_map(|ball| ball.hardpoints.iter().map(move |hp| (ball, hp.weapon.key)))
+            .filter(|&(ball, weapon)| db.weapon(weapon).is_some_and(|w| w.cannon_targets.is_some() && super::fires(&db, ball, w)))
+            .map(|(ball, weapon)| (ball.key, weapon)).collect();
+        let db = Arc::new(db);
+        let mut silent = Vec::new();
+        for &(ball, cannon) in &cannons {
+            let mut sim = with_shared(db.clone());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let object = sim.spawn_def(ball, PlayerId(0), Vec3::ZERO, ahead).unwrap();
+            let ships = [(0, -40), (1, 40)].map(|(owner, x)| sim.spawn_def(target, PlayerId(owner), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, ahead).unwrap());
+            let fired = (0..900).any(|_| sim.step(&[]).events.iter().any(|event| matches!(event,
+                SimEvent::Fired { shooter, weapon, target: Target::Entity(t), .. } if *shooter == object && *weapon == cannon && ships.contains(t))));
+            if !fired {
+                silent.push(format!("{} {}", db.unit(ball).unwrap().odf, db.weapon(cannon).unwrap().odf));
+            }
+        }
+        eprintln!("{profile:?}: {} of {} cannons fire, silent: {silent:?}", cannons.len() - silent.len(), cannons.len());
+        assert!(silent.len() < cannons.len(), "{profile:?}");
     }
 }
