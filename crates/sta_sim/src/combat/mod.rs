@@ -18,6 +18,7 @@ pub(crate) mod rules;
 pub mod invalid_target;
 pub mod muzzle;
 pub mod pd;
+pub(crate) mod target_lists;
 pub mod targeting;
 pub mod weapons;
 #[cfg(test)]

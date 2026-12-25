@@ -29,6 +29,7 @@ use crate::world::{Entities, Entity};
 
 use super::fire_node::Planets;
 use super::rules::{ObjectTriggers, object_triggers};
+use super::target_lists::TargetLists;
 use super::weapons::{ArcGate, Weapons, attacks_units, fires_ordnance, random_point, squared_3d};
 
 /// Is `def` an object whose weapons this module fires? Armada I's own area hazard has its path in
@@ -69,12 +70,9 @@ fn searches(w: &WeaponDef) -> bool {
     w.cannon_targets.is_some_and(|rule| !rule.primary)
 }
 
-/// What an effect object's weapon asks of the world around it.
+/// What an effect object's weapon asks of the world around it, beside the target lists.
 pub(super) struct Scene<'a> {
-    pub teams: Diplomacy<'a>,
-    pub switches: &'a crate::switches::SwitchTable,
     pub derelicts: super::targeting::Derelicts<'a>,
-    pub perception: &'a crate::world::Table<PlayerId>,
     /// The units the object's team sees, if [`Weapons::object_asks_sight`].
     pub seen: Option<&'a [EntityId]>,
 }
@@ -152,7 +150,7 @@ impl Weapons {
     /// The volleys the weapons of the effect object `u` fire this tick, by hardpoint, paid and with their reload
     /// started. An area launcher without anybody in reach pays too.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn object_volleys<'p>(&mut self, tick: Tick, db: &ContentDb, units: &Entities, u: &Entity, def: &UnitDef,
+    pub(super) fn object_volleys<'a, 'p>(&mut self, tick: Tick, db: &ContentDb, lists: &mut TargetLists<'a>, u: &'a Entity, def: &UnitDef,
         scene: &Scene<'_>, planets: &dyn Fn() -> &'p Planets, specials: &mut Specials, rng: &mut Rng) -> Vec<(usize, Volley)>
     {
         let mut volleys = Vec::new();
@@ -177,13 +175,13 @@ impl Weapons {
             }
             if let Some(area) = w.area_volley {
                 self.pay_and_reload(tick, db, u, def, (i, w), specials, rng);
-                volleys.extend(self.area_volley(db, units, u, w, area, w.range, scene.teams, planets, specials, rng).map(|volley| (i, volley)));
+                volleys.extend(self.area_volley(db, lists.units, u, w, area, w.range, lists.teams, planets, specials, rng).map(|volley| (i, volley)));
                 continue;
             }
             let clear = |t: &Entity| super::hit_roll::valid_target(db, w, t) && !planets().block(u.pos, t.pos, t.id);
             let changing = |id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_)));
-            let found: Vec<_> = self.cannon_targets(tick, db, units, u, w, Some(i as u8), ArcGate::for_unit_mount(db, def, w, hp.arc), None, &clear,
-                (scene.switches, scene.derelicts.searching()), scene.teams, scene.perception, scene.seen, &changing, w.range, usize::MAX, rng)
+            let found: Vec<_> = self.cannon_targets(tick, db, lists, u, w, Some(i as u8), ArcGate::for_unit_mount(db, def, w, hp.arc), None, &clear,
+                scene.derelicts.searching(), scene.seen, &changing, w.range, usize::MAX, rng)
                 .into_iter().map(|t| t.id).collect();
             // With nobody there it pays nothing and searches again on the next update.
             if !found.is_empty() || w.always_deduct_values {

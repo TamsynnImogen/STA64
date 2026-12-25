@@ -212,6 +212,7 @@ impl Weapons {
         // `invalidAsTarget = 1` units are never picked automatically (SIM-28); an explicit order is not refused (unmeasured).
         // Do not use last tick's view or explored fog.
         let mut visibility = None;
+        let mut lists = crate::combat::target_lists::TargetLists::new(db, units, teams, perception, switches);
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let area_hazard = super::a1_area_cannon::is_area_hazard(db, def);
@@ -228,8 +229,8 @@ impl Weapons {
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
-                let scene = crate::combat::effect_objects::Scene { teams, switches, derelicts, perception, seen };
-                for (i, volley) in self.object_volleys(tick, db, units, u, def, &scene, &planets, specials, rng) {
+                let scene = crate::combat::effect_objects::Scene { derelicts, seen };
+                for (i, volley) in self.object_volleys(tick, db, &mut lists, u, def, &scene, &planets, specials, rng) {
                     let Some(w) = db.weapon(def.hardpoints[i].weapon.key) else { continue };
                     let targets = match volley {
                         Volley::At(targets) => targets,
@@ -428,7 +429,7 @@ impl Weapons {
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), &mut lists, seen, derelicts, (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
@@ -454,7 +455,7 @@ impl Weapons {
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
                     // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
-                    self.cannon_targets(tick, db, units, u, w, (!temporary).then_some(i as u8), arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
+                    self.cannon_targets(tick, db, &mut lists, u, w, (!temporary).then_some(i as u8), arc, target, &|t| fires_from(t).is_some(), derelicts.searching(), seen,
                         &|id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_))), w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
