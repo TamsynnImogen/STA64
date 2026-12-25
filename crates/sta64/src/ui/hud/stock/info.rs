@@ -2006,12 +2006,15 @@ mod tests {
                 .unwrap_or_else(|e| panic!("cannot mount {root:?} ({mode:?}): {e:?}"));
             let runs_over = !sta_content::Profile::detect(&vfs).is_stock_armada();
             let (races, _) = sta_content::Races::load(&vfs, &sta_content::OdfIndex::build(&vfs).0);
-            let sheets: std::collections::BTreeSet<String> = races.playable().iter()
-                .filter_map(|race| race.interface.as_deref())
-                .flat_map(crate::game::gui_names)
-                .filter(|name| vfs.read(&format!("misc/{}", name.rsplit(['/', '\\']).next().unwrap_or(name))).is_some())
-                .collect();
-            assert!(!sheets.is_empty(), "no race of {root:?} ({mode:?}) has an interface sheet");
+            let present = |name: &str| vfs.read(&format!("misc/{}", name.rsplit(['/', '\\']).next().unwrap_or(name))).is_some();
+            let mut sheets = std::collections::BTreeSet::new();
+            for race in races.playable() {
+                let own = race.interface.as_deref().unwrap_or_else(|| panic!("a playable race of {root:?} ({mode:?}) names no interface sheet: {}", race.name));
+                assert!(present(own), "the interface sheet {own} of a playable race is not in {root:?} ({mode:?})");
+                // The sheets for other aspects are optional.
+                sheets.extend(crate::game::gui_names(own).into_iter().filter(|name| present(name)));
+            }
+            assert!(!sheets.is_empty(), "{root:?} ({mode:?}) has no playable race");
             for cfg_name in &sheets {
                 let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
                 for canvas in [Vec2::new(1024.0, 768.0), Vec2::new(2752.0, 1152.0)] {

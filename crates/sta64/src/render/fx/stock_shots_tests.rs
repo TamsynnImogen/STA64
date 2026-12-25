@@ -1695,7 +1695,8 @@ fn the_remaster_look_raises_no_flares_and_the_flare_sprites_are_resolved_for_the
 
 /// With an install variable (docs/GATED_TESTS.md): every shot definition with a stock path names a
 /// sprite of the mounted sprite table whose texture exists in the mounted files. The texture is demanded of the
-/// weapons some object mounts; an install may keep a definition nobody mounts without its art, which is only printed.
+/// weapons some object mounts or a mounted weapon hands out (`extraWeapon`); an install may keep any other
+/// definition without its art, which is only printed.
 /// Skips without an install.
 #[test]
 fn install_every_stock_shot_resolves_its_sprite_and_texture() {
@@ -1706,7 +1707,18 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let table = sta_assets::load_sprite_table(&vfs);
-    let mounted: std::collections::BTreeSet<_> = db.units().flat_map(|u| &u.hardpoints).map(|h| h.weapon.key).collect();
+    let mut mounted: std::collections::BTreeSet<_> = db.units().flat_map(|u| &u.hardpoints).map(|h| h.weapon.key).collect();
+    loop {
+        let handed_out: Vec<_> = db.weapons()
+            .filter(|w| mounted.contains(&w.key))
+            .filter_map(|w| db.key(w.uni_ordnance.as_ref()?.extra_weapon.as_deref()?))
+            .filter(|key| !mounted.contains(key))
+            .collect();
+        if handed_out.is_empty() {
+            break;
+        }
+        mounted.extend(handed_out);
+    }
     let (mut with_path, mut drawn, mut bad) = (0, 0, Vec::new());
     let mut fallbacks: BTreeMap<&'static str, usize> = BTreeMap::new();
     for w in db.weapons().filter(|w| class_path(&w.class.0).is_some()) {
@@ -1719,7 +1731,7 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
             if mounted.contains(&w.key) {
                 bad.push(missing);
             } else {
-                eprintln!("no object mounts it: {missing}");
+                eprintln!("no object mounts it or is handed it: {missing}");
             }
         }
         match shot_spec_or_reason(w, &table) {

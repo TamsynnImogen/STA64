@@ -369,10 +369,11 @@ mod tests {
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
         let (map_db, _) = db.with_named_map_tech_tree(&vfs, "3ys");
         let db = Arc::new(map_db.unwrap_or(db));
-        // Every class with the dialog, and how many choices it holds.
+        // Every class whose file sets the key, and how many choices it holds. The key is read here, not through
+        // `choices`, so that a broken `choices` fails instead of skipping.
         let starters: Vec<_> = db.units()
+            .filter(|def| def.raw.bool("showChoiceDialog").unwrap_or(false))
             .map(|def| (def, choices(&db, def, &sta_sim::WorldView::default(), EntityId(1)).len()))
-            .filter(|(_, count)| *count > 0)
             .collect();
         if starters.is_empty() {
             sta_testkit::skip("STA64_TEST_ROOTS_MOD names a mod without the choice dialog");
@@ -380,6 +381,7 @@ mod tests {
         }
         for (starter, count) in starters {
             let source = &starter.odf;
+            assert!(count > 0, "{source} asks for the choice dialog and has no choices");
             let source_key = db.key(source).unwrap();
             let player = PlayerId(0);
             let setup = GameSetup {
