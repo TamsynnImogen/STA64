@@ -1158,11 +1158,11 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
     }
 }
 
-/// Fleet Operations hooks: a torpedo with `damageMode` 1 that meets raised shields draws its cap though its damage goes
-/// to the hull or it does none; with the shields down where it lands, or under `ignoreShield`, none. Every other hit
-/// that the shield absorbed nothing of still draws none. Before: no cap for any of them.
+/// Armada II family: a torpedo that meets raised shields draws its cap though its damage goes to the hull or it does
+/// none, whatever its `damageMode` (Fleet Operations hooks); with the shields down where it lands, or under
+/// `ignoreShield`, none. Every other class whose hit the shield absorbed nothing of still draws none.
 #[test]
-fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
+fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
         let mut shot = weapon("w_hull", class, WeaponKind::Projectile, look("torpspr"));
         shot.base.ignore_shield = Some(ignore);
@@ -1186,7 +1186,9 @@ fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
         assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 30)), 1, "{profile:?}");
         assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: no damage at all");
         assert_eq!(count(scene(profile, "unitorpedo", 1, true).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: ignoreShield");
-        assert_eq!(count(scene(profile, "unitorpedo", 0, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another damage mode");
+        for mode in [0, 2] {
+            assert_eq!(count(scene(profile, "unitorpedo", mode, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: damageMode {mode}, no damage");
+        }
         assert_eq!(count(scene(profile, "somethingnew", 1, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another class");
         let down = |scene: Scene| Scene { pool: [0, 100], ..scene };
         assert_eq!(count(down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: shields down");
@@ -1196,8 +1198,11 @@ fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
         let after = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_torp", 20, 0).hit(10, "w_hull", 0, 30);
         assert_eq!(caps_at_once(&after), 1, "{profile:?}: after the emptying hit");
     }
-    // The key belongs to the hooks.
-    assert_eq!(count(scene(Profile::Sta2Classic, "photontorpedo", 1, false).hit(10, "w_hull", 0, 30)), 0);
+    // The engine's own torpedoes run the same routine; a special one often does no damage.
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(count(scene(profile, "polerontorpedo", 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}");
+        assert_eq!(count(scene(profile, "polerontorpedo", 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?}: ignoreShield");
+    }
 }
 
 /// The most caps `scene` shows at once.
@@ -1407,7 +1412,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the shield cap test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1419,7 +1424,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }
@@ -1595,12 +1600,12 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
 // Install
 // ---------------------------------------------------------------------------------------------
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): the default shield-hit model resolves and loads, the radius of its
+/// With an install variable (docs/GATED_TESTS.md): the default shield-hit model resolves and loads, the radius of its
 /// database is positive and every vertex lies within it of the box centre, its texture is mounted and its
 /// flipbook is an animation of the sprite table. Skips without an install.
 #[test]
 fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_database_radius() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

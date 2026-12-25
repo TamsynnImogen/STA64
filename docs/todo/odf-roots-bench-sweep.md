@@ -9,7 +9,7 @@
 - [x] Muting by sight: every sound attached to an object is silent while the player does not see it, in the whole Armada II family; a muted one keeps no track of the object (review of #2558).
 - [x] Muting by sight works without an `audio.odf` too (review of #2558).
 - [x] Sounds that start muted are counted apart from the audible ones and take no voice from them (review of #2558).
-- [ ] A preset (tactical) camera view of Evolution and Roots keeps the listener at the camera's own height; STA64 knows only the cineractive one.
+- [x] A preset (tactical) camera view of Evolution and Roots keeps the listener at the camera's own height; STA64 knows only the cineractive one. (done: the tactical view counts too)
 - [?] Roots selection bars and hover bracket were measured on own craft only; STA64 does the same for stations, foreign and unowned units with bars. Check those, and whether special energy ever gets a bar.
 - [ ] The bracket's absolute size follows the engine's selection effect rule (read from the executable, static); only its ratio by `shieldScale` is measured. Compare one craft side by side.
 - [ ] Evolution still shows the interim marker on selected and hovered units; its selection visual is not measured.

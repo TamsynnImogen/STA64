@@ -6,6 +6,7 @@ sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/orders/special_press.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/weapons/
@@ -42,6 +43,7 @@ sources:
   - crates/sta_sim/src/specials/a1/mines.rs
   - crates/sta_sim/src/specials/automatic.rs
   - crates/sta_sim/src/specials/rules.rs
+  - crates/sta_sim/src/specials/ordnance_effects.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
   - crates/sta_sim/src/sensors.rs
@@ -56,6 +58,25 @@ import StatusBadge from '../../../../components/StatusBadge.astro';
 <StatusBadge status="works" />
 
 Part of [ODF files](../). The key table is on that page.
+
+## Temporal weapons
+
+A weapon whose ordnance has `classLabel = "temporal"` holds every craft and
+station within the ordnance's `Radius` for `lifeSpan` seconds. In the Armada II
+family (`sta2classic`, `fo3`, `fleetops4`, `fo4`) it spares only the firing ship
+and its allies: neutral and cloaked craft are held too. Armada I holds enemies
+that are not cloaked.
+
+In the Armada II family everything of the held object's own stands still: it
+does not move, turn or drift, its special energy, shields and hull do not
+recover, its cloaking device neither engages nor disengages, no crew leaves or
+boards it, and a yard, repair ship, station or freighter does no work. Its
+weapons do not reload, its special weapons do not get ready again, a resource
+weapon pays nothing, and nobody pushes it aside. When the time is up it goes on
+where it was, at the speed it had. Orders, mission scripts
+and their timers, nebula effects and shots in flight run on. Other timed effects
+on the held craft, such as a chant or a disabled system, stand still in the
+original too; in STA64 they run on for now.
 
 ## Special weapons that move ships
 
@@ -314,11 +335,17 @@ weapon of that mode. For a ship that cannot fire now:
   down the order is kept, until they are back, another order comes or the target
   is lost.
 - Ram weapons, transwarp drives and terrain artillery follow the same rule. A
-  ship whose weapon needs several ships (`multiReqClass0`) keeps its orders, as
-  in the original.
+  ship whose weapon needs several ships (`multiReqClass0`) and that is ordered
+  at a target keeps its orders.
+
+The press is an order to all of these ships, even when nothing fires. A ship
+that attacks a target forgets it and goes on attacking whatever enemy it finds;
+a special order still waiting for its target is dropped; and unless the weapon
+sets `warpEnable` a ship at warp drops to impulse speed. A move or another task
+goes on.
 
 If any of those ships has the weapon switched on, a press switches it off on those ships and leaves the
-others alone. Hold Shift to switch it on instead. Only ships that can fire the
+weapons of the others alone. Hold Shift to switch it on instead. Only ships that can fire the
 weapon now count for the button's light: in stock Armada II all of them must
 have it on for the button to light up, in Fleet Operations one is enough. A
 ship that cannot fire it now (out of energy, recharging, weapons down) neither
@@ -371,24 +398,29 @@ In the Armada II family and every Fleet Operations build, ordering a special
 weapon changes what the craft is doing, by keys of the weapon:
 
 - `warpEnable` (absent: off). A special on a weapon without it ends the
-  craft's warp. The special order replaces the craft's movement and attack
-  orders. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
+  craft's warp. A special ordered at a target replaces the craft's movement and
+  attack orders; after one without a target a move goes on at impulse speed. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
   a warp move with the course it replaces, and a weapon without the key drops
   the warp even when a running beam keeps the order as it was.
 - A special ordered at a unit or a point out of reach is kept: the craft closes
   in and fires once in reach, then takes the follow-up below. A new order
-  cancels it. If the special is not ready when the craft comes in reach (its
+  cancels it. A craft that cannot move, or a station, waits until the target
+  comes into reach. A cease-fire that the weapon does not override turns the
+  waiting order into a stop. If the special is not ready when the craft comes in reach (its
   reload still runs, or it lacks special energy or ammunition), nothing fires
   and the order ends there, with the same follow-up. A fully cloaked craft whose
   weapon does not set `cloakEnable` decloaks once in reach and then fires; for a
   special at a point only Roots does so.
-- `switchToAttack` (absent: on). Once the special has fired, an enemy target
+- `switchToAttack` (absent: on). Once a special ordered at a target has fired,
+  an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target, which a
   craft with a regular weapon takes when its class has the COMBAT type bit
   (`combat = 1`). With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
-  leaves its order alone (a cloak stops a craft that is in an attack state).
+  leaves its order alone. A special without a target has no follow-up: the craft
+  goes on with what it was doing, an attack without its ordered target. Such an
+  attack does not bring a cloaked craft out of its cloak.
 - `beneficial` (absent: off). While a special ordered at a unit waits to fire,
   the craft's regular weapons take that unit as their target only when the
   special is not beneficial, the unit is visible to the craft's owner and no

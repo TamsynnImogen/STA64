@@ -890,7 +890,7 @@ fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
 fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut data = ScreenData::fake();
-        data.races = Arc::new(crate::testsupport::races_barring_one());
+        data.races = Arc::new(crate::frontend::testkit::races_barring_one());
         Arc::make_mut(&mut data.maps[1].def).objective = sta_content::MapObjective::CaptureTheFlag;
         let mut app = app_with(data.clone(), None, 1.0);
         app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
@@ -1313,7 +1313,7 @@ fn render_scale_dropdown_follows_the_setting() {
 /// stock buttons. Needs `STA64_TEST_INSTALL` (and `STA64_TEST_MOD`).
 #[test]
 fn captions_come_from_the_installs_label_map() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let active = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
@@ -1528,7 +1528,7 @@ fn a_shared_slot_is_one_choice_for_both_seats_and_random() {
 fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     use sta_sim::WorldSource;
 
-    let found = crate::testsupport::install_with_mod(sta_testkit::Kind::Any).expect("set STA64_TEST_INSTALL");
+    let found = sta_testkit::install_with_mod(sta_testkit::Kind::Any).expect("set STA64_TEST_INSTALL");
     let (vfs, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let mut data = crate::game::flow::front_end_data(&vfs, &mut catalogue, Some(&found.root)).unwrap().screens;

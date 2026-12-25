@@ -27,9 +27,10 @@ pub fn a2_special_wait_left(view: &WorldView, unit: EntityId, slot: u8) -> Tick 
 
 /// Whether a palette press orders this craft's special: the original's test for the craft a special button orders
 /// asks only the technology (and whether the craft is a copy that may not use the weapon). Recharge, special
-/// energy, switched-off weapons and a cloak are not asked: the order is given all the same (Armada II family; read
+/// energy, switched-off weapons, a cloak and a cease-fire are not asked: the order is given all the same (Armada II family; read
 /// from the executables, static; what the order then does: [`Sim::take_unready_a2_special`]). A weapon that is on
-/// always passes. STA64 also leaves out a craft held in stasis, whose orders in the original are not read.
+/// always passes. STA64 also leaves out a craft held in stasis: the original refuses to select one (read from
+/// the executable, static).
 pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
     let Some(u) = view.unit(unit) else {
         return false;
@@ -41,7 +42,6 @@ pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, 
         return false;
     };
     u.hull[0] > Fixed::ZERO
-        && (view.clock >= view.cease_fire_until || w.fleet_policy.override_cease_fire)
         && u.progress.is_none_or(|p| p >= Fixed::ONE)
         && (a1::a1_special_active(view, unit, slot)
             || view.a1_specials.stasis.binary_search(&unit).is_err()
@@ -73,10 +73,11 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
     let Some((_, w, _)) = weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)) else {
         return false;
     };
-    a1::a1_special_active(view, unit, slot)
+    (view.clock >= view.cease_fire_until || w.fleet_policy.override_cease_fire)
+        && (a1::a1_special_active(view, unit, slot)
         || trigger_allows_in_view(view, db, u, w)
             && view.a1_specials.cooling.binary_search(&(unit, slot)).is_err()
-            && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost
+            && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost)
 }
 
 impl Specials {
@@ -282,11 +283,11 @@ impl Sim {
         if !db.features().special_order_approach || !player.is_player() {
             return false;
         }
-        // A craft that cannot close in (a station, engines off) keeps a player's order only in reach.
+        // A craft that cannot close in (a station, engines off) keeps a player's order and waits for the target to
+        // come into reach (read from the executable, static).
         let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
             && (u.kind == EntityKind::Craft && u.mobile()
-                || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player)
-                    && self.a2_special_in_reach(db, id, slot, target))) else { return false };
+                || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         if w.range <= Fixed::ZERO

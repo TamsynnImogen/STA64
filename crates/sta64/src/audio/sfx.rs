@@ -207,12 +207,11 @@ pub(super) struct Hearing {
 impl Hearing {
     /// `eye`: the camera; `max_distance`: `maximumDistance3D`. Fleet Operations 3.x has no silence far away: its sound
     /// system holds the level of the maximum distance beyond it (its documented model, inferred).
-    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, cine: Option<&crate::ui::presentation::CineractiveState>, eye: Option<Vec3>, max_distance: f32) -> Self {
-        let preset = cine.is_some_and(|c| c.on);
+    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, camera: &super::CameraView, eye: Option<Vec3>, max_distance: f32) -> Self {
         let profile = content.profile();
         Hearing {
-            sight: Sight::new(view, content, me, crate::render::units::cinematic_reveal(cine)),
-            ear: eye.map(|e| Vec3::new(e.x, super::mixer::listener_height(Some(profile), e.y, preset), e.z)),
+            sight: Sight::new(view, content, me, crate::render::units::cinematic_reveal(camera.cine.as_deref())),
+            ear: eye.map(|e| Vec3::new(e.x, super::mixer::listener_height(Some(profile), e.y, camera.is_normal()), e.z)),
             reach: if profile == sta_content::Profile::Fo3 { f32::INFINITY } else { max_distance },
         }
     }
@@ -364,7 +363,7 @@ fn run_sfx(
     mut msgs: MessageReader<SimMsg>,
     (mut mining, mut beam_impacts, hit_shields, deaths): SfxShotInputs,
     mut st: ResMut<SfxState>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: super::CameraView,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
     movies: Option<Res<crate::media::Movies>>,
     mut out: MessageWriter<PlaySound>,
@@ -374,8 +373,8 @@ fn run_sfx(
     // The advisor lines ("construction complete") are speech: dropped, not replayed, while a
     // cutscene runs, a script's message or music plays or a movie plays. Weapons, hits and
     // explosions are sound effects and play on.
-    let reveal = crate::render::units::cinematic_reveal(cine.as_deref());
-    let running = cine.as_deref().is_some_and(|c| c.on);
+    let reveal = crate::render::units::cinematic_reveal(camera.cine.as_deref());
+    let running = camera.cine.as_deref().is_some_and(|c| c.on);
     let cutscene = crate::ui::presentation::event_voices_silenced(running, script_sounds.as_deref(), movies.as_deref());
     let (Some(link), Some(content)) = (link, content) else {
         msgs.clear();
@@ -391,7 +390,7 @@ fn run_sfx(
     let db = &content.0;
     let me = local.and_then(|l| l.0);
     let view = link.curr();
-    let hearing = Hearing::new(view, db, me, cine.as_deref(), camera_map_pos(&cam), cfg.max_distance);
+    let hearing = Hearing::new(view, db, me, &camera, camera_map_pos(&cam), cfg.max_distance);
     let sees = |id: EntityId, owner: PlayerId| hearing.sees(id, owner);
     let plays_on = plays_on_unheard(db.profile());
     // A sound of the object `id`, dropped here only where one that is not seen does not start.
@@ -1074,6 +1073,11 @@ mod tests {
 
     /// What the mixer hears of a gate that opens on tick 2, seen on the ticks `seen`: each change, the start first.
     fn gate_heard_changes(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>) -> Vec<Ear> {
+        gate_heard_in(profile, seen, eye, false)
+    }
+
+    /// [`gate_heard_changes`], in the tactical view when `tactical`.
+    fn gate_heard_in(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>, tactical: bool) -> Vec<Ear> {
         let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 1, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] },
                               { id: 2, def: "fx_cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }],
                       events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }] }"#;
@@ -1089,6 +1093,9 @@ mod tests {
         let db = b.build().unwrap();
         let source = GateInSight(ScriptedSource::from_json5(tl, &db).unwrap(), seen.to_vec());
         let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+        if tactical {
+            app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+        }
         if let Some(eye) = eye {
             app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
         }
@@ -1149,6 +1156,7 @@ mod tests {
         // High above the gate the camera is past the maximum distance and the lowered listener is not.
         let above = Some(Vec3::new(3.0, max * 1.5, -4.0));
         assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], above), [Ear::Heard]);
+        assert_eq!(gate_heard_in(Profile::Fo4, &[0..1000], above, true), [Ear::Muted], "the tactical view does not lower it");
         assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], above), []);
     }
 

@@ -13,3 +13,5 @@ pub mod scene;
 pub mod screens;
 pub(crate) mod shell_art;
 mod tech_level;
+#[cfg(test)]
+mod testkit;

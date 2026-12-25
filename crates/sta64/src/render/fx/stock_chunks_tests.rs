@@ -442,7 +442,7 @@ fn the_frame_after_an_explosion_shows_the_pieces_away_from_the_units_place_on_gp
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let chunks = ChunkCfg { size_factor: Some(fx(0.05)), max_velocity: Some(fx(60.0)), lifetime_average: Some(fx(30.0)), lifetime_deviation: Some(fx(0.0)), max_angular_velocity: Some(fx(1.0)), ..Default::default() };
     let db = ContentBuilder::default().profile(Profile::Sta2Classic).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap().with_explosions(ExplosionTable::from_parts(std::iter::empty(), std::iter::empty(), chunks));
     let text = format!(
@@ -493,7 +493,7 @@ fn the_frame_after_an_explosion_shows_the_pieces_away_from_the_units_place_on_gp
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()));
     let Some(adapter) = adapter else { return };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

@@ -352,14 +352,14 @@ mod tests {
         assert!(closest < dist * 0.11 && closest > dist * 0.099, "{closest} of {dist}");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`, default the install's
+    /// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map, default the install's
     /// first map): the map view draws the BZN's objects against the ids of *its own* sim of
     /// the map (`map::build_sim`), and the bench's views (which replace that sim as the
     /// link's source) must name the same objects by the same ids, with the same definition,
     /// owner and place, or the map's ships would be drawn as another unit. Unit by unit.
     #[test]
     fn the_bench_sim_of_a_map_has_the_map_views_entity_ids() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let mod_name = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).expect("mount");

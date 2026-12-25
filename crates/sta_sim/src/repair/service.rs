@@ -101,7 +101,7 @@ impl Repairs {
         self.beams.iter().find(|(s, _, _)| *s == ship).map(|(_, t, _)| *t)
     }
 
-    pub(super) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
+    pub(crate) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
         self.end(ship);
         match self.beams.binary_search_by_key(&ship, |(s, _, _)| *s) {
             Ok(i) => self.beams[i] = (ship, target, unflagged),
@@ -564,6 +564,9 @@ impl Sim {
         let queues = self.repairs.queues.clone();
         self.step_repair_departures(&db);
         for (yard, ships) in queues {
+            if self.specials.update_skipped(db.profile(), yard, self.clock) {
+                continue;
+            }
             // Drop what is no longer valid: a dead yard, a ship gone, moved to another owner,
             // or (after its own repair) no longer in need.
             let mut head = !self.repairs.motions.iter().any(|&(_, dock, motion)| dock == yard && motion == DockMotion::Leaving);
@@ -631,6 +634,10 @@ impl Sim {
     }
 
     fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+        // A paused ship does not follow the approach; the yard goes on working on a docked one.
+        if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
+            return;
+        }
         let entry = self.repair_entry(frame.entry);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
@@ -673,6 +680,9 @@ impl Sim {
             }
         }).collect();
         for (ship, yard, launch) in leaving {
+            if self.specials.update_skipped(db.profile(), ship, self.clock) {
+                continue;
+            }
             if let Some(exit) = launch {
                 if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
                     if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }

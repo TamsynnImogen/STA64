@@ -318,6 +318,11 @@ fn under_fire_for_a_second(sim: &mut Sim, ship: EntityId) {
 /// A cruiser of the computer seat below its retreat strength, hit just now while attacking a cruiser of seat 2,
 /// under `profile` with no yard. `before` runs ahead of the tick that decides.
 fn yardless(profile: Profile, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, EntityId) {
+    yardless_side(profile, false, before)
+}
+
+/// [`yardless`], with seat 1 a mission's own computer side if `mission`.
+fn yardless_side(profile: Profile, mission: bool, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, EntityId) {
     let db = make_db(
         profile,
         RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
@@ -326,7 +331,8 @@ fn yardless(profile: Profile, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, 
     );
     // The start position is no fallback.
     let starts = vec![StartPos { slot: 1, pos: v(3000, -3000), heading: AHEAD }];
-    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), starts);
+    let mut sim = make_sim(Arc::clone(&db), if mission { Control::Idle } else { Control::Ai(String::new()) }, starts);
+    sim.scripted_mission = mission;
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
     let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), AHEAD).unwrap();
     sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
@@ -715,7 +721,8 @@ fn idle_leaves(profile: Profile, alert: AlertState, enemy: bool, mission: bool) 
         RaceRepair::default(),
         |_| {},
     );
-    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    // A mission's own computer sides are idle seats.
+    let mut sim = make_sim(Arc::clone(&db), if mission { Control::Idle } else { Control::Ai(String::new()) }, Vec::new());
     sim.scripted_mission = mission;
     sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
@@ -967,5 +974,101 @@ fn a_special_forces_ship_that_attacks_without_a_target_fights_on() {
         sim.step(&[]);
         assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: stays");
         assert!(sim.attacks_without_a_target(ship), "{profile:?}: fights on");
+    }
+}
+
+/// Who owns the ship in [`attacker_leaves`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// A mission's own computer side.
+    Mission,
+    /// The human's in a mission.
+    MissionHuman,
+    /// An idle seat outside missions, which counts as a human's.
+    IdleOutsideMissions,
+}
+
+/// Whether a ship on the attack leaves for its yard, once it is hit with its shields down (`shields_down`) or runs
+/// short of crew. It attacks a target, or anything (`any`).
+fn attacker_leaves(profile: Profile, side: Side, any: bool, shields_down: bool) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.25), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" { u.shields.max = Fixed::from_int(1500); u.sensor = Fixed::from_int(3000); },
+    );
+    let control = if side == Side::MissionHuman { Control::Human } else { Control::Idle };
+    let mut sim = make_sim(Arc::clone(&db), control, Vec::new());
+    sim.scripted_mission = side != Side::IdleOutsideMissions;
+    sim.economy.set_personnel(PlayerId(1), Some(Fixed::from_int(200)), None);
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let ship = sim.spawn_def(cruiser, PlayerId(1), v(0, 600), AHEAD).unwrap();
+    let enemy = sim.spawn_def(cruiser, PlayerId(2), v(0, 2000), AHEAD).unwrap();
+    if any {
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::AttackAny { units: vec![ship] }) }]);
+        sim.step(&[]);
+    } else {
+        order_attack(&mut sim, PlayerId(1), ship, enemy);
+    }
+    assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}, {side:?}, any {any}: attacks");
+    assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}, {side:?}, any {any}: healthy");
+    if shields_down {
+        sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(150);
+        stamp_hit(&mut sim, ship);
+    } else {
+        sim.unit_mut(ship).unwrap().crew = Some([Fixed::from_int(10), Fixed::from_int(100)]);
+    }
+    sim.step(&[]);
+    sim.repairs().yard_of(ship) == Some(yard)
+}
+
+/// A mission's own computer sides retreat like a computer player's; the human's ships fight on, and so do those of an
+/// idle seat outside missions. Idle ships in missions: [`an_idle_craft_stays_in_missions_and_while_it_holds_a_target`].
+#[test]
+fn a_missions_computer_sides_retreat_from_an_attack() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for shields_down in [true, false] {
+            for any in [false, true] {
+                // Armada I has no attack without a target.
+                if any && profile == Profile::Sta1Classic {
+                    continue;
+                }
+                for side in [Side::Mission, Side::MissionHuman, Side::IdleOutsideMissions] {
+                    let leaves = attacker_leaves(profile, side, any, shields_down);
+                    assert_eq!(leaves, side == Side::Mission, "{profile:?}, {side:?}, any {any}, shields {shields_down}");
+                }
+            }
+        }
+    }
+}
+
+/// Without a yard they warp to their side's base, and the computer player's plan is told so, to leave them alone.
+#[test]
+fn a_missions_computer_craft_without_a_yard_warps_to_its_base() {
+    let base = v(-3000, -3000);
+    for profile in HOOKS {
+        let (sim, ship, _) = yardless_side(profile, true, |sim| assert!(sim.set_base_site(PlayerId(1), base)));
+        assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: the attack ends");
+        assert_eq!(sim.unit(ship).unwrap().target, Some(base), "{profile:?}");
+        assert!(sim.view().is_retreating(ship), "{profile:?}: the plan leaves it alone");
+    }
+}
+
+/// A computer side's craft on a warp move of any other kind is not reported as retreating, in a mission or outside: the
+/// planner goes on ordering it.
+#[test]
+fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
+    let base = v(-3000, -3000);
+    for profile in HOOKS {
+        for mission in [true, false] {
+            let (mut sim, ship, _) = yardless_side(profile, mission, |_| {});
+            sim.apply(&Command {
+                player: PlayerId(1), seq: 0,
+                kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ship], to: base, queue: false }),
+            });
+            assert!(matches!(sim.scripted.job(ship), Some(crate::orders::Job::Warp)), "{profile:?}: it warps");
+            assert!(!sim.view().is_retreating(ship), "{profile:?}, mission {mission}");
+        }
     }
 }

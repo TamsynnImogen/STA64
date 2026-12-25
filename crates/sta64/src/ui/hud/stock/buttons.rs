@@ -85,7 +85,7 @@ pub(in crate::ui::hud) const SECOND_ROW: [&str; 3] = ["menuButtonArea", "helpBut
 
 /// Whether the second row shows (the player's, kept while the HUD is rebuilt; false at each match start: stated by a player).
 #[derive(Resource, Default)]
-pub(in crate::ui) struct ShowMore(pub bool);
+pub struct ShowMore(pub bool);
 
 /// A new match starts with the second row hidden.
 pub(in crate::ui::hud) fn reset_more(mut more: ResMut<ShowMore>) {

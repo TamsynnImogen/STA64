@@ -371,6 +371,20 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
     }
 }
 
+/// Which view the camera shows, for every system that places the listener.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraView<'w> {
+    cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    tactical: Option<Res<'w, crate::input::camera_tactical::TacticalView>>,
+}
+
+impl CameraView<'_> {
+    /// Neither the tactical view nor a cineractive.
+    fn is_normal(&self) -> bool {
+        crate::render::units::overview_camera(self.tactical.as_deref(), self.cine.as_deref())
+    }
+}
+
 /// The listener: the camera's position and right-hand direction, and its velocity, the camera's movement over the
 /// frame's time (zero on the first frame and on a frame with no time), as every game of the Armada II family sets it
 /// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
@@ -380,7 +394,7 @@ fn sync_listener(
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     time: Option<Res<Time<Real>>>,
     clock: Option<Res<crate::clock::AnimClock>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: CameraView,
     resolver: Res<Resolver>,
     mut mixer: NonSendMut<Mixer>,
     mut last: Local<Option<[f32; 3]>>,
@@ -390,7 +404,7 @@ fn sync_listener(
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        let height = mixer::listener_height(resolver.0.profile(), p.y, crate::ui::presentation::cutscene_running(cine));
+        let height = mixer::listener_height(resolver.0.profile(), p.y, camera.is_normal());
         mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
         let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
         let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
@@ -410,7 +424,7 @@ fn move_sources(
     link: Option<Res<crate::sim_link::SimLink>>,
     content: Option<Res<crate::sim_link::ContentRes>>,
     local: Option<Res<crate::render::units::LocalPlayer>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: CameraView,
     cfg: Option<Res<sfx::SfxConfig>>,
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     mut mixer: NonSendMut<Mixer>,
@@ -427,7 +441,7 @@ fn move_sources(
         return;
     }
     let view = link.curr();
-    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), cine.as_deref(), sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
+    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), &camera, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
         let unit = view.unit(sta_sim::EntityId(source));
         let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));
@@ -597,14 +611,19 @@ mod tests {
                 Some(self.0)
             }
         }
-        let heard = |profile, speed: f64, paused: bool, preset: bool| {
+        #[derive(Clone, Copy, PartialEq)]
+        enum View { Normal, Tactical, Cineractive }
+        let heard = |profile, speed: f64, paused: bool, view: View| {
             let (mut app, log) = app();
             app.insert_resource(Resolver(Box::new(Game(profile))));
             let mut clock = crate::clock::AnimClock::default();
             clock.set_game_speed(speed);
             clock.set_paused(paused);
             app.insert_resource(clock);
-            app.insert_resource(crate::ui::presentation::CineractiveState { on: preset, skippable: false });
+            app.insert_resource(crate::ui::presentation::CineractiveState { on: view == View::Cineractive, skippable: false });
+            if view == View::Tactical {
+                app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+            }
             let mut time = Time::<Real>::default();
             time.update_with_duration(std::time::Duration::from_millis(500));
             time.update_with_duration(std::time::Duration::from_millis(500));
@@ -620,16 +639,18 @@ mod tests {
             (velocity, height)
         };
         use sta_content::Profile;
-        let (one, height) = heard(Profile::Fo4, 1.0, false, false);
+        let (one, height) = heard(Profile::Fo4, 1.0, false, View::Normal);
         assert!((one[0] - 20.0).abs() < 1e-3 && (one[1] - 40.0).abs() < 1e-3, "the camera's own height moves: {one:?}");
         assert!((height - 36.0).abs() < 1e-3, "{height}");
         // The same sweep in a game twice as fast covers half the distance per game second.
-        assert!((heard(Profile::Fo4, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert!((heard(Profile::Fo3, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert_eq!(heard(Profile::Fo4, 1.0, true, false).0, [0.0; 3], "no game time passes while paused");
-        assert!((heard(Profile::Sta2Classic, 2.0, false, false).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
-        assert_eq!(heard(Profile::Fo4, 1.0, false, true).1, 120.0, "a preset view keeps the camera's height");
-        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, false).1, 120.0);
+        assert!((heard(Profile::Fo4, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert!((heard(Profile::Fo3, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert_eq!(heard(Profile::Fo4, 1.0, true, View::Normal).0, [0.0; 3], "no game time passes while paused");
+        assert!((heard(Profile::Sta2Classic, 2.0, false, View::Normal).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
+        for view in [View::Tactical, View::Cineractive] {
+            assert_eq!(heard(Profile::Fo4, 1.0, false, view).1, 120.0, "a preset view keeps the camera's height");
+        }
+        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, View::Normal).1, 120.0);
     }
 
     #[test]
@@ -796,14 +817,14 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, a Roots install with the STA2 Classic mod; override the
-    /// folder with `STA64_TEST_MOD`): base mount, switch to the mod, switch back. For every race
+    /// Install-gated (`STA64_TEST_ROOTS_INSTALL`, a Roots install with the STA2 Classic mod; override the
+    /// folder with `STA64_TEST_ROOTS_MOD`): base mount, switch to the mod, switch back. For every race
     /// of the Instant Action list, the select and acknowledge events of its units resolve through
     /// the live resolver as they do on a fresh mount of the same layers. Prints the table.
     #[test]
     fn real_install_voices_follow_the_front_end_mod_switch() {
         use crate::viewer::Mounted;
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let root = found.root_string();
         let modname = found.active_mod.clone().unwrap_or_else(|| "STA2 Classic Mod".into());
         let root = std::path::PathBuf::from(root);

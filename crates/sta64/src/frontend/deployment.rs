@@ -117,10 +117,7 @@ fn mobile(def: &UnitDef) -> bool {
 
 fn fleet(setup: &GameSetup, races: &Races, local: PlayerId) -> Vec<StartingShip> {
     // These profiles can replace their placeholder fleet once an avatar is chosen in-game.
-    if matches!(
-        setup.content.profile(),
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4
-    ) {
+    if setup.content.profile().has_fo_hook() {
         return Vec::new();
     }
     let Some(player) = setup.players.iter().find(|p| p.id == local) else {

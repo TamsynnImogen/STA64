@@ -17,7 +17,10 @@
 //! - the goal is strictly within the sum of the two full bounding radii, in 3-D.
 //!
 //! The first such obstacle counts. A mover whose class is `is_starbase`, and every
-//! station mover, skips the rule. STA64 keeps its own push of goals out of solids
+//! station mover, skips the rule. So does a craft bound for a wormhole gate: the original steers it
+//! to the gate its order holds and never asks the rule (read from the executable, static, the same
+//! in the hooked games), so a goal on a paired gate stays where it is however many craft stand
+//! there or are passing through. STA64 keeps its own push of goals out of solids
 //! (planets, stations) after it (G11).
 //!
 //! STA64 choices: the first obstacle is the lowest id (the engine's order is its range
@@ -202,6 +205,7 @@ impl Sim {
         if obstacles.is_empty() {
             return;
         }
+        let gates = self.paired_gates();
         let mut moved = Vec::new();
         for u in self.units.iter() {
             if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
@@ -212,6 +216,10 @@ impl Sim {
                 continue;
             }
             let Some(goal) = u.target else { continue };
+            // Pushed off its gate a craft would stop beside it.
+            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
+                continue;
+            }
             let group = self.groups.of_entity(u.id);
             // Formation followers steering at their slot take the follow branch on it instead
             // (module notes); one flying its own solo point (STA64's G6) takes this rule.

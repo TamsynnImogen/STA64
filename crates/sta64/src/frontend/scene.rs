@@ -1585,7 +1585,7 @@ fn run_inner(cfg: &crate::app::LaunchConfig) -> i32 {
         )
         .add_plugins(runner);
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && crate::bench::frames::is_software_adapter(info.device_type, &info.name)
+            && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             return crate::bench::frames::NO_ADAPTER;
@@ -1642,7 +1642,7 @@ mod tests {
         if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
             return;
         }
-        let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
+        let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };
         let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
         let data = crate::game::flow::front_end_data(&vfs, &mut crate::map::Catalogue::default(), Some(&root)).unwrap();
         let mut app = App::new();
@@ -2067,11 +2067,11 @@ mod tests {
         assert!(app.world().contains_resource::<MenuScene>());
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): the scene builds over the install's
+    /// With an install variable (docs/GATED_TESTS.md): the scene builds over the install's
     /// content, every ship of the map drawn by a ship the install has.
     #[test]
     fn install_content_has_the_menus_ships() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

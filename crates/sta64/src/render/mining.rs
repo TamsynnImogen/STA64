@@ -259,14 +259,14 @@ mod tests {
 
     const RANGE: f32 = 180.0;
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every miner of the install, the
+    /// With an install variable (docs/GATED_TESTS.md): every miner of the install, the
     /// mining weapon it has and where its orbit radius
     /// (weapon `range`), speed (`maxSpeed`) and beam (`shotDelay`, ordnance `lifespan`)
     /// come from; the berth is the stated fallback (no key names one). Run with
     /// `--nocapture` for the listing.
     #[test]
     fn install_lists_each_miners_orbit_beam_and_berth() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
@@ -337,7 +337,7 @@ mod tests {
     /// on dilithium and its second on every other resource, and the two name different models.
     #[test]
     fn install_miners_with_two_beams_switch_on_the_resource() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let root = found.root_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), found.active_mod.as_deref()).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);

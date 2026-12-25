@@ -95,7 +95,7 @@ impl crate::Sim {
     /// weapon class's per-tick routine in the hooks, read from the hooks, static).
     pub(crate) fn step_resource_weapons(&mut self, db: &ContentDb) {
         let mut work = Vec::new();
-        for u in self.units.iter().filter(|u| carries(u, &self.players)) {
+        for u in self.units.iter().filter(|u| carries(u, &self.players) && !self.specials.update_skipped(db.profile(), u.id, self.clock)) {
             let Some(def) = db.unit(u.def) else { continue };
             let ai = self.ai_seats.contains(&u.owner);
             for (slot, hp) in def.hardpoints.iter().enumerate().take(usize::from(u8::MAX) + 1) {

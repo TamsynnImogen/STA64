@@ -86,6 +86,17 @@ Clusters of one order get destinations side by side, shifted by
 target. A craft ordered alone gets no group. Evidence: read from the
 executable, static; 1200 is a constant of the executable, not a config key.
 
+*Amendment (movement/group-through-gate; accepted by merging).* An
+order onto a wormhole gate makes no group: every craft gets the gate itself as
+its destination and flies there on its own, so the ships are not kept together
+on the way in. Evidence: read from the executables of all five games, static,
+not measured: a command to a target object goes to each selected craft by
+itself, and only a command to a point goes through the formation code. A
+move order in STA64 carries only the point, so a point right beside the gate
+counts as the gate too. A gate closed to the craft's owner is an ordinary point.
+STA64's own rule: when the gate is lost the craft still bound for it get an
+ordinary group move to its place.
+
 **G2. The leader is a real craft.**
 There is no virtual anchor point. Armada II family: the leader is the craft in
 the slot with the lowest rank. Armada I: the slowest member of the cluster

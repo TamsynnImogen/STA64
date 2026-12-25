@@ -74,7 +74,7 @@ fn snap(app: &mut App, target: &Handle<Image>, name: &str) -> Option<image::Rgba
         .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return None;
     }
@@ -149,7 +149,7 @@ fn a_hull_mesh_out_of_sight_is_dimmed_by_its_tag_and_in_sight_is_as_before_on_gp
     if !enabled() {
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let Some(ungated) = hull_frame(false, None) else { return };
     let Some(live) = hull_frame(true, None) else { return };
     let factor = crate::render::fog_objects::ghost::planet_linear();
@@ -184,7 +184,7 @@ fn a_team_group_out_of_sight_takes_the_ghost_team_factor_on_gpu() {
     if !enabled() {
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let Some(plain) = team_hull_frame(true, None) else { return };
     let Some(scaled) = team_hull_frame(true, Some(0.25)) else { return };
     let Some(other) = team_hull_frame(false, Some(0.25)) else { return };
@@ -230,7 +230,7 @@ fn a_rock_mesh_out_of_sight_is_dimmed_by_its_tag_or_lit_by_the_keys_and_in_sight
     if !enabled() {
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let interim = crate::render::fog_objects::ghost::INTERIM_LINEAR;
     // Authored keys (invented values, not the game's).
     let keys = |a: f32, d: f32| sta_content::GhostLighting { ambient: Some([a; 3]), diffuse: Some([d; 3]), specular: Some([0.0; 3]), team_factor: None };

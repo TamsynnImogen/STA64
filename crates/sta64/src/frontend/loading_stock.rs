@@ -815,7 +815,7 @@ pub(crate) mod tests {
     /// is kept).
     #[test]
     fn the_roots_install_has_the_keys() {
-        let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily).and_then(|f| f.mount()) else {
+        let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily).and_then(|f| f.mount()) else {
             return;
         };
         let cfg = LoadScreenCfg::load(&vfs).expect("the install has the loading-screen ODF");
