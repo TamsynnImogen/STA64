@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use sta_content::def::{AreaVolley, CannonCycleDef, CannonTargets, UniOrdnanceDef};
-use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, MapDef, Profile, UnitDef, WeaponDef, WeaponKind};
+use sta_content::stock_special::{Aura, StockSpecial};
+use sta_content::{A2Effect, A2SpecialDef, A2Target, ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, MapDef, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Edit, Order};
@@ -67,6 +68,10 @@ fn scene(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scen
 }
 
 impl Scene {
+    fn hull(&self, id: EntityId) -> Fixed {
+        self.sim.units.get(id).unwrap().hull[0]
+    }
+
     fn attack(&mut self, target: EntityId) {
         let order = Order::Attack { units: vec![self.ship], target };
         self.sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
@@ -150,18 +155,20 @@ fn a_thin_crew_slows_a_granted_weapon_too() {
     }
 }
 
+fn area_launcher(class: &str, cost: i32) -> WeaponDef {
+    let mut w = gun("fx_gift");
+    (w.class, w.launcher, w.area_launcher, w.shot_energy) = (ClassLabel::new("phaser"), ClassLabel::new(class), true, n(cost));
+    w.area_volley = Some(AreaVolley { max_targets: 20, hit_condition: 0 });
+    w
+}
+
 /// A given area launcher without `special` goes off by itself around its ship: no order, no enemy asked for. It
 /// needs the ship's weapons on and its shot's energy.
 #[test]
 fn a_granted_area_launcher_goes_off_around_its_ship() {
     for profile in HOOKS {
         for class in ["areacannon", "areamissile"] {
-            let launcher = |cost| {
-                let mut w = gun("fx_gift");
-                (w.launcher, w.area_launcher, w.shot_energy) = (ClassLabel::new(class), true, n(cost));
-                w.area_volley = Some(AreaVolley { max_targets: 20, hit_condition: 0 });
-                w
-            };
+            let launcher = |cost| area_launcher(class, cost);
             let mut s = scene(profile, idle_gun(), launcher(5), 20);
             let shots = s.shots("fx_gift", 60);
             assert_eq!(shots.len(), 4, "{profile:?} {class}: four shots' energy: {shots:?}");
@@ -171,6 +178,54 @@ fn a_granted_area_launcher_goes_off_around_its_ship() {
             let mut off = scene(profile, idle_gun(), launcher(0), 0);
             off.sim.set_flag(off.ship, crate::view::UnitFlags::WEAPONS_OFF, true);
             assert!(off.shots("fx_gift", 30).is_empty(), "{profile:?} {class}: weapons off");
+        }
+    }
+}
+
+/// One that does nothing but gain energy goes off for that, as on an effect object, and hurts nobody.
+#[test]
+fn a_granted_area_launcher_goes_off_for_its_energy_alone() {
+    for profile in HOOKS {
+        for class in ["areacannon", "areamissile"] {
+            let mut s = scene(profile, idle_gun(), WeaponDef { damage: Fixed::ZERO, ..area_launcher(class, -5) }, 20);
+            assert!(s.sim.specials.set_energy(&s.sim.units, &s.db, s.ship, n(0)));
+            let shots = s.shots("fx_gift", 25);
+            assert_eq!(shots.len(), 3, "{profile:?} {class}: {shots:?}");
+            assert!(shots.iter().all(|(_, at)| *at == s.others.map(Target::Entity)), "{profile:?} {class}: {shots:?}");
+            assert_eq!(s.sim.specials.energy_of(s.ship), Some(n(15)), "{profile:?} {class}: once a volley");
+            assert!(s.others.iter().all(|&id| s.hull(id) == n(100_000)), "{profile:?} {class}");
+        }
+    }
+}
+
+/// A weapon enhancer that covers the ship changes the damage and the reach of a given area launcher.
+#[test]
+fn a_weapon_enhancer_covers_a_granted_area_launcher() {
+    for profile in HOOKS {
+        for class in ["areacannon", "areamissile"] {
+            let run = |on: bool| {
+                let mut aura = gun("fx_own");
+                (aura.base.special, aura.damage) = (Some(true), Fixed::ZERO);
+                aura.a2_special = Some(A2SpecialDef {
+                    effect: A2Effect::Stock(StockSpecial::Aura { effect: Aura::Weapons { damage: n(2), range: n(2) }, interval: 30 }),
+                    target: A2Target::Immediate, duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+                });
+                // The others stand at 100, 150 and 200.
+                let mut s = scene(profile, aura, WeaponDef { range: n(120), ..area_launcher(class, 0) }, 0);
+                let order = Order::Special { units: vec![s.ship], slot: 0, target: Target::None };
+                let cast = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) };
+                s.sim.step(if on { std::slice::from_ref(&cast) } else { &[] });
+                // Past the volley that may have gone off before the aura was up.
+                s.shots("fx_gift", 5);
+                let before = s.hull(s.others[0]);
+                let shots = s.shots("fx_gift", 40);
+                (shots.last().unwrap().1.clone(), shots.len(), before - s.hull(s.others[0]), s.others)
+            };
+            let ((few, count, plain, others), (all, same, more, _)) = (run(false), run(true));
+            assert_eq!(few, [Target::Entity(others[0])], "{profile:?} {class}");
+            assert_eq!(all, others.map(Target::Entity), "{profile:?} {class}: the reach");
+            assert_eq!(count, same, "{profile:?} {class}");
+            assert!(plain > Fixed::ZERO && more == plain * n(2), "{profile:?} {class}: {plain:?} {more:?}");
         }
     }
 }

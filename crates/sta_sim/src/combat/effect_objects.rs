@@ -51,13 +51,17 @@ pub(super) fn ordnance_acts(w: &WeaponDef) -> bool {
     w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0
 }
 
+/// Is there anything to a shot of `w`? One that gains energy goes off for that alone.
+pub(super) fn worth_firing(w: &WeaponDef) -> bool {
+    ordnance_acts(w) || w.shot_energy < Fixed::ZERO
+}
+
 /// Does [`Weapons::object_volleys`] fire `w` on an object of class `def`?
 pub(crate) fn fires(db: &ContentDb, def: &UnitDef, w: &WeaponDef) -> bool {
-    // A weapon that gains energy goes off for that alone.
     // The shot of a special does what its ordnance does; the other effects of specials are not made here.
     let shoots = attacks_units(w)
         || w.base.special == Some(true) && w.a2_special.is_none_or(|s| s.effect == A2Effect::Damage) && w.replace.is_none() && fires_ordnance(w);
-    is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && (ordnance_acts(w) || w.shot_energy < Fixed::ZERO) && triggers(db.profile(), w)
+    is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && worth_firing(w) && triggers(db.profile(), w)
 }
 
 /// A cannon that finds its targets itself.
@@ -173,7 +177,7 @@ impl Weapons {
             }
             if let Some(area) = w.area_volley {
                 self.pay_and_reload(tick, db, u, def, (i, w), specials, rng);
-                volleys.extend(self.area_volley(db, units, u, w, area, scene.teams, planets, specials, rng).map(|volley| (i, volley)));
+                volleys.extend(self.area_volley(db, units, u, w, area, w.range, scene.teams, planets, specials, rng).map(|volley| (i, volley)));
                 continue;
             }
             let clear = |t: &Entity| super::hit_roll::valid_target(db, w, t) && !planets().block(u.pos, t.pos, t.id);
@@ -192,12 +196,12 @@ impl Weapons {
         volleys
     }
 
-    /// What an area launcher of `u` fires, without a target in hand.
+    /// What an area launcher of `u` fires, reaching `range`, without a target in hand.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn area_volley<'p>(&self, db: &ContentDb, units: &Entities, u: &Entity, w: &WeaponDef, area: AreaVolley, teams: Diplomacy<'_>,
+    pub(super) fn area_volley<'p>(&self, db: &ContentDb, units: &Entities, u: &Entity, w: &WeaponDef, area: AreaVolley, range: Fixed, teams: Diplomacy<'_>,
         planets: &dyn Fn() -> &'p Planets, specials: &Specials, rng: &mut Rng) -> Option<Volley>
     {
-        let mut found: Vec<_> = self.area_candidates(db, units, u, w, area.hit_condition, teams, specials)
+        let mut found: Vec<_> = self.area_candidates(db, units, u, w, range, area.hit_condition, teams, specials)
             // The missile's search passes over a target behind a planet; the cannon's does not ask.
             .filter(|t| !w.is_area_missile() || !planets().block(u.pos, t.pos, t.id))
             .map(|t| (squared_3d(u.pos, t.pos), t.id)).collect();
@@ -207,7 +211,7 @@ impl Weapons {
             Some(Volley::At(found.into_iter().map(|(_, id)| id).collect()))
         } else if !w.is_area_missile() && w.special_wave.is_none() {
             // The missile fires nothing then; a cannon with a wave shows that.
-            Some(Volley::Point(random_point(u.pos, w.range, rng)))
+            Some(Volley::Point(random_point(u.pos, range, rng)))
         } else {
             None
         }

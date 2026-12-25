@@ -242,14 +242,9 @@ impl Weapons {
                     let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
-                        if !crate::combat::effect_objects::ordnance_acts(w) {
-                            // It only gains its energy: a hit would count as an attack.
-                            events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Entity(t.id) });
-                            continue;
-                        }
                         // An object whose model names no node fires from its centre.
                         let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
-                        self.launch(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
+                        self.launch_if_it_acts(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
                     }
                 }
                 continue;
@@ -366,12 +361,26 @@ impl Weapons {
                 // Its place in its numbered delay cycle; a granted weapon keeps its own with its grant.
                 let progress = if temporary { specials.granted_cycle(u.id, key) } else { self.cannon_cycles.get(&(u.id, i as u8)).copied() };
                 let cycle_reset = progress.and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset);
+                use sta_content::stock_special::Aura;
+                let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
+                    .find_map(|aura| match aura {
+                        Aura::Weapons { damage, range } => Some((
+                            if AURA_DAMAGE_CLASSES.contains(&w.class.0.as_str()) { damage } else { Fixed::ONE },
+                            range,
+                        )),
+                        _ => None,
+                    }).unwrap_or((Fixed::ONE, Fixed::ONE));
+                // The aura keeps a negative `rangeFactor` for Roots' hit roll (`hit_roll::misses`); the
+                // reach never shrinks below nothing. How the original uses a negative factor for reach is
+                // not traced: STA64's choice.
+                let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
                 if temporary && let Some(area) = w.area_volley {
                     // The carrier triggers a granted weapon on every tick, in a fight or not (measured in Roots with a
                     // regeneration; for the area launchers inferred). They ask for no target and search around it.
-                    if super::effect_objects::ordnance_acts(w) {
-                        self.fire_granted_area(area, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
-                            damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: specials.a2_chant(db, u.id, tick), armada1, stock_upgrades },
+                    if super::effect_objects::worth_firing(w) {
+                        // Its search asks the weapon's own range, the aura's factor included (read from the executable, static).
+                        self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                            damage_factor, enhancer, chant: specials.a2_chant(db, u.id, tick), armada1, stock_upgrades },
                             affordable, progress, &planets, specials, rng, events, &mut impact_rules);
                     }
                     continue;
@@ -391,19 +400,6 @@ impl Weapons {
                 let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
                     .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
-                use sta_content::stock_special::Aura;
-                let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
-                    .find_map(|aura| match aura {
-                        Aura::Weapons { damage, range } => Some((
-                            if AURA_DAMAGE_CLASSES.contains(&w.class.0.as_str()) { damage } else { Fixed::ONE },
-                            range,
-                        )),
-                        _ => None,
-                    }).unwrap_or((Fixed::ONE, Fixed::ONE));
-                // The aura keeps a negative `rangeFactor` for Roots' hit roll (`hit_roll::misses`); the
-                // reach never shrinks below nothing. How the original uses a negative factor for reach is
-                // not traced: STA64's choice.
-                let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
                 let trigger = opportunity != Opportunity::No || self.ordered_target(u.id, opportunity).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
                 let cannon_search = !resupply && trigger && w.cannon_targets.is_some();
@@ -615,7 +611,7 @@ impl Weapons {
     /// A granted area launcher goes off: it pays first, then searches around its carrier as one of an effect object
     /// does (`effect_objects`).
     #[allow(clippy::too_many_arguments)]
-    fn fire_granted_area<'p>(&mut self, area: sta_content::def::AreaVolley, volley: &Launch<'_>, affordable: usize, progress: Option<CannonProgress>,
+    fn fire_granted_area<'p>(&mut self, area: sta_content::def::AreaVolley, range: Fixed, volley: &Launch<'_>, affordable: usize, progress: Option<CannonProgress>,
         planets: &dyn Fn() -> &'p super::fire_node::Planets, specials: &mut Specials, rng: &mut Rng, events: &mut Vec<SimEvent>,
         impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
     {
@@ -627,7 +623,7 @@ impl Weapons {
             specials.pay_energy(u.id, def, w.shot_energy);
         }
         self.start_reload(volley, true, progress, specials, rng, events);
-        let targets = match self.area_volley(db, units, u, w, area, teams, planets, specials, rng) {
+        let targets = match self.area_volley(db, units, u, w, area, range, teams, planets, specials, rng) {
             None => return,
             Some(Volley::At(targets)) => targets,
             Some(Volley::Point(at)) => {
@@ -640,7 +636,19 @@ impl Weapons {
         for t in targets.into_iter().take(affordable).filter_map(|t| units.get(t)) {
             let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, planets(), None) else { continue };
             if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
+            self.launch_if_it_acts(volley, t, muzzle, specials, rng, events, impact_rules);
+        }
+    }
+
+    /// [`Self::launch`], but a shot that only gains its energy is just shown: a hit would count as an attack.
+    #[allow(clippy::too_many_arguments)]
+    fn launch_if_it_acts(&mut self, volley: &Launch<'_>, t: &Entity, muzzle: super::fire_node::Muzzle, specials: &mut Specials, rng: &mut Rng,
+        events: &mut Vec<SimEvent>, impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
+    {
+        if super::effect_objects::ordnance_acts(volley.w) {
             self.launch(volley, t, muzzle, specials, rng, events, impact_rules);
+        } else {
+            events.push(SimEvent::Fired { shooter: volley.u.id, weapon: volley.w.key, hardpoint: volley.i as u8, target: Target::Entity(t.id) });
         }
     }
 

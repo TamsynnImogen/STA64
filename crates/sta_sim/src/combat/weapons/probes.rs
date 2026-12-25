@@ -38,7 +38,7 @@ impl Weapons {
             if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
                 continue;
             }
-            let mut aims: Vec<_> = self.area_candidates(db, units, u, w, probe.hit_condition, teams, specials)
+            let mut aims: Vec<_> = self.area_candidates(db, units, u, w, w.range, probe.hit_condition, teams, specials)
                 .take(probe.max_targets as usize).map(|t| (t.pos, t.id)).collect();
             if aims.is_empty() {
                 aims.push((random_point(u.pos, w.range, rng), EntityId::NONE));
@@ -53,11 +53,11 @@ impl Weapons {
     }
 
     /// Every craft and station but `u` itself that `u`'s non-special area launcher `w` may hit, ascending by id: past its
-    /// `hitCondition` and `validTargets`, and in reach. The area cannon has the engine's own reach ([`probe_reach`]),
+    /// `hitCondition` and `validTargets`, and in reach at `range`. The area cannon has the engine's own reach ([`probe_reach`]),
     /// the area missile the reach of every weapon.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::combat) fn area_candidates<'a>(&'a self, db: &'a ContentDb, units: &'a Entities, u: &'a Entity,
-        w: &'a sta_content::WeaponDef, condition: u32, teams: crate::relations::Diplomacy<'a>, specials: &'a Specials) -> impl Iterator<Item = &'a Entity> + 'a
+        w: &'a sta_content::WeaponDef, range: Fixed, condition: u32, teams: crate::relations::Diplomacy<'a>, specials: &'a Specials) -> impl Iterator<Item = &'a Entity> + 'a
     {
         let radius = move |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
         units.iter().filter(move |t| {
@@ -74,10 +74,10 @@ impl Weapons {
                 return false;
             }
             if w.is_area_missile() {
-                return in_fire_reach(db, u, t, w.range);
+                return in_fire_reach(db, u, t, range);
             }
             let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
-            dx.abs() <= w.range && dz.abs() <= w.range && probe_reach((dx, dy, dz), radius(t) + radius(u), w.range)
+            dx.abs() <= range && dz.abs() <= range && probe_reach((dx, dy, dz), radius(t) + radius(u), range)
         })
     }
 }
