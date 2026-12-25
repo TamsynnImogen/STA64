@@ -260,12 +260,30 @@ A computer player's ships choose their specials themselves, and so do a human
 player's ships on medium or high special-weapon autonomy (on medium only with
 more than half of their special energy). A ship casts the ready special with
 the highest score. A computer player's team casts at an interval, best score
-first; a human player's ships do not wait for one another.
+first; a human player's ships do not wait for one another. In Armada II, Fleet
+Operations and Roots a ship on a move or a guard chooses only within 750 of the
+end of its way (on medium autonomy anywhere); a standing one always may. A
+special that needs no target (`needTarget = 0`) is chosen there only while the
+nearest enemy is within its `range`, unless it has `targetAlliedCraft = 1`.
 
 In Armada II, Fleet Operations and Roots, a special that only does damage
 scores its ordnance's `damageBase` divided by the `specialEnergyCost`. One
 that costs nothing comes before every other special, so give a strong damage
 special a cost if the ship should keep using its other specials.
+
+A `special` point defence is one of these choices. It is switched on only with
+at least three allies near, and:
+
+- in Armada II and the Fleet Operations profiles after an enemy hit in the last
+  second, with a drawn score between a half and one;
+- in Armada I after such a hit, or else by half the summed `attackPower` of the
+  enemies near.
+
+Nobody switches it off again but the empty special energy, and while it is on
+the ship chooses no other special. An `OrdnanceDefenseWeapon` is left to
+orders, with one exception: in Roots one without a `specialEnergyCost` is
+switched on as soon as the ship may choose. Give it a cost if the ship should
+use its other specials.
 
 ### Several ships selected
 

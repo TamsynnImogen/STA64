@@ -118,3 +118,45 @@ fn an_untargeted_area_launcher_waits_for_an_enemy_in_reach() {
         assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}: not paid");
     }
 }
+
+/// Armada II family: a mine layer waits for an enemy in its range as well, a player's or a computer player's, standing
+/// or attacking, so that no craft spends its energy on mines with nobody near. Before: it laid them all the time.
+#[test]
+fn a_mine_layer_waits_for_an_enemy_in_reach() {
+    let mine = A2Effect::Stock(StockSpecial::GravityMine { fraction: Fixed::from_f64(0.5), radius: Fixed::from_int(100) });
+    for profile in ARMADA_TWO {
+        for control in [Control::Human, Control::Ai("skirmish".into())] {
+            for (enemy_at, attacking, lays) in [
+                (Some(250), false, true), (Some(250), true, true), (Some(546), false, false), (Some(546), true, false), (None, false, false),
+            ] {
+                let (mut sim, _, [craft, other], foe) = scene_with_weapon(
+                    profile, control.clone(), true, mine, A2Target::Immediate, |w| w.range = Fixed::from_int(400),
+                );
+                sim.autonomy.set_for_test(craft, [0, 2]);
+                sim.autonomy.set_for_test(other, [0, 0]);
+                let from = sim.units.get(craft).unwrap().pos;
+                match enemy_at {
+                    Some(z) => sim.units.get_mut(foe).unwrap().pos = Vec3 { z: from.z + Fixed::from_int(z), ..from },
+                    None => { sim.units.remove(foe); }
+                }
+                sim.units.get_mut(other).unwrap().pos = Vec3 { z: from.z - Fixed::from_int(5000), ..from };
+                if attacking {
+                    sim.weapons.set_attack(craft, foe);
+                }
+                let laid = casts(&sim.step(&[])).contains(&craft);
+                assert_eq!(laid, lays, "{profile:?} {control:?}, enemy at {enemy_at:?}, attacking {attacking}");
+            }
+        }
+    }
+}
+
+/// Armada II family: an enemy marked invalid for the caster's team does not count as the enemy in reach.
+#[test]
+fn a_marked_enemy_does_not_open_the_reach() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, _], foe) = area_scene(profile, DRAIN, A2Target::Immediate, 1, |_| {});
+        assert!(utility_of(&sim, &db, first).is_some(), "{profile:?}");
+        sim.invalid_targets.mark_now(foe, PlayerId(0));
+        assert_eq!(utility_of(&sim, &db, first), None, "{profile:?}: marked");
+    }
+}

@@ -558,6 +558,111 @@ fn too_close_to_turn_stays() {
     assert!(u.pos.z.abs() < f(1.0), "{}", u.pos.z.to_f32());
 }
 
+/// Diameter of the turning circle at impulse speed.
+fn turning_circle(stats: &MoveStats) -> f64 {
+    let omega = 0.5 * f64::from(stats.combat_speed.to_f32()) * f64::from(stats.turn_omega.to_f32());
+    2.0 * f64::from(stats.max_speed.to_f32()) / omega
+}
+
+/// Invented craft whose turning circle is only just smaller than `tooCloseToTurn`.
+fn tight_craft() -> MoveStats {
+    MoveStats {
+        combat_speed: f(100.0),
+        turn_alpha_at_rest: Fixed::ONE,
+        too_close_to_turn: f(45.0),
+        path_lead: f(250.0),
+        turn_control_angle: f(30.0),
+        turn_control_squared: false,
+        forward_control_distance: f(80.0),
+        ..MoveStats::from_f32(100.0, 0.5, 0.1, 0.5, 1.0)
+    }
+}
+
+/// The same craft with a turning circle of several times `tooCloseToTurn` (no shipped file is
+/// like that).
+fn wide_craft() -> MoveStats {
+    MoveStats { combat_speed: f(20.0), ..tight_craft() }
+}
+
+/// The point `distance` from the origin, `degrees` off NORTH.
+fn around(degrees: i32, distance: f64) -> Vec3 {
+    let dir = rotate_by(NORTH, f(f64::from(degrees)) * pi() / Fixed::from_int(180));
+    Vec3 { x: dir.0 * f(distance), y: Fixed::ZERO, z: dir.1 * f(distance) }
+}
+
+fn plane_gap(u: &Unit, p: Vec3) -> Fixed {
+    let (dx, dz) = (u.pos.x - p.x, u.pos.z - p.z);
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// A craft at rest reaches a goal at any side, from just beyond `tooCloseToTurn` to three
+/// turning circles away, when its turning circle is no wider than `tooCloseToTurn`.
+#[test]
+fn a_craft_at_rest_reaches_a_goal_right_beside_it() {
+    for stats in [heavy_craft(), light_craft(), tight_craft()] {
+        let near = f64::from(stats.too_close_to_turn.to_f32());
+        assert!(turning_circle(&stats) < near);
+        let far = (3.0 * turning_circle(&stats)).max(2.0 * near);
+        for degrees in (-180..180).step_by(15) {
+            for share in 0..=8 {
+                let distance = near + 1.0 + (far - near - 1.0) * f64::from(share) / 8.0;
+                let goal = around(degrees, distance);
+                let mut u = craft(stats, NORTH);
+                let (t, _) = fly(&mut u, &[goal], 600);
+                assert!(t.is_some(), "{degrees} degrees, {distance}: still under way");
+                let gap = plane_gap(&u, goal);
+                assert!(gap < stats.too_close_to_turn, "{degrees} degrees, {distance}: stopped {} away", gap.to_f32());
+            }
+        }
+    }
+}
+
+/// A class with a turning circle wider than `tooCloseToTurn`: square to its side it stands before
+/// a goal inside the circle and keeps the order, and reaches one beyond it (measured on Roots
+/// with an invented class; the stuck-order watch ends the order in a match).
+#[test]
+fn a_wide_turning_craft_stands_only_inside_its_turning_circle() {
+    let stats = wide_craft();
+    let circle = turning_circle(&stats);
+    assert!(circle > 2.0 * f64::from(stats.too_close_to_turn.to_f32()));
+    for degrees in [-90, 90] {
+        let mut u = craft(stats, NORTH);
+        let (t, _) = fly(&mut u, &[around(degrees, circle * 0.8)], 1800);
+        assert!(t.is_none() && u.target.is_some());
+        assert!(plane_gap(&u, Vec3::ZERO) < f(1.0));
+        let goal = around(degrees, circle * 1.2);
+        let (t, _) = fly(&mut u, &[goal], 1800);
+        assert!(t.is_some());
+        assert!(plane_gap(&u, goal) < stats.too_close_to_turn);
+    }
+}
+
+/// A route whose last point lies beside the craft is flown, whichever side its first point is on.
+#[test]
+fn a_route_back_to_the_start_is_flown() {
+    for stats in [heavy_craft(), light_craft(), tight_craft()] {
+        for degrees in (-180..180).step_by(45) {
+            for end in [v(0, 0, 0), v(30, 0, 0), v(-20, 0, 10)] {
+                let first = around(degrees, 800.0);
+                let mut u = craft(stats, NORTH);
+                u.target = Some(first);
+                let mut queue = vec![end];
+                let mut nearest = plane_gap(&u, first);
+                for _ in 0..2700 {
+                    step(Model::Smooth, &mut u, Leg { queued: &queue, ..Leg::default() });
+                    if u.target.is_none() && !queue.is_empty() {
+                        u.target = Some(queue.remove(0));
+                    }
+                    nearest = nearest.min(plane_gap(&u, first));
+                }
+                assert!(nearest < stats.path_lead, "{degrees} degrees: came no nearer than {}", nearest.to_f32());
+                assert!(u.target.is_none() && queue.is_empty(), "{degrees} degrees: the route did not end");
+                assert!(plane_gap(&u, end) < stats.too_close_to_turn);
+            }
+        }
+    }
+}
+
 /// Arrival brakes to rest near the point, without snapping onto it.
 #[test]
 fn arrives_short_of_the_point_at_rest() {
