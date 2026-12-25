@@ -316,7 +316,7 @@ fn a_press_without_a_target_forgets_the_ordered_target_and_leaves_a_move() {
 fn a_computer_players_special_without_a_target_leaves_its_orders() {
     let mut s = scene(Profile::Fo4, "st_caster", |_| {});
     let (me, enemy) = (s.me, s.enemy);
-    s.sim.ai_seats.insert(ME);
+    s.sim.ai_seats.push(ME);
     s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
     assert!(s.sim.apply_command(&press(2, me)));
     assert_eq!(attacking(&s), Some(enemy));
