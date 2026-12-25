@@ -549,6 +549,13 @@ Range and arc are tested once for the weapon, from the ship's centre.
   around the ship, by its `hitCondition` and `maxTargets`, each time its reload
   has run and the ship can pay the shot. It needs no enemy and no order, only
   the ship's weapons switched on (inferred, not measured).
+- A given `replaceweapon` with `replacementInstantPlayer`, `replacementInstantAI`
+  or `replacementInstantDerelict` starts by itself. `replacementInstantDelay`
+  counts from the hit, so it has to be shorter than `extraWeaponTime`. One with
+  a button can also be used by hand, once its first `shotDelay` wait has run;
+  both ways share its `concurrentChilds`. While a pause holds the ship, the
+  delay and `extraWeaponTime` both stand still. When the gift ends, its button, its timers and its `concurrentChilds` slots are gone; the units it
+  made stay.
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.

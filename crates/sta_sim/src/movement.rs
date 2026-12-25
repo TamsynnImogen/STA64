@@ -284,6 +284,22 @@ impl Sim {
         }
     }
 
+    /// Plan the way of `ids` (ascending) to `to` again as one ordinary move; the moves queued
+    /// behind `to` stay.
+    pub(crate) fn replan_group(&mut self, ids: &[EntityId], to: Vec3) {
+        for (id, mut pts) in self.plan_group_move(ids, to, false, None) {
+            pts.iter_mut().for_each(|p| *p = self.clamp_move_goal(*p));
+            let first = pts.remove(0);
+            self.set_target(id, Some(first));
+            self.movement.edit(id, |c| {
+                if let Some(old) = c.waypoints.iter().position(|&p| p == to) {
+                    c.waypoints.drain(..=old);
+                }
+                c.waypoints.splice(0..0, pts);
+            });
+        }
+    }
+
     /// After the units have stepped: units that reached their leg take the
     /// next one; courses of units that are gone are dropped.
     pub(crate) fn advance_courses(&mut self) {
