@@ -1,4 +1,4 @@
-# PR #0000: Granted weapons: the regeneration without `special`, first wait, class already aboard
+# PR #2718: Granted weapons: the regeneration without `special`, first wait, class already aboard
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
