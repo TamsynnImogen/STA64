@@ -344,46 +344,62 @@ fn a_confined_craft_resting_on_a_border_field_leaves_it() {
     assert!(gap(end.pos, v(3799, 2921)) < 60.0, "ended at {:?}", end.pos);
 }
 
-/// A craft with a large field across its leg goes round it from wherever it is, also where the way
-/// to the point past the tangent point would graze the field: it never stands still for that, the
-/// way it is given keeps clear, and it goes round on one side to the end. So it does
-/// with another leg queued, which leads through the field until the craft is at its waypoint.
-#[test]
-fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
+/// Fly a craft from rest at 131 distances round a large field to the far side, with `legs` queued
+/// behind that. Each tick the way it is given must keep clear of the field, and the craft must have
+/// a way, stay out of the field and on one side. The ticks each flight took to `reach` of the target.
+fn flights_round_a_field(legs: &[Vec3], reach: f64) -> Vec<u32> {
     let (centre, contact) = (v(2000, 3000), 475.0);
     let mut sim = confined_sim(vec![field(2000, 3000)]);
     let id = put(&mut sim, "craft", 1, v(1000, 3000));
     assert_eq!(sim.force_onto_map(id), Some(true));
     let obstacles = sim.obstacles();
-    // With a leg queued the craft turns to it a lead distance before the waypoint.
-    for (start, queued, reach) in (476..1000).step_by(4).flat_map(|start| [(start, false, 150.0), (start, true, 300.0)]) {
-        sim.movement.set_waypoints(id, if queued { vec![v(2600, 2300)] } else { Vec::new() });
-        // Off the middle, so the leg passes the centre on a clear side.
-        let to = v(3000, 3150);
+    let field = obstacles.iter().find(|o| gap(o.circle().0, centre) < 1.0).unwrap().shape();
+    // Off the middle, so the leg passes the centre on a clear side.
+    let to = v(3000, 3150);
+    let mut fly = |start: i32| {
+        sim.movement.set_waypoints(id, legs.to_vec());
         let u = sim.units.get_mut(id).unwrap();
         (u.pos, u.speed, u.omega, u.heading, u.target) = (v(2000 - start, 3000), Fixed::ZERO, Fixed::ZERO, (Fixed::ONE, Fixed::ZERO), Some(to));
         for tick in 0..3000 {
             let held = sim.steer_around(&obstacles, &[], &[], &[]);
             let u = sim.unit(id).unwrap();
-            let Some(aim) = u.target else { panic!("from {start}, queued {queued}, tick {tick}: stands at {:?}", u.pos) };
+            let Some(aim) = u.target else { panic!("from {start}, tick {tick}: stands at {:?}", u.pos) };
             // From outside the steering margin the way it is given stays out of the field.
             if gap(u.pos, centre) >= contact + 12.0 {
-                let field = obstacles.iter().find(|o| gap(o.circle().0, centre) < 1.0).unwrap().shape();
-                assert!(crate::boundary::contact::leg_keeps_clear(u.pos, aim, &field, Fixed::from_int(75)), "from {start}, queued {queued}, tick {tick}: sent into the field from {:?} to {aim:?}", u.pos);
+                assert!(crate::boundary::contact::leg_keeps_clear(u.pos, aim, &field, Fixed::from_int(75)), "from {start}, tick {tick}: sent into the field from {:?} to {aim:?}", u.pos);
             }
             sim.step_kinematics(&[], &[], &held, &obstacles);
             sim.restore_targets(held);
             sim.push_out_of_fields();
             let u = sim.unit(id).unwrap();
-            assert!(gap(u.pos, centre) >= contact - 1.0, "from {start}, queued {queued}, tick {tick}: in the field at {:?}", u.pos);
-            if u.pos.x.to_f32() > 1700.0 && u.pos.x.to_f32() < 2300.0 {
-                assert!(u.pos.z > centre.z, "from {start}, queued {queued}, tick {tick}: changed sides at {:?}", u.pos);
+            assert!(gap(u.pos, centre) >= contact - 1.0, "from {start}, tick {tick}: in the field at {:?}", u.pos);
+            if (1700.0..2300.0).contains(&u.pos.x.to_f32()) {
+                assert!(u.pos.z > centre.z, "from {start}, tick {tick}: changed sides at {:?}", u.pos);
             }
             if gap(u.pos, to) < reach {
-                break;
+                return tick;
             }
         }
-        assert!(gap(sim.unit(id).unwrap().pos, to) < reach, "from {start}, queued {queued}: ended at {:?}", sim.unit(id).unwrap().pos);
+        panic!("from {start}: ended at {:?}", sim.unit(id).unwrap().pos)
+    };
+    (476..1000).step_by(4).map(&mut fly).collect()
+}
+
+/// A craft with a large field across its leg goes round it from wherever it is, also where the way
+/// to the point past the tangent point would graze the field: it never stands still for that.
+#[test]
+fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
+    flights_round_a_field(&[], 150.0);
+}
+
+/// A craft with another leg queued, which leads through the field until it is at its waypoint, goes
+/// round the field as well, and no slower than one without.
+#[test]
+fn a_craft_with_a_leg_queued_goes_round_a_field_before_it_turns_to_that_leg() {
+    // It turns to the leg a lead distance before the waypoint.
+    let (alone, queued) = (flights_round_a_field(&[], 300.0), flights_round_a_field(&[v(2600, 2300)], 300.0));
+    for (i, (alone, queued)) in alone.iter().zip(&queued).enumerate() {
+        assert!(queued <= alone, "flight {i}: {queued} ticks with a leg queued, {alone} without");
     }
 }
 
