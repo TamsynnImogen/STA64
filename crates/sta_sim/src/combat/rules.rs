@@ -215,6 +215,9 @@ pub(crate) struct HitRollRules {
     pub speed: SpeedShare,
     /// The weapon key `hitChanceMod` counts.
     pub reads_hit_chance_mod: bool,
+    /// The launcher classes whose special shot at an object rolls too. The other special classes have an update of their
+    /// own that asks no roll, or lose nothing by a miss.
+    pub special_launchers: &'static [&'static str],
 }
 
 /// How a unit that picks a target by itself rates the enemies ([`super::targeting`]).
@@ -464,28 +467,38 @@ impl HitRollRules {
     const ARMADA_2: HitRollRules = HitRollRules {
         speed: SpeedShare::OfCombatSpeed, // S
         reads_hit_chance_mod: false, // S
+        special_launchers: &["cannon", "launcher"], // S
+    };
+
+    /// Fleet Operations 3.x and 4.
+    const HOOKS: HitRollRules = HitRollRules {
+        special_launchers: &["cannon", "launcher", "cannonimp"], // S
+        ..HitRollRules::ARMADA_2
     };
 
     const ROOTS: HitRollRules = HitRollRules {
         reads_hit_chance_mod: true, // S
-        ..HitRollRules::ARMADA_2
+        ..HitRollRules::HOOKS
     };
 
     const ARMADA_1: HitRollRules = HitRollRules {
         speed: SpeedShare::OfImpulse, // ?
         reads_hit_chance_mod: false, // ?
+        special_launchers: &[], // ?
     };
 
     /// All ours.
     const NATIVE: HitRollRules = HitRollRules {
         speed: SpeedShare::OfImpulse,
         reads_hit_chance_mod: false,
+        special_launchers: &[],
     };
 
     pub(crate) fn of(profile: Profile) -> &'static HitRollRules {
         match profile {
             Profile::Sta1Classic => &Self::ARMADA_1,
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => &Self::ARMADA_2,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 => &Self::HOOKS,
             Profile::Fo4 => &Self::ROOTS,
             Profile::Native => &Self::NATIVE,
         }

@@ -247,8 +247,15 @@ impl Sim {
             self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             return Some(true);
         }
+        // A black hole opens at its shooter, which blows up with it, and moves to its target only when it has one. An
+        // ordnance that missed is made without a target (read from the executable, static), so it stays at the shooter.
+        // It does not fly, so its shot is still told as one at the target.
+        let missed_hole = matches!(rule.effect, A2Effect::Stock(StockSpecial::Singularity { .. }))
+            // Refused below: a kept order would draw a number on every try.
+            && !caster.flags.contains(UnitFlags::IMMORTAL)
+            && self.special_misses(db, &caster, w, target);
         if matches!(rule.effect, A2Effect::Stock(_))
-            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, target)
+            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, if missed_hole { Target::None } else { target })
         {
             if accepted {
                 if self.units.contains(id) {
@@ -339,6 +346,12 @@ impl Sim {
         if w.kind == sta_content::WeaponKind::Projectile {
             targets.truncate(shots);
         }
+        // A miss costs the energy and the reload as a hit does, and is seen and heard to fire: the ordnance flies past.
+        let missed = !area_search(db, w, rule) && self.special_misses(db, &caster, w, target);
+        let past = match target {
+            Target::Entity(target) if missed => self.past(&caster, w, target),
+            _ => None,
+        };
         self.charge_a2_special(db, &caster, def, w, slot, cooldown);
         if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
             self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
@@ -374,8 +387,11 @@ impl Sim {
                 shooter: id,
                 weapon: w.key,
                 hardpoint: mount as u8,
-                target: Target::Entity(target),
+                target: past.map_or(Target::Entity(target), Target::Point),
             });
+            if missed {
+                continue;
+            }
             let expires = self.clock.saturating_add(shot_life(db.profile(), rule));
             if rule.effect.sustained_beam() {
                 let delay = match rule.effect {
@@ -419,6 +435,51 @@ impl Sim {
             // after this tick's special-shot update leaves nothing behind for the next tick.
         }
         Some(true)
+    }
+
+    /// Whether this cast at an object misses it ([`crate::combat::hit_roll::special_rolls`]). A cast at a point or without a
+    /// target asks no roll.
+    pub(in crate::specials) fn special_misses(&mut self, db: &ContentDb, caster: &Entity, w: &WeaponDef, target: Target) -> bool {
+        use crate::combat::hit_roll;
+        use sta_content::stock_special::Aura;
+        let Target::Entity(target) = target else { return false };
+        let Some(target) = self.units.get(target).filter(|_| hit_roll::special_rolls(db, w)) else { return false };
+        let teams = Diplomacy::new(&self.players, &self.relations);
+        let enhancer = self.specials.auras(db, &self.units, self.clock, caster, teams)
+            .find_map(|aura| match aura { Aura::Weapons { range, .. } => Some(range), _ => None }).unwrap_or(Fixed::ONE);
+        hit_roll::shot_misses(db, &self.specials, &self.units, teams, &self.subsystems, self.clock, caster, w, target, enhancer, &mut self.rng)
+    }
+
+    /// Where a shot that misses `target` flies: past it at its bounding radius, in any direction across the line of fire
+    /// (read from the executable, static), as far as the weapon reaches.
+    pub(in crate::specials) fn past(&mut self, caster: &Entity, w: &WeaponDef, target: EntityId) -> Option<Vec3> {
+        let target = self.units.get(target)?;
+        let radius = self.full_radius(target.def);
+        let line = |to: Vec3| {
+            let (x, y, z) = (to.x - caster.pos.x, to.y - caster.pos.y, to.z - caster.pos.z);
+            let length = (x * x + y * y + z * z).sqrt();
+            (length > Fixed::ZERO).then(|| ((x / length, y / length, z / length), length))
+        };
+        let ((x, y, z), _) = line(target.pos)?;
+        // A random vector of the unit ball, crossed with the line of fire.
+        let (across, length) = loop {
+            let bits = self.rng.next_u64();
+            let part = |shift: u32| Fixed::from_bits(((bits >> shift) & 0x1f_ffff) as i64 - 0x10_0000) * Fixed::from_int(1 << 12);
+            let (a, b, c) = (part(0), part(21), part(42));
+            if a * a + b * b + c * c > Fixed::ONE {
+                continue;
+            }
+            let cross = (y * c - z * b, z * a - x * c, x * b - y * a);
+            let length = (cross.0 * cross.0 + cross.1 * cross.1 + cross.2 * cross.2).sqrt();
+            if length > Fixed::from_f64(0.01) {
+                break (cross, length);
+            }
+        };
+        let side = radius / length;
+        let aim = Vec3 { x: target.pos.x + across.0 * side, y: target.pos.y + across.1 * side, z: target.pos.z + across.2 * side };
+        let ((x, y, z), distance) = line(aim)?;
+        let reach = distance.max(w.range).min(Fixed::from_int(1_000_000));
+        Some(Vec3 { x: caster.pos.x + x * reach, y: caster.pos.y + y * reach, z: caster.pos.z + z * reach })
     }
 
     fn delay_plasma_mount(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, delay: Tick) {
