@@ -870,6 +870,27 @@ fn a_goal_handed_to_and_fro_between_parked_craft_does_not_restart_the_watch() {
     }
 }
 
+/// A stopped craft at the map's edge pushes the goal of another off the map and the map's limits put
+/// it back, every tick: still the same order, so the watch on it runs on.
+#[test]
+fn a_goal_pushed_off_the_map_and_put_back_does_not_restart_the_watch() {
+    let mut sim = sim_with(Vec::new(), content(200, 60));
+    let edge = sim.bounds.unwrap().1.x.to_f32() as i32 - 100;
+    put(&mut sim, v(edge - 150, 0));
+    let ship = put(&mut sim, v(edge - 100, -480));
+    go(&mut sim, &[ship], v(edge, 100), None);
+    sim.step(&[]);
+    let row = |sim: &Sim| sim.watchdog.row(ship).map(|r| (r.born, r.target));
+    let first = row(&sim).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]);
+        let now = row(&sim).unwrap();
+        assert_eq!(now.0, first.0, "the watch started over");
+        assert!(now.1.x <= first.1.x, "the goal is off the map");
+    }
+    assert_ne!(row(&sim).unwrap().1, first.1, "the parked craft should push the goal");
+}
+
 /// An order given while the old goal is being moved starts a watch of its own.
 #[test]
 fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
