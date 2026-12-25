@@ -273,7 +273,7 @@ impl Sim {
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
         // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
-        // for ever. Where no way is clear they hold, and the group's own watch soon gives them a route.
+        // for a long time. Where no way is clear they hold, and the group's own watch soon gives them a route.
         let led: Vec<EntityId> = if self.groups.is_empty() { Vec::new() } else { self.units.iter().map(|u| u.id).filter(|&id| self.is_formation_follower_following(id)).collect() };
         let mut held = Vec::new();
         let mut blocked = Vec::new();
