@@ -4,7 +4,7 @@
 //! rest of the shield still has charge.
 
 use bevy::prelude::Component;
-use sta_content::ContentDb;
+use sta_content::{ContentDb, UnitDef};
 use sta_sim::{ContentKey, EntityId, Fixed, SimEvent, UnitView, WorldView};
 
 use super::stock_shield_hits::shield_type;
@@ -59,10 +59,20 @@ pub(super) fn paired_down(previous: Option<&SimEvent>, db: &ContentDb, view: &Wo
         && Sector::resolved(db, view, target, by, weapon, facing).is_some()
 }
 
-/// Whether the side of the craft is a shield sector its definition gives a charge of its own (A2FOExtensions).
-pub(super) fn authored(db: &ContentDb, view: &WorldView, id: EntityId, side: u8) -> bool {
-    db.profile().is_armada2()
-        && view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|def| {
-            db.unit_features(def).directional_shields && def.shield_facings.is_some_and(|f| f.get(usize::from(side)).is_some_and(|&cap| cap > Fixed::ZERO))
-        })
+/// The charge of each shield sector a definition gives a charge of its own (A2FOExtensions); `None` without such sectors.
+pub(super) fn sectors(db: &ContentDb, def: &UnitDef) -> Option<[Fixed; 4]> {
+    def.shield_facings.filter(|_| db.profile().is_armada2() && db.unit_features(def).directional_shields)
+}
+
+/// Whether the side of the craft is such a sector.
+fn authored(db: &ContentDb, view: &WorldView, id: EntityId, side: u8) -> bool {
+    let caps = view.unit(id).and_then(|u| db.unit(u.def)).and_then(|def| sectors(db, def));
+    caps.is_some_and(|caps| caps.get(usize::from(side)).is_some_and(|&cap| cap > Fixed::ZERO))
+}
+
+/// The craft and the authored sector a shot struck. The extension resolves them for every weapon with a shooter, one
+/// that ignores shields included; a blast or a shot whose shooter is gone goes to the craft's whole charge instead.
+pub(super) fn struck(ev: &SimEvent, db: &ContentDb, view: &WorldView) -> Option<(EntityId, u8)> {
+    let &SimEvent::Hit { target, by, weapon, facing, .. } = ev else { return None };
+    (by != target && by != EntityId::NONE && view.unit(by).is_some() && db.weapon(weapon).is_some() && authored(db, view, target, facing)).then_some((target, facing))
 }
