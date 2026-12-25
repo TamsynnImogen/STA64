@@ -87,13 +87,13 @@ impl Plugin for AppearancePlugin {
             sync.in_set(AppearanceSet)
                 .after(GameSet::Interpolate)
                 .before(super::hulls::HullApply)
-                .run_if(crate::game::flow::match_running)
+                .run_if(crate::shared::run::match_running)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<Mounted>),
         );
         // Ordnance and projected models' team groups: the shared team colour, once the units and the ordnance of the
         // frame are drawn (`render::shared_team_colour`).
-        app.add_systems(Update, super::shared_team_colour::tint.after(GameSet::Interpolate).before(super::hulls::HullApply).run_if(crate::game::flow::match_running));
+        app.add_systems(Update, super::shared_team_colour::tint.after(GameSet::Interpolate).before(super::hulls::HullApply).run_if(crate::shared::run::match_running));
     }
 }
 

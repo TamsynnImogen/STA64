@@ -1277,7 +1277,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
 
 #[test]
 fn white_unless_the_team_colour_flag_is_set_and_then_the_owners_for_the_listed_classes() {
-    let palette = || crate::viewer::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
+    let palette = || crate::shared::team_colours::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
     let colours = |flag: Option<bool>| {
         let cfg = ShotCfg { beam_miss_lifetime: None, normal_weapon_team_color: flag, ..ShotCfg::default() };
         let setup = Setup::new(cfg).fire(4, "w_phaser", 0).fire(4, "w_torp", 2).fire(4, "w_art", 4);

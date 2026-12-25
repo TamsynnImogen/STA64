@@ -62,7 +62,7 @@ use crate::render::action_camera::GROUND_LAYER;
 use crate::render::units::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// World units per grid cell, unless the map is big enough to need [`MAX_CELLS`].
 pub const CELL: f32 = 128.0;
@@ -775,7 +775,7 @@ pub(crate) struct Memo {
 }
 
 type CameraFog<'w> = (
-    Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    Option<Res<'w, crate::shared::run::CineractiveState>>,
     Option<Res<'w, crate::input::camera_tactical::TacticalView>>,
     Option<ResMut<'w, FogMemory>>,
 );
@@ -1287,7 +1287,8 @@ mod tests {
     // `update_fog` (Render) runs before `presentation::consume` (Ui) turns the state on.
     mod system {
         use super::*;
-        use crate::ui::presentation::{CineractiveState, PresentationPlugin};
+        use crate::shared::run::CineractiveState;
+        use crate::ui::presentation::PresentationPlugin;
         use sta_sim::command::LocalRouter;
         use sta_sim::present::Presentation;
         use sta_sim::source::WorldSource;

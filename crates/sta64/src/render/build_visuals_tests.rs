@@ -489,7 +489,7 @@ fn installed_ship_preview_attaches_partial_model_without_selection() {
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
         .init_asset::<Image>()
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(
             SpriteTable::default(),

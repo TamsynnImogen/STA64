@@ -10,7 +10,7 @@
 //! - A second camera pair renders the scene into [`ActionView::image`]; the HUD shows it inside
 //!   `cinematicDisplayArea` (`ui::hud::stock::a1::action`). The pair is a sky camera (the sky is a
 //!   direction-only picture, so it sits at the main camera's place with the action camera's
-//!   orientation) and a scene camera. Neither is the map's [`crate::map::MainCamera`].
+//!   orientation) and a scene camera. Neither is the map's [`crate::shared::camera::MainCamera`].
 //! - What the window shows (a player of the originals says: the original games choose it this way;
 //!   **stated by a player of the originals, not measured**): a fight the local player's ships are
 //!   in, else a local construction ship that is building, else the local player's idle ships one
@@ -48,7 +48,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use sta_sim::EntityId;
 
-use crate::map::{BackgroundCamera, MatchEntity};
+use crate::shared::camera::BackgroundCamera;
+use crate::shared::match_markers::MatchEntity;
 use crate::clock::AnimClock;
 use crate::render::overlays::Overlay;
 use crate::render::units::SelectRadius;
@@ -360,7 +361,7 @@ fn sync_cameras(
     subject: Res<ActionSubject>,
     entities: Option<Res<SimEntities>>,
     bodies: Query<(&GlobalTransform, Option<&SelectRadius>), (Without<ActionCamera>, Without<ActionSky>)>,
-    main: Query<(&GlobalTransform, &Projection), (crate::map::MainCamera, Without<ActionSky>)>,
+    main: Query<(&GlobalTransform, &Projection), (crate::shared::camera::MainCamera, Without<ActionSky>)>,
     mut scene: Query<(&mut Transform, &mut GlobalTransform, &mut Camera), (With<ActionCamera>, Without<ActionSky>)>,
     mut sky: Query<(&mut Transform, &mut GlobalTransform, &mut Camera), (With<ActionSky>, Without<ActionCamera>)>,
     bench: Option<Res<ActionBench>>,
@@ -462,7 +463,7 @@ fn sync_cameras(
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
             Camera { order: -10, ..default() },
             RenderTarget::from(view.image.clone()),
-            RenderLayers::layer(crate::map::BACKGROUND_LAYER),
+            RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER),
             projection,
             eye,
             GlobalTransform::from(eye),
@@ -618,7 +619,7 @@ mod tests {
             .collect();
         cams.sort_by_key(|c| c.0);
         assert_eq!(cams.iter().map(|c| c.0).collect::<Vec<_>>(), [-10, -9, -8]);
-        assert_eq!((cams[0].2, cams[0].1.clone()), (true, Some(RenderLayers::layer(crate::map::BACKGROUND_LAYER))), "the sky camera draws the background layer only");
+        assert_eq!((cams[0].2, cams[0].1.clone()), (true, Some(RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), "the sky camera draws the background layer only");
         assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::layer(GROUND_LAYER))), "the ground camera draws the fog and shroud layers only (no grid)");
         assert_eq!(cams[2].1, None, "the scene camera draws the default layer: never the ground layers");
         let target = MovieTarget::Panel(Handle::default());

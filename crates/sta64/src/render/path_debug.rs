@@ -133,7 +133,7 @@ fn panel(mut commands: Commands, picture: Res<PathDebugPicture>, mut panels: Que
         return;
     }
     commands.spawn((
-        crate::map::MatchEntity,
+        crate::shared::match_markers::MatchEntity,
         PathDebugPanel,
         Text::new(text),
         TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },

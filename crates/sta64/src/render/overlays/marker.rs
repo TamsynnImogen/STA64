@@ -38,8 +38,8 @@ use bevy::math::Affine2;
 use bevy::prelude::*;
 
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
-use crate::ui::profile::UiProfile;
-use crate::viewer::Mounted;
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::mounted::Mounted;
 
 /// Name of the marker sprite in the global GUI sprite table.
 pub const SPRITE: &str = "selectionCircle";
@@ -210,7 +210,7 @@ fn material(image: &Handle<Image>, uv: Affine2) -> StandardMaterial {
 /// Keep each reticle axis-aligned in the world, one radius below its unit, and each bracket facing the camera.
 pub(super) fn orient(
     parents: Query<&Transform, Without<Marker>>,
-    camera: Query<&Transform, (crate::map::MainCamera, Without<Marker>)>,
+    camera: Query<&Transform, (crate::shared::camera::MainCamera, Without<Marker>)>,
     mut markers: Query<(&Marker, &ChildOf, &mut Transform)>,
 ) {
     for (m, p, mut tf) in &mut markers {

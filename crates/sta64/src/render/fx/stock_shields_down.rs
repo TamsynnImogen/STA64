@@ -407,7 +407,7 @@ pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<DownLoadSta
 /// Load the bands' model and textures from the mounted files, once per mount, when the first effect is wanted.
 pub(super) fn load_assets(
     mut cmds: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -457,7 +457,7 @@ impl Plugin for StockShieldsDownPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.init_resource::<DownLoadState>();
-        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
+        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             (
@@ -466,7 +466,7 @@ impl Plugin for StockShieldsDownPlugin {
                     load_assets
                         .run_if(not(resource_exists::<ShieldsDownAssets>))
                         .run_if(any_with_component::<ShieldsDown>)
-                        .run_if(resource_exists::<crate::viewer::Mounted>)
+                        .run_if(resource_exists::<crate::shared::mounted::Mounted>)
                         .run_if(resource_exists::<crate::render::textures::TextureCache>)
                         .run_if(resource_exists::<Assets<Mesh>>)
                         .run_if(resource_exists::<Assets<Image>>)

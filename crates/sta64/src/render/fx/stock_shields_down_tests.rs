@@ -327,16 +327,16 @@ fn the_assets_are_dropped_and_loaded_again_when_the_mounted_files_change() {
     use crate::render::textures::TextureCache;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
         .init_resource::<DownLoadState>();
-    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
+    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>));
     app.update();
     app.insert_resource(ShieldsDownAssets { bands: Vec::new(), r_db: 5.0 });
     app.world_mut().resource_mut::<DownLoadState>().tried = true;
     app.update();
     assert!(app.world().get_resource::<ShieldsDownAssets>().is_some() && app.world().resource::<DownLoadState>().tried);
-    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().0 = sta_vfs::Vfs::default();
     app.update();
     assert!(app.world().get_resource::<ShieldsDownAssets>().is_none());
     assert!(!app.world().resource::<DownLoadState>().tried);

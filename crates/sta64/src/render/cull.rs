@@ -50,7 +50,7 @@ use sta_bench::marks::{Mark, Val};
 
 use crate::bench::marks::RenderMarks;
 use crate::clock::AnimClock;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// `cfgOBJECT_CULLING_DISTANCE`'s value in every shipped file.
 pub const DEFAULT_CULL: f32 = 2800.0;
@@ -284,13 +284,13 @@ fn load(vfs: Res<Mounted>, mut params: ResMut<CullParams>) {
 
 fn apply_foreground_clip(
     params: Res<CullParams>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    mut cameras: Query<&mut Projection, (crate::map::MainCamera, With<crate::map::MatchEntity>)>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    mut cameras: Query<&mut Projection, (crate::shared::camera::MainCamera, With<crate::shared::match_markers::MatchEntity>)>,
     mut was_adjusted: Local<bool>,
 ) {
-    let adjusted = params.a2fo_view_distance && !crate::ui::presentation::cutscene_running(cine);
+    let adjusted = params.a2fo_view_distance && !crate::shared::run::cutscene_running(cine);
     if adjusted || *was_adjusted {
-        let far = if adjusted { params.far } else { crate::map::SCENE_FAR };
+        let far = if adjusted { params.far } else { crate::shared::camera::SCENE_FAR };
         for mut projection in &mut cameras {
             if let Projection::Perspective(p) = &mut *projection && p.far != far {
                 p.far = far;
@@ -426,9 +426,9 @@ mod tests {
             Projection::Perspective(p) => p.far,
             _ => unreachable!(),
         };
-        let projection = Projection::Perspective(PerspectiveProjection { far: crate::map::SCENE_FAR, ..default() });
-        let foreground = app.world_mut().spawn((Camera3d::default(), crate::map::MatchEntity, projection.clone())).id();
-        let background = app.world_mut().spawn((Camera3d::default(), crate::map::MatchEntity, crate::map::BackgroundCamera, projection)).id();
+        let projection = Projection::Perspective(PerspectiveProjection { far: crate::shared::camera::SCENE_FAR, ..default() });
+        let foreground = app.world_mut().spawn((Camera3d::default(), crate::shared::match_markers::MatchEntity, projection.clone())).id();
+        let background = app.world_mut().spawn((Camera3d::default(), crate::shared::match_markers::MatchEntity, crate::shared::camera::BackgroundCamera, projection)).id();
         let mut params = CullParams::default();
         params.raise_view_distance(10_000.0);
         assert_eq!((params.cull, params.far), (10_000.0, DEFAULT_FAR));
@@ -442,10 +442,10 @@ mod tests {
         *app.world_mut().resource_mut::<CullParams>() = params;
         app.update();
         assert_eq!(far(&app, foreground), 25_000.0);
-        assert_eq!(far(&app, background), crate::map::SCENE_FAR);
+        assert_eq!(far(&app, background), crate::shared::camera::SCENE_FAR);
         *app.world_mut().resource_mut::<CullParams>() = CullParams::default();
         app.update();
-        assert_eq!(far(&app, foreground), crate::map::SCENE_FAR);
+        assert_eq!(far(&app, foreground), crate::shared::camera::SCENE_FAR);
     }
 
     #[test]

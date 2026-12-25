@@ -38,12 +38,13 @@ use bevy::transform::helper::TransformHelper;
 use sta_sim::{EntityId, PlayerId, UnitView};
 
 use crate::app::GameSet;
-use crate::input::hover::{HoverReadout, HoveredUnit};
+use crate::input::hover::HoverReadout;
+use crate::shared::selection::HoveredUnit;
 use crate::input::orders::OrderTargets;
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
-use crate::ui::profile::UiProfile;
-use crate::viewer::{MapTeamColours, TeamColours, owner_mark_colour};
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
 
 /// Radius used for units without a [`SelectRadius`].
 const DEFAULT_RADIUS: f32 = 5.0;
@@ -199,7 +200,7 @@ fn sync_overlays(
     mut commands: Commands,
     selection: Res<Selection>,
     hovered: Option<Res<HoveredUnit>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     art: Res<marker::MarkerArt>,
     inputs: ReadoutInputs,
     palette: SelectionPalette,
@@ -219,7 +220,7 @@ fn sync_overlays(
     let readout_look = readout::bars_look(profile.as_deref());
     let damage_bars = readout::damage_bars(profile.as_deref());
     let roots = marker::roots_look(profile.as_deref(), content.as_deref());
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
     };
@@ -458,7 +459,7 @@ fn update_lines(ents: Res<SimEntities>, targets: Res<OrderTargets>, units: Query
 /// Project the model container, then keep gauge height/spacing in screen pixels.
 #[allow(clippy::type_complexity)]
 fn billboard(
-    cam: Query<(Entity, &Camera, &Projection), crate::map::MainCamera>,
+    cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>), Without<Billboard>>,
     style: Res<GaugeStyle>,
     metadata: Query<(Entity, &Overlay, &ChildOf), With<Billboard>>,
@@ -649,10 +650,10 @@ mod tests {
         app.world_mut().insert_resource(UiProfile::Armada2);
         select(&mut app, &[1]);
         hover(&mut app, Some((2, 0)), 1.0);
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         sync(&mut app);
         assert!(bar_units(&mut app).is_empty(), "interim: no readout bars in a cutscene");
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
         sync(&mut app);
         assert_eq!(bar_units(&mut app).len(), 2);
         // A neutral hover carries no team in the readout: nothing shows, selected units included.
@@ -663,7 +664,7 @@ mod tests {
 
     #[test]
     fn the_group_number_exists_only_in_the_armada_ii_look() {
-        use crate::input::select::ControlGroups;
+        use crate::shared::selection::ControlGroups;
         for profile in [None, Some(UiProfile::Lcars), Some(UiProfile::Armada1), Some(UiProfile::FleetOps), Some(UiProfile::Armada2)] {
             let mut app = rig(MIXED);
             app.update();
@@ -685,7 +686,7 @@ mod tests {
 
     #[test]
     fn the_group_number_draws_at_the_anchor_in_the_armada_ii_look() {
-        use crate::input::select::ControlGroups;
+        use crate::shared::selection::ControlGroups;
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
         let mut app = rig(MIXED);
         app.update();
@@ -902,11 +903,11 @@ mod tests {
         app.world_mut().insert_resource(HoveredUnit(Some(EntityId(2))));
         sync(&mut app);
         assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)]);
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         sync(&mut app);
         assert_eq!(counts_now(&mut app), OverlayCounts::default(), "no marker and no bars, selected or hovered");
         assert!(bar_units(&mut app).is_empty());
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
         sync(&mut app);
         assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "back when it ends");
         assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
@@ -996,7 +997,7 @@ mod tests {
         let camera_id = app.world_mut().spawn((Camera3d::default(), camera,
             Projection::Perspective(projection.clone()),
             Transform::from_xyz(0.0, 100.0, 300.0).looking_at(Vec3::ZERO, Vec3::Y),
-            crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.5, dist: 300.0, home: (Vec3::ZERO, 300.0) })).id();
+            crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.5, dist: 300.0, home: (Vec3::ZERO, 300.0) })).id();
         let bounds = ModelBounds::fallback(20.0);
         let actor = app.world_mut().spawn((Transform::default(), bounds)).id();
         let bar = app.world_mut().spawn((Billboard,
@@ -1007,7 +1008,7 @@ mod tests {
             let parent = Transform::from_xyz(x, 10.0, 0.0).with_rotation(Quat::from_rotation_y(angle));
             *app.world_mut().get_mut::<Transform>(actor).unwrap() = parent;
             {
-                let mut orbit = app.world_mut().get_mut::<crate::viewer::Orbit>(camera_id).unwrap();
+                let mut orbit = app.world_mut().get_mut::<crate::shared::camera::Orbit>(camera_id).unwrap();
                 orbit.focus = Vec3::new(x * 0.5, 0.0, 0.0);
                 orbit.yaw = angle * 0.3;
                 orbit.dist = distance;

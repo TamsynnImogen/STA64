@@ -16,7 +16,7 @@ use sta_sim::WorldView;
 use crate::game::mission_host::MissionRun;
 use crate::render::units::{FromView, TeamColour, UnitOwner};
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
-use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour};
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour};
 
 /// A root whose [`TeamColour`] is its race's, so it gets its team's back when the rule stops applying.
 #[derive(Component, Debug, Clone, Copy)]

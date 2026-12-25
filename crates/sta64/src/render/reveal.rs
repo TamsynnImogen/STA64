@@ -26,7 +26,7 @@ use bevy::prelude::*;
 
 use crate::app::GameSet;
 use crate::game::net_match::NetGame;
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 use crate::sim_link::SimLink;
 use crate::shared::notices::{Notice, Severity};
 
@@ -89,7 +89,7 @@ pub struct RevealPlugin;
 
 impl Plugin for RevealPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Reveal>().init_resource::<KeyBindings>().add_message::<Notice>().add_systems(Update, update_reveal.in_set(GameSet::Input).in_set(crate::app::InputStep::Reveal).run_if(crate::game::flow::match_running).run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free));
+        app.init_resource::<Reveal>().init_resource::<KeyBindings>().add_message::<Notice>().add_systems(Update, update_reveal.in_set(GameSet::Input).in_set(crate::app::InputStep::Reveal).run_if(crate::shared::run::match_running).run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free));
     }
 }
 

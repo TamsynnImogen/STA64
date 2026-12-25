@@ -30,7 +30,7 @@ impl Plugin for DecalsPlugin {
                 .after(bevy::transform::TransformSystems::Propagate)
                 .after(super::construction::sync_reveal)
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-                .run_if(crate::game::flow::match_running)
+                .run_if(crate::shared::run::match_running)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<Mounted>)
                 .run_if(resource_exists::<ContentRes>),

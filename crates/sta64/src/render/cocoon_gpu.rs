@@ -32,7 +32,7 @@ fn mounted_cocoons_change_on_builder_swap_and_clear_on_cancel() {
         .add_plugins(crate::render::hulls::HullPlugin)
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 300.0, ..default() })
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(ContentRes(db.clone()))
         .insert_resource(LocalPlayer(None))
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(SpriteTable::default())))

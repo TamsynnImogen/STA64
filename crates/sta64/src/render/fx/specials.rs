@@ -54,7 +54,7 @@ use crate::render::textures::{Loader, TextureCache};
 use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::units::{Cloaked, SelectRadius, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink, SimMsg};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Ticks a cloak or decloak takes: Refit's `CloakTime`, 2.5 s.
 pub const CLOAK_TICKS: f32 = 2.5 * TICK_HZ as f32;
@@ -820,7 +820,7 @@ fn update_fx(
     edges: Option<Res<crate::render::construction::ConstructionEdges>>,
     ents: Option<Res<SimEntities>>,
     radii: Query<&SelectRadius>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     looks: (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
     mut q: Query<(Entity, &mut SpecialFx, &mut Transform, &mut FxAlpha)>,
 ) {

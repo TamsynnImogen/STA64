@@ -26,8 +26,8 @@ use sta_sim::TICK_HZ;
 
 use super::stock_chunks::PieceRng;
 use crate::clock::AnimClock;
-use crate::map::{CameraLimits, MainCamera};
-use crate::viewer::Orbit;
+use crate::map::CameraLimits;
+use crate::shared::camera::{MainCamera, Orbit};
 
 /// One rumble: where, when (game time in ticks), its keys and its random stream.
 #[derive(Component, Debug, Clone)]

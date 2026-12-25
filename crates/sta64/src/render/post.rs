@@ -16,8 +16,7 @@ use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 
-use crate::frontend::loading::StillCamera;
-use crate::map::BackgroundCamera;
+use crate::shared::camera::{BackgroundCamera, StillCamera};
 
 /// Which anti-aliasing to run in place of MSAA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

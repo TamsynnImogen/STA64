@@ -800,7 +800,7 @@ type MovedPuffs<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 fn fade_boards(
     mut commands: Commands,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     nebulae: Query<(Entity, &GlobalTransform, &NebulaBoards, &InheritedVisibility, Option<&ChildOf>)>,
     out_of_sight: Query<(), With<crate::render::fog_objects::OutOfSight>>,
     children: Query<&Children>,
@@ -1109,7 +1109,7 @@ pub fn spawn_field(
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut commands: Commands,
-    camera: Query<(Entity, &GlobalTransform, &Projection, Has<NebulaLowRes>, &Camera), crate::map::MainCamera>,
+    camera: Query<(Entity, &GlobalTransform, &Projection, Has<NebulaLowRes>, &Camera), crate::shared::camera::MainCamera>,
     lights: Query<(&GlobalTransform, &DirectionalLight)>,
     shadow: Option<Res<crate::render::shadows::KeyShadow>>,
     quality: Option<Res<crate::render::quality::RenderQuality>>,
@@ -1934,7 +1934,7 @@ mod tests {
     /// with the occlusion's pair loop over every pair.
     fn fade_boards_reference(
         mut commands: Commands,
-        camera: Query<&GlobalTransform, crate::map::MainCamera>,
+        camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
         nebulae: Query<(Entity, &GlobalTransform, &NebulaBoards, &InheritedVisibility)>,
         children: Query<&Children>,
         mut puffs: Puffs,
@@ -1963,7 +1963,7 @@ mod tests {
 
     /// `sprites::face_camera` as it was before #1235: the rotation written every frame.
     fn face_camera_reference(
-        camera: Query<&GlobalTransform, crate::map::MainCamera>,
+        camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
         parents: Query<&GlobalTransform, Without<crate::render::sprites::Billboard>>,
         mut boards: Query<(&mut Transform, &ChildOf), With<crate::render::sprites::Billboard>>,
     ) {

@@ -16,7 +16,7 @@ use crate::render::fx::quad::{self, FxQuadMaterial, Look};
 use crate::render::units::{LocalPlayer, NeedsModel, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, SimEntity, SimLink};
 use crate::ui::hud::ghost::{Ghost, PinnedBlueprint};
-use crate::viewer::TeamColours;
+use crate::shared::team_colours::TeamColours;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildVisual {
@@ -209,7 +209,7 @@ fn sync_launch_portals(
         let Some(def) = content.0.unit(aperture.def) else { continue };
         commands.spawn((
             Name::new("shipyard launch wormhole"),
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             LaunchPortal { yard, def: aperture.def, last_open: curr.tick, open: aperture.open.to_f32() },
             NeedsModel(aperture.def),
             TeamColour(Color::WHITE),
@@ -311,7 +311,7 @@ fn sync_build_visuals(
     content: Res<ContentRes>,
     local: Res<LocalPlayer>,
     teams: Option<Res<TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     mission: Option<Res<crate::game::mission_host::MissionRun>>,
     mut existing: Query<(
         Entity,
@@ -361,9 +361,9 @@ fn sync_build_visuals(
         }
         // In a scripted mission the construction effect takes the race colour; what is built has its builder's race.
         let colour = crate::render::race_colours::mission_race_hull(mission.is_some(), link.curr(), &content.0, next.key.builder)
-            .or_else(|| crate::viewer::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner))
+            .or_else(|| crate::shared::team_colours::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner))
             .unwrap_or(Color::WHITE);
-        let mark = crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner).unwrap_or(Color::WHITE);
+        let mark = crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner).unwrap_or(Color::WHITE);
         let mut root = commands.spawn((
             Name::new(match next.key.kind {
                 Kind::Ship => "yard construction hull",
@@ -371,7 +371,7 @@ fn sync_build_visuals(
                 Kind::Cocoon => "evolution cocoon",
             }),
             next.key,
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             NeedsModel(next.key.def),
             TeamColour(colour),
             crate::render::units::MarkColour(mark),
@@ -407,7 +407,7 @@ fn sync_sparks(
     edges: Res<ConstructionEdges>,
     roots: Query<(), With<ConstructionPreview>>,
     mut sparks: Query<(Entity, &YardSpark, &mut Transform, &mut Visibility)>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut mats: Option<ResMut<Assets<FxQuadMaterial>>>,
     mut meshes: ResMut<Assets<Mesh>>,
     shared: Option<Res<SparkMesh>>,
@@ -470,7 +470,7 @@ fn sync_sparks(
             let material = mats.add(quad::material(&look));
             commands.spawn((
                 Name::new("yard weld spark"),
-                crate::map::MatchEntity,
+                crate::shared::match_markers::MatchEntity,
                 YardSpark {
                     root,
                     slot,

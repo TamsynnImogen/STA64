@@ -255,7 +255,7 @@ type WaitingPart = (Entity, &'static RockPart, Option<&'static MeshMaterial3d<St
 #[allow(clippy::too_many_arguments)]
 fn apply(
     mut commands: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     mut surfaces: ResMut<crate::render::surfaces::Surfaces>,
     parts: Query<WaitingPart, Without<RockMat>>,
     mut materials: ResMut<Assets<RockMaterial>>,
@@ -442,7 +442,7 @@ mod tests {
         effects.register_stock(Effect::Scenery);
         app.insert_resource(effects)
             .insert_resource(RenderProfile::Stock)
-            .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
             .init_resource::<Surfaces>()
             .init_resource::<RockMaterials>()
             .init_resource::<Assets<Image>>()
@@ -484,7 +484,7 @@ mod tests {
         effects.register_stock(Effect::Scenery);
         app.insert_resource(effects)
             .insert_resource(RenderProfile::Stock)
-            .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
             .init_resource::<Surfaces>()
             .init_resource::<RockMaterials>()
             .init_resource::<Assets<Image>>()

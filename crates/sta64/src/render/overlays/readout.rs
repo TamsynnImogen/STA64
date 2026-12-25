@@ -30,10 +30,10 @@ use sta_sim::{PlayerId, UnitView};
 use bevy::prelude::*;
 
 use crate::input::hover::HoverReadout;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::sim_link::ContentRes;
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 
 /// A bar is drawn only where its maximum is above this [static].
 pub const MAX_ABOVE: f32 = 0.1;

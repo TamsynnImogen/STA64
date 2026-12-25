@@ -284,8 +284,8 @@ struct IconColours<'w, 's> {
     selection: Res<'w, Selection>,
     owners: Query<'w, 's, (Option<&'static UnitOwner>, Option<&'static MarkColour>, Has<FromView>)>,
     link: Option<Res<'w, SimLink>>,
-    teams: Option<Res<'w, crate::viewer::TeamColours>>,
-    map_teams: Option<Res<'w, crate::viewer::MapTeamColours>>,
+    teams: Option<Res<'w, crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<'w, crate::shared::team_colours::MapTeamColours>>,
 }
 
 pub struct StrategicPlugin;
@@ -315,7 +315,7 @@ impl Plugin for StrategicPlugin {
 }
 
 /// The map grid and the symbols belong to the match's map view. The front end's menu scene draws
-/// its ships as models from a camera that also satisfies [`crate::map::MainCamera`], so the
+/// its ships as models from a camera that also satisfies [`crate::shared::camera::MainCamera`], so the
 /// systems that make or draw symbols skip it, and `update` clears the handoff while it is open.
 fn in_match(menu: Option<Res<crate::frontend::scene::MenuScene>>) -> bool {
     menu.is_none()
@@ -399,7 +399,7 @@ fn make_masks(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// Whether the player has asked for map icons (the "Strategic icons when zoomed out" setting; off by default for
 /// every game and look, STA64's own addition: the stock games draw models at every zoom).
-pub fn icons_enabled(settings: Option<&crate::frontend::screens::Settings>) -> bool {
+pub fn icons_enabled(settings: Option<&crate::shared::settings::Settings>) -> bool {
     settings.is_some_and(|s| s.strategic_icons)
 }
 
@@ -417,7 +417,7 @@ fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<Mode>,
     patrol: Option<Res<crate::shared::selection::PatrolPick>>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
     path: Option<Res<crate::input::where_point::WaypointPath>>,
     mut press: Local<Option<bool>>,
 ) {
@@ -524,7 +524,7 @@ fn attach(mut commands: Commands, masks: Res<Masks>, added: Query<(Entity, &Stra
 fn update(
     mut commands: Commands,
     mode: Res<Mode>,
-    camera: Query<(Entity, &Camera, &GlobalTransform, &Projection), crate::map::MainCamera>,
+    camera: Query<(Entity, &Camera, &GlobalTransform, &Projection), crate::shared::camera::MainCamera>,
     mut objects: Query<(&GlobalTransform, &mut Strategic, &mut Visibility, Option<&SimEntity>), With<Strategic>>,
     colours: IconColours,
     mut icons: Query<(Entity, &Icon, &mut Node, &mut ImageNode, &mut UiTransform, Option<&UiTargetCamera>)>,
@@ -538,10 +538,10 @@ fn update(
     mut stats: ResMut<CullStats>,
     menu: Option<Res<crate::frontend::scene::MenuScene>>,
     (cine, tactical, composite, settings): (
-        Option<Res<crate::ui::presentation::CineractiveState>>,
+        Option<Res<crate::shared::run::CineractiveState>>,
         Option<Res<crate::input::camera_tactical::TacticalView>>,
         Query<Entity, With<crate::render::render_scale::CompositeCamera>>,
-        Option<Res<crate::frontend::screens::Settings>>,
+        Option<Res<crate::shared::settings::Settings>>,
     ),
 ) {
     *stats = CullStats::default();
@@ -550,7 +550,7 @@ fn update(
     // a model whole up to the limits of the view (the cineractive far plane, and in the games
     // that cull by distance the object culling distance), nothing past them. The player's Tab
     // choice comes back with the cutscene's end.
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     let models = cutscene || !crate::input::camera_tactical::overview_active(tactical);
     let mode = effective_mode(*mode, icons_enabled(settings.as_deref()), models);
     let mode = &mode;
@@ -639,7 +639,7 @@ fn update(
         // The simulation is authoritative for map-placed roots (which have no UnitOwner).
         // Keep the authored Strategic tint so a neutral/custom root can return to it.
         let tint = match live_owner.or_else(|| owner.map(|o| o.0)) {
-            Some(owner) if owner.is_player() => crate::viewer::owner_mark_colour(colours.teams.as_deref(), colours.map_teams.as_deref(), owner)
+            Some(owner) if owner.is_player() => crate::shared::team_colours::owner_mark_colour(colours.teams.as_deref(), colours.map_teams.as_deref(), owner)
                 .or_else(|| mark.map(|m| m.0))
                 .unwrap_or(s.colour),
             Some(_) if from_view => Color::WHITE,
@@ -821,7 +821,7 @@ mod view_tests {
     use crate::app::configure_sets;
     use crate::render::units::{LocalPlayer, add_view_systems};
     use crate::sim_link::{SimLink, SimLinkPlugin};
-    use crate::viewer::TeamColours;
+    use crate::shared::team_colours::TeamColours;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
     use sta_sim::PlayerId;
@@ -841,7 +841,7 @@ mod view_tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 30.0)))
             .add_plugins(SimLinkPlugin)
             .insert_resource(LocalPlayer(local))
-            .insert_resource(crate::frontend::screens::Settings { strategic_icons: true, ..default() })
+            .insert_resource(crate::shared::settings::Settings { strategic_icons: true, ..default() })
             .insert_resource(TeamColours(vec![("e".into(), Color::WHITE), ("b".into(), Color::srgb(0.0, 0.0, 1.0)), ("r".into(), Color::srgb(1.0, 0.0, 0.0))]))
             .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
         configure_sets(&mut app);
@@ -1095,13 +1095,13 @@ mod view_tests {
     /// The setting is off by default and then every ship and station stays a model at any zoom; Tab offers no icon mode.
     #[test]
     fn with_the_icon_setting_off_models_stay_at_every_zoom() {
-        assert!(!crate::frontend::screens::Settings::default().strategic_icons);
+        assert!(!crate::shared::settings::Settings::default().strategic_icons);
         assert!(!icons_enabled(None));
-        assert!(!icons_enabled(Some(&crate::frontend::screens::Settings::default())));
+        assert!(!icons_enabled(Some(&crate::shared::settings::Settings::default())));
         let us = [unit(1, 1, 0.0, 0.0, 0.0)];
         for height in [300.0, 6000.0, 60000.0] {
             let mut app = rig(&world(&us), None, height);
-            app.insert_resource(crate::frontend::screens::Settings::default());
+            app.insert_resource(crate::shared::settings::Settings::default());
             app.update();
             app.update();
             assert!(view(&app).icons.is_empty(), "no icon at {height}");
@@ -1197,7 +1197,7 @@ mod view_tests {
         app.update();
         assert!(view(&app).active);
         assert_eq!(visible(&mut app, 1), Visibility::Hidden);
-        app.insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         app.update();
         assert!(!view(&app).active);
         assert!(view(&app).icons.is_empty() && view(&app).bars.is_empty() && view(&app).folded.is_empty());
@@ -1206,7 +1206,7 @@ mod view_tests {
         let mut icons = app.world_mut().query::<(&Icon, &Node)>();
         assert!(icons.iter(app.world()).all(|(_, n)| n.display == Display::None));
         // Over: the hand-off decides again.
-        app.insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.insert_resource(crate::shared::run::CineractiveState::default());
         app.update();
         assert!(view(&app).active);
         assert_eq!(visible(&mut app, 1), Visibility::Hidden);
@@ -1224,12 +1224,12 @@ mod view_tests {
         app.update();
         assert!(view(&app).active);
         assert_eq!(visible(&mut app, 1), Visibility::Hidden);
-        app.insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         app.update();
         assert_eq!(*app.world().resource::<Mode>(), Mode::Always);
         assert!(!view(&app).active && view(&app).icons.is_empty());
         assert_eq!(visible(&mut app, 1), Visibility::Inherited);
-        app.insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.insert_resource(crate::shared::run::CineractiveState::default());
         app.update();
         assert_eq!(*app.world().resource::<Mode>(), Mode::Always);
         assert!(view(&app).active);
@@ -1238,7 +1238,7 @@ mod view_tests {
     }
 
     fn cineractive(app: &mut App, on: bool) {
-        app.insert_resource(crate::ui::presentation::CineractiveState { on, skippable: on });
+        app.insert_resource(crate::shared::run::CineractiveState { on, skippable: on });
         app.update();
     }
 
