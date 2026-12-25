@@ -1,4 +1,4 @@
-# PR #0000: Weapons and attacks reach by the class radius
+# PR #2748: Weapons and attacks reach by the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 added the model's unpadded bounding circles instead, which can be larger or smaller, and measured between the model origins.
 
