@@ -371,9 +371,9 @@ impl Cache {
     }
 
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
-    /// has no cell to plan from or sits in a pocket ([`POCKET`]).
-    fn ends(&mut self, id: u64, grid: &Grid, p: Vec3, t: Vec3) -> Option<Ends> {
-        let start = grid.entry(p)?;
+    /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
+    fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
+        let start = grid.entry(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -394,7 +394,7 @@ impl Cache {
     /// reach `t` or leaves the craft in a pocket, the one with the narrow ways opened, if that can.
     fn grid_to(&mut self, spec: &Spec, p: Vec3, t: Vec3) -> (u64, Arc<Grid>, Option<Ends>) {
         let (id, grid) = self.grid_for(spec);
-        let ends = self.ends(id, &grid, p, t);
+        let ends = self.ends(id, &grid, spec, p, t);
         if ends.is_some_and(|e| e.exact) {
             self.looked = Some(Looked::NotNeeded);
             return (id, grid, ends);
@@ -422,7 +422,7 @@ impl Cache {
         {
             self.looks += 1;
         }
-        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, p, t)?, open)));
+        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, spec, p, t)?, open)));
         let reached = better.as_ref().is_some_and(|b| b.1.exact);
         self.looked = Some(if reached { Looked::Reached(None) } else { Looked::Failed });
         match better {

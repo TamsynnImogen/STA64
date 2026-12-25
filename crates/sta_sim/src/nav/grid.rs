@@ -516,7 +516,7 @@ impl Grid {
     }
 
     /// Whether `other` answers every query exactly as `self` does: the same frame
-    /// and cell costs. Nothing reads the solids or hazards once the costs are
+    /// and cell costs. Nothing reads this grid's solids or hazards once the costs are
     /// built (components, sizes and fields follow from the costs), so two grids
     /// that match here are interchangeable, whatever shapes made them.
     pub(crate) fn same_cells(&self, other: &Grid) -> bool {
@@ -652,8 +652,9 @@ impl Grid {
 
     /// The passable cell nearest `p`: its own, else the nearest within three
     /// cells (distance to `p`, then index), one the craft gets to without pressing
-    /// into a solid it stands at before any other. `None`: walled in.
-    pub(crate) fn entry(&self, p: Vec3) -> Option<u32> {
+    /// into a solid it stands at before any other. `None`: walled in. `spec` is the spec
+    /// asked for: a cached grid may hold where creeping solids were.
+    pub(crate) fn entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
         let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
         let own = self.index((ci, cj));
         if self.passable(own) {
@@ -674,7 +675,7 @@ impl Grid {
             }
         }
         near.sort_unstable();
-        let open = near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y)));
+        let open = near.iter().find(|&&(_, k)| spec.leg_passes(p, self.centre(k, p.y)));
         open.or(near.first()).map(|&(_, k)| k)
     }
 
