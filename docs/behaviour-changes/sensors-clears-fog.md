@@ -1,4 +1,4 @@
-# PR #0: An object with `clearsFog = 0` is hidden from its owner in the fog
+# PR #2690: An object with `clearsFog = 0` is hidden from its owner in the fog
 
 Evidence grade: read from the hooks and the executable, static; not measured. The three hooks carry the same rule.
 
