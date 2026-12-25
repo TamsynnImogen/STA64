@@ -403,14 +403,14 @@ fn slow_file(n: i32) -> (Sim, Vec<EntityId>) {
     let ids: Vec<EntityId> = (0..n).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 130 - n * 65, 1000), north).unwrap()).collect();
     let leader = sim.spawn_def(key, PlayerId(0), v(0, 1900), north).unwrap();
     let units = ids.iter().copied().chain([leader]).collect();
-    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units, to: v(0, 12_000), queue: false, mode: Some(MoveMode::Group) }) }]);
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units, to: v(0, 8000), queue: false, mode: Some(MoveMode::Group) }) }]);
     assert_eq!(sim.groups.groups.len(), 1);
     sim.groups.groups[0].leader = leader;
     sim.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 9000), gap: fx(120) }];
     for (i, &id) in ids.iter().enumerate() {
         let point = v(0, 6000 - 130 * i as i32);
         sim.units.get_mut(id).unwrap().target = Some(point);
-        sim.movement.set_waypoints(id, vec![v(i as i32 * 130, 12_000)]);
+        sim.movement.set_waypoints(id, vec![v(i as i32 * 130, 8000)]);
         sim.groups.filed.insert(id, vec![point]);
     }
     (sim, ids)
@@ -450,7 +450,7 @@ fn a_crawling_craft_in_file_is_replanned_by_the_watch() {
         for (left, &id) in left.iter_mut().zip(&ids) {
             if left.is_none() && sim.watchdog.row(id).is_some_and(|r| r.replanned != 0) {
                 *left = Some(tick);
-                assert_eq!(sim.units.get(id).unwrap().target.map(|t| t.z), Some(fx(12_000)), "{id:?} flies on beyond the file");
+                assert_eq!(sim.units.get(id).unwrap().target.map(|t| t.z), Some(fx(8000)), "{id:?} flies on beyond the file");
             }
         }
     }
