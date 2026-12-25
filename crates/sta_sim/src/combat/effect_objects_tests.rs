@@ -845,7 +845,7 @@ fn an_effect_object_chants_at_its_target_and_charges_its_shields() {
         let free = spawn(&mut sim, "craft", 0, 900);
         steps(&mut sim, 1);
         let db = sim.content().unwrap();
-        assert_eq!([ship, free].map(|id| sim.specials.a2_chant(&db, id, sim.clock).is_some()), [true, false], "{profile:?}");
+        assert_eq!([ship, free].map(|id| sim.specials.a2_chant(db, id, sim.clock).is_some()), [true, false], "{profile:?}");
 
         let mut weapon = with_effect(launcher("areamissile"), OrdnanceEffect::ShieldCharge { rate: Fixed::from_int(60) });
         weapon.refire = 1000;
