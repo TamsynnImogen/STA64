@@ -93,7 +93,7 @@ pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
 pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
-pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
+pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
 pub(super) use reload::draw;

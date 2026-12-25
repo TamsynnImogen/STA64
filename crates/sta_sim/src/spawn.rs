@@ -570,6 +570,7 @@ impl Sim {
         self.recycles.remove_entity(id);
         self.nebula_shields.remove_entity(id);
         self.scripted.remove(id);
+        self.end_guards_of(id);
         self.switches.remove(id);
         self.alerts.remove(id);
         self.dying.remove(id);

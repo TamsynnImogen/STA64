@@ -34,6 +34,7 @@ mod fleet_ops4;
 mod area;
 mod blast;
 mod drain;
+mod gained;
 mod holds;
 mod order;
 mod ready;
@@ -43,6 +44,7 @@ mod targets;
 use super::{authored_a1_gate_exit, cloak_lets_special, passes_cloak_hold, rules, weapon_hold};
 use area::area_search;
 use drain::add_capped;
+pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
 use step::{drive_follows_object, drive_jumps_to_origin, shot_life};
 use targets::{allowed, judged, terrain_artillery, valid_def};
@@ -183,6 +185,23 @@ impl Status {
             _ => None,
         }
     }
+
+    /// [`Self::toggled_slot`], to move it.
+    fn toggled_slot_mut(&mut self) -> Option<&mut u8> {
+        match self {
+            Status::Destruct(slot) | Status::Regenerate(slot)
+            | Status::Stock(stock::Status::Boost(slot) | stock::Status::Aura(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
+    /// The weapon this effect adds to its craft, taken for good or given for a time.
+    fn gained_weapon(self) -> Option<ContentKey> {
+        match self {
+            Status::Stock(stock::Status::Assimilated(key)) | Status::Fleet(fleet_ops4::Status::ExtraWeapon(key)) => Some(key),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -194,13 +213,11 @@ struct Effect {
     until: Tick,
 }
 
-fn weapon_at<'a>(
-    db: &'a ContentDb,
-    def: &'a UnitDef,
-    slot: u8,
-) -> Option<(usize, &'a WeaponDef, A2SpecialDef)> {
-    let (mount, _, w) = specials_indexed(db, def).nth(usize::from(slot))?;
-    Some((mount, w, w.a2_special?))
+impl Effect {
+    /// A self-destruct whose countdown is over: the craft is dying and blows up at the end of it.
+    fn committed_destruct(&self) -> bool {
+        self.until == Tick::MAX && matches!(self.status, Status::Destruct(_))
+    }
 }
 
 fn weapon_at_with<'a>(
@@ -326,11 +343,7 @@ impl State {
     }
 
     pub(super) fn assimilated(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
-        self.effects.iter().filter_map(move |e| match e.status {
-            Status::Stock(stock::Status::Assimilated(key)) | Status::Fleet(fleet_ops4::Status::ExtraWeapon(key))
-                if e.target == id => Some(key),
-            _ => None,
-        })
+        self.effects.iter().filter(move |e| e.target == id).filter_map(|e| e.status.gained_weapon())
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -374,7 +387,7 @@ impl State {
             weapon_at_with(db, db.unit(units.get(id)?.def)?, slot, self.assimilated(id))
         };
         let by_key = |weapon| db?.weapon(weapon)?.a2_special;
-        self.federation.valid(tick, units, db) && self.cooling
+        self.federation.valid(tick, units, db, |id, slot| by_slot(id, slot).map(|(_, _, rule)| rule.effect)) && self.cooling
             .windows(2)
             .all(|p| (p[0].0, p[0].1) < (p[1].0, p[1].1))
             && self
@@ -453,9 +466,12 @@ impl State {
                     && e.until >= tick
                     && match (e.status, w.effect) {
                         (Status::Destruct(slot), A2Effect::SelfDestruct(_)) => {
-                            by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
-                                && (e.until < Tick::MAX || e.source == e.target && units.get(e.target)
-                                    .is_some_and(|u| u.flags.contains(UnitFlags::DYING)))
+                            // A committed one no longer needs its weapon, which may have been given for a time.
+                            if e.committed_destruct() {
+                                e.source == e.target && units.get(e.target).is_some_and(|u| u.flags.contains(UnitFlags::DYING))
+                            } else {
+                                by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
+                            }
                         }
                         (Status::Regenerate(slot), A2Effect::Regeneration(_)) => {
                             by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
