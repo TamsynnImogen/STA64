@@ -385,7 +385,9 @@ impl Sim {
                     .iter()
                     .filter_map(|m| self.units.get(m.entity))
                     .filter(|u| {
-                        let bound = if u.id == g.leader { beside(u.pos) <= gap } else { u.target.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)) };
+                        // On the track itself: a craft still on its way to a later stretch is level
+                        // with the others bound for it, though none of them is there yet.
+                        let bound = beside(u.pos) <= gap && (u.id == g.leader || u.target.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)));
                         u.target.is_some() && bound && self.watchdog.row(u.id).is_none_or(|r| r.replanned == 0) && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
                             && !self.specials.engines_held(u.id, self.clock) && !self.is_group_member_warping(u)
                     })

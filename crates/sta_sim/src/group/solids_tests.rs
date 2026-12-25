@@ -264,6 +264,12 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
     let caps = held(&sim);
     assert_eq!(caps.iter().map(|c| c.0).collect::<Vec<_>>(), [ids[2]], "the one behind gives way; the foremost and one with room do not");
     assert!(caps[0].1 < speed && caps[0].1 > Fixed::ZERO, "it slows and never stands");
+    let mut elsewhere = sim.clone();
+    for &id in &ids {
+        let u = elsewhere.units.get_mut(id).unwrap();
+        u.pos.x = u.pos.x + fx(2000);
+    }
+    assert!(held(&elsewhere).is_empty(), "craft still on their way to the stretch are not in its file");
 
     type Change = fn(&mut Sim, EntityId);
     let out_of_the_move: [(&str, Change); 7] = [
@@ -271,7 +277,7 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
         ("sent another way by the watch", |s, id| {
             let target = s.units.get(id).unwrap().target.unwrap();
             let row = crate::watchdog::Row { target, best: fx(9000), since: s.clock, reported: false, keep_out: v(0, 0), replanned: 1, keep_out_radius: Fixed::ZERO, born: 1, replans: 1, own_keep_out: v(0, 0), headway: false };
-            s.watchdog = crate::watchdog::Watchdog::from_rec(vec![(id, row)]).unwrap();
+            s.watchdog = crate::watchdog::Watchdog::from_rec(vec![(id, row)], vec![], vec![], vec![]).unwrap();
         }),
         ("disabled", |s, id| s.units.get_mut(id).unwrap().flags.0 |= crate::view::UnitFlags::ENGINES_OFF.0),
         ("captured", |s, id| s.units.get_mut(id).unwrap().owner = PlayerId(0)),
@@ -359,7 +365,7 @@ fn a_stalled_craft_leaves_the_file_before_the_watch_replans() {
     start.groups.filed.insert(ids[1], file.to_vec());
     let since = 1;
     let row = crate::watchdog::Row { target: file[0], best: fx(1), since, reported: false, keep_out: v(0, 0), replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: v(0, 0), headway: false };
-    start.watchdog = crate::watchdog::Watchdog::from_rec(vec![(ids[1], row)]).unwrap();
+    start.watchdog = crate::watchdog::Watchdog::from_rec(vec![(ids[1], row)], vec![], vec![], vec![]).unwrap();
 
     type Change = fn(&mut Sim, EntityId);
     let places: [(&str, Change); 3] = [
