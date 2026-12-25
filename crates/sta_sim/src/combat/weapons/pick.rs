@@ -129,7 +129,11 @@ impl Weapons {
         // while a worse one sits in reach (read from the executable, static; not measured).
         if let Some(def) = db.unit(u.def).filter(|d| db.unit_features(d).target_score) {
             let reach = crate::movement::approach::attack_range(db, def).unwrap_or(range);
-            let (reach, fire) = if db.profile().is_armada2() { (super::targeting::scan_radius(def, reach), false) } else { (reach, true) };
+            let looks = IdleFire::of(db.profile());
+            let (reach, fire) = match looks {
+                IdleFire::WithinScanRadius => (super::targeting::scan_radius(def, reach), false),
+                IdleFire::WithinWeaponRange => (reach, true),
+            };
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
@@ -138,7 +142,7 @@ impl Weapons {
                     // The ordered target stays a candidate there (Roots, closing on it out of
                     // reach): when it scores best, the fire is held (read from the executable,
                     // static). Armada I and Native leave it out.
-                    let left_out = |t: &Entity| !db.profile().is_armada2() && Some(t.id) == ordered;
+                    let left_out = |t: &Entity| looks == IdleFire::WithinWeaponRange && Some(t.id) == ordered;
                     let candidates = units.iter().filter(|t| !left_out(t) && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t));
                     let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));

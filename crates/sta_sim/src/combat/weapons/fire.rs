@@ -53,7 +53,7 @@ impl Weapons {
 
         self.ammunition.reload(tick, units, db);
         let upgrades = ShipUpgrades::collect(db, units);
-        let stock_upgrades = db.profile().is_armada2();
+        let upgraded_at_hit = ShotDamage::of(db.profile()) == ShotDamage::UpgradedAtHit;
         let normal_weapon_tree = db.tech_tree().filter(|_| db.rules().normal_weapon_tech());
         let mut weapon_availability = BTreeMap::new();
         let mut impact_rules = Vec::new();
@@ -107,7 +107,7 @@ impl Weapons {
                     super::flight::Fate::Flying => flying.push(s),
                     super::flight::Fate::Hit(impact) => {
                         let Some(t) = target else { continue };
-                        let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
+                        let multiplier = if upgraded_at_hit && s.id > self.legacy_damage_through {
                             ordnance_damage_multiplier(units, &upgrades, s.shooter)
                         } else {
                             Fixed::ONE
@@ -135,7 +135,7 @@ impl Weapons {
             let (dir, d) = flat(s.pos, goal);
             if d <= s.step {
                 let face = projectile_facing(units, t, &s);
-                let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
+                let multiplier = if upgraded_at_hit && s.id > self.legacy_damage_through {
                     ordnance_damage_multiplier(units, &upgrades, s.shooter)
                 } else {
                     Fixed::ONE
@@ -165,16 +165,15 @@ impl Weapons {
 
         // Beams in flight, in the order they fired: one that no longer holds is dropped
         // (it never lands, even if its target comes back); one whose life ends lands now.
-        // Armada II's beam routine, kept by the FO engines (read from the executable and the
-        // hook, static): a hiding nebula's screen or a planet across the beam cancels it.
-        let stock_beams = db.profile().is_armada2();
+        // In some games a hiding nebula's screen or a planet across the beam cancels it.
+        let needs_a_clear_line = BeamRules::of(db.profile()).needs_a_clear_line;
         // The planets that block a line of fire this tick (`fire_node`), found when first needed.
         let planets = std::cell::OnceCell::new();
         let planets = || planets.get_or_init(|| super::fire_node::Planets::of(db, units));
         let mut lasting = Vec::with_capacity(self.beams.len());
         for b in std::mem::take(&mut self.beams) {
             let Some((s, t)) = beam_holds(db, units, specials, &b) else { continue };
-            if stock_beams && (self.screened(s.id, t.id) || planets().block(s.pos, t.pos, t.id)) {
+            if needs_a_clear_line && (self.screened(s.id, t.id) || planets().block(s.pos, t.pos, t.id)) {
                 continue;
             }
             if b.ends > tick {
@@ -189,7 +188,7 @@ impl Weapons {
                 // Armada II family: the team's upgrade scales the damage with its random part
                 // when the beam lands, as for a projectile (read from the executable, static, for
                 // projectiles; inferred for beams).
-                let multiplier = if stock_upgrades { ordnance_damage_multiplier(units, &upgrades, b.shooter) } else { Fixed::ONE };
+                let multiplier = if upgraded_at_hit { ordnance_damage_multiplier(units, &upgrades, b.shooter) } else { Fixed::ONE };
                 if let Some(rule) = ImpactRule::for_hit(multiplier, b.location) {
                     impact_rules.push((events.len(), rule));
                 }
@@ -219,7 +218,7 @@ impl Weapons {
             // #2400: a unit without a behaviour controller, or one whose controller never fights
             // (trader, mine), fires nothing on its own (`controller`).
             let passive = !crate::controller::fights_on_its_own(db, def);
-            if db.profile().is_armada2() && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
+            if probes::probe_launchers_fire(db.profile()) && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
             }
             if super::effect_objects::is_effect_object(db.profile(), def) {
@@ -240,7 +239,7 @@ impl Weapons {
                         }
                     };
                     let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
-                        damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
+                        damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
                         // An object whose model names no node fires from its centre.
                         let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
@@ -264,14 +263,13 @@ impl Weapons {
             // purposes; ascending id keeps the draws stable.
             self.init_mounts(tick, db, u.id, def, rng);
             // LUA-32: green never fires at a target other than the ordered one; yellow only
-            // after a recent enemy hit, under Armada I only at who is firing at it.
-            let armada1 = db.profile() == sta_content::Profile::Sta1Classic;
+            // after a recent enemy hit, or only at who is firing at it.
+            let returns_fire_only = crate::alert::rules::a_wary_unit_returns_fire_only(db.profile());
             let point_order = self.attack_points.binary_search_by_key(&u.id, |row| row.0)
                 .ok().map(|i| self.attack_points[i].1);
-            let opportunity = match alerts.opportunity(u.id, tick, armada1) {
+            let opportunity = match alerts.opportunity(u.id, tick, returns_fire_only) {
                 _ if self.quiet.binary_search(&u.id).is_ok() => Opportunity::No,
-                // Armada I: a cloaked unit at red only returns fire.
-                Opportunity::Any if armada1 && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
+                Opportunity::Any if returns_fire_only && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
                 other => other,
             };
             // #1100: a dying unit fires nothing (read from the executable, static).
@@ -327,7 +325,7 @@ impl Weapons {
                 }
                 let resupply = w.resupply_filter.is_some();
                 let artillery = regular_artillery(w);
-                if point_order.is_some() && !armada1 && !artillery {
+                if point_order.is_some() && !artillery && rules::a_point_order_silences_other_weapons(db.profile()) {
                     continue;
                 }
                 // Tools and specials do not fire as regular weapons.
@@ -380,7 +378,7 @@ impl Weapons {
                     if super::effect_objects::worth_firing(w) {
                         // Its search asks the weapon's own range, the aura's factor included (read from the executable, static).
                         self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
-                            damage_factor, enhancer, chant: specials.a2_chant(db, u.id, tick), armada1, stock_upgrades },
+                            damage_factor, enhancer, chant: specials.a2_chant(db, u.id, tick) },
                             affordable, progress, &planets, specials, rng, events, &mut impact_rules);
                     }
                     continue;
@@ -446,7 +444,7 @@ impl Weapons {
                 if shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < shot_energy {
                     continue;
                 }
-                let a1_area = w.a1_area_cannon.filter(|_| armada1);
+                let a1_area = w.a1_area_cannon.filter(|_| super::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
                 let spread = if let Some(rule) = a1_area {
                     if target.is_none() && !area_hazard {
                         continue;
@@ -491,12 +489,12 @@ impl Weapons {
                 }
                 // A second mount does not move it, except onto the ordered target.
                 if let Some((t, _)) = first
-                    && !resupply && armada1 && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
+                    && !resupply && rules::a_unit_keeps_one_fire_target(db.profile()) && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
                 {
                     alerts.set_aim(u.id, t.id);
                 }
                 let chant = specials.a2_chant(db, u.id, tick);
-                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades };
+                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
@@ -522,6 +520,18 @@ impl Weapons {
     }
 }
 
+/// Whether the crew's and the upgrade's factor on a reload are multiplied before the ticks are rounded; else each
+/// rounds by itself.
+fn crew_and_upgrade_round_once(profile: Profile) -> bool {
+    match profile {
+        // Kept from before; no evidence written down for any original.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// What the shots of one volley share.
 pub(super) struct Launch<'a> {
     pub tick: u64,
@@ -540,9 +550,6 @@ pub(super) struct Launch<'a> {
     pub damage_factor: Fixed,
     pub enhancer: Fixed,
     pub chant: Option<sta_content::A2Effect>,
-    /// The rules of Armada I, and of the Armada II family's upgrades.
-    pub armada1: bool,
-    pub stock_upgrades: bool,
 }
 
 impl Weapons {
@@ -552,7 +559,7 @@ impl Weapons {
     fn start_reload(&mut self, volley: &Launch<'_>, granted: bool, progress: Option<CannonProgress>, specials: &mut Specials,
         rng: &mut Rng, events: &mut Vec<SimEvent>)
     {
-        let &Launch { tick, db, upgrades, u, def, w, i, chant, stock_upgrades, .. } = volley;
+        let &Launch { tick, db, upgrades, u, def, w, i, chant, .. } = volley;
         let crew = if db.weapon_features(w).crew_weapon_delay
             && w.base.crew_affects_weapon_delay != Some(false)
             && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
@@ -578,7 +585,7 @@ impl Weapons {
                 });
             }
             progress.shot(tick, cycle, jitter, factor, rng)
-        } else if stock_upgrades && upgrade != Fixed::ONE {
+        } else if upgrade != Fixed::ONE && crew_and_upgrade_round_once(db.profile()) {
             shot_reload(timing, w, crew * upgrade, rng)
         } else {
             let base = shot_reload(timing, w, Fixed::ONE, rng);
@@ -661,7 +668,8 @@ impl Weapons {
         use sta_content::stock_special::Aura;
         use super::damage::ImpactRule;
 
-        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades } = volley;
+        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
+        let upgraded_at_hit = ShotDamage::of(db.profile()) == ShotDamage::UpgradedAtHit;
         events.push(SimEvent::Fired {
             shooter: u.id,
             weapon: w.key,
@@ -699,12 +707,12 @@ impl Weapons {
             events.extend(shot_nodes(None));
             return;
         }
-        // Armada II family: a craft's shot at a craft or station rolls its hit location
+        // `ShotDamage::UpgradedAtHit`: a craft's shot at a craft or station rolls its hit location
         // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
         // The firing node is the one the shot leaves from (`fire_node`), and the shot
         // aims at the rolled location's node nearest that (with no shooting craft,
         // nearest the target's centre).
-        let rolled = (stock_upgrades && features.crew_loss_on_hit
+        let rolled = (upgraded_at_hit && features.crew_loss_on_hit
             && matches!(t.kind, EntityKind::Craft | EntityKind::Station))
             .then(|| db.unit(t.def)).flatten()
             .map(|victim| {
@@ -722,7 +730,7 @@ impl Weapons {
         }
         events.extend(shot_nodes(rolled.and_then(|(_, node)| node)));
         let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
-        let team_damage = if stock_upgrades && (w.kind == WeaponKind::Projectile || lands_at_end(db.profile(), features, w)) {
+        let team_damage = if upgraded_at_hit && (w.kind == WeaponKind::Projectile || lands_at_end(db.profile(), features, w)) {
             Fixed::ONE
         } else {
             upgrades.multiplier(u.owner, Effect::WeaponDamage)
@@ -752,7 +760,7 @@ impl Weapons {
                 aim_node: rolled.and_then(|(_, node)| node),
             });
         } else if lands_at_end(db.profile(), features, w) {
-            let (damage, a1_aim) = if armada1 {
+            let (damage, a1_aim) = if BeamRules::of(db.profile()).rolled_at_its_start {
                 let victim_def = db.unit(t.def);
                 let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
                 let (damage, location) = if let Some(victim_def) = rolled {
@@ -778,7 +786,7 @@ impl Weapons {
             });
         } else {
             let face = shield_facing(t, u.pos);
-            let multiplier = if stock_upgrades { team_damage } else { Fixed::ONE };
+            let multiplier = if upgraded_at_hit { team_damage } else { Fixed::ONE };
             if let Some(rule) = ImpactRule::for_hit(multiplier, aim) {
                 impact_rules.push((events.len(), rule));
             }

@@ -55,3 +55,21 @@ fn each_game_gets_its_shield_return() {
     assert_eq!(shields(ShieldReturn::AfterShieldDelay), ARMADA_2_FAMILY);
     assert_eq!(shields(ShieldReturn::AfterFixedWait), [Native]);
 }
+
+#[test]
+fn each_game_gets_its_beams() {
+    let beams = |test: fn(&BeamRules) -> bool| games(|p| test(BeamRules::of(p)));
+    assert_eq!(beams(|r| r.regular_always_lands_at_its_end), [Sta1Classic]);
+    assert_eq!(beams(|r| r.hook_class_lands_as_the_regular), [Fo4, FleetOps4, Fo3]);
+    assert_eq!(beams(|r| r.breaks_by_distance_in_space), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(beams(|r| r.needs_a_clear_line), ARMADA_2_FAMILY);
+    assert_eq!(beams(|r| r.rolled_at_its_start), [Sta1Classic]);
+}
+
+#[test]
+fn each_game_gets_its_shots_and_its_idle_fire() {
+    assert_eq!(games(|p| ShotDamage::of(p) == ShotDamage::UpgradedAtHit), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| IdleFire::of(p) == IdleFire::WithinScanRadius), ARMADA_2_FAMILY);
+    assert_eq!(games(a_unit_keeps_one_fire_target), [Sta1Classic]);
+    assert_eq!(games(a_point_order_silences_other_weapons), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
+}

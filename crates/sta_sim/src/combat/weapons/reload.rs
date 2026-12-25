@@ -118,12 +118,15 @@ fn cannon_cycle_uses_indexed_reloads_and_resets_after_ready_idle_time() {
 /// the engine's shot-delay getter with the cycle; the 3.x hook keeps the stock getter, so its cannons fire
 /// at the first numbered delay (read from the hooks, static). Native keeps the cycle.
 pub(super) fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Option<&'a sta_content::def::CannonCycleDef> {
-    use sta_content::Profile;
     weapon.cannon_cycle.as_ref().filter(|cycle| {
         let supported = if weapon.kind == WeaponKind::PointDefence {
             db.weapon_features(weapon).point_defense_cycles
         } else {
-            matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4 | Profile::Native)
+            match db.profile() {
+                Profile::FleetOps4 | Profile::Fo4 | Profile::Native => true,
+                // Armada I and II have no such key.
+                Profile::Fo3 | Profile::Sta1Classic | Profile::Sta2Classic => false,
+            }
         };
         supported && cycle.repeat_at < cycle.delays.len()
     })
@@ -305,9 +308,13 @@ impl crate::Sim {
             .iter()
             .filter_map(|u| {
                 let crew = u.crew?;
-                // Every game slows only a class whose `crewCost` is not 0 (read from the
-                // executables, static); Native keeps STA64's crew-maximum test alone.
-                if db.profile() != sta_content::Profile::Native && db.unit(u.def).is_none_or(|d| d.crew == Fixed::ZERO) {
+                let asks_the_crew_cost = match db.profile() {
+                    // Only a class whose `crewCost` is not 0 is slowed (read from the executables, static).
+                    Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+                    // Ours: the crew maximum alone.
+                    Profile::Native => false,
+                };
+                if asks_the_crew_cost && db.unit(u.def).is_none_or(|d| d.crew == Fixed::ZERO) {
                     return None;
                 }
                 let race = self.unit_race(u.id).unwrap_or("");

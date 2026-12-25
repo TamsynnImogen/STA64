@@ -23,4 +23,5 @@ fn only_armada_one_ties_these_to_the_alert() {
     assert_eq!(games(a_lower_alert_ends_the_attack), [Sta1Classic]);
     assert_eq!(games(idle_green_craft_flee), [Sta1Classic]);
     assert_eq!(games(a_guard_order_sets_red), [Sta1Classic]);
+    assert_eq!(games(a_wary_unit_returns_fire_only), [Sta1Classic]);
 }
