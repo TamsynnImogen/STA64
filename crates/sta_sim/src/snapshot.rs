@@ -198,7 +198,8 @@ pub const FORMAT_VERSION: u16 = DEV_FORMAT;
 /// The snapshot format of every development build until the first alpha (see
 /// [`FORMAT_VERSION`]): snapshots in it are told apart by their build fingerprint, not by number.
 pub const DEV_FORMAT: u16 = 128;
-/// The last numbered format, without the build fingerprint (still loads).
+/// The last numbered format, without the build fingerprint (still loads, but for a snapshot with
+/// stuck-order watch rows: their record has grown since, so it is refused as corrupt).
 pub const PRE_DEV_FORMAT: u16 = 127;
 const PRE_MINE_ARRAY_FORMAT: u16 = 126;
 const PRE_ATTITUDE_FORMAT: u16 = 125;
@@ -506,7 +507,8 @@ struct WarpRec {
     rows: Vec<(EntityId, Fixed)>,
 }
 
-/// Format 19, changed in 20: the stuck-order watch rows (`watchdog`).
+/// Format 19, changed in 20 and in the development format: the stuck-order watch rows
+/// (`watchdog`). Numbered snapshots that hold such rows no longer decode.
 #[derive(Serialize, Deserialize)]
 struct WatchRec {
     version: u8,
@@ -840,7 +842,7 @@ impl Sim {
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
-            script_paused, held_orders, groups, dying, wormhole_links, region_states, wormhole_transit,
+            script_paused, held_orders, groups, dying, gone_objects, wormhole_links, region_states, wormhole_transit,
             belts, mine_arrays, script_objects, craft_systems, script_draw,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
@@ -1063,6 +1065,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
         // Appended in the development format: what a tick leaves for the next one.
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
+        // Appended in the development format: the teams of effect objects that are gone.
+        out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1921,6 +1925,13 @@ impl Sim {
         }
         // The game clock every timed record below is kept on (`Sim::clock`).
         let clock = b.tick.checked_sub(paused_for).ok_or_else(|| SnapshotError::Corrupt("paused longer than the match".into()))?;
+        // Appended in the development format: the teams of effect objects that are gone
+        // (`combat::effect_objects::GoneObjects`).
+        let (gone_objects, rest): (Vec<(EntityId, PlayerId)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -2268,9 +2279,9 @@ impl Sim {
         if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
             return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
         }
-        // A craft in flight belongs to the neutral owner; the side it gets back is a seat.
+        // The side a craft in flight gets back is a seat. Its unit has no side, or the one a script gave it.
         let warp_ins = crate::warp_in::WarpIns::from_rows(warp_in_rows, |id, flight| {
-            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft && u.owner == crate::world::NEUTRAL)
+            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -2379,6 +2390,7 @@ impl Sim {
             held_orders,
             groups,
             dying,
+            gone_objects: Default::default(),
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             flyby_runs,
@@ -2412,6 +2424,8 @@ impl Sim {
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
+        sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
+            .ok_or_else(|| corrupt("gone effect objects"))?;
         sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;
@@ -2573,6 +2587,9 @@ mod transport_tests;
 #[cfg(test)]
 #[path = "snapshot/every_tick_tests.rs"]
 mod every_tick_tests;
+#[cfg(test)]
+#[path = "snapshot/hand_over.rs"]
+pub(crate) mod hand_over;
 #[cfg(test)]
 #[path = "snapshot/attrs_tests.rs"]
 mod attrs_tests;

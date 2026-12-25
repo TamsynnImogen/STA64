@@ -48,7 +48,7 @@ fn search_rules(profile: Profile) -> SearchRules {
 /// arrives; damage, cloak and mark are asked at the launch only.
 pub(crate) fn wanted_side(profile: Profile, weapon: &WeaponDef, mode: u32, relation: Relation) -> Condition {
     use Relation::*;
-    let missile = weapon.class.0 == "areamissile";
+    let missile = weapon.is_area_missile();
     let rules = search_rules(profile);
     let passes = if rules.asks_masks { Condition::Open } else { Condition::Take };
     let takes = |yes| if yes { Condition::Take } else { Condition::Skip };
@@ -71,7 +71,7 @@ pub(crate) fn wanted_side(profile: Profile, weapon: &WeaponDef, mode: u32, relat
 
 /// [`wanted_side`], and what the condition asks of the target itself at the launch. [`passes_over`] has the rest.
 pub(crate) fn hit_condition(db: &ContentDb, weapon: &WeaponDef, mode: u32, relation: Relation, target: &Entity) -> Condition {
-    let (rules, missile) = (search_rules(db.profile()), weapon.class.0 == "areamissile");
+    let (rules, missile) = (search_rules(db.profile()), weapon.is_area_missile());
     let wants = match mode {
         3.. if missile && rules.missile => missile_wants(mode, target),
         3..=5 if !missile && rules.cannon => !fully_cloaked(db, target),
@@ -85,7 +85,7 @@ pub(crate) fn hit_condition(db: &ContentDb, weapon: &WeaponDef, mode: u32, relat
 /// the owner's team ([`super::invalid_target`]; read from the hook, static).
 pub(crate) fn passes_over(profile: Profile, weapon: &WeaponDef, mode: u32, relation: Relation, cloak: Option<CloakState>, marked: bool) -> bool {
     let rules = search_rules(profile);
-    weapon.class.0 != "areamissile" && rules.cannon && mode >= 3
+    !weapon.is_area_missile() && rules.cannon && mode >= 3
         && (marked && relation == Relation::Enemy
             || mode <= 5 && rules.any_cloak_state && matches!(cloak, Some(CloakState::Engaging(_) | CloakState::Disengaging(_))))
 }

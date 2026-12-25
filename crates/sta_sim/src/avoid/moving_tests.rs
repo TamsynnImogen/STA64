@@ -788,8 +788,8 @@ fn a_way_round_wraps_only_the_fields_it_crosses() {
     assert!(aim.z > p.z, "aims back: {aim:?}");
 }
 
-/// Armada I content whose cruiser flies impulse 20 and warp 100, warping on legs over 100.
-fn armada_one_warp() -> Arc<ContentDb> {
+/// Armada I content whose cruiser flies impulse 20 and warp 100, warping on legs over `nearest`.
+fn armada_one_warp(nearest: i32) -> Arc<ContentDb> {
     let base = armada_one();
     let mut b = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(sta_content::Profile::Sta1Classic.features());
     for w in base.weapons() {
@@ -800,7 +800,7 @@ fn armada_one_warp() -> Arc<ContentDb> {
         if u.odf == "fx_cruiser" {
             u.movement.max_speed = Fixed::from_int(20);
             u.movement.warp_speed = Fixed::from_int(100);
-            u.movement.too_close_for_warp = Fixed::from_int(100);
+            u.movement.too_close_for_warp = Fixed::from_int(nearest);
             u.movement.heading_close_for_warp = Fixed::from_int(15);
         }
         b = b.unit(u);
@@ -813,7 +813,7 @@ fn armada_one_warp() -> Arc<ContentDb> {
 fn a1_warp_flight(map: MapDef, from: Vec3, to: Vec3) -> (Option<u32>, f64) {
     let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
-    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one_warp(), players: vec![seat], options: GameOptions::default() });
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one_warp(100), players: vec![seat], options: GameOptions::default() });
     let ship = put(&mut s, from);
     go(&mut s, &[ship], to);
     let (mut nearest, mut lost) = (gap(from, to), 0.0f64);
@@ -828,6 +828,36 @@ fn a1_warp_flight(map: MapDef, from: Vec3, to: Vec3) -> (Option<u32>, f64) {
         }
     }
     (None, lost)
+}
+
+/// The top speed of an Armada I warp cruiser, from rest, on its way to a point nearer than its warp
+/// distance with a far leg queued behind it.
+fn a1_top_speed_with_a_far_leg_queued(attacks: bool) -> f32 {
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: armada_one_warp(1000), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut s, v(0, 0));
+    let enemy = put(&mut s, v(1500, 0));
+    s.movement.set_waypoints(ship, vec![v(4000, 0)]);
+    if attacks {
+        s.weapons.set_attack(ship, enemy);
+    }
+    let u = s.units.get_mut(ship).unwrap();
+    (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(900, 0)));
+    let mut top = 0.0f32;
+    for _ in 0..600 {
+        s.step_kinematics(&[], &[], &[], &[]);
+        top = top.max(s.unit(ship).unwrap().speed.to_f32());
+    }
+    top
+}
+
+/// A leg queued behind an attack does not let the attacker go to warp near its target.
+#[test]
+fn an_armada_one_attacker_near_its_target_does_not_warp_for_a_queued_leg() {
+    let (attacker, mover) = (a1_top_speed_with_a_far_leg_queued(true), a1_top_speed_with_a_far_leg_queued(false));
+    assert!(attacker <= 21.0, "the attacker reached {attacker}, its impulse speed is 20");
+    assert!(mover > 30.0, "a craft on a long course flies it at warp, this one reached {mover}");
 }
 
 #[test]

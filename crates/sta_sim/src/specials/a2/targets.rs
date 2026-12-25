@@ -53,7 +53,7 @@ pub(super) fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation
         return false;
     }
     let decided = condition == Some(Condition::Take);
-    let cannon = w.class.0 != "areamissile";
+    let cannon = !w.is_area_missile();
     if def.planet_role.is_some() {
         // The area cannon takes a planet only with both planet keys, and then no ship (read from the executable, static).
         if decided && cannon {

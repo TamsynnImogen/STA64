@@ -29,7 +29,8 @@ pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Featu
 ///
 /// - The shooter or the target is gone, or the shooter has started to die (`dying_phase`,
 ///   #1100; a shooter that dies during the life: measured, repeated). A dying target still
-///   takes the hit (measured, repeated).
+///   takes the hit (measured, repeated). An effect object has no hull and counts as there until
+///   its life ends; its beams end with it then, as any shooter's (read from the executables, static).
 /// - The target is farther than [`BEAM_BREAK_RANGE_FACTOR`] times the weapon's range.
 ///   Both stock games check distance in three dimensions (read from the executables, static).
 ///   Armada I uses the current muzzle and selected target nodes if available.
@@ -47,12 +48,13 @@ pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Featu
 pub(super) fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &Beam) -> Option<(&'a Entity, &'a Entity)> {
     let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
     let s = units.get(b.shooter).filter(|s| !s.flags.contains(UnitFlags::DYING) && (s.hull[1] > Fixed::ZERO
-        || db.unit(s.def).is_some_and(|def| super::a1_area_cannon::is_area_hazard(db, def))))?;
+        || db.unit(s.def).is_some_and(|def| super::a1_area_cannon::is_area_hazard(db, def)
+            || super::effect_objects::is_effect_object(db.profile(), def))))?;
     let t = alive(b.target)?;
     let (start, end) = b.endpoints(s, t);
     // Both games and the FO engines (stock beam routine; read from the executable and the
     // hook, static) measure the break in 3D.
-    let distance = if db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2() {
+    let distance = if db.profile().is_original_game() {
         super::ordnance_motion::length(super::ordnance_motion::difference(end, start))
     } else {
         flat(start, end).1

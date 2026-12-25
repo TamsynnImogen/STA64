@@ -531,6 +531,7 @@ pub fn unsupported(db: &ContentDb, key: sta_core::ContentKey) -> Vec<String> {
                     }
                 }
                 None if w.a1_area_cannon.is_some() && crate::combat::a1_area_cannon::is_area_hazard(db, def) => {}
+                None if crate::combat::effect_objects::fires(db, def, w) => {}
                 None if def.class.0 == "u_ball_obj" || def.hidden => {
                     out.push(format!("{}: {} weapon (class {}) is not simulated", def.odf, w.odf, w.class.0));
                 }

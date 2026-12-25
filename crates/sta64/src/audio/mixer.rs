@@ -184,7 +184,7 @@ pub enum Fade {
 impl Fade {
     pub fn for_profile(profile: Option<sta_content::Profile>) -> Self {
         use sta_content::Profile;
-        if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) { Fade::Square } else { Fade::Inverse }
+        if profile.is_some_and(Profile::is_fleet_ops4_family) { Fade::Square } else { Fade::Inverse }
     }
 }
 
@@ -263,7 +263,7 @@ const FO4_LISTENER_HEIGHT: f32 = 0.3;
 /// view runs.
 pub fn listener_height(profile: Option<sta_content::Profile>, y: f32, preset_view: bool) -> f32 {
     use sta_content::Profile;
-    if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) && !preset_view { y * FO4_LISTENER_HEIGHT } else { y }
+    if profile.is_some_and(Profile::is_fleet_ops4_family) && !preset_view { y * FO4_LISTENER_HEIGHT } else { y }
 }
 
 /// Doppler shift: the playback rate of a positional sound from the listener's and the source's motion. Every game of

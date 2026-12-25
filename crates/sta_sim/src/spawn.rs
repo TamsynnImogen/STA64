@@ -505,6 +505,7 @@ impl Sim {
             return false;
         };
         let removed_def = removed.def;
+        self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);
         self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);

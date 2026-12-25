@@ -763,3 +763,19 @@ fn a_yard_with_an_offset_outline_repairs_a_ship_from_every_side() {
         }
     }
 }
+
+/// A ship on its way to a yard or under repair, or the yard, changes sides.
+#[test]
+fn a_ship_under_repair_or_its_yard_changes_sides() {
+    use crate::snapshot::hand_over::Scene;
+    for (what, gap) in [("on the way", 600), ("under repair", 20)] {
+        for profile in [None, Some(sta_content::Profile::Fo4)] {
+            let mut w = world(db_on(profile, |_| {}), gap);
+            let (ship, yard) = (w.ship, w.yard);
+            w.damage(ship);
+            assert!(!rejected(&w.order(vec![ship], Some(yard))));
+            let queued = |s: &Sim| s.repairs().yard_of(ship) == Some(yard);
+            Scene { what: &format!("{what}, {profile:?}"), units: &[ship, yard], state: &queued, ticks: [1, 60], after: 3 }.hand_over(w.sim);
+        }
+    }
+}

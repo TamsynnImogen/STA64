@@ -492,7 +492,7 @@ pub fn special_voice(
 }
 
 fn is_fleet_ops(profile: Profile) -> bool {
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// The line an order says, by the original engine's order handler (read from the executable,

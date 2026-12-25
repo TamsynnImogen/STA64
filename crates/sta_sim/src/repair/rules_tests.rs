@@ -73,6 +73,11 @@ fn each_game_gets_its_retreat() {
 }
 
 #[test]
+fn each_game_lets_stop_end_a_priority_repair_or_not() {
+    assert_eq!(games(stop_ends_a_priority_repair), [Fo4]);
+}
+
+#[test]
 fn each_game_keeps_downed_shields_or_not() {
     assert_eq!(games(|p| DownedShieldRules::of(p).keeps_points), ARMADA_2_FAMILY);
 }

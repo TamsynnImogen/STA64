@@ -516,6 +516,11 @@ impl State {
         self.channels.retain(|c| c.source != id && c.target != id);
     }
 
+    /// Does an effect `id` caused still run?
+    pub(crate) fn has_effect_by(&self, id: EntityId) -> bool {
+        self.effects.iter().any(|e| e.source == id)
+    }
+
     /// Ends the drones' damage over time on `id` (`nebulaType` 3, #1740): the original's
     /// `KillTimedDamageEffects` flags every timed damage effect on the craft as finished.
     /// Returns whether one was ended.

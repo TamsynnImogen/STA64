@@ -163,7 +163,10 @@ no flight control: it never moves or turns, and the file's other keys
 ignored, as in the original engine. With one, a
 physics file that leaves out `impulseSpeed`, `tooCloseToTurn` or
 `pathLeadDistance` gets the original engine's own value for each, so the craft
-moves; a negative `pathLeadDistance` counts by its size.
+moves; a negative `pathLeadDistance` counts by its size. In the Armada II family
+a ship turns to its next waypoint once it is within `pathLeadDistance` of the
+current one, or within its own radius plus ten units where that is more; in
+Armada I only `pathLeadDistance` counts.
 
 The physics file's `physics` key picks the flight control by the start of its
 value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value

@@ -226,13 +226,14 @@ impl Sim {
             if let Some((at, reach)) = first_hit(&obstacles, u.id, u.pos, d.radius, group, goal)
                 && let Some(to) = displaced(u.pos, at, reach, goal)
             {
-                moved.push((u.id, to));
+                moved.push((u.id, goal, to));
             }
         }
-        for (id, to) in moved {
+        for (id, from, to) in moved {
             // A solo follower's point is set again from its plan every tick: keep the result there.
             self.groups.move_solo_target(id, to);
             self.set_target(id, Some(to));
+            self.watchdog.goal_displaced(id, from, to);
         }
     }
 }

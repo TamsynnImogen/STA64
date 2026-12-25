@@ -50,9 +50,10 @@
 //!   speeds only).
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
+use super::rules::{DyingDrift, OrdersWithoutController};
 use crate::command::Order;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -106,6 +107,11 @@ impl Dying {
 
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
+    }
+
+    /// Is a unit dying by `id`?
+    pub(crate) fn killed_by(&self, id: EntityId) -> bool {
+        self.rows.iter().any(|(_, row)| row.by == Some(id))
     }
 
     pub(crate) fn replace_attacker(&mut self, old: EntityId, new: EntityId) {
@@ -264,22 +270,25 @@ impl Sim {
     /// order nothing ever acts on is not kept: no query reads it (the command queries read the
     /// current command, which only the controller sets). Gifts change the owner, not the unit's
     /// orders, and production orders are left as they were (their route through the controller
-    /// is not traced). In the Armada II family a mission script's cloak writes the object directly and is taken.
+    /// is not traced). What each game does with such an object: [`OrdersWithoutController`].
     pub(crate) fn order_for_the_living(&self, order: &Order, by_script: bool) -> Living {
-        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native);
-        let controlled = db.is_some()
+        let db = self.content.as_deref();
+        let refuses = match db.map_or(OrdersWithoutController::Taken, |db| OrdersWithoutController::of(db.profile())) {
+            OrdersWithoutController::Taken => false,
+            OrdersWithoutController::Refused => true,
+            OrdersWithoutController::OnlyAScriptsCloak => !(by_script && matches!(order, Order::Cloak { .. })),
+        };
+        let controlled = refuses
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
-                | Order::CancelBuild { .. } | Order::Rally { .. })
-            && !(by_script && matches!(order, Order::Cloak { .. }) && db.is_some_and(|db| db.profile().is_armada2()));
+                | Order::CancelBuild { .. } | Order::Rally { .. });
         if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
         let no_controller = |id| controlled && db.is_some_and(|db| {
             self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| crate::controller::refuses_orders(db, def))
         });
-        // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
-            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+            && db.is_some_and(|db| crate::repair::rules::stop_ends_a_priority_repair(db.profile()));
         let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
             || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
@@ -318,18 +327,17 @@ impl Sim {
                 now.push((id, by));
                 continue;
             };
-            // The hero's long phase is part of the stock dying phase in both games and in the
-            // FO engines, which keep the stock routine (read from the executable and the hook,
-            // static); only Native, which has no stock phase, leaves it out.
-            let profile = db.profile();
-            let duration = if profile == sta_content::Profile::Fo4 {
-                roots_phase_ticks(u.speed, def)
-            } else if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
-                && def.stats.is_hero == Some(true)
-            {
-                DYING_HERO_TICKS + DYING_LATE_TICKS
-            } else {
-                phase_ticks(u.speed)
+            let hero = def.stats.is_hero == Some(true);
+            let duration = match db.profile() {
+                // Read from the executable, static; not measured.
+                Profile::Fo4 => roots_phase_ticks(u.speed, def),
+                // Measured in both games, the hero's long phase read from the executables, static; the Fleet
+                // Operations hooks keep the routine (static).
+                Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => {
+                    if hero { DYING_HERO_TICKS + DYING_LATE_TICKS } else { phase_ticks(u.speed) }
+                }
+                // Ours: a hero has no phase of its own.
+                Profile::Native => phase_ticks(u.speed),
             };
             let ends = self.clock.saturating_add(duration);
             self.dying.rows.insert(id, Row { ends, by });
@@ -338,9 +346,9 @@ impl Sim {
             self.weapons.ammunition.forget_markers(id);
             u.target = None;
             u.omega = Fixed::ZERO;
-            if db.profile() != sta_content::Profile::Sta1Classic {
-                // INTERIM: dying was measured at impulse-range speeds only.
-                u.speed = u.speed.min(u.stats.max_speed);
+            match DyingDrift::of(db.profile()) {
+                DyingDrift::KeepsSpeed => {}
+                DyingDrift::CutAndDecays => u.speed = u.speed.min(u.stats.max_speed),
             }
             // Its orders end: attack, scripted job, course, mining and the stuck-order watch.
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
@@ -421,7 +429,7 @@ impl Sim {
             return;
         }
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
-        let armada_one = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+        let drift = self.content.as_deref().map_or(DyingDrift::CutAndDecays, |db| DyingDrift::of(db.profile()));
         let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
@@ -429,10 +437,9 @@ impl Sim {
             let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft || u.mobile_station) else { continue };
             let previous = u.pos;
             u.omega = Fixed::ZERO;
-            if armada_one {
-                self.black_hole_drift.coast_a1(u);
-            } else {
-                crate::kinematics::coast(u);
+            match drift {
+                DyingDrift::KeepsSpeed => self.black_hole_drift.coast_a1(u),
+                DyingDrift::CutAndDecays => crate::kinematics::coast(u),
             }
             if self.confinement.is_active() && u.pos != previous {
                 crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, dock);

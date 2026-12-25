@@ -122,6 +122,8 @@ pub struct HudState {
     /// A build waiting for a site.
     pub placing: Option<Armed>,
     pub targeting: Option<TargetMode>,
+    /// The weapon an armed [`TargetMode::Special`] aims ([`HudState::hold_aimed_weapon`]).
+    aimed_weapon: Option<ContentKey>,
     /// The armed pick came from a command key: on the next frame it gives its order at once when the object under
     /// the cursor is one the command takes ([`stock::key_executes_at_once`]), else it waits for a click.
     key_pick: bool,
@@ -138,11 +140,49 @@ pub struct HudState {
 }
 
 impl HudState {
+    /// Arms the pick `mode`, in place of any placement. `key_pick` as in the field.
+    fn aim(&mut self, feed: &HudFeed, mode: TargetMode, key_pick: bool) {
+        self.placing = None;
+        self.targeting = Some(mode);
+        self.key_pick = key_pick;
+        self.aimed_weapon = match mode {
+            TargetMode::Special(place) => aimed_weapon(feed, place),
+            _ => None,
+        };
+    }
+
+    /// Keeps an armed special pick on the weapon it was armed with. The palette places of the
+    /// Armada II family follow the weapons the selection has, so when a given weapon leaves its
+    /// craft, another one can come to its place: the pick moves with its weapon, as a held order
+    /// does, or ends when no selected craft has that weapon any more.
+    fn hold_aimed_weapon(&mut self, feed: &HudFeed) {
+        let (Some(TargetMode::Special(place)), Some(key)) = (self.targeting, self.aimed_weapon) else { return };
+        let Some(db) = feed.content.as_deref() else { return };
+        let Some(weapon) = db.weapon(key) else { return };
+        let mut places = commands::palette_specials(feed);
+        places.retain(|s| db.weapon(s.weapon).is_some_and(|w| commands::same_mode(db, w, weapon)));
+        if places.iter().any(|s| s.key == place) {
+            return;
+        }
+        self.targeting = places.first().map(|s| TargetMode::Special(s.key));
+        if self.targeting.is_none() {
+            (self.aimed_weapon, self.key_pick) = (None, false);
+        }
+    }
+
     /// Wait for a site for `what`, in place of any armed pick or placement.
     fn arm_placement(&mut self, builder: EntityId, what: ContentKey, odf: String) {
         self.targeting = None;
         self.placing = Some(Armed { turns: 0, builder, what, odf });
     }
+}
+
+/// The weapon of the palette place `place` where a craft can lose a special while others stay (Armada II family);
+/// elsewhere `None`: a place is a class's own slot.
+fn aimed_weapon(feed: &HudFeed, place: u8) -> Option<ContentKey> {
+    let weapon = commands::palette_specials(feed).into_iter().find(|s| s.key == place)?.weapon;
+    // `weapon_special` finds a craft's weapon by its key in that family only.
+    special_hotkeys::weapon_special(feed, weapon).map(|s| s.weapon)
 }
 
 /// Marks a feed written by someone else (the frame runs): [`feed_from_link`] leaves it alone.
@@ -654,7 +694,8 @@ fn press(
                 issue_command(order, &mut queue, &mut issued, &mut targets);
             }
             Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, act), *mode) => {
-                arm_order(&mut state, &mut notices, *mode);
+                state.aim(&feed, *mode, false);
+                say_armed(&mut notices, *mode);
             }
             Act::Target(TargetMode::Transport) => {
                 // Greyed button pressed (or the selection changed): say why nothing was armed.
@@ -776,9 +817,7 @@ fn press(
                 }
                 Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode)), mode) => {
                     // The pick is armed quietly: `place_on_click` gives the order at once or announces the pick.
-                    state.placing = None;
-                    state.targeting = Some(mode);
-                    state.key_pick = true;
+                    state.aim(&feed, mode, true);
                     gave = true;
                 }
                 // A held pair's later frame that cannot re-arm its pick does nothing.
@@ -865,8 +904,7 @@ fn press(
                     }
                 }
                 special_hotkeys::SpecialHotkey::Pick(mode) => {
-                    state.targeting = Some(mode);
-                    state.key_pick = true;
+                    state.aim(&feed, mode, true);
                 }
             }
         }
@@ -900,9 +938,7 @@ fn press(
             if clicked_rail_position == Some(position) { continue; }
             match button.act {
                 Act::Target(mode) => {
-                    state.placing = None;
-                    state.targeting = Some(mode);
-                    state.key_pick = false;
+                    state.aim(&feed, mode, false);
                 }
                 act => for order in model::press_commands(&feed, &act) {
                     issue_command(order, &mut queue, &mut issued, &mut targets);
@@ -912,10 +948,8 @@ fn press(
     }
 }
 
-fn arm_order(state: &mut HudState, notices: &mut MessageWriter<Notice>, mode: TargetMode) {
-    state.placing = None;
-    state.targeting = Some(mode);
-    state.key_pick = false;
+/// Says what the armed pick waits for.
+fn say_armed(notices: &mut MessageWriter<Notice>, mode: TargetMode) {
     let text = match mode {
         TargetMode::Repair => tr("Repair: click a repair yard, or click empty space to choose a yard"),
         TargetMode::HeroTransport => tr("Click a destination for special transport"),
@@ -1000,6 +1034,7 @@ fn place_on_click(
         state.key_pick = false;
         return;
     }
+    state.hold_aimed_weapon(&feed);
     if let Some(mode) = state.targeting {
         let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
         if !target_mode_available(&feed, mode) {
@@ -1019,7 +1054,7 @@ fn place_on_click(
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
                 return;
             }
-            arm_order(&mut state, &mut notices, mode);
+            say_armed(&mut notices, mode);
         }
         // The waypoint key let go: the patrol loops the points laid.
         if !laying && !state.waypoints.is_empty() {
@@ -1190,6 +1225,7 @@ fn armed_from_minimap(
         return;
     }
     let plain = keys.as_deref().is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db);
+    state.hold_aimed_weapon(&feed);
     for at in points {
         if let Some(mode) = state.targeting {
             let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));

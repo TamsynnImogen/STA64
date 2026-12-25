@@ -106,6 +106,10 @@ pub struct WorldView {
     pub cease_fire_until: Tick,
     #[serde(default)]
     pub refit_log: Vec<RefitRecord>,
+    /// The teams of effect objects that are gone while a shot, an effect or a dying victim still names them, ascending
+    /// id: whose kill it is.
+    #[serde(default)]
+    pub gone_objects: Vec<(EntityId, PlayerId)>,
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
@@ -638,6 +642,12 @@ impl WorldView {
 
     pub fn unit(&self, id: EntityId) -> Option<&UnitView> {
         self.units.binary_search_by_key(&id, |u| u.id).ok().map(|i| &self.units[i])
+    }
+
+    /// The team of `id`, also of an effect object that is gone while something of it still destroys units.
+    pub fn owner_of(&self, id: EntityId) -> Option<PlayerId> {
+        self.unit(id).map(|u| u.owner)
+            .or_else(|| self.gone_objects.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.gone_objects[i].1))
     }
 
     /// The name the simulation drew for the craft from its class's `possibleCraftNames`.

@@ -67,7 +67,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] explosion (1): `explSound` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] explosion (1): `blameTheExploder` (done: read for the self-destruct and latinum rings; the last-attacker credit stays in docs/todo/odf-roots-explosions.md)
 - [ ] [A1 A2] Ion storm `damageValue`: check that the Armada I storm follows the whole-number rule read for Armada II, and regrade.
-- [ ] [A1 A2] utritium ball (1): `damageValue`
+- [x] [A1 A2] utritium ball (1): `damageValue` (no effect in any game)
 - [x] [A1 A2] research station (1): `podHardpoints` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2] Reserved and secondary research pod slots: list what keeps A2 partial (the key files do not say) and close it.
 - [ ] [A2] `isToggle` on any other command: which buttons count as active is not measured; STA64 presses as usual (interim).

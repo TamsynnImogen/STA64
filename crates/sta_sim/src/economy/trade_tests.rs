@@ -513,3 +513,14 @@ fn roots_sends_a_cargo_ship_back_to_its_route_after_a_gate() {
         assert_eq!(target == Some(goal), !trades, "{profile:?}: {target:?}");
     }
 }
+
+/// A cargo ship on its way or at a dock, or a station of its route, changes sides.
+#[test]
+fn a_trading_ship_or_its_station_changes_sides() {
+    let (mut sim, _, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 100);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    let docked = |s: &Sim| s.economy.traders.get(ship).is_some_and(|t| t.dock.is_some_and(|d| d.phase.is_some()));
+    crate::snapshot::hand_over::Scene { what: "trade", units: &[ship, home, away], state: &docked, ticks: [1800, 60], after: 3 }.hand_over(sim);
+}

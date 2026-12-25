@@ -512,7 +512,7 @@ impl Report {
                     seat.fleet[group].lost += 1;
                     seat.classes.entry(listed).or_default().lost += 1;
                     let victim = before.players.iter().find(|p| p.id == owner);
-                    let attacker = by.and_then(|id| before.unit(id).or_else(|| view.unit(id))).map(|u| u.owner)
+                    let attacker = by.and_then(|id| before.owner_of(id).or_else(|| view.owner_of(id)))
                         .filter(|&killer| killer != owner && self.players.contains_key(&killer))
                         .filter(|&owner| victim.is_some_and(|victim| {
                             before.players.iter().find(|p| p.id == owner).is_some_and(|p| p.team != victim.team)
@@ -522,7 +522,9 @@ impl Report {
                         seat.fleet[group].killed += 1;
                     }
                     if let Some(attacker) = attacker {
-                        let killer = by.and_then(|id| self.listed_class(id).or_else(|| def_of(before, view, id)));
+                        // An effect object's kill is its team's alone: it is no class of the lists.
+                        let killer = by.and_then(|id| self.listed_class(id).or_else(|| def_of(before, view, id)))
+                            .filter(|&def| bucket(db, def).is_some());
                         if let Some(killer) = killer {
                             self.name_def(db, killer);
                             if let Some(seat) = self.players.get_mut(&attacker) {
