@@ -113,7 +113,7 @@ fn entry(name: &str, refusal: Option<&str>) -> Entry {
 
 #[test]
 fn every_screen_fits_three_window_shapes() {
-    use crate::frontend::screens::stock::layout::fit_box;
+    use crate::ui::shell_layout::fit_box;
     let mut shapes: Vec<(&str, Vec2, f32)> = Vec::new();
     for (name, w, h) in WINDOWS {
         let mut app = bare(w, h);

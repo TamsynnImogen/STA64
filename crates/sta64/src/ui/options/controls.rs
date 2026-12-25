@@ -6,7 +6,6 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
 use crate::app::AppState;
-use crate::frontend::screens::{OptionsPage, Screen};
 use crate::input::input_map::StopControls;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{tr, trf};
@@ -32,6 +31,11 @@ pub struct ControlsDraft {
 /// field updates the draft without destroying the focused field each frame.
 #[derive(Resource, Default)]
 pub struct ControlsRender(pub u64);
+
+/// The front end shows its Controls page. The front end inserts it when that screen opens and removes it when
+/// it closes.
+#[derive(Resource)]
+pub struct ControlsPageOpen;
 
 impl ControlsDraft {
     /// The keys that give `action`: the bound ones, or the input map's for a stop the player has not rebound.
@@ -154,7 +158,7 @@ pub fn update(
     mut clicks: MessageReader<ButtonClicked>,
     acts: Query<&ControlsAct>,
     fields: Query<(&BindingField, &TextField)>,
-    screen: Option<Res<State<Screen>>>,
+    page: Option<Res<ControlsPageOpen>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
     state: Res<State<AppState>>,
     mut draft: ResMut<ControlsDraft>,
@@ -165,9 +169,7 @@ pub fn update(
     profile: Option<Res<crate::ui::profile::UiProfile>>,
 ) {
     let open = match state.get() {
-        AppState::FrontEnd => screen
-            .as_deref()
-            .is_some_and(|s| *s.get() == Screen::SettingsPage(OptionsPage::Controls)),
+        AppState::FrontEnd => page.is_some(),
         AppState::InGame => menu
             .as_deref()
             .is_some_and(|m| m.open && m.page == crate::ui::ingame_menu::MenuPage::Options),

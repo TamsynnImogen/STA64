@@ -9,7 +9,7 @@
 //! back one step). The top-right icon row of UI-20 opens it by writing [`OpenInGameMenu`].
 //!
 //! - **Resume** closes it. **Options** shows the front end's options panel
-//!   ([`options_body`](crate::frontend::screens::stock::options_body)): the same sliders and
+//!   ([`options_body`](crate::ui::options::options_body)): the same sliders and
 //!   toggles, written to the same [`Settings`] resource that UI-29 saves, so a change persists.
 //!   **Diagnostics** previews warnings and gives the disk report path.
 //!   **Exit to main menu** asks, then writes [`LeaveMatch`]; **Quit to desktop** asks, then
@@ -62,8 +62,9 @@ use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
 use crate::diagnostics::Diagnostics;
 use crate::shared::settings::Settings;
-use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox};
-use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
+use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{Strings, tr};
@@ -458,8 +459,8 @@ fn panel(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlaySty
 struct Parts<'a> {
     theme: &'a Theme,
     settings: &'a Settings,
-    controls: &'a stock::controls::ControlsDraft,
-    graphics: Option<&'a stock::GraphicsInfo>,
+    controls: &'a options::controls::ControlsDraft,
+    graphics: Option<&'a options::GraphicsInfo>,
     strings: Option<&'a Strings>,
     tab: usize,
     mission: bool,
@@ -544,7 +545,7 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                 MenuPage::Options => {
                     panel(p, t, MenuSlot::OptionsPanel, b, style, parts.options_bg.clone().filter(|_| style == OverlayStyle::Armada1));
                     title(p, t, MenuSlot::OptionsTitle, b, style, &caption(parts.strings, "options", "Options"));
-                    stock::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
+                    options::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
                     button(p, t, MenuSlot::OptionsBack, b, style, &tr("Back"), MenuAct::Back);
                 }
                 MenuPage::Diagnostics => {
@@ -616,16 +617,16 @@ fn rebuild(
     theme: Res<Theme>,
     stock_box: Res<StockBox>,
     settings: Res<Settings>,
-    graphics: Option<Res<stock::GraphicsInfo>>,
+    graphics: Option<Res<options::GraphicsInfo>>,
     tab: Res<OptionsTab>,
-    controls: Res<stock::controls::ControlsDraft>,
-    controls_render: Res<stock::controls::ControlsRender>,
+    controls: Res<options::controls::ControlsDraft>,
+    controls_render: Res<options::controls::ControlsRender>,
     strings: Option<Res<Strings>>,
     mission: Option<Res<crate::game::mission_host::MissionRun>>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     (availability, net, admirals_log): (Option<Res<crate::save::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
-    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<crate::frontend::screens::ScreensCamera>>),
+    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<ScreensCamera>>),
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
     if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || camera.as_ref().is_some_and(|c| c.is_changed()) || report_changed) {
@@ -858,8 +859,8 @@ impl Plugin for InGameMenuPlugin {
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
         }
-        if !app.is_plugin_added::<crate::frontend::screens::SettingsControlsPlugin>() {
-            app.add_plugins(crate::frontend::screens::SettingsControlsPlugin);
+        if !app.is_plugin_added::<SettingsControlsPlugin>() {
+            app.add_plugins(SettingsControlsPlugin);
         }
         let ingame = in_state(AppState::InGame);
         app.init_resource::<InGameMenu>()
@@ -881,7 +882,7 @@ impl Plugin for InGameMenuPlugin {
                 Update,
                 (
                     // The options panel's widgets, as the front end's screens run them (`on_settings` runs in a match too).
-                    (stock::track_box, stock::track_tab, rebuild.after(stock::controls::update), crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
+                    (track_box, options::track_tab, rebuild.after(options::controls::update), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
                 )
                     .in_set(GameSet::Ui),
             )

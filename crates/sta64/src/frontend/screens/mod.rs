@@ -37,10 +37,14 @@ pub(crate) mod view;
 pub use crate::frontend::lobby::{LobbyPlugin, MpFields, Multiplayer, NetGameReady, NetLaunch};
 pub use data::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, ActiveMod, Browse, MAX_SEATS, MapEntry, ModEntry, ModLaunchOptions, SKIRMISH_AI, ScreenData, Seat, SeatControl, SelectedMod, SettingKey, Settings, SetupDraft, SetupFog, WindowSize};
 pub use view::{Act, ScreenRoot};
+// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
+pub use crate::ui::options::OptionsPage;
+pub use crate::ui::shell_layout::ScreensCamera;
 
 use crate::app::{AppState, GameSet};
 use crate::ui::theme::{ButtonClicked, CheckboxChanged, DropdownChanged, ListSelected, SliderChanged, ThemePlugin, ToggleChanged};
-use view::{EditorMapList, MapList, ModList, ScrollBox, SettingSlider, SettingToggle};
+use crate::ui::options::{SettingsControlsPlugin, on_settings, read_graphics_info};
+use view::{EditorMapList, MapList, ModList, ScrollBox};
 
 /// The screen shown in `AppState::FrontEnd`.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -72,28 +76,6 @@ pub enum Screen {
     JoinGame,
     /// The room: seat table, chat, launch (UI-11).
     Lobby,
-}
-
-/// The pages opened from frontend Options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OptionsPage {
-    Sound,
-    Game,
-    Graphics,
-    Controls,
-}
-
-impl OptionsPage {
-    pub(crate) const ALL: [Self; 4] = [Self::Sound, Self::Game, Self::Graphics, Self::Controls];
-
-    pub(crate) fn title(self) -> String {
-        crate::ui::i18n::tr(match self {
-            Self::Sound => "Sound",
-            Self::Game => "Game",
-            Self::Graphics => "Graphics",
-            Self::Controls => "Controls",
-        })
-    }
 }
 
 /// The screen map select returns to: Game Setup for Instant Action, the lobby for a host
@@ -175,36 +157,7 @@ impl Default for ScreensConfig {
     }
 }
 
-/// The camera the screens are drawn by, when the host's is not the default.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct ScreensCamera(pub Entity);
-
 pub struct ScreensPlugin;
-
-/// Shared by the front end and a directly launched match's Options panel.
-pub(crate) struct SettingsControlsPlugin;
-
-impl Plugin for SettingsControlsPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Settings>()
-            .init_resource::<crate::input::keys::KeyBindings>()
-            .init_resource::<stock::controls::ControlsDraft>()
-            .init_resource::<stock::controls::ControlsRender>()
-            .init_resource::<crate::ui::profile::UiPreference>()
-            .init_resource::<stock::GraphicsInfo>()
-            .add_message::<crate::ui::graphics::GraphicsEdited>()
-            .add_systems(Update, stock::read_graphics_info.before(on_settings))
-            .add_systems(Update, stock::controls::update.in_set(GameSet::Ui).before(on_settings))
-            .add_systems(Update, stock::paint_graphics_checks.after(crate::ui::theme::WidgetPaint))
-            .add_systems(Update, on_settings.in_set(GameSet::Ui)
-                // A volume moved in this frame is heard from the next one.
-                .after_weak(crate::ui::ingame_menu::apply_volumes)
-                // A dragged slider sets its value in the same frame.
-                .after_weak(crate::ui::theme::drive_sliders)
-                .before(crate::ui::profile::ProfileSync)
-                .run_if(in_state(AppState::FrontEnd).xor(in_state(AppState::InGame))));
-    }
-}
 
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
@@ -248,13 +201,16 @@ impl Plugin for ScreensPlugin {
             .add_plugins(crate::frontend::lobby::LobbyPlugin)
             .add_systems(Startup, make_draft)
             .add_systems(OnEnter(AppState::FrontEnd), enter_front_end)
+            .add_systems(OnEnter(Screen::SettingsPage(OptionsPage::Controls)), stock::open_controls)
+            .add_systems(OnExit(Screen::SettingsPage(OptionsPage::Controls)), stock::close_controls)
+            .add_systems(Update, stock::offer_team_colors.before(read_graphics_info))
             .add_systems(OnEnter(Screen::MapSelect), open_list)
             .add_systems(OnEnter(Screen::ModSelect), open_list)
             .add_message::<crate::editor::OpenMap>()
             .add_systems(OnEnter(Screen::MapEditorPicker), (open_list, load_editor_maps).chain())
             .add_systems(
                 Update,
-                (fit_scale, stock::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, 
+                (fit_scale, crate::ui::shell_layout::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, 
                     // A field gets its focus back after the kit handled this frame's keys.
                     crate::frontend::lobby::restore_focus.after_weak(crate::ui::theme::KitSet)).chain())
                     .chain()
@@ -702,66 +658,6 @@ fn on_lists(mut picks: MessageReader<ListSelected>, maps: Query<(), With<MapList
             browse.mod_row = p.index;
         } else if editor_maps.contains(p.list) {
             picker.selected = p.index;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn on_settings(
-    mut sliders: MessageReader<SliderChanged>,
-    mut toggles: MessageReader<ToggleChanged>,
-    mut dropdowns: MessageReader<DropdownChanged>,
-    mut checks: MessageReader<CheckboxChanged>,
-    mut graphics_edits: MessageWriter<crate::ui::graphics::GraphicsEdited>,
-    slider_keys: Query<&SettingSlider>,
-    toggle_keys: Query<&SettingToggle>,
-    window_size_fields: Query<(), With<view::WindowSizeSelect>>,
-    msaa_fields: Query<(), With<view::MsaaSelect>>,
-    hud_fit_fields: Query<(), With<view::HudFitSelect>>,
-    render_scale_fields: Query<(), With<view::RenderScaleSelect>>,
-    windowed_fields: Query<(), With<view::WindowedMode>>,
-    mut settings: ResMut<Settings>,
-    mut ui_preference: ResMut<crate::ui::profile::UiPreference>,
-) {
-    for c in sliders.read() {
-        if let Ok(k) = slider_keys.get(c.entity) {
-            settings.set_number(k.0, c.value);
-        }
-    }
-    for c in toggles.read() {
-        if let Ok(k) = toggle_keys.get(c.entity) {
-            settings.set_flag(k.0, c.on);
-            graphics_edits.write(crate::ui::graphics::GraphicsEdited(k.0));
-            if k.0 == SettingKey::LcarsUi {
-                ui_preference.lcars = c.on;
-            }
-        }
-    }
-    for c in checks.read() {
-        if windowed_fields.contains(c.entity) {
-            settings.fullscreen = !c.on;
-        } else if let Ok(k) = toggle_keys.get(c.entity) {
-            settings.set_flag(k.0, c.on);
-            graphics_edits.write(crate::ui::graphics::GraphicsEdited(k.0));
-            if k.0 == SettingKey::LcarsUi {
-                ui_preference.lcars = c.on;
-            }
-        }
-    }
-    for c in dropdowns.read() {
-        if msaa_fields.contains(c.entity) && let Some(choice) = [None, Some(1), Some(2), Some(4)].get(c.index) {
-            settings.msaa = *choice;
-        }
-        if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
-            settings.hud_fit = fit;
-        }
-        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
-            settings.render_scale = scale;
-        }
-        if window_size_fields.get(c.entity).is_ok()
-            && let Some(&size) = WindowSize::ALL.get(c.index)
-        {
-            settings.window_size = size;
         }
     }
 }
