@@ -3695,6 +3695,32 @@ fn a_ram_strikes_at_its_weapons_reach() {
     }
 }
 
+/// A ram whose target is in reach but outside the weapon's fire arc keeps running, and strikes once it has turned.
+#[test]
+fn a_ram_runs_on_while_its_target_is_outside_the_fire_arc() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let kind = FleetSpecialKind::Ram { probability: Fixed::ONE };
+        let mut ram = special("ram", A2Effect::FleetOps(FleetSpecial { kind, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO }), A2Target::Entity, true);
+        ram.custom_arc = Some(sta_content::fire_arcs::CustomArc::new(0.0, 0.0, 40.0, 180.0, false));
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["ram"])).unit(ship("target", &[])).weapon(ram).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 900);
+        assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Entity(target))])), "{profile:?}");
+        // The target jumps to the ship's side, well within the reach of 200.
+        let at = sim.unit(caster).unwrap().pos;
+        sim.unit_mut(target).unwrap().pos = Vec3 { z: at.z + fixed(170), ..at };
+        sim.step(&[]);
+        assert!(sim.unit(caster).is_some() && sim.specials.has_fleet_ram(), "{profile:?}: the run goes on");
+        for _ in 0..600 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(caster).is_none(), "{profile:?}: the ram struck once it had turned");
+    }
+}
+
 /// A transwarp drive that is ready but out of reach closes in too, then jumps; a ready ram starts its
 /// run at once from any distance.
 #[test]
