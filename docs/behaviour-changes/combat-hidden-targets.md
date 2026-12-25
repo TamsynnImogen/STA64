@@ -4,7 +4,7 @@ Profiles: Fo3, FleetOps4, Fo4; the planner row also Sta2Classic. Evidence grade:
 
 | key / rule | before (STA64) | after |
 |---|---|---|
-| `hitMode` 1 to 6 on a cannon that searches its own targets | Passed over a target whose class sets `hidden = 1` | Takes it; `validTargets` still decides, and `hitMode` 0 still passes over it |
+| `hitMode` 1 to 6 on a cannon that searches its own targets | Passed over a target whose class sets `hidden = 1` or `ignoredAsTarget = 1` | Takes it; `validTargets` still decides, and `hitMode` 0 still passes over it |
 | A map's resource marker whose `replaceweapon` makes more than the moon (mode 0, `replacement1class0` and on) | Only the moon was placed | The further objects are placed too, at their offset, without an owner |
 | An effect object (class `u_ball_obj`) with a `replaceweapon` that acts by `replacementInstant*` | Did nothing, because the object has no hull and counted as dead | Builds its classes, as on any other object. **What you notice:** in Roots the ships such an effect calls in arrive |
 | Roots: the moons at the start of a match | Unexplored until a ship came near | A human or idle seat has them explored within the first seconds. For a computer seat the mod places short-lived hidden craft of its own around every moon instead |

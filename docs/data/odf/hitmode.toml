@@ -7,6 +7,6 @@ purpose = "Which relations the weapon may pick as targets (0 default through 6 o
 
 [support]
 status = { FO3 = "partial", FO4 = "partial", Roots = "yes" }
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to the cannon of a craft or an effect object. Mode 0 is the engine's valid-target test, a mission's target ban and the not-a-target mark included. Modes 1 to 6 ask neither the owner's sight nor a hiding nebula (read from the hooks, static). Limit in Fleet Operations 3.x and 4: an effect object's weapon whose ordnance STA64 does not know (a shield or energy emitter, a psionic disruptor) fires nothing (#2573). Modes 1 to 6 do not ask whether the target's class sets hidden = 1, mode 0 does (read from the hooks, static)."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to the cannon of a craft or an effect object. Mode 0 is the engine's valid-target test, a mission's target ban and the not-a-target mark included. Modes 1 to 6 ask neither the owner's sight nor a hiding nebula (read from the hooks, static). Limit in Fleet Operations 3.x and 4: an effect object's weapon whose ordnance STA64 does not know (a shield or energy emitter, a psionic disruptor) fires nothing (#2573). Modes 1 to 6 do not ask whether the target's class sets hidden = 1 or ignoredAsTarget = 1, mode 0 does (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
