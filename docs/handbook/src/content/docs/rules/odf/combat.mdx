@@ -981,13 +981,17 @@ mode below 2 lets a negative `rangeFactor` of a weapon enhancer on the shooter
 raise the chance by its size, and subtracts sensor interference; 2 or more
 apply neither. In Roots a chance of one or more always hits.
 
+Sensor scramblers (`affectorType = 2`) over the same craft do not add up. Only
+one counts, and not the strongest: the first one switched on.
+
 A special weapon fired at an object asks the same roll when its launcher is a
 `cannon`, a `launcher` or, in the Fleet Operations profiles, a `cannonimp`,
 whether a player or the computer orders it. It makes no difference whose craft
 the target is, so a repair or a shield recharge can miss an own craft too. A
 miss spends the energy and the reload, and the shot flies past. A shot at a
-point, a toggled weapon, an area launcher and the other special classes ask no
-roll. Leave `hitChance` out, or set it high enough for a sensor scrambler and
+point, a toggled weapon and the other special classes ask no roll. An area
+launcher (`areacannon`, `areamissile`) never asks one, special or not: its shots
+always hit, a sensor scrambler over the target or not. Leave `hitChance` out, or set it high enough for a sensor scrambler and
 the speed terms, for a special that must always hit.
 
 The speed terms use the craft's speed as a share of its top speed. A craft

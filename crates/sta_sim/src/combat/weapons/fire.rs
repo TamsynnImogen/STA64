@@ -687,8 +687,8 @@ impl Weapons {
         let misses = |rng: &mut Rng| super::hit_roll::shot_misses(db, specials, units, teams, subsystems, tick, u, w, t, enhancer, rng);
         // Most ordnance with an effect of its own acts at its target in its first update: it does not fly, hits nothing
         // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the
-        // executables, static). An area launcher asks no hit roll for it, a `cannonimp` does except at a stored point
-        // (read from the hooks, static). A moon or a wreck a cannon finds for its energy is a target like any other.
+        // executables, static). A `cannonimp` asks the hit roll for it except at a stored point (read from the hooks,
+        // static). A moon or a wreck a cannon finds for its energy is a target like any other.
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
                 self.landings.push(Landed::new(u, w, Landing::On(t.id)));
@@ -706,7 +706,8 @@ impl Weapons {
         let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
         });
-        if misses(rng) {
+        // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
+        if !w.area_launcher && misses(rng) {
             // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
             events.extend(shot_nodes(None));
             return;
