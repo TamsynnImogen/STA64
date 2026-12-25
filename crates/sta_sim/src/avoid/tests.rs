@@ -514,6 +514,27 @@ fn an_attacker_with_legs_queued_does_not_pass_its_approach_point() {
     assert!(speed_at_a_point_at_a_field(600, &[v(1500, 4500)], true) < 76.0);
 }
 
+/// In open space too: an attacker does not turn to a queued leg near its approach point, it flies
+/// straight there and stops.
+#[test]
+fn an_attacker_with_legs_queued_stops_at_its_approach_point() {
+    let mut sim = sim_with(Vec::new(), wide_ships());
+    let id = put(&mut sim, "craft", 1, v(0, 0));
+    let enemy = put(&mut sim, "craft", 1, v(3000, 0));
+    sim.movement.set_waypoints(id, vec![v(1500, 3000)]);
+    sim.weapons.set_attack(id, enemy);
+    let point = v(1500, 0);
+    let u = sim.units.get_mut(id).unwrap();
+    (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(point));
+    for tick in 0..2000 {
+        sim.step_kinematics(&[], &[], &[], &[]);
+        let u = sim.unit(id).unwrap();
+        assert!(u.pos.z.abs() < Fixed::from_int(5), "tick {tick}: turned to its queued leg at {:?}", u.pos);
+    }
+    let u = sim.unit(id).unwrap();
+    assert!(gap(u.pos, point) <= 60.0 && u.speed < Fixed::ONE, "at {:?}, speed {:?}", u.pos, u.speed);
+}
+
 /// Whatever a player orders across and into a field of obstacles, the order
 /// ends (arrival, or the sim ending it) within a bound: a craft never keeps a
 /// move order it makes no progress on. Own deterministic generator, so the

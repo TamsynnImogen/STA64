@@ -743,13 +743,15 @@ impl Sim {
             // A detour point is no waypoint of the course: within its lead distance the craft would
             // already steer at the next leg, through the solid it goes round.
             let on_detour = detoured.binary_search_by_key(&u.id, |d| d.0).is_ok();
+            // An attacker's legs wait until its attack ends: it flies to its approach point and stops.
+            let legs_wait = on_detour || self.weapons.attack_of(u.id).is_some();
             let queued = match self.movement.course(u.id) {
-                Some(c) if flows && !on_detour => c.waypoints.as_slice(),
+                Some(c) if flows && !legs_wait => c.waypoints.as_slice(),
                 _ => &[],
             };
             let waypoint = model.waypoint_radius(&u.stats, db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
             // The length of its course still decides whether Armada I flies it at warp.
-            let end = if on_detour { self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()) } else { None };
+            let end = if legs_wait { self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()) } else { None };
             let previous = u.pos;
             let target = u.target;
             let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
