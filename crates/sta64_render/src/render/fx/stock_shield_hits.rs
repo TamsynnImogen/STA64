@@ -1188,3 +1188,5 @@ impl Plugin for StockShieldHitsPlugin {
 #[cfg(test)]
 #[path = "stock_shield_hits_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod rules_tests;
