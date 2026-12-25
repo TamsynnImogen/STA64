@@ -1,4 +1,4 @@
-# PR #0: Mining and colonizing measure by the class radius
+# PR #2826: Mining and colonizing measure by the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 took the model's unpadded bounding circle at resources and planets. It can be larger or smaller than that circle, and an object without a mesh has none.
 
