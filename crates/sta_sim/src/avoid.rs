@@ -758,13 +758,18 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
 }
 
+/// The shape the Armada II family measures `d` by; no other game has it.
+fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option<sta_content::def::ShieldGeometry> {
+    d.shield_geometry.filter(|_| db.profile().is_armada2())
+}
+
 /// Where the engine keeps `e`: the Armada II family's object position is the middle of the shape the class radius is
 /// measured about ([`sta_content::def::ShieldGeometry::centre`], turned with the object; read from the executable,
 /// static), off [`Entity::pos`] by the shape's own offset. Another game, or a class without that shape: `pos`.
 ///
 /// [`Entity::pos`]: crate::world::Entity::pos
 pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entity) -> Vec3 {
-    let shape = db.profile().is_armada2().then(|| db.unit(e.def)).flatten().and_then(|d| d.shield_geometry);
+    let shape = db.unit(e.def).and_then(|d| shield_shape(db, d));
     let heading = if e.heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { e.heading };
     shape.map_or(e.pos, |shape| {
         let offset = crate::group::rotate_offset(shape.centre, heading);
@@ -803,8 +808,8 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
 /// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
-    let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())
-        .then_some(d.shield_geometry)
+    let outline = (e.kind == EntityKind::Station)
+        .then(|| shield_shape(db, d))
         .flatten()
         .and_then(|shield| station_outline(shield, e.pos, e.heading));
     if let Some(ellipse) = outline {

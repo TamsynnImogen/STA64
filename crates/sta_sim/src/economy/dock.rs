@@ -82,7 +82,7 @@ impl Berth {
             heading: self.heading,
             point: self.pos,
         };
-        Some(if db.profile().is_armada2() { frame.clear_of_station(db, station, craft) } else { frame })
+        Some(if self.approach == BerthApproach::GuidedToNode { frame.clear_of_station(db, station, craft) } else { frame })
     }
 
     pub(super) fn waiting_point(&self, waiting_span: Fixed) -> Vec3 {

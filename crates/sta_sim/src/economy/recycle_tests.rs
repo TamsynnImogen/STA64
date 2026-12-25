@@ -704,6 +704,6 @@ fn the_gap_to_a_station_is_measured_from_its_outlines_middle() {
     for (z, gap) in [(1000, 1060 - 245), (-1000, 940 - 245)] {
         let w = world(Arc::clone(&d), z);
         let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
-        assert!((crate::avoid::station_gap(&d, ship, yard) - Fixed::from_int(gap)).abs() < Fixed::from_f64(0.01), "{z}");
+        assert!((crate::avoid::surface_gap(&d, ship, yard) - Fixed::from_int(gap)).abs() < Fixed::from_f64(0.01), "{z}");
     }
 }
