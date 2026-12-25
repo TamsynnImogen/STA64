@@ -20,9 +20,10 @@ use crate::render::space;
 use crate::render::textures::Loader;
 use bevy::asset::{embedded_asset, AssetPath};
 use bevy::camera::primitives::MeshAabb;
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::{MeshVertexBufferLayoutRef, VertexAttributeValues};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 
 const SUN: f32 = 1.2;
@@ -172,6 +173,20 @@ impl Material for PlanetMaterial {
             z if z > 1.5 => 2.0,
             _ => 0.0,
         }
+    }
+    /// Tells the shader which layers are opaque: those write alpha 1, not their texture's (see `planet.wesl`).
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_OPAQUE
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("OPAQUE_LAYER".into());
+        }
+        Ok(())
     }
 }
 

@@ -52,11 +52,14 @@ fn frame_with_main_eye(
     gated: bool,
     main_eye: Option<Vec3>,
 ) -> Option<image::RgbaImage> {
-    fixture(profile, out_of_sight, fogged, tonemapping, gated, main_eye, false)
+    fixture(profile, out_of_sight, fogged, tonemapping, gated, main_eye, None)
 }
 
+/// What a test does with the fixture's app before the frame is taken: the look, the camera's target and the sphere's material.
+type Checks = fn(&mut App, RenderProfile, &Handle<Image>, &Handle<PlanetMaterial>);
+
 fn fixture(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping: Tonemapping,
-    gated: bool, main_eye: Option<Vec3>, maps: bool) -> Option<image::RgbaImage> {
+    gated: bool, main_eye: Option<Vec3>, checks: Option<Checks>) -> Option<image::RgbaImage> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -165,8 +168,8 @@ fn fixture(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping
         return None;
     }
     eprintln!("adapter: {} ({:?})", adapter.name, adapter.device_type);
-    if maps {
-        check_ground_maps(&mut app, profile, &target, &material);
+    if let Some(checks) = checks {
+        checks(&mut app, profile, &target, &material);
     }
     let img = shoot(&mut app, &target);
     if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
@@ -323,12 +326,10 @@ fn check_ground_maps(app: &mut App, profile: RenderProfile, target: &Handle<Imag
     let night: Vec<_> = alpha_textures.iter().enumerate().map(|(i, t)| { set_texture(app, t); capture(app, &format!("alpha-night-{i}"), Vec4::ZERO, 1.0) }).collect();
     assert_eq!(night[0], night_off, "alpha 0: nothing glows");
     assert!(mean(&night[1]) > mean(&night[0]) + 5.0 && mean(&night[2]) > mean(&night[1]) + 5.0, "more alpha, more glow: {} {} {}", mean(&night[0]), mean(&night[1]), mean(&night[2]));
-    // With the key off the texture's alpha changes nothing in the colour (the Stock look writes the texture's alpha
-    // into the capture's own alpha channel, which an opaque target ignores, so only the colour is compared).
+    // With the key off the texture's alpha changes nothing.
     set_texture(app, &alpha_textures[2]);
     let key_off = capture(app, "alpha-night-key-off", Vec4::ZERO, 0.0);
-    let colour = |img: &image::RgbaImage| img.pixels().map(|p| [p.0[0], p.0[1], p.0[2]]).collect::<Vec<_>>();
-    assert_eq!(colour(&night_off), colour(&key_off), "key off: as before");
+    assert_eq!(night_off, key_off, "key off: as before");
     // The light map acts on the lit part only; the emission adds on top of the glow.
     let glow = capture(app, "alpha-night-full", Vec4::ZERO, 1.0);
     assert_eq!(glow, capture(app, "alpha-night-light", Vec4::Y, 1.0), "the light map leaves the self-lit part alone");
@@ -340,6 +341,65 @@ fn each_optional_ground_map_changes_the_lit_disc() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
     let _serial = sta_testkit::gpu_serial();
     for profile in [RenderProfile::Stock, RenderProfile::Refit] {
-        let _ = fixture(profile, false, false, Tonemapping::None, true, None, true);
+        let _ = fixture(profile, false, false, Tonemapping::None, true, None, Some(check_ground_maps));
+    }
+}
+
+/// As the map draws: the planet's camera draws over the picture of a background camera on the same target. A planet
+/// whose texture has alpha 0 hides that picture in both looks: the ground with the alpha glow off and on, and a cloud
+/// shell that has no ground under it. The same shell over a ground (blended) does not.
+fn check_opaque_over_a_backdrop(app: &mut App, profile: RenderProfile, target: &Handle<Image>, handle: &Handle<PlanetMaterial>) {
+    let clear = [0u8, 255].map(|a| {
+        let px = sta_assets::Rgba { width: 2, height: 2, has_alpha: true, pixels: [100, 100, 100, a].repeat(4) };
+        app.world_mut().resource_mut::<Assets<Image>>().add(crate::render::textures::upload(&[px], true))
+    });
+    let mut cameras = app.world_mut().query::<&mut Camera>();
+    let mut camera = cameras.single_mut(app.world_mut()).unwrap();
+    camera.order = 1;
+    camera.clear_color = bevy::camera::ClearColorConfig::None;
+    app.world_mut().spawn((
+        Camera3d::default(),
+        Camera { order: 0, clear_color: bevy::camera::ClearColorConfig::Custom(Color::srgb(1.0, 0.0, 1.0)), ..default() },
+        RenderTarget::from(target.clone()),
+        Msaa::Off,
+        Tonemapping::None,
+        bevy::camera::visibility::RenderLayers::layer(1),
+    ));
+    // The colour in the middle of the disc. `layer`: 0 the ground, 1 the cloud shell (`mode.x` and `mode.z`).
+    let mut middle = |layer: f32, glow: f32, alpha: AlphaMode, texture: &Handle<Image>| {
+        {
+            let mut materials = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
+            let mut m = materials.get_mut(handle).unwrap();
+            m.params.mode = Vec4::new(layer, 0.0, layer, 0.0);
+            m.params.ground_glow.x = glow;
+            m.alpha = alpha;
+            m.texture = Some(texture.clone());
+        }
+        for _ in 0..6 { app.update(); }
+        let img = shoot(app, target);
+        assert_eq!(img.get_pixel(2, 2).0[..3], [255, 0, 255], "the backdrop is drawn round the planet");
+        let p = img.get_pixel(SIZE / 2, SIZE / 2).0;
+        [p[0], p[1], p[2]]
+    };
+    let [none, full] = &clear;
+    for (what, layer, glow) in [("ground, glow off", 0.0, 0.0), ("ground, glow on", 0.0, 1.0), ("shell alone", 1.0, 0.0)] {
+        // A grey planet: red and green alike. The backdrop has no green.
+        let [r, g, _] = middle(layer, glow, AlphaMode::Opaque, none);
+        assert!(g > 20 && r.abs_diff(g) < 40, "{profile:?}, {what}: the backdrop shows through ({r} {g})");
+    }
+    assert_eq!(middle(0.0, 0.0, AlphaMode::Opaque, none), middle(0.0, 0.0, AlphaMode::Opaque, full), "{profile:?}: the ground's alpha changes nothing");
+    let [r, g, _] = middle(1.0, 0.0, AlphaMode::Blend, none);
+    assert!(r > 200 && g < 60, "{profile:?}: clouds over a ground still blend ({r} {g})");
+}
+
+#[test]
+fn an_opaque_planet_layer_hides_the_backdrop_whatever_its_texture_alpha() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    for profile in [RenderProfile::Stock, RenderProfile::Refit] {
+        let _ = fixture(profile, false, false, Tonemapping::None, true, None, Some(check_opaque_over_a_backdrop));
     }
 }
