@@ -514,7 +514,8 @@ fn idle_at_base(profile: Profile, at: &[Vec3]) -> (Sim, Vec<EntityId>) {
         profile,
         RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
         RaceRepair::default(),
-        |_| {},
+        // With engines, so the Fleet Operations games' sites pass over it: it still holds its spot.
+        |u| if u.odf == "fx_cruiser" { u.system_hit_points[0] = Fixed::from_int(100) },
     );
     let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
     sim.set_base_site(PlayerId(1), Vec3::ZERO);

@@ -69,7 +69,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
-mod rules;
+pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
 pub(crate) mod research;

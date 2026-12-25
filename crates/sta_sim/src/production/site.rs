@@ -285,6 +285,13 @@ fn is_deep(rule: SiteRule, depth: MapDepth) -> bool {
 /// registered in the planners, so it holds no station-grid cells, and the object layer no longer passes
 /// over it; the object's height and radius then decide whether it is within a site's vertical band.
 pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Option<Obstacle> {
+    obstacle_among(db, def, at, heading, depth, SiteObjects::of(db.profile()))
+}
+
+/// [`obstacle`] where `objects` count, whatever the game's sites pass over.
+pub(crate) fn obstacle_among(
+    db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth, objects: SiteObjects,
+) -> Option<Obstacle> {
     let unit = db.unit(def)?;
     if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
@@ -299,7 +306,7 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     let grid = (buffer > Fixed::ZERO && planned).then(|| grow(footprint, buffer));
     // Below the deep map depth the object layer passes over starbases (read from the executable, static).
     let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
-    let skipped = skipped || SiteObjects::of(db.profile()).passes_over(unit);
+    let skipped = skipped || objects.passes_over(unit);
     let radius = if rule == SiteRule::ThreeLayers && unit.class_radius() > Fixed::ZERO { unit.class_radius() } else { obstacle_radius(db, def) };
     Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)) })
 }

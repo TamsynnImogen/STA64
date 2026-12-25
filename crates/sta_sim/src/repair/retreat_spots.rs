@@ -7,6 +7,8 @@
 //! Here a craft's spot is its own from the order on, and the craft stays there. One whose flight ended short of its spot
 //! tries again as long as each flight brings it nearer.
 //!
+//! So a ship holds its place here even where the game's sites pass over ships ([`SiteObjects`]).
+//!
 //! Saved in a record appended in the development format, and in the digest once any exists.
 
 use serde::{Deserialize, Serialize};
@@ -16,8 +18,8 @@ use super::retreat::RALLY_ARRIVED_RANGE;
 use crate::Sim;
 use crate::combat::weapons::flat;
 use crate::orders::Job;
-use crate::production::site;
-use crate::world::{Entities, Fnv, Table};
+use crate::production::{rules::SiteObjects, site};
+use crate::world::{Entities, EntityKind, Fnv, Table};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RetreatSpot {
@@ -113,11 +115,14 @@ impl Sim {
         }
     }
 
-    /// The room at the spots other craft than `id` are on their way to.
+    /// The room other craft than `id` take: where they are, and at the spots they are on their way to.
     pub(super) fn spots_taken(&self, db: &sta_content::ContentDb, id: EntityId) -> Vec<site::Obstacle> {
-        self.retreat_spots.0.iter()
+        let bound = self.retreat_spots.0.iter()
             .filter(|&(other, spot)| other != id && !spot.parked)
-            .filter_map(|(other, spot)| site::obstacle(db, self.units.get(other)?.def, spot.at, site::FORWARD, self.map_depth))
+            .filter_map(|(other, spot)| Some((self.units.get(other)?.def, spot.at, site::FORWARD)));
+        let present = self.units.iter().filter(|u| u.id != id && u.kind == EntityKind::Craft).map(|u| (u.def, u.pos, u.heading));
+        present.chain(bound)
+            .filter_map(|(def, at, heading)| site::obstacle_among(db, def, at, heading, self.map_depth, SiteObjects::All))
             .collect()
     }
 }
