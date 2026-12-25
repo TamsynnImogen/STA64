@@ -377,17 +377,11 @@ impl Fleets {
     }
 
     /// Note the hits of the last tick, which `view` closes, and forget those older than any window
-    /// reads. Only a registered hit by an enemy of the unit's owner counts (read from the executable,
-    /// static). One whose attacker is already gone counts too: in the original the shot carries its team.
+    /// reads. Only a registered hit by an enemy of the unit's owner counts ([`SimEvent::enemy_hit`]).
     fn note_hits(&mut self, db: &ContentDb, view: &WorldView, events: &[SimEvent]) {
         let clock = view.clock;
-        for (target, by) in events.iter().filter_map(|e| e.registered_hit(Some(db))) {
-            let friendly = view.unit(target).zip(view.unit(by)).is_some_and(|(t, a)| {
-                !view.player(t.owner).is_some_and(|p| p.relations.contains(&(a.owner, Relation::Enemy)))
-            });
-            if !friendly {
-                self.hits.insert(target, (clock, by));
-            }
+        for (target, by) in events.iter().filter_map(|e| e.enemy_hit(Some(db), |target, by| enemies(view, target, by))) {
+            self.hits.insert(target, (clock, by));
         }
         self.hits.retain(|_, (t, _)| clock.saturating_sub(*t) < ATTACK_HIT_WINDOW);
     }
@@ -396,6 +390,12 @@ impl Fleets {
     fn under_attack(&self, unit: EntityId, clock: Tick, window: Tick) -> bool {
         self.hits.get(&unit).is_some_and(|&(t, _)| clock.saturating_sub(t) < window)
     }
+}
+
+/// Whether `by`'s owner is an enemy of `target`'s; `None` when one of them is gone.
+pub(super) fn enemies(view: &WorldView, target: EntityId, by: EntityId) -> Option<bool> {
+    let (t, a) = view.unit(target).zip(view.unit(by))?;
+    Some(view.player(t.owner).is_some_and(|p| p.relations.contains(&(a.owner, Relation::Enemy))))
 }
 
 /// An order a fleet gives.
