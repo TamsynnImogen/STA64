@@ -511,7 +511,7 @@ fn host(
 /// Is the window cursor over a HUD panel?
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn pointer(
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     radar: Query<&bevy::ui::RelativeCursorPosition, With<RadarRoot>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     scale: Res<UiScale>,

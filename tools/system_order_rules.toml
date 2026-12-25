@@ -169,7 +169,7 @@ reason = "the briefing's controls exist only while a match loads, a mission is s
 [[harmless]]
 a = 'viewer::orbit_camera'
 b = 'ui::presentation::.*'
-data = ["ui::presentation::CineractiveState"]
+data = ["shared::run::CineractiveState"]
 reason = "the model viewer runs no scripted cutscene"
 
 [[harmless]]
@@ -227,7 +227,7 @@ reason = "the options page shows the preset a frame later, once"
 [[harmless]]
 a = 'frontend::screens::stock::controls::update'
 b = 'capture::capture_hotkey|game::flow::leave_keys'
-data = ["input::keys::KeyBindings"]
+data = ["shared::keys::KeyBindings"]
 reason = "a key bound in this frame was pressed for the binding, not for its action"
 
 [[harmless]]
@@ -314,13 +314,13 @@ reason = "the caches are emptied once, after other files are mounted, and filled
 [[harmless]]
 a = 'ui::.*|render::cull::apply_foreground_clip|game::(flow::show_match_ui|mission_host::open_objectives_panel)'
 b = 'ui::.*'
-data = ["ui::presentation::CineractiveState"]
+data = ["shared::run::CineractiveState"]
 reason = "a cutscene starts or ends for the panels, the view distance and the Save screen's text a frame later, once; saving itself is declared"
 
 [[harmless]]
 a = 'game::mission_convert::start|game::mission_host::on_start_mission'
 b = 'frontend::(deployment::actions|lobby::on_buttons|screens::on_settings)'
-data = ["frontend::screens::data::Settings"]
+data = ["shared::settings::Settings"]
 reason = "one click starts or converts, another changes the setting: never both in a frame"
 
 [[harmless]]
@@ -331,7 +331,7 @@ reason = "the briefing's controls exist only while a match loads, these screens 
 [[harmless]]
 a = 'frontend::lobby::on_buttons'
 b = 'ui::hud::(fit_screen|stock::window::apply_switch)'
-data = ["frontend::screens::data::Settings"]
+data = ["shared::settings::Settings"]
 reason = "the lobby has no HUD: it takes the setting when the match shows it"
 
 [[harmless]]
@@ -359,7 +359,7 @@ reason = "each adds particles of its own"
 
 [[harmless]]
 b = 'ui::profile::sync_profile'
-data = ["ui::theme::tokens::Theme", "ui::profile::UiProfile"]
+data = ["ui::theme::tokens::Theme", "shared::ui_profile::UiProfile"]
 reason = "another look is drawn a frame later, once"
 
 [[harmless]]

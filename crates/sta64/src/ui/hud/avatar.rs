@@ -393,7 +393,7 @@ mod tests {
                     .spawn_def(source_key, player, Vec3::ZERO, (Fixed::ONE, Fixed::ZERO))
                     .unwrap();
                 let mut app = App::new();
-                app.insert_resource(crate::ui::profile::UiProfile::FleetOps.theme())
+                app.insert_resource(crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps))
                     .insert_resource(HudFeed {
                         content: Some(db.clone()),
                         view: sim.view(),

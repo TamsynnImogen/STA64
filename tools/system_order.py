@@ -9,7 +9,7 @@ for the rule in `tools/system_order_rules.toml` that says why their order does n
 
 - a pair without a rule, whether it changed sides, is new, or was there before;
 - a system that only one of the two listings has. A moved one is matched with `--rename`, one that was really added or
-  removed is named with `--expect` (a regular expression for the whole name).
+  removed is named with `--expect` (a regular expression for the whole name; what it excused is listed).
 
 `--rename` replaces the start of a path in the listing before, for systems and data: `--rename ui::sprite_font=render::sprite_font`.
 Names are without `sta64::`.
@@ -27,6 +27,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 MODES = ("front_end", "skirmish", "viewer")
+# A system that does not exist: a pattern that takes it takes anything.
+NOWHERE = "no_such_module::no_such_system"
 RULES = Path(__file__).with_name("system_order_rules.toml")
 
 
@@ -68,7 +70,7 @@ class Listing:
             text = path.read_text().splitlines()
         except OSError as error:
             sys.exit(f"cannot read the listing: {error}")
-        if not text and kind == "order":
+        if not text:
             sys.exit(f"{path} is empty")
         return text
 
@@ -139,15 +141,20 @@ class Rules:
 
 def compare(before, after, rules, expect=(), show_all=False, out=print):
     """Prints the comparison; True if something needs a decision."""
-    expect = [re.compile(e) for e in expect]
+    expect = {e: re.compile(e) for e in expect}
+    excused = defaultdict(set)
     unmatched, turned, new, standing, against = defaultdict(set), {}, {}, {}, {}
     for mode in MODES:
         old_pairs, pairs = before.pairs(mode), after.pairs(mode)
         old_count, _, old_place, old_applied = before.order(mode)
         count, _, place, applied = after.order(mode)
         for name in set(old_count) | set(count):
-            if old_count[name] != count[name] and not any(e.fullmatch(name) for e in expect):
-                unmatched[name, old_count[name], count[name]].add(mode)
+            if old_count[name] != count[name]:
+                by = [e for e, pattern in expect.items() if pattern.fullmatch(name)]
+                for e in by:
+                    excused[e].add((name, old_count[name], count[name]))
+                if not by:
+                    unmatched[name, old_count[name], count[name]].add(mode)
         per_mode = 0
         for (a, b), data in pairs.items():
             if (a, b) in old_pairs:
@@ -195,12 +202,16 @@ def compare(before, after, rules, expect=(), show_all=False, out=print):
     out(f"\n{len(unmatched)} systems are not the same in both listings (--rename or --expect):")
     for (name, was, now), modes in sorted(unmatched.items()):
         out(f"  {name}: {was} -> {now} times ({', '.join(m for m in MODES if m in modes)})")
+    for e in expect:
+        out(f"\n--expect {e} {'excused:' if excused[e] else 'matches nothing'}")
+        for name, was, now in sorted(excused[e]):
+            out(f"  {name}: {was} -> {now} times")
     unused = list(rules.unused())
     out(f"\n{len(unused)} rules are needed by no pair:")
     for line in unused:
         out(f"  {line}")
     commands(before, after, rules, show_all, out)
-    return bool(left or unmatched)
+    return bool(left or unmatched or any(not excused[e] for e in expect))
 
 
 def commands(before, after, rules, show_all, out):
@@ -229,6 +240,9 @@ def main(argv):
     parser.add_argument("--expect", action="append", default=[], metavar="NAME")
     parser.add_argument("--all", action="store_true", help="also print every settled pair")
     args = parser.parse_args(argv)
+    for e in args.expect:
+        if re.fullmatch(e, NOWHERE):
+            sys.exit(f"--expect {e} would excuse any system: name the ones you mean")
     renames = Renames(args.rename)
     rules = Rules(tomllib.loads(RULES.read_text()))
     failed = compare(Listing(args.before, renames), Listing(args.after), rules, args.expect, args.all)
