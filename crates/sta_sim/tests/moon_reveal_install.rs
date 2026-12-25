@@ -32,12 +32,12 @@ fn an_installed_match_starts_with_its_moons_explored() {
         let moons: Vec<Vec3> = map.objects.iter().filter(|o| unit(&o.odf).is_some_and(|u| u.resource.is_some())).map(|o| o.pos).collect();
         let marked: Vec<Vec3> = map.objects.iter().filter(|o| unit(&o.odf).is_some_and(|u| u.hidden) && moons.contains(&o.pos)).map(|o| o.pos).collect();
         // A start in a corner, so that most moons are out of its ships' own sight.
-        if map.starts.len() < 2 || marked.len() < 4 {
+        if map.starts.len() < 3 || marked.len() < 4 {
             continue;
         }
-        let players = (0..2).map(|i| PlayerSetup {
+        let players = (0..3).map(|i| PlayerSetup {
             id: PlayerId(i), team: TeamId(i), race: names[usize::from(i) % names.len()].clone(),
-            control: if i == 0 { Control::Human } else { Control::Idle },
+            control: [Control::Human, Control::Ai("test".into()), Control::Idle][usize::from(i)].clone(),
         }).collect();
         let mut sim = Sim::from_setup_with_starts(&GameSetup {
             seed: 3, map: Arc::new(map), content: db.clone(), players, options: GameOptions::default(),
@@ -47,7 +47,7 @@ fn an_installed_match_starts_with_its_moons_explored() {
             let sight = view.sight.as_ref().unwrap();
             marked.iter().map(|m| sight.discs(PlayerId(seat)).chain(sight.exploring_discs(PlayerId(seat))).any(|d| d.covers(m.x, m.z))).collect::<Vec<_>>()
         };
-        let start = [0, 1].map(|seat| seen(&sim, seat));
+        let start = [0, 1, 2].map(|seat| seen(&sim, seat));
         let mut explored = start.clone();
         for _ in 0..150 {
             sim.step(&[]);
@@ -56,10 +56,10 @@ fn an_installed_match_starts_with_its_moons_explored() {
             }
         }
         let count = |v: &[bool]| v.iter().filter(|&&e| e).count();
-        for seat in 0..2 {
+        for seat in 0..3 {
             println!("map {maps} seat {seat}: {} of {} moons seen at the start, {} within five seconds", count(&start[seat]), marked.len(), count(&explored[seat]));
         }
-        assert!(explored.iter().flatten().all(|&e| e), "map {maps}: every marked moon, for both seats");
+        assert!(explored.iter().flatten().all(|&e| e), "map {maps}: every marked moon, for the human, the computer and the idle seat");
         maps += 1;
         if maps == 3 {
             break;
