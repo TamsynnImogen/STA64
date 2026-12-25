@@ -30,15 +30,8 @@ use bevy::prelude::*;
 
 use super::super::{buttons::PanelButton, info::readout, layout::StockLayout, window};
 use super::node;
-use crate::{
-    render::action_camera::ActionView,
-    ui::{
-        gui_sprites::{GuiButton, GuiButtonColors},
-        i18n::Strings,
-        notices::Tooltip,
-        theme::{Theme, UiButton, WidgetState},
-    },
-};
+use crate::render::action_camera::ActionView;
+use crate::ui::{gui_sprites::{GuiButton, GuiButtonColors}, i18n::Strings, notices::Tooltip, theme::{Theme, UiButton, WidgetState}};
 
 /// A button of the window: its cfg keys, what it does, its caption, and its tooltip key.
 struct Key {

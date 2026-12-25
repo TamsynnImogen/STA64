@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use sta_sim::{EntityId, view::UnitFlags};
 
 use super::{avatar::ChoiceState, model::HudFeed};
-use crate::{input::select::CameraFocus, ui::notices::Tooltip};
+use crate::input::select::CameraFocus;
+use crate::ui::notices::Tooltip;
 
 #[derive(Component)]
 pub(super) struct FocusPortrait(EntityId);
