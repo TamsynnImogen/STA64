@@ -96,8 +96,8 @@ fn shaped(profile: Profile, name: &str, odfs: &[(&str, &str)], (hull, class): (i
 /// shape, not by its box; the grid still takes the box. Read from the executable, static.
 #[test]
 fn an_existing_object_blocks_by_the_square_of_its_class_radius() {
-    // Roots has a `southBuffer` of its own.
-    let bare = yard(0) + "southBuffer = 0\n";
+    // Roots has a `southBuffer` of its own. The Fleet Operations games pass over a station with engine hit points.
+    let bare = yard(0) + "southBuffer = 0\nenginesHitPoints = 0\n";
     let odfs = [("old", bare.as_str()), ("bare", bare.as_str())];
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         // The new yard's box reaches 50 from its centre. The old one's square, above and below its own box.
@@ -317,9 +317,9 @@ fn only_the_armada_two_family_has_a_deep_depth() {
 
 #[test]
 fn a_starbase_is_an_object_and_holds_no_grid_cells_on_the_deep_depth() {
-    let starbase = "classLabel = \"starbase\"\nis_starbase = 1\ndownBuffer = 10\nupBuffer = 10\n";
+    let starbase = "classLabel = \"starbase\"\nis_starbase = 1\ndownBuffer = 10\nupBuffer = 10\nenginesHitPoints = 0\n";
     // Without grid cells of its own at any depth, so only the object layer is in play.
-    let unplanned = "classLabel = \"starbase\"\nis_starbase = 1\naddToPlanner = 0\n";
+    let unplanned = "classLabel = \"starbase\"\nis_starbase = 1\naddToPlanner = 0\nenginesHitPoints = 0\n";
     let bare = yard(0);
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = stations(profile, &[("base", starbase), ("unplanned", unplanned), ("bare", &bare)]);

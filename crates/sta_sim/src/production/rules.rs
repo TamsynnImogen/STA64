@@ -191,7 +191,7 @@ impl SiteRule {
 pub(super) enum SiteObjects {
     /// Every object the game's site rule knows.
     All,
-    /// The Fleet Operations hooks pass over an object that moves under its own power (a class with engine hit points),
+    /// The Fleet Operations hooks pass over an object that moves under its own power (a class with engine hit points; their stations write `enginesHitPoints = 0`),
     /// one that others need not avoid (`avoidMe`, which some classes switch off themselves) and every `u_ball_obj`.
     StandingInTheWay,
 }

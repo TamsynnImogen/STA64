@@ -173,7 +173,9 @@ Every game but Armada I tests a station site in three layers:
   over here: they keep others away through the grid only. On the deep map depth
   this layer also looks at height; see below.
   The Fleet Operations profiles pass over more: every object whose class has
-  `enginesHitPoints` above 0, so ships do not stand in the way of a site; every
+  `enginesHitPoints` above 0, so ships do not stand in the way of a site (a
+  station needs `enginesHitPoints = 0` to keep others away by its size: without
+  the key it has engines and counts through the station grid only); every
   object with `avoidMe = 0`, which is the default for the classes `scrap`,
   `wormhole_obj`, `nebula_obj`, `latinum` and `background_obj`; and every
   `u_ball_obj`. In stock Armada II all of these block.
