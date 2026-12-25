@@ -1314,7 +1314,7 @@ impl Sim {
 
     /// What a goal the sim chooses itself must keep clear of ([`Sim::goal_is_clear`]).
     pub(crate) fn goal_ground(&mut self) -> GoalGround {
-        let (solids, _) = self.planner_obstacles(&self.pathing_rules());
+        let (solids, _) = self.planner_obstacles(&self.pathing_rules(), true);
         GoalGround { solids: solids.iter().map(crate::avoid::Obstacle::shape).collect(), keep_out: self.formation_keep_out() }
     }
 
