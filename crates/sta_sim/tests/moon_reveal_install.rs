@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, OdfIndex, Profile, Races};
 use sta_core::{PlayerId, TeamId, Vec3};
-use sta_sim::Sim;
+use sta_sim::{Sim, WorldSource};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_testkit::Kind;
 
