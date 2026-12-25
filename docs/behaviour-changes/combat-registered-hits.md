@@ -1,4 +1,4 @@
-# PR #0: A shot whose shooter is gone is no attack, and point defence answers registered enemy hits
+# PR #2715: A shot whose shooter is gone is no attack, and point defence answers registered enemy hits
 
 Corrects #2687, whose table said that a computer player's or a mission's fleets also count a hit "whose shooter is already gone". That holds for the ring of an artillery round only.
 
