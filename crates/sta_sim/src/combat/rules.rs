@@ -63,6 +63,18 @@ pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {
     }
 }
 
+/// Whether a multi-target cannon's `hitCloaked` also counts a craft as cloaked while its cloak engages or
+/// disengages; else only the full cloak.
+pub(crate) fn cannon_counts_a_changing_cloak(profile: Profile) -> bool {
+    match profile {
+        // Read from the hooks, static.
+        Profile::Fo3 | Profile::FleetOps4 => true,
+        Profile::Fo4 => false,
+        // No game without the hooks has the key.
+        Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => false,
+    }
+}
+
 /// A craft or station that cannot die (`CraftCannotDie`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CannotDieRules {

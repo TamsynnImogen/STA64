@@ -12,6 +12,8 @@ use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
+use super::rules::scores_damage_specials;
+
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
         .map(|(a, b)| u128::from(a.to_bits().abs_diff(b.to_bits())).pow(2))
@@ -85,8 +87,9 @@ const MIN_THREAT_PEAK: i32 = 1500;
 const THREAT_PEAK_DIVISOR: i32 = 2000;
 
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
-/// beats every other score); finite so that the team multipliers cannot overflow it.
-const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
+/// beats every other score); finite so that the team multipliers cannot overflow it. A multiplied score is capped
+/// here again, so two unbounded ones stay equal, as two infinities do.
+pub(super) const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
 
 /// `a / b` for a score: [`UNBOUNDED_SCORE`] when `b` is zero and `a` is not, `None` for `0 / 0` (a NaN in
 /// the original, which never compares higher), otherwise the quotient capped at [`UNBOUNDED_SCORE`].
@@ -183,6 +186,16 @@ fn score_draw(rng: &mut crate::Rng, part: i32) -> Fixed {
 /// The micro drain's score: the assessed enemies over [`MICRO_DRAIN_FULL_ENEMIES`], at most 1.
 fn micro_drain_score(combat: &Situation<'_>) -> Fixed {
     (Fixed::from_int(combat.enemies.len() as i32) / Fixed::from_int(MICRO_DRAIN_FULL_ENEMIES)).min(Fixed::ONE)
+}
+
+/// The score of a special that only does damage: its base damage per point of special energy a shot costs,
+/// whatever its target. A shot that costs nothing beats every other special ([`score_ratio`]); one without
+/// damage, or one that gives energy, has no score.
+fn damage_per_energy(weapon: &WeaponDef) -> Option<Fixed> {
+    if weapon.energy_cost < Fixed::ZERO {
+        return None;
+    }
+    score_ratio(weapon.damage, weapon.energy_cost).filter(|score| *score > Fixed::ZERO)
 }
 
 /// The mean position of `units` (not empty).
@@ -454,6 +467,7 @@ impl Sim {
                     Fixed::ONE
                 }
             }
+            A2Effect::Damage if scores_damage_specials(db.profile()) => damage_per_energy(weapon)?,
             // Armada II family: these effects score the situation and not the unit (read from the
             // executable, static).
             effect if !armada_one => area_score(db, combat, effect, rng)?,

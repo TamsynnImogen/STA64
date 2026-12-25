@@ -91,7 +91,7 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
-pub(crate) use reach::{flat, in_fire_reach, reach_radii, within_3d};
+pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;

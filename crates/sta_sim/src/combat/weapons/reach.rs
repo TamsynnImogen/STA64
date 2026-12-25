@@ -36,13 +36,18 @@ pub(crate) fn in_fire_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed
     }
 }
 
-/// Whether `b` lies within `reach` of `a` in 3D, squared in a wide integer so far points cannot wrap.
+/// Whether `b` lies within `reach` of `a` in 3D ([`squared_3d`]).
 pub(crate) fn within_3d(a: Vec3, b: Vec3, reach: Fixed) -> bool {
     if reach < Fixed::ZERO {
         return false;
     }
+    let r = i128::from(reach.to_bits());
+    squared_3d(a, b) <= r * r
+}
+
+/// The squared distance between `a` and `b` in 3D, in raw units: a wide integer, so far points cannot wrap.
+pub(crate) fn squared_3d(a: Vec3, b: Vec3) -> i128 {
     let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
     let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
-    let r = i128::from(reach.to_bits());
-    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)).saturating_add(dz.saturating_mul(dz)) <= r * r
+    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)).saturating_add(dz.saturating_mul(dz))
 }
