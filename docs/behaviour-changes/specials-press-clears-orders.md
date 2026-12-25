@@ -1,8 +1,8 @@
-# PR #0000: A special's button press is an order to every craft that has the weapon
+# PR #2759: A special's button press is an order to every craft that has the weapon
 
 Evidence grade: read from the executable, static; the Fleet Operations hooks change none of it but the cease-fire checks. Not measured in a running game. Armada I and Native are unchanged.
 
-| rule | profiles | before (STA64) | after | why (original) |
+| key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | Special without a target, a craft that attacks | Sta2Classic, Fo3, FleetOps4, Fo4 | The craft kept its ordered target when the special was not ready; when it fired, a new attack order without a target replaced whatever the craft did | The craft forgets the ordered target, ready or not, and its attack goes on without one | The press is a command, and every command clears the ordered target first |
 | Special without a target, a craft that moves | Sta2Classic, Fo3, FleetOps4, Fo4 | A special that fired gave an attack order without a target, which ended the move | The move goes on | `switchToAttack` and `needTarget` follow only a special ordered at a target |
