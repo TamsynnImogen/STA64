@@ -21,10 +21,10 @@
 //!   formation is centred on the cluster's centroid, oriented along the mean
 //!   of its members' headings, and each slot's offset (stored in multiples of
 //!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
-//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
-//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is STA64's
-//!   own interim value and stays in `sta_sim` until moved into `GroupRules`
-//!   under G12). Each slot goes to the nearest unassigned
+//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` by the
+//!   members' collision radius; the engine's own class radius is an accepted
+//!   difference in the Armada II family (`docs/DIFFERENCES.md`). The 28-unit
+//!   floor stays in `sta_sim` until moved into `GroupRules` under G12. Each slot goes to the nearest unassigned
 //!   craft whose `shipType` letter appears earliest in the slot's priority list
 //!   (`?` matches any craft). Content without formation files falls back to
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
@@ -67,9 +67,8 @@ use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
 use crate::world::{Entities, Fnv, Table};
 use crate::Sim;
 
-/// Minimum formation scale radius, world units (STA64's own interim floor on
-/// `UnitDef::radius` until SIM-32 lands and until this constant moves into
-/// `sta_content::GroupRules` under G12).
+/// Minimum formation scale radius, world units: the floor on the largest member's
+/// radius (read from the executable, static; moves into `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
@@ -1003,7 +1002,7 @@ fn assign_content_slots(
         .or_else(|| unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z))
         .unwrap_or((Fixed::ZERO, Fixed::ONE));
 
-    // Scale by largest member radius over m_shipRadius (G3; floor 28, INTERIM until SIM-32).
+    // Scale by largest member radius over m_shipRadius (G3; floor 28; which radius: `docs/DIFFERENCES.md`).
     // Both `slot.offset` and `formation.radius` are in multiples of `FORMATION_SPACING`, so
     // `slot.offset * (max_r / formation.radius)` scales directly to world units without
     // multiplying and dividing by `spacing`.
