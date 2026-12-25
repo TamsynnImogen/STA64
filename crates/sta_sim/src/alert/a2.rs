@@ -110,7 +110,7 @@ impl Sim {
             }
         }
         for (u, t) in orders {
-            self.weapons.set_attack(u, t);
+            self.attack_own_pick(u, t);
         }
     }
 

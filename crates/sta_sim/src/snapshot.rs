@@ -683,10 +683,12 @@ pub(crate) struct NextTickRec {
     miners: Vec<EntityId>,
     /// The craft inside a nebula whose entry voice was said, ascending.
     nebula_latch: Vec<EntityId>,
-    /// The attacks without a target that close in on an enemy (`watchdog`).
+    /// The attacks without a target or on an own pick that close in on an enemy (`watchdog`).
     closing: Vec<(EntityId, crate::watchdog::Closing)>,
     /// The enemies such attacks were ended on (`watchdog`).
-    given_up: Vec<(EntityId, EntityId)>,
+    given_up: crate::watchdog::GivenUpRec,
+    /// The enemies idle craft picked themselves and attack (`watchdog`).
+    own_picks: Vec<(EntityId, EntityId)>,
 }
 
 impl EntityRec {
@@ -1086,6 +1088,7 @@ impl Sim {
             nebula_latch: self.nav.nebula_latch.clone(),
             closing: self.watchdog.closing_rec(),
             given_up: self.watchdog.given_up_rec(),
+            own_picks: self.watchdog.own_picks_rec(),
         }
     }
 
@@ -2153,10 +2156,10 @@ impl Sim {
         if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
             return Err(corrupt("closing watch rows"));
         }
-        if next_tick.given_up.iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
-            return Err(corrupt("given-up enemies"));
+        if next_tick.given_up.iter().map(|(id, _)| id).chain(next_tick.own_picks.iter().map(|(id, _)| id)).any(|id| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("given-up enemies or own picks"));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up).ok_or_else(|| corrupt("order watch rows"))?;
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up, next_tick.own_picks).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }

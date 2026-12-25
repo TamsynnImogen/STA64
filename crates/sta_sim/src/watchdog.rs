@@ -55,12 +55,14 @@
 //! must gain on it as a move gains on its goal, though its goal shifts with the enemy
 //! ([`Closing`]): after both windows without progress on the way left it ends, be the enemy
 //! behind something the craft cannot pass or as fast as the craft. Without this such a craft would
-//! press on for as long as it sees the enemy. The craft then leaves that enemy out of its own picks
-//! until its guns reach it or it gets another order ([`Watchdog::given_up`]); else its idle routine
-//! would take the same enemy up again at once. When the way left jumps up, as when the enemy slips
+//! press on for as long as it sees the enemy. An attack on an enemy the craft picked itself while
+//! idle ([`Watchdog::picked`]) is watched the same way. The craft then leaves that enemy out of its
+//! own picks ([`Watchdog::given_up`]), else its idle routine would take it up again at once: until
+//! its guns reach the enemy, the enemy has moved farther than they reach or hits the craft, or the
+//! craft gets another order. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
-//! An attack on the ordered target itself goes on.
+//! An attack on an ordered target goes on.
 //!
 //! Welding builders, deploying rigs and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
@@ -152,7 +154,18 @@ struct KeepOut {
     own: Vec3,
 }
 
-/// The watch on a craft that closes in on `enemy` in an attack without a target. (The field order
+/// An enemy a craft could not get at.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct GivenUp {
+    enemy: EntityId,
+    /// Where the enemy was then.
+    at: Vec3,
+}
+
+/// [`Watchdog::given_up`] as the snapshot stores it.
+pub(crate) type GivenUpRec = Vec<(EntityId, Vec<GivenUp>)>;
+
+/// The watch on a craft that closes in on `enemy` in an attack without a target or of its own. (The field order
 /// is the snapshot record's.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Closing {
@@ -168,10 +181,12 @@ pub(crate) struct Closing {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
-    /// The attacks without a target that are closing in.
+    /// The attacks without a target, or on an own pick, that are closing in.
     closing: Table<Closing>,
-    /// The enemy each craft's attack without a target was ended on.
-    given_up: Table<EntityId>,
+    /// The enemies each craft's attacks were ended on (no empty lists).
+    given_up: Table<Vec<GivenUp>>,
+    /// The enemy an idle craft picked itself and attacks.
+    own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -198,33 +213,51 @@ impl Watchdog {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
         self.closing.remove(id);
-        self.given_up.remove(id);
+        self.ordered(id);
     }
 
-    /// `enemy` changed its owner: every craft may take it again.
-    pub(crate) fn forget_enemy(&mut self, enemy: EntityId) {
-        let on_it: Vec<EntityId> = self.given_up.iter().filter(|(_, e)| **e == enemy).map(|(id, _)| id).collect();
-        for id in on_it {
+    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
+    pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
+        self.own_picks.insert(id, enemy);
+    }
+
+    /// Drop the given-up enemies `over` says so of.
+    fn lift(&mut self, over: impl Fn(EntityId, &GivenUp) -> bool) {
+        let mut empty = Vec::new();
+        for (id, list) in self.given_up.iter_mut() {
+            list.retain(|g| !over(id, g));
+            if list.is_empty() {
+                empty.push(id);
+            }
+        }
+        for id in empty {
             self.given_up.remove(id);
         }
     }
 
+    /// `enemy` changed its owner: every craft may take it again.
+    pub(crate) fn forget_enemy(&mut self, enemy: EntityId) {
+        self.lift(|_, g| g.enemy == enemy);
+    }
+
     /// Whether `id` leaves `enemy` out of its own picks: it could not get at it.
     pub(crate) fn given_up(&self, id: EntityId, enemy: EntityId) -> bool {
-        self.given_up.get(id) == Some(&enemy)
+        self.given_up.get(id).is_some_and(|list| list.iter().any(|g| g.enemy == enemy))
     }
 
-    pub(crate) fn any_given_up(&self) -> bool {
-        !self.given_up.is_empty()
+    /// Whether [`Self::ordered`] has anything to forget.
+    pub(crate) fn minds_orders(&self) -> bool {
+        !self.given_up.is_empty() || !self.own_picks.is_empty()
     }
 
-    /// `id` got another order: it may take any enemy again.
-    pub(crate) fn forget_given_up(&mut self, id: EntityId) {
+    /// `id` got another order: its attack is no longer its own, and it may take any enemy again.
+    pub(crate) fn ordered(&mut self, id: EntityId) {
         self.given_up.remove(id);
+        self.own_picks.remove(id);
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, Row)> {
-        let Watchdog { rows, closing: _ /* `closing_rec` */, given_up: _ /* `given_up_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
+        let Watchdog { rows, closing: _ /* `closing_rec` */, given_up: _ /* `given_up_rec` */, own_picks: _ /* `own_picks_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
@@ -232,13 +265,17 @@ impl Watchdog {
         self.closing.iter().map(|(id, r)| (id, *r)).collect()
     }
 
-    pub(crate) fn given_up_rec(&self) -> Vec<(EntityId, EntityId)> {
-        self.given_up.iter().map(|(id, enemy)| (id, *enemy)).collect()
+    pub(crate) fn given_up_rec(&self) -> GivenUpRec {
+        self.given_up.iter().map(|(id, list)| (id, list.clone())).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
+    pub(crate) fn own_picks_rec(&self) -> Vec<(EntityId, EntityId)> {
+        self.own_picks.iter().map(|(id, enemy)| (id, *enemy)).collect()
+    }
+
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
-        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, keep_outs })
+        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, own_picks: Table::from_rows(own_picks)?, keep_outs })
     }
 
     /// `id`, attacking without a target, closes in on `enemy` this tick (`None`: it is in reach, or
@@ -417,6 +454,12 @@ impl Sim {
             && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
     }
 
+    /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
+    pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
+        self.attacks_without_a_target(id)
+            || self.watchdog.own_picks.get(id).is_some_and(|enemy| self.weapons.attack_of(id) == Some(*enemy))
+    }
+
     /// Whether `id` follows a formation leader that has arrived or lost its order.
     fn follows_idle_leader(&self, id: EntityId) -> bool {
         self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id && self.leader_idle(g.leader))
@@ -457,31 +500,36 @@ impl Sim {
         }
     }
 
-    /// Forget the given-up enemies that are gone, that are enemies no more or that the craft's guns
-    /// now reach.
-    fn review_given_up(&mut self) {
+    /// Forget the own picks no longer attacked, and the given-up enemies that are gone, are enemies
+    /// no more, are in reach of the craft's guns, have moved farther than those reach or just hit it.
+    fn review_picks(&mut self) {
+        let dropped: Vec<EntityId> = self.watchdog.own_picks.iter()
+            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
+        for id in dropped {
+            self.watchdog.own_picks.remove(id);
+        }
         let Some(db) = self.content.as_deref().filter(|_| !self.watchdog.given_up.is_empty()) else { return };
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let over: Vec<EntityId> = self.watchdog.given_up.iter().filter(|&(id, enemy)| {
-            let (Some(u), Some(t)) = (self.units.get(id), self.units.get(*enemy)) else { return true };
-            let owner = self.perception.get(t.id).copied().unwrap_or(t.owner);
+        let (units, perception, engagement) = (&self.units, &self.perception, &self.engagement);
+        self.watchdog.lift(|id, g| {
+            let (Some(u), Some(t)) = (units.get(id), units.get(g.enemy)) else { return true };
+            let owner = perception.get(t.id).copied().unwrap_or(t.owner);
             if t.hull[1] <= Fixed::ZERO || t.flags.contains(crate::view::UnitFlags::DYING)
                 || !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner))
+                || engagement.hit_of(id).is_some_and(|(_, by)| by == t.id)
             {
                 return true;
             }
-            let range = db.unit(u.def).and_then(|def| crate::movement::approach::attack_range(db, def));
-            range.is_some_and(|range| !crate::movement::approach::out_of_reach(db, u, t, range)) && !planets.block(u.pos, t.pos, t.id)
-        }).map(|(id, _)| id).collect();
-        for id in over {
-            self.watchdog.given_up.remove(id);
-        }
+            let Some(range) = db.unit(u.def).and_then(|def| crate::movement::approach::attack_range(db, def)) else { return false };
+            distance(g.at, t.pos) > range
+                || !crate::movement::approach::out_of_reach(db, u, t, range) && !planets.block(u.pos, t.pos, t.id)
+        });
     }
 
     /// Start of every tick: update the rows and end the orders that timed out.
     pub(crate) fn watch_orders(&mut self) {
-        self.review_given_up();
+        self.review_picks();
         let tick = self.clock;
         let mut ended = Vec::new();
         let ids: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
@@ -490,7 +538,7 @@ impl Sim {
             let watched = (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.stats.max_speed > crate::speed_override::HELD_SPEED && !self.production.is_welding(id) && !self.production.is_deploying(id);
             let order = u.target.filter(|_| watched);
             let excused = self.excused_from_watch(id);
-            if self.watchdog.closing.get(id).is_some_and(|c| !self.attacks_without_a_target(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
+            if self.watchdog.closing.get(id).is_some_and(|c| !self.attack_is_watched(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
                 self.watchdog.closing.remove(id);
             }
             if excused || !watched {
@@ -522,16 +570,20 @@ impl Sim {
             }
         }
         for (id, reported) in ended {
-            // An attack without a target that cannot get at its enemy is over.
+            // A watched attack that cannot get at its enemy is over.
             let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
+            let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
             if given_up.is_some() {
                 self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
                 self.scripted.remove(id);
                 self.approach_warp.end(id);
             }
             self.watchdog.remove(id);
-            if let Some(enemy) = given_up {
-                self.watchdog.given_up.insert(id, enemy);
+            if let Some(t) = given_up.and_then(|enemy| self.units.get(enemy)) {
+                before.push(GivenUp { enemy: t.id, at: t.pos });
+            }
+            if !before.is_empty() {
+                self.watchdog.given_up.insert(id, before);
             }
             // A follower on its own way back to its slot (G6) would be given the same point
             // again next tick.

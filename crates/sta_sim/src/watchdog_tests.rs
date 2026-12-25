@@ -743,8 +743,26 @@ fn a_computers_ship_does_not_take_up_again_the_enemy_it_gave_up() {
             let mut gone = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
             gone.step(&script(edit.clone()));
             gone.step(&[]);
-            assert!(!gone.watchdog.any_given_up(), "{profile:?}: no row is left behind {edit:?}");
+            assert!(gone.watchdog.given_up.is_empty(), "{profile:?}: no row is left behind {edit:?}");
         }
+        // It takes the enemy up again out of reach when that one has come out of where it was, or hits it.
+        let place = |sim: &Sim, dz: i32| { let pos = sim.unit(ship).unwrap().pos; Vec3 { z: pos.z + Fixed::from_int(dz), ..pos } };
+        let mut out = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        out.units.get_mut(enemy).unwrap().pos = v(100, 1000);
+        out.step(&[]);
+        assert_eq!(out.weapons.attack_of(ship), None, "{profile:?}: a small move is none");
+        let at = place(&out, -700);
+        out.units.get_mut(enemy).unwrap().pos = at;
+        out.step(&[]);
+        out.step(&[]);
+        assert_eq!(out.weapons.attack_of(ship), Some(enemy), "{profile:?}: it came out");
+        assert!(out.attack_is_watched(ship), "{profile:?}: watched again");
+        let mut hit = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let shot = SimEvent::Hit { target: ship, by: enemy, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO };
+        let content = hit.content.clone();
+        hit.engagement.record(content.as_deref(), hit.clock, &[shot]);
+        hit.step(&[]);
+        assert_eq!(hit.weapons.attack_of(ship), Some(enemy), "{profile:?}: it hits the ship");
         for sim in [&mut sim, &mut back] {
             for _ in 0..10 * crate::TICK_HZ {
                 sim.step(&[]);
@@ -756,6 +774,40 @@ fn a_computers_ship_does_not_take_up_again_the_enemy_it_gave_up() {
                 sim.step(&[]);
             }
             assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: takes it up in reach");
+        }
+    }
+}
+
+/// Two enemies it cannot get at: a computer's ship gives up one after the other, its own pick as well,
+/// and does not go back and forth between them.
+#[test]
+fn a_ship_gives_up_the_next_enemy_it_picks_itself_too() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        let def = sim.unit(enemy).unwrap().def;
+        let other = sim.spawn_def(def, PlayerId(2), v(200, 1000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let u = sim.units.get_mut(other).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        sim.step(&[]);
+        sim.step(&[]);
+        assert_eq!(sim.weapons.attack_of(ship), Some(other), "{profile:?}: picks the other");
+        assert!(sim.scripted.job(ship).is_none() && sim.attack_is_watched(ship), "{profile:?}: its own pick");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for sim in [&mut sim, &mut back] {
+            let mut last = 0;
+            for tick in 0..5 * (REPLAN + GIVE_UP) {
+                sim.step(&[]);
+                if sim.weapons.attack_of(ship).is_some() {
+                    last = tick;
+                }
+            }
+            assert!(last < 2 * (REPLAN + GIVE_UP), "{profile:?}: still attacks at {last}");
+            assert!(sim.watchdog.given_up(ship, enemy) && sim.watchdog.given_up(ship, other), "{profile:?}: both");
         }
     }
 }

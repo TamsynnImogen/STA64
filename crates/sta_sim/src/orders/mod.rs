@@ -393,7 +393,7 @@ impl Sim {
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
         let ramming = self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
             && self.specials.has_fleet_ram();
-        if self.scripted.is_empty() && !ramming && !self.watchdog.any_given_up() {
+        if self.scripted.is_empty() && !ramming && !self.watchdog.minds_orders() {
             return;
         }
         for &id in ids {
@@ -401,7 +401,7 @@ impl Sim {
                 continue;
             }
             if ramming { self.specials.cancel_fleet_ram(id); }
-            self.watchdog.forget_given_up(id);
+            self.watchdog.ordered(id);
             self.scripted.special_attacks.remove(id);
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);

@@ -516,7 +516,17 @@ impl Sim {
             }
         }
         for (u, t) in orders {
-            self.weapons.set_attack(u, t);
+            self.attack_own_pick(u, t);
+        }
+    }
+
+    /// The idle unit `id` attacks `enemy`, which it picked itself. A craft's such attack is watched where an
+    /// attack without a target is (`watchdog`): the engine gives an idle craft the same order.
+    pub(crate) fn attack_own_pick(&mut self, id: EntityId, enemy: EntityId) {
+        self.weapons.set_attack(id, enemy);
+        let watched = self.content.as_deref().is_some_and(|db| rules::an_attack_outlives_its_target(db.profile()));
+        if watched && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft) {
+            self.watchdog.picked(id, enemy);
         }
     }
 
