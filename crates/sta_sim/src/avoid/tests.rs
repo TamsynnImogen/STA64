@@ -353,7 +353,7 @@ fn flights_round_a_field(legs: &[Vec3], reach: f64) -> Vec<u32> {
     let id = put(&mut sim, "craft", 1, v(1000, 3000));
     assert_eq!(sim.force_onto_map(id), Some(true));
     let obstacles = sim.obstacles();
-    let field = obstacles.iter().find(|o| gap(o.circle().0, centre) < 1.0).unwrap().shape();
+    let field = obstacles.iter().find(|o| gap(o.circle.0, centre) < 1.0).unwrap().shape();
     // Off the middle, so the leg passes the centre on a clear side.
     let to = v(3000, 3150);
     let mut fly = |start: i32| {

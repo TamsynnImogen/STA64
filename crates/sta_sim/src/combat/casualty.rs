@@ -827,10 +827,14 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
             if max > Fixed::ZERO && now >= Fixed::ONE {
                 clear_derelict(t, def, ctx);
             }
-        } else if system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
+        } else if !update_skipped(db, ctx, id) && (system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT)) {
             drain_life_support(t, def, ctx, now, dt, db.profile());
         }
     }
+}
+
+fn update_skipped(db: &ContentDb, ctx: &Ctx, id: EntityId) -> bool {
+    ctx.timed.is_some_and(|(specials, tick)| specials.update_skipped(db.profile(), id, tick))
 }
 
 /// SIM-75: the same drain for units whose life support a nebula switches off
@@ -842,7 +846,7 @@ pub(crate) fn nebula_life_support(units: &mut Entities, db: &ContentDb, ctx: &mu
         let Some(def) = db.unit(t.def).filter(|d| db.unit_features(d).crew_loss_on_hit) else { continue };
         let Some([now, _]) = t.crew else { continue };
         let row = ctx.subsystems.get(id).unwrap_or_default();
-        if row.derelict || system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
+        if row.derelict || system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) || update_skipped(db, ctx, id) {
             continue;
         }
         drain_life_support(t, def, ctx, now, dt, db.profile());

@@ -231,7 +231,7 @@ pub struct LaunchConfig {
     /// `--postfx bloom,smaa`: opt-in post effects (render/post.rs).
     pub postfx: Vec<String>,
     /// `--wireframe [overlay|lines|only]`: draw the models as wireframe (render/wireframe.rs).
-    pub wireframe: Option<crate::render::wireframe::WireframeMode>,
+    pub wireframe: Option<crate::shared::launch_options::WireframeMode>,
     /// `--wireframe-color RRGGBB` (sRGB; default white).
     pub wireframe_color: Option<[u8; 3]>,
     /// `--wireframe-width <pixels>` (default 1).
@@ -241,7 +241,7 @@ pub struct LaunchConfig {
     pub install_content: bool,
     /// `--perf <out.json>` and the `--perf-*` options: a performance run of the install's
     /// map view (TOOL-18, docs/TESTBENCH.md "Performance runs").
-    pub perf: Option<crate::bench::perf::PerfOpts>,
+    pub perf: Option<crate::shared::launch_options::PerfOpts>,
     /// `--reveal fog,shroud,all` (UI-46): start with the fog and/or the shroud lifted: `(fog, shroud)`.
     pub reveal: (bool, bool),
     /// `--footage-log [<path>]`: write the footage event log (docs/FOOTAGE_LOG.md); `Some("")`: no path
@@ -249,7 +249,7 @@ pub struct LaunchConfig {
     pub footage_log: Option<String>,
     /// `--mission-render <map>` and its options: a campaign mission played through the whole client,
     /// drawn offscreen, with frames and presentation state dumped on triggers (`bench::mission_render`).
-    pub mission_render: Option<crate::bench::mission_render::Opts>,
+    pub mission_render: Option<crate::shared::launch_options::MissionRenderOpts>,
     /// Arguments not understood, kept for the warning.
     pub unknown: Vec<String>,
 }
@@ -337,16 +337,6 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
 const BENCH_STEP: f64 = 1.0 / 60.0;
 
 impl LaunchConfig {
-    /// The process's own arguments, with the install root defaulting to the
-    /// executable's directory, like the original game.
-    pub fn from_env() -> LaunchConfig {
-        let mut cfg = LaunchConfig::parse(std::env::args().skip(1));
-        if cfg.install_root.is_none() {
-            cfg.install_root = crate::platform::default_install_root();
-        }
-        cfg
-    }
-
     /// Parse arguments (without the program name).
     pub fn parse(args: impl IntoIterator<Item = String>) -> LaunchConfig {
         let mut cfg = LaunchConfig::default();
@@ -400,7 +390,7 @@ impl LaunchConfig {
                 },
                 "--nointro" | "-nointro" => cfg.nointro = true,
                 "--noai" | "-noai" => cfg.noai = true,
-                "--reveal" => match value(&mut args).as_deref().and_then(crate::render::reveal::parse_reveal) {
+                "--reveal" => match value(&mut args).as_deref().and_then(crate::shared::launch_options::parse_reveal) {
                     Some((f, s)) => cfg.reveal = (cfg.reveal.0 | f, cfg.reveal.1 | s),
                     None => cfg.unknown.push("--reveal (needs fog, shroud or all, comma separated)".into()),
                 },
@@ -432,7 +422,7 @@ impl LaunchConfig {
                 "--postfx" => cfg.postfx.extend(value(&mut args)),
                 "--install-content" => cfg.install_content = true,
                 w if w == "--wireframe" || w.starts_with("--wireframe=") => {
-                    use crate::render::wireframe::WireframeMode;
+                    use crate::shared::launch_options::WireframeMode;
                     let given = w.strip_prefix("--wireframe=").map(str::to_owned).or_else(|| args.next_if(|a| WireframeMode::parse(a).is_some()));
                     match given.as_deref().map_or(Some(WireframeMode::Overlay), WireframeMode::parse) {
                         Some(m) => cfg.wireframe = Some(m),
@@ -453,7 +443,7 @@ impl LaunchConfig {
                         cfg.unknown.push(e);
                     }
                 }
-                f if crate::bench::mission_render::FLAGS.contains(&f) => {
+                f if crate::shared::launch_options::MISSION_RENDER_FLAGS.contains(&f) => {
                     let v = value(&mut args);
                     if let Err(e) = cfg.mission_render.get_or_insert_with(Default::default).set(f, v.as_deref()) {
                         cfg.unknown.push(e);
@@ -575,7 +565,7 @@ mod tests {
 
     #[test]
     fn wireframe_takes_an_optional_mode_a_colour_and_a_width() {
-        use crate::render::wireframe::WireframeMode::*;
+        use crate::shared::launch_options::WireframeMode::*;
         assert_eq!(parse("").wireframe, None);
         assert_eq!(parse("--wireframe").wireframe, Some(Overlay));
         assert_eq!(parse("--wireframe only").wireframe, Some(Only));
@@ -600,15 +590,6 @@ mod tests {
         let c = parse("--footage-log -nointro");
         assert_eq!((c.footage_log.as_deref(), c.nointro, c.unknown.is_empty()), (Some(""), true, true));
         assert!(USAGE.contains("--footage-log"));
-    }
-
-    #[test]
-    fn noai_is_a_local_skirmish_launch_option() {
-        for flag in ["--noai", "-noai"] {
-            let cfg = parse(flag);
-            assert!(cfg.noai && cfg.unknown.is_empty());
-            assert_eq!(crate::game::SkirmishCfg::from_launch(&cfg).opponent, Opponent::Idle);
-        }
     }
 
     #[test]

@@ -28,8 +28,8 @@ use bevy::prelude::*;
 use bevy::render::error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy};
 
 use crate::render::fx::stock_shots::StockShotMaterial;
-use crate::ui::i18n::tr;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::i18n::tr;
+use crate::shared::notices::{Notice, Severity};
 
 /// Frames after safe mode was switched on during which validation errors may still arrive from the error already in
 /// flight: the engine polls an error once per frame at extraction and the hiding lands at the following frame's

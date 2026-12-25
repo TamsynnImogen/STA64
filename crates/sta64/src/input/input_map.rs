@@ -38,6 +38,7 @@
 use bevy::prelude::*;
 
 use super::keys::{Action, KeyBindings};
+use crate::shared::keys::PROFILES;
 
 /// The input map's file name, opened from the engine's working directory (fixed path; read from the executable,
 /// static; Armada II family).
@@ -288,6 +289,21 @@ impl StopControls {
     /// Whether the map's controls give the stop instead of STA64's own stop keys: a player's rebinding wins.
     pub fn give_stop(&self, bindings: &KeyBindings) -> bool {
         !self.0.is_empty() && !bindings.rebound(Action::Stop)
+    }
+
+    /// A key the player gave another action that the mounted install's input map gives the stop command, while the
+    /// map's keys are the stop keys ([`Self::give_stop`]). The map's own overlaps with STA64's default keys
+    /// are no conflict: the originals share keys the same way, and the player could not resolve them here.
+    pub fn conflict(&self, bindings: &KeyBindings) -> Option<String> {
+        if !self.give_stop(bindings) {
+            return None;
+        }
+        self.keys().find_map(|(key, shift, other)| {
+            let kind = if other { 3 } else if shift { 2 } else { 1 };
+            let action = PROFILES.into_iter().filter(|profile| profile.is_armada2())
+                .find_map(|profile| bindings.rebound_to(key, kind, profile))?;
+            Some(format!("{key:?} is shared by {} and {} in the install's input map", action.name(), Action::Stop.name()))
+        })
     }
 
     fn chords(&self) -> impl Iterator<Item = &Vec<ChordLine>> {
@@ -606,6 +622,22 @@ mod tests {
             buttons.press(button);
         }
         buttons
+    }
+
+    #[test]
+    fn a_rebinding_onto_the_input_maps_stop_key_is_a_conflict_and_the_maps_own_overlap_is_not() {
+        let map = |text: &str| StopControls(InputMap::parse(text).0.controls().to_vec());
+        let on_h = map("stop {\n+ keyboard H\n}\n");
+        let mut bindings = KeyBindings::default();
+        assert_eq!(on_h.conflict(&bindings), None);
+        assert_eq!(map("stop {\n+ keyboard G\n}\n").conflict(&bindings), None, "guard's default key");
+        bindings.rebind(Action::SelectType, KeyCode::KeyH);
+        assert_eq!(bindings.conflict(), None);
+        assert!(on_h.conflict(&bindings).unwrap().contains("KeyH"));
+        assert_eq!(map("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").conflict(&bindings), None, "another chord");
+        assert_eq!(StopControls::default().conflict(&bindings), None);
+        bindings.rebind(Action::Stop, KeyCode::KeyJ);
+        assert_eq!(on_h.conflict(&bindings), None, "the map's key stops no more");
     }
 
     #[test]

@@ -15,6 +15,15 @@ fn setup(opponent: Opponent) -> (GameSetup, Races) {
 }
 
 #[test]
+fn noai_is_a_local_skirmish_launch_option() {
+    for flag in ["--noai", "-noai"] {
+        let cfg = LaunchConfig::parse([flag.to_owned()]);
+        assert!(cfg.noai && cfg.unknown.is_empty());
+        assert_eq!(SkirmishCfg::from_launch(&cfg).opponent, Opponent::Idle);
+    }
+}
+
+#[test]
 fn seats_are_the_local_player_and_one_opponent() {
     let (map, db) = (fake::two_bases(), fake::db());
     let s = seats(&map, &cfg(Opponent::Skirmish), &Races::default(), &db).unwrap();
@@ -191,7 +200,7 @@ fn an_idle_opponent_never_acts_and_survives() {
     assert_eq!(verdict(link.curr(), PlayerId(0)), None);
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, empty for none): a skirmish on a real
+/// With an install variable (docs/GATED_TESTS.md): a skirmish on a real
 /// multiplayer map (`STA64_TEST_MAP`, default `blueamber`) built as the game builds it.
 /// Each seat gets its race's start units and stock, and the AI seat issues orders that
 /// the sim accepts. Prints what the AI did in the first minutes.
@@ -200,7 +209,7 @@ fn an_idle_opponent_never_acts_and_survives() {
 /// craft, and that craft hitting the human opponent.
 #[test]
 fn install_skirmish_starts_and_the_ai_acts() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let ticks: u64 = std::env::var("STA64_TEST_AI_TICKS").map_or(9000, |s| s.parse().expect("STA64_TEST_AI_TICKS is an integer"));
     assert!((1..=108_000).contains(&ticks), "STA64_TEST_AI_TICKS must be between 1 and 108000");
@@ -280,14 +289,14 @@ fn install_skirmish_starts_and_the_ai_acts() {
     }
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): on a real skirmish
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): on a real skirmish
 /// map (default `boobytrap`) the player's construction ship, ordered to build a structure
 /// at sites 100 to 600 off, starts building when the player can pay (the HUD refuses the click when not; the
 /// sim, pay on deploy, accepts it and the deploy waits on funds).
 #[test]
 fn install_skirmish_rig_starts_building() {
     use sta_sim::command::{Command, CommandKind, Edit, Order};
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -356,14 +365,14 @@ fn install_skirmish_rig_starts_building() {
     assert!(tried >= 4, "only {tried} clear sites tried");
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): on a real skirmish map the
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): on a real skirmish map the
 /// player's freighter mines and unloads each resource kind it can handle. An incompatible
 /// resource gives no context Mine order, and a direct Mine order is refused.
 #[test]
 fn install_skirmish_freighter_mines_a_moon() {
     use sta_sim::command::{Command, CommandKind, Edit, Order};
     use sta_sim::view::Relation;
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -498,7 +507,7 @@ fn install_skirmish_freighter_mines_a_moon() {
     assert!(failed.is_empty(), "no mining of {failed:?} (tried {tried:?})");
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): which unit the real picking
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): which unit the real picking
 /// (`unit_under`) returns for rays aimed at the centre of each resource moon of a real map, with
 /// the pickable set the map view gives (a click radius from the model's bounds for mobile,
 /// player-owned and resource units; hidden `hidden = 1` units are not drawn). Strategic icons are
@@ -507,7 +516,7 @@ fn install_skirmish_freighter_mines_a_moon() {
 fn install_map_picks_resource_moons() {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -570,7 +579,7 @@ fn install_map_picks_resource_moons() {
     assert_eq!(bad, 0, "a steep ray at a moon's centre picks the moon");
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): what the real picking returns
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): what the real picking returns
 /// across the visible disc of each resource moon when the owned units next to it are drawn as
 /// strategic icons (a unit whose model is under `SYMBOL_ENTER_PX` pixels tall), at 3440x1440 and
 /// 1920x1080 with the camera 60 degrees down, aimed at the moon, at a few distances. The units are
@@ -582,7 +591,7 @@ fn install_map_icons_over_resource_moons() {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
     use crate::render::strategic::{Strategic, centre_for_bounds, shape_for, silhouette_size, SYMBOL_ENTER_PX};
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -686,14 +695,14 @@ fn install_map_icons_over_resource_moons() {
     }
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): the miners a skirmish seat
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): the miners a skirmish seat
 /// owns at the start (a map's preplaced ones) are right-clicked onto each resource moon the seat
 /// sees at the start. Prints the order `context_order` gives, whether the sim accepted it and
 /// whether the miner delivered; also what a group of a miner and a non-miner gets.
 #[test]
 fn install_preplaced_miners_mine_the_moons_the_seat_sees() {
     use sta_sim::command::CommandKind;
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -742,14 +751,14 @@ fn install_preplaced_miners_mine_the_moons_the_seat_sees() {
     }
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): every resource object of a real
+/// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): every resource object of a real
 /// map (moons, latinum nebulae, producer planets) has the pick body the map view gives it and is
 /// picked by a top-down ray through its centre and through a point inside its edge.
 #[test]
 fn install_map_resource_objects_are_pickable_top_down() {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -797,7 +806,7 @@ fn install_salvage_of_a_derelict() {
     use sta_content::def::FerengiRole;
     use sta_sim::command::{Command, CommandKind, Edit};
     use sta_sim::{Fixed, Vec3};
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

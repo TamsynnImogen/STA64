@@ -2647,13 +2647,13 @@ mod tests {
         assert!(!commands::shared(&f).rally);
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, optional `STA64_TEST_MOD`; skipped when unset), read
+    /// Install-gated (docs/GATED_TESTS.md; skipped when no variable is set), read
     /// from data: whatever the install, a builder whose list holds only craft queues in place and a
     /// builder whose list holds only stations places them on the map, judged by the listed items'
     /// kinds, not by class labels or speed.
     #[test]
     fn installed_builders_split_by_what_they_build() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let active = found.active_mod.clone();
         let Ok(vfs) = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()) else { return };
@@ -2679,7 +2679,7 @@ mod tests {
     fn installed_roots_build_tooltips_show_the_queue_duration() {
         use crate::ui::hud::stock::tooltip_text::{build_short, build_verbose};
 
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
@@ -3455,8 +3455,8 @@ mod tests {
     }
 
     /// Install-gated: the palette HUD's build page with the real command metadata of each install
-    /// named by `STA64_TEST_A1_INSTALL`, `STA64_TEST_A2_STOCK_INSTALL`, `STA64_TEST_ROOTS_INSTALL`
-    /// or `STA64_TEST_INSTALL` (read at run time, nothing committed). Only invariants are
+    /// named by `STA64_TEST_A1_INSTALL`, `STA64_TEST_A2_STOCK_INSTALL` or
+    /// `STA64_TEST_ROOTS_INSTALL` (read at run time, nothing committed). Only invariants are
     /// asserted: no two buttons share a cell, the unrestricted list places as the plain list
     /// order, and with a restricted tree the omitted item's cell is empty.
     #[test]
@@ -3916,7 +3916,7 @@ mod tests {
 
     #[test]
     fn install_formations_page_lists_installed_formations_and_none_for_armada_one() {
-        use crate::testsupport::{Kind, find};
+        use sta_testkit::{Kind, find};
         for kind in [Kind::StockSecond, Kind::Fo327, Kind::ModFamily, Kind::FirstGame] {
             let Some(found) = find(kind) else {
                 sta_testkit::skip(&format!("set {} (needs {})", kind.variable(), kind.needs()));

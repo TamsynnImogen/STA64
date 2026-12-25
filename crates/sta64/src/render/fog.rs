@@ -61,7 +61,7 @@ use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
 use crate::render::units::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
-use crate::ui::radar_fog::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
+use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
 use crate::viewer::Mounted;
 
 /// World units per grid cell, unless the map is big enough to need [`MAX_CELLS`].
@@ -609,7 +609,7 @@ pub struct FogLayer {
 }
 
 /// The layers' art: `Gfog` and `Gshroud` of the mounted mod (decoded by
-/// `ui::radar_fog::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
+/// `fog_pattern::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
 /// colour where the data has none. `size` is the textures' sides in texels.
 #[derive(Resource, Debug, Clone)]
 pub struct FogPatterns {
@@ -783,7 +783,7 @@ type CameraFog<'w> = (
 type MatchFog<'w> = (
     Option<Res<'w, crate::game::net_match::NetGame>>,
     Option<Res<'w, crate::game::flow::ActiveMatch>>,
-    Option<Res<'w, crate::editor::Editing>>,
+    Option<Res<'w, crate::shared::run::EditorOpen>>,
 );
 
 /// Recompute the grid when the view, the player or the map changes; spawn the layers
@@ -1246,7 +1246,7 @@ mod tests {
         let Ok(vfs) = sta_vfs::Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else { return };
         let (img, size) = pattern_image(Some(&vfs), "Gshroud", [255, 0, 255]);
         assert_ne!(texel(&img), [255, 0, 255], "the fallback colour is not used when the mod has the texture");
-        let mean = crate::ui::radar_fog::mean_colour(img.data.as_ref().unwrap()).unwrap();
+        let mean = crate::render::fog_pattern::mean_colour(img.data.as_ref().unwrap()).unwrap();
         assert_eq!(mean, [30, 36, 50]);
         assert!(size.x >= 1.0 && size.y >= 1.0);
     }
@@ -1405,13 +1405,13 @@ mod tests {
             let at = |x| Some(vec![unit(1, 1, x, 0)]);
             let mut rig = Rig::new();
             rig.frame(at(0), None); // The last play sight is still pending.
-            rig.app.world_mut().insert_resource(crate::editor::Editing::default());
+            rig.app.world_mut().insert_resource(crate::shared::run::EditorOpen);
             rig.frame(at(3000), None);
             let shown = &rig.app.world().resource::<FogState>().grid;
             assert_eq!(shown.counts(), (shown.w * shown.h, shown.w * shown.h), "3D and radar share the clear grid");
             assert!(shown.mask(Layer::Fog).iter().all(|&v| v == 0));
             assert!(shown.mask(Layer::Shroud).iter().all(|&v| v == 0));
-            rig.app.world_mut().remove_resource::<crate::editor::Editing>();
+            rig.app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
             rig.frame(at(-3000), None);
             assert!(rig.explored(0.0), "sight pending when play was paused survives editing");
             assert!(!rig.explored(3000.0) && !rig.seen(3000.0), "editor-only sight is forgotten");
@@ -1421,11 +1421,11 @@ mod tests {
         #[test]
         fn starting_in_editor_does_not_seed_play_exploration() {
             let mut rig = Rig::new();
-            rig.app.world_mut().insert_resource(crate::editor::Editing::default());
+            rig.app.world_mut().insert_resource(crate::shared::run::EditorOpen);
             rig.frame(Some(vec![unit(1, 1, 3000, 0)]), None);
             assert_eq!(rig.app.world().resource::<FogState>().grid.counts().0,
                 rig.app.world().resource::<FogState>().grid.w * rig.app.world().resource::<FogState>().grid.h);
-            rig.app.world_mut().remove_resource::<crate::editor::Editing>();
+            rig.app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
             rig.frame(Some(vec![unit(1, 1, 0, 0)]), None);
             assert!(!rig.explored(3000.0) && !rig.seen(3000.0));
             assert!(rig.seen(0.0));

@@ -38,10 +38,10 @@ use bevy::ui::UiScale;
 use bevy::window::PrimaryWindow;
 use sta_vfs::Vfs;
 
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
-pub use crate::ui::stock_font::GlyphFilter;
-use crate::ui::stock_font::{FontRule, HAlign, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
+pub use crate::render::stock_font::GlyphFilter;
+use crate::render::stock_font::{FontRule, HAlign, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
 
 /// Plain text's whole multiple may draw at most this share smaller than asked (15% below).
 /// Where no font and multiple of the mod fits both bounds, plain text is not crisp: it is
@@ -732,7 +732,7 @@ impl LoadedFont {
 pub struct SpriteFonts {
     pub fonts: BTreeMap<String, LoadedFont>,
     /// The mounted install runs on the Armada II engine's stock font rule (profile
-    /// `Sta2Classic`): stock HUD text then follows [`stock_font`](crate::ui::stock_font).
+    /// `Sta2Classic`): stock HUD text then follows [`stock_font`](crate::render::stock_font).
     /// Fleet Operations, Armada I and STA64's own profile keep the plain path.
     pub stock_family: bool,
     /// The mounted install runs on Roots' own font rule (profile `Fo4`):
@@ -747,7 +747,7 @@ impl SpriteFonts {
     /// the install is not of the Armada II family, the role has no font file, or no HUD is
     /// shown: the caller then keeps the plain path. Reusable by any stock-look text.
     pub fn stock_choice(&self, role: StockRole, canvas: &StockTextCanvas, px: f32) -> Option<(&LoadedFont, StockChoice, Vec2)> {
-        use crate::ui::stock_font::{choose, glyph_scale};
+        use crate::render::stock_font::{choose, glyph_scale};
         let rule = self.font_rule()?;
         let canvas = canvas.0.as_ref()?;
         let prefix = rule.prefix(role);
@@ -1056,11 +1056,11 @@ pub struct SpriteTextStyle {
     /// since the lift would only move it off the centre.
     pub in_box: bool,
     /// Stock HUD text (Stock look only): of this role in the Armada II engine family's font
-    /// rule ([`crate::ui::stock_font`]) and, in every profile, sampled as the page's declared
+    /// rule ([`crate::render::stock_font`]) and, in every profile, sampled as the page's declared
     /// material says. `None` keeps the plain crisp path, as every other look does.
     pub stock: Option<StockRole>,
     /// Where the line box sits in the text's layout rectangle on the stock path
-    /// ([`stock_font::StockPlace`](crate::ui::stock_font::StockPlace)). `None`, or a zero
+    /// ([`stock_font::StockPlace`](crate::render::stock_font::StockPlace)). `None`, or a zero
     /// rectangle: the plain placement of the node.
     pub place: Option<StockPlace>,
     /// Indices of characters of the text to draw underlined, in the text colour, on the stock path
@@ -1134,11 +1134,11 @@ impl SpriteTextStyle {
 }
 
 /// A text of the stock HUD's font rule, by role: the text takes the rule only while the one stock
-/// gate ([`stock_tip`](crate::ui::stock_tooltip::stock_tip): the Armada II look, the install's stock
+/// gate ([`stock_tip`]: the Armada II look, the install's stock
 /// font rule, a stock HUD on screen) holds; otherwise it keeps the style it was spawned with. The
 /// optional placement is `(horizontal, vertical, rectangle, canvas of its own sheet)`, both in the
 /// sheet's units, and applies on the stock path only; the rectangle is scaled by the HUD over that canvas. Grade: the roles read from the executable, static; the placements measured on
-/// native frames (see [`StockPlace`](crate::ui::stock_font::StockPlace)).
+/// native frames (see [`StockPlace`](crate::render::stock_font::StockPlace)).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct StockRoleMark {
     /// `None`: a text whose role is not established; it keeps its own font.
@@ -1163,16 +1163,23 @@ impl StockRoleMark {
     }
 }
 
+/// The one condition for the stock tooltip: the Armada II look, the stock font rule of the mounted
+/// install and a stock HUD on screen. Everything else (STA64's own HUD, Fleet Operations, Dominion War,
+/// other installs, no HUD) keeps the plain box and the name-only unit tooltip.
+pub fn stock_tip(profile: Option<&crate::shared::ui_profile::UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
+    profile == Some(&crate::shared::ui_profile::UiProfile::Armada2) && fonts.is_some_and(|f| f.stock_family) && canvas.is_some_and(|c| c.0.is_some())
+}
+
 /// Switch every [`StockRoleMark`] text to the stock rule while the gate holds, and back when not.
 pub(crate) fn apply_stock_roles(
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     fonts: Res<SpriteFonts>,
     canvas: Option<Res<StockTextCanvas>>,
     mut texts: Query<(&StockRoleMark, &mut SpriteTextStyle)>,
 ) {
     // The Armada II look on the stock rule, or Roots' look (the Fleet Operations UI profile) on Roots' rule.
-    let on = crate::ui::stock_tooltip::stock_tip(profile.as_deref(), Some(&fonts), canvas.as_deref())
-        || (profile.as_deref() == Some(&crate::ui::profile::UiProfile::FleetOps)
+    let on = stock_tip(profile.as_deref(), Some(&fonts), canvas.as_deref())
+        || (profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::FleetOps)
             && fonts.roots_font
             && canvas.as_deref().is_some_and(|c| c.0.is_some()));
     let hud = canvas.as_deref().and_then(|c| c.0).map(|c| c.hud);
@@ -2195,7 +2202,7 @@ mod tests {
                 None,
             ),
         ];
-        if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+        if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
             v.push(("env".into(), found.root, found.active_mod));
         }
         v
@@ -2385,7 +2392,7 @@ mod tests {
     /// A sprite font whose glyph widths are the baked TTF's advances at `h` px: what the
     /// two layouts are compared on.
     fn ttf_like(h: f32) -> SpriteFont {
-        let ttf = crate::ui::theme::font::SdfFont::regular();
+        let ttf = crate::render::ui_font::SdfFont::regular();
         let glyphs = (0x20u8..=0x7e)
             .map(|c| GlyphEntry {
                 x: 0.0,
@@ -2405,7 +2412,7 @@ mod tests {
 
     #[test]
     fn wrapped_text_matches_the_ttf_layout_within_a_tolerance() {
-        let ttf = crate::ui::theme::font::SdfFont::regular();
+        let ttf = crate::render::ui_font::SdfFont::regular();
         let (h, w) = (16.0, 220.0);
         let font = ttf_like(h);
         let sprite = wrap_lines(PARAGRAPH, w, &|s| font.measure(s, 1.0));
@@ -2428,7 +2435,7 @@ mod tests {
 
     #[test]
     fn centred_and_right_text_sit_where_the_ttf_puts_it() {
-        let ttf = crate::ui::theme::font::SdfFont::regular();
+        let ttf = crate::render::ui_font::SdfFont::regular();
         let (h, w) = (16.0, 300.0);
         let font = ttf_like(h);
         let text = "Federation";
@@ -3132,8 +3139,8 @@ mod tests {
         fonts
     }
 
-    fn canvas(hud: Vec2, window: Vec2, fit: crate::ui::hud::stock::layout::HudFit) -> StockTextCanvas {
-        StockTextCanvas(Some(crate::ui::stock_font::StockCanvas { hud, window, fit }))
+    fn canvas(hud: Vec2, window: Vec2, fit: crate::shared::settings::HudFit) -> StockTextCanvas {
+        StockTextCanvas(Some(crate::render::stock_font::StockCanvas { hud, window, fit }))
     }
 
     #[test]
@@ -3156,7 +3163,7 @@ mod tests {
     /// The two measured frames and the two wide windows, with sets of the same shape.
     #[test]
     fn the_stock_rule_picks_font_scale_and_filter_from_the_hud() {
-        use crate::ui::hud::stock::layout::HudFit::{Centred, Stretched};
+        use crate::shared::settings::HudFit::{Centred, Stretched};
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let pick = |role, hud: Vec2, win: Vec2, fit| {
@@ -3197,7 +3204,7 @@ mod tests {
     /// the inverted sampling, the extra small role from its own set; the stock family is unchanged.
     #[test]
     fn the_roots_rule_picks_its_own_sets_scale_and_filter() {
-        use crate::ui::hud::stock::layout::HudFit::{Centred, Stretched};
+        use crate::shared::settings::HudFit::{Centred, Stretched};
         let mut images = Assets::<Image>::default();
         let mut fonts = SpriteFonts { roots_font: true, ..default() };
         for (prefix, sizes) in [("fontfinal4_", [9u32, 12, 14, 18, 15, 19, 24]), ("fontsmall_", [5, 6, 8, 10, 0, 0, 0])] {
@@ -3210,7 +3217,7 @@ mod tests {
                 fonts.fonts.insert(name, f);
             }
         }
-        assert_eq!(fonts.font_rule(), Some(crate::ui::stock_font::FontRule::Roots));
+        assert_eq!(fonts.font_rule(), Some(crate::render::stock_font::FontRule::Roots));
         let pick = |role, hud: Vec2, win: Vec2, fit| {
             let (f, ch, k) = fonts.stock_choice(role, &canvas(hud, win, fit), 1.0).unwrap();
             (f.font.name.clone(), ch.filter, k)
@@ -3229,7 +3236,7 @@ mod tests {
         assert_eq!(pick(StockRole::Default, hd, hd, Stretched), ("fontfinal4_18".into(), GlyphFilter::Nearest, Vec2::ONE));
         // The stock family keeps its rule (title at 1.25 here) and has no small role.
         let stock = authored_family(&mut images);
-        assert_eq!(stock.font_rule(), Some(crate::ui::stock_font::FontRule::Stock));
+        assert_eq!(stock.font_rule(), Some(crate::render::stock_font::FontRule::Stock));
         let (_, ch, k) = stock.stock_choice(StockRole::Title, &canvas(sq, sq, Centred), 1.0).unwrap();
         assert_eq!((ch.filter, k), (GlyphFilter::Linear, Vec2::splat(1.25)));
         assert!(stock.stock_choice(StockRole::Small, &canvas(sq, sq, Centred), 1.0).is_none());
@@ -3283,7 +3290,7 @@ mod tests {
     /// the same text without the stock style keeps the plain crisp path and nearest.
     #[test]
     fn stock_text_takes_the_rule_and_other_text_is_unchanged() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
+        use crate::shared::settings::HudFit::Centred;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let nears: Vec<Handle<Image>> = fonts.fonts.values().map(|f| f.pages[0].0.clone()).collect();
@@ -3345,7 +3352,7 @@ mod tests {
     /// profile is the Armada II family, and are left alone elsewhere. Skips without installs.
     #[test]
     fn installed_role_sets_resolve_in_the_armada_ii_family_only() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
+        use crate::shared::settings::HudFit::Centred;
         for (label, root, m) in installs() {
             let Ok(vfs) = Vfs::mount_install(&root, m.as_deref()) else { continue };
             let profile = sta_content::Profile::detect(&vfs);
@@ -3370,7 +3377,7 @@ mod tests {
     /// with a negative offset when it is taller, a snapped origin, no wrap and no clip.
     #[test]
     fn placed_stock_text_follows_the_rule_in_its_rectangle() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
+        use crate::shared::settings::HudFit::Centred;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let sq = Vec2::new(1600.0, 1200.0);
@@ -3404,7 +3411,7 @@ mod tests {
     /// colour; the same style outside the stock rule draws none, and a recolour recolours the rule.
     #[test]
     fn marked_stock_glyphs_get_a_rule_in_the_text_colour() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
+        use crate::shared::settings::HudFit::Centred;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let sq = Vec2::new(1600.0, 1200.0);
@@ -3443,7 +3450,7 @@ mod tests {
     /// nodes as the style they had before the stock rule.
     #[test]
     fn fallback_labels_take_the_plain_path_like_before() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
+        use crate::shared::settings::HudFit::Centred;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let sq = Vec2::new(1600.0, 1200.0);
@@ -3464,7 +3471,7 @@ mod tests {
         assert_eq!(app.world().get::<Node>(a).unwrap().position_type, PositionType::Relative);
     }
 
-    fn role_app(fonts: SpriteFonts, canvas: StockTextCanvas, profile: crate::ui::profile::UiProfile) -> App {
+    fn role_app(fonts: SpriteFonts, canvas: StockTextCanvas, profile: crate::shared::ui_profile::UiProfile) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<GlyphWords>()
@@ -3483,8 +3490,8 @@ mod tests {
     /// two window widths, and only while the one stock gate holds.
     #[test]
     fn marked_texts_take_their_roles_font_and_filter_at_two_widths() {
-        use crate::ui::hud::stock::layout::HudFit::{Centred, Stretched};
-        use crate::ui::profile::UiProfile;
+        use crate::shared::settings::HudFit::{Centred, Stretched};
+        use crate::shared::ui_profile::UiProfile;
         for (hud, window, fit) in [
             (Vec2::new(1600.0, 1200.0), Vec2::new(1600.0, 1200.0), Centred),
             (Vec2::new(1280.0, 720.0), Vec2::new(1280.0, 720.0), Stretched),
@@ -3515,8 +3522,8 @@ mod tests {
     /// Roots' rule reaches marked texts under the Fleet Operations look, and only with the Roots flag.
     #[test]
     fn marked_texts_take_the_roots_rule_in_roots_only() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
-        use crate::ui::profile::UiProfile;
+        use crate::shared::settings::HudFit::Centred;
+        use crate::shared::ui_profile::UiProfile;
         let sq = Vec2::new(1600.0, 1200.0);
         for (roots, profile, want) in [
             (true, UiProfile::FleetOps, Some(StockRole::Default)),
@@ -3538,8 +3545,8 @@ mod tests {
     /// HUD on screen) the marked texts keep the plain path of the style they were spawned with.
     #[test]
     fn marked_texts_keep_their_path_outside_the_stock_gate() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
-        use crate::ui::profile::UiProfile;
+        use crate::shared::settings::HudFit::Centred;
+        use crate::shared::ui_profile::UiProfile;
         let sq = Vec2::new(1600.0, 1200.0);
         let spawn_plain = |app: &mut App, marked: bool| {
             let text = sprite_text_styled("ab", 18.0, Color::WHITE, SpriteTextStyle::default());
@@ -3570,8 +3577,8 @@ mod tests {
     /// The placement of a marked text is its sheet rectangle scaled to the HUD, on the stock path only.
     #[test]
     fn a_marked_placement_scales_its_sheet_rectangle_to_the_hud() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
-        use crate::ui::profile::UiProfile;
+        use crate::shared::settings::HudFit::Centred;
+        use crate::shared::ui_profile::UiProfile;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         let mut app = role_app(fonts, canvas(Vec2::new(1920.0, 1440.0), Vec2::new(3440.0, 1440.0), Centred), UiProfile::Armada2);
@@ -3586,8 +3593,8 @@ mod tests {
     /// the box the sheet's layout gives, i.e. the rectangle scaled by the HUD over that canvas.
     #[test]
     fn a_centred_text_of_a_sheet_with_its_own_canvas_ends_up_centred() {
-        use crate::ui::hud::stock::layout::HudFit::Centred;
-        use crate::ui::profile::UiProfile;
+        use crate::shared::settings::HudFit::Centred;
+        use crate::shared::ui_profile::UiProfile;
         let mut images = Assets::<Image>::default();
         let fonts = authored_family(&mut images);
         // A 1600x1200 HUD; the sheet is 800x600 with a 360x40 title rectangle: the box is 720x80 units.

@@ -13,8 +13,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
 
-use crate::ui::theme::{UiButton, WidgetState};
-use crate::viewer::Mounted;
+use crate::shared::widgets::{UiButton, WidgetState};
+use crate::shared::mounted::Mounted;
 
 /// A display-space tint's factors as bit patterns (a hashable key).
 type TintKey = Option<[u32; 3]>;
@@ -1149,7 +1149,7 @@ mod tests {
         assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
         // Without the opt-in the global file's art wins for the name both tables could supply,
         // in Armada I as in the Armada II family (both keep the first definition, global first).
-        app.insert_resource(crate::ui::profile::UiProfile::Armada1);
+        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada1);
         app.world_mut().resource_mut::<GuiSkin>().override_global = false;
         app.update();
         let image = app.world().get::<ImageNode>(button).unwrap();
@@ -1223,7 +1223,7 @@ mod tests {
     /// Explicit local-asset audit. No proprietary fixture or GPU is required in CI.
     #[test]
     fn installed_button_atlases() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root.clone();
         let active = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();

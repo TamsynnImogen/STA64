@@ -2,8 +2,8 @@
 //! an image target in-process: no window, no screen capture.
 //!
 //! `STA64_GPU_TESTS=1 STA64_UI_CAPTURE_DIR=/tmp/ui cargo test -p sta64 gallery_renders_on_gpu`
-//! writes `gallery-<profile>[-<mount>].png`. With `STA64_TEST_INSTALL` (and optionally
-//! `STA64_TEST_MOD`) the install is mounted first, so the kit's text is drawn in the
+//! writes `gallery-<profile>[-<mount>].png`. With an install variable
+//! (docs/GATED_TESTS.md) the install is mounted first, so the kit's text is drawn in the
 //! mod's own sprite fonts.
 
 use std::sync::{Arc, Mutex};
@@ -40,7 +40,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
             .disable::<bevy::log::LogPlugin>(),
     );
     configure_sets(&mut app);
-    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(profile).insert_resource(profile.theme()).insert_resource(UiScale(size.y as f32 / 1080.0));
+    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(profile).insert_resource(crate::ui::theme::Theme::from(profile)).insert_resource(UiScale(size.y as f32 / 1080.0));
     if let Some(vfs) = vfs {
         app.insert_resource(crate::viewer::Mounted(vfs));
     }
@@ -49,7 +49,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
     let camera = app
         .world_mut()
-        .spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::Custom(profile.theme().panel), ..default() }, RenderTarget::from(target.clone()), Msaa::Off))
+        .spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::Custom(crate::ui::theme::Theme::from(profile).panel), ..default() }, RenderTarget::from(target.clone()), Msaa::Off))
         .id();
     app.insert_resource(CaptureCamera(camera));
     app.add_plugins(GalleryPlugin).add_systems(Update, aim_roots.before(GameSet::Ui));
@@ -102,7 +102,7 @@ fn gallery_renders_on_gpu() {
         return;
     }
     let mounted = || {
-        crate::testsupport::find(sta_testkit::Kind::Any)?.mount()
+        sta_testkit::find(sta_testkit::Kind::Any)?.mount()
     };
     let size = UVec2::new(1600, 900);
     for profile in [UiProfile::Lcars, UiProfile::Armada2, UiProfile::FleetOps] {

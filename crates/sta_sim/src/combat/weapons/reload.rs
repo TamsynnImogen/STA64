@@ -75,7 +75,7 @@ pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rn
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CannonProgress {
     pub(super) next: u32,
-    pub(in crate::combat) reset_at: Option<u64>,
+    pub(crate) reset_at: Option<u64>,
 }
 
 impl CannonProgress {
@@ -152,6 +152,14 @@ impl Weapons {
     /// Has `id` its shot timers yet?
     pub(in crate::combat) fn has_mounts(&self, id: EntityId) -> bool {
         self.mounts.get(id).is_some()
+    }
+
+    /// Every wait of a mount, by its unit: its reload, the idle time that starts its delay cycle anew, and its point
+    /// defence's. The tick each ends.
+    pub(crate) fn waits(&mut self) -> impl Iterator<Item = (EntityId, &mut u64)> {
+        let reloads = self.mounts.iter_mut().flat_map(|(id, mounts)| mounts.iter_mut().map(move |m| (id, &mut m.ready)));
+        let cycles = self.cannon_cycles.iter_mut().filter_map(|(&(id, _), cycle)| Some((id, cycle.reset_at.as_mut()?)));
+        reloads.chain(cycles).chain(self.pd.waits())
     }
 
     /// Is a projectile `id` fired still in flight?

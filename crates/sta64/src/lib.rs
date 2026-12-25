@@ -37,8 +37,6 @@ mod media;
 mod render;
 mod shared;
 mod ui;
-#[cfg(test)]
-mod testsupport;
 mod viewer;
 
 use app::LaunchConfig;
@@ -143,6 +141,16 @@ fn mission_report(vfs: &sta_vfs::Vfs) -> bool {
     maps.len() == lua + legacy + none
 }
 
+/// The process's own arguments, with the install root defaulting to the
+/// executable's directory, like the original game.
+pub fn launch_config() -> app::LaunchConfig {
+    let mut cfg = app::LaunchConfig::parse(std::env::args().skip(1));
+    if cfg.install_root.is_none() {
+        cfg.install_root = platform::default_install_root();
+    }
+    cfg
+}
+
 /// Launch the shared client with an explicit platform configuration.
 pub fn run(mut cfg: LaunchConfig) {
     if cfg.help {
@@ -220,7 +228,7 @@ pub fn run(mut cfg: LaunchConfig) {
         app.add_plugins(bench::mission_render::offscreen(plugins, frame_size))
             .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO));
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && bench::frames::is_software_adapter(info.device_type, &info.name)
+            && shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             std::process::exit(bench::frames::NO_ADAPTER);
@@ -342,7 +350,7 @@ pub fn run(mut cfg: LaunchConfig) {
     mcp::enable(&mut app, &cfg);
     bench::perf::framelog::add(&mut app);
     if let Some(opts) = &cfg.mission_render {
-        let Some(dir) = cfg.frame_dir.clone().or_else(|| opts.default_dir()) else {
+        let Some(dir) = cfg.frame_dir.clone().or_else(|| bench::mission_render::default_dir(opts)) else {
             eprintln!("--mission-render: no user data directory; give --frame-dir");
             std::process::exit(2);
         };

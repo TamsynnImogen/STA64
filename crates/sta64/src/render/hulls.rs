@@ -961,14 +961,14 @@ mod tests {
         assert_eq!(team_share([("team", 9), ("glass", 0)].into_iter()), (9, 9));
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, optional `STA64_TEST_MOD`; skips when
-    /// absent): per race, the team-coloured share of each start unit's faces. The
+    /// Install-gated (docs/GATED_TESTS.md; skips when no variable is
+    /// set): per race, the team-coloured share of each start unit's faces. The
     /// share is exactly the faces of `team*` groups, and a start unit is fully tinted
     /// only when every group of its model is a team group. The Federation construction
     /// ship keeps untinted faces beside its team ones.
     #[test]
     fn install_start_units_team_share() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -999,15 +999,14 @@ mod tests {
         assert!(seen > 0, "no start unit had a model");
     }
 
-    /// RND-20 data check, install-gated (`STA64_TEST_INSTALL`, optional
-    /// `STA64_TEST_MOD`): the engine multiplies the lit texel by the team colour (the
+    /// RND-20 data check, install-gated (docs/GATED_TESTS.md): the engine multiplies the lit texel by the team colour (the
     /// shader does the same; self-illuminated texels, alpha, stay untinted). For the
     /// Federation construction ship, the mean lit team-group texel times each palette
     /// colour: with the engine's own white/federation/gray colours the hull stays near
     /// grey (saturation low); saturated player colours tint it as in game.
     #[test]
     fn install_fconst_team_tint_stays_grey_for_pale_colours() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -1412,7 +1411,7 @@ mod gpu {
             eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU shader test");
             return;
         }
-        let _serial = crate::bench::frames::gpu_serial();
+        let _serial = sta_testkit::gpu_serial();
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -1463,7 +1462,7 @@ mod gpu {
         });
         if let Some(info) = info {
             eprintln!("GPU adapter: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
-            if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+            if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
                 eprintln!("SKIP: only a software adapter is available ({})", info.name);
                 return;
             }
@@ -1899,7 +1898,7 @@ mod gpu {
             eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU shader test");
             return;
         }
-        let _serial = crate::bench::frames::gpu_serial();
+        let _serial = sta_testkit::gpu_serial();
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -1954,7 +1953,7 @@ mod gpu {
         match adapter {
             Some(info) => {
                 eprintln!("GPU adapter: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
-                if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+                if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
                     eprintln!("SKIP: only a software adapter is available ({})", info.name);
                     return;
                 }

@@ -380,7 +380,7 @@ pub struct EndBanner;
 pub(crate) struct MatchOutcome<'w> {
     link: Option<Res<'w, SimLink>>,
     mission: Option<Res<'w, mission_host::MissionRun>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
 }
 
@@ -726,8 +726,12 @@ mod convert_e2e_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod ingame_menu_tests;
+#[cfg(test)]
 mod mission_tests;
 #[cfg(test)]
 mod net_match_tests;
+#[cfg(test)]
+mod save_menu_tests;
 #[cfg(test)]
 mod tests;

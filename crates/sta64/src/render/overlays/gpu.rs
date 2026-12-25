@@ -240,7 +240,7 @@ fn selection_gauges_render_in_screen_pixels_on_hardware() {
         })
         .expect("overlay GPU test requires a render adapter");
     assert!(
-        !crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name),
+        !crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name),
         "overlay GPU test requires hardware; found {}",
         adapter.name
     );

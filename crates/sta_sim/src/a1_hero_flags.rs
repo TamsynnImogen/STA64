@@ -112,9 +112,21 @@ fn can_transfer(flag: &Flag, source: &UnitView, target: &UnitView, real_relation
     flag.mask & allowed != 0
 }
 
+/// Whether a player's order moves such a flag to another carrier. The pointer and the order ask the same.
+fn players_move_hero_flags(profile: Profile) -> bool {
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta1Classic => true,
+        // Not opened yet: `docs/todo/mission-mod-api-actions.md`.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Ours.
+        Profile::Native => false,
+    }
+}
+
 /// Whether an owned, selected carrier can transfer to the cursor's unit.
 pub fn valid_target(view: &WorldView, db: &ContentDb, owner: PlayerId, source: EntityId, target: EntityId) -> bool {
-    if db.profile() != Profile::Sta1Classic {
+    if !players_move_hero_flags(db.profile()) {
         return false;
     }
     let (Some(flag), Some(source), Some(target)) = (attached(&view.a1_hero_flags.flags, source), view.unit(source), view.unit(target)) else {
@@ -224,7 +236,7 @@ impl Sim {
     }
 
     pub(crate) fn transport_a1_hero_flag(&mut self, owner: PlayerId, carrier: EntityId, destination: EntityId) -> bool {
-        if !owner.is_player() || !self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
+        if !owner.is_player() || !self.content.as_deref().is_some_and(|db| players_move_hero_flags(db.profile())) {
             return false;
         }
         let Some(flag) = attached(&self.a1_hero_flags, carrier) else { return false };
@@ -274,6 +286,12 @@ mod tests {
     use crate::command::{Command, CommandKind, Edit as SimEdit, Order, Subsystem};
     use crate::setup::{Control, GameSetup, PlayerSetup};
     use crate::WorldSource;
+
+    #[test]
+    fn only_armada_one_players_move_hero_flags() {
+        let games: Vec<Profile> = Profile::ALL.into_iter().filter(|&p| players_move_hero_flags(p)).collect();
+        assert_eq!(games, [Profile::Sta1Classic]);
+    }
 
     #[test]
     fn transport_checks_ownership_shields_range_and_saved_flag_restrictions() {

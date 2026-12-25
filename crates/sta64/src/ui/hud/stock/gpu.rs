@@ -409,7 +409,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(profile)
         .insert_resource(crate::input::hover::HoveredUnit(hover))
-        .insert_resource(profile.theme())
+        .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin {
             table: Some("gui_federation.spr".into()), ..default()
@@ -495,13 +495,13 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         return;
     };
     eprintln!("{label} GPU adapter: {}", adapter.name);
-    if !matches!(hover_mode, HoverCapture::Group(_)) && crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if !matches!(hover_mode, HoverCapture::Group(_)) && crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP {label}: hardware adapter unavailable");
         return;
     }
 
     if profile == UiProfile::FleetOps
-        && crate::testsupport::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() == Some("FO4")
+        && sta_testkit::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() == Some("FO4")
         && matches!(hover_mode, HoverCapture::Selected | HoverCapture::SelectedHover)
     {
         let count = app.world_mut().query::<(&GuiImage, &ImageNode)>().iter(app.world())
@@ -629,7 +629,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
             let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
             assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
-            if count == 2 { assert!(height <= profile.theme().micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
             assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
             assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
             eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
@@ -960,7 +960,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert_eq!(visibility,if expected.is_some() {Visibility::Inherited} else {Visibility::Hidden});
         if expected.is_some() {
             let expected_colour=if *field==super::infobar::InfoBarField::Name {
-                stock.colour("infoTextColor").unwrap_or_else(|| profile.theme().text)
+                stock.colour("infoTextColor").unwrap_or_else(|| crate::ui::theme::Theme::from(profile).text)
             } else if *field==super::infobar::InfoBarField::Crew {crew_tint.unwrap()}
             else {stock.colour(&format!("{key}_color")).or_else(|| stock.colour(if *field==super::infobar::InfoBarField::Energy {"specialEnergyIconColor"} else {"systemIconHealthyColor"})).unwrap_or(Color::srgb(0.0,1.0,0.0))};
             assert_eq!(colour,expected_colour,"{label}: InfoBar {key} tint");
@@ -1114,11 +1114,11 @@ fn installed_stock_hud_renders_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1")
     {
         eprintln!(
-            "SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a2|fo and optional STA64_TEST_MOD"
+            "SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a2|fo"
         );
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let profile = match std::env::var("STA64_HUD_PROFILE").as_deref() {
@@ -1194,7 +1194,7 @@ fn installed_construction_ship_station_tooltip_renders_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed Armada II VFS");
     capture_one(vfs, UiProfile::Armada2, UVec2::new(1280, 720), "gui_fed.cfg",
@@ -1209,7 +1209,7 @@ fn installed_armada2_builder_hud_renders_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
@@ -1224,7 +1224,7 @@ fn installed_armada2_starbase_readout_sizes_match_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     for (profile, label) in [
         (UiProfile::Armada2, "a2-fbase-readout-sizes"),
@@ -1243,7 +1243,7 @@ fn installed_armada2_medium_personnel_hud_renders_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
@@ -1261,7 +1261,7 @@ fn installed_armada2_active_construction_hud_renders_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     for (profile, product, class_name, label) in [
@@ -1284,10 +1284,10 @@ fn installed_classic_selection_readouts_render_on_gpu() {
     let native = std::env::var("STA64_HUD_A2_NATIVE_MAP").as_deref() == Ok("1");
     let active_mod = if native { None } else { Some("STA2 Classic") };
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || (!native && crate::testsupport::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() != Some("STA2 Classic")) {
+        || (!native && sta_testkit::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() != Some("STA2 Classic")) {
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let map = if native { "mp02ring" } else { "3peace" };
     for odf in ["fbase", "fyard", "fconst", "fscout", "fspecial"].into_iter().chain(native.then_some("fresear")) {
@@ -1362,7 +1362,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
         let selection = hud_feed.selected.clone();
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(UiProfile::Armada2)
-            .insert_resource(UiProfile::Armada2.theme())
+            .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
             .insert_resource(Mounted(vfs))
             .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit: Default::default(), fit_scale: false, log: false })
@@ -1394,7 +1394,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
             eprintln!("SKIP {label}: no render adapter");
             return;
         };
-        if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+        if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
             eprintln!("SKIP {label}: hardware adapter unavailable");
             return;
         }
@@ -1481,7 +1481,7 @@ fn aim_roots_hud(
 #[test]
 fn installed_group_names_render_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let mod_name = found.active_mod.clone();
     let (profile, cfg, prefix) = match mod_name.as_deref() {
@@ -1572,7 +1572,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
         let selection = hud_feed.selected.clone();
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(UiProfile::Armada1)
-            .insert_resource(UiProfile::Armada1.theme())
+            .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
             .insert_resource(palette)
             .insert_resource(Mounted(vfs))
             .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
@@ -1605,7 +1605,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             eprintln!("SKIP {label}: no render adapter");
             return;
         };
-        if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+        if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
             eprintln!("SKIP {label}: hardware adapter unavailable");
             return;
         }
@@ -1753,7 +1753,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
     configure_sets(&mut app);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(UiProfile::Armada1)
-        .insert_resource(UiProfile::Armada1.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
@@ -1785,7 +1785,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
         eprintln!("SKIP: no render adapter");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: hardware adapter unavailable");
         return;
     }
@@ -1870,7 +1870,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     let selection = hud_feed.selected.clone();
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(UiProfile::Armada1)
-        .insert_resource(UiProfile::Armada1.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
         .insert_resource(strings)
         .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
@@ -1903,7 +1903,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         eprintln!("SKIP {label}: no render adapter");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP {label}: hardware adapter unavailable");
         return;
     }
@@ -2001,7 +2001,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
 /// Local font-sharpness check: the stock HUD of the installed game at the frame sizes in
 /// `STA64_HUD_SIZES` (default: a 3440 x 1440 and a 2752 x 1152 window), kept in
 /// `STA64_HUD_CAPTURE_DIR` for measuring glyph edges. Set `STA64_GPU_TESTS=1 STA64_HUD_TESTS=1
-/// STA64_TEST_INSTALL STA64_HUD_PROFILE=a2|fo` and optional `STA64_TEST_MOD`. Frames show game
+/// STA64_HUD_PROFILE=a2|fo` and an install variable (docs/GATED_TESTS.md). Frames show game
 /// art: never commit them.
 #[test]
 fn installed_stock_hud_font_edges_on_gpu() {
@@ -2009,7 +2009,7 @@ fn installed_stock_hud_font_edges_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a2|fo");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let (profile, cfg, tag) = match std::env::var("STA64_HUD_PROFILE").as_deref() {
@@ -2026,8 +2026,8 @@ fn installed_stock_hud_font_edges_on_gpu() {
 /// Local font-sharpness check: mission-start titles as `ui::presentation` draws them (a typed
 /// title, a subtitle, a centred title; blue and white) over black at the sizes in
 /// `STA64_HUD_SIZES`, in the installed game's sprite fonts. Set `STA64_GPU_TESTS=1
-/// STA64_HUD_TESTS=1 STA64_TEST_INSTALL STA64_HUD_PROFILE=a1|a2|fo`, optional `STA64_TEST_MOD`
-/// and `STA64_HUD_CAPTURE_DIR`. Frames show game art: never commit them.
+/// STA64_HUD_TESTS=1 STA64_HUD_PROFILE=a1|a2|fo`, an install variable (docs/GATED_TESTS.md)
+/// and optionally `STA64_HUD_CAPTURE_DIR`. Frames show game art: never commit them.
 #[test]
 fn installed_titles_render_on_gpu() {
     use crate::ui::sprite_font::{SpriteFontPlugin, SpriteTextStyle, sprite_text, sprite_text_styled};
@@ -2035,7 +2035,7 @@ fn installed_titles_render_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a1|a2|fo");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let (profile, tag) = match std::env::var("STA64_HUD_PROFILE").as_deref() {
@@ -2046,7 +2046,7 @@ fn installed_titles_render_on_gpu() {
     };
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed VFS");
-        let theme = profile.theme();
+        let theme = crate::ui::theme::Theme::from(profile);
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -2129,15 +2129,15 @@ fn installed_titles_render_on_gpu() {
 /// selected unit and for a group of constructors at the sizes in `STA64_HUD_SIZES`, prints one
 /// `label:` line per sprite text (styled or plain, text, requested size, drawn glyph height in physical px, own
 /// and parent box widths, `OVERFLOW` where the text is wider or taller than a parent box) and
-/// keeps the frame in `STA64_HUD_CAPTURE_DIR`. Set `STA64_GPU_TESTS=1 STA64_HUD_TESTS=1
-/// STA64_TEST_INSTALL` and optional `STA64_TEST_MOD`. Frames show game art: never commit them.
+/// keeps the frame in `STA64_HUD_CAPTURE_DIR`. Set `STA64_GPU_TESTS=1 STA64_HUD_TESTS=1`
+/// and an install variable (docs/GATED_TESTS.md). Frames show game art: never commit them.
 #[test]
 fn installed_refit_hud_labels_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md)");
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     for size in sizes(&[UVec2::new(3440, 1440)]) {
@@ -2171,7 +2171,7 @@ fn installed_refit_hud_labels_on_gpu() {
             app.insert_resource(ClearColor(Color::BLACK))
                 .insert_resource(profile)
                 .insert_resource(crate::input::hover::HoveredUnit(None))
-                .insert_resource(profile.theme())
+                .insert_resource(crate::ui::theme::Theme::from(profile))
                 .insert_resource(Mounted(vfs))
                 .insert_resource(HudConfig { gui: None, aspect: size.x as f32 / size.y as f32, fit: env_fit(), fit_scale: false, log: false })
                 .insert_resource(UiScale(size.y as f32 / 1080.0))

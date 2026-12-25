@@ -1693,11 +1693,11 @@ fn the_remaster_look_raises_no_flares_and_the_flare_sprites_are_resolved_for_the
 // Against the mounted files
 // ---------------------------------------------------------------------------------------------
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every shot definition with a stock path names a
+/// With an install variable (docs/GATED_TESTS.md): every shot definition with a stock path names a
 /// sprite of the mounted sprite table whose texture exists in the mounted files. Skips without an install.
 #[test]
 fn install_every_stock_shot_resolves_its_sprite_and_texture() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
@@ -1730,11 +1730,11 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every shot definition with a muzzle flare resolves its
+/// With an install variable (docs/GATED_TESTS.md): every shot definition with a muzzle flare resolves its
 /// flare sprite in the mounted sprite table and finds its texture, and so does the impact flare's.
 #[test]
 fn install_every_flare_resolves_its_sprite_and_texture() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
@@ -1785,7 +1785,7 @@ fn gpu_a_shot_adds_to_the_frame_and_the_texture_alpha_does_not_darken_it() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw a stock shot");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1797,7 +1797,7 @@ fn gpu_a_shot_adds_to_the_frame_and_the_texture_alpha_does_not_darken_it() {
             .disable::<bevy::winit::WinitPlugin>(),
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-        && crate::bench::frames::is_software_adapter(info.device_type, &info.name)
+        && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
     {
         eprintln!("SKIP: only a software adapter is available ({})", info.name);
         return;
@@ -1958,7 +1958,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the atlas test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1971,7 +1971,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }

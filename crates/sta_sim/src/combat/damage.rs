@@ -162,7 +162,10 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
             transports.pause_target_hold(u.id);
         }
-        if armada_two {
+        if specials.update_skipped(db.profile(), u.id, tick) {
+            transports.pause_carrier_hold(u.id);
+        }
+        if armada_two && !specials.update_skipped(db.profile(), u.id, tick) {
             regenerate_hull(u, db, switches, subsystems);
         }
         if specials.stasis(u.id, tick) || specials.shields_held(u.id, tick) {

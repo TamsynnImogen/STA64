@@ -118,6 +118,8 @@ pub(crate) struct ChoiceWorld<'a> {
     pub subsystems: &'a crate::combat::damage::Subsystems,
     /// The playable volume, `None` for a sim made without a map.
     pub bounds: Option<(Vec3, Vec3)>,
+    /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
+    pub paused: &'a [EntityId],
 }
 
 /// Squared distances and penalties, in squared fixed-point bits (64 fractional bits).

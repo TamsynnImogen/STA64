@@ -497,11 +497,11 @@ fn nointro_and_the_setting_queue_nothing() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, empty for none): the install's own intro
+/// With an install variable (docs/GATED_TESTS.md): the install's own intro
 /// sequence opens and its movies decode and play through the real player, on real Bink files.
 #[test]
 fn install_intro_sequence_plays() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let mod_name = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).expect("mount");

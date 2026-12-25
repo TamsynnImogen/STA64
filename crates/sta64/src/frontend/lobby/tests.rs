@@ -298,7 +298,7 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
     second.name = "fx_flags".into();
     second.objective = sta_content::MapObjective::CaptureTheFlag;
     data.maps.push(crate::frontend::screens::MapEntry::new(second));
-    data.races = Arc::new(crate::testsupport::races_barring_one());
+    data.races = Arc::new(crate::frontend::testkit::races_barring_one());
     let row = data.maps.len() - 1;
     let address = r.local_addr().to_string();
     let mut host = connect_host(&address, "", SessionCfg::from_data(&data, "Picard"), &opts()).expect("host");

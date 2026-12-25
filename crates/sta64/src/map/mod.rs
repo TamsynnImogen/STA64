@@ -2220,6 +2220,12 @@ pub(crate) fn hud_toggle(
 
 #[cfg(test)]
 mod a1_start_tests;
+#[cfg(test)]
+mod planet_lights_frame_tests;
+#[cfg(test)]
+mod schedule_tests;
+#[cfg(test)]
+mod unit_model_install_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2671,12 +2677,12 @@ mod tests {
         assert!(matches!(side.skirmish, Some(Ok(_))), "a scene plays like a match");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`, empty for none): the map
+    /// With an install variable (docs/GATED_TESTS.md): the map
     /// view's sim side on real maps. Every BZN object the sim made a unit of finds its
     /// entity again, a ship obeys a move order, and two hostile ships fight.
     #[test]
     fn install_maps_build_a_sim_that_moves_and_fights() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -2782,11 +2788,11 @@ mod tests {
         assert!(hits > 0, "{}: armed ships in range hit each other", a.odf);
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): every mobile builder in the
+    /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
     /// install deploys a structure at a site abeam of it, however wide its turning circle.
     #[test]
     fn install_construction_ships_deploy_at_a_site_abeam() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

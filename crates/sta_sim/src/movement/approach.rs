@@ -441,6 +441,13 @@ impl Warp {
         }
     }
 
+    /// The ramp of `id` stands still for a tick.
+    pub(crate) fn hold_ramp(&mut self, id: EntityId) {
+        if let Some(ramp) = self.ramps.get_mut(id) {
+            ramp.start += 1;
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.on.remove(id);
         self.ramps.remove(id);
@@ -560,6 +567,18 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
         .filter(|w| crate::combat::weapons::attacks_units(w) && w.resource.is_none())
         .map(|w| w.range)
         .max()
+}
+
+/// Whether `t` lies beyond weapons of `range` on `u`: in 3D with both radii under `fire_reach_radii`,
+/// else centre to centre on the map plane.
+pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
+    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+    if db.features().fire_reach_radii {
+        !crate::combat::weapons::within_3d(u.pos, t.pos, range + radius(u) + radius(t))
+    } else {
+        let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+        (dx * dx + dz * dz).sqrt() > range
+    }
 }
 
 /// The class key `canAttack` (default 1).
@@ -896,13 +915,7 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
-            // centre on the map plane.
-            let out_of_reach = if f.fire_reach_radii {
-                !crate::combat::weapons::within_3d(u.pos, t.pos, range + r_own + r_t)
-            } else {
-                centre > range
-            };
+            let out_of_reach = out_of_reach(&db, u, t, range);
             // Armada II family: a planet across the line from the attacker's centre to the target
             // keeps it closing, whatever the distance (read from the executable, static).
             let blocked = planets.block(u.pos, t.pos, t.id);
@@ -913,6 +926,10 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
+            // The stuck-order watch ends an attack without a target or on an own pick that gets no nearer (`watchdog`),
+            // but none whose guns reach the enemy from where the craft stands.
+            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
+            self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
             let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));

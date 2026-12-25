@@ -1,6 +1,6 @@
 //! CFG/SPR presentation of the shared HUD actions. No simulation policy lives here.
 pub(in crate::ui::hud) mod a1;
-pub(in crate::ui) mod buttons;
+pub mod buttons;
 pub(in crate::ui::hud) mod commands;
 pub(in crate::ui::hud) mod drift;
 mod info;

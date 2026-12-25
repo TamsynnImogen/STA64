@@ -76,6 +76,7 @@ use crate::input::select::{Targetable, pickable, unit_under_where};
 use crate::ui::i18n::{tr, trf};
 use sta_sim::view::UnitFlags;
 use sta_sim::world::EntityKind;
+use crate::shared::selection::PatrolPick;
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SelectionChanged, SimLink};
 
 /// What the HUD is drawn from and how it fits the screen.
@@ -253,6 +254,8 @@ impl Plugin for HudPlugin {
             .init_resource::<Selection>()
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
+            .init_resource::<PatrolPick>()
+            .add_systems(Update, hand_patrol_pick.after(GameSet::Interpolate).before(crate::render::strategic::IconKey))
             // Before every reader of a key in `Update`: a selected producer's items take their keys.
             .add_systems(PreUpdate, (
                 build_hotkeys::release_keys,
@@ -511,7 +514,7 @@ fn host(
 /// Is the window cursor over a HUD panel?
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn pointer(
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     radar: Query<&bevy::ui::RelativeCursorPosition, With<RadarRoot>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     scale: Res<UiScale>,
@@ -983,6 +986,10 @@ fn issue_command(
 /// (measured on the original). Not modelled: points laid before Patrol is armed.
 pub(crate) fn patrol_waypoints(feed: &HudFeed, mode: Option<TargetMode>) -> bool {
     mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta1Classic)
+}
+
+fn hand_patrol_pick(hud: Res<HudState>, feed: Res<HudFeed>, mut pick: ResMut<PatrolPick>) {
+    pick.set_if_neq(PatrolPick(patrol_waypoints(&feed, hud.targeting)));
 }
 
 /// The selected craft a Patrol pick orders.
