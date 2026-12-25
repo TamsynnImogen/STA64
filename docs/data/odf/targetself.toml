@@ -7,6 +7,6 @@ purpose = "Weapon targets its own owner, for buffs and self effects"
 
 [support]
 status = "yes"
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to regular fire. A special weapon of the class does not use it yet: see `special` (#2674). On an effect object (class `u_ball_obj`) it does nothing in STA64; no effect object in the three games has one (read from data)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

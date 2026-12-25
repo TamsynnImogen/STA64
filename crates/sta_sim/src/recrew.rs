@@ -117,9 +117,10 @@ impl Recrews {
     }
 
     pub(crate) fn to_rec(&self) -> RecrewRec {
+        let Recrews { rows } = self;
         RecrewRec {
             version: 1,
-            rows: self.rows.iter().map(|(id, row)| (id, *row)).collect(),
+            rows: rows.iter().map(|(id, row)| (id, *row)).collect(),
         }
     }
 
@@ -279,6 +280,12 @@ impl Sim {
             };
             if self.switches.get(id).recrew == Some(false) {
                 self.recrew.cancel(id, self.clock);
+                continue;
+            }
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                if let Some(row) = self.recrew.rows.get_mut(id).filter(|r| r.resume_at > self.clock) {
+                    row.resume_at += 1;
+                }
                 continue;
             }
             if !row.on {

@@ -42,6 +42,18 @@ impl A1DogfightRules {
     }
 }
 
+/// The Armada II family's attack-pattern values from `RTS_CFG.h` (read by every Armada II
+/// engine, read from the executable, static): the circle's radius multiplier
+/// (`cfgDOGFIGHT_RADIUS_MODIFIER`) and the angle the circle's aim point runs ahead of the craft
+/// (`ANCHOR_PURSUIT_POINT_ANGLE`, the same entry Armada I reads). `None`: the header has no valid
+/// value and the executable's own initial value applies ([`Rules::dogfight_radius_modifier`],
+/// [`Rules::pattern_pursuit_angle`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct A2DogfightRules {
+    pub radius_modifier: Option<Fixed>,
+    pub pursuit_angle: Option<Fixed>,
+}
+
 impl Default for A1DogfightRules {
     fn default() -> Self {
         A1DogfightRules {
@@ -221,8 +233,12 @@ pub struct Rules {
     cine_sound_dampening: Option<Fixed>,
     /// The game-speed keys as the header sets them: see [`Rules::game_speed`].
     game_speed: (Option<i64>, Option<Fixed>),
+    /// [`BUILDTIME_TOOLTIP_KEY`], when the header sets it: see [`Rules::build_time_tooltip`].
+    build_time_tooltip: Option<i64>,
     /// The keys of the order point and its height (client input only, not digested).
     pub overview: OverviewCfg,
+    /// The strategic-view growth of small craft (render only, not digested).
+    pub strategic_view: StrategicViewCfg,
     /// Warp-suppression multipliers shared by the minimap and simulation.
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
@@ -233,6 +249,7 @@ pub struct Rules {
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
     cloverleaf_radius_modifier: Option<Fixed>,
+    a2_dogfight: A2DogfightRules,
     a1_combat_area: A1CombatArea,
     a1_black_hole_pathing: A1BlackHolePathing,
     a1_asteroid_pathing: A1AsteroidPathing,
@@ -258,6 +275,26 @@ pub const CINE_SOUND_DAMPENING_KEY: &str = "CINE_SOUND_DAMPENING";
 pub const DEFAULT_GAMESPEED_KEY: &str = "cfgDEFAULT_GAMESPEED";
 pub const GAMESPEED_SCALING_KEY: &str = "GAMESPEED_SCALING";
 
+/// The Roots engine's build-tooltip mode ([`BuildTimeTooltip`]). Its config table entry is the one
+/// the other engines call `cfgFREIGHTERS_PER_NEBULA`, renamed; no other engine or hook reads that
+/// entry (read from the executables and hooks, static). Presentation only: not digested and not in
+/// [`TYPED_CFG_KEYS`].
+pub const BUILDTIME_TOOLTIP_KEY: &str = "cfgBUILDTIME_TOOLTIP";
+
+/// What the Roots build tooltip adds ([`Rules::build_time_tooltip`]; read from the executable,
+/// static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BuildTimeTooltip {
+    /// Nothing: the engine's value when the header leaves the entry out, any value but 1 and 2, and
+    /// every profile but Roots.
+    #[default]
+    Off,
+    /// A build-time entry with the item's build time for the user's team, scaled.
+    BuildTime,
+    /// The officer entry shows the officer cost times the game-setup build-time modifier.
+    ScaledOfficers,
+}
+
 /// The game-speed setting a profile starts a session at, and the speed factor of one setting
 /// step: setting times scaling is the speed relative to real time ([`Rules::game_speed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,8 +318,9 @@ const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
+const DOGFIGHT_RADIUS_KEY: &str = "cfgDOGFIGHT_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
+const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -342,6 +380,7 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
         b += 1;
     }
+    out[TYPED_LEN - 14] = DOGFIGHT_RADIUS_KEY;
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
     out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
     out[TYPED_LEN - 11] = A1AsteroidPathing::COST_KEY;
@@ -551,6 +590,20 @@ impl OverviewCfg {
         (floor.min(ceiling), floor.max(ceiling))
     }
 
+    /// The height band a client or host reader of the match clamps to, as `(floor, ceiling)` in `f32`: the
+    /// Armada II family takes the band of the match's map depth ([`Self::combat_height_band`], the executable's
+    /// own value for an entry the header omits); Armada I and STA64's own content keep the plain pair
+    /// ([`Self::height_bounds`]). One helper for every reader (the order-point lift clamp, the minimap order
+    /// height, the computer players' bounds, the mission map corners).
+    pub fn match_height_bounds(&self, profile: crate::Profile, depth: MapDepth) -> (f32, f32) {
+        if profile.is_armada2() {
+            let (floor, ceiling) = self.combat_height_band(depth);
+            (floor.to_f32(), ceiling.to_f32())
+        } else {
+            self.height_bounds()
+        }
+    }
+
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> OverviewCfg {
         let whole = |key: &str, warnings: &mut Vec<Warning>| -> Option<i64> {
             cfg.raw(key)?;
@@ -582,6 +635,59 @@ impl OverviewCfg {
             deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
             deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+        }
+    }
+}
+
+/// The two `RTS_CFG.h` keys of the Armada II family's strategic-view growth: a craft (any class the engine builds
+/// on its craft class, stations included) whose model radius is below `cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS` is drawn
+/// larger while the normal (overview) camera is on, by that radius over its own, at most
+/// `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE` (read from the Armada II executable, static; the Fleet Operations builds and
+/// Roots leave it as it is, read from the Roots build, static, the others derived). Render only: not digested and not
+/// in [`TYPED_CFG_KEYS`]. `None`: the header does not set the key, and the executable's own value holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StrategicViewCfg {
+    /// `cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS`.
+    pub min_object_radius: Option<Fixed>,
+    /// `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE`.
+    pub max_object_scale: Option<Fixed>,
+}
+
+impl StrategicViewCfg {
+    pub const KEYS: [&'static str; 2] = ["cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS", "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE"];
+    // The executable's initial values of the two entries, kept when the header omits them (read from the Armada II
+    // executable, static).
+    const DEFAULT_MIN_RADIUS: f32 = 25.0;
+    const DEFAULT_MAX_SCALE: f32 = 1.75;
+
+    /// The growth registered for a craft whose model radius (after `scaleSOD`) is `radius`, or `None` when the
+    /// profile has no such growth (Armada I, STA64's own content) or the craft is not below the minimum. A zero
+    /// radius takes the maximum, as the executable's division does.
+    pub fn growth(&self, profile: crate::Profile, radius: f32) -> Option<f32> {
+        if !profile.is_armada2() || !radius.is_finite() || radius < 0.0 {
+            return None;
+        }
+        let min = self.min_object_radius.map_or(Self::DEFAULT_MIN_RADIUS, Fixed::to_f32);
+        let max = self.max_object_scale.map_or(Self::DEFAULT_MAX_SCALE, Fixed::to_f32);
+        (radius < min).then(|| if radius > 0.0 { (min / radius).min(max) } else { max })
+    }
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> StrategicViewCfg {
+        // A negative minimum grows nothing and a scale of zero or less would draw nothing or a mirror: both are
+        // refused as unset (STA64's guard; no shipped header comes near either).
+        let mut read = |key: &str, ok: fn(f32) -> bool| -> Option<Fixed> {
+            cfg.raw(key)?;
+            match cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e4 && ok(*v)) {
+                Some(v) => Some(Fixed::from_f64(f64::from(v))),
+                None => {
+                    warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a number in range; treated as unset")));
+                    None
+                }
+            }
+        };
+        StrategicViewCfg {
+            min_object_radius: read(Self::KEYS[0], |v| v >= 0.0),
+            max_object_scale: read(Self::KEYS[1], |v| v > 0.0),
         }
     }
 }
@@ -1076,7 +1182,7 @@ impl Difficulty {
 /// and costs by it: a computer seat of the easy, medium (STA64's normal) or hard kind; the
 /// engines' fourth, hardest computer kind takes the hard entries (read from the executable,
 /// static).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AiDifficulty {
     Easy = 0,
     Medium = 1,
@@ -1501,13 +1607,16 @@ impl GroupCfg {
 /// profile: the header's keys ([`GroupCfg`]) over the profile's defaults, and
 /// the constants the executables carry, which no header sets.
 ///
-/// Evidence of the defaults: the leader slowdown and default move mode per
-/// profile are the values ADR 0011 G4 and G7 name (read from data). The spacing
+/// Evidence of the defaults: the leader slowdown (1.0 in stock Armada II, Fleet
+/// Operations 3.2.7 and Roots, 0.9 in Armada I) and the default move mode per
+/// profile (ADR 0011 G4) are read from data. The spacing
 /// default is needed so that formation files can be scaled when a header sets
 /// no spacing; its number was read from data while building CON-59, not from
 /// the ADR. What the engine does for an absent key was not read, so all key
 /// defaults are INTERIM. Armada I's cluster radius is read from its executable.
-/// The other constants follow ADR 0011.
+/// The other constants are the Armada II executable's (read, static; not
+/// measured); Armada I takes them too, where the stuck-follower rule is STA64's
+/// own (G6) and its dissolve constants are not read (INTERIM).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupRules {
     /// `FORMATION_SPACING`, world units.
@@ -1725,7 +1834,10 @@ impl Rules {
         let mut dogfight = A1DogfightRules::default();
         if cfg.raw(A1DogfightRules::KEYS[0]).is_some() {
             match A1DogfightRules::pursuit_angle(&cfg).filter(|v| *v >= 0.0) {
-                Some(v) => dogfight.pursuit_angle = Fixed::from_f64(f64::from(v).min(1.0e9)),
+                Some(v) => {
+                    dogfight.pursuit_angle = Fixed::from_f64(f64::from(v).min(1.0e9));
+                    rules.a2_dogfight.pursuit_angle = Some(dogfight.pursuit_angle);
+                }
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{} is not a non-negative numeric angle; using the executable default", A1DogfightRules::KEYS[0]))),
             }
         }
@@ -1740,6 +1852,12 @@ impl Rules {
             match cfg.f32(CLOVERLEAF_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
                 Some(v) => rules.cloverleaf_radius_modifier = Some(Fixed::from_f64(f64::from(v))),
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{CLOVERLEAF_RADIUS_KEY} is not a valid radius multiplier; using the stock default"))),
+            }
+        }
+        if cfg.raw(DOGFIGHT_RADIUS_KEY).is_some() {
+            match cfg.f32(DOGFIGHT_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
+                Some(v) => rules.a2_dogfight.radius_modifier = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{DOGFIGHT_RADIUS_KEY} is not a valid radius multiplier; using the executable default"))),
             }
         }
         rules.a1_combat_area = A1CombatArea::from_cfg(&cfg, &mut warnings);
@@ -1784,6 +1902,12 @@ impl Rules {
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{DEFAULT_GAMESPEED_KEY} is not a whole number from 1 to 1000; treated as unset"))),
             }
         }
+        if cfg.raw(BUILDTIME_TOOLTIP_KEY).is_some() {
+            match cfg.i64(BUILDTIME_TOOLTIP_KEY) {
+                Some(v) => rules.build_time_tooltip = Some(v),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{BUILDTIME_TOOLTIP_KEY} is not a whole number; treated as unset"))),
+            }
+        }
         if cfg.raw(GAMESPEED_SCALING_KEY).is_some() {
             match cfg.f32(GAMESPEED_SCALING_KEY).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0e3) {
                 Some(v) => rules.game_speed.1 = Some(Fixed::from_f64(f64::from(v))),
@@ -1791,6 +1915,7 @@ impl Rules {
             }
         }
         rules.overview = OverviewCfg::from_cfg(&cfg, &mut warnings);
+        rules.strategic_view = StrategicViewCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
         rules.a1_black_hole_pathing = A1BlackHolePathing::from_cfg(&cfg, &mut warnings);
@@ -1842,6 +1967,17 @@ impl Rules {
     /// static). `None` where the header does not set the key; only the Roots engine reads it.
     pub fn cine_sound_dampening(&self) -> Option<Fixed> {
         self.cine_sound_dampening
+    }
+
+    /// What the build tooltip of `profile` adds: the Roots engine reads [`BUILDTIME_TOOLTIP_KEY`]
+    /// (1 the build time, 2 the scaled officer cost, anything else or absent nothing); no other
+    /// engine has a reader (read from the executables and hooks, static).
+    pub fn build_time_tooltip(&self, profile: crate::Profile) -> BuildTimeTooltip {
+        match (profile, self.build_time_tooltip) {
+            (crate::Profile::Fo4, Some(1)) => BuildTimeTooltip::BuildTime,
+            (crate::Profile::Fo4, Some(2)) => BuildTimeTooltip::ScaledOfficers,
+            _ => BuildTimeTooltip::Off,
+        }
     }
 
     /// The game-speed setting a session of `profile` starts at and the speed factor per setting.
@@ -2205,7 +2341,7 @@ impl Rules {
     }
 
     /// The radius of the warp-suppression field of a unit of this definition, world units: its
-    /// bounding radius (`UnitDef::radius`) times the class's multiplier; `None` for a class with no
+    /// class radius ([`UnitDef::class_radius`]) times the class's multiplier; `None` for a class with no
     /// field, an unset multiplier or an unread radius.
     ///
     /// Read from the Armada II executable, static, for planets and black holes. The
@@ -2216,7 +2352,8 @@ impl Rules {
             "blackhole_obj" => self.fields.black_hole_dewarp_radius_multiplier,
             _ => None,
         }?;
-        (def.radius > Fixed::ZERO).then(|| def.radius * multiplier)
+        let radius = def.class_radius();
+        (radius > Fixed::ZERO).then(|| radius * multiplier)
     }
 
     /// [`Rules::warp_suppression_radius`] for a planet only: the fields the warp planner routes
@@ -2256,6 +2393,42 @@ impl Rules {
 
     pub(crate) fn without_cloverleaf_rule(mut self) -> Self {
         self.cloverleaf_radius_modifier = None;
+        self
+    }
+
+    /// The Armada II family's circle pattern radius multiplier (`cfgDOGFIGHT_RADIUS_MODIFIER`): the
+    /// circle's radius is this times the target's bounding radius, at most the craft's longest weapon
+    /// range. Without a valid header value, the executable's initial value (read from the
+    /// executable, static; every install's header sets its own).
+    pub fn dogfight_radius_modifier(&self) -> Fixed {
+        self.a2_dogfight.radius_modifier.unwrap_or_else(Self::default_dogfight_radius_modifier)
+    }
+
+    fn default_dogfight_radius_modifier() -> Fixed {
+        Fixed::from_int(10)
+    }
+
+    /// The Armada II family's pursuit angle for the circle pattern (`ANCHOR_PURSUIT_POINT_ANGLE`, in
+    /// radians): the aim point runs this far ahead of the craft on the circle. Without a valid header
+    /// value, the executable's initial value, pi/4 (read from the executable,
+    /// static; every install's header sets its own).
+    pub fn pattern_pursuit_angle(&self) -> Fixed {
+        self.a2_dogfight.pursuit_angle.unwrap_or_else(Self::default_pattern_pursuit_angle)
+    }
+
+    fn default_pattern_pursuit_angle() -> Fixed {
+        Fixed::from_f64(std::f64::consts::FRAC_PI_4)
+    }
+
+    /// These rules with the Armada II family's attack-pattern values replaced.
+    pub fn with_a2_dogfight(mut self, values: A2DogfightRules) -> Self {
+        self.a2_dogfight = values;
+        self
+    }
+
+    /// The Armada II family's attack-pattern values, for content of another game.
+    pub(crate) fn without_a2_dogfight_rules(mut self) -> Self {
+        self.a2_dogfight = A2DogfightRules::default();
         self
     }
 
@@ -2349,6 +2522,18 @@ impl Rules {
         let cloverleaf = self.cloverleaf_radius_modifier();
         if cloverleaf != Self::default_cloverleaf_radius_modifier() {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{CLOVERLEAF_RADIUS_KEY}"), crate::digest::fixed_text(cloverleaf)));
+        }
+        // The Armada II family's pattern values (cleared for other games), each when it differs from
+        // the executable's.
+        let radius = self.dogfight_radius_modifier();
+        if radius != Self::default_dogfight_radius_modifier() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{DOGFIGHT_RADIUS_KEY}"), crate::digest::fixed_text(radius)));
+        }
+        // One entry per key: Armada I's below names the same entry (content of one game keeps one).
+        if let Some(angle) = self.a2_dogfight.pursuit_angle.filter(|a| *a != Self::default_pattern_pursuit_angle())
+            && self.a1_dogfight.pursuit_angle == A1DogfightRules::default().pursuit_angle
+        {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1DogfightRules::KEYS[0]), crate::digest::fixed_text(angle)));
         }
         if self.a1_dogfight.pursuit_angle != A1DogfightRules::default().pursuit_angle {
             out.push(DigestEntry::new(
@@ -2609,6 +2794,26 @@ mod shot_cfg_tests {
     }
 
     #[test]
+    fn the_build_tooltip_mode_is_read_for_roots_only_and_stays_out_of_the_digest() {
+        use crate::Profile;
+        for (text, mode) in [("1", BuildTimeTooltip::BuildTime), ("2", BuildTimeTooltip::ScaledOfficers), ("0", BuildTimeTooltip::Off), ("3", BuildTimeTooltip::Off)] {
+            let (rules, warnings) = Rules::from_header(&format!("int cfgBUILDTIME_TOOLTIP = {text};\n"));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(rules.build_time_tooltip(Profile::Fo4), mode, "{text}");
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+                assert_eq!(rules.build_time_tooltip(profile), BuildTimeTooltip::Off, "{profile:?}");
+            }
+            assert_eq!(rules.digest_entries(), Rules::default().digest_entries());
+        }
+        assert!(!TYPED_CFG_KEYS.contains(&BUILDTIME_TOOLTIP_KEY));
+        assert_eq!(Rules::default().build_time_tooltip(Profile::Fo4), BuildTimeTooltip::Off, "absent: the engine's 0");
+        // The other engines' name for the slot sets nothing here.
+        assert_eq!(Rules::from_header("int cfgFREIGHTERS_PER_NEBULA = 2;\n").0.build_time_tooltip(Profile::Fo4), BuildTimeTooltip::Off);
+        let (bad, warnings) = Rules::from_header("int cfgBUILDTIME_TOOLTIP = often;\n");
+        assert_eq!((bad.build_time_tooltip(Profile::Fo4), warnings.len()), (BuildTimeTooltip::Off, 1));
+    }
+
+    #[test]
     fn cineractive_sound_dampening_is_read_and_stays_out_of_the_digest() {
         let (rules, warnings) = Rules::from_header("float CINE_SOUND_DAMPENING = 0.25;\n");
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -2677,6 +2882,9 @@ mod field_cfg_tests {
         };
         assert_eq!(rules.warp_suppression_radius(&def("planet", 260)), Some(Fixed::from_int(1040)));
         assert_eq!(rules.warp_suppression_radius(&def("blackhole_obj", 10)), Some(Fixed::from_int(1000)));
+        // The class radius, when the content has one, in place of the hull circle.
+        let sized = UnitDef { build_radius: Fixed::from_int(300), ..def("planet", 260) };
+        assert_eq!(rules.warp_suppression_radius(&sized), Some(Fixed::from_int(1200)));
         assert_eq!(rules.warp_suppression_radius(&def("craft", 10)), None);
         assert_eq!(rules.warp_suppression_radius(&def("planet", 0)), None, "an unread radius");
         assert_eq!(Rules::default().warp_suppression_radius(&def("planet", 260)), None, "an unset key");
@@ -3175,6 +3383,7 @@ mod cfg_tests {
         rules.custom_fire_arcs = Some(false);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
+        rules.a2_dogfight = A2DogfightRules { radius_modifier: Some(Fixed::from_int(3)), pursuit_angle: Some(Fixed::ONE) };
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
         rules.overview = OverviewCfg {
             skinny_combat_floor: Some(Fixed::ONE), skinny_combat_ceiling: Some(Fixed::from_int(2)),
@@ -3256,6 +3465,24 @@ mod legacy_start_tests {
         assert_eq!(r.legacy_start(), LegacyStart::default());
         assert_eq!(r.officer_limit(0), None);
         assert_eq!(w.len(), 3);
+    }
+
+    #[test]
+    fn armada_two_pattern_values_are_loaded_with_executable_fallbacks() {
+        let (none, warnings) = Rules::from_header("");
+        assert!(warnings.is_empty());
+        assert_eq!(none.dogfight_radius_modifier(), Fixed::from_int(10));
+        assert_eq!(none.pattern_pursuit_angle(), Fixed::from_f64(std::f64::consts::FRAC_PI_4));
+        let (set, warnings) = Rules::from_header("float cfgDOGFIGHT_RADIUS_MODIFIER = 2.5;\nfloat ANCHOR_PURSUIT_POINT_ANGLE = (3.0/4);\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(set.dogfight_radius_modifier(), Fixed::from_f64(2.5));
+        assert_eq!(set.pattern_pursuit_angle(), Fixed::from_f64(0.75));
+        let d = crate::digest::ContentDigest::from_entries(set.without_a1_rules().digest_entries());
+        assert!(d.get("RTS_CFG.h:cfgDOGFIGHT_RADIUS_MODIFIER").is_some());
+        assert!(d.get("RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE").is_some(), "the pattern angle is digested once Armada I's is cleared");
+        let (bad, warnings) = Rules::from_header("float cfgDOGFIGHT_RADIUS_MODIFIER = -1;\n");
+        assert_eq!((bad.dogfight_radius_modifier(), warnings.len()), (Fixed::from_int(10), 1));
+        assert!(TYPED_CFG_KEYS.contains(&DOGFIGHT_RADIUS_KEY));
     }
 
     #[test]
@@ -3380,6 +3607,58 @@ mod population_tests {
 }
 
 #[cfg(test)]
+mod strategic_view_cfg_tests {
+    use super::*;
+    use crate::Profile;
+
+    fn parse(text: &str) -> (StrategicViewCfg, usize) {
+        let mut w = Vec::new();
+        let c = StrategicViewCfg::from_cfg(&CfgH::parse(text), &mut w);
+        (c, w.len())
+    }
+
+    /// #2304: a craft below the minimum radius grows by the minimum over its radius, capped by the maximum; one at
+    /// or above it does not grow; Armada I and STA64's own content never grow anything.
+    #[test]
+    fn a_small_craft_grows_up_to_the_cap_in_the_armada_ii_family_only() {
+        let (c, w) = parse("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = 40.0;\nfloat cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 1.5;\n");
+        assert_eq!(w, 0);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(c.growth(profile, 32.0), Some(1.25), "{profile:?}");
+            assert_eq!(c.growth(profile, 10.0), Some(1.5), "capped: {profile:?}");
+            assert_eq!(c.growth(profile, 0.0), Some(1.5), "a zero radius takes the cap: {profile:?}");
+            assert_eq!(c.growth(profile, 40.0), None, "at the minimum: {profile:?}");
+            assert_eq!(c.growth(profile, 90.0), None, "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(c.growth(profile, 10.0), None, "{profile:?}");
+        }
+    }
+
+    /// Absent keys keep the executable's own values; a header that caps the growth at 1 still registers it (the
+    /// craft counts as drawn at a scale of its own, at its own size); bad values are treated as unset.
+    #[test]
+    fn absent_keys_keep_the_executables_values_and_bad_ones_are_unset() {
+        let (bare, w) = parse("");
+        assert_eq!((bare, w), (StrategicViewCfg::default(), 0));
+        let g = bare.growth(Profile::Sta2Classic, 20.0).unwrap();
+        assert!(g > 1.0 && g < 2.0, "{g}");
+        assert_eq!(bare.growth(Profile::Sta2Classic, 1.0), bare.growth(Profile::Sta2Classic, 2.0), "both capped");
+        let (flat, _) = parse("float cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 1.0;\n");
+        assert_eq!(flat.growth(Profile::FleetOps4, 10.0), Some(1.0));
+        let (bad, w) = parse("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = -3.0;\nfloat cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 0.0;\n");
+        assert_eq!((bad, w), (StrategicViewCfg::default(), 2));
+    }
+
+    #[test]
+    fn the_rules_carry_the_header_values() {
+        let (rules, _) = Rules::from_header("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = 12.0;\n");
+        assert_eq!(rules.strategic_view.min_object_radius, Some(Fixed::from_int(12)));
+        assert_eq!(rules.strategic_view.max_object_scale, None);
+    }
+}
+
+#[cfg(test)]
 mod overview_cfg_tests {
     use super::*;
     use crate::Profile;
@@ -3400,6 +3679,24 @@ mod overview_cfg_tests {
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
+    }
+
+    /// The height bounds every client and host reader takes (#2258): the Armada II family the depth's band, the
+    /// others the plain pair.
+    #[test]
+    fn match_height_bounds_take_the_depth_band_in_the_armada_two_family_only() {
+        use crate::Profile;
+        let (c, _) = parse("float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n");
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Skinny), (-5.0, 25.0));
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Normal), (-20.0, 60.0));
+            // The deep pair is absent from this header: the executable's own.
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Deep), (-3000.0, 3000.0));
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Skinny), c.height_bounds());
+        }
+        assert_eq!(parse("").0.match_height_bounds(Profile::Fo4, MapDepth::Normal), (-1250.0, 1250.0));
     }
 
     /// The three combat bands (#2258): the map depth picks its own pair, a key the header omits keeps

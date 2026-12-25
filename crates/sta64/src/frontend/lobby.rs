@@ -67,10 +67,14 @@ use sta_net::proto::{
 use sta_net::transport::{ClientOptions, CloseReason, ConnectError, NetControl, NetTransport, RefuseReason, RoomCode};
 use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
 
-use crate::frontend::screens::stock::StockBox;
-use crate::ui::i18n::tr;
-use crate::frontend::screens::{Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, ScreensCamera, Settings, SetupDraft};
-use crate::ui::theme::{ButtonClicked, Dropdown, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
+use crate::ui::shell_layout::StockBox;
+use crate::shared::i18n::{tr, trf};
+use crate::frontend::screens::{
+    Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, SetupDraft,
+};
+use crate::ui::shell_layout::ScreensCamera;
+use crate::shared::settings::Settings;
+use crate::ui::theme::{ButtonClicked, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
 
 pub mod layout;
 #[cfg(test)]
@@ -129,6 +133,11 @@ pub struct SessionCfg {
     pub maps: Vec<MapInfo>,
     /// The match's seed; `None` draws one at launch.
     pub seed: Option<u64>,
+}
+
+/// Why a side the map's game type bars stops the launch; `side` is its caption or id.
+pub(crate) fn barred_text(side: &str) -> String {
+    trf("{0} cannot be played on this type of map.", &[&side])
 }
 
 impl SessionCfg {
@@ -228,7 +237,7 @@ fn random_u64() -> u64 {
 /// `bad_crc`, `no_connection`, `kick`, `launch`, `join_game`, `create_game`...), else our
 /// plain English.
 #[derive(Clone, Copy, Default)]
-pub struct Words<'a>(pub Option<&'a crate::ui::i18n::Strings>);
+pub struct Words<'a>(pub Option<&'a crate::shared::i18n::Strings>);
 
 impl Words<'_> {
     /// The install's text for `key`, else `plain` (translated).
@@ -698,17 +707,35 @@ impl Session {
         }
     }
 
-    fn race_map_index(&self) -> Option<usize> {
-        if self.host {
-            return self.cfg.maps.get(self.map).map(|_| self.map);
-        }
-        let lobby = self.lobby.as_ref()?;
-        let row = self.cfg.map_named(&lobby.map.name)?;
-        (self.cfg.maps.get(row)?.digest == lobby.map.digest).then_some(row)
+    /// The sides a seat lists: all of the install's. One the map's game type bars stays
+    /// listed and blocks the launch, as in the original (executable, static).
+    pub fn races(&self) -> &[String] {
+        &self.cfg.races
     }
 
-    pub fn races(&self) -> &[String] {
-        self.race_map_index().and_then(|row| self.cfg.maps[row].races.as_deref()).unwrap_or(&self.cfg.races)
+    /// The sides a match on the chosen map may use.
+    fn allowed_races(&self) -> &[String] {
+        let map = if self.host {
+            self.cfg.maps.get(self.map)
+        } else {
+            self.lobby.as_ref().and_then(|lobby| {
+                self.cfg.map_named(&lobby.map.name).and_then(|row| self.cfg.maps.get(row))
+                    .filter(|map| map.digest == lobby.map.digest)
+            })
+        };
+        map.and_then(|map| map.races.as_deref()).unwrap_or(&self.cfg.races)
+    }
+
+    /// The side that bars this machine's player from going on: for the host the first one a
+    /// seat has, for a joiner their own. An Assault map's fixed side need not be a listed
+    /// one, so only listed sides count.
+    pub fn barred_side(&self) -> Option<String> {
+        let has = |list: &[String], race: &str| list.iter().any(|r| r.eq_ignore_ascii_case(race));
+        let allowed = self.allowed_races();
+        self.view().seats.into_iter()
+            .filter(|seat| self.host || seat.me)
+            .map(|seat| seat.race)
+            .find(|race| has(&self.cfg.races, race) && !has(allowed, race))
     }
 
     pub fn maps(&self) -> &[MapInfo] {
@@ -813,7 +840,7 @@ impl Session {
         if !matches!(self.phase, Phase::Open) {
             return Some("The room is not open.".into());
         }
-        if self.races().is_empty() {
+        if self.allowed_races().is_empty() {
             return Some("The install has no sides to play.".into());
         }
         if self.cfg.maps.get(self.map).is_none() {
@@ -821,6 +848,9 @@ impl Session {
         }
         if self.pending.iter().any(Option::is_some) {
             return Some("A player is still joining.".into());
+        }
+        if let Some(race) = self.barred_side() {
+            return Some(barred_text(&race));
         }
         let eff = self.effective();
         for (i, p) in eff.iter().enumerate() {
@@ -854,6 +884,9 @@ impl Session {
         if !v.map_known {
             return Some(format!("Your copy of {} is not the host's.", v.map));
         }
+        if let Some(race) = self.barred_side() {
+            return Some(barred_text(&race));
+        }
         None
     }
 
@@ -874,7 +907,7 @@ impl Session {
     }
 
     fn race_for_slot(&self, slot: usize) -> String {
-        let races = self.races();
+        let races = self.allowed_races();
         races.get(slot % races.len().max(1)).cloned().unwrap_or_default()
     }
 
@@ -1076,7 +1109,7 @@ impl Session {
             return;
         }
         let mine = self.guest_view().seats.into_iter().find(|s| s.me);
-        let (race, team) = mine.map_or_else(|| (self.races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
+        let (race, team) = mine.map_or_else(|| (self.allowed_races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
         let ready = self.lobby.as_ref().filter(|_| ready).map(|l| (l.options.tech_level, self.selected.digest().digest()));
         self.send(Destination::Seat(PlayerId(0)), &Message::SeatChoice(SeatChoice { team: TeamId(team), race, ready }));
     }
@@ -1683,7 +1716,7 @@ pub fn drive(
     draft: Option<Res<SetupDraft>>,
     mut launch: ResMut<NetLaunch>,
     mut ready: MessageWriter<NetGameReady>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
 ) {
     let words = Words(strings.as_deref());
     // Look without marking the resource changed: only a real change redraws the screen.
@@ -1755,7 +1788,7 @@ pub fn on_buttons(
     mut mp: ResMut<Multiplayer>,
     fields: Res<MpFields>,
     data: Res<ScreenData>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     mut catalogue: Option<ResMut<crate::map::Catalogue>>,
     mut settings: ResMut<Settings>,
     mut next: ResMut<NextState<Screen>>,
@@ -1861,6 +1894,13 @@ pub fn on_buttons(
                 if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
                     let mut options = s.view().options;
                     options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
+                    s.set_options(options);
+                }
+            }
+            MpAct::SetSlider(slider, percent) => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut options = s.view().options;
+                    options.set_slider(&data.content, slider, percent);
                     s.set_options(options);
                 }
             }
@@ -2004,7 +2044,7 @@ pub fn rebuild(
     mp: Res<Multiplayer>,
     fields: Res<MpFields>,
     data: Res<ScreenData>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     stock_box: Res<StockBox>,
     camera: Option<Res<ScreensCamera>>,
     drops: Query<(Entity, &view::LobbyDrop, &Dropdown)>,

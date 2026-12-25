@@ -30,6 +30,7 @@ use crate::command::{Command, CommandKind, Order, Target};
 use crate::view::Relation;
 use crate::world::Entities;
 use super::Economy;
+use super::rules::{FreighterRules, FreighterWork};
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
 use crate::Sim;
@@ -69,7 +70,7 @@ impl Economy {
             return None;
         }
         if !rows.is_empty() {
-            let db = db.filter(|db| db.profile().is_armada2())?;
+            let db = db.filter(|db| FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter)?;
             let ok = rows.iter().all(|&(f, t, _, _)| f != t && units.contains(t)
                 && units.get(f).and_then(|u| db.unit(u.def)).is_some_and(|d| d.weapon_for_ships.is_some()));
             if !ok {
@@ -136,7 +137,7 @@ impl Sim {
     pub(crate) fn mine_ships(&mut self, db: &ContentDb, c: &Command, units: &[EntityId], node: EntityId)
         -> (Vec<EntityId>, bool)
     {
-        let armada2 = db.profile().is_armada2();
+        let attacks_any_target = FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter;
         let Some((owner, kind)) = self.unit(node)
             .filter(|t| !t.flags.contains(UnitFlags::DYING)
                 && (t.hull[0] > sta_core::Fixed::ZERO || !matches!(t.kind, EntityKind::Craft | EntityKind::Station)))
@@ -146,7 +147,7 @@ impl Sim {
             return (units.to_vec(), false);
         };
         let craft = matches!(kind, EntityKind::Craft | EntityKind::Station);
-        if !armada2 && !craft {
+        if !attacks_any_target && !craft {
             return (units.to_vec(), false);
         }
         let mut rest = Vec::new();
@@ -167,7 +168,7 @@ impl Sim {
                 continue;
             };
             let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-            if !armada2 && (id == node || !dip.is_enemy(unit_owner, owner)) {
+            if !attacks_any_target && (id == node || !dip.is_enemy(unit_owner, owner)) {
                 rest.push(id);
                 continue;
             }
@@ -175,19 +176,20 @@ impl Sim {
                 rest.push(id);
                 continue;
             }
-            let relation = dip.view(unit_owner, owner);
+            // The engine takes its view of the owner the target shows.
+            let relation = dip.view(unit_owner, self.perceived_owner(node).unwrap_or(owner));
             let enemy = dip.is_enemy(unit_owner, owner);
             let was_mining = self.economy.is_mining(id);
-            if armada2 {
+            if attacks_any_target {
                 self.leave_warp_for_ships_weapon(db, def, id);
             }
             // The engine keeps a craft target while that view holds, and drops any other at once.
-            let held = armada2 && id != node && self.units.get(node).is_some_and(|t| keeps_target(db, def, t));
+            let held = attacks_any_target && id != node && self.units.get(node).is_some_and(|t| keeps_target(db, def, t));
             match weapon {
                 ShipsWeapon::Special(slot) => {
                     // A toggled weapon running already: one that needs a target is switched off
                     // and fires anew; any other keeps running and the order changes nothing more.
-                    if armada2 && self.specials.a2.channel_running(id, slot) {
+                    if attacks_any_target && self.specials.a2.channel_running(id, slot) {
                         let need_target = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
                             .nth(usize::from(slot)).is_some_and(|(_, _, w)| w.base.need_target == Some(true));
                         if !need_target {
@@ -197,13 +199,13 @@ impl Sim {
                         }
                         self.specials.a2.end_channel(id, slot);
                     }
-                    self.mine_cast = armada2;
+                    self.mine_cast = attacks_any_target;
                     let order = Order::Special { units: vec![id], slot, target: Target::Entity(node) };
                     let took = self.apply(&Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) });
                     self.mine_cast = false;
                     if took {
                         special_taken.push(id);
-                        if armada2 {
+                        if attacks_any_target {
                             shots.push((id, slot, was_mining));
                         }
                     } else if held {
@@ -216,7 +218,7 @@ impl Sim {
                     // The Armada II family attacks any craft or station: the weapon's target
                     // masks decide whether it fires (a neutral passes, an own or allied unit
                     // only where the weapon targets allies). Native: an enemy only.
-                    if held || !armada2 && craft && id != node && enemy {
+                    if held || !attacks_any_target && craft && id != node && enemy {
                         attackers.push(id);
                     }
                     if held {
@@ -224,7 +226,7 @@ impl Sim {
                     }
                     converted.push(id);
                 }
-                ShipsWeapon::Unmounted if armada2 => {
+                ShipsWeapon::Unmounted if attacks_any_target => {
                     if held {
                         pending.push((id, node, relation, was_mining));
                     }
@@ -238,7 +240,7 @@ impl Sim {
             let order = Order::Attack { units: attackers, target: node };
             taken |= self.apply(&Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) });
         }
-        if armada2 && !converted.is_empty() {
+        if attacks_any_target && !converted.is_empty() {
             // The engine sets the attack command and clears the node whether or not the weapon
             // will fire: the freighter leaves its work (cargo and remembered station kept), and
             // like any new order in STA64 it ends the freighter's attack and a script's order.
@@ -289,7 +291,7 @@ impl Sim {
             let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
             let live = self.units.get(target).filter(|t| keeps_target(db, def, t)
                 && t.hull[0] > sta_core::Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
-                && dip.view(owner, t.owner) == relation);
+                && dip.view(owner, self.perceived_owner(target).unwrap_or(t.owner)) == relation);
             let Some(at) = live.map(|t| t.pos) else {
                 self.economy.ship_attacks.remove(&id);
                 if self.weapons.attack_of(id) == Some(target) {
@@ -350,11 +352,7 @@ impl Sim {
         if warp_enable == Some(true) {
             return;
         }
-        if matches!(self.scripted.job(id), Some(crate::orders::Job::Warp)) {
-            self.scripted.remove(id);
-        }
-        let fast = self.units.get(id).is_some_and(|u| u.mobile() && u.speed > u.stats.max_speed);
-        self.approach_warp.stop(id, fast);
+        self.go_on_at_impulse(id);
     }
 
     /// What follows the first shot of a converted Mine attack: the engine ends the attack command

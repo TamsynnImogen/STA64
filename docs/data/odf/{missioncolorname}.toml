@@ -7,5 +7,5 @@ purpose = "Single-player mission colors by name (e.g. one entry per faction or p
 
 [support]
 status = "yes"
-note = "Names are read from the team colour table and used for single-player mission colours."
+note = "Names are read from the team colour table and used for single-player mission colours. In Fleet Operations 4 and Roots hulls take them only while the player's Team Colors option is on (off by default, measured)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

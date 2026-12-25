@@ -7,6 +7,6 @@ purpose = "Chance the hit disables the target weapons subsystem"
 
 [support]
 status = "yes"
-note = "Uni ordnance only: summed as authored with the other effect chances, not clamped."
+note = "Uni ordnance only: summed as authored with the other effect chances, not clamped. On an effect object (class `u_ball_obj`) too."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

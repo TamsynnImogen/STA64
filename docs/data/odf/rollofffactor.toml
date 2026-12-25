@@ -7,5 +7,6 @@ purpose = "Strength of distance roll-off"
 
 [support]
 status = "yes"
-note = "Positional sounds fade by inverse distance with this roll-off between the minimum and maximum distance."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Positional sounds fade by inverse distance with this roll-off between the minimum and maximum distance. Evolution and Roots fade by a square that ends in silence at the maximum distance, and the key has no part in it (read from the hook and its sound system, static; the fade measured in Roots)."
+ignored = ["FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

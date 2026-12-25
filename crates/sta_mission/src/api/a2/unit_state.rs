@@ -22,7 +22,9 @@
 //!   `OutOfSpecialAttackMode` and `GetCurrentCommand` read the unit's process state.
 //!   `GetCurrentCommand` answers the engine's command numbers: 3 stop (also an idle unit),
 //!   4 go, 6 attack, 7 special attack, 31 wormhole; the other commands are not told apart here
-//!   (they answer 4; docs/todo).
+//!   (they answer 4; docs/todo). A unit without a behaviour controller, or with the mine
+//!   controller (Armada II family), never takes up a command, so it is in no mode (the sim lists
+//!   none) and `GetCurrentCommand` answers 0, the none it was created with (#2400).
 //! - `IsValid(h)` is `h ~= 0`: no lookup, so a destroyed object's handle is valid.
 //! - `GetRace` is the race name now in force (`SetRace` changes it).
 //! - `GetCombatSpeed` is the class's combat speed (the team's engine upgrade is not applied
@@ -61,6 +63,15 @@ pub(in crate::api) fn freighter_dilithium(c: &Ctx, id: EntityId) -> Option<f64> 
 pub(in crate::api) fn order_mode(c: &Ctx, id: EntityId) -> Option<A1OrderMode> {
     let modes = &c.view.attrs.a1_order_modes;
     modes.binary_search_by_key(&id, |row| row.0).ok().map(|i| modes[i].1)
+}
+
+/// Rule: the engine's "no command" number, the current command of an object that never takes up
+/// one (read from the executable, static).
+const NO_COMMAND: i64 = 0;
+
+/// Whether the unit takes up the commands it is given (`sta_sim::controller::takes_up_commands`).
+fn takes_up_commands(c: &Ctx, u: &UnitView) -> bool {
+    c.content.as_deref().zip(c.def(u)).is_none_or(|(db, def)| sta_sim::controller::takes_up_commands(db, def))
 }
 
 /// A craft query: `f` on the live craft or station, else `absent` (noted as a dead-handle answer).
@@ -186,6 +197,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         order_mode(c, u.id).is_some_and(|m| m != A1OrderMode::SpecialAttack)
     })?)?;
     table.set("GetCurrentCommand", craft(lua, ctx, "GetCurrentCommand", 0i64, |c, u| match order_mode(c, u.id) {
+        None if !takes_up_commands(c, u) => NO_COMMAND,
         Some(A1OrderMode::Stop) => 3,
         Some(A1OrderMode::Attack | A1OrderMode::TacticalAttack) => 6,
         Some(A1OrderMode::SpecialAttack) => 7,

@@ -7,5 +7,5 @@ purpose = "Time the wormhole takes to open fully"
 
 [support]
 status = "yes"
-note = "Wormhole transit animation duration, with an engine default when absent. Read by every game (read from the executable, static)."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
+note = "Wormhole transit animation duration, with an engine default when absent. Read by every game (read from the executable, static). The Fleet Operations engines read it with the stock gate routines byte for byte and STA64 applies it there too (before #2482 their gates set a craft down beside the partner and took nothing from it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

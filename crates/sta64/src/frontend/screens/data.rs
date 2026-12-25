@@ -9,8 +9,9 @@ use sta_content::{ContentDb, Fixed, MapDef, StartPos, StartingResources, StringT
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{PlayerId, TeamId};
 use crate::clock::{MatchSpeed, splitmix64};
-use crate::ui::i18n::{Strings, tr};
-use crate::viewer::TeamColours;
+use crate::shared::i18n::{Strings, tr};
+use crate::shared::team_colours::TeamColours;
+
 
 /// The registry name of the computer opponent (`sta_ai::Registry::builtin`).
 pub const SKIRMISH_AI: &str = "skirmish";
@@ -175,6 +176,17 @@ impl ScreenData {
         self.show_map_depth && self.content.profile().is_armada2()
     }
 
+    /// The setup offers `slider` (`sta_content::setup_sliders`) where the profile has it: the
+    /// Armada II family.
+    pub(crate) fn slider_offered(&self, slider: sta_content::setup_sliders::Slider) -> bool {
+        GameOptions::slider_offered(&self.content, slider)
+    }
+
+    /// The setup offers any of the cost and computer-player sliders.
+    pub(crate) fn sliders_offered(&self) -> bool {
+        sta_content::setup_sliders::Slider::ALL.into_iter().any(|slider| self.slider_offered(slider))
+    }
+
     pub(crate) fn warp_offered(&self) -> bool {
         self.show_warp && GameOptions::warp_offered(&self.content)
     }
@@ -184,6 +196,8 @@ impl ScreenData {
         sta_content::race::skirmish_races(&self.races, &self.content)
     }
 
+    /// The races a match on this map may use. The setup lists all of [`races`](Self::races)
+    /// and refuses the launch while a barred one is chosen (executable, static).
     pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
         let mut races = self.races();
         if let Some(map) = self.maps.get(row) {
@@ -222,11 +236,8 @@ impl ScreenData {
     }
 
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
-    pub fn race_label(&self, id: &str, strings: Option<&crate::ui::i18n::Strings>) -> String {
-        if id.is_empty() { return crate::ui::i18n::tr("none"); }
-        if let Some(caption) = self.races.original_side_caption(id) {
-            return caption.to_owned();
-        }
+    pub fn race_label(&self, id: &str, strings: Option<&crate::shared::i18n::Strings>) -> String {
+        if id.is_empty() { return crate::shared::i18n::tr("none"); }
         let key = self.races.get_playable(id).or_else(|| self.races.get(id))
             .and_then(|race| race.display_key.as_deref());
         match key {
@@ -704,13 +715,20 @@ impl SetupDraft {
 
     pub fn cycle_race(&mut self, data: &ScreenData, row: usize) {
         if self.assault_lock(data, row).is_some_and(|lock| lock.race.is_some()) { return; }
-        let races = data.races_for_map(self.map);
+        let races = data.races();
         let Some(seat) = self.seats.get_mut(row) else { return };
         if let Some(i) = races.iter().position(|r| *r == seat.race) {
             seat.race = races.get(i + 1).map_or_else(|| RANDOM_SIDE.to_owned(), String::clone);
         } else if let Some(r) = races.first() {
             seat.race = r.clone();
         }
+    }
+
+    /// The first chosen side that the map's game type bars, which blocks the launch.
+    pub fn barred_race(&self, data: &ScreenData) -> Option<&str> {
+        let objective = &data.maps.get(self.map)?.def.objective;
+        self.seats.iter().map(|seat| seat.race.as_str())
+            .find(|race| *race != RANDOM_SIDE && !data.races.can_play_objective(race, objective))
     }
 
     pub fn choose_team(&mut self, row: usize, index: usize) {
@@ -847,235 +865,4 @@ pub struct Browse {
 pub struct ModLaunchOptions {
     pub no_intro: bool,
     pub no_ai: bool,
-}
-
-/// A setting the settings screen edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingKey {
-    MasterVolume,
-    MusicVolume,
-    EffectsVolume,
-    VoiceVolume,
-    ButtonVolume,
-    ScrollSpeed,
-    MouseScrollSpeed,
-    KeyboardScrollSpeed,
-    Fullscreen,
-    Vsync,
-    ShowFps,
-    LcarsUi,
-    Shadows,
-    Bloom,
-    GraphicsDetail,
-    /// The Armada II stock HUD's cinematic window (the second picture of the action camera): on shows it live.
-    CinematicWindow,
-    /// Ships and stations drawn as icons when zoomed far out (off by default).
-    StrategicIcons,
-}
-
-/// Window size to request while windowed. Automatic leaves the current size alone.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum WindowSize {
-    #[default]
-    Automatic,
-    R1024x768,
-    R1280x720,
-    R1600x900,
-    R1920x1080,
-    R2560x1440,
-}
-
-impl WindowSize {
-    pub const ALL: [Self; 6] = [Self::Automatic, Self::R1024x768, Self::R1280x720, Self::R1600x900, Self::R1920x1080, Self::R2560x1440];
-
-    pub const fn dimensions(self) -> Option<(u32, u32)> {
-        match self {
-            Self::Automatic => None,
-            Self::R1024x768 => Some((1024, 768)),
-            Self::R1280x720 => Some((1280, 720)),
-            Self::R1600x900 => Some((1600, 900)),
-            Self::R1920x1080 => Some((1920, 1080)),
-            Self::R2560x1440 => Some((2560, 1440)),
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Automatic => "Automatic",
-            Self::R1024x768 => "1024 x 768",
-            Self::R1280x720 => "1280 x 720",
-            Self::R1600x900 => "1600 x 900",
-            Self::R1920x1080 => "1920 x 1080",
-            Self::R2560x1440 => "2560 x 1440",
-        }
-    }
-
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Automatic => "auto",
-            Self::R1024x768 => "1024x768",
-            Self::R1280x720 => "1280x720",
-            Self::R1600x900 => "1600x900",
-            Self::R1920x1080 => "1920x1080",
-            Self::R2560x1440 => "2560x1440",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|size| size.key() == key)
-    }
-}
-
-/// The highest `Settings::graphics_detail` step: five steps, 0 (lowest) to 4 (highest).
-pub const GRAPHICS_DETAIL_MAX: u8 = 4;
-/// The middle step, which an unset `graphics_detail` stands for.
-pub const GRAPHICS_DETAIL_DEFAULT: u8 = 2;
-
-/// The player's settings. The screen edits them; what reads them (audio, the
-/// window, the camera) is each lane's to wire, by watching this resource.
-#[derive(Resource, Debug, Clone, PartialEq)]
-pub struct Settings {
-    /// Volumes and scroll speed, `0..=100`.
-    pub master: f32,
-    pub music: f32,
-    pub effects: f32,
-    pub voice: f32,
-    pub button_volume: f32,
-    pub scroll_speed: f32,
-    /// When absent, the stored scroll speed controls both forms of camera movement.
-    pub keyboard_scroll_speed: Option<f32>,
-    pub window_size: WindowSize,
-    pub fullscreen: bool,
-    pub vsync: bool,
-    pub show_fps: bool,
-    /// None leaves the renderer's startup choice in control.
-    pub msaa: Option<u8>,
-    /// None leaves the renderer's startup nebula detail in control (the middle step). Five steps,
-    /// `0..=GRAPHICS_DETAIL_MAX`, lowest to highest; they select the starfield's five detail rows
-    /// directly (see `render::space::star_detail_level`).
-    pub graphics_detail: Option<u8>,
-    pub shadows: Option<bool>,
-    pub bloom: Option<bool>,
-    /// The resolution the 3D view is drawn at (#1141); the HUD, text and menus keep the window's.
-    pub render_scale: crate::render::render_scale::RenderScale,
-    /// Explicit LCARS presentation override; false leaves the game/mod default in control.
-    pub lcars_ui: bool,
-    /// How the stock-look HUD sits on a window whose aspect differs from its sheet (ADR 0008 H7).
-    pub hud_fit: crate::ui::hud::stock::layout::HudFit,
-    /// The multiplayer player name last used (UI-11).
-    pub player_name: String,
-    /// The relay address last used (UI-11); empty until one is entered.
-    pub relay: String,
-    /// A stock Armada II folder whose engine files a mod's mission conversion reads when the install's own root has
-    /// none (`stock_folder` of the settings file); empty until the player names one. No picker: the file is edited by hand.
-    pub stock_folder: String,
-    /// The mouse cursor's size factor (UI-45; 0.5 to 3, default 1): the install's cursor art
-    /// is drawn this many times its texture size.
-    pub cursor_scale: f32,
-    /// The Armada II stock HUD's cinematic window shows its live picture (default on). Off: the window area shows its
-    /// still picture and the second render stops (read from the executable, static; the original's performance option).
-    pub cinematic_window: bool,
-    /// Ships and stations become map icons when the camera is far out (STA64's own addition; default off for every game
-    /// and look, the stock games draw models at every zoom). Off: no icons and no Tab icon mode.
-    pub strategic_icons: bool,
-    /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
-    /// the settings file's `campaign_difficulty`, default normal). No options screen shows it yet.
-    pub campaign_difficulty: sta_content::Difficulty,
-    pub(crate) deployment: super::super::deployment::Options,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
-    }
-}
-
-impl Settings {
-    pub fn number(&self, k: SettingKey) -> Option<f32> {
-        Some(match k {
-            SettingKey::MasterVolume => self.master,
-            SettingKey::MusicVolume => self.music,
-            SettingKey::EffectsVolume => self.effects,
-            SettingKey::VoiceVolume => self.voice,
-            SettingKey::ButtonVolume => self.button_volume,
-            SettingKey::ScrollSpeed | SettingKey::MouseScrollSpeed => self.scroll_speed,
-            SettingKey::KeyboardScrollSpeed => self.keyboard_scroll_speed.unwrap_or(self.scroll_speed),
-            SettingKey::GraphicsDetail => return self.graphics_detail.map(f32::from),
-            _ => return None,
-        })
-    }
-
-    pub fn flag(&self, k: SettingKey) -> Option<bool> {
-        Some(match k {
-            SettingKey::Fullscreen => self.fullscreen,
-            SettingKey::Vsync => self.vsync,
-            SettingKey::ShowFps => self.show_fps,
-            SettingKey::LcarsUi => self.lcars_ui,
-            SettingKey::CinematicWindow => self.cinematic_window,
-            SettingKey::StrategicIcons => self.strategic_icons,
-            SettingKey::Shadows => return self.shadows,
-            SettingKey::Bloom => return self.bloom,
-            _ => return None,
-        })
-    }
-
-    pub fn set_number(&mut self, k: SettingKey, v: f32) {
-        if !v.is_finite() { return; }
-        if k == SettingKey::GraphicsDetail {
-            self.graphics_detail = Some(v.round().clamp(0.0, f32::from(GRAPHICS_DETAIL_MAX)) as u8);
-            return;
-        }
-        let v = v.clamp(0.0, 100.0);
-        match k {
-            SettingKey::MasterVolume => self.master = v,
-            SettingKey::MusicVolume => self.music = v,
-            SettingKey::EffectsVolume => self.effects = v,
-            SettingKey::VoiceVolume => self.voice = v,
-            SettingKey::ButtonVolume => self.button_volume = v,
-            SettingKey::ScrollSpeed => self.scroll_speed = v,
-            SettingKey::MouseScrollSpeed => {
-                self.keyboard_scroll_speed.get_or_insert(self.scroll_speed);
-                self.scroll_speed = v;
-            }
-            SettingKey::KeyboardScrollSpeed => self.keyboard_scroll_speed = Some(v),
-            _ => {}
-        }
-    }
-
-    pub fn set_flag(&mut self, k: SettingKey, on: bool) {
-        match k {
-            SettingKey::Fullscreen => self.fullscreen = on,
-            SettingKey::Vsync => self.vsync = on,
-            SettingKey::ShowFps => self.show_fps = on,
-            SettingKey::LcarsUi => self.lcars_ui = on,
-            SettingKey::CinematicWindow => self.cinematic_window = on,
-            SettingKey::StrategicIcons => self.strategic_icons = on,
-            SettingKey::Shadows => self.shadows = Some(on),
-            SettingKey::Bloom => self.bloom = Some(on),
-            _ => {}
-        }
-    }
-}
-
-#[cfg(test)]
-mod graphics_settings_tests {
-    use super::*;
-
-    #[test]
-    fn optional_controls_start_automatic_and_numeric_detail_is_finite_and_clamped() {
-        let mut settings = Settings::default();
-        assert_eq!(settings.number(SettingKey::GraphicsDetail), None);
-        assert_eq!(settings.flag(SettingKey::Shadows), None);
-        assert_eq!(settings.flag(SettingKey::Bloom), None);
-        settings.set_number(SettingKey::GraphicsDetail, f32::NAN);
-        assert_eq!(settings.graphics_detail, None);
-        settings.set_number(SettingKey::GraphicsDetail, 99.0);
-        assert_eq!(settings.number(SettingKey::GraphicsDetail), Some(4.0));
-        settings.set_number(SettingKey::GraphicsDetail, -3.0);
-        assert_eq!(settings.graphics_detail, Some(0));
-        settings.set_flag(SettingKey::Shadows, false);
-        settings.set_flag(SettingKey::Bloom, true);
-        assert_eq!(settings.flag(SettingKey::Shadows), Some(false));
-        assert_eq!(settings.flag(SettingKey::Bloom), Some(true));
-    }
 }

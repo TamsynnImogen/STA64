@@ -29,7 +29,9 @@ use sta_sim::command::LocalRouter;
 use sta_sim::setup::Controller;
 
 use super::flow::*;
+use crate::shared::run::LeaveMatch;
 use super::mission_host::*;
+use crate::shared::mission_run::MissionRun;
 use crate::app::{AppState, configure_sets};
 use crate::frontend::campaign::tests::{fixture, temp_dir};
 use crate::frontend::campaign::{CampaignAct, Campaigns, RunResult};
@@ -37,6 +39,7 @@ use crate::frontend::loading::LoadingPlugin;
 use crate::frontend::scene::{MenuMap, MenuScene, MenuSceneConfig, MenuSceneCorePlugin};
 use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin};
 use crate::media::campaign::{MissionBegan, MissionEnded};
+use crate::shared::run::MissionRunning;
 use crate::sim_link::SimLink;
 use crate::ui::presentation::{ObjectivesView, PresentationPlugin, ScriptReply};
 use crate::ui::theme::click;
@@ -164,7 +167,7 @@ fn a_synthetic_campaign_plays_from_the_screens_and_progress_survives_a_restart()
 
     // Mission 1 (federation): its script wins after a second of game time.
     start_from_screens(&mut app, 1);
-    assert!(app.world().contains_resource::<MissionHandle>() && app.world().contains_resource::<MissionRun>());
+    assert!(app.world().contains_resource::<MissionHandle>() && app.world().contains_resource::<MissionRun>() && app.world().contains_resource::<MissionRunning>());
     assert!(app.world().resource::<crate::map::MapBrowser>().maps.iter().any(|m| m == "syn_fed01"), "the mission's map is built by name");
     assert_eq!(app.world().resource::<Seen>().began, ["syn_fed01.bzn"], "MissionBegan names the map");
     // The script runs with the sim: its objective reaches the view, then it is completed and the mission ends.
@@ -187,7 +190,7 @@ fn a_synthetic_campaign_plays_from_the_screens_and_progress_survives_a_restart()
     assert_eq!((d.result, d.campaign.as_str(), d.mission), (RunResult::Won, "federation", 0));
     assert_eq!(campaigns(&app).progress.state("federation").reached, 1);
     assert_eq!(app.world().resource::<Seen>().ended, 1);
-    for gone in [app.world().contains_resource::<MissionRun>(), app.world().contains_resource::<MissionLaunch>(), app.world().contains_resource::<MissionHandle>(), app.world().contains_resource::<ActiveMatch>()] {
+    for gone in [app.world().contains_resource::<MissionRun>(), app.world().contains_resource::<MissionRunning>(), app.world().contains_resource::<MissionLaunch>(), app.world().contains_resource::<MissionHandle>(), app.world().contains_resource::<ActiveMatch>()] {
         assert!(!gone);
     }
     assert_eq!(*app.world().resource::<ObjectivesView>(), ObjectivesView::default(), "the panel is cleared");
@@ -265,7 +268,8 @@ fn leaving_a_mission_abandons_it_and_changes_nothing() {
 /// same debrief; and the menu is closed and the sim runs again for the next one.
 #[test]
 fn leaving_a_mission_through_the_in_game_menu_abandons_it_as_f10_does() {
-    use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, MenuPage};
+    use crate::ui::ingame_menu::{InGameMenuPlugin, MenuAct};
+    use crate::shared::run::{InGameMenu, MenuPage};
     let mut app = app(fixture(false, None));
     app.add_plugins(InGameMenuPlugin);
     start_from_screens(&mut app, 1);
@@ -349,7 +353,7 @@ fn presentation_messages_map_to_mission_events_that_release_waits() {
         runtime.think(&WorldView::default(), &[event], &mut Vec::new());
     };
     assert_eq!(waits(&rt), 3);
-    report(&mut rt, ScriptReply::MovieDone { id: crate::media::MovieId(1), name: "clip".into() });
+    report(&mut rt, ScriptReply::MovieDone { id: crate::shared::movies::MovieId(1), name: "clip".into() });
     assert_eq!(waits(&rt), 2);
     report(&mut rt, ScriptReply::MessageDismissed { id: 1 });
     assert_eq!(waits(&rt), 1);
@@ -419,7 +423,7 @@ fn a_script_that_faults_gives_the_player_the_cineractive_back() {
     let (mut was_on, mut released) = (false, false);
     for _ in 0..600 {
         app.update();
-        let on = app.world().resource::<crate::ui::presentation::CineractiveState>().on;
+        let on = app.world().resource::<crate::shared::run::CineractiveState>().on;
         was_on |= on;
         if was_on && !on {
             released = true;
@@ -474,7 +478,7 @@ fn the_first_frame_shown_is_the_scripts_opening_shot_over_the_world_it_set_up() 
     app.init_resource::<Shown>()
         .add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin)
         .add_systems(Update, watch_destroyed.after(crate::app::GameSet::SimLink));
-    let cam = app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default())).id();
+    let cam = app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default())).id();
     settle(&mut app, 4);
     app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "tutorials".into(), mission: 0 });
     let mut loaded: Option<Vec<sta_core::EntityId>> = None;
@@ -491,7 +495,7 @@ fn the_first_frame_shown_is_the_scripts_opening_shot_over_the_world_it_set_up() 
             continue;
         }
         let w = app.world();
-        first = Some((w.resource::<crate::ui::presentation::CineractiveState>().on, w.resource::<crate::input::camera_cinematic::CinematicCamera>().locked, w.get::<crate::viewer::Orbit>(cam).unwrap().focus, ids));
+        first = Some((w.resource::<crate::shared::run::CineractiveState>().on, w.resource::<crate::shared::camera::CinematicCamera>().locked, w.get::<crate::shared::camera::Orbit>(cam).unwrap().focus, ids));
         break;
     }
     let (on, locked, focus, shown_ids) = first.unwrap_or_else(|| panic!("the game was shown (state {:?}, screen {:?}, errors {errors:?})", state(&app), screen(&app)));
@@ -537,7 +541,7 @@ fn play_ending(script: &str, skip_the_cinematic: bool, frames: usize) -> (App, b
     let mut skipped = false;
     for _ in 0..frames {
         app.update();
-        if skip_the_cinematic && !skipped && app.world().resource::<crate::ui::presentation::CineractiveState>().on {
+        if skip_the_cinematic && !skipped && app.world().resource::<crate::shared::run::CineractiveState>().on {
             skipped = true;
             app.world_mut().write_message(ScriptReply::CineractiveSkipped);
         }
@@ -591,7 +595,7 @@ fn a_held_back_loss_warns_the_player_once_per_run_and_the_mission_goes_on() {
     // The unreachable win call is there for the book: a script with no win call cannot be started.
     let script = "local gap = false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap and A2.CountUnits(-1, 0) >= 0 then A2.FailMission(0, 0) end\n if t > 1e9 then A2.SucceedMission(0, 0) end\nend)\n";
     let mut app = app(with_tutorial_script(script));
-    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
+    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::shared::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
     let held = |app: &App| app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
     start_direct(&mut app);
     for _ in 0..300 {
@@ -780,7 +784,7 @@ fn a_mission_with_an_ai_seat_is_deterministic_run_to_run() {
 
 /// The map view's part over an install: the game built by `map::build_mission_sim`, as the
 /// map view builds it.
-fn build_install(mut commands: Commands, active: Res<ActiveMatch>, launch: Res<MissionLaunch>, link: Option<Res<SimLink>>, scene: Option<Res<MenuScene>>, vfs: Res<crate::viewer::Mounted>, mut catalogue: ResMut<crate::map::Catalogue>) {
+fn build_install(mut commands: Commands, active: Res<ActiveMatch>, launch: Res<MissionLaunch>, link: Option<Res<SimLink>>, scene: Option<Res<MenuScene>>, vfs: Res<crate::shared::mounted::Mounted>, mut catalogue: ResMut<crate::map::Catalogue>) {
     if !active.requested || link.is_some() || scene.is_some() {
         return;
     }
@@ -803,7 +807,7 @@ fn build_install(mut commands: Commands, active: Res<ActiveMatch>, launch: Res<M
 /// Returns what the script did: (objectives in the view, the script's errors).
 pub(super) fn play_install(vfs: sta_vfs::Vfs, campaigns: Campaigns, card: usize, ticks: u64) -> (ObjectivesView, Vec<String>, Vec<(String, u32)>, String) {
     let mut app = base(campaigns);
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
     start_from_screens(&mut app, card);
@@ -868,11 +872,11 @@ fn install_gated_roots_politics_by_other_means_plays_its_intro_and_never_holds_t
     open.give_all_missions = true;
     campaigns.progress.apply_give_all(&open);
     let mut app = base(campaigns);
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
         .add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin)
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     settle(&mut app, 4);
     app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign, mission });
     settle(&mut app, 3);
@@ -880,16 +884,16 @@ fn install_gated_roots_politics_by_other_means_plays_its_intro_and_never_holds_t
     let saw_intro = std::cell::Cell::new(false);
     let held_without_state = std::cell::Cell::new(false);
     until(&mut app, 20_000, |a| {
-        let on = a.world().resource::<crate::ui::presentation::CineractiveState>().on;
+        let on = a.world().resource::<crate::shared::run::CineractiveState>().on;
         saw_intro.set(saw_intro.get() | on);
-        held_without_state.set(held_without_state.get() | (a.world().resource::<crate::input::camera_cinematic::CinematicCamera>().locked && !on));
+        held_without_state.set(held_without_state.get() | (a.world().resource::<crate::shared::camera::CinematicCamera>().locked && !on));
         a.world().resource::<SimLink>().curr().tick >= 1400 || state(a) != AppState::InGame
     });
     assert_eq!(state(&app), AppState::InGame, "the mission is not over after its intro");
     assert!(saw_intro.get(), "the intro cineractive ran");
     assert!(!held_without_state.get(), "the camera is held only while a cineractive is on");
-    assert!(!app.world().resource::<crate::ui::presentation::CineractiveState>().on, "the intro ended");
-    assert!(!app.world().resource::<crate::input::camera_cinematic::CinematicCamera>().locked, "no hold outlives the intro");
+    assert!(!app.world().resource::<crate::shared::run::CineractiveState>().on, "the intro ended");
+    assert!(!app.world().resource::<crate::shared::camera::CinematicCamera>().locked, "no hold outlives the intro");
     assert!(app.world().resource::<MissionRun>().outcome.is_none());
     // SIM-54: the script keeps its 30-minute clock in a relay platform's `maxHull` (set to 1, then
     // plus one a second): the sim applies the edit, so the clock hook raises nothing and the counter
@@ -1053,17 +1057,17 @@ fn install_gated_a1_fed1_leaves_its_opening_cineractive_and_gives_the_camera_bac
     let (cs, _) = load_campaigns_with(&vfs, Some(root), None, Some(&conv), |b| crate::frontend::campaign::ProgressStore::in_dir(&dir, b)).expect("A1 campaigns");
     let card = cs.book.campaigns.iter().position(|c| c.missions.first().is_some_and(|m| m.bzn.eq_ignore_ascii_case("fed1.bzn"))).expect("fed1 opens a campaign");
     let mut app = base(cs);
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
         .add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin)
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     start_from_screens(&mut app, card);
     let on_at = std::cell::Cell::new(None);
     let shots = std::cell::Cell::new(0);
     until(&mut app, 40_000, |a| {
         let tick = a.world().resource::<SimLink>().curr().tick;
-        let cam = a.world().resource::<crate::input::camera_cinematic::CinematicCamera>();
+        let cam = a.world().resource::<crate::shared::camera::CinematicCamera>();
         if cam.locked && on_at.get().is_none() {
             on_at.set(Some(tick));
         }
@@ -1077,12 +1081,12 @@ fn install_gated_a1_fed1_leaves_its_opening_cineractive_and_gives_the_camera_bac
     assert!(on_at.get().is_some(), "the opening cineractive took the camera");
     assert!(shots.get() >= 3, "the opening's shots were played");
     assert!(fired.iter().any(|r| r == "end_opening_cin"), "the script saw isCineractiveDone: {fired:?}");
-    let cam = app.world().resource::<crate::input::camera_cinematic::CinematicCamera>();
+    let cam = app.world().resource::<crate::shared::camera::CinematicCamera>();
     assert!(!cam.locked, "the camera is given back");
     // The player's input moves it again.
-    app.world_mut().query::<&mut crate::viewer::Orbit>().single_mut(app.world_mut()).unwrap().dist = 123.0;
+    app.world_mut().query::<&mut crate::shared::camera::Orbit>().single_mut(app.world_mut()).unwrap().dist = 123.0;
     app.update();
-    assert_eq!(app.world_mut().query::<&crate::viewer::Orbit>().single(app.world()).unwrap().dist, 123.0);
+    assert_eq!(app.world_mut().query::<&crate::shared::camera::Orbit>().single(app.world()).unwrap().dist, 123.0);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&data);
 }

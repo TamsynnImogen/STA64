@@ -8,5 +8,5 @@ purpose = "Maximum cargo the cargo ship carries"
 [support]
 status = "yes"
 ignored = ["A1"]
-note = "Cargo ship class capacity, copied to each ship as it is built (absent: the root default the Armada II constructor sets; read from the executables, static, unchanged in the Fleet Operations engines and Roots, no hook patch). Loading stops at it, unloading and the mission cargo call clamp to it. A capacity of 0 or less makes STA64 treat the ship as no trader; the original sends it on empty runs (no shipped data does this). Armada I has neither the cargo ship class nor the key (read from the executable, static), so STA64 ignores both there."
+note = "Cargo ship class capacity, copied to each ship as it is built (absent: the root default the Armada II constructor sets; read from the executables, static, unchanged in the Fleet Operations engines and Roots, no hook patch). Loading stops at it, unloading and the mission cargo call clamp to it. A capacity of 0 or less makes STA64 treat the ship as no trader; the original sends it on empty runs (no shipped data does this); that difference is accepted (docs/DIFFERENCES.md). Armada I has neither the cargo ship class nor the key (read from the executable, static), so STA64 ignores both there."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

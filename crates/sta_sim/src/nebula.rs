@@ -402,13 +402,29 @@ impl Sim {
     /// Who is in which kind of nebula, from the current positions.
     pub(crate) fn nebula_contents(&mut self) -> Inside {
         let Some(db) = self.content.clone() else { return Inside::default() };
-        let memo = match self.nav.nebula_fields.take() {
-            Some(m) if m.holds(&db, self.bounds, &self.regions, &self.region_states) => m,
-            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions, &self.region_states)),
-        };
+        let memo = self.nebula_field_memo(&db);
         self.nav.nebula_fields = Some(Arc::clone(&memo));
+        self.contents_of(&db, &memo)
+    }
+
+    /// The units inside a hiding nebula, from the current positions: for the view, which a loaded
+    /// game must show as the saved one did.
+    pub(crate) fn nebula_hidden_now(&self) -> Vec<EntityId> {
+        let Some(db) = self.content.as_ref() else { return Vec::new() };
+        self.nebula_hidden(&self.contents_of(db, &self.nebula_field_memo(db)))
+    }
+
+    /// The map's nebula fields, the kept ones while they still hold.
+    fn nebula_field_memo(&self, db: &Arc<ContentDb>) -> Arc<FieldMemo> {
+        match &self.nav.nebula_fields {
+            Some(m) if m.holds(db, self.bounds, &self.regions, &self.region_states) => Arc::clone(m),
+            _ => Arc::new(FieldMemo::new(Arc::clone(db), self.bounds, &self.regions, &self.region_states)),
+        }
+    }
+
+    fn contents_of(&self, db: &ContentDb, memo: &FieldMemo) -> Inside {
         let index = &memo.index;
-        let generated: Vec<Field> = self.generated_fields(&db).collect();
+        let generated: Vec<Field> = self.generated_fields(db).collect();
         if index.fields.is_empty() && generated.is_empty() {
             return Inside::default();
         }
@@ -434,10 +450,17 @@ impl Sim {
     /// device, or a Fleet Operations cloak with `phaseCloak`, only while fully cloaked): it takes
     /// no system disable, `disableCloak`, damage, regeneration, repair, speed cap or voice (read
     /// from the executables and the hook DLLs, static; unchanged in Roots). What the nebula hides
-    /// is the sensors' rule, not the effect routine's, and stays. Armada I is not traced.
+    /// is the sensors' rule, not the effect routine's, and stays.
     pub(crate) fn nebula_effects_skip_phased(&self, mut inside: Inside) -> Inside {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return inside };
-        if self.specials.cloak_is_empty() {
+        let Some(db) = self.content.as_deref() else { return inside };
+        let passes_over_phased = match db.profile() {
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+            // Not traced.
+            Profile::Sta1Classic => false,
+            // Ours, not chosen.
+            Profile::Native => false,
+        };
+        if !passes_over_phased || self.specials.cloak_is_empty() {
             return inside;
         }
         inside.rows.retain(|(id, _)| !self.units.get(*id).is_some_and(|u| self.specials.phased(db, u)));
@@ -602,7 +625,7 @@ impl Sim {
                     t.shields.now[0] = t.shields.now[0] - taken;
                     d - taken
                 };
-                let floor = crate::combat::damage::hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
+                let floor = crate::combat::damage::hull_floor(t, crate::combat::rules::CannotDieRules::of(db.profile()));
                 let hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
                 t.hull[0] = t.hull[0] - hull;
                 if t.hull[0] <= Fixed::ZERO {

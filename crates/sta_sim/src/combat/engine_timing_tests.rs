@@ -190,7 +190,7 @@ fn fleet_ops_intercepts_only_listed_ordnance_and_scans_past_the_first_hit() {
             weapon.ordnance_name = Some("fixture_torpedo".into());
         }
         if weapon.ordnance_defence {
-            weapon.ordnance_defence_targets = Some(Lookup {
+            weapon.valid_targets = Some(Lookup {
                 base: Fixed::ZERO,
                 rows: vec![(Arc::from("fixture_torpedo.odf"), Fixed::ONE)].into(),
             });
@@ -463,61 +463,6 @@ fn every_shot_reloads_shot_delay_plus_up_to_five_percent() {
     assert!(shots.iter().all(|s| s.windows(2).all(|w| w[1] - w[0] == 45)));
 }
 
-#[test]
-fn a_special_order_while_reloading_is_refused_not_queued() {
-    let fake_db = crate::specials::fixture::db();
-    let mut f = fake_db.features().clone();
-    f.weapon_shot_timing = true;
-    let (units, weapons) = crate::specials::fixture::defs();
-    let mut b = ContentDb::builder().profile(fake_db.profile()).features(f);
-    // `specials::fixture::db()` is the fake content plus the fixture: its
-    // own definitions already include the fixture's, so edit those.
-    let _ = (units, &weapons);
-    for mut w in fake_db.weapons().cloned() {
-        if w.odf.starts_with("fx_cloak") {
-            w.refire = 90;
-            w.initial_shot_delay_modifier = Some(Fixed::ONE);
-        }
-        b = b.weapon(w);
-    }
-    for u in fake_db.units().cloned() {
-        b = b.unit(u);
-    }
-    let db = b.build().unwrap();
-    let cloaker = db.key("fx_cloaker").unwrap();
-    let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3,
-        map: Arc::new(sta_content::MapDef::empty()),
-        content: Arc::new(db),
-        players: vec![seat(1)],
-        options: GameOptions::default(),
-    });
-    let c = sim.spawn_def(cloaker, PlayerId(1), v(0, 0), AHEAD).unwrap();
-    let order = || {
-        cmd(
-            PlayerId(1),
-            CommandKind::Order(Order::Special {
-                units: vec![c],
-                slot: 0,
-                target: Target::Point(v(0, 0)),
-            }),
-        )
-    };
-    sim.step(&[]);
-    for _ in 0..10 {
-        sim.step(&[]);
-    }
-    sim.step(&[order()]);
-    assert!(sim.specials.cloak_state(c).is_none(), "refused while reloading");
-    // Not queued either: nothing happens on its own later.
-    for _ in 0..100 {
-        sim.step(&[]);
-    }
-    assert!(sim.specials.cloak_state(c).is_none());
-    sim.step(&[order()]);
-    assert!(sim.specials.cloak_state(c).is_some(), "accepted once ready");
-}
-
 /// The fixture cloaker with a PD hardpoint ahead of its cloak.
 fn pd_then_cloak(pd_energy: bool) -> (Sim, EntityId) {
     let fixture = crate::specials::fixture::db();
@@ -572,45 +517,6 @@ fn a_pd_hardpoint_takes_a_special_slot_only_under_pd_energy() {
     sim.step(&[order(c)]);
     assert!(sim.specials.cloak_state(c).is_none());
     assert!(sim.weapons.pd_on(c, 0));
-}
-
-#[test]
-fn a_unit_that_starts_with_weapons_off_or_is_ordered_first_still_gets_its_initial_reload() {
-    // Order on the spawn tick, before any weapons step: the cloak (modifier 1,
-    // shotDelay 90) is refused, not ready at once.
-    let fixture = crate::specials::fixture::db();
-    let mut f = fixture.features().clone();
-    f.weapon_shot_timing = true;
-    let mut b = ContentDb::builder().profile(fixture.profile()).features(f);
-    for mut w in fixture.weapons().cloned() {
-        if w.odf.starts_with("fx_cloak") {
-            w.refire = 90;
-            w.initial_shot_delay_modifier = Some(Fixed::ONE);
-        }
-        b = b.weapon(w);
-    }
-    for u in fixture.units().cloned() {
-        b = b.unit(u);
-    }
-    let db = b.build().unwrap();
-    let key = db.key("fx_cloaker").unwrap();
-    let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3,
-        map: Arc::new(sta_content::MapDef::empty()),
-        content: Arc::new(db),
-        players: vec![seat(1)],
-        options: GameOptions::default(),
-    });
-    let c = sim.spawn_def(key, PlayerId(1), v(0, 0), AHEAD).unwrap();
-    sim.step(&[cmd(
-        PlayerId(1),
-        CommandKind::Order(Order::Special {
-            units: vec![c],
-            slot: 0,
-            target: Target::Point(v(0, 0)),
-        }),
-    )]);
-    assert!(sim.specials.cloak_state(c).is_none(), "refused on the spawn tick");
 }
 
 #[test]

@@ -158,6 +158,16 @@ impl BoundaryVolume {
     }
 }
 
+/// `p` moved into the map's X and Z bounds shrunk by `margin` on every side; height kept. Without
+/// bounds `p` is kept. A margin wider than half the map leaves the upper limit.
+pub(crate) fn keep_on_map(mut p: Vec3, bounds: Option<(Vec3, Vec3)>, margin: Fixed) -> Vec3 {
+    if let Some((lo, hi)) = bounds {
+        p.x = p.x.max(lo.x + margin).min(hi.x - margin);
+        p.z = p.z.max(lo.z + margin).min(hi.z - margin);
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests;
 

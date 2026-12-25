@@ -1,0 +1,10 @@
+# PR #2492: Fog: one sight rule for the sim and the drawn fog
+
+Evidence grade: read from the executable, static (the original decides sight and the copies' removal from one mask); the point rule itself is STA64's.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Whether a spot is in the local side's sight (effects at a point, build footprints, objects at or under the footprint threshold, station copy spots) | all | The client's fog grid decided by the cell the point falls in, so a point just past a sensor's range in a cell whose centre is in range counted as in sight while the sim had it out of sight | The sim's own rule decides: the point is strictly inside one of the side's sensor discs, which the view now carries (`WorldView::sight`); the drawn cells are in sight exactly when that rule covers their centre | One rule for the sim and the drawn fog, as the original has one mask (#2484) |
+| What clears the drawn fog | all; fighters: Fo3, FleetOps4, Fo4 | The client derived the sensor discs again from the view's units: fighters whose class does not clear fog cleared it, and sensors borrowed through an intel effect did not | The drawn fog is stamped from the sensor pass's own discs: the same seers, ranges, upgrades, borrowed sensors and probe scanners as the sim's sight | The drawn fog shows what the sim lets the side see |
+| Last-seen station copies (#2483 interim rule removed) | Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4 | A station that left the view became a copy whenever the sim still had it, and the copy went when its cell was in sight on a fog-grid rescan made after it was made | A station that leaves the view becomes a copy only when its spot is out of sight by the sim's rule; the copy goes when its spot is in sight by that rule (with the fog lifted, also on explored ground) | The copy follows the sim's sight, so it stays exactly while the sim would not show a station there |
+| Artillery aim point in sight (sim) | all | A point exactly at a sensor's range counted as covered | Exactly at the range is out, as for an entity | The sim's spot test and its entity test are one rule |

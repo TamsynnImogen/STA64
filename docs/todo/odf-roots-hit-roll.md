@@ -2,8 +2,6 @@
 
 ## Needs your check
 
-- [?] Hit roll, Armada II family: a ship whose engines are destroyed, switched off or disabled by a special, and a derelict, are now hit by every shot, also by weapons with a low `hitChance`. In Roots a weapon with `hitChanceMod` 1 or 2 still rolls against a ship with its engines off.
-- [?] Weapon aura `rangeFactor` lower bound -10: STA64's choice, mirrors the upper bound; the original's bound is not traced. Check that no mod needs a larger negative factor.
 - [?] Hit roll: a target in an Armada I stasis hold counts as engines offline (always hit). In the Armada II family that hold comes only from a special whose ordnance has Armada I's stasis class; whether the original clears the engines flag there is not traced.
 
 ## Follow-ups

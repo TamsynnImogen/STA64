@@ -29,9 +29,11 @@ pub(super) enum Status {
         perceived: PlayerId,
         controller: PlayerId,
     },
+    /// A push, which also switches the craft's engines off where `holds`.
     Drift {
         dx: Fixed,
         dz: Fixed,
+        holds: bool,
     },
     Boost(u8),
     Disguise {
@@ -431,19 +433,16 @@ const PLASMA_BEAM_BREAK_FACTOR: f64 = 1.5;
 
 /// Whether a stock beam ends on distance this tick. The original checks every tick, in all Armada II
 /// engines alike: the gap between the two bounding spheres (centre distance in three dimensions less
-/// both bounding radii) against a multiple of the launcher's `range` as its class sets it, without
+/// both class radii) against a multiple of the launcher's `range` as its class sets it, without
 /// upgrades. The psionic, clairvoyant and colony beams have no distance break (read from the
 /// executable, static).
 fn beam_out_of_reach(db: &ContentDb, w: &WeaponDef, beam: Beam, source: &Entity, target: &Entity) -> bool {
-    use crate::combat::ordnance_motion::{difference, length};
     let factor = match beam {
         Beam::TechAssimilation { .. } | Beam::ShieldDisruptor | Beam::ResourceExtraction { .. } => BEAM_BREAK_FACTOR,
         Beam::PlasmaCannon { .. } => PLASMA_BEAM_BREAK_FACTOR,
         Beam::PsionicDisruption | Beam::ClairvoyantLink | Beam::Colony { .. } | Beam::BioPulse { .. } => return false,
     };
-    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-    let gap = length(difference(target.pos, source.pos)) - radius(source) - radius(target);
-    gap > w.range * Fixed::from_f64(factor)
+    crate::combat::weapons::sphere_gap(db, source, target) > w.range * Fixed::from_f64(factor)
 }
 
 impl Sim {
@@ -677,6 +676,7 @@ impl Sim {
                 weapon: weapon.key,
                 at,
                 expires: self.clock.saturating_add(delay),
+                aim: EntityId::NONE,
             });
         };
         match effect {
@@ -771,7 +771,7 @@ impl Sim {
                     return Some(false);
                 }
                 launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
-                if kind == FieldKind::Nebula && growth > 0 {
+                if kind == FieldKind::Nebula && growth > 0 && !self.engines_spared(caster.id) {
                     // The nebula creator switches its caster's engines off while the cloud grows
                     // (`growTime`; read from the executable, static).
                     self.specials.a2.record_effect(Effect {
@@ -993,12 +993,13 @@ impl Sim {
             .spawn_unqueued_def(fused.key, caster.owner, caster.pos, caster.heading)
             .expect("validated fusion class");
         self.autonomy.copy_to(caster.id, result);
-        for part in ships
-            .into_iter()
-            .take(count - 1)
-            .map(|(_, id)| id)
-            .chain([caster.id])
-        {
+        let parts: Vec<_> = ships.into_iter().take(count - 1).map(|(_, id)| id).chain([caster.id]).collect();
+        self.events.push(crate::event::SimEvent::Transformed {
+            old: parts.clone(),
+            new: vec![result],
+            how: sta_content::def::LogOrigin::Fused,
+        });
+        for part in parts {
             self.weapons.retarget_replacement_shots(part, result);
             self.retire(part);
             self.events.push(crate::event::SimEvent::Replaced {
@@ -1265,6 +1266,9 @@ impl Sim {
         shot: Shot,
         radius: Fixed,
     ) -> Option<EntityId> {
+        if super::super::rules::mine_picks_enemies(db.profile()) {
+            return self.mine_takes(db, w, (shot.source, shot.owner), shot.at, radius);
+        }
         let dip = Diplomacy::new(&self.players, &self.relations);
         self.units
             .iter()
@@ -1356,9 +1360,10 @@ impl Sim {
                 Status::Drift {
                     dx: direction.0 * force,
                     dz: direction.1 * force,
+                    holds: !self.engines_spared(unit.id),
                 }
             }
-            StockSpecial::HoloEmitter if unit.kind == EntityKind::Craft => {
+            StockSpecial::HoloEmitter if self.hologram_takes(db, &unit, shot.owner) => {
                 if self.specials.a2.effects.iter().any(|e| {
                     e.target == unit.id
                         && matches!(e.status, super::Status::Stock(Status::Disguise { .. }))
@@ -1368,6 +1373,9 @@ impl Sim {
                 let previous = self.perceived_owner(unit.id)?;
                 if !self.set_perceived_owner(unit.id, shot.owner) {
                     return None;
+                }
+                if crate::specials::rules::hologram_stops_its_target(db.profile()) {
+                    self.give_stop(PlayerId::SCRIPT, unit.id);
                 }
                 Status::Disguise {
                     previous,
@@ -1398,10 +1406,20 @@ impl Sim {
         Some(status)
     }
 
+    /// Whether a hologram emitter fired for `team` disguises `unit` ([`crate::specials::rules::hologram_takes_stations`]).
+    fn hologram_takes(&self, db: &ContentDb, unit: &Entity, team: PlayerId) -> bool {
+        if !crate::specials::rules::hologram_takes_stations(db.profile()) {
+            return unit.kind == EntityKind::Craft;
+        }
+        matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+            && unit.owner != team
+            && !db.unit(unit.def).is_some_and(|def| def.is_starbase)
+    }
+
     pub(super) fn step_stock(&mut self, db: &ContentDb, effect: Effect, status: Status) -> bool {
         let tick_rate = Fixed::from_int(TICK_HZ as i32);
         match status {
-            Status::Drift { dx, dz } => {
+            Status::Drift { dx, dz, .. } => {
                 let Some(unit) = self.units.get(effect.target) else {
                     return false;
                 };
@@ -1423,7 +1441,7 @@ impl Sim {
                 };
                 let cloak_only = db.profile().is_armada2() && db.unit(u.def)
                     .is_some_and(|def| self.specials.cloak_only_weapon_hold(db, u.id, def, &self.subsystems));
-                if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only || u.hull[0] <= Fixed::ZERO {
+                if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only && !super::super::weapon_hold::overrides(w) || u.hull[0] <= Fixed::ZERO {
                     return false;
                 }
                 if !self.specials.stasis(u.id, self.clock) {
@@ -1512,15 +1530,16 @@ impl Sim {
                 else {
                     return false;
                 };
-                // The original Armada I ball does its damage through its own
-                // area cannon. The spawning beam leaves no second damage aura.
+                // In every original game the ultritium ball does its damage through its own area cannon
+                // ([`crate::combat::effect_objects`], Armada I's in `a1_area_cannon`): the spawning beam leaves no
+                // second one. Native has no such object fire and keeps the aura.
                 // A shrinking ion storm does no more harm: the original ends its hold by flagging off what it
                 // affects (read from the executable, static; that the flag ends the damage is inferred).
                 let shrinking = kind == FieldKind::IonStorm && hazard.storm.is_some_and(|storm| {
                     let hold = super::field_time::storm_hold(&storm, started, effect.until);
                     self.clock.saturating_sub(started) > Tick::from(storm.steps).saturating_add(hold)
                 });
-                if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
+                if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && crate::combat::rules::ultritium_ball_fires(db.profile())) {
                     let frac = field_fraction(self.clock, started, effect.until, growth, shrink);
                     let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
                     let damage = if kind == FieldKind::IonStorm {
@@ -1535,6 +1554,7 @@ impl Sim {
                         weapon: w.key,
                         at: unit.pos,
                         expires: effect.until,
+                        aim: EntityId::NONE,
                     };
                     self.stock_area_damage(field, radius, damage, |u| {
                         kind == FieldKind::IonStorm || u.owner != field.owner

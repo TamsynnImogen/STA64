@@ -3,8 +3,8 @@ title: Units, overrides and craft names
 description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
-  - crates/sta64/src/render/units/swarm.rs
-  - crates/sta64/src/render/units/swarm/motion.rs
+  - crates/sta64_render/src/render/units/swarm.rs
+  - crates/sta64_render/src/render/units/swarm/motion.rs
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
@@ -14,16 +14,24 @@ sources:
   - crates/sta_sim/src/tech.rs
   - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/ai_team.rs
   - crates/sta_sim/src/production/research.rs
   - crates/sta_mission/src/api/spawn.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/craft_names.rs
-  - crates/sta64/src/ui/hud/craft_names.rs
-  - crates/sta64/src/ui/hud/model.rs
+  - crates/sta64_shared/src/shared/craft_names.rs
+  - crates/sta64_ui/src/ui/hud/model.rs
   - crates/sta_sim/src/combat/dying.rs
   - crates/sta_sim/src/world.rs
   - crates/sta_sim/src/controller.rs
-  - crates/sta64/src/input/select.rs
+  - crates/sta64_ui/src/input/select.rs
+  - crates/sta_sim/src/repair/ship.rs
+  - crates/sta_sim/src/repair/rules.rs
+  - crates/sta_sim/src/specials/automatic.rs
+  - crates/sta_sim/src/alert.rs
+  - crates/sta_sim/src/alert/a2.rs
+  - crates/sta_sim/src/ferengi.rs
+  - crates/sta_mission/src/api/alert.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -79,6 +87,27 @@ possibleCraftNames = "Vesper" "Larkspur" "Meridian"
   given it as the first unused one, and then carries no name (its `unitName`
   shows).
 - A craft whose class lists no names shows its `unitName`.
+- Armada I leaves a hero's repeated name without a letter. Other craft get the
+  letter there too, once every name of the class is taken.
+
+A craft that takes another one's place can keep the old name:
+
+| What happens | Games | Name |
+|---|---|---|
+| A replacement weapon swaps the craft | Fleet Operations 3.x and 4.0, Roots | kept with `replacementKeepName = 1` in the weapon, on every craft it makes; else a new one |
+| A craft rises in rank | Fleet Operations 3.x and 4.0, Roots | always kept |
+| An evolver turns into its product | Armada II, Fleet Operations 3.x and 4.0 | always kept |
+| An evolver turns into its product | Roots | a new one |
+| A ship separates | Armada II, Fleet Operations 3.x and 4.0, Roots | always kept, by both halves of a separated ship; the rejoined ship takes the saucer half's |
+| A special makes a combat copy | all | the copy carries the original's name |
+
+The name is the one the player sees, its letter included. When the new class
+lists it (upper and lower case do not matter), the craft takes that entry, with a
+letter if the class already has a craft of that name. Otherwise the text stays as
+it is and belongs to no entry, so the craft shows no captain, registry or
+`logoFileNames` image of the new class. To keep them, give both classes the same
+list. A name a mission sets follows the same rule, except in Armada I, where it
+only covers the drawn name.
 
 On the info bar under the pointer the Armada II family profiles name only a
 hero by its own name (the one a mission set, else the map's, else the drawn
@@ -147,7 +176,21 @@ unit takes the name of the install's own unit of the same kind.
 
 The neutral trader and scavenger roles also follow the controller: a
 `cargo_ship` with the trader controller trades, a `scavenger` with the salvage
-controller salvages.
+controller salvages. In the Armada II family the salvage controller does not
+look at the class: any unowned craft that names it and carries a tractor beam
+salvages. It remembers where it came into play as its home. While idle it
+looks, now and then, for the nearest derelict craft of a player (never a
+station); finding none, it waits where it is. It goes for the derelict while
+marauders may steal, its own hull is not too badly damaged, nobody else tows
+the derelict, no nebula hides it and no closer scavenger is after it; otherwise
+it flies home. As a tow begins, the computer warns the derelict's owner with the
+scavenger line of the events table. It tows the derelict home, where the derelict is taken and the
+scavenger repairs its hull and crew and stays. No map edge holds it or its tow;
+the tow has no time limit, and a player whose last ship is taken is out of the match;
+if its way home fails, it picks a new home outside the map and the owner is
+warned again. The marauders a match sends in start outside the map, take
+derelicts there and come back for more until they are destroyed. Armada I
+keeps the `scavenger` class requirement.
 
 The controller also runs what a unit does on its own while idle. In the
 Armada II family (stock, Fleet Operations and Roots), an object without a
@@ -158,17 +201,92 @@ controller, not the class label:
 
 - the starbase controller fires in place at what it may target and never
   sets off after a fight nearby or goes to repair an ally;
-- the craft controller also joins a fight near it and, on a repair ship,
-  repairs allies on its own.
+- the craft controller also joins a fight near it;
+- the colony ship, cargo ship, missile, salvage and fighter controllers run
+  the craft controller's routine, whatever the class label. In Roots a ship
+  under the colony ship controller also leaves its computer player's fleet
+  when it takes a colonize order, so the fleet does not call it back;
+- the repair ship controller runs it too and is the only one that goes to
+  repair allies on its own, only while its special weapon autonomy is above
+  the lowest: at high movement autonomy, and in Roots at medium too. In Roots
+  a repair ship at medium movement autonomy does not move for a ship it found
+  itself: it repairs it once it is within beam range and keeps waiting for it
+  otherwise. A repair order you give closes in at every autonomy;
+- only the repair ship controller carries out a repair order: a repair ship
+  under any other controller takes the order and goes on with what it was
+  doing. A repair ship that names the craft controller (as the one Roots
+  ships does) therefore repairs nothing; give yours the repair ship
+  controller;
+- the trader controller never fights: it picks no target, fires nothing and
+  casts no special weapon on its own, but still carries out orders;
+- the mine controller carries out no orders and fights nothing through the
+  craft's routine. It is what makes a mine array chase and fly home: a mine
+  array that names another controller, or none, stays where it is;
+- the fighter controller (Fleet Operations 4 and Roots) guards the carrier only
+  on the fighter class. On any other class it runs the craft's routine.
 
 So a station that names the craft controller joins fights like a ship, and a
-ship that names the starbase controller holds its place. Both follow the
-same alert rules. The other controllers keep the routine of their class
-label for now.
+ship that names the starbase controller holds its place. All of them follow
+the same alert rules.
+
+A hidden helper object of class `pod` that names a controller runs it like a
+craft: it casts its special weapons on its own as its controller allows. With
+the starbase controller that happens only for a computer player, and only in
+Fleet Operations and Roots, where every station of a computer player casts.
+Give such a helper `hidden`, `invincible` and `invalidAsTarget` to keep it out
+of sight and out of the fight.
+
+An object without a controller looks fully commandable: its order buttons stay
+enabled, but nothing it is told is carried out, including alert, autonomy and
+attack mode settings. It stays at red alert and shows high movement and the
+lowest special weapon autonomy. Mission scripts see it in no mode
+(`InStopMode`, `InAttackMode` and `OutOfSpecialAttackMode` answer false), with
+no current command (`GetCurrentCommand` answers 0) and at red alert whatever
+they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
+`SetCanBeDecommissioned` calls still act on it. Point defence keeps running
+while it is switched on.
+
+A computer player's idle craft at red alert goes after the enemy its weapons
+have picked within its scan range, or else after the enemy that hit it in the
+last second (every Armada II family game; also in missions, for the mission's
+computer sides). A craft waiting at a yard for repair does not. It needs the craft controller's routine (or one of the
+controllers that run it) and `canAttack`; miners and colony ships never do it,
+nor a cloaked craft except in Roots. Outside missions a class with `scout`
+does it only in Roots. Movement autonomy and the special forces flag do not
+stop it, so in Roots, where the idle assist acts only at high movement
+autonomy, this is how a computer craft at medium or low autonomy answers an
+attacker.
+
+Who counts as a computer player for these idle rules (the pursuit, how a
+freighter chooses its node, Roots' back-to-work freighters, Roots' buffer attack patterns and, in Fleet
+Operations 4.0 and Roots, the holding beam's automatic cast) is the seat's AI
+team flag, which a mission script can switch (every Armada II family game).
+`SetIsAITeam(team, true)` on the human's seat makes its craft act as a
+computer player's until the script sets it false again. On a computer seat the
+engine turns the flag back on at once, so `SetIsAITeam(team, false)` alone
+changes nothing there; Roots' `player.isAI = false` makes the seat a human one,
+after which `SetIsAITeam` on it lasts. Armada I keeps the setup's seats.
 
 Not modelled yet: Armada I's idle routine for an object without a
-controller (it still fires on its own there); the damaged-ship cycle of
-Fleet Operations 4 and Roots; hidden helper objects that name a controller.
+controller (it still fires on its own there); Roots' changes to the colony
+ship's routine;
+an owned craft with the salvage controller stealing derelicts while idle; the fighter controller guarding its
+carrier on a class other than the fighter's.
+
+The select-next-ship key differs by game. Roots runs a patched routine that
+ignores the controller. It first clears the selection, then takes, newest
+first and up to a fixed number, every own living object on screen that is
+neither a miner nor a producer and is damaged: hull, crew or shields at or
+below fixed fractions of their maximum, or slowed by a gravity mine. Own
+turrets and sensors count; yards, starbases, construction ships, evolvers and
+mining, research and trading stations do not. An object with no hull maximum
+counts as damaged; shields down to zero do not count. On screen means the
+object is drawn (a hidden one is not, your own cloaked ship is) and its origin
+projects into the view; a large model whose origin lies behind the camera can
+count too. With nothing damaged in view the key leaves
+nothing selected.
+Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
+own ships and pass over one without a controller.
 
 ## Objects placed below the grid
 

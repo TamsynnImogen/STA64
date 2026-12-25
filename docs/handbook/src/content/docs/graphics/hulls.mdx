@@ -6,18 +6,20 @@ sidebar:
   order: 5
 sources:
   - docs/HULL_CUSTOMIZATION.md
-  - crates/sta64/src/render/fog_objects.rs
-  - crates/sta64/src/render/station_copies.rs
-  - crates/sta64/src/render/hulls.wesl
+  - crates/sta64_render/src/render/fog_objects.rs
+  - crates/sta64_render/src/render/station_copies.rs
+  - crates/sta64_render/src/render/hulls.wesl
   - crates/sta_content/src/ghost_light.rs
-  - crates/sta64/src/render/appearance/mod.rs
-  - crates/sta64/src/render/appearance/factions.rs
-  - crates/sta64/src/render/appearance/subsystems.rs
-  - crates/sta64/src/render/mapped.rs
-  - crates/sta64/src/render/decals/mod.rs
-  - crates/sta64/src/ui/hud/craft_names.rs
-  - crates/sta64/src/viewer/mod.rs
+  - crates/sta64_render/src/render/appearance/mod.rs
+  - crates/sta64_render/src/render/appearance/factions.rs
+  - crates/sta64_render/src/render/appearance/subsystems.rs
+  - crates/sta64_render/src/render/mapped.rs
+  - crates/sta64_render/src/render/decals/mod.rs
+  - crates/sta64_shared/src/shared/craft_names.rs
+  - crates/sta64_shared/src/shared/team_colours.rs
   - crates/sta_content/src/team_palette.rs
+  - crates/sta64_render/src/render/race_colours.rs
+  - crates/sta64_render/src/render/team_colour_option.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -65,12 +67,27 @@ repaired the part grows back with the repair progress.
 ### SOD bump maps
 
 In the effective `ART_CFG.h`, set `#define A2FO_BUMP_SUFFIX "_bump"`
-(alias `BumpTextureSuffix`) to enable height shading in Stock and discover
-height maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
-`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A height slot in the SOD
-takes precedence even when its file is missing. The normal comes from the
-height gradient, so lighting can differ from the extension's DOT3 path.
-Without a valid suffix Stock keeps the flat look and Refit can still use
+(alias `BumpTextureSuffix`) to enable relief in Stock and discover
+bump maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
+`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A bump slot in the SOD
+takes precedence even when its file is missing.
+
+The file type decides how the picture is read, not its content:
+
+| File | Holds | How it is read |
+|---|---|---|
+| `.dds` | a finished normal map | red above the middle tilts the surface towards +u, green above the middle towards +v (down the picture); blue points out of the hull. This is the Direct3D convention: flip green in maps made for OpenGL |
+| `.tga` | a height map | the red channel is the height; the surface tilts away from rising heights, by the difference between the next and the previous pixel |
+
+A greyscale height picture saved as DDS is read as a normal map and turns the
+hull black: save it as TGA. A normal map saved as TGA is read as heights and
+gives weak, wrong relief. Keep the vectors of a normal map at full length;
+Stock lights shorter ones darker. Mirrored UVs are fine: the directions
+follow them.
+
+There is no strength setting: the slope in the map is the slope that is lit.
+In Stock a bump-mapped hull takes no ambient light, so the side away from
+every light is black except for glow and emissive maps. Without a valid suffix Stock keeps the flat look and Refit can still use
 the authored height slot.
 
 ### Specular and emissive maps
@@ -187,6 +204,24 @@ switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 
 ### Team colours
 
+In Fleet Operations 4 and Roots, hulls show no team or race colour until the
+player turns on **Team Colors** (Options, Graphics page; `team_colors = true` in
+`settings.cfg`). It is off by default, as in the originals; Fleet Operations 4
+itself hides the check box. While it is off:
+
+- the team groups (`team*` materials) of every model (ships, stations,
+  construction, placement ghosts, last-seen copies, holographic projections,
+  model ordnance) use the colours their material has in the SOD, so give a team
+  material the colours you want seen without a team colour;
+- a hull texture that has a version named `<name>_ntc` ("no team colour") in the
+  texture folders is replaced by it: for `myship.tga`, add `myship_ntc.tga` (or
+  `.dds`) with the colour painted in.
+
+The minimap, race icons, selection marks and the set-up screen's swatches keep
+their colours. Mission scripts can still set a player's colour; hulls show it
+when the option is on. The other profiles have no such option and always draw
+team colours. The rest of this section describes the colours themselves.
+
 Hulls, marks and the set-up screen's swatches take their colours from the
 install's team colour ODF, loose in `odf/other/` or `odf/system/`, or packed
 in `ODF.fpq` (a packed file has the path it is stored under, and a loose copy
@@ -201,3 +236,19 @@ seat keys (`mpColor01` through `mpColor16`), STA64 logs a warning. Check
 the selected install and mod when you expect Fleet Operations colours. The ODF key table shows which colour keys each
 game reads. Under STA64's own profile the file is used as written, in file
 order.
+
+In a scripted mission (not in a skirmish or a multiplayer match), an object
+that has a race is drawn in its race's colour instead of its team's: the
+table entry whose name equals the race file's `name` exactly, letter case
+included, or the first entry (`empty`) when no entry has that name. This
+covers the hull and the construction effect; marks and the radar keep the
+seat colour. Under the Fleet Operations hooks the table is the hooks' list, so
+only a race whose `name` spells one of its race entries gets that entry; give
+your race a `name` the list has if you want its own colour in missions. A
+unit's `race` must spell its race file's `name` exactly, letter case included:
+one that differs only in case finds no race here and keeps its team colour (the
+loader warns about such units). A station a construction rig builds takes the
+rig's race when the build starts, so it is drawn in that race's colour while it
+is under construction. Every
+race is coloured this way in Armada II, Fleet Operations and Roots; Armada I
+is not read yet and keeps the team colour.

@@ -46,6 +46,11 @@
 //! - A computer player's freighter drops its node when it docks to unload, and picks again from
 //!   the station once empty (read from the executables, static).
 //!
+//! A computer player here is a seat whose AI-team flag is set: the engines ask that one flag of the
+//! freighter's owner (read from the executable, static; the Fleet Operations hooks and Roots ask the
+//! same). A mission's own computer sides count, and a mission script's switch of the flag decides
+//! ([`crate::Sim::computer_seat`]).
+//!
 //! The threat map is computed here, on demand, from the sim's own state (every peer agrees on it):
 //! it is the computer team's view of every craft and station on the map of a seat it does not
 //! count as an ally (neutral owners included), as stock Armada II builds it. The engine also adds
@@ -61,6 +66,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
+use super::rules::{FreighterRules, FreighterWork, NodeSearch};
 use super::{Economy, RESOURCES, cfg_of, node_resource};
 use crate::relations::Diplomacy;
 use crate::view::Relation;
@@ -106,11 +112,14 @@ pub(super) const ALWAYS_PREFERRED_RACE: &str = "species8472";
 /// What the pick reads besides the economy: the seats, the relations and the map.
 #[derive(Clone, Copy)]
 pub(crate) struct ChoiceWorld<'a> {
-    pub ai_seats: &'a [PlayerId],
+    /// The seats whose freighters choose as a computer player's ([`crate::Sim::computer_seats`]).
+    pub computer_seats: &'a [PlayerId],
     pub diplomacy: Diplomacy<'a>,
     pub subsystems: &'a crate::combat::damage::Subsystems,
     /// The playable volume, `None` for a sim made without a map.
     pub bounds: Option<(Vec3, Vec3)>,
+    /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
+    pub paused: &'a [EntityId],
 }
 
 /// Squared distances and penalties, in squared fixed-point bits (64 fractional bits).
@@ -130,7 +139,7 @@ fn sat_mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(wide.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-fn sat_add(a: Fixed, b: Fixed) -> Fixed {
+pub(crate) fn sat_add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
@@ -140,38 +149,22 @@ fn trunc(v: Fixed) -> i64 {
     if b >= 0 { b >> 32 } else { -((-b) >> 32) }
 }
 
-/// Whether a freighter told to mine without a node unloads its cargo before it picks one (when a
-/// station takes it). Roots' engine replaces the mining step and picks at once (read from the
-/// executable, static).
-pub(crate) fn unloads_before_picking(db: &ContentDb) -> bool {
-    db.profile() != sta_content::Profile::Fo4
-}
-
-/// Whether a loaded freighter with no node left to pick stops where it is with its load aboard
-/// instead of taking it home. Roots' replacement mining step looks for a station there only when
-/// the freighter remembers one (set by a Mine order aimed at a station, `remembered`); without
-/// one it ends the order and the hold keeps its load (read from the executable, static). The
-/// other Armada II family engines take the cargo to the nearest station that takes it.
-pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
-    db.profile() == sta_content::Profile::Fo4
-}
-
 /// Whether a freighter of `owner` whose mining step finds no node keeps its Mine order without a
 /// node and looks again every update, instead of ending the work. The Armada II family engines'
 /// stop handler orders a computer player's freighter to mine again without a node, and Roots'
 /// does the same for a freighter of a marked class (`stop_resumes_mining`) whose seat no computer
 /// player runs (read from the executables, static). That order forgets the remembered station.
-pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, ai_seats: &[PlayerId]) -> bool {
+pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, computer_seats: &[PlayerId]) -> bool {
     picks_in_step(db)
-        && (ai_seats.contains(&owner)
-            || db.profile() == sta_content::Profile::Fo4
+        && (computer_seats.contains(&owner)
+            || FreighterRules::of(db.profile()).marked_freighters_resume_mining
                 && db.unit(def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining))
 }
 
 /// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
 /// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
-    db.profile().is_armada2()
+    FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter
 }
 
 /// The resource nodes that have an orbital mining station: the planets an orbital station
@@ -181,29 +174,77 @@ fn orbited_nodes(db: &ContentDb, units: &Entities) -> BTreeSet<EntityId> {
     orbiters.iter().filter_map(|&at| crate::production::orbit::owner(&planets, at)).map(|p| p.id).collect()
 }
 
-/// One computer team's threat map, as cells `(row, column)`.
-pub(super) struct ThreatMap {
-    cells: BTreeMap<(i64, i64), Fixed>,
+/// The cells of a team's threat map, `(row, column)`: rows from the largest z, columns from the
+/// smallest x. Shared by the node choice and the threat peak (`crate::threat_peak`), which put
+/// different values into it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ThreatGrid {
     origin: (i64, i64),
     resolution: i64,
     /// `(rows, columns)` when the map has bounds.
     size: Option<(i64, i64)>,
 }
 
-impl ThreatMap {
+impl ThreatGrid {
+    /// `None` when the content sets no cell size (the engine's value without the file was not read).
+    pub(crate) fn new(db: &ContentDb, bounds: Option<(Vec3, Vec3)>) -> Option<Self> {
+        let resolution = db.strategic_map().threat_map_resolution.filter(|&r| r > 0)?;
+        let (origin, size) = match bounds {
+            Some((min, max)) => {
+                let (x0, z0) = (trunc(min.x), trunc(max.z));
+                let span = |a: i64, b: i64| ((b - a).max(0) + resolution - 1) / resolution;
+                ((x0, z0), Some((span(trunc(min.z), z0).max(1), span(x0, trunc(max.x)).max(1))))
+            }
+            None => ((0, 0), None),
+        };
+        Some(ThreatGrid { origin, resolution, size })
+    }
+
     fn cell(&self, pos: Vec3) -> (i64, i64) {
         ((self.origin.1 - trunc(pos.z)) / self.resolution, (trunc(pos.x) - self.origin.0) / self.resolution)
+    }
+
+    /// The cell of `pos`, moved onto the grid's edge when outside, as the unit pass does.
+    pub(crate) fn clamped(&self, pos: Vec3) -> (i64, i64) {
+        let (row, col) = self.cell(pos);
+        self.size.map_or((row, col), |(rows, cols)| (row.clamp(0, rows - 1), col.clamp(0, cols - 1)))
     }
 
     fn inside(&self, (row, col): (i64, i64)) -> bool {
         self.size.is_none_or(|(rows, cols)| (0..rows).contains(&row) && (0..cols).contains(&col))
     }
+}
 
+/// The units a unit pass over `team`'s threat map counts, ascending id: every craft and station on
+/// the map whose owner `team` does not count as an ally (neutral owners included), seen or not.
+pub(crate) fn threatening<'a>(
+    units: &'a Entities, diplomacy: Diplomacy<'a>, bounds: Option<(Vec3, Vec3)>, team: PlayerId,
+) -> impl Iterator<Item = &'a Entity> {
+    units.iter().filter(move |e| {
+        matches!(e.kind, EntityKind::Craft | EntityKind::Station) && !e.flags.contains(UnitFlags::DYING) && e.owner != team
+            && diplomacy.view(team, e.owner) != Relation::Ally
+            && bounds.is_none_or(|(min, max)| e.pos.x >= min.x && e.pos.x <= max.x && e.pos.z >= min.z && e.pos.z <= max.z)
+    })
+}
+
+/// What a unit adds to its threat cell for `toughness` (its maximum hull, or hull and shields).
+pub(crate) fn threat_value(db: &ContentDb, e: &Entity, toughness: Fixed) -> Fixed {
+    let power = db.unit(e.def).and_then(|d| d.attack_power).unwrap_or(Fixed::from_f64(DEFAULT_ATTACK_POWER));
+    sat_mul(toughness, power)
+}
+
+/// One computer team's threat map.
+pub(super) struct ThreatMap {
+    cells: BTreeMap<(i64, i64), Fixed>,
+    grid: ThreatGrid,
+}
+
+impl ThreatMap {
     /// The threat at `pos`. Off the map the engine reads past its grid (not determinable); STA64
     /// reads none there.
     fn at(&self, pos: Vec3) -> Fixed {
-        let cell = self.cell(pos);
-        if !self.inside(cell) {
+        let cell = self.grid.cell(pos);
+        if !self.grid.inside(cell) {
             return Fixed::ZERO;
         }
         self.cells.get(&cell).copied().unwrap_or(Fixed::ZERO)
@@ -215,36 +256,14 @@ impl ThreatMap {
     /// without the file was not read).
     fn build(db: &ContentDb, units: &Entities, world: ChoiceWorld<'_>, ai: PlayerId) -> Option<ThreatMap> {
         let cfg = db.strategic_map();
-        let resolution = cfg.threat_map_resolution.filter(|&r| r > 0)?;
+        let grid = ThreatGrid::new(db, world.bounds)?;
         // An absent entry reads as zero (interim: the engine's parser default was not read).
         let coefficient = cfg.relaxation_coefficient.unwrap_or(Fixed::ZERO);
         let cycles = cfg.relaxation_cycles.unwrap_or(0).clamp(0, 64);
-        let (origin, size) = match world.bounds {
-            Some((min, max)) => {
-                let (x0, z0) = (trunc(min.x), trunc(max.z));
-                let span = |a: i64, b: i64| ((b - a).max(0) + resolution - 1) / resolution;
-                ((x0, z0), Some((span(trunc(min.z), z0).max(1), span(x0, trunc(max.x)).max(1))))
-            }
-            None => ((0, 0), None),
-        };
-        let mut map = ThreatMap { cells: BTreeMap::new(), origin, resolution, size };
-        let default_power = Fixed::from_f64(DEFAULT_ATTACK_POWER);
-        for e in units.iter() {
-            if !matches!(e.kind, EntityKind::Craft | EntityKind::Station) || e.flags.contains(UnitFlags::DYING) || e.owner == ai
-                || world.diplomacy.view(ai, e.owner) == Relation::Ally
-            {
-                continue;
-            }
-            if let Some((min, max)) = world.bounds && (e.pos.x < min.x || e.pos.x > max.x || e.pos.z < min.z || e.pos.z > max.z) {
-                continue;
-            }
-            let power = db.unit(e.def).and_then(|d| d.attack_power).unwrap_or(default_power);
-            let (mut row, mut col) = map.cell(e.pos);
-            if let Some((rows, cols)) = map.size {
-                (row, col) = (row.clamp(0, rows - 1), col.clamp(0, cols - 1));
-            }
-            let cell = map.cells.entry((row, col)).or_insert(Fixed::ZERO);
-            *cell = sat_add(*cell, sat_mul(e.hull[1], power));
+        let mut map = ThreatMap { cells: BTreeMap::new(), grid };
+        for e in threatening(units, world.diplomacy, world.bounds, ai) {
+            let cell = map.cells.entry(grid.clamped(e.pos)).or_insert(Fixed::ZERO);
+            *cell = sat_add(*cell, threat_value(db, e, e.hull[1]));
         }
         map.relax(coefficient, cycles);
         Some(map)
@@ -253,7 +272,7 @@ impl ThreatMap {
     /// An empty map with no bounds (tests).
     #[cfg(test)]
     pub(super) fn empty(resolution: i64) -> ThreatMap {
-        ThreatMap { cells: BTreeMap::new(), origin: (0, 0), resolution, size: None }
+        ThreatMap { cells: BTreeMap::new(), grid: ThreatGrid { origin: (0, 0), resolution, size: None } }
     }
 
     #[cfg(test)]
@@ -280,7 +299,7 @@ impl ThreatMap {
                     (-1, -1, corner), (-1, 1, corner), (1, -1, corner), (1, 1, corner)]
                 {
                     let at = (row + dr, col + dc);
-                    if !self.inside(at) {
+                    if !self.grid.inside(at) {
                         continue;
                     }
                     let merged = scratch.get(&at).copied().unwrap_or(Fixed::ZERO).max(spread);
@@ -492,18 +511,18 @@ impl Economy {
     /// there (`carried`: the one it carries, kept where the node has it). `None`: no node.
     pub(super) fn choose_node(&self, db: &ContentDb, units: &Entities, ctx: &mut PickCtx<'_>, freighter: &Entity, race: &str, carried: Option<u8>) -> Option<(EntityId, u8)> {
         let miner = db.unit(freighter.def)?;
-        let fleet_ops = db.profile().has_fo_hook();
+        let search = NodeSearch::of(db.profile());
         let owner = freighter.owner;
         let candidates = ctx.candidates(db, units);
         if candidates.is_empty() {
             return None;
         }
         let nodes = candidates.iter().filter_map(|&id| units.get(id));
-        if !ctx.world.ai_seats.contains(&owner) {
+        if !ctx.world.computer_seats.contains(&owner) {
             let seen = |id: EntityId| {
                 let mask = self.seen_mask(id);
                 let shift = u32::from(owner.0);
-                if fleet_ops { mask.checked_shr(shift).unwrap_or(0) != 0 } else { mask.checked_shr(shift).unwrap_or(0) & 1 != 0 }
+                search.sees(mask.checked_shr(shift).unwrap_or(0))
             };
             let mut best: Option<(Score, EntityId, u8)> = None;
             for n in nodes.filter(|n| seen(n.id)) {
@@ -519,7 +538,7 @@ impl Economy {
         let cfg = &db.rules().cfg;
         let cap = cfg.freighters_per_moon.unwrap_or(DEFAULT_FREIGHTERS_PER_MOON);
         let coefficient = cfg.resource_threat_penalty_coefficient.unwrap_or(DEFAULT_THREAT_PENALTY_COEFFICIENT);
-        let always_preferred = !fleet_ops && race == ALWAYS_PREFERRED_RACE;
+        let always_preferred = search == NodeSearch::OwnSightAndFreighterCount && race == ALWAYS_PREFERRED_RACE;
         let trickle_penalty = squared(Fixed::from_int(TRICKLE_PENALTY_RANGE as i32));
         let nodes: Vec<&Entity> = nodes.collect();
         let world = ctx.world;
@@ -533,8 +552,7 @@ impl Economy {
         let mut fallback: Option<(Score, EntityId)> = None;
         for n in nodes {
             let (count, sizes) = on_node.others(n.id, freighter.id);
-            let full = if fleet_ops { own_size.saturating_add(sizes) > cap } else { count >= cap };
-            if full {
+            if search.is_full(count, sizes, own_size, cap) {
                 continue;
             }
             // The most the node holds of anything the freighter carries.
@@ -546,7 +564,7 @@ impl Economy {
                 .filter(|&m| m > Fixed::ZERO);
             let Some(most) = most else { continue };
             let d = dist_sq_3d(freighter.pos, n.pos);
-            let pen = if fleet_ops {
+            let pen = if search == NodeSearch::LaterTeamsSightAndFreighterSizes {
                 // The hooks read one fixed cell for every node (see the module notes): the same
                 // amount for every node, so STA64 adds none (interim, inferred, not measured). It
                 // cannot change the preferred ranking; in the fallback a nonzero corner threat

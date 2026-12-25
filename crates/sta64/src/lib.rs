@@ -7,16 +7,11 @@
 //! original game content ships with STA64; it is read from that install at run
 //! time. With no mode flag the front end opens (menus, then Instant Action and the match); `--view`, `--map`, `--skirmish` and the bench flags go straight to their mode.
 
-pub mod app;
 mod editor;
-mod engine;
 pub mod bench;
-pub mod clock;
 mod cheats;
 pub mod game;
-pub mod placement;
 pub mod plugins;
-pub mod sim_link;
 
 mod platform;
 
@@ -30,15 +25,15 @@ mod maintenance;
 mod diagnostics;
 mod footage;
 mod frontend;
-mod input;
 mod map;
 mod mcp;
 mod media;
-mod render;
-mod ui;
-#[cfg(test)]
-mod testsupport;
 mod viewer;
+
+// The crates below, under the names their modules had here (ADR 0016 K5).
+use sta64_render::render;
+use sta64_shared::{app, clock, engine, shared, sim_link};
+use sta64_ui::{input, ui};
 
 use app::LaunchConfig;
 use bevy::prelude::*;
@@ -46,12 +41,18 @@ use bevy::prelude::*;
 /// The info overlay's two mount lines: the install and the layers mounted over it.
 /// The install, the mounted layer chain and the detected profile with the
 /// step and file that decided it (#2213: testers report this line, so a mod
-/// running under a profile inherited from its parent or host shows here).
+/// running under a profile inherited from its parent or host shows here). A mod
+/// often has its host's name and version, so the profile line names the active
+/// mod chain itself.
 pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> String {
     let chain: Vec<_> = vfs.layers().iter().map(|l| l.name()).collect();
     let archives = vfs.layers().iter().map(|l| l.archives.len()).sum::<usize>();
     let profile = sta_content::Profile::detect_with_source(vfs);
-    format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}", root.display(), chain.join(" -> "), archives)
+    let mods = match vfs.mod_names() {
+        mods if mods.is_empty() => "no mod active".to_owned(),
+        mods => format!("active mod {}", mods.join(" over ")),
+    };
+    format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}; {mods}", root.display(), chain.join(" -> "), archives)
 }
 
 /// `--where <asset>`: the profile and, for each name, every layer that
@@ -136,6 +137,16 @@ fn mission_report(vfs: &sta_vfs::Vfs) -> bool {
     maps.len() == lua + legacy + none
 }
 
+/// The process's own arguments, with the install root defaulting to the
+/// executable's directory, like the original game.
+pub fn launch_config() -> app::LaunchConfig {
+    let mut cfg = app::LaunchConfig::parse(std::env::args().skip(1));
+    if cfg.install_root.is_none() {
+        cfg.install_root = platform::default_install_root();
+    }
+    cfg
+}
+
 /// Launch the shared client with an explicit platform configuration.
 pub fn run(mut cfg: LaunchConfig) {
     if cfg.help {
@@ -190,7 +201,7 @@ pub fn run(mut cfg: LaunchConfig) {
         return;
     }
     let mut browser = viewer::browser(&vfs, cfg.view.as_deref(), summary);
-    let teams = viewer::TeamColours::load(&vfs);
+    let teams = crate::shared::team_colours::TeamColours::load(&vfs);
     browser.team = teams.default_index();
     println!("{} team colours", teams.0.len());
     println!("{} models visible", browser.models.len());
@@ -205,7 +216,7 @@ pub fn run(mut cfg: LaunchConfig) {
     let mut app = App::new();
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
-        .init_resource::<diagnostics::Diagnostics>()
+        .init_resource::<shared::diagnostics::Diagnostics>()
         .add_systems(PreUpdate, diagnostics::refresh);
     let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: bench::perf::framelog::layer, ..default() }).set(ImagePlugin::default_linear());
     let frame_size = cfg.frame_size.unwrap_or((1280, 720));
@@ -213,7 +224,7 @@ pub fn run(mut cfg: LaunchConfig) {
         app.add_plugins(bench::mission_render::offscreen(plugins, frame_size))
             .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO));
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && bench::frames::is_software_adapter(info.device_type, &info.name)
+            && shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             std::process::exit(bench::frames::NO_ADAPTER);
@@ -287,7 +298,8 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(game::flow::FlowConfig { install_root: cfg.install_root.clone() })
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
-            .insert_resource(viewer::Mounted(vfs))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
         // A normal windowed match built from a bench scene (docs/TESTBENCH.md
@@ -301,13 +313,14 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(map::MapSeat(None))
                     .insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
-                    .insert_resource(viewer::Mounted(vfs))
+                    .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+                    .insert_resource(crate::shared::mounted::Mounted(vfs))
                     .insert_resource(maps)
                     .insert_resource(launch);
             }
             Some(Err(e)) => {
                 eprintln!("--scene: {e}");
-                app.insert_resource(catalogue).insert_resource(viewer::Mounted(vfs)).insert_resource(browser);
+                app.insert_resource(catalogue).insert_resource(crate::shared::mounted::Mounted(vfs)).insert_resource(browser);
             }
             None => unreachable!("windowed_scene() implies cfg.scene.is_some()"),
         }
@@ -323,10 +336,11 @@ pub fn run(mut cfg: LaunchConfig) {
         app.insert_resource(map::MapSeat(seat))
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
-            .insert_resource(viewer::Mounted(vfs))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else {
-        app.insert_resource(viewer::Mounted(vfs)).insert_resource(browser);
+        app.insert_resource(crate::shared::mounted::Mounted(vfs)).insert_resource(browser);
     }
     // Sets, the sim link and the lanes' plugins for the mode.
     plugins::add_plugins(&mut app, &cfg);
@@ -335,7 +349,7 @@ pub fn run(mut cfg: LaunchConfig) {
     mcp::enable(&mut app, &cfg);
     bench::perf::framelog::add(&mut app);
     if let Some(opts) = &cfg.mission_render {
-        let Some(dir) = cfg.frame_dir.clone().or_else(|| opts.default_dir()) else {
+        let Some(dir) = cfg.frame_dir.clone().or_else(|| bench::mission_render::default_dir(opts)) else {
             eprintln!("--mission-render: no user data directory; give --frame-dir");
             std::process::exit(2);
         };

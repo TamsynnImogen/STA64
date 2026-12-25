@@ -75,6 +75,13 @@ impl ShipUpgrades {
         upgrades
     }
 
+    #[cfg(test)]
+    pub(crate) fn of_team(owner: PlayerId, effect: Effect, multiplier: Fixed) -> Self {
+        let mut upgrades = Self::default();
+        upgrades.set(owner, effect, 1, multiplier);
+        upgrades
+    }
+
     fn set(&mut self, owner: PlayerId, effect: Effect, tier: u32, multiplier: Fixed) {
         let value = &mut self.0.entry(owner).or_default()[effect as usize];
         // Stock applies the latest constructed pod at a tier. Some Fleet
@@ -303,6 +310,54 @@ mod tests {
             SimEvent::Fired { shooter: id, .. } if *id == shooter
         )));
         assert_eq!(until_refire, Some(375 - 40));
+    }
+
+    /// The damage a beam of 40 with a spread of 10 does at the end of its life, once per seed; the
+    /// weapon upgrade of 1.5 arrives while the beam is in the air.
+    fn upgraded_beam_hits(profile: Profile, seeds: std::ops::Range<u64>) -> Vec<f64> {
+        let n = Fixed::from_int;
+        let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+        gun.range = n(450);
+        gun.damage = n(40);
+        gun.damage_variance = n(10);
+        gun.duration = 20;
+        gun.refire = 100_000;
+        gun.initial_shot_delay_modifier = Some(Fixed::ZERO);
+        let mut shooter = UnitDef::new("shooter", "craft");
+        shooter.hull = n(100);
+        shooter.sensor = n(500);
+        shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("gun"), node: String::new(), arc: None });
+        let mut target = UnitDef::new("target", "craft");
+        target.hull = n(1000);
+        let mut features = profile.features();
+        features.start_fire_hold = false;
+        features.weapon_hit_roll = false;
+        let db = Arc::new(ContentDb::builder().profile(profile).features(features)
+            .weapon(gun).unit(shooter).unit(target).unit(pod("damage", UpgradeSystem::Weapons, 2, 1.5)).build().unwrap());
+        seeds.map(|seed| {
+            let mut sim = stock_sim(db.clone());
+            sim.rng = crate::Rng::new(seed);
+            let shooter = spawn(&mut sim, "shooter", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 300);
+            assert!((0..600).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e,
+                SimEvent::Fired { shooter: id, .. } if *id == shooter
+            ))), "{profile:?}: fired");
+            spawn(&mut sim, "damage", 0, 800);
+            for _ in 0..25 { sim.step(&[]); }
+            1000.0 - f64::from(sim.unit(target).unwrap().hull[0].to_f32())
+        }).collect()
+    }
+
+    /// Armada II family (read from the executable, static): the team's weapon upgrade is applied
+    /// when the beam lands, to its damage and its random part alike.
+    #[test]
+    fn a_weapon_upgrade_scales_a_beams_random_part_when_it_lands() {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let hits = upgraded_beam_hits(profile, 0..60);
+            // 40 +- 10, times 1.5: 45 to 75. Unscaled the spread would stay within 50 to 70.
+            assert!(hits.iter().all(|h| (44.9..=75.1).contains(h)), "{profile:?}: {hits:?}");
+            assert!(hits.iter().any(|h| *h < 49.0) && hits.iter().any(|h| *h > 71.0), "{profile:?}: {hits:?}");
+        }
     }
 
     #[test]

@@ -1,12 +1,10 @@
 # ADR 0008: Stock HUD on windows wider or narrower than its layout sheet
 
-- **Status:** proposed
-- **Date:** 2026-11-14
-- **Deciders:** Cedric decided H1 to H3 and proposed H7 on 2026-11-14 (the stock HUD,
-  `crates/sta64/src/ui/hud/`, has been worked by Cedric's sessions since
-  Tammy handed it off on 2026-11-13). H4 to H6 add mod-facing files and need
-  both Tammy and Cedric. Accepted when both approve the PR that merges this
-  file; not binding before.
+- **Status:** accepted
+- **Date:** 2026-11-14, accepted 2026-12-24
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
+  Cedric decided H1 to H3 and proposed H7 on 2026-11-14. The amendment to H5
+  that ADR 0013 proposes is not included; it waits for ADR 0013.
 - **Relates to:** [ADR 0004](0004-modding-v1.md) D1, D3, D6, D11; [ADR 0007](0007-ui-text-and-icons.md) open
   question 1; WORKPLAN UI-18, UI-29, UI-33
 
@@ -79,7 +77,7 @@ pointer input; the margins beside the HUD area select, order and scroll as
 the open view does. The minimap and every other consumer of HUD rects use the
 one mapping of H2.
 
-### What a mod can state, if its author wants to (proposed, not in the first package)
+### What a mod can state, if its author wants to (not in the first package)
 
 Both are optional, like every extended modding tool STA64 offers: a way for
 an author to state how their HUD should sit on a wide window, not a

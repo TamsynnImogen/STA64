@@ -7,6 +7,6 @@ purpose = "Ghost (placement preview) object darkness of team colours"
 
 [support]
 status = "yes"
-note = "Armada II family: each last-seen copy's team colour is drawn as the team colour times this factor (0 when the key is absent), in the same pass as the ghost lighting (read from the executables, static; Roots' engine runs the pass unchanged, so Roots reads the key as Armada II does). STA64 applies it to the team groups of its last-seen copies of stations (#2244) under the Stock look; the Remaster look keeps the team colour. No effect in Armada I, which has no such key."
+note = "Armada II family: each last-seen copy's team colour is drawn as the team colour times this factor (0 when the key is absent), in the same pass as the ghost lighting (read from the executables, static; Roots' engine runs the pass unchanged, so Roots reads the key as Armada II does; in Fleet Operations 4 and Roots it shows only while the player's Team Colors option is on (off by default, measured), and otherwise the copy's team groups take the ghost lighting like any other). STA64 applies it to the team groups of its last-seen copies of stations (#2244) under the Stock look; the Remaster look keeps the team colour. No effect in Armada I, which has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

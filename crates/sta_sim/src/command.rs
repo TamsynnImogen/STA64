@@ -58,6 +58,36 @@ pub enum CommandKind {
     /// static). [`PlayerId::SCRIPT`](sta_core::PlayerId::SCRIPT) or a player seat sends it; in a
     /// network game only the host (`sta_net` authorizes). Appended tag 6.
     GameSpeed(u16),
+    /// A computer player's scouting plan outside missions (`orders::a2_scout`): only a seat a
+    /// computer player runs may send it, and only the host sends it. Appended tag 7.
+    ScoutPlan(ScoutPlan),
+    /// Whether a computer player's current AI plan lets the Fleet Operations 4.0 replacement
+    /// admission skip its tech test (`replacement`): sent by the seat's computer player whenever
+    /// that changes (a plan the seat loads, a skirmish stance, a mission switching the computer
+    /// player off), so every peer holds the same value. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 8.
+    PlanSkipsTech(bool),
+    /// The base site a computer player's station building now works at, for the Fleet Operations
+    /// `warpIn` (`base_sites`; the height is not used): sent by the seat's computer player whenever
+    /// that changes, so every peer holds the same value. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 9.
+    BaseSite(Vec3),
+    /// A computer player's pass over its strategic map falls due now, by its current plan's period or
+    /// forced by a station's distress call: the sim takes the team's threat peak on it
+    /// (`threat_peak`), so every peer holds the same one. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 10.
+    MapPass,
+}
+
+/// How a computer player's craft on the scout order pick their points outside missions, in the
+/// Armada II family: at its point, or stalled, such a craft takes a random point of the map at
+/// the plan's `scoutRandomlyRatio` chance per step, and otherwise stays (read from the
+/// executables, static). A seat that never sends one keeps the unexplored-ground search the
+/// player's and the missions' scouts use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ScoutPlan {
+    /// The chance per step, 0 (never) to 1 (every step).
+    pub roam: Fixed,
 }
 
 /// What a computer player's build plan asks of each resource, for its freighters' node
@@ -206,6 +236,9 @@ pub enum Order {
     A1SpecialAttack { caster: EntityId, slot: u8, target: Target },
     /// Place a station with one to three clockwise quarter turns about model up.
     BuildFacing { builder: EntityId, what: ContentKey, at: Vec3, turns: u8 },
+    /// The press of a special's button reached these craft too but leaves their weapon in `slot`
+    /// as it is (Armada II family): see [`crate::orders`]' `special_press`. Appended tag 39.
+    SpecialPressed { units: Vec<EntityId>, slot: u8 },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -376,8 +409,9 @@ pub enum Edit {
     /// that tick (see [`crate::present`]).
     Present(crate::present::Presentation),
     /// A subsystem on or off (mission `Disable*` calls). `Engines` and
-    /// `Weapons` act like [`Edit::Engines`] / [`Edit::Weapons`]; `Shields` drops its pools
-    /// while off and resumes recharge when enabled (UI-47). `LifeSupport` and `Sensors`
+    /// `Weapons` act like [`Edit::Engines`] / [`Edit::Weapons`]; `Shields` stops
+    /// their recharge until enabled again; the shields left stay up, except in the Native profile,
+    /// which drops them. `LifeSupport` and `Sensors`
     /// switches are recorded (SIM-55; combat consequences remain incomplete).
     Subsystem(EntityId, Subsystem, bool),
     /// Alert state (mission `SetRedAlert` and friends). Rejected until a
@@ -401,8 +435,9 @@ pub enum Edit {
     /// Appended to preserve every existing postcard Edit tag.
     SpawnRequest { request: u64, odf: ContentKey, player: PlayerId, pos: Vec3, heading: (Fixed, Fixed) },
     /// Set absolute hull at application time without changing shields.
-    /// Clamped to 0..max hull, with the existing immortal floor (one hull,
-    /// bounded by max). Zero destroys a mortal target normally. Requires a
+    /// Not below 0, and held at the maximum, but a script's write to a craft or station of the Armada II
+    /// family has no upper limit. A unit that cannot die keeps a tenth of its maximum on a script's
+    /// write in that family, one point otherwise (`combat/rules.rs`). Zero destroys a mortal target normally. Requires a
     /// live target and SCRIPT/BENCH privileges; ordinary players are rejected.
     /// Appended to preserve every existing postcard Edit tag.
     Hull(EntityId, Fixed),
@@ -471,12 +506,12 @@ pub enum Edit {
     /// Appended tag 31.
     AllowAsTarget { id: EntityId, player: PlayerId, allowed: bool },
     /// Mission `CraftCanRepair` (SIM-58): false stops shield regeneration.
-    /// Craft only. Appended tag 32.
+    /// Craft; stations too in the Armada II family. Appended tag 32.
     CraftCanRepair(EntityId, bool),
-    /// Mission `ButItCanBeDerelicted` (SIM-58): stored, no derelict state yet.
-    /// Craft only. Appended tag 33.
+    /// Mission `ButItCanBeDerelicted` (SIM-58): a craft that cannot die may become derelict, and
+    /// its engines take damage. Craft; stations too in the Armada II family. Appended tag 33.
     DerelictAllowed(EntityId, bool),
-    /// Mission `CraftCanRecrew` (SIM-58): stored, no per-craft recrew yet.
+    /// Mission `CraftCanRecrew` (SIM-58): false keeps the craft from taking on crew.
     /// Craft only. Appended tag 34.
     CanRecrew(EntityId, bool),
     /// Mission `HideObject` (SIM-58): the hidden flag (drawing only in the
@@ -486,7 +521,7 @@ pub enum Edit {
     /// [`crate::switches::MAX_NAME_BYTES`] bytes; empty clears. Appended tag 36.
     Name(EntityId, String),
     /// Mission `SetSpecialForcesFlag` (SIM-58): the flag the original's script
-    /// order gate, assist and AI planner read. Craft only. Appended tag 37.
+    /// order gate, assist and AI planner read. Craft; stations too, but not in the Native profile. Appended tag 37.
     SpecialForces(EntityId, bool),
     /// Roots `Entity.maxHull =` (SIM-54): this unit's maximum hull. A negative
     /// value is accepted and ignored (the original keeps the old maximum);
@@ -501,9 +536,10 @@ pub enum Edit {
     /// Appended tag 39.
     MaxCrew(EntityId, Fixed),
     /// Roots `Entity.hullValue =` (SIM-54; A2 `SetCurrentHealth` and Roots `Entity.hull =` still send
-    /// [`Edit::Hull`], which clamps): the unit's
+    /// [`Edit::Hull`]): the unit's
     /// current hull in points, with no upper clamp (it may exceed the maximum).
-    /// An immortal unit ignores a lower value; zero or less leaves the least
+    /// A unit that cannot die keeps a tenth of its maximum in the Armada II family and ignores a lower
+    /// value elsewhere; zero or less leaves the least
     /// positive hull (the original does not destroy at 0, the next hit does).
     /// Rejected for a dying unit. SCRIPT/BENCH only. Appended tag 40.
     HullValue(EntityId, Fixed),
@@ -693,6 +729,12 @@ pub enum Edit {
     /// ([`crate::specials::Specials::invincible`]); not `CraftCannotDie` ([`Edit::Immortal`]).
     /// Rejected for anything gone or dying. SCRIPT/BENCH only. Appended tag 80.
     Invincible(EntityId, bool),
+    /// A mission script's write of a seat's AI-team flag ([`crate::ai_team`]): `SetIsAITeam`
+    /// (`lobby` false; lasts only on a seat the setup gives no computer, or one a script made
+    /// human) or the Roots loader's `Player.isAI = b` (`lobby` true; a computer seat of the setup
+    /// only, its lobby kind follows). Rejected outside the Armada II family and for a seat the
+    /// match does not have. SCRIPT/BENCH only. Appended tag 81.
+    AiTeam { seat: PlayerId, ai: bool, lobby: bool },
 }
 
 /// What an [`Edit::CraftSystem`] writes (appended variants only).
@@ -1167,12 +1209,45 @@ mod tests {
     }
 
     #[test]
+    fn scout_plan_appends_command_tag_7() {
+        let kind = CommandKind::ScoutPlan(ScoutPlan { roam: Fixed::ONE });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 7);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
     fn game_speed_appends_command_tag_6() {
         let kind = CommandKind::GameSpeed(9);
         let bytes = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(bytes, [6, 9]);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn plan_skips_tech_appends_command_tag_8() {
+        let kind = CommandKind::PlanSkipsTech(true);
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes, [8, 1]);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn base_site_appends_command_tag_9() {
+        let kind = CommandKind::BaseSite(Vec3 { x: Fixed::ONE, y: Fixed::ZERO, z: -Fixed::ONE });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 9);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn map_pass_appends_command_tag_10() {
+        assert_eq!(postcard::to_allocvec(&CommandKind::MapPass).unwrap(), [10]);
+        assert_eq!(CommandKind::MapPass.order(), None);
     }
 
     #[test]
@@ -1192,6 +1267,7 @@ mod tests {
             (Edit::EntityScale(EntityId(3), [Fixed::ONE, -Fixed::ONE, Fixed::ZERO]), 78),
             (Edit::SeatColour(PlayerId(2), [Fixed::from_int(2), Fixed::ZERO, -Fixed::ONE]), 79),
             (Edit::Invincible(EntityId(3), true), 80),
+            (Edit::AiTeam { seat: PlayerId(2), ai: true, lobby: false }, 81),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1219,7 +1295,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79), (Edit::Invincible(EntityId(3), false), 80)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79), (Edit::Invincible(EntityId(3), false), 80), (Edit::AiTeam { seat: PlayerId(1), ai: false, lobby: true }, 81)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }
@@ -1313,6 +1389,7 @@ mod tests {
             (29, Order::StandDown { units: units.clone() }),
             (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
             (33, Order::TacticalAttack { units, target: EntityId(8) }),
+            (39, Order::SpecialPressed { units: vec![EntityId(7)], slot: 1 }),
             (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();

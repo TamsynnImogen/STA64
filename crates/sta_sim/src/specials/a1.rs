@@ -6,6 +6,7 @@ use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitD
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
+use super::ordnance_effects::Shooter;
 use crate::Sim;
 use crate::combat::weapons::facing;
 use crate::command::Target;
@@ -185,6 +186,18 @@ fn special<'a>(
     Some((mount, w, w.a1_special?))
 }
 
+/// How far a stasis cast at a point may land from its caster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Within the weapon's `range` of the caster's centre ([`in_range`]): a player's or a script's
+    /// order.
+    Range,
+    /// Anywhere on the map: an automatic cast of the Armada II family, a
+    /// computer's or a human player's ship alike, which fires at its point
+    /// with no distance test (read from the executable, static; the same in stock and Roots).
+    Any,
+}
+
 pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
     // Widen before squaring. Stock Temporal weapons have a 99,999 unit
     // cast range, and a point received over the wire can be much farther.
@@ -199,29 +212,15 @@ pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
 
 /// Which units an area pick or a seeking special may take, by the caster's
 /// relation to each unit's owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pick {
+#[derive(Debug, Clone, Copy)]
+enum Pick<'a> {
     Enemy,
-    /// An area launcher's `hitCondition` 2: every owner but allies, neutrals included.
-    NotAlly,
-    /// `hitCondition` 1: every owner but enemies, neutrals included.
-    NotEnemy,
-    /// Armada I mines: every owner except a mutual ally, so neutral owners
+    /// Armada I and native mines: every owner except a mutual ally, so neutral owners
     /// and one-sided allies too (read from the executable, static; measured).
     NotConfirmedAlly,
-    Any,
-}
-
-impl Pick {
-    /// A launcher's `hitCondition`: 2 skips allies, 1 skips enemies, anything else filters
-    /// nothing; neutrals always pass (read from the executable, static).
-    fn from_condition(condition: u32) -> Self {
-        match condition {
-            1 => Pick::NotEnemy,
-            2 => Pick::NotAlly,
-            _ => Pick::Any,
-        }
-    }
+    /// By an area launcher's `hitCondition` ([`crate::combat::hit_condition`]); where it leaves a
+    /// target open, neutrals pass too (read from the executable, static).
+    Launcher(&'a WeaponDef, u32),
 }
 
 pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
@@ -250,8 +249,9 @@ pub(crate) fn pd_enabled(db: &ContentDb, w: &WeaponDef) -> bool {
         || f.pd_energy && f.point_defense_cycles
 }
 
-fn active_enough(w: &WeaponDef, data: A1SpecialDef, energy: Fixed) -> bool {
+fn active_enough(db: &ContentDb, w: &WeaponDef, data: A1SpecialDef, energy: Fixed) -> bool {
     match data.kind {
+        Kind::PointDefense if super::rules::special_gate(db.profile()).point_defence_full_cost => energy >= w.energy_cost,
         Kind::Reflector | Kind::PointDefense => {
             energy >= w.energy_cost / Fixed::from_int(TICK_HZ as i32)
         }
@@ -370,7 +370,11 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         || data.kind != Kind::DetectCloak
             && u.hull[0] > Fixed::ZERO
             && u.progress.is_none_or(|p| p >= Fixed::ONE)
-            && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+            && if super::rules::special_gate(db.profile()).one_trigger {
+                super::a2::trigger_allows_in_view(view, db, u, w)
+            } else {
+                !u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w)
+            }
             && view.a1_specials.stasis.binary_search(&unit).is_err()
             && view.a1_specials.copies.binary_search(&unit).is_err()
             && view
@@ -379,7 +383,7 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
                 .binary_search(&(unit, slot))
                 .is_err()
             && a1_special_researched(view, db, unit, slot)
-            && active_enough(w, data, u.energy.map_or(def.special_energy_max, |e| e[0]))
+            && active_enough(db, w, data, u.energy.map_or(def.special_energy_max, |e| e[0]))
 }
 
 pub fn a1_special_target_ok(
@@ -442,12 +446,13 @@ impl State {
     }
 
     pub(super) fn to_rec(&self) -> Record {
+        let State { holds, ready, ordnance, mines: _ /* `mine_rows` */, fields, next_effect } = self;
         Record {
-            holds: self.holds.iter().map(|(id, hold)| (id, *hold)).collect(),
-            ready: self.ready.clone(),
-            ordnance: self.ordnance.clone(),
-            fields: self.fields.clone(),
-            next_effect: self.next_effect,
+            holds: holds.iter().map(|(id, hold)| (id, *hold)).collect(),
+            ready: ready.clone(),
+            ordnance: ordnance.clone(),
+            fields: fields.clone(),
+            next_effect: *next_effect,
         }
     }
 
@@ -550,6 +555,16 @@ impl State {
         self.ready.retain(|r| r.0 != id);
     }
 
+    /// Forgets the wait of `id`'s special in slot `gone` and switches it off; later slots move along.
+    pub(super) fn vacate_slot(&mut self, id: EntityId, gone: u8) {
+        self.ready.retain_mut(|r| r.0 != id || super::a2::close_gap(&mut r.1, gone));
+        if self.reflector_of(id).is_some() {
+            self.edit_hold(id, |hold| {
+                hold.reflector = hold.reflector.and_then(|(slot, key)| Some((super::a2::slot_without(slot, gone)?, key)));
+            });
+        }
+    }
+
     pub(crate) fn disabled_units(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.holds.iter().map(|(id, _)| id)
     }
@@ -567,6 +582,31 @@ impl State {
         self.edit_hold(id, |h| h.stasis = until);
     }
 
+    /// Switch off `id`'s reflect weapon ([`crate::Sim::toggle_off_for_cloak`]).
+    pub(super) fn drop_reflector(&mut self, id: EntityId) {
+        if self.reflector_of(id).is_some() {
+            self.edit_hold(id, |hold| hold.reflector = None);
+        }
+    }
+
+    /// The weapon of the reflect special `id` has switched on.
+    pub(super) fn reflector_of(&self, id: EntityId) -> Option<ContentKey> {
+        self.holds.get(id)?.reflector.map(|(_, key)| key)
+    }
+
+    /// Switch off `id`'s reflect weapon when it sets `overrideSubSystem` ([`super::weapon_hold`]).
+    pub(super) fn drop_override_reflector(&mut self, db: &ContentDb, id: EntityId) {
+        let on = self.holds.get(id).and_then(|hold| hold.reflector);
+        if on.and_then(|(_, key)| db.weapon(key)).is_some_and(super::weapon_hold::overrides) {
+            self.edit_hold(id, |hold| hold.reflector = None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_shields_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.shields = until);
+    }
+
     fn edit_hold(&mut self, id: EntityId, edit: impl FnOnce(&mut Hold)) {
         let mut hold = self.holds.get(id).copied().unwrap_or_default();
         edit(&mut hold);
@@ -577,10 +617,37 @@ impl State {
         }
     }
 
+    /// `id` is a clone that goes at tick `until` (tests).
+    #[cfg(test)]
+    pub(super) fn clone_until_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.clone_until = until);
+    }
+
+    /// Hold `id` in stasis until `until`, or longer where it already is.
+    pub(super) fn pause(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.stasis = h.stasis.max(until));
+    }
+
     fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
         self.ready
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1))
             .is_ok_and(|i| self.ready[i].2 > now)
+    }
+
+    /// Put the first use of a new special off to `until`; a wait it already has is kept.
+    pub(super) fn seed_wait(&mut self, id: EntityId, slot: u8, until: Tick) {
+        if let Err(i) = self.ready.binary_search_by_key(&(id, slot), |r| (r.0, r.1)) {
+            self.ready.insert(i, (id, slot, until));
+        }
+    }
+
+    /// `preserveStatus`: the wait of `old`'s special `from` replaces that of `new`'s special `to`.
+    pub(super) fn copy_wait(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
+        let until = self.ready.binary_search_by_key(&(old, from), |r| (r.0, r.1)).ok().map(|i| self.ready[i].2);
+        match until {
+            Some(until) => self.cooldown(new, to, until),
+            None => self.ready.retain(|r| (r.0, r.1) != (new, to)),
+        }
     }
 
     fn cooldown(&mut self, id: EntityId, slot: u8, until: Tick) {
@@ -699,6 +766,25 @@ impl Specials {
         self.a1.holds.get(id).is_some_and(|h| h.stasis > now)
     }
 
+    /// Whether the update of `id` is skipped this tick ([`rules::pause_skips_update`]). Every step that is part of a
+    /// craft's own update asks this. Orders and their waits, script timers, the objects around it and shots in flight
+    /// are not part of it and run on.
+    ///
+    /// [`rules::pause_skips_update`]: super::rules::pause_skips_update
+    pub(crate) fn update_skipped(&self, profile: Profile, id: EntityId, now: Tick) -> bool {
+        super::rules::pause_skips_update(profile) && self.stasis(id, now)
+    }
+
+    /// Every craft whose update is skipped this tick, ascending.
+    pub(crate) fn skipped_updates(&self, profile: Profile, now: Tick) -> Vec<EntityId> {
+        self.a1.holds.iter().map(|(id, _)| id).filter(|&id| self.update_skipped(profile, id, now)).collect()
+    }
+
+    /// Every wait of a special weapon or a granted one, by its owner: the tick it ends.
+    pub(super) fn weapon_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
+        self.a1.ready.iter_mut().map(|r| (r.0, &mut r.2)).chain(self.a2.weapon_waits())
+    }
+
     pub(crate) fn engines_held(&self, id: EntityId, now: Tick) -> bool {
         self.a1
             .holds
@@ -739,20 +825,28 @@ impl Specials {
 impl Sim {
     fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
-        !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let trigger = if super::rules::special_gate(db.profile()).one_trigger {
+            self.trigger_allows(db, caster, def, weapon, dip)
+        } else {
+            super::weapon_hold::overrides(weapon)
+                || !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
+        };
+        trigger
             && !self.specials.stasis(id, self.clock)
-            && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
             && (self.specials.assimilated(id).any(|key| key == weapon.key)
-                || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon))
-            && active_enough(weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+                || researched_in_world(db, &self.units, dip, caster, weapon))
+            && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
     }
 
     pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         !self.specials.a1.holds.get(caster.id).is_some_and(|hold| hold.reflector.is_some_and(|(active, _)| active == slot))
             && self.ready_a1_cast(db, caster, def, weapon, data, slot)
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+            && self.computer_cloak_allows(db, caster.id, weapon)
     }
 
     pub(crate) fn order_a1_special(
@@ -762,6 +856,19 @@ impl Sim {
         id: EntityId,
         slot: u8,
         target: Target,
+    ) -> Option<bool> {
+        self.order_a1_special_within(db, player, id, slot, target, Reach::Range)
+    }
+
+    /// [`Self::order_a1_special`] with the reach a stasis cast at a point takes.
+    pub(crate) fn order_a1_special_within(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        reach: Reach,
     ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
@@ -773,6 +880,7 @@ impl Sim {
             return Some(false);
         }
         let caster = u.clone();
+        self.make_first_waits(db, id);
         if data.kind == Kind::Reflector
             && self
                 .specials
@@ -804,7 +912,10 @@ impl Sim {
                     ),
             );
         }
-        if self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
+        let out_of_reach = reach == Reach::Range && data.kind == Kind::Stasis
+            && matches!(target, Target::Point(at) if !in_range(caster.pos, at, w.range));
+        if out_of_reach
+            || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
             || !self.cast_a1(db, &caster, w, data, slot, target)
         {
             return Some(false);
@@ -878,7 +989,7 @@ impl Sim {
             }
             (Kind::EngineOverload | Kind::ShieldDisruptor, Target::None) => {
                 let targets =
-                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::from_condition(data.hit_condition));
+                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Launcher(w, data.hit_condition));
                 for target in targets.into_iter().take(data.limit as usize) {
                     if data.kind == Kind::EngineOverload {
                         self.specials
@@ -896,6 +1007,7 @@ impl Sim {
                 let dip = Diplomacy::new(&self.players, &self.relations);
                 if !self.units.get(id).is_some_and(|t| {
                     eligible(t, db)
+                        && crate::combat::hit_roll::valid_target(db, w, t)
                         && target_allowed(
                             w,
                             data.kind,
@@ -914,16 +1026,14 @@ impl Sim {
                 }
             }
             (Kind::Stasis, Target::Point(at))
-                if in_range(u.pos, at, w.range)
-                    && self.bounds.is_none_or(|(min, max)| {
-                        at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z
-                    }) =>
+                if self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z) =>
             {
-                let ids = self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy);
-                for id in ids {
-                    self.specials
-                        .a1
-                        .edit_hold(id, |h| h.stasis = h.stasis.max(until));
+                if super::rules::pause_skips_update(db.profile()) {
+                    self.pause_craft_around(Shooter { id: u.id, owner: u.owner }, w.key, at, data.radius, until);
+                } else {
+                    for id in self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy) {
+                        self.specials.a1.pause(id, until);
+                    }
                 }
                 let id = self.specials.a1.allocate_effect();
                 self.specials.a1.fields.push(Field {
@@ -950,22 +1060,30 @@ impl Sim {
         caster: EntityId,
         at: Vec3,
         radius: Fixed,
-        pick: Pick,
+        pick: Pick<'_>,
     ) -> Vec<EntityId> {
+        use crate::combat::hit_condition::{Condition, hit_condition, passes_over};
         let dip = Diplomacy::new(&self.players, &self.relations);
+        let cloaked = |t: &Entity| t.flags.contains(UnitFlags::CLOAKED);
         let mut targets: Vec<_> = self
             .units
             .iter()
             .filter(|t| {
                 t.id != caster
                     && eligible(t, db)
-                    && !t.flags.contains(UnitFlags::CLOAKED)
                     && match pick {
-                        Pick::Enemy => dip.is_enemy(owner, t.owner),
-                        Pick::NotAlly => dip.view(owner, t.owner) != Relation::Ally,
-                        Pick::NotEnemy => !dip.is_enemy(owner, t.owner),
-                        Pick::NotConfirmedAlly => !dip.confirmed_ally(owner, t.owner),
-                        Pick::Any => true,
+                        Pick::Enemy => !cloaked(t) && dip.is_enemy(owner, t.owner),
+                        Pick::NotConfirmedAlly => !cloaked(t) && !dip.confirmed_ally(owner, t.owner),
+                        Pick::Launcher(w, mode) => {
+                            let relation = dip.view(owner, t.owner);
+                            crate::combat::hit_roll::valid_target(db, w, t)
+                                && !passes_over(db.profile(), w, mode, relation, self.specials.cloak_state(t.id), self.invalid_targets.marked(t.id, owner))
+                                && match hit_condition(db, w, mode, relation, t) {
+                                    Condition::Skip => false,
+                                    Condition::Take => true,
+                                    Condition::Open => !cloaked(t),
+                                }
+                        }
                     }
                     && in_range(at, t.pos, radius)
             })
@@ -973,6 +1091,31 @@ impl Sim {
             .collect();
         targets.sort_unstable();
         targets.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Armada II family: a paused craft's weapons do not count their waits down. Their own update does that, and the
+    /// engine skips it (read from the executables, static). Every wait is kept as the tick it ends, so each tick of the
+    /// pause puts it off by one here, right after the weapons step that skipped the craft. The replacement weapons have
+    /// their steps at the start of the tick and put their waits off there ([`Sim::step_replacement_holds`],
+    /// [`Sim::step_start_effects`]).
+    pub(crate) fn hold_weapon_waits(&mut self, profile: Profile) {
+        let now = self.clock;
+        let held = self.specials.skipped_updates(profile, now);
+        if held.is_empty() {
+            return;
+        }
+        let put_off = |(id, until): (EntityId, &mut Tick)| {
+            // One that ends on this very tick would have ended in the update that was skipped.
+            if *until >= now && held.binary_search(&id).is_ok() {
+                *until = until.saturating_add(1);
+            }
+        };
+        self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
+    }
+
+    /// [`Specials::skipped_updates`] of this tick.
+    pub(crate) fn paused_updates(&self) -> Vec<EntityId> {
+        self.content.as_ref().map_or_else(Vec::new, |db| self.specials.skipped_updates(db.profile(), self.clock))
     }
 
     pub(crate) fn step_a1_timers(&mut self, db: &ContentDb) {
@@ -991,6 +1134,12 @@ impl Sim {
                 self.specials.a1.holds.remove(id);
                 continue;
             };
+            // A clone's lifetime, and how long its engines or shields are down, are counted by its own update.
+            if self.specials.update_skipped(db.profile(), id, tick) {
+                self.specials.a1.edit_hold(id, |h| for until in [&mut h.clone_until, &mut h.engines, &mut h.shields] {
+                    if *until != 0 { *until = until.saturating_add(1); }
+                });
+            }
             let hold = *self.specials.a1.holds.get(id).expect("listed hold");
             if hold.clone_until != 0 && hold.clone_until <= tick {
                 self.specials.a1.holds.remove(id);
@@ -999,11 +1148,19 @@ impl Sim {
             }
             let mut reflector = hold.reflector;
             if let Some((_, key)) = reflector {
+                // With `overrideSubSystem` it goes off once when the weapons go down
+                // ([`super::weapon_hold`]), not on every tick they are. The cloak's own hold does not
+                // switch it off either (Armada II family): the engage did so once
+                // ([`Sim::toggle_off_for_cloak`]), and it may be switched on again after that.
+                let held = u.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !db.weapon(key).is_some_and(|w| super::weapon_hold::overrides(w)
+                        || super::rules::special_gate(db.profile()).one_trigger
+                            && db.unit(u.def).is_some_and(|def| self.specials.cloak_only_weapon_hold(db, id, def, &self.subsystems)));
                 let drain = db.weapon(key).map_or(Fixed::ZERO, |w| {
                     w.energy_cost / Fixed::from_int(TICK_HZ as i32)
                 });
                 let energy = self.specials.energy_of(id).unwrap_or(Fixed::ZERO);
-                if energy < drain || u.flags.contains(UnitFlags::WEAPONS_OFF) {
+                if energy < drain || held {
                     reflector = None;
                 } else if hold.stasis <= tick
                     && let Some(e) = self.specials.energy_mut(id)
@@ -1067,15 +1224,17 @@ impl Sim {
             } else {
                 (w.range, Pick::Enemy)
             };
-            f.target = self
-                .a1_area_targets(db, f.owner, f.caster, f.at, radius, pick)
-                .into_iter()
-                .find(|id| !f.visited.contains(id));
+            f.target = if data.kind == Kind::Mines && super::rules::mine_picks_enemies(db.profile()) {
+                self.mine_takes(db, w, (f.caster, f.owner), f.at, radius)
+            } else {
+                self.a1_area_targets(db, f.owner, f.caster, f.at, radius, pick).into_iter().find(|id| !f.visited.contains(id))
+            };
         }
         let Some(id) = f.target else {
             return f.visited.is_empty();
         };
-        let Some(target) = self.units.get(id).filter(|t| eligible(t, db)) else {
+        let family_mine = data.kind == Kind::Mines && super::rules::mine_picks_enemies(db.profile());
+        let Some(target) = self.units.get(id).filter(|t| if family_mine { t.hull[0] > Fixed::ZERO } else { eligible(t, db) }) else {
             // A mine whose target is gone is spent; it does not look for
             // another (read from the executable, static).
             f.target = None;
@@ -1083,7 +1242,7 @@ impl Sim {
         };
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
-        let goal = if data.kind == Kind::Mines && matches!(db.profile(), Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+        let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
             let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {
@@ -1102,10 +1261,8 @@ impl Sim {
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         match data.kind {
             Kind::Mines | Kind::ChainPulsar => {
-                // A mine detects by the unit's centre point, not its footprint,
-                // and hurts only the unit it acquired: the ordnance's `radius`
-                // is the shot's size, not a blast (read from the executable,
-                // static; measured).
+                // A mine hurts only the unit it acquired: the ordnance's `radius` is the
+                // shot's size, not a blast (read from the executable, static; measured).
                 // The original adds n times the modifier after hit n.
                 let n = f.visited.len() as i128;
                 let steps = n * (n + 1) / 2;

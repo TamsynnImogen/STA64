@@ -1,9 +1,5 @@
 # Roots keys: nebula lifetime and reach (odf/roots-nebula)
 
-## Needs your check
-
-- [?] Bench (#1772): a nebula whose `lifeTimer` runs out: the drawing and the effect go together at the end of the update after the timer drops below zero, which still applies its effects, and a craft inside has none from the next update on (lingering only for the short system off-timers). Static rule; whether the original removes it cleanly is the bench item of `odf-roots-lifetime-loss.md`.
-
 ## Follow-ups
 
 - [ ] Nebula removal and the planners (every game): the original never takes a removed or expired nebula out of its path-planner and warp-inhibition rectangles, so the computer still pays the nebula's path cost and is still kept from warping there. STA64's route planner keeps it as well, but its station-site test lets a station be built where a removed nebula stood (STA64's choice); measure whether the original's site grid also keeps the block, then follow it (read from the executable, static; site grid not traced).

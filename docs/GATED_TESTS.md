@@ -28,9 +28,9 @@ SKIP: set STA64_TEST_ROOTS_INSTALL (needs a mod-family (Roots) install)
 map takes one the install has (`sta_testkit::a_map`) and skips when it has none. `STA64_GPU_TESTS=1` is the
 separate opt-in of the GPU tests; they stay off unless asked.
 
-The old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` still work during the transition, for a kind
-that has a content profile, when the install they name is of that kind (checked read-only through the mount the
-game uses). They are removed when every crate's tests have moved.
+The client's tests (`sta64`) take these variables only, and fail when an old general one is set, so that a skip
+is not taken for a pass. The tests of other crates that have not moved to `sta_testkit`
+still read the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` themselves.
 
 ## Running the whole set before a release
 
@@ -46,7 +46,8 @@ By default the runner leaves the client (`sta64`) out: its tests need a heavy bu
 which can bring a busy machine down. `--client` adds it, one group at a time (use `--group`), and the runner says
 so before it starts. It never launches a game either way.
 
-`tools/run-gated` runs `tools/agent-cargo test --workspace` once per group, with only that group's variables set
+`tools/run-gated` runs `tools/agent-cargo test --workspace` (or the cargo wrapper `STA64_AGENT_CARGO` names) once per
+group, with only that group's variables set
 (cargo's `--config env.NAME=...` form), filtered to the tests whose name contains `install`, and prints per group
 how many tests passed, failed and were skipped. The tests write only to temporary folders and never launch a game;
 the installs are read only. `tools/gated.local` holds paths of your machine and is never committed. Before each group

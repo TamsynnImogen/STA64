@@ -223,8 +223,8 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     let warp_speed = sim.black_hole_drift.velocity(sim.unit(coasting).unwrap()).z;
     assert!((warp_speed - n(60)).abs() < Fixed::from_f64(0.001), "{warp_speed:?}");
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
-    sim.step_kinematics(&[], &[], &[]);
-    restored.step_kinematics(&[], &[], &[]);
+    sim.step_kinematics(&[], &[], &[], &[]);
+    restored.step_kinematics(&[], &[], &[], &[]);
     let advance = sim.unit(disabled).unwrap().pos.x - n(-30);
     assert!((advance - (velocity.x - Fixed::ONE / hz) / hz).abs() < Fixed::from_f64(0.001));
     assert_eq!(restored.snapshot(), sim.snapshot());
@@ -255,8 +255,8 @@ fn armada_one_black_hole_drift_at_warp_speed_survives_restore() {
     assert!(sim.edit_warp_speed(craft, None));
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     for _ in 0..8 {
-        sim.step_kinematics(&[], &[], &[]);
-        restored.step_kinematics(&[], &[], &[]);
+        sim.step_kinematics(&[], &[], &[], &[]);
+        restored.step_kinematics(&[], &[], &[], &[]);
         assert_eq!(sim.step_black_holes(), restored.step_black_holes());
         assert_eq!(sim.snapshot(), restored.snapshot());
     }

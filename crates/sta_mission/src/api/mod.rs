@@ -342,8 +342,9 @@ impl SlotKind {
     /// computer seat takes its level from the AI it names. A seat nobody plays in the lobby
     /// ([`Control::Idle`]) is the one a mission's own AI runs: it reads as a normal computer
     /// seat, the value the engine writes for a computer seat both in its default game setup and
-    /// in the AI takeover (read from the executable, static). INTERIM: what a scripted mission's
-    /// own computer teams end up with is not read. The loader's internal slot enum, which its
+    /// in the AI takeover (read from the executable, static); a scripted mission's own computer
+    /// teams are the medium level too, from their start locations (`ai-mission`, read from the
+    /// executable, static; the same level `sta_sim::ai_handicap` gives their build times). The loader's internal slot enum, which its
     /// `isAI` setter writes, is one lower than these numbers for the computer levels; its public
     /// `SlotType` constants match them.
     ///

@@ -24,7 +24,7 @@ fn stars_show_through_a_blended_sky_layer() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
     }
-    let _gpu = crate::bench::frames::gpu_serial();
+    let _gpu = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -66,7 +66,7 @@ fn stars_show_through_a_blended_sky_layer() {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &sprites,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false,
                 parts: None,
                 model_key: "sky".into(),

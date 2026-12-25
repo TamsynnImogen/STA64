@@ -162,6 +162,24 @@ fn native_keeps_the_unit_s_centre_and_ignores_planets() {
 }
 
 #[test]
+fn a_planet_on_the_line_stops_a_shot_that_needs_a_clear_node_and_no_other() {
+    use crate::combat::fire_node::{Muzzle, Planets, choose};
+    use crate::combat::rules::ShotOrigin;
+    for profile in Profile::ALL {
+        let mut duel = duel(profile, vec![Vec3::ZERO], true);
+        duel.planet(v3(0, 100));
+        let sim = &duel.sim;
+        let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
+        let shot = choose(&duel.db, duel.db.unit(u.def).unwrap(), 0, u, t, &Planets::of(&duel.db, &sim.units), None);
+        let expected = match ShotOrigin::of(profile) {
+            ShotOrigin::Centre => Some(Muzzle::Centre),
+            ShotOrigin::ClearNode => None,
+        };
+        assert_eq!(shot, expected, "{profile:?}");
+    }
+}
+
+#[test]
 fn armada_one_and_native_choose_no_node() {
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let duel = duel(profile, vec![FAR, NEAR], true);
@@ -277,8 +295,9 @@ fn an_ordered_attacker_behind_a_planet_keeps_closing() {
 }
 
 #[test]
-fn target_choice_passes_over_a_target_behind_a_planet() {
-    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+fn the_best_target_behind_a_planet_holds_the_fire() {
+    // The choice does not ask for planets, only the shot does (read from the executable, static).
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = with_planet(profile);
         let mut sim = crate::movement::approach_tests::sim_with(Arc::clone(&db));
         let ahead = (Fixed::ZERO, Fixed::ONE);
@@ -286,15 +305,15 @@ fn target_choice_passes_over_a_target_behind_a_planet() {
         let hidden = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v3(0, 150), ahead).unwrap();
         let clear = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v3(300, 0), ahead).unwrap();
         sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, v3(0, 90), ahead).unwrap();
-        let mut first = None;
+        let mut fired = Vec::new();
         for _ in 0..200 {
             for e in sim.step(&[]).events {
                 if let SimEvent::Fired { shooter: EntityId(1), target: crate::event::Target::Entity(t), .. } = e {
-                    first.get_or_insert(t);
+                    fired.push(t);
                 }
             }
         }
-        assert_eq!(first, Some(clear), "{profile:?}: not the nearer {hidden:?} behind the planet");
+        assert_eq!(fired, [], "{profile:?}: {hidden:?}, the nearer of two equals, holds the fire at {clear:?}");
     }
 }
 

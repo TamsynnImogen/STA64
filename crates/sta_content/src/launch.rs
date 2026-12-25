@@ -96,7 +96,7 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     // Armada I's ordnance hits the ellipsoid; every Armada II family engine also collides by it
     // (byte-identical routines in Roots, read from the executable; assumed for the packed Fleet
     // Operations 3.x and Evolution engines).
-    let stock_shields = profile == Profile::Sta1Classic || profile.is_armada2();
+    let stock_shields = profile.is_original_game();
     let mut geometry = BTreeMap::new();
     let mut classes: BTreeMap<(String, u32, u32), Fixed> = BTreeMap::new();
     let mut table: Option<a2fmt::spr::SpriteTable> = None;
@@ -143,28 +143,24 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             _ => {}
         }
         if profile.is_armada2() {
-            u.build_radius = build_radius(vfs, u, profile, &mut classes, &mut table);
+            u.build_radius = build_radius(vfs, u, &mut classes, &mut table);
         }
     }
     warnings
 }
 
 /// The engine's class radius of `u` for the build exit, the fallback node and the rally (Armada II
-/// family; read from the executable, static; Fleet Operations 3.x and Evolution assumed): Roots
-/// takes a positive `collisionRadius` as the object's radius, every other engine and an unset or
-/// non-positive value take the model's class sphere radius ([`crate::model_sphere`], sprite nodes
-/// included), which `classes` keeps per model, scale and `shieldPad`. Stock Armada II, Fleet
-/// Operations 3.x and Evolution read no size from `collisionRadius` (the key file).
+/// family; read from the executables, static, the same in stock and Roots; Fleet Operations 3.x and
+/// Evolution assumed): the model's class sphere radius ([`crate::model_sphere`], the largest
+/// shield-ellipsoid radius, sprite nodes included), which `classes` keeps per model, scale and
+/// `shieldPad`. Roots' `collisionRadius` sets only the object radius its AI-agent test reads, which
+/// the exit never reads, and the other engines read no size from it.
 fn build_radius(
     vfs: &sta_vfs::Vfs,
     u: &UnitDef,
-    profile: Profile,
     classes: &mut BTreeMap<(String, u32, u32), Fixed>,
     table: &mut Option<a2fmt::spr::SpriteTable>,
 ) -> Fixed {
-    if profile == Profile::Fo4 && let Some(r) = u.stats.collision_radius.filter(|r| *r > Fixed::ZERO) {
-        return r;
-    }
     let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
     let key = (u.model.trim().to_ascii_lowercase(), u.scale.to_f32().to_bits(), pad.to_bits());
     if let Some(r) = classes.get(&key) {
@@ -233,7 +229,7 @@ pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
 fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     if !profile.is_armada2() || def.class.0 != "starbase" {
         let mut point = dock_point(def, sod);
-        if profile != Profile::Native && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
+        if profile.is_original_game() && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
             point.node = Some("root".into());
         }
         return point;
@@ -356,9 +352,16 @@ pub fn attach<'a>(
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
                 u.launch_rise = build_rise(u, sod);
-                let scale = u.scale.to_f32();
-                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
             }
+        }
+        // Every default rally point of the Armada II family, a yard's or a trading station's,
+        // starts from the model's sphere centre, build list or not (read from the executable,
+        // static; the Roots engine and the hooks leave both routines as they are, static).
+        if profile.is_armada2() && (!u.build.list.is_empty() || u.receives_freight_in(profile))
+            && let Some(sod) = sod.as_ref()
+        {
+            let scale = u.scale.to_f32();
+            u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
             u.dock = Some(station_dock(u, sod.as_ref(), profile));
@@ -502,13 +505,13 @@ mod tests {
     }
 
     /// The Armada II family measures the build fallback, exit leg and rally by the engine's class
-    /// radius: Roots takes a positive `collisionRadius`, no other profile reads a size from it, and a
-    /// definition with no model keeps no class radius (the collision radius stands in). Invented values.
+    /// radius: no profile, Roots included, takes a size from `collisionRadius`, and a definition
+    /// with no model keeps no class radius (the collision radius stands in). Invented values.
     #[test]
     fn the_build_radius_is_the_class_radius_in_the_armada_ii_family() {
         let vfs = sta_vfs::Vfs::default();
         for (profile, authored, expected) in [
-            (Profile::Fo4, Some(7.0), 7.0),
+            (Profile::Fo4, Some(7.0), 0.0),
             (Profile::Fo4, Some(0.0), 0.0),
             (Profile::Fo4, None, 0.0),
             (Profile::Sta2Classic, Some(7.0), 0.0),

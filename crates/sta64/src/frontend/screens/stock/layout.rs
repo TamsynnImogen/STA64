@@ -19,11 +19,11 @@
 //! the other screens keep the theme's own logical text and control sizes.
 
 use bevy::math::{Rect, Vec2};
+use sta_content::setup_sliders::Slider;
 
-/// The design screen the stock menus are laid out on.
-pub const DESIGN: Vec2 = Vec2::new(800.0, 600.0);
-pub const MIN_ASPECT: f32 = 4.0 / 3.0;
-pub const MAX_ASPECT: f32 = 16.0 / 9.0;
+pub use crate::ui::shell_layout::{DESIGN, Grade, MAX_ASPECT, MIN_ASPECT, Region, contain_fit, fit_box};
+pub(crate) use crate::ui::shell_layout::art_box;
+
 pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
 pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
 /// Fleet Operations Advanced Options modal (997x727 on 1200x900; 665x485 on 800x600; executable, static).
@@ -34,27 +34,6 @@ pub(super) const A1_ADVANCED_PANEL: Region = a(154.375, 118.75, 491.25, 362.5);
 /// Fleet Operations Map Select modal (990x514 on 1200x900; 660x343 on 800x600; executable, static).
 pub(crate) const FO_MAP_PANEL: Region = e(70.0, 128.5, 660.0, 343.0);
 
-/// How a region's numbers are known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grade {
-    /// Measured on the stock Armada II screen (Refit's bench), design pixels.
-    Measured,
-    /// Read from the original control definitions or shell constructors.
-    Executable,
-    /// Our arrangement; the stock screen's own value is not measured.
-    Arranged,
-}
-
-/// A rectangle in design pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Region {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-    pub grade: Grade,
-}
-
 const fn m(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Measured }
 }
@@ -64,50 +43,6 @@ const fn e(x: f32, y: f32, w: f32, h: f32) -> Region {
 
 const fn a(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Arranged }
-}
-
-impl Region {
-    /// The region in a box of `b` logical pixels.
-    pub fn px(self, b: Vec2) -> Rect {
-        let k = b / DESIGN;
-        Rect::new(self.x * k.x, self.y * k.y, (self.x + self.w) * k.x, (self.y + self.h) * k.y)
-    }
-
-    /// The region as a design-space rectangle.
-    pub fn rect(self) -> Rect {
-        Rect::new(self.x, self.y, self.x + self.w, self.y + self.h)
-    }
-
-    /// The same region with another grade of evidence (a part of a measured one).
-    pub const fn arranged(self) -> Region {
-        Region { grade: Grade::Arranged, ..self }
-    }
-}
-
-/// The box a screen is laid out in, for a window `avail` logical pixels large (the
-/// window's size divided by the UI scale).
-pub fn fit_box(avail: Vec2) -> Vec2 {
-    if avail.x <= 0.0 || avail.y <= 0.0 {
-        return Vec2::ZERO;
-    }
-    let aspect = (avail.x / avail.y).clamp(MIN_ASPECT, MAX_ASPECT);
-    let h = avail.y.min(avail.x / aspect);
-    Vec2::new((h * aspect).floor(), h.floor())
-}
-
-/// A picture of `aspect` (width over height) fitted inside a box, centred and never stretched:
-/// `[left, top, width, height]` as fractions of the box. Bars fill what the picture leaves.
-pub fn contain_fit(box_size: Vec2, aspect: f32) -> [f32; 4] {
-    if box_size.x <= 0.0 || box_size.y <= 0.0 || aspect <= 0.0 || !aspect.is_finite() {
-        return [0.0, 0.0, 1.0, 1.0];
-    }
-    let wide = aspect / (box_size.x / box_size.y);
-    let [w, h] = if wide >= 1.0 { [1.0, 1.0 / wide] } else { [wide, 1.0] };
-    [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
-}
-
-pub(crate) fn art_box(avail: Vec2) -> Vec2 {
-    DESIGN * (avail / DESIGN).min_element()
 }
 
 /// Each control of the stock screens, by what it is.
@@ -167,6 +102,8 @@ pub enum Slot {
     AdvancedBuildTime,
     AdvancedDirectorsCut,
     AdvancedMapDepth,
+    /// One of the game setup's cost and computer-player sliders (Armada II family).
+    AdvancedSlider(sta_content::setup_sliders::Slider),
     AdvancedDefault,
     AdvancedCancel,
     AdvancedClose,
@@ -294,9 +231,14 @@ pub fn region(slot: Slot) -> Region {
         Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
-        Slot::AdvancedBuildTime => a(173.0, 356.0, 454.0, 40.0),
+        // The build-time modifier and the cost and computer-player sliders two to a row, then the
+        // map depth.
+        Slot::AdvancedBuildTime => a(173.0, 350.0, 215.0, 34.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedMapDepth => a(173.0, 408.0, 454.0, 40.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(412.0, 350.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(173.0, 388.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(412.0, 388.0, 215.0, 34.0),
+        Slot::AdvancedMapDepth => a(173.0, 426.0, 454.0, 34.0),
         Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
         Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
         Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
@@ -348,9 +290,14 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
         Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
         Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
-        Slot::AdvancedBuildTime => a(175.0, 321.0, 450.0, 34.0),
+        // INTERIM: the original's advanced options are not measured; the build-time modifier and
+        // the cost and computer-player sliders two to a row, then the map depth.
+        Slot::AdvancedBuildTime => a(175.0, 321.0, 203.0, 34.0),
         Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
-        Slot::AdvancedMapDepth => a(175.0, 379.0, 450.0, 34.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(422.0, 321.0, 203.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(175.0, 379.0, 203.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(422.0, 379.0, 203.0, 34.0),
+        Slot::AdvancedMapDepth => a(175.0, 437.0, 450.0, 34.0),
         Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
         Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
         Slot::AdvancedDefault => a(505.0, 495.0, 125.0, 22.0),
@@ -410,7 +357,13 @@ pub(crate) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::AdvancedSpeed => a(423.0, 142.0, 235.0, 23.0),
         Slot::AdvancedBuildTime => a(423.0, 239.0, 235.0, 23.0),
         Slot::AdvancedDirectorsCut => a(137.0, 275.0, 225.0, 20.0),
-        Slot::AdvancedMapDepth => a(423.0, 290.0, 235.0, 23.0),
+        // The hook form's slider column (read from the hooks' forms, static): the AI build-time,
+        // AI resource-cost and unit cost sliders under the build-time modifier, then the map
+        // depth, one slider pitch apart.
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(423.0, 287.0, 235.0, 23.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(423.0, 335.0, 235.0, 23.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(423.0, 383.0, 235.0, 23.0),
+        Slot::AdvancedMapDepth => a(423.0, 431.0, 235.0, 23.0),
         Slot::AdvancedClose => e(86.0, 504.0, 102.0, 20.0),
         Slot::AdvancedCancel => e(349.0, 504.0, 102.0, 20.0),
         Slot::AdvancedDefault => e(612.0, 504.0, 102.0, 20.0),
@@ -574,6 +527,9 @@ mod tests {
             Slot::AdvancedBuildTime,
             Slot::AdvancedDirectorsCut,
             Slot::AdvancedMapDepth,
+            Slot::AdvancedSlider(Slider::AiBuildTime),
+            Slot::AdvancedSlider(Slider::AiResourceCost),
+            Slot::AdvancedSlider(Slider::UnitCost),
             Slot::AdvancedClose,
             Slot::AdvancedCancel,
             Slot::AdvancedDefault,

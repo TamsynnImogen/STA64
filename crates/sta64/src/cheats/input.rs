@@ -7,36 +7,18 @@ use bevy::prelude::*;
 
 use crate::frontend::scene::MenuScene;
 use crate::game::mission_host::MissionHandle;
-use crate::game::net_match::{ChatTarget, NetGame};
+use crate::game::net_match::NetGame;
+use crate::shared::text_entry::{ChatTarget, CheatInput, game_input_free, TextEntryKeys};
 use crate::sim_link::SimLink;
-use crate::ui::ingame_menu::InGameMenu;
+use crate::shared::run::InGameMenu;
 use crate::ui::presentation::ObjectivesView;
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{KitFocus, Theme, kit_text};
 
 const MAX_CHARS: usize = 128;
 
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct CheatSubmitted(pub String);
-
-/// `blocked_this_frame` also covers the frame that opens or closes entry.
-#[derive(Resource, Default, Debug)]
-pub struct CheatInput {
-    pub open: bool,
-    pub text: String,
-    pub blocked_this_frame: bool,
-    pub(crate) chat_target: ChatTarget,
-    /// The prompt a mission script set while the box was open (the Roots loader's `TextInput.prompt`),
-    /// shown in place of the usual one until the box closes.
-    pub prompt: Option<String>,
-    /// A key used to type must be released before its repeats become a game hotkey.
-    quarantined: Vec<KeyCode>,
-}
-
-/// Use on game input systems that read held buttons or accumulated scroll.
-pub fn game_input_free(input: Option<Res<CheatInput>>) -> bool {
-    input.is_none_or(|input| !input.open && !input.blocked_this_frame)
-}
 
 #[derive(Component)]
 struct CheatOverlay;
@@ -55,13 +37,16 @@ impl Plugin for CheatInputPlugin {
             .add_message::<KeyboardInput>()
             .add_message::<CheatSubmitted>()
             .add_message::<crate::sim_link::SimMsg>()
-            .add_systems(PreUpdate, handle_input.after(InputSystems))
-            .add_systems(Update, (script_prompt, sync_overlay).chain());
+            // The renderer's own keys, which know nothing of this box.
+            .configure_sets(Update, crate::app::InputStep::Reveal.run_if(game_input_free))
+            .configure_sets(Update, crate::render::map_grid::GridKey.run_if(game_input_free))
+            .add_systems(PreUpdate, handle_input.in_set(TextEntryKeys).after(InputSystems))
+            .add_systems(Update, (script_prompt.before_weak(crate::app::InputStep::Drag), sync_overlay).chain());
     }
 }
 
 #[allow(clippy::too_many_arguments)] // Bevy system inputs; bounded below its 16-parameter limit.
-fn handle_input(
+pub(crate) fn handle_input(
     mut input: ResMut<CheatInput>,
     mut keyboard: MessageReader<KeyboardInput>,
     mut submitted: MessageWriter<CheatSubmitted>,
@@ -73,9 +58,9 @@ fn handle_input(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     scroll: Option<ResMut<AccumulatedMouseScroll>>,
     wheel: Option<ResMut<Messages<MouseWheel>>>,
-    flow: Option<Res<crate::game::flow::Flow>>,
+    flow: Option<Res<crate::shared::run::Flow>>,
     state: Option<Res<State<crate::app::AppState>>>,
-    lifecycle: Option<Res<crate::platform::LifecycleGate>>,
+    lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
     mission: Option<Res<MissionHandle>>,
     objectives: Option<Res<ObjectivesView>>,
 ) {
@@ -274,7 +259,7 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .add_message::<KeyboardInput>()
             .add_message::<CheatSubmitted>()
-            .add_systems(PreUpdate, handle_input)
+            .add_systems(PreUpdate, handle_input.in_set(TextEntryKeys))
             .insert_resource(SimLink::new(
                 Box::new(Frozen(Arc::new(WorldView::default()))),
                 Box::new(LocalRouter::new()),
@@ -414,5 +399,23 @@ mod tests {
         press(&mut app, window, KeyCode::KeyZ, Some("z"));
         assert_eq!(app.world().get::<TextField>(field).unwrap().text, "z");
         assert!(!app.world().resource::<CheatInput>().open);
+    }
+
+    /// The renderer's own keys do not name this box; the plugin keeps them still while it is open.
+    #[test]
+    fn the_renderers_keys_wait_while_the_box_is_open() {
+        #[derive(Resource, Default)]
+        struct Ran([u32; 2]);
+        let mut app = App::new();
+        app.add_plugins(CheatInputPlugin)
+            .init_resource::<Ran>()
+            .add_systems(Update, (|mut r: ResMut<Ran>| r.0[0] += 1).in_set(crate::app::InputStep::Reveal))
+            .add_systems(Update, (|mut r: ResMut<Ran>| r.0[1] += 1).in_set(crate::render::map_grid::GridKey));
+        app.world_mut().resource_mut::<CheatInput>().open = true;
+        app.world_mut().run_schedule(Update);
+        assert_eq!(app.world().resource::<Ran>().0, [0, 0]);
+        app.world_mut().resource_mut::<CheatInput>().open = false;
+        app.world_mut().run_schedule(Update);
+        assert_eq!(app.world().resource::<Ran>().0, [1, 1]);
     }
 }

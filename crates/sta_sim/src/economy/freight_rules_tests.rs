@@ -113,7 +113,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
-                crew_loss: Default::default(),
+                crew_loss: Default::default(), rows: None,
             });
         }
     }));
@@ -124,7 +124,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
     let kill = Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Kill(miner)) };
     for t in 0..60 {
         let out = sim.step(if t == 0 { std::slice::from_ref(&kill) } else { &[] });
-        hits += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, by, .. } if target == &victim && by == &miner)).count();
+        hits += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, by, .. } if target == &victim && *by == EntityId::NONE)).count();
     }
     hits
 }
@@ -150,7 +150,7 @@ fn a_save_during_a_latinum_blast_loads() {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
-                crew_loss: Default::default(),
+                crew_loss: Default::default(), rows: None,
             });
         }
     }));
@@ -163,6 +163,58 @@ fn a_save_during_a_latinum_blast_loads() {
     let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     for _ in 0..30 {
         assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
+    }
+}
+
+/// A freighter whose self-destruct countdown runs out with latinum aboard makes one blast, the latinum one, in
+/// place of the self-destruct's (Armada II family).
+#[test]
+fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
+    use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, WeaponDef, WeaponKind};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let base = db_dying(profile, true, |u| if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(latinum(1.0, 2.0));
+            u.self_destruct_blast = Some(SelfDestructBlast {
+                damage: Fixed::from_int(100), radius_factor: Fixed::ONE, rate: Fixed::from_int(100),
+                variance: Fixed::ZERO, crew_loss: Default::default(), rows: None,
+            });
+        });
+        let mut destruct = WeaponDef::new("fx_destruct", "selfdestruct", WeaponKind::Beam);
+        destruct.base.special = Some(true);
+        destruct.initial_shot_delay_modifier = Some(Fixed::ZERO);
+        destruct.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::SelfDestruct(Fixed::from_int(10)), target: A2Target::Immediate, duration: 5, flight: 0,
+            max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone()).weapon(destruct);
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_miner" {
+                unit.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_destruct"), node: "hp01".into(), arc: None }];
+            }
+            builder = builder.unit(unit);
+        }
+        let mut sim = game_with_content(builder.build().unwrap());
+        let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+        // Outside the self-destruct's radius of 10, inside the load's of 100.
+        let victim = spawn(&mut sim, "fx_miner", PlayerId(1), v(40, 0));
+        load(&mut sim, miner, LATINUM, 50);
+        let order = Order::Special { units: vec![miner], slot: 0, target: crate::command::Target::None };
+        sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(order) }]);
+        for _ in 0..300 {
+            if sim.unit(miner).is_none() {
+                break;
+            }
+            sim.step(&[]);
+        }
+        assert!(sim.unit(miner).is_none(), "{profile:?}: the countdown ends it");
+        assert_eq!(sim.specials.a2.growing_blasts(), 1, "{profile:?}");
+        let hit = (0..30).any(|_| sim.step(&[]).events.iter()
+            .any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == victim && *by == EntityId::NONE)));
+        assert!(hit, "{profile:?}: the blast is the load's");
     }
 }
 
@@ -292,6 +344,95 @@ fn a_roots_marker_freighter_goes_back_to_mining_when_stopped() {
     assert!(!stop_then_mining(Profile::FleetOps4, false));
     assert!(!stop_then_mining(Profile::Fo3, false));
     assert!(!stop_then_mining(Profile::Fo4, true));
+}
+
+/// A marked freighter of `profile` (a computer player's when `ai_owner`) next to a moon, moved a
+/// short way and left alone: whether it is mining once the move has ended, and whether it was
+/// mining on its own before the move.
+fn idle_then_mining(profile: Profile, ai_owner: bool) -> (bool, bool) {
+    idle_then_mining_as(profile, if ai_owner { Seat::Ai } else { Seat::Human })
+}
+
+/// Who runs the freighter's seat in [`idle_then_mining_as`].
+#[derive(Clone, Copy, Debug)]
+enum Seat {
+    Human,
+    /// A skirmish computer player.
+    Ai,
+    /// A mission's computer seat (STA64's idle seat).
+    Mission,
+}
+
+fn idle_then_mining_as(profile: Profile, seat: Seat) -> (bool, bool) {
+    idle_then_mining_with(profile, seat, &[])
+}
+
+/// [`idle_then_mining_as`] with mission script edits applied to the new game first.
+fn idle_then_mining_with(profile: Profile, seat: Seat, edits: &[Edit]) -> (bool, bool) {
+    let mut sim = game_with_content(db(profile, |u| {
+        if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
+        }
+    }));
+    match seat {
+        Seat::Human => {}
+        Seat::Ai => sim.ai_seats = vec![PlayerId(0)],
+        Seat::Mission => sim.idle_seats = vec![PlayerId(0)],
+    }
+    for e in edits {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, e), "{e:?}");
+    }
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    sim.step(&[]);
+    let at_once = sim.economy.is_mining(miner);
+    let stop = Command { player: owner, seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![miner] }) };
+    let to = v(0, 40);
+    let mv = Command { player: owner, seq: 2, kind: CommandKind::Order(Order::Move { units: vec![miner], to, queue: false, mode: None }) };
+    sim.step(&[stop, mv]);
+    assert!(!sim.economy.is_mining(miner), "{profile:?}: the move takes it off mining");
+    for _ in 0..30 * sta_core::TICK_HZ {
+        sim.step(&[]);
+        if sim.economy.is_mining(miner) {
+            return (at_once, true);
+        }
+    }
+    (at_once, false)
+}
+
+/// The Roots craft routine sends a marked freighter of a seat no computer player runs mining on
+/// every idle update: once placed, after a move ends (read from the Roots executable, static).
+#[test]
+fn a_roots_marker_freighter_resumes_mining_whenever_it_is_idle() {
+    assert_eq!(idle_then_mining(Profile::Fo4, false), (true, true));
+    assert_eq!(idle_then_mining(Profile::FleetOps4, false), (false, false));
+    assert_eq!(idle_then_mining(Profile::Fo4, true), (false, false), "a computer player's freighter");
+}
+
+/// A mission's computer seats are computer players for the marker rule too: the engine asks the
+/// seat's AI team flag, which every computer start location sets (read from the Roots
+/// executable, static).
+#[test]
+fn a_roots_marker_freighter_of_a_mission_computer_seat_stays_idle() {
+    assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Mission), (false, false));
+    assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Human), (true, true));
+}
+
+/// A mission script's switch of the seat's AI team flag decides instead (`ai_team`; read from the
+/// Roots executable, static): `SetIsAITeam(human seat, true)` stops the rule for the human's
+/// freighter, `Player.isAI = false` on a computer seat starts it; `SetIsAITeam(computer seat,
+/// false)` alone is forced back and changes nothing.
+#[test]
+fn a_roots_marker_freighter_follows_the_ai_team_flag_a_mission_script_writes() {
+    let set = |ai, lobby| Edit::AiTeam { seat: PlayerId(0), ai, lobby };
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Human, &[set(true, false)]), (false, false));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Human, &[set(true, false), set(false, false)]), (true, true));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, false)]), (false, false));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, true)]), (true, true));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Ai, &[set(false, true)]), (true, true));
+    // A seat made human keeps what `SetIsAITeam` gives it.
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, true), set(true, false)]), (false, false));
 }
 
 #[test]

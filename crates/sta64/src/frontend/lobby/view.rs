@@ -12,9 +12,9 @@ use super::layout::{self, MSlot, ROWS, region};
 use super::{Kind, LobbyView, MpFields, Multiplayer, Phase, SeatView, Session};
 use crate::app::AppState;
 use crate::frontend::screens::{Screen, ScreenData, ScreenRoot};
-use crate::frontend::shell_art::ShellButton;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::ui::shell_art::ShellButton;
+use crate::shared::i18n::{tr, trf};
+use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{TextFilter, Theme, disabled_button, dropdown, font_role, kit_button, kit_text, label, text_field};
 
 /// A part placed by the layout: which slot, so tests and systems find it.
@@ -43,6 +43,9 @@ pub enum MpAct {
     ArmadaOneStart(crate::frontend::a1_start::Field),
     CycleTechLevel,
     SetBuildTime(u16),
+    /// One of the game setup's cost and computer-player sliders (Armada II family): the host's,
+    /// read-only for a joiner.
+    SetSlider(sta_content::setup_sliders::Slider, u16),
     CycleOfficers,
     ToggleDirectorsCut,
     ToggleDiplomacy,
@@ -90,7 +93,7 @@ pub struct ReadyLight {
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub data: &'a ScreenData,
-    pub strings: Option<&'a crate::ui::i18n::Strings>,
+    pub strings: Option<&'a crate::shared::i18n::Strings>,
     pub mp: &'a Multiplayer,
     pub fields: &'a MpFields,
     /// The box the regions are fractions of, logical px.
@@ -330,7 +333,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
         }
     }
     // The log and the chat line.
-    let log_r = region(MSlot::Log).px(ctx.b);
+    let log_r = layout::log_region(ctx.data.sliders_offered()).px(ctx.b);
     let rows = ((log_r.height() / (t.small_size * 1.5)).floor() as usize).max(1);
     let lines: Vec<String> = s.chat().iter().map(|c| format!("{}: {}", c.from, c.text)).collect();
     block(p, MSlot::Log, log_r, |d| {
@@ -380,7 +383,10 @@ fn status_lines(ctx: &Ctx, s: &Session, view: &LobbyView) -> Vec<(String, Color)
         Phase::Launched => out.push((tr("The game is starting."), t.good)),
         Phase::Ended(e) => out.push((e.text(), t.bad)),
         Phase::Open => {
-            if s.is_host() {
+            // The session knows the side by its id; the screen names it as its lists do.
+            if let Some(race) = s.barred_side() {
+                out.push((super::barred_text(&race_caption(ctx, &race)), t.bad));
+            } else if s.is_host() {
                 match s.launch_block() {
                     Some(why) => out.push((why, t.text_dim)),
                     None => out.push((tr("Everyone is ready. Launch when you are."), t.good)),
@@ -518,6 +524,14 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     if ctx.data.map_depth_offered() {
         let caption = crate::frontend::screens::view::map_depth_label(view.options.map_depth);
         act_button(p, ctx, MSlot::MapDepth, &caption, MpAct::CycleMapDepth, host && open);
+    }
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = region(MSlot::Slider(slider)).px(ctx.b);
+        if let Some(control) = crate::frontend::build_time::slider_control(
+            t, r.size(), profile, slider, view.options.slider_percent(slider), host && open, MpAct::SetSlider,
+        ) {
+            put(p, MSlot::Slider(slider), r, control);
+        }
     }
 }
 

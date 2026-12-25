@@ -30,7 +30,7 @@ unchanged, even if a mod mounts a copy.
 | Leave a key out | the hook's own default applies per key; an absent colour is black, and an absent end colour does not copy the start colour | works |
 | Give the screen tips | the same ODF: a count, and per tip a string key and a sprite name; the text comes from the game's string table, the sprite from the sprite files | works |
 | Choose how long the full bar stays up | the load delay in the content's art config, in milliseconds, held in real time | works |
-| Replace the picture | the logo model and its textures, drawn in a 4:3 box centred on black | partial |
+| Replace the picture | the logo model and its textures; see "How the picture is placed" | works |
 | Pick the tip's font, colour or size | not in the ODF; STA64 draws white text at a fixed size | not in v1 |
 
 The ODF is found like any other: a mod's copy replaces the one below it as a whole,
@@ -53,8 +53,26 @@ The file, key and sprite names are the ones the original engine opens, so copy
 them from a mod that already has a loading screen. They are deliberately not
 listed in this handbook.
 
+## How the picture is placed
+
+The picture is the logo model seen straight on, its origin in the middle of the window.
+The window's height alone sets the scale, so the picture is never squeezed: a wider
+window shows the sky beside it, a narrower one cuts its sides. Each texture fills its
+quad whatever its size in pixels, and any number of quads works. For the picture to
+have no gaps, neighbouring quads must share their edges.
+
+The bar and the tip are placed in fractions of the window, not of the picture. A frame
+painted into the picture for the bar therefore fits only at the window shape it was
+painted for. This is how the original behaves too; pick the shape most players use.
+
+The sky is a sky model of its own that the engine always uses here, whatever sky the
+map has. STA64 takes the one in the mod or in `Data`, else the one in the game's own
+model folder beside `Data`, where the installs keep it. A mod can bring its own model
+or texture under that name; a mod that does not build on `Data` needs the texture too.
+Without the model or its texture the sides are black.
+
 ## Not yet decided
 
-The picture may be stretched or cropped to the 4:3 box, the tip's anchor and the
-bar's own artwork are not read from the content yet. These are marked interim in
-the code.
+The size and place of the picture, the bar and the tip are measured in the original
+at narrow and wide window shapes. The tip's font is STA64's own size; this is marked
+interim in the code and listed as open.

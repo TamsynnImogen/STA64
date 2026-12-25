@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If false, hide the effect icon this weapon puts on the target"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): FO hook: an effect cast by a weapon shows an icon in the single-unit display's effect bar only when the casting weapon's `showEffectIcon` is true (default true, inherited); a capped number of icons, positives first, blinking shortly before the effect ends. STA64 has no FO effect bar yet."
-status = "no"
+note = "Original rule (executable, static): FO hook: an effect cast by a weapon (a granted weapon, a spy or sleeper-agent line of sight, a gravity slow) shows an icon in the single-unit display's effect bar only when the casting weapon's `showEffectIcon` is true (default true, inherited; an effect with no casting weapon shows). At most ten icons, positives first, dropped without a sign beyond that; a timed effect blinks in its last five seconds. STA64: the single-unit display's effect bar (sta64 ui/hud/stock/effect_bar.rs; the extra-weapon grants, line-of-sight and slow effects come from the world view's effect rows). The blink is one clock for all icons, which is the original's behaviour (it ticks every icon's timer together). Hovering shows the weapon's name, then from the verbose delay the name, the string table's separator and the verbose text in one box. Open: under Roots the positive tint takes the loaded sheet's colour, whether that is the local player's race or the selected object's is a bench question (#1772). The blink counts from the start of the match, not from the display's creation, an accepted difference (docs/DIFFERENCES.md)."
+status = { FO3 = "partial", FO4 = "partial", Roots = "partial" }
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -3,6 +3,7 @@ title: Resources, yards and freighters
 description: Resource keys, freighters, yards, build lists and recycling per game.
 status: works
 sources:
+  - crates/sta64_ui/src/ui/hud/stock/tooltip_text.rs
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
   - crates/sta_content/src/model_sphere.rs
@@ -11,6 +12,7 @@ sources:
   - crates/sta_sim/src/economy/mod.rs
   - crates/sta_sim/src/economy/dock.rs
   - crates/sta_sim/src/economy/node_choice.rs
+  - crates/sta_sim/src/economy/rules.rs
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_content/src/build_time.rs
@@ -22,10 +24,12 @@ sources:
   - crates/sta_sim/src/production/launch.rs
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/setup.rs
+  - crates/sta_content/src/setup_sliders.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/ai_handicap.rs
   - crates/sta_sim/src/economy/seat.rs
   - crates/sta_sim/src/production/site.rs
+  - crates/sta_sim/src/production/rules.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_sim/src/ferengi.rs
   - crates/sta_content/src/odf.rs
@@ -103,14 +107,17 @@ Each profile reads the freighter and economy keys its original game reads:
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
   yard's class radius, not at its centre. The class radius is the model's size
-  as the game measures it (sprite nodes included); only in Roots does a positive
-  `collisionRadius` set it instead, the other games read no size from that key.
+  as the game measures it: the largest radius of its shield ellipsoid, whose box
+  takes in every node, sprite nodes included. `collisionRadius` does not change
+  it in any game.
   The new ship then flies straight
   along the node's forward axis, climbing or diving with it, until it is 1.1
   times the two units' class radii past the node, and only then turns to
   its rally point; nothing pushes the end point further out, so the ship may
   be let go over the yard's outline. The default rally point sits at the height
-  of the yard model's centre (sprite nodes included), not its origin. Armada I and Native have no such
+  of the yard model's centre (sprite nodes included), not its origin; a trading
+  station's default rally, where its freighters leave for, takes its own model's
+  centre height the same way, build list or not. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre (Native also keeps it
   at the yard's level).
 - **Armada I freight.** Only a `mining` station takes dilithium.
@@ -125,6 +132,11 @@ Each profile reads the freighter and economy keys its original game reads:
   provisional. On leaving a moon, the freighter checks the current entry
   or queue point to decide when to stop circling. A readable mining
   model without the node uses its origin.
+- **Room at a dock** (Armada II family). The approach, the waiting line and the
+  exit at a repair yard or a freight station are laid out by the class radii of
+  the station and the ship (see the build point above), so a larger `shieldPad`
+  moves them further out. The nearest yard is found the same way, measured from
+  the middle of its shield ellipsoid. Armada I and Native use the model's own radius.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
@@ -201,9 +213,10 @@ Each profile reads the freighter and economy keys its original game reads:
   damage, its owner loses `destroyed<Resource>Cost` of each resource and
   `destroyedCrewCost` crew, at once, when its dying phase starts; a script
   that removes it later in the same tick does not undo that. A negative value
-  refunds. A pool never goes below zero. A computer player outside a scripted
-  mission pays the resource parts times its cost handicap (see the computer
-  players' handicaps below); crew is not scaled. A mission script that explodes a unit
+  refunds. A pool never goes below zero. Every owner pays the resource parts
+  times the match's unit cost modifier, and a computer player outside a
+  scripted mission also times its cost handicap (see the computer players'
+  handicaps and the setup sliders below); crew is not scaled. A mission script that explodes a unit
   or sets its hull to zero, and a team elimination that removes its units,
   cost the owner nothing. A unit a black hole swallows costs its owner the same
   as one destroyed by damage. A capture (the captor keeps the unit) and a
@@ -223,6 +236,11 @@ Each profile reads the freighter and economy keys its original game reads:
   lower it; a removal changes nothing.
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
+- **`allowBuildQueuePop = 0`** (Fleet Operations builds) on a ship keeps it in
+  the queue: the player cannot cancel it, click it out or drop it with a stop.
+  The queued ship's class decides, not the yard's; the yard's other items still
+  go. A mission script may still remove it, and a construction ship drops a
+  station it has not begun.
 - **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
   It is also a build cost there: a build starts only when the team's crew is at
   least the built class's `crewCost`, and then takes it from the team, at the
@@ -253,6 +271,24 @@ Each profile reads the freighter and economy keys its original game reads:
   owner's race has disabled contributes nothing to a fractional refund,
   even with a positive stock balance. Automatic yard selection uses the same
   dilithium and metal costs. Explicit recycling amounts retain their own rules.
+- **Recycling and the cost options.** A refund by fractions is a share of what
+  the owner pays for a build at that moment, in stock Armada II, Fleet
+  Operations 4 and Roots: with the unit cost modifier and a computer player's
+  cost handicap, rounded down to a whole number. The `recycle<Resource>`
+  amounts of the Fleet Operations profiles take the same factor, not rounded;
+  as the build price is rounded down, amounts equal to the full cost can return
+  a little more than was paid, under one unit per resource, as in the original.
+  Fleet Operations 3 pays only these amounts: a unit that sets none returns its
+  crew and no resources, and the recycling fractions only decide which yard it
+  goes to.
+
+  ```ini
+  // mymod_scout.odf: at a 50 percent unit cost modifier recycling
+  // returns 60 dilithium and 15 metal
+  classLabel = "craft"
+  recycleDilithium = 120
+  recycleMetal = 30
+  ```
 - **Choosing a node** (Armada II family). A Mine order without a node (a
   player's "mine anywhere", a mission's Mine with no target) leaves the choice to
   the freighter. It unloads any cargo first when one of its team's stations
@@ -291,6 +327,9 @@ Each profile reads the freighter and economy keys its original game reads:
   removed). The original reverses that order each time a saved game loads;
   STA64 keeps creation order, so a loaded game goes on exactly as it would have
   without the save, and only an exact tie can come out differently.
+  - Which of the two ways below a freighter chooses by hangs on its owner's AI
+    team flag alone (on the units page): it is set for a skirmish computer player and for a
+    mission's own computer sides, and a mission script can switch it.
   - A freighter of a human team takes the nearest node its team has seen that
     holds something it can carry. The Fleet Operations engines also count a node
     that a higher-numbered team has seen.
@@ -323,8 +362,11 @@ Each profile reads the freighter and economy keys its original game reads:
     player names its nodes there.
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
-  goes back to mining when a human player stops it, and with no node to mine it
-  waits and keeps looking for one.
+  and does not belong to a computer player goes back to mining whenever it is
+  idle: when it is stopped, when a move ends and once it is built. A mission's
+  computer seats count as computer players here, as skirmish ones do, and so
+  does a seat a mission script marks as computer (the AI team flag, on the
+  units page). With no node to mine it waits and keeps looking for one.
 
 ```ini title="mymod_refinery.odf"
 classLabel = "mining"
@@ -406,6 +448,23 @@ metalRecyclingFraction = 0.5
   value. Use the minus and plus buttons in Instant Action under **Advanced**
   or in the host lobby. Guests see the host's choice. Instant Action saves
   the percentage with the other setup settings. Older presets start at 100 percent.
+- **Build tooltips.** A build button's tooltip lists the item's costs; every
+  engine lists a cost only above zero, except Roots, which lists the five costs
+  before the officers when they are not zero (the officer cost still only
+  above zero). The resource costs are what you pay: the unit cost modifier and
+  your race's cost rules are included, and the button and the placement ghost
+  test the same price. Crew and officers are the listed ones. STA64 reads costs at zero or above for now, so a negative cost
+  does not show yet. Roots reads `cfgBUILDTIME_TOOLTIP` from
+  `RTS_CFG.h`: at 1 the tooltip adds the item's build time in whole seconds
+  (truncated) for your own team, scaled by the build-time modifier where the
+  item's class takes it; the short tooltip shows it for any build time but
+  zero, the verbose one only for build times not below a short fixed
+  threshold. At 2 the officer entry shows `officerCost` times the build-time
+  modifier, truncated, for every class (useful when a mod stores the build
+  seconds in `officerCost`); the officers a build takes do not change.
+  Absent, the engine's 0 adds nothing. Other profiles ignore the entry. Where
+  the build-time entry sits in the cost line is STA64's choice for now (after
+  the officers).
 
   ```ini
   // mymod_frigate.odf: 40 seconds, 20 at a 50 percent modifier
@@ -418,30 +477,65 @@ metalRecyclingFraction = 0.5
   [Game config headers](../../game-config/)):
   - Its build time is the item's `buildTime` times the level's
     `EASY_AI_SPEED_HANDICAP`, `MEDIUM_AI_SPEED_HANDICAP` or
-    `HARD_AI_SPEED_HANDICAP`, for every item it builds, before the
-    build-time modifier above. This holds in a scripted mission too. In
+    `HARD_AI_SPEED_HANDICAP` times the AI build-time slider (below), for every
+    item it builds, before the build-time modifier above. This holds in a scripted mission too. In
     stock Armada II, a computer player's recycle time follows.
   - Outside a scripted mission it pays each resource cost times the level's
     `EASY_AI_COST_HANDICAP`, `MEDIUM_AI_COST_HANDICAP` or
-    `HARD_AI_COST_HANDICAP`, rounded down to a whole number. Crew and
+    `HARD_AI_COST_HANDICAP` times the AI resource-cost slider (below) times the
+    unit cost modifier, rounded down to a whole number. Crew and
     officers are not scaled. In the Fleet Operations profiles the same factor,
-    not rounded, scales the resource parts of the destroyed-unit cost below.
-    In stock Armada II the recycle refund is a share of that same handicapped
-    cost. The computer player's own planner reads what it can afford, and what
+    not rounded, scales the resource parts of the destroyed-unit cost below
+    and the `recycle<Resource>` amounts. A recycle refund by fractions is a
+    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, and what
     it holds back for queued items, from the handicapped costs too.
 
   An entry the header leaves out takes the engine's own value. The easy and
   hard computer choices in the setup are those levels; every other computer
-  seat counts as medium. A mission's own computer teams take no handicap yet.
-  The original also has AI build-time and AI cost sliders and a global cost
-  modifier in its setup. STA64 does not offer them yet and uses one, the
-  original's default. Armada I and the native profile take no handicap.
+  seat counts as medium. A map's start location can fix a level through its
+  kind: the kind a scripted mission's own computer teams use and the medium
+  computer kind give the medium level, the easy and hard computer kinds those
+  levels, whoever plays the seat; a player or empty location fixes none. In a
+  skirmish such a seat pays the level's costs too. In the Fleet Operations profiles a recycle's duration
+  (`recycleTime`, or build time times the share) takes the same slider and
+  level factor, for every class, from the team that owns the craft when the
+  recycle starts, before the setup modifier. Armada I and the native profile take no handicap.
 
   ```ini
   // RTS_CFG.h in a mod: hard computer players build in 45 percent
   // of the time and pay 35 percent of the cost
   float HARD_AI_SPEED_HANDICAP = 0.45;
   float HARD_AI_COST_HANDICAP = 0.35;
+  ```
+- **Cost and computer-player sliders (match options, Armada II family).** The
+  game setup carries three more factors, 100 percent by default, agreed before
+  the match starts:
+  - The **AI build-time slider** scales every computer player's build time,
+    together with its speed handicap, in a scripted mission too.
+  - The **AI resource-cost slider** scales a computer player's costs, together
+    with its cost handicap, outside a scripted mission.
+  - The **unit cost modifier** scales every player's resource costs, human or
+    computer, in a scripted mission too, the destroyed-unit costs above and
+    what recycling pays back.
+    Crew and officer costs never scale.
+
+  Stock Armada II sets both AI sliders from 0 to 200 percent in steps of 10
+  (zero counts as 1 percent) and the unit cost modifier from 5 to 200 percent
+  in steps of 5. The Fleet Operations profiles set both AI sliders from 5 to
+  200 percent in steps of 5 and the unit cost modifier from 0 to 500 percent in
+  steps of 25 (zero makes everything free). Armada I and the native profile
+  have none of them. Use the minus and plus buttons in Instant Action under
+  **Advanced** or in the host lobby; guests see the host's choice. Saves,
+  replays, network games and Instant Action presets carry the values; older
+  presets start at 100 percent.
+
+  ```ini
+  // mymod_frigate.odf: at a 150 percent unit cost modifier a human
+  // player pays 600 dilithium and 150 metal
+  classLabel = "craft"
+  ship = 1
+  dilithiumCost = 400
+  metalCost = 100
   ```
 - **Build boost (Roots).** A `speed_boost` weapon with a negative
   `speedModifier` speeds up building instead of flying. While the producer
@@ -462,7 +556,8 @@ metalRecyclingFraction = 0.5
   ```
 - **Recycling fractions.** `dilithiumRecyclingFraction` and
   `metalRecyclingFraction` set what a yard pays back; absent or negative, the
-  yard's race fraction applies.
+  yard's race fraction applies. Fleet Operations 3 uses them only to choose the
+  yard.
 - **Build lists.** Each game's engine reads a fixed number of `buildItem#`
   entries, counted from `buildItem0`: Armada I fewer than stock Armada II, the
   Fleet Operations hooks many more. Entries past that number are ignored in that
@@ -539,7 +634,15 @@ independent of salvage.
 
 A scavenger looks for a derelict player craft. A crewed craft with its
 engines disabled is still crewed. A wreck already under tow is unavailable.
-The tractor moves a claimed wreck to the map edge. In Armada I the pull
+The tractor moves a claimed wreck to the map edge in Armada I, and to the
+scavenger's home in the Armada II family (see
+[Behaviour controllers](../units/#behaviour-controllers-ainame)). In Armada I the pull
 replaces the wreck’s unpowered drift once the tow line is taut. The ship
 can still spin. Search intervals and
 edge behaviour still need comparison with the originals.
+
+In the classic profiles a derelict ship or station does not keep its player in
+a match. Once the players that still have something crewed are all allied, they
+win. While others still fight, a player left with derelicts may re-crew one and
+play on. In the Armada II family nobody wins while only players with derelicts
+are left: the match goes on until one of them has a crewed ship again. A scripted mission ends by its script alone.

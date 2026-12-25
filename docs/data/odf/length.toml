@@ -7,5 +7,5 @@ purpose = "Maximum seconds the explosion visual and sound last"
 
 [support]
 status = "yes"
-note = "The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static)."
+note = "The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static). On an ordnance the length of a streak-drawn shot; a torpedo the Fleet Operations hooks draw as a square or a model does not use it."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

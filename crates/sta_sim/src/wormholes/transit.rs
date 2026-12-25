@@ -2,14 +2,18 @@
 //! spline down into a gate and an exit spline up out of its partner, and the order a craft
 //! carries through.
 //!
-//! Rules (read from the Armada I executable, static, and measured on the original unless marked):
+//! Rules (read from the Armada I executable, static, and measured on the original unless marked;
+//! the Armada II family's own queue spline, exit point and sounding ends are read from the
+//! Armada II executable, static, and every Fleet Operations engine shares them byte for byte):
 //! - **Gate.** Closed, opening, open or closing, with a uniform model scale. A closed gate whose
 //!   entry queue gains a craft opens, with its partner; the scale moves linearly from
 //!   `ClosedScale` to `OpenScale` in `AnimationTime` seconds. An open gate closes, with its
 //!   partner, when the entry and exit queues of both ends are empty, and takes `AnimationTime`
 //!   to reach `ClosedScale`. The craft never waits for the gate. The opening gate sounds its
-//!   `openSound`; on closing, the gate whose turn comes first (STA64: the lower id) sounds its
-//!   `closeSound` (INTERIM: which end sounds on closing is not traced).
+//!   `openSound`. Armada I: on closing, the gate whose turn comes first (STA64: the lower id)
+//!   sounds its `closeSound` (INTERIM: which end sounds on closing is not traced). Armada II
+//!   family: the end whose queue did not hold the last craft sounds it (on an ordinary trip the
+//!   entry gate; see `step_stock_a2_gates`).
 //! - **Entry.** A craft joins the entry queue within its `tooCloseToTurn` of the entry point,
 //!   [`ENTRY_OUT`] from the centre towards the craft at plane height (so within
 //!   `tooCloseToTurn + ENTRY_OUT` of the centre). It then flies a cubic spline from where it is
@@ -38,7 +42,10 @@
 //!   centre (so a nose that arrived dipped comes out a little short of [`ENTRY_OUT`]), with
 //!   [`EXIT_TANGENT`] of that level part.
 //! - **After.** The order the craft carried through (follow, attack, move: [`Post`]) resumes;
-//!   without one it stops. Any other order given meanwhile drops the carried one.
+//!   without one it stops. Any other order given meanwhile drops the carried one. Roots: a cargo
+//!   ship that carried an order takes up its trade route instead (read from the executable,
+//!   static; it also stops a craft whose carried order was a repair trip, which no STA64 path
+//!   carries through a gate).
 
 use std::collections::BTreeMap;
 
@@ -200,14 +207,14 @@ impl Spline {
     }
 
     /// Armada II's queue spline is set from one endpoint's tangent and the midpoint.
-    /// The midpoint bows up over the opening by twice the craft's radius (executable, static).
-    pub(crate) fn a2_entry(from: Vec3, heading: (Fixed, Fixed), centre: Vec3, radius: Fixed) -> Spline {
+    /// The midpoint bows up over the opening by `radii`, the gate's class radius plus the craft's (executable, static).
+    pub(crate) fn a2_entry(from: Vec3, heading: (Fixed, Fixed), centre: Vec3, radii: Fixed) -> Spline {
         let tangent = distance(from, centre);
-        Self::through_middle(from, centre, (heading.0 * tangent, heading.1 * tangent), centre.y + radius * Fixed::from_int(2))
+        Self::through_middle(from, centre, (heading.0 * tangent, heading.1 * tangent), centre.y + radii)
     }
 
-    pub(crate) fn a2_exit(centre: Vec3, to: Vec3, heading: (Fixed, Fixed), tangent: Fixed, radius: Fixed) -> Spline {
-        let reverse = Self::through_middle(to, centre, (-heading.0 * tangent, -heading.1 * tangent), to.y + radius * Fixed::from_int(2));
+    pub(crate) fn a2_exit(centre: Vec3, to: Vec3, heading: (Fixed, Fixed), tangent: Fixed, radii: Fixed) -> Spline {
+        let reverse = Self::through_middle(to, centre, (-heading.0 * tangent, -heading.1 * tangent), to.y + radii);
         Spline { p0: centre, m0: scale(reverse.m1, -Fixed::ONE), p1: to, m1: scale(reverse.m0, -Fixed::ONE) }
     }
 
@@ -276,6 +283,10 @@ pub(crate) struct Transits {
     pub pending: BTreeMap<EntityId, Pending>,
     pub transits: BTreeMap<EntityId, Transit>,
     pub stuffed: Vec<StuffedCraft>,
+    /// Armada II family: the tick each gate's queue last lost a craft (end of its spline, or
+    /// deleted on transport), read when the pair closes to pick the end that sounds it; both
+    /// ends' rows go as the pair closes.
+    pub emptied: BTreeMap<EntityId, u64>,
 }
 
 /// A craft moved off-map while waiting to emerge from a script-selected gate.
@@ -297,7 +308,7 @@ pub(crate) struct TransitsRec {
 
 impl Transits {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty()
+        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty() && self.emptied.is_empty()
     }
 
     pub(crate) fn in_transit(&self, id: EntityId) -> bool {
@@ -326,6 +337,7 @@ impl Transits {
         self.gates.remove(&id);
         self.pending.remove(&id);
         self.transits.remove(&id);
+        self.emptied.remove(&id);
     }
 
     /// Nothing is hashed while empty, so a sim without gates keeps its digests.
@@ -381,6 +393,13 @@ impl Transits {
             h.fixed(t.plane);
             post(h, &t.post);
         }
+        if !self.emptied.is_empty() {
+            h.str("wormhole-emptied-queues");
+            for (id, &tick) in &self.emptied {
+                h.u64(u64::from(id.0));
+                h.u64(tick);
+            }
+        }
         if !self.stuffed.is_empty() {
             h.str("wormhole-stuffed-craft");
             for row in &self.stuffed {
@@ -392,11 +411,12 @@ impl Transits {
     }
 
     pub(crate) fn to_rec(&self) -> TransitsRec {
+        let Transits { gates, pending, transits, stuffed: _, emptied: _ /* records of their own */ } = self;
         TransitsRec {
             version: 1,
-            gates: self.gates.iter().map(|(&k, &v)| (k, v)).collect(),
-            pending: self.pending.iter().map(|(&k, &v)| (k, v)).collect(),
-            transits: self.transits.iter().map(|(&k, &v)| (k, v)).collect(),
+            gates: gates.iter().map(|(&k, &v)| (k, v)).collect(),
+            pending: pending.iter().map(|(&k, &v)| (k, v)).collect(),
+            transits: transits.iter().map(|(&k, &v)| (k, v)).collect(),
         }
     }
 
@@ -419,7 +439,7 @@ impl Transits {
         if !known {
             return Err("wormhole transit names an unknown entity");
         }
-        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new() })
+        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new(), emptied: BTreeMap::new() })
     }
 }
 
@@ -449,6 +469,15 @@ mod tests {
         assert_eq!(s.at(Fixed::ONE), v(1000, 0, -75));
         let up = s.tangent(Fixed::ZERO);
         assert!((up.y.to_f32() - 22.5).abs() < 0.01 && (up.z.to_f32() + 33.75).abs() < 0.01, "the nose mirrored: {up:?}");
+    }
+
+    #[test]
+    fn the_armada_ii_splines_rise_by_both_radii_half_way() {
+        let (half, radii, ahead) = (Fixed::ONE / Fixed::from_int(2), Fixed::from_int(40), (Fixed::ONE, Fixed::ZERO));
+        let entry = Spline::a2_entry(v(-200, 0, 0), ahead, v(0, -30, 0), radii);
+        assert_eq!(entry.at(half).y, Fixed::from_int(10), "over the gate's centre");
+        let exit = Spline::a2_exit(v(0, -30, 0), v(200, 5, 0), ahead, Fixed::from_int(100), radii);
+        assert_eq!(exit.at(half).y, Fixed::from_int(45), "over the end point");
     }
 
     #[test]

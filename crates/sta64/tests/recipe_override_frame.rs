@@ -109,7 +109,7 @@ fn a_shadowing_wesl_replaces_the_embedded_shader() {
     let empty = install("empty-shadow", &[]);
     let Some(plain) = frames("plain2", &empty, false, false) else { return };
     // The beam's own shader with its colour sent through green: the same file, one line changed.
-    let quad = std::fs::read_to_string(root().join("crates/sta64/src/render/fx/quad.wesl")).unwrap();
+    let quad = std::fs::read_to_string(root().join("crates/sta64_render/src/render/fx/quad.wesl")).unwrap();
     let marked = "return vec4<f32>(emission, 0.0);";
     assert!(quad.contains(marked), "the test's edit point moved");
     let shadow = quad.replace(marked, "return vec4<f32>(vec3<f32>(0.0, 1.0, 0.0) * length(emission), 0.0);");

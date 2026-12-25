@@ -183,7 +183,6 @@ impl Sim {
             self.despawn_removed(child);
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
-        self.weapons.ammunition.forget_markers(id);
         self.economy.cancel(self.content.as_deref(), &self.units, from, &[id]);
         self.movement.clear(id);
         self.leave_group(id);
@@ -202,17 +201,10 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.ferengi.register(db, unit);
         }
-        self.economy.remove_docks(id);
-        self.economy.remove_trade_entity(&mut self.units, id);
-        self.production.transfer_research_pods(&mut self.units, id, to);
+        self.part_with_old_side(id, to);
         // An ownership change clears the special-forces flag (SIM-58; read from the executable, static), and the
         // craft's scripted order goes with its old owner's.
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
-        self.colonies_craft_transferred(id);
-        self.transports.end(id);
-        self.recrew.remove(id);
-        self.repairs.remove_entity(id);
-        self.recycles.remove_entity(id);
         self.switches.edit(id, |s| s.special_forces = false);
         if previous_owner != to {
             if !planet && self.content.as_deref().is_some_and(sta_content::ContentDb::has_owner_variants)
@@ -228,6 +220,30 @@ impl Sim {
             self.team_changes.push(id);
         }
         true
+    }
+
+    /// The unit left its side for `to`: its pods go with it, and both leave the old side's business.
+    pub(crate) fn part_with_old_side(&mut self, id: EntityId, to: PlayerId) {
+        self.leave_old_side(id);
+        for pod in self.production.transfer_research_pods(&mut self.units, id, to) {
+            self.leave_old_side(pod);
+            self.settle_perceived_owner(pod);
+        }
+    }
+
+    /// Ends what ties a unit to others of the side it leaves: docks, trade routes, resupply, repairs,
+    /// recycling, crew transports, recrewing and colonizing. A saved match is refused where one of them joins
+    /// two sides.
+    fn leave_old_side(&mut self, id: EntityId) {
+        self.weapons.ammunition.forget_markers(id);
+        self.watchdog.forget_enemy(id);
+        self.economy.remove_docks(id);
+        self.economy.remove_trade_entity(&mut self.units, id);
+        self.transports.end(id);
+        self.recrew.remove(id);
+        self.repairs.remove_entity(id);
+        self.recycles.remove_entity(id);
+        self.colonies_craft_transferred(id);
     }
 
     /// A2FOODFVariants only exchanges live vessel classes of the same
@@ -258,7 +274,18 @@ impl Sim {
                 continue;
             }
             let key = self.owner_class(&db, unit.def, unit.owner);
-            if unit.def != key && let Some(new) = self.swap_owner_class(&db, id, key) {
+            if unit.def == key { continue; }
+            // Seen as neutral only for its flight (`warp_in`), which ends with this craft: the successor stays
+            // with the side it was given to. The extension builds a new craft and copies no flight (read from
+            // its source); that none goes over with the references to the craft is inferred.
+            let flying = self.warp_ins.contains(id) && self.perception.get(id) == Some(&NEUTRAL);
+            if flying {
+                self.perception.remove(id);
+            }
+            if let Some(new) = self.swap_owner_class(&db, id, key) {
+                if flying {
+                    self.register_fleet_perception(new);
+                }
                 for pending in &mut self.team_changes {
                     if *pending == id { *pending = new; }
                 }
@@ -270,7 +297,7 @@ impl Sim {
     /// SIM-29: after a completed change of team, every special of the unit
     /// whose weapon says `activateOnTeamChange = 1` is engaged for the final
     /// owner on this tick's weapon pass, under the weapon's own rules (energy
-    /// cost for a cloak; point defence also its reload under `weapon_shot_timing`; a refused one is dropped).
+    /// cost for a cloak; a refused one is dropped).
     /// Needs `Features::team_change_weapons`. A cloak is engaged (never
     /// toggled off), a point-defence weapon switched on if it is off. Same-team
     /// handovers and units handed to the neutral owner activate nothing (a unit going from the neutral owner to a player counts as a team change); the engine's alliance-only

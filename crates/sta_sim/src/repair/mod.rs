@@ -1,14 +1,17 @@
-//! Repair policies, kept separate from gameplay wiring.
+//! Repair policies, kept separate from gameplay wiring. What differs between the games: [`rules`].
 
 pub mod dock;
+pub(crate) mod downed_shields;
 mod passive;
 mod retreat;
+pub(crate) mod retreat_spots;
+pub(crate) mod rules;
 pub mod service;
 pub mod ship;
 pub mod time;
 pub mod yard;
 
-pub use dock::{DockBounds, a2_dock_offset};
+pub use dock::{DockBounds, a2_dock_offset, repair_side};
 pub use service::{Repairs, RepairsRec};
 pub(crate) use service::DockMotionsRec;
 pub use time::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
@@ -18,6 +21,8 @@ pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select
 mod passive_tests;
 #[cfg(test)]
 mod retreat_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

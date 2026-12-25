@@ -2,11 +2,10 @@
 
 ## Needs your check
 
-- [?] transferStats: whether the hooks also copy the cloak, reveal, ram, extra-cooldown and resource timed effects onto the replacement (STA64 carries none of them); measure per effect kind in Roots, 4.0 and 3.x.
-- [?] transferStats in Roots: which colony fields beyond the population the planet block copies (STA64 keeps only the population row; a colonizing ship stays with the source planet).
+- [x] transferStats: read from the hooks (static): the reveal is copied with its time under `transferStats`; the cloak state is copied whenever both units have a device, whatever `transferStats` says; a ram, extra cooldowns and resource-weapon state are not effects on the source and are not carried. STA64 follows since the `odf/transferstats-replace` PR.
+- [x] transferStats in Roots: there is no planet block; the extra block copies a shipyard's rally point (read from the hooks, static). STA64 dropped the population copy and copies the rally instead since the `odf/transferstats-replace` PR.
 
 ## Follow-ups
 
 - [ ] transferStats: the weapon-slot status arrays between matching weapon counts (#2300), still the separate preserved-status path.
-- [?] transferStats: effects the source cast on other objects (a drain on an enemy, a boost or aura it runs on others) keep naming the removed source id, as they do when any caster is removed; whether the hooks re-home them to the new craft is not traced.
-- [ ] transferStats: the Roots planet test does not assert that the colonizer stays with the source planet (`copy_row` clears it on the copy); add the assertion.
+- [x] transferStats: effects the source cast on other objects are neither re-homed nor ended; they run their time on their targets, naming the old caster (read from the hooks, static). STA64 does the same; tested in `an_effect_the_source_cast_on_another_unit_runs_on`.

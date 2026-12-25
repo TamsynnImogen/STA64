@@ -26,7 +26,7 @@ fn game(profile: Profile, scan: i32) -> (Sim, Arc<ContentDb>) {
         explosion: "blast".into(),
         radius: fx(80),
         life: 180,
-        blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO, crew_loss: Default::default() }),
+        blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None }),
     });
     let mut beam = WeaponDef::new("beam", "phaser", WeaponKind::Beam);
     beam.range = fx(700);
@@ -222,7 +222,7 @@ fn armada_two_point_fire_ignores_the_restricted_arc() {
             artillery.legacy_fire_arcs = Some(true);
             artillery.ground_ordnance = Some(GroundOrdnance {
                 explosion: "blast".into(), radius: fx(80), life: 180,
-                blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO, crew_loss: Default::default() }),
+                blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None }),
             });
             let mut ship = UnitDef::new("gunship", "craft");
             let bow = sta_content::FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(0.5) };

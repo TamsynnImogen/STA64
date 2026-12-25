@@ -6,20 +6,25 @@
 //! - The activation skips the admission test (`replacement::admission_bypass`). One point off the
 //!   map is picked per activation; each result craft starts there, its
 //!   `replacement#Class#Position` offset turned with that start's facing, then moved by
-//!   `replacementFindOpenSpot` when the weapon sets it.
-//! - It flies to the target object when that is an enemy of the source, else the weapon's target
-//!   point when it is not the zero vector, else the owner; plus the offset in world axes; then the
-//!   open-spot search, always. Under a target object that is no enemy STA64 takes the owner
-//!   (INTERIM: the point the hooks keep then is not read).
-//!   A computer owner flies to its side's current target point in the original; STA64 keeps no
-//!   such point (the planner holds goals, not one point) and takes the owner (INTERIM).
+//!   `replacementFindOpenSpot` when the weapon sets it. That search keeps its point inside the
+//!   map edge (`replacement`'s open-spot search), so with the key the start is moved onto the map.
+//! - It flies to the target object when that is an enemy of the source, else the weapon's point
+//!   when it is not the zero vector, else the owner; plus the offset in world axes; then the
+//!   open-spot search, always. The weapon's point is that of its last order at a point; an order at
+//!   an object leaves it in place (`replacement`'s `Mount::last_point`). A computer owner with
+//!   no point flies to its current base site at height zero when it has founded one
+//!   (`crate::base_sites`).
 //! - In flight it has no side (it belongs to the neutral owner and its real owner is kept here),
 //!   no collision avoidance and ordnance passes through it
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that
-//!   is [`KEEP_OWN_SPEED`].
+//!   is [`KEEP_OWN_SPEED`]: the hooks write the craft's warp speed (not its impulse speed) and its
+//!   wish to warp, so a value at or below its impulse speed flies it at impulse, as here.
+//!   A script may still give it to a side: that stops it, as it stops any craft, so the wait
+//!   starts where it is, and the side that called it in gets it back when it is admitted.
 //! - Its order done, it waits [`ARRIVAL_HOLD`], then takes the admission test again: the 3.x
 //!   fleet cap unless `replacementIgnoreFleetCap`, the 4.0 and Roots tech test (with its capacity
-//!   requirements) unless `ignoreTechtree` or a computer owner's plan skips it; and its owner must
+//!   requirements) unless `ignoreTechtree` or (4.0 only) the plan the computer owner held at the
+//!   launch skips it; and its owner must
 //!   still be in the game. Passing, it gets its side and its own warp speed back. Failing, it
 //!   warps to another point off the map and is removed there without a death; while its warp
 //!   ends on the map it picks another point.
@@ -70,13 +75,14 @@ pub(crate) enum Phase {
     Leaving,
 }
 
-/// One result in flight.
+/// One result in flight. Its unit belongs to the neutral owner, or to the side a script gave it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Flight {
     /// The side it gets back when admitted.
     pub(crate) owner: PlayerId,
     pub(crate) phase: Phase,
-    /// Whether the arrival test runs: false under the game's bypass key.
+    /// Whether the arrival test runs: false under the game's bypass key, or (4.0) when the source's
+    /// computer player held a plan that skips the tech test at the launch.
     pub(crate) tested: bool,
     /// Whether `warpInSpeed` replaced the craft's warp speed.
     pub(crate) speed_set: bool,
@@ -100,6 +106,11 @@ impl WarpIns {
         self.0.get(id).copied()
     }
 
+    /// Whether a result of `player` is in flight.
+    pub(crate) fn any_of(&self, player: PlayerId) -> bool {
+        self.0.iter().any(|(_, flight)| flight.owner == player)
+    }
+
     /// The units in flight, ascending id.
     pub(crate) fn ids(&self) -> Vec<EntityId> {
         self.0.iter().map(|(id, _)| id).collect()
@@ -111,7 +122,8 @@ impl WarpIns {
 
     /// The snapshot record, ascending id.
     pub(crate) fn rows(&self) -> Vec<(EntityId, Flight)> {
-        self.0.iter().map(|(id, flight)| (id, *flight)).collect()
+        let WarpIns(rows) = self;
+        rows.iter().map(|(id, flight)| (id, *flight)).collect()
     }
 
     /// `None` for rows out of order or repeated, or for one `valid` refuses.
@@ -174,6 +186,7 @@ impl Sim {
         let Some(unit) = self.units.get_mut(new).filter(|u| u.kind == EntityKind::Craft) else { return };
         let owner = unit.owner;
         unit.owner = NEUTRAL;
+        self.settle_perceived_owner(new);
         let speed_set = speed != KEEP_OWN_SPEED;
         if speed_set {
             self.edit_warp_speed(new, Some(speed));
@@ -235,17 +248,28 @@ impl Sim {
             // The 3.x hook has no tech test, only its fleet cap.
             test(true, false).1
         } else {
+            // A computer owner's plan was asked at the launch (`tested`).
             let (tech, capacity) = test(false, false);
-            self.ai_owner_skips_tech(db, owner) || tech && capacity
+            tech && capacity
         }
     }
 
-    /// Admitted: the craft takes its side back and its own warp speed.
+    /// Admitted: the craft takes its side back and its own warp speed. The original gives the side
+    /// back with the routine a script's change of team uses, whichever side the craft has by then
+    /// (read from the hooks, static).
     fn end_warp_in(&mut self, id: EntityId, flight: Flight) {
-        self.warp_ins.remove(id);
-        if let Some(unit) = self.units.get_mut(id) {
+        if self.units.get(id).is_some_and(|unit| unit.owner != NEUTRAL) {
+            self.transfer_owner(PlayerId::SCRIPT, id, flight.owner);
+            // Left over from the flight without a side.
+            if self.perception.get(id) == Some(&NEUTRAL) {
+                self.perception.remove(id);
+            }
+        } else if let Some(unit) = self.units.get_mut(id) {
             unit.owner = flight.owner;
         }
+        self.warp_ins.remove(id);
+        self.settle_perceived_owner(id);
+        self.register_fleet_perception(id);
         if flight.speed_set {
             self.edit_warp_speed(id, None);
         }

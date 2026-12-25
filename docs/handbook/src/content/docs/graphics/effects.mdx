@@ -6,39 +6,41 @@ sidebar:
   order: 6
 sources:
   - crates/sta_content/src/weapon/muzzle_flash.rs
-  - crates/sta64/src/render/fx/recipe.rs
-  - crates/sta64/src/render/fx/weapons.rs
-  - crates/sta64/src/render/fx/mod.rs
-  - crates/sta64/src/render/fx/repair_sparks.rs
-  - crates/sta64/src/render/fx/bees.rs
-  - crates/sta64/src/render/fx/stock_weld_sparks.rs
-  - crates/sta64/src/render/construction.rs
-  - crates/sta64/src/render/fx/stock_shields_down.rs
-  - crates/sta64/src/render/fx/stock_shield_hits.rs
-  - crates/sta64/src/render/fx/stock_bubbles.rs
-  - crates/sta64/src/render/overlays/bubble.rs
-  - crates/sta64/src/render/nebula.rs
-  - crates/sta64/src/render/stock/nebula_light.rs
-  - crates/sta64/src/render/stock/object_lights.rs
-  - crates/sta64/src/render/stock/wave_lights.rs
-  - crates/sta64/src/render/fx/a1.rs
-  - crates/sta64/src/render/fx/scaled_ordnance.rs
-  - crates/sta64/src/clock.rs
-  - crates/sta64/src/render/fx/stock_shots.rs
-  - crates/sta64/src/render/fx/stock_transport.rs
-  - crates/sta64/src/render/fx/mining_beam.rs
+  - crates/sta64_render/src/render/fx/recipe.rs
+  - crates/sta64_render/src/render/fx/weapons.rs
+  - crates/sta64_render/src/render/fx/mod.rs
+  - crates/sta64_render/src/render/fx/repair_sparks.rs
+  - crates/sta64_render/src/render/fx/bees.rs
+  - crates/sta64_render/src/render/fx/stock_weld_sparks.rs
+  - crates/sta64_render/src/render/construction.rs
+  - crates/sta64_render/src/render/fx/stock_shields_down.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits.rs
+  - crates/sta_sim/src/combat/ordnance_motion.rs
+  - crates/sta64_render/src/render/fx/stock_bubbles.rs
+  - crates/sta64_render/src/render/overlays/bubble.rs
+  - crates/sta64_render/src/render/nebula.rs
+  - crates/sta64_render/src/render/stock/nebula_light.rs
+  - crates/sta64_render/src/render/stock/object_lights.rs
+  - crates/sta64_render/src/render/stock/wave_lights.rs
+  - crates/sta64_render/src/render/fx/a1.rs
+  - crates/sta64_render/src/render/shared_team_colour.rs
+  - crates/sta64_render/src/render/fx/scaled_ordnance.rs
+  - crates/sta64_shared/src/clock.rs
+  - crates/sta64_render/src/render/fx/stock_shots.rs
+  - crates/sta64_render/src/render/fx/stock_transport.rs
+  - crates/sta64_render/src/render/fx/mining_beam.rs
   - crates/sta_content/src/weapon.rs
-  - crates/sta64/src/render/planet.rs
-  - crates/sta64/src/render/planet_rules.rs
-  - crates/sta64/src/render/profile.rs
-  - crates/sta64/src/render/fx/stock_explosions.rs
-  - crates/sta64/src/render/fx/stock_special_waves.rs
+  - crates/sta64_render/src/render/planet.rs
+  - crates/sta64_render/src/render/planet_rules.rs
+  - crates/sta64_render/src/render/profile.rs
+  - crates/sta64_render/src/render/fx/stock_explosions.rs
+  - crates/sta64_render/src/render/fx/stock_special_waves.rs
   - crates/sta_content/src/special_wave.rs
-  - crates/sta64/src/render/fx/scaled_ordnance.rs
+  - crates/sta64_render/src/render/fx/scaled_ordnance.rs
   - crates/sta_content/src/stock_special.rs
-  - crates/sta64/src/render/fx/commando_fall.rs
-  - crates/sta64/src/render/anim.rs
-  - crates/sta64/src/render/planet.wesl
+  - crates/sta64_render/src/render/fx/commando_fall.rs
+  - crates/sta64_render/src/render/anim.rs
+  - crates/sta64_render/src/render/planet.wesl
 adr:
   - "0004 D12"
 ---
@@ -157,7 +159,9 @@ in every original game: nothing is drawn for a short fixed delay at the start of
 the build, then the faces appear in the order the original engine draws them
 (from the model's last top-level node, a node before its children, children last
 first, mesh groups and faces in file order), their number growing in proportion
-to the build time until the whole model shows at completion. A build shorter
+to the build time until the whole model shows at completion. The build time is
+the build's own, as the producer runs it: the build-time modifier and a computer
+player's handicaps change it. A build shorter
 than the delay grows from its start.
 
 In the Stock look each newly revealed face's three edges get a spark, each edge
@@ -185,24 +189,55 @@ unit that sets it is revealed in that many spatial slices along the model's
 longest axis instead, each slice's boundary edges getting the sparks. The Native
 profile uses the slices by default.
 
+### Colour and animation of a shield hit
+
+In the Armada II and Fleet Operations profiles a shield hit is drawn with its texture's stored
+colour numbers doubled and tinted from green (full shields) to red (empty),
+clamped at full: a texel stored as 64 shows as 128. The shields-down model and
+the special weapons' shield bubbles are doubled the same way, untinted. Armada I's brightness is not measured yet and is
+drawn dimmer. In the
+Fleet Operations profiles (FO 3.x, FO 4 and Roots) the texture animation of each
+hit starts at its first cell when the shot lands; in Armada I and Armada II all
+hits show the same cell of one running animation.
+
+A hit model that is missing or cannot be drawn gives the default hit, and a part
+whose texture is missing is left out. The log names each such model and texture
+once (`shield hits: …`).
+
 ### Shields down and shield size
 
 In the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a craft's `ShieldDown`
 names the model drawn on its shield while the shields are held at zero, in place
 of the default one. Without the key, or if the model is not in the mounted files,
-the default model is drawn. Armada I and Armada II do not read the key.
+the default model is drawn; the log names a model that does not load. Armada I and
+Armada II do not read the key.
+
+The effect starts when a hit empties the shields, or hits a craft whose shields are
+already at zero. A craft that is loaded, created or crewed again with empty shields
+has it too. It ends when the shields return or the craft becomes derelict, and it
+never starts on a cloaked craft.
+
+Each mesh node of the model plays its own keyed animation: its movement, its size, or
+both at once, each on its own period. A size close to zero hides the node for that
+moment, which makes it flicker.
 
 ```ini title="mymod_cruiser.odf"
 ShieldDown = "sample_shields_down"
 ```
 
-In the Roots profile a non-zero `shieldScale` multiplies the radii of the
+In the Roots profile a positive `shieldScale` multiplies the radii of the
 craft's shield where shots meet it: a beam ends on that larger shield, about the
-same centre, while the shield hit and the shields-down drawing keep the craft's
-own size; 0, the default, changes nothing. It also makes a craft's selection
+same centre, and a torpedo detonates on it; its shield hits, shields-down drawing and special-weapon shield
+bubbles are drawn `shieldScale` times larger as well, on every craft; 0, the
+default, or a negative value changes nothing. A small craft
+drawn larger in the normal view, stretched in a wormhole's transit or shrinking
+as a colony ship lands (see [Models](../models/#small-craft-in-the-normal-view))
+has them drawn at that size too, times the key. It also makes a craft's selection
 bubble (the Armada II look's selection effect) that many times larger; a station or
-other object keeps its size. Its other Roots effects (the volume projectiles
-hit, and the size of the default Roots selection marker) are not applied yet.
+other object keeps its size. In the default Roots look it sizes the bracket around the unit under the pointer
+the same way. That look marks a selected unit with its shield and hull bars only. The bracket is the sprite node in the
+model `select_<race>` (the player's race, by the `name` of its race ODF), or in `select` when there is none; a mod
+changes it with its own model, sprite table or texture.
 No other profile reads it.
 
 ### Special-weapon waves
@@ -370,8 +405,9 @@ model on the ship it hits. The model stays on the ship, moving with it, for
 units a second straight down, its pitch turned by `rotationRate` radians each game
 update, and is gone. The pitch step is per update, as in the originals, not per
 second. A key the ordnance leaves out counts as 0, so a team with neither time set
-leaves nothing behind. In flight the team is still drawn as a plain bolt. All
-games read the four keys.
+leaves nothing behind. In flight, in Armada II and Fleet Operations under the
+Stock look, the team is its `shotGeometry` model at unit scale (see below);
+Armada I still draws a plain bolt. All games read the four keys.
 
 ```ini title="mymod_boarders.odf"
 classLabel = "klingoncommandoteam"
@@ -386,14 +422,16 @@ Under the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a torpedo of the
 hooks' own class (`classLabel = "unitorpedo"`) is drawn the way the hooks draw
 it. When its `Sprite` names an entry of the sprite table, it is that sprite, a
 square of half size `Radius` facing the camera, always white (`shotColor` does
-not tint it). Otherwise it is its `shotGeometry` model at the model's own size,
+not tint it), drawn with the sprite's own material whatever its blend: an
+additive sprite adds, an alpha-blended one blends and an `alphathreshold` one is
+cut out at half alpha. Otherwise it is its `shotGeometry` model at the model's own size,
 its front along its flight, with the model's sprite and emitter nodes (glows,
 flares, trails). So give a torpedo its own model and leave out `Sprite` (or name
 one the table lacks) to have it drawn as that model. With neither a usable
 sprite nor a model the torpedo is not drawn at all, but its `lightColor` light
 still shines, as in the original. Without `Radius` the sprite takes the engine's
-small default size. Its model takes no team
-colour. The engine's own torpedo classes (`photontorpedo` and the others) draw
+small default size. Its model's team groups take the shared team colour (see
+below). The engine's own torpedo classes (`photontorpedo` and the others) draw
 their sprite and never their `shotGeometry`, in every game. The Remaster look
 keeps drawing these torpedoes as bolts.
 
@@ -412,9 +450,16 @@ extraction beam `resourceextractionbeam` and a shield disruptor beam
 point and its +z axis toward the target, scaled `radiusScale` across and the
 target distance over `lengthScale` along. Model the beam one unit wide and as
 long as `lengthScale` units on +z, and it reaches the target at any range. Left
-out, or zero or below, the scales take the engine's class defaults in Armada II
-and Fleet Operations (the same for all model beam classes) and 1 in Armada I
-and Native. The model shows at full length the whole time, with its own colour,
+out, the scales take the engine's class defaults in Armada II and Fleet
+Operations (2.5 across and 5 along for every model beam class but the Borg
+bore, whose defaults are zero, so a bore without the keys draws nothing) and 1
+in Armada I and Native. In Armada II and Fleet Operations a value of zero or
+below is used as given: a zero `radiusScale` or `lengthScale` draws nothing, a
+negative `lengthScale` mirrors the beam so that it runs from the firing point
+away from the target, and a negative `radiusScale` only turns it half a turn
+about its length (what the original draws for zero and negative values is
+inferred, not measured). Armada I and Native replace a value of zero or below
+by 1. The model shows at full length the whole time, with its own colour,
 blend and animation; a toggled beam for as long as it is on (at most for the
 weapon's `duration`), a hologram generator's for its ordnance's `lifeSpan`. The
 mining beam is drawn so in every look, the other classes in the Stock look (the
@@ -430,16 +475,36 @@ radiusScale = 3.0
 lengthScale = 8.0
 ```
 
-In Armada II and Fleet Operations, under the Stock look, two other special
+In Armada II and Fleet Operations, under the Stock look, three other special
 ordnance classes are drawn as their `shotGeometry` model at unit scale:
 
-- A micro drain shot (`classLabel = "micro"`) leaves the firing hardpoint along
-  a straight line at `shotSpeed`, facing its flight, until `lifeSpan` or its
-  hit.
+- A micro drain shot (`classLabel = "micro"`) leaves the firing hardpoint at
+  `shotSpeed`, facing its flight, and turns toward its target every update,
+  aiming ahead of a moving target, until `lifeSpan` or its hit. If the target
+  is destroyed and removed, phase cloaks, or hides in a nebula that hides its
+  contents while the firing ship is outside one, the shot loses it for good and
+  flies straight on. Without `lifeSpan` it has no time limit: it flies until it
+  hits, or on for as long as the match runs once it has lost its target (the
+  simulation follows the same path). A `lifeSpan` of zero or below, or one
+  shorter than half a game tick, ends the shot at once: nothing is drawn and it
+  drains nothing.
+- A commando team in flight (`classLabel = "klingoncommandoteam"`) heads for
+  its target at `shotSpeed`, its front along each step, until `lifeSpan` or its
+  hit; then its stay and fall above take over.
 - A transwarp drive ordnance (`classLabel = "transwarpdrive"`) appears
   `initialDistance` ahead of the firing ship, facing its destination, for
   `lifeSpan`. Under the Fleet Operations profiles, when the target is an object
   the destination is that object's place; otherwise it is the target point.
+  Stock Armada II faces the world origin when the target is an object.
+
+In Armada II and Fleet Operations an ordnance drawn as its model has no team
+colour of its own. The engine keeps one current team colour, which only the
+drawing of objects sets, each to its own; ordnance is drawn after the objects,
+so the team groups (`team*` materials) of every ordnance model show the colour
+of the last object drawn, which is the oldest object your side can see, not the
+shooter's (green before anything is drawn). A holographic projection is drawn
+the same way: its team groups show the colour of the object drawn just before
+it. Armada I draws ordnance team groups white.
 
 A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (a built-in
 default when absent). While it has a target it spins steadily at `rollRate` radians a second. Once it
@@ -471,9 +536,13 @@ shield, untinted:
 
 Under the Fleet Operations profiles each bubble takes the craft's own key, as a
 hit does. Armada I's remodulation is not compared yet and draws no bubble. The
-Fleet Operations profiles also give the remodulation effect for a few seconds
-to a craft captured by boarding, and carry it over to the new vessel of a
-replacement. STA64 does not run that invulnerability yet, so it draws neither.
+Fleet Operations profiles also give the remodulation effect, for 5 seconds, to
+a craft that is not a starbase taken by fighting the boarding party of an
+ordnance's boarding effect (`boardingRate`), and carry it over to the new vessel
+of a replacement; both draw this bubble. A craft that already runs one gets no
+second bubble and no extra time. Captures by transporter, commando team or
+holding beam, and a derelict taken without a fight, give none. In the Roots
+profile the bubble takes `shieldScale` like every shield draw.
 A name that is not one of the game's effects draws the
 struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile

@@ -100,6 +100,82 @@ fn a_probe_goes_when_its_life_runs_out() {
     assert!(!sees(&sim, 1, other));
 }
 
+/// A probe launcher aims at no class its `validTargets` leaves out, and then fires at a point as with nobody there
+/// (read from the hooks, static).
+#[test]
+fn a_probe_launcher_aims_only_at_the_classes_its_table_names() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for allowed in [Fixed::ZERO, Fixed::ONE] {
+            let loaded = sim(profile, STILL).1;
+            let mut b = ContentDb::builder().profile(profile).features(profile.features());
+            for mut w in loaded.weapons().cloned() {
+                w.valid_targets = Some(sta_content::Lookup { base: Fixed::ZERO, rows: vec![("other".into(), allowed)].into() });
+                b = b.weapon(w);
+            }
+            for u in loaded.units().cloned() {
+                b = b.unit(u);
+            }
+            let db = Arc::new(b.build().unwrap());
+            let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db),
+                players: vec![seat(1, 1), seat(2, 2)], options: GameOptions::default(),
+            });
+            sim.spawn_def(db.key("host").unwrap(), PlayerId(1), at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let enemy = sim.spawn_def(db.key("other").unwrap(), PlayerId(2), at(500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            steps(&mut sim, 10);
+            let probes = sim.specials.probes();
+            assert!(!probes.is_empty(), "{profile:?}");
+            let aim = if allowed == Fixed::ONE { enemy } else { EntityId::NONE };
+            assert!(probes.iter().all(|p| p.target == aim), "{profile:?} {allowed:?}: {probes:?}");
+        }
+    }
+}
+
+/// A probe launcher is an area cannon: its `hitCondition` from 3 up chooses the craft its probes are aimed at in the
+/// Fleet Operations games and skips nobody in stock Armada II.
+#[test]
+fn a_launchers_hit_condition_from_three_up_chooses_whom_its_probes_are_aimed_at() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (mode, hooked) in [(4, false), (5, true), (9, false)] {
+            let loaded = sim(profile, STILL).1;
+            let mut b = ContentDb::builder().profile(profile).features(profile.features());
+            for mut w in loaded.weapons().cloned() {
+                if let Some(probe) = &mut w.probe {
+                    probe.hit_condition = mode;
+                }
+                b = b.weapon(w);
+            }
+            for u in loaded.units().cloned() {
+                b = b.unit(u);
+            }
+            let db = Arc::new(b.build().unwrap());
+            let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db),
+                players: vec![seat(1, 1), seat(2, 2)], options: GameOptions::default(),
+            });
+            sim.spawn_def(db.key("host").unwrap(), PlayerId(1), at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let enemy = sim.spawn_def(db.key("other").unwrap(), PlayerId(2), at(500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            steps(&mut sim, 10);
+            let probes = sim.specials.probes();
+            assert!(!probes.is_empty(), "{profile:?} {mode}");
+            let aimed = profile == Profile::Sta2Classic || hooked;
+            assert!(probes.iter().all(|p| p.target == if aimed { enemy } else { EntityId::NONE }), "{profile:?} {mode}: {probes:?}");
+
+            // An enemy marked invalid for the launcher's team is no aim under the cannon's own table.
+            let seen = sim.specials.probes().len();
+            for _ in 0..10 {
+                sim.invalid_targets.mark_now(enemy, PlayerId(1));
+                steps(&mut sim, 1);
+            }
+            let late = &sim.specials.probes()[seen..];
+            assert!(!late.is_empty(), "{profile:?} {mode}");
+            assert!(late.iter().all(|p| (p.target == enemy) == (profile == Profile::Sta2Classic)), "{profile:?} {mode}: marked");
+        }
+    }
+}
+
 /// Only Roots copies `detectCloak` into the probe's scanner: there the probe sees a cloaked craft; elsewhere the
 /// key is stored and does nothing.
 #[test]

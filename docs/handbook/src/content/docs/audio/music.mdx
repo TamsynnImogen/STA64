@@ -15,7 +15,8 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 
 <StatusBadge status="partial" />
 
-Music comes from the **race ODF** of the player. Neither of the original games
+Music in a match comes from the **race ODF** of the player; the menus have
+their own rule (see [In the menus](#in-the-menus)). Neither of the original games
 stores calm or battle music in data, so STA64 has no data format for it yet:
 the in-match playlist is the race's own list, and it plays in order.
 
@@ -24,20 +25,22 @@ the in-match playlist is the race's own list, and it plays in order.
 ### One track per race
 
 ```ini title="odf/mymod_race.odf"
-singlePlayerMusic = "mymod_theme"
-multiPlayerMusic  = "mymod_theme_mp"
+singlePlayerMusic = "mymod_theme.ogg"
+multiPlayerMusic  = "mymod_theme_mp.ogg"
 ```
 
-Names resolve like any sound: the file stem is looked up through the mounted
-layers, so `mymod_theme.ogg` or `.mp3` or `.wav` all work (see
-[Audio](../)).
+In a match, names resolve like any sound: only the stem counts, so a race that
+names `mymod_theme.wav` also plays `mymod_theme.ogg` or `.mp3` (see
+[Audio](../)). The menu list of Fleet Operations 4.0 and Roots is stricter:
+write the name with the extension the file really has, or the track is missing
+there (see [In the menus](#in-the-menus)).
 
 ### A playlist
 
 ```ini title="odf/mymod_race.odf"
-track0 = "mymod_a"
-track1 = "mymod_b"
-track2 = "mymod_c"
+track0 = "mymod_a.ogg"
+track1 = "mymod_b.ogg"
+track2 = "mymod_c.ogg"
 ```
 
 The list starts at `track0` and ends at the first missing number (`track0`,
@@ -65,8 +68,38 @@ How the list is chosen:
    the first track in each new match. There is no shuffle.
 3. A track that cannot be loaded is skipped. If none can be loaded STA64 waits
    a few seconds and tries again.
-4. In the front end the list is the single-player music of the first playable
-   race that has one.
+
+### In the menus
+
+| game | what plays |
+|---|---|
+| Fleet Operations 4.0, Roots | `cfgSOUND_SHELL_MUSIC` from `RTS_CFG.h`, then the music of **every** race in a random order |
+| Fleet Operations 3.x | `cfgSOUND_SHELL_MUSIC`, looped |
+| Armada I, stock Armada II | one sound the engine names itself, looped; no key changes the name, but a mod can supply its own file |
+| Native | `singlePlayerMusic` of the first playable race that has one, looped |
+
+For Fleet Operations 4.0 and Roots:
+
+- The random part takes each race of the race list, unplayable ones too, with
+  its `singlePlayerMusic`, its `multiPlayerMusic` and its `track#` list. A
+  track named several times is played several times.
+- The order is drawn at the start, each time a match ends and when a mod is
+  launched from the menu. Moving between menu pages does not change it. After
+  the last track the list starts again from the shell track, in the same order.
+- A race track counts only when the file is there under the very name the race
+  gives, extension included. A race that names a `.wav` where only an `.ogg`
+  exists adds nothing.
+- The race ODFs decide the list; the music folder is not searched. A mod's file
+  replaces the parent's file of the same name wherever a race names it, and a
+  new file plays only once a race names it.
+- To hear only your own shell track, a mod has to leave its races without
+  music keys. A short silent shell file does not silence the menu.
+
+A file the mod and its parents do not have is left out, with one warning in
+the log; one that does not decode is skipped. Without `cfgSOUND_SHELL_MUSIC`
+the Fleet Operations engines use a default file name of their own.
+`cfgSOUND_LOADING_MUSIC` (Fleet Operations 3.x, 4.0 and Roots) names the track
+of the loading screen; without one the menu list plays on.
 
 Calm and battle:
 
@@ -79,8 +112,8 @@ Calm and battle:
 - Music a mission script starts is separate and does not touch this stream.
 
 :::note[Unverified]
-The front-end rule (point 4) is read from the code, but the music code's own
-header comments refer to a dedicated shell track file. Which of the two a
-given install plays was not checked. If the front end plays the wrong track,
-check the race list order and the first playable race's `singlePlayerMusic`.
+The menu rules for Fleet Operations 4.0 and Roots are measured in the running
+games, except the return from a match in Roots, which is inferred from Fleet
+Operations 4.0. The rules for the other games are read from the original
+programs. Whether a match also asks for the exact file name was not measured.
 :::

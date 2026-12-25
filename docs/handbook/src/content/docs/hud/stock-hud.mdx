@@ -5,35 +5,45 @@ status: partial
 sidebar:
   order: 2
 sources:
-  - crates/sta64/src/ui/hud/stock/shield_ring.rs
+  - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
+  - crates/sta64_render/src/render/overlays/readout.rs
+  - crates/sta64_render/src/render/overlays/marker.rs
+  - crates/sta64_render/src/render/overlays/extras.rs
   - crates/sta_content/src/gui_cfg.rs
-  - crates/sta64/src/ui/hud/stock/layout.rs
-  - crates/sta64/src/ui/gui_sprites.rs
-  - crates/sta64/src/ui/sprite_font.rs
-  - crates/sta64/src/ui/stock_font.rs
-  - crates/sta64/src/ui/cursor.rs
-  - crates/sta64/src/ui/hud/stock/commands.rs
-  - crates/sta64/src/ui/hud/button_border.rs
-  - crates/sta64/src/ui/hud/button_face.rs
-  - crates/sta64/src/ui/hud/recharge_fill.rs
-  - crates/sta64/src/ui/hud/stock/buttons.rs
-  - crates/sta64/src/ui/hud/stock/a1/control.rs
-  - crates/sta64/src/ui/pause_box.rs
-  - crates/sta64/src/ui/objectives_panel.rs
-  - crates/sta64/src/ui/presentation.rs
-  - crates/sta64/src/ui/hud/stock/orders.rs
-  - crates/sta64/src/ui/hud/stock/toggles.rs
-  - crates/sta64/src/input/input_map.rs
-  - crates/sta64/src/ui/hud/stock/infobar.rs
-  - crates/sta64/src/ui/hud/stock/info.rs
-  - crates/sta64/src/ui/hud/stock/identity.rs
-  - crates/sta64/src/ui/hud/stock/selection_readouts.rs
-  - crates/sta64/src/ui/hud/stock/weapon_icons.rs
-  - crates/sta64/src/ui/stock_tooltip.rs
-  - crates/sta64/src/ui/tooltip_frame.rs
-  - crates/sta64/src/ui/notices.rs
-  - crates/sta64/src/ui/hud/officer_text.rs
-  - crates/sta64/src/ui/hud/readouts.rs
+  - crates/sta64_ui/src/ui/hud/stock/layout.rs
+  - crates/sta64_render/src/render/gui_sprites.rs
+  - crates/sta64_render/src/render/sprite_font.rs
+  - crates/sta64_render/src/render/stock_font.rs
+  - crates/sta64_ui/src/ui/cursor.rs
+  - crates/sta64_ui/src/ui/hud/stock/commands.rs
+  - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/hud/button_face.rs
+  - crates/sta64_ui/src/ui/hud/recharge_fill.rs
+  - crates/sta64_ui/src/ui/hud/stock/buttons.rs
+  - crates/sta64_ui/src/ui/hud/stock/a1/control.rs
+  - crates/sta64_ui/src/ui/pause_box.rs
+  - crates/sta64_ui/src/ui/objectives_panel.rs
+  - crates/sta64_ui/src/ui/presentation.rs
+  - crates/sta64_ui/src/ui/hud/stock/orders.rs
+  - crates/sta64_ui/src/ui/hud/stock/toggles.rs
+  - crates/sta64_ui/src/input/input_map.rs
+  - crates/sta64_ui/src/ui/hud/special_hotkeys.rs
+  - crates/sta64_ui/src/ui/hud/build_hotkeys/mod.rs
+  - crates/sta64_ui/src/ui/hud/cargo_label.rs
+  - crates/sta64_ui/src/ui/hud/build_hotkeys/rules.rs
+  - crates/sta64_ui/src/ui/hud/stock/infobar.rs
+  - crates/sta64_ui/src/ui/hud/stock/info.rs
+  - crates/sta64_ui/src/ui/hud/stock/identity.rs
+  - crates/sta64_ui/src/ui/hud/stock/selection_readouts.rs
+  - crates/sta64_ui/src/ui/hud/stock/weapon_icons.rs
+  - crates/sta64_ui/src/ui/hud/stock/effect_bar.rs
+  - crates/sta_content/src/weapon.rs
+  - crates/sta64_ui/src/ui/stock_tooltip.rs
+  - crates/sta64_ui/src/ui/tooltip_frame.rs
+  - crates/sta64_ui/src/ui/notices.rs
+  - crates/sta64_ui/src/ui/hud/officer_text.rs
+  - crates/sta64_ui/src/ui/hud/readouts.rs
   - docs/STOCK_HUD_CFG.md
   - docs/STOCK_HUD_CFG_AUDIT.md
   - docs/GUI_BUTTON_SPRITES.md
@@ -192,10 +202,100 @@ Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
 Operations profiles and Roots only; stock Armada II and Armada I have no reader,
 and Native content shows none.
 
+### Range rings
+
+Fleet Operations 3.x and 4 and Roots draw circles on the map while the pointer rests on
+something with a reach. Armada I, stock Armada II and Native draw none.
+
+| Pointer on | Ring |
+|---|---|
+| a special weapon's button | one for every selected craft that carries an equivalent weapon (same `classLabel`, `ordName` and `buttonSlot`), each by its own weapon's keys |
+| a weapon picture of the selected unit | for that unit. A special weapon's picture draws it once the weapon is researched; in Fleet Operations 3.x only a weapon with `showOnlyIfHasTech = 1` waits for that |
+| the sensor system, picture or text | your own unit's scan range at the moment, green |
+| the weapons system, picture or text | your own unit's longest range of all weapons, cyan, and of its regular weapons, red |
+| the map, while you place a building | its `rangeScan`, faint green, and the longest range of its regular weapons, red |
+
+The first two ask the weapon ODF:
+
+```ini
+showRange = 1       // default 0: no ring
+visibleRange = 450  // optional: the radius to draw; without it the weapon's own range
+```
+
+`visibleRange` changes the drawing only, not how far the weapon fires. `0` draws nothing. If
+a craft carries several equivalent weapons, special or not, the first one in its list
+counts for all of them: two such guns with different ranges both show the first one's ring.
+Give them different `buttonSlot`s to tell them apart. An enemy you no longer see has no ring. The rings of weapons are
+red, in Fleet Operations 3.x dark purple; no key changes the colours.
+
+### Bars, marker and group number over units
+
+When a unit on the map shows its status bars and its marks depends on the game
+the mod belongs to. A mod does not switch these rules; it can replace the art.
+
+| | Armada I | Armada II | Fleet Operations 3.x, 4 and Roots |
+|---|---|---|---|
+| Status bars | selected units | the unit under the pointer and the selected units of its team, after a second | selected units, the unit under the pointer at once, and the player's own damaged units |
+| Special-energy bar | no | yes | no |
+| Marker | flat, under selected units and the unit under the pointer | bubble around the unit | bracket on the unit under the pointer |
+| Control-group number | no | selected units and the unit under the pointer | selected units |
+
+In the Fleet Operations games only ships, stations and colony planets have bars:
+moons, asteroids and background planets show none. In Fleet Operations 4 and
+Roots, planets show neither bars nor bracket. The
+bracket is the sprite in the selection model of the player's race, or in the
+plain selection model where the race has none.
+
+### Effect bar
+
+The Fleet Operations profiles and Roots draw a row of up to ten effect icons over the
+single selection's systems picture, for any selected object, friend or foe (the executable has
+no team check; whether the stock display reaches it for an enemy is still a bench check). Stock Armada II,
+Armada I and Native draw none. Three weapon keys steer it:
+
+- `showEffectIcon` (default `1`): `0` hides every effect the weapon casts (a weapon granted
+  for a time, another side's line of sight into the unit, a slowing field's slow).
+- `hasNegativeEffectOnOwner` (default `0`): the weapon's icon is a negative one, drawn red
+  and after all positive ones.
+- `showAsEffectIcon` (default `0`): a unit that mounts the weapon shows its icon for as long
+  as it has it.
+
+The icons come in four groups, in this order: positive weapons granted for a time, the
+unit's own flagged positive weapons, the negative effects (line of sight, slow, negative
+grants, in the order they were cast), then the unit's own flagged negative weapons. Icons
+past the tenth are dropped. The row sits two canvas units above the bottom edge of the
+systems picture, centred, with a two-unit gap after each icon (the layout's single-selection
+systems icon rectangle sets the icon size).
+
+A positive icon is green and a negative one red; Roots takes the positive colour from the
+`weaponIconColor` of the layout the local player's interface loaded (green where it is
+absent or black), whichever ship is selected. A timed effect with less
+than the engine's fixed warning time left blinks at the engine's fixed flash interval, counted in game time (faster at a higher game speed): to a dim green or dim red in the Fleet
+Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
+blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
+icon where there is none. Hovering shows nothing at the short delay; after the longer delay the
+weapon's `tooltip` alone, or the `tooltip`, the string table's tooltip separator and the
+`verboseTooltip` in one box.
+
 ```ini title="race layout file (Roots)"
 shipNameColor = 0.9 0.8 0.2
 systemIconLowColor = 0.95 0.8 0.15
 ```
+
+### Cargo text
+
+In the Armada II family the panel of one selected freighter or cargo ship, also
+another player's, writes its hold into `infoSingleCaptainTextArea`: the name of the resource and
+the units aboard, or a text for an empty hold. The words come from the string
+table: `GUI_SD_CARGO_DILITHIUM`, `GUI_SD_CARGO_LATINUM`, `GUI_SD_CARGO_METAL`,
+`GUI_SD_CARGO_BIOMATTER`, `GUI_SD_CARGO_CREW` and `GUI_SD_CARGO_EMPTY`; the colour is the resource
+readout's (`resource_N_color`). The cargo bar and a dilithium moon's bar have
+that colour too, so `infoSingleDilithiumBarColor`, `infoSingleLatinumBarColor`
+and `infoSingleMetalBarColor` do nothing in these games; Armada I reads the
+first of them, and no game the other two. In Roots a player whose race sets
+`planetCrewAccumulationModifier = 0` reads `GUI_SD_CARGO_BIOMA_ALT` for
+biomatter. A craft with a captain's name keeps the name there, and the cargo
+text stands in the cargo bar if the bar is tall enough for it.
 
 ### Ammunition captions
 
@@ -230,6 +330,11 @@ looked up in the string table. The other games do not read it.
 Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
 command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
 `verbose` in a unit ODF, or a `verboseTooltip` in a command ODF, has no effect.
+In the Armada II family a build item's and a special weapon's `hotkeyLabel` (a
+string-table key) adds its text to the button's tooltip, by which the games
+name the key. After the verbose delay a special weapon's button shows that same
+first line, then its `verboseTooltip` and what the technology tree still asks
+for.
 
 ```ini title="component definition ODF"
 tooltipDelay = 0.6
@@ -341,10 +446,11 @@ In Fleet Operations 4.0 and Roots a special weapon's button also shows its
 recharge while exactly one ship or station is selected and the button is
 enabled. While its special energy is short of the weapon's cost plus its ordnance's
 cost (`specialEnergyCost` of each), the filled share is energy over that need;
-otherwise it is how far the weapon's `shotDelay` wait has run. The face is
+otherwise it is how far the weapon's `shotDelay` wait has run, the first wait of a
+new ship's special included (see `initialShotDelayModifier`). The face is
 drawn at half its state colour, and a sweep at the full state colour covers
 the filled share, starting at the top centre and turning towards the left. A
-recharging special stays enabled there once researched. Point defence, ordnance defence and ram
+recharging special stays enabled once researched, in every Armada II game. Point defence, ordnance defence and ram
 weapons fill by energy only. No option turns the fill off, and the other games draw none.
 
 Armada I reads the same five keys; its buttons still use STA64's own colours.
@@ -362,7 +468,10 @@ in its ODF: its table then wins for those names. The original engines do not
 read that key, so a mod that sets it still runs on them (with the global art).
 STA64 never scans other races' tables and never derives
 a file name from the race or config name. Missing art leaves a readable text
-button, not a crash. A mount or skin change invalidates cached art.
+button, not a crash. A menu button has no text: without an entry in either
+table it is blank, as in the original, but still works and has its tooltip. If
+the entry is there and its texture is not, STA64 shows its plain button face
+(the original a white square). A mount or skin change invalidates cached art.
 
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
 Build items try `b_` plus their model's base name, then the ODF stem; formations
@@ -392,7 +501,11 @@ the ODF leaves out is off, except `can_guard` and `can_repair` (on),
 and `alert` (on for producer classes). The orders menu opens for a selection
 with any `ship` or `facility` unit, the formations menu when the first
 selected unit has `ship`, and the AI menu with any `alert` unit, whatever the
-menus hold. A ship or station with both `facility = 1` and `has_crew = 1` can
+menus hold. The trade menu opens with any selected unit of `classLabel`
+`cargo_ship` or `trading_station`, if the player's race can trade (`canTrade`,
+on by default). A command moved into a menu is therefore only on the palette
+when that menu opens: Capture in the trade menu has no button for a warship
+alone or for a race with `canTrade = 0`. A ship or station with both `facility = 1` and `has_crew = 1` can
 recrew. The `transporter` flag decides whether the palette offers the
 transport command; orders that arrive otherwise (scripts) are taken without
 it. Armada I has no command ODFs and reads none of these flags.
@@ -411,12 +524,20 @@ name as the command list's `commandNames` gives it (case does not matter). A key
 every pair whose key is down, as a press of that command's button, so the
 selection decides which command takes (two commands can share a key) and a
 command with no button in any menu can still be given by key. A pair whose
-command is not listed, or did not load, is skipped; so is a pair for a command
-STA64 cannot give from the palette yet, and the stop command's pair (STA64's own
-stop key gives it). Give the list an even number of strings: the original
+command is not listed, or did not load, is skipped. Give the list an even number of strings: the original
 misreads an odd one, and STA64 drops its first string. When the install has a
 command list, only the pairs give these keys: a command without a pair has no
 key. Armada I reads neither key.
+
+The cancel command (`CANCEL_BUILD`) takes one build per press: the one a
+producer works on, refunded, or the first in its queue when it works on none.
+The rest of the queue goes on, and a construction ship drops its build and
+stops. Its key cancels at every selected producer, whatever menu is open; its
+button cancels at the producer whose build menu is shown, and is greyed while
+no selected producer has a build. A cancel closes the build menu, unless the
+first selected producer had more than one build queued. When the input map puts cancel on the same
+key as stop, a producer with a build takes the cancel and everything
+else selected stops. In Armada I the Cancel button empties the whole queue.
 
 #### The input map
 
@@ -436,10 +557,31 @@ my_command_key {
 
 - A block is a label, `{`, up to eight lines and a line starting with `}`.
 - `+` means the key must be down, `-` that it must be up; the control is
-  pressed on the frame all lines become true, not while they hold.
+  pressed on the frame all lines become true, not while they hold. The
+  exception is a label that names one of the original engine's own held
+  controls (its camera turn, zoom and scroll controls, the three modifier
+  controls, the mouse hold controls, waypoint entry and the two save keys, as
+  the install's own input map labels them). Such a control is pressed on every
+  frame its lines hold. The original gives a `commandHotkeys` pair with one of
+  these labels its command again on every frame the keys stay down; STA64 gives
+  an order or switches a toggle once, on the press, and only arms a map pick
+  again while the keys stay down.
 - The device is `keyboard` or `mouse`; key names are the original engine's
   keyboard names (case ignored), and the generic modifier names stand for
-  either side's key. Mouse lines never press a command in STA64.
+  either side's key. A mouse line (`mouse LeftBtn`, `MiddleBtn`, `RightBtn`) is tested like a key line:
+  the button must be down (`+`) or up (`-`). The double-click names
+  (`LeftBtnDblClk`, `MiddleBtnDblClk`, `RightBtnDblClk`) are down from the
+  second click of a double click until that button is released; STA64 counts
+  two presses of the same button within 0.4 seconds as a double click (the
+  original's window is not measured yet). The mouse position and speed names are
+  no keys: a line naming one adds no condition.
+- A key word that starts with a digit is a number: the place of the key in the
+  original engine's key table (counted from 0, in the table's order of names), or
+  of the mouse button among the three buttons and their double clicks. A place
+  past the table's end is no key.
+- `PrintScreen`: in the original this entry is the code the keyboard sends for
+  Print Screen with Alt held, so plain Print Screen cannot be bound there. STA64
+  takes plain Print Screen for it.
 - A line naming an unknown device or key adds no condition; if it is the
   block's last line, the whole block is ignored. A block with more than eight
   lines is ignored.
@@ -448,6 +590,91 @@ my_command_key {
 If the player rebinds one of STA64's own order keys under Controls, the pair
 whose label stands for that order takes the player's key instead of the map's.
 An install without an input map keeps STA64's own order keys for those labels.
+
+The stop command's pair works the same way: the map's key stops, and STA64's
+own stop keys (S and Space) do nothing. If the map gives the pair no key STA64
+can press, or there is no map, S and Space stop as in Armada I. The stop
+command, by key or button, needs one selected unit with the command's `source`
+flags; every own selected unit then stops, and a producer loses only its
+current build. The Controls page shows the map's key for Stop until the player
+types another one; "Reset keys" goes back to the map's key.
+
+#### Build keys
+
+In the Armada II family an item's build key is an input map control whose label
+is `bc_` followed by the item's ODF name, for example `bc_my_ship` for
+`my_ship.odf` (case does not matter):
+
+```text
+bc_my_ship {
+	+ keyboard	<key>
+	- keyboard	Shift
+}
+```
+
+- The key works whatever menu is open, while the first selected unit is a
+  producer with the item on its build list and the item's button could be
+  clicked: not greyed, not hidden. The cost is not asked, as with a click.
+- Each press gives one item to every selected producer of the class. Yard
+  routing (`A2FOMultiYardBuild`) still picks one yard.
+- A construction ship, or an evolving craft with a station, starts the
+  placement. That needs a single selected unit; with more, the item leaves its
+  key alone.
+- Many items can share a key: the producer's build list tells them apart. If a
+  producer builds two items with one key, a press builds both. A command or a
+  special weapon on the same key acts too.
+- A press closes an open formation or order menu. The build menu stays open for
+  a yard and closes for a construction ship, an evolving craft or a class that
+  sets `research` or `evolve`.
+- An item without a control has no key. `hotkeyLabel` does not give one: it is
+  the text the tooltip shows, so keep it in step with your `Input.map`.
+- With different producer classes selected the key does nothing. In Roots the
+  first unit's class is asked, then (unless that is a research station) the
+  class of the last selected producer of another class, and every selected
+  producer that can build the item gets one.
+- Under Fleet Operations and Roots a module yard (`buildyard`) has no build
+  keys.
+
+A key the player chose under Controls wins over an item's. STA64's own fixed
+keys (formations, selection, the build page, F7 to F11) do nothing on a key
+that presses an item of the selected producer. STA64 reads these controls only
+while the stock HUD shows the install's palette. Where no input map is loaded,
+a `hotkeyLabel` such as `HOTKEY_F1` or `HOTKEY_U` gives the key while the build
+page is open. Armada I has none of these controls.
+
+#### Special-weapon keys
+
+In the Armada II family (stock Armada II, Fleet Operations 3.x and 4, Roots) a
+special weapon's key is an input map control whose label is `wc_` followed by
+the weapon's ODF name, for example `wc_my_beam` for `my_beam.odf` (case does
+not matter). Nothing else declares it: give the block in the input map and the
+key fires the weapon. Armada I has no such keys. STA64 reads them only while
+the stock HUD shows the install's palette (its own HUD look reads no input map),
+and not while the match is paused. A block that requires Shift to be up (`-`)
+is not pressed with Shift held.
+
+A press acts as a click on the weapon's special-weapon button for the selected
+units that carry that very weapon, with the object under the cursor as the
+target object:
+
+- It fires even when the weapon has no button (no `special`, a `buttonSlot`
+  of zero, a technology the palette waits for, a multi-selection flag).
+- With two or more units selected, a selected unit under the cursor does not
+  take the order.
+- An aimed weapon (`needTarget`) fires at once at the object under the
+  cursor, if its `targetEnemyCraft`, `targetEnemyBuildings`,
+  `targetAlliedCraft` or `targetAlliedBuildings` key (by the object's
+  relation and kind) allows it, and does nothing otherwise. Over empty space,
+  or over the first selected unit, the key starts the weapon's target pick.
+  A weapon with no button of its kind on the palette gets a pick of its own,
+  which fires it from the selected units that carry it.
+- A weapon that needs no target acts only with nothing or a selected unit
+  under the cursor.
+- Shift held switches the weapon on; without Shift the key switches it off
+  where one of the units has it on, as a click does.
+- The key belongs to the control: STA64's own formation keys and order
+  height key do nothing on a key a special-weapon control uses while its
+  chord is pressed.
 
 ### Button borders
 

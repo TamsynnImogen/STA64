@@ -22,6 +22,13 @@ fn weapon(odf: &str, preserve: bool, kind: &str, slot: i64, ordnance: Option<&st
     w
 }
 
+/// `w` with a first wait of 500 ticks.
+fn slow(mut w: WeaponDef) -> WeaponDef {
+    w.refire = 500;
+    w.initial_shot_delay_modifier = Some(sta_core::Fixed::ONE);
+    w
+}
+
 fn replacer(odf: &str, children: usize) -> WeaponDef {
     let raw = sta_odf::resolve(odf, &mut |_| Some(format!(
         "classLabel = replaceweapon\nreplacement0Class0 = rx_two\nconcurrentChilds = {children}\nreplacementKeepOwner = 1\n"
@@ -39,6 +46,7 @@ fn content(profile: Profile, classes: &[(&str, &[&str])]) -> Arc<ContentDb> {
         weapon("rx_beam_twin", true, "beamweapon", 0, Some("rx_ray"), None),
         weapon("rx_beam_slot", false, "beamweapon", 1, Some("rx_ray"), None),
         weapon("rx_beam_other", false, "beamweapon", 0, Some("rx_glow"), None),
+        slow(weapon("rx_beam_slow", false, "beamweapon", 7, Some("rx_glow"), None)),
         weapon("rx_beam_bare", false, "beamweapon", 0, None, None),
         weapon("rx_field", true, "rangedobjectaffector", 0, None, Some(2)),
         weapon("rx_field_twin", false, "rangedobjectaffector", 5, Some("rx_glow"), Some(2)),
@@ -186,7 +194,7 @@ fn a_replacement_weapon_carries_its_timer_and_child_slots_up_to_the_smaller_cap(
     let mount = sim.replacements.mount(new, 0).expect("the carried mount");
     assert_eq!((mount.ready, mount.children.as_slice()), (ready, &[None, Some(children[0])][..]));
     // The replacement link keeps the carried mount.
-    assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), db.key("rx_one"));
+    assert_eq!(sim.replacements.actors.get(new).and_then(|a| a.parent), db.key("rx_one"));
     // A child that is gone frees its slot in place.
     sim.replacements.remove(children[0]);
     assert_eq!(sim.replacements.mount(new, 0).unwrap().children, [None, None]);
@@ -262,4 +270,20 @@ fn a_restored_mount_with_more_child_slots_than_its_cap_is_refused() {
     assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_some());
     sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 3], ..Default::default() });
     assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_none());
+}
+
+/// The new craft's weapons are built, on their own first waits, before the old ones' state is copied: a weapon with
+/// no equivalent on the old craft keeps its own.
+#[test]
+fn an_unmatched_weapon_beside_a_matched_one_keeps_its_first_wait() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile, &[("rx_one", &["rx_beam"]), ("rx_two", &["rx_beam_kept", "rx_beam_slow"])]);
+        let mut sim = world(&db);
+        let id = spawn(&mut sim, &db, "rx_one");
+        reload(&mut sim, &db, id, 0, 100);
+        let (carried, now) = (sim.weapons.mount_ready(id, 0), sim.clock);
+        let new = script_replace(&mut sim, &db, id, "rx_two");
+        assert_eq!(sim.weapons.mount_ready(new, 0), carried, "{profile:?}: carried");
+        assert!(sim.weapons.mount_ready(new, 1).unwrap() >= now + 500, "{profile:?}: its own first wait");
+    }
 }

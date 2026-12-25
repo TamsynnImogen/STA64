@@ -215,7 +215,8 @@ integral ID and a finite Lua number; invalid arguments raise. A handle naming
 nothing live does nothing (the engine's guard, read from the executable,
 static); a unit with no content-defined energy pool is counted as unsupported.
 It queues an absolute SCRIPT `Edit::SetEnergy`; finite values saturate at the
-fixed-point boundary and the sim clamps to zero through the configured maximum.
+fixed-point boundary. The Armada II family stores the value as given, above the maximum or below
+zero, as the engine does (read from the executable, static); the next refill brings it back within the pool.
 Normal regeneration and cloak cost/drain still run in their usual tick phases.
 Maximum and refill rate come from the unit's resolved `maxSpecialEnergy` and
 `specialEnergyRate` ODF keys. Child/include overrides remain authoritative:
@@ -674,7 +675,9 @@ Special_Attack PointAt SetCrew SetRace GetAllyStationAttacks`.
 and the host gives it to the seat's AI (`MissionRuntime::take_ai_requests`,
 `sta_ai::MissionAiHub`; AI-06), and so are the AI switches `DisableAllAITeams`, `EnableAllAITeams`,
 `EnableTeam`, `DisableTeam`, `SetIsAITeam` and `ResetStrategyCycle` (LUA-20, `api/ai_switch.rs`):
-not counted as unsupported once a host takes them (before that `AI.<call>`), no taint. Each reason is in `unsupported()` as `A2.<Name>: <why>`.
+not counted as unsupported once a host takes them (before that `AI.<call>`), no taint. `SetIsAITeam`
+also sends `Edit::AiTeam`, the seat's AI team flag the simulation's computer-seat idle rules read
+(`sta_sim::ai_team`). Each reason is in `unsupported()` as `A2.<Name>: <why>`.
 
 
 ## Object creation, searches and flags (step 2)
@@ -823,6 +826,8 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 - `InAttackMode`, `InStopMode`, `OutOfSpecialAttackMode`, `InQueue` (false for a dead unit) and
   `GetCurrentCommand` (3 stop, 4 go and everything not told apart, 6 attack, 7 special attack,
   31 wormhole; 0 for no live craft) read the process modes the sim now lists for every profile.
+  A unit without a behaviour controller, or with the mine controller (Armada II family), has no
+  craft process: it is in no mode and its current command is 0 (#2400).
 - `IsValid(h)` is `h ~= 0`. `GetRace` is the race in force (nil for no live object).
   `GetCombatSpeed` the class's combat speed (0 for no live craft; no engine upgrade).
 - `GetShieldPercent` / `GetRealShieldPercent`: a 0..1 fraction, -33 for no live craft (the real

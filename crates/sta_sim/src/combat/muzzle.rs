@@ -1,6 +1,6 @@
 //! Weapon origins derived from authoritative unit and turret poses.
 
-use sta_content::{ContentDb, UnitDef, native_muzzle::Axis};
+use sta_content::{ContentDb, Profile, UnitDef, native_muzzle::Axis};
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::WorldView;
@@ -48,8 +48,11 @@ pub(super) fn native(
 /// The same native muzzle calculation used at projectile launch, using the
 /// published simulation pose for this tick. Render effects can share it.
 pub fn in_view(db: &ContentDb, view: &WorldView, shooter: EntityId, slot: u8) -> Option<Vec3> {
-    if db.profile() != sta_content::Profile::Native {
-        return None;
+    match db.profile() {
+        // Ours.
+        Profile::Native => {}
+        // The drawing finds the original's firing node itself.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => return None,
     }
     let unit = view.unit(shooter)?;
     let def = db.unit(unit.def)?;

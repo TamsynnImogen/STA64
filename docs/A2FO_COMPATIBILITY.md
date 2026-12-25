@@ -33,7 +33,7 @@ The live relation survives snapshots without a new save field.
 FO3, FO4, Roots and Native have automated coverage in
 `sta_sim/tests/research_pods.rs` and `sta_content/src/unit.rs`.
 See `sta_ai/src/skirmish/tests.rs` for socket admission and
-`sta64/src/input/select.rs` for same-owner filtering and atomic limits.
+`sta64_ui/src/input/select.rs` for same-owner filtering and atomic limits.
 Stock A1/A2 keep their existing behaviour. Compare a real Field Yard and the
 [synthetic scenario](ALPHA_TESTBED.md#field-yards-2295) before grading parity.
 Squadron membership, repair and costs are separate (#2283).

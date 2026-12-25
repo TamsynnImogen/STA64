@@ -51,13 +51,16 @@ use sta_sim::replay::StartRec;
 use sta_sim::setup::{Controller, GameSetup};
 use sta_sim::{Sim, TickOutput, WorldSource, WorldView};
 
-use super::flow::LeaveMatch;
+use crate::shared::run::LeaveMatch;
 use super::{Seats, local_race};
 use crate::app::{AppState, GameSet};
 use crate::frontend::lobby::{Multiplayer, NetGameReady, NetLaunch, NetMatch};
 use crate::frontend::screens::{Screen, StartGame};
+use crate::shared::run::{NetGameRunning, NetSetup};
+use crate::shared::text_entry::ChatTarget;
 use crate::sim_link::SimLink;
-use crate::ui::notices::{ChatMsg, Notice, Severity};
+use crate::ui::notices::ChatMsg;
+use crate::shared::notices::{Notice, Severity};
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -87,7 +90,7 @@ impl Default for NetOptions {
 
 impl NetOptions {
     fn dir(&self) -> PathBuf {
-        self.report_dir.clone().or_else(|| crate::platform::config_dir().map(|d| d.join("net-reports"))).unwrap_or_else(std::env::temp_dir)
+        self.report_dir.clone().or_else(|| crate::shared::user_dirs::config_dir().map(|d| d.join("net-reports"))).unwrap_or_else(std::env::temp_dir)
     }
 }
 
@@ -151,17 +154,13 @@ pub struct Dropped {
     pub last_turn: u32,
 }
 
-/// The destinations selected in the match communications panel.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ChatTarget {
-    #[default]
-    All,
-    Allies,
-    Enemies,
-    Private(PlayerId),
+/// The chat's destinations as the lockstep peer knows them.
+trait ChatRecipients {
+    fn scope(self) -> ChatScope;
+    fn includes(self, view: &WorldView, sender: PlayerId, seat: PlayerId) -> bool;
 }
 
-impl ChatTarget {
+impl ChatRecipients for ChatTarget {
     fn scope(self) -> ChatScope {
         match self {
             Self::All => ChatScope::All,
@@ -898,6 +897,15 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     }
 }
 
+/// The match runs over the network from here: its link, its peer, [`NetGameRunning`], which tells the renderer, and
+/// [`NetSetup`], which tells the Admiral's Log what the link keeps no record of. [`clear_net`] takes the last three away.
+pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
+    commands.insert_resource(NetSetup { map: game.with_peer(|p| p.replay().map.name.clone()), races: game.read(|n| n.races.clone()) });
+    commands.insert_resource(link);
+    commands.insert_resource(game);
+    commands.insert_resource(NetGameRunning);
+}
+
 /// The match's resources go with it: the peer's connection closes when the last handle drops.
 pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Option<ResMut<NetStart>>) {
     if let Some(g) = game {
@@ -906,6 +914,8 @@ pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Opti
         s.control.leave();
     }
     commands.remove_resource::<NetGame>();
+    commands.remove_resource::<NetGameRunning>();
+    commands.remove_resource::<NetSetup>();
     if let Some(mut s) = start
         && let Some(nm) = s.0.take()
     {
@@ -927,9 +937,10 @@ impl Plugin for NetMatchPlugin {
             .add_systems(
                 Update,
                 (
-                    on_ready.run_if(in_state(AppState::FrontEnd)),
+                    // As `flow::on_start`.
+                    on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
-                    net_duties.run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
+                    net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

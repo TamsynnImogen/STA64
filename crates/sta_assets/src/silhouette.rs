@@ -4,7 +4,7 @@
 //! (`<model>_sv`): orthographic top view, model `+X` image-right, model `+Z`
 //! (the front) image-up, centred, the larger extent filling the sprite less its
 //! padding. Only what a healthy craft shows counts: the most detailed LOD, no
-//! damage-state or Borg nodes, no additive glows, shields or sprites.
+//! system, crew or Borg nodes, no meshes under `hardpoints`, no additive glows, shields or sprites.
 
 use crate::model::{Model, NodeKind};
 
@@ -18,7 +18,7 @@ pub struct Silhouette {
 /// Bake `model`'s top view; `None` when it has no solid geometry.
 pub fn bake(model: &Model, size: u32, pad: u32) -> Option<Silhouette> {
     let mut hidden = vec![false; model.nodes.len()];
-    for i in model.coarse_lods().into_iter().chain(model.damage_nodes()).chain(model.borg_node()) {
+    for i in model.coarse_lods().into_iter().chain(model.state_nodes()).chain(model.borg_node()) {
         hidden[i] = true;
     }
     let shown = |mut i: usize| loop {
@@ -34,7 +34,7 @@ pub fn bake(model: &Model, size: u32, pad: u32) -> Option<Silhouette> {
     let mut tris: Vec<[[f32; 2]; 3]> = Vec::new();
     for (i, n) in model.nodes.iter().enumerate() {
         let NodeKind::Mesh(mesh) = &n.kind else { continue };
-        if !shown(i) {
+        if !shown(i) || model.under_hardpoints(i) {
             continue;
         }
         let m = model.model_transform(i);
@@ -165,16 +165,33 @@ mod tests {
     }
 
     #[test]
-    fn damage_and_borg_nodes_do_not_count() {
+    fn system_crew_borg_and_hardpoint_nodes_do_not_count() {
         let m = model(vec![
-            node("root", None, vec![1, 2, 3], NodeKind::Null),
+            node("root", None, vec![1, 2, 3, 6], NodeKind::Null),
             node("hull", Some(0), vec![], quad(-1.0, -1.0, 1.0, 1.0, "default")),
-            node("damage", Some(0), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("damage", Some(0), vec![4, 5], NodeKind::Null),
             node("borg", Some(0), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("engines", Some(2), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("crew", Some(2), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("hardpoints", Some(0), vec![7], NodeKind::Null),
+            node("hp01", Some(6), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
         ]);
         let s = bake(&m, 16, 1).unwrap();
         // Only the 2x2 hull: it fills the sprite, so the bounds ignored the big nodes.
         assert!(at(&s, 8, 8) > 200 && at(&s, 2, 2) > 200);
+    }
+
+    /// A mesh directly under `damage` is part of the craft at all times.
+    #[test]
+    fn a_mesh_directly_under_the_damage_node_counts() {
+        let m = model(vec![
+            node("root", None, vec![1, 2], NodeKind::Null),
+            node("hull", Some(0), vec![], quad(-10.0, -10.0, 10.0, 0.0, "default")),
+            node("damage", Some(0), vec![3], NodeKind::Null),
+            node("bow", Some(2), vec![], quad(-2.0, 0.0, 2.0, 10.0, "default")),
+        ]);
+        let s = bake(&m, 32, 2).unwrap();
+        assert!(at(&s, 16, 6) > 200, "the bow is in the picture");
     }
 
     #[test]

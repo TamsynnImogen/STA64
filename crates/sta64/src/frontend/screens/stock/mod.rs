@@ -15,17 +15,12 @@
 //!   Launch writes [`StartGame`](super::StartGame) with the draft's `GameSetup`.
 //! - Texts: the mounted `label.map` key where there is one, else translated English.
 
-use bevy::math::Vec2;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 
 pub mod layout;
 mod main_menu;
-mod graphics;
 pub(super) mod a2_options;
 pub(super) mod fo_options;
-pub(crate) mod controls;
-pub use graphics::{GraphicsInfo, GraphicsPart};
 mod screens;
 #[cfg(test)]
 mod tests;
@@ -33,8 +28,14 @@ mod tests;
 mod gpu;
 
 pub use layout::{Grade, Region, Slot};
+use crate::ui::options::controls;
+#[cfg(test)]
+use crate::ui::options::graphics;
+use crate::ui::options::GraphicsInfo;
+#[cfg(test)]
+use crate::ui::shell_layout::StockBox;
 pub(crate) use screens::{CaptionBox, fit_captions};
-pub use screens::{Placed, SeatDrop, StockBoxNode, cap, options_body, preview_dots, spawn};
+pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, race_ids, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;
 #[cfg(test)]
@@ -58,32 +59,9 @@ pub fn covers(screen: Screen) -> bool {
     matches!(screen, Screen::Main | Screen::SinglePlayer | Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_))
 }
 
-/// The size of the box the stock screens are laid out in, logical px: the window
-/// divided by the UI scale, fitted ([`layout::fit_box`]).
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct StockBox(pub Vec2);
-
-impl Default for StockBox {
-    fn default() -> Self {
-        StockBox(Vec2::new(1440.0, 1080.0))
-    }
-}
-
-/// The in-game options panel's selected tab, kept across rebuilds.
-#[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct OptionsTab(pub usize);
-
 /// The seat dropdown that had keyboard focus when a choice rebuilt the screen.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct Refocus(pub Option<(usize, Col)>);
-
-pub(crate) fn track_tab(mut changes: MessageReader<crate::ui::theme::TabChanged>, mut tab: ResMut<OptionsTab>) {
-    for c in changes.read() {
-        if tab.0 != c.index {
-            tab.0 = c.index;
-        }
-    }
-}
 
 /// Give a rebuilt seat dropdown the focus its predecessor had.
 pub(super) fn restore_focus(mut want: ResMut<Refocus>, seats: Query<(Entity, &SeatDrop)>, mut focus: ResMut<crate::ui::theme::KitFocus>) {
@@ -91,15 +69,6 @@ pub(super) fn restore_focus(mut want: ResMut<Refocus>, seats: Query<(Entity, &Se
     if let Some((e, _)) = seats.iter().find(|(_, d)| d.row == row && d.col == col) {
         focus.0 = Some(e);
         want.0 = None;
-    }
-}
-
-pub(crate) fn track_box(window: Query<&Window, With<PrimaryWindow>>, scale: Option<Res<UiScale>>, mut out: ResMut<StockBox>) {
-    let Ok(w) = window.single() else { return };
-    let s = scale.map_or(1.0, |s| s.0).max(0.01);
-    let want = layout::fit_box(Vec2::new(w.width() / s, w.height() / s));
-    if want != Vec2::ZERO && out.0 != want {
-        out.0 = want;
     }
 }
 
@@ -117,7 +86,10 @@ pub(super) fn on_dropdowns(mut changes: MessageReader<DropdownChanged>, seats: Q
             }
             Col::Race => {
                 if draft.assault_lock(&data, row).is_some_and(|lock| lock.race.is_some()) { continue; }
-                let race = data.side_options(draft.map).get(c.index).cloned();
+                let race = match c.index.checked_sub(1) {
+                    Some(index) => data.races().get(index).cloned(),
+                    None => Some(super::data::RANDOM_SIDE.to_owned()),
+                };
                 if let (Some(id), Some(seat)) = (race, draft.seats.get_mut(row)) {
                     seat.race = id;
                 }
@@ -140,45 +112,16 @@ pub fn set_control(draft: &mut SetupDraft, row: usize, to: SeatControl) {
     draft.select_control(row, to);
 }
 
-/// Live display information. Device and backend selection belongs to renderer startup.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn read_graphics_info(
-    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
-    windows: Query<&bevy::window::OnMonitor, With<PrimaryWindow>>,
-    monitors: Query<&bevy::window::Monitor>,
-    quality: Option<Res<crate::render::quality::RenderQuality>>,
-    post: Option<Res<crate::render::post::PostFx>>,
-    mut info: ResMut<GraphicsInfo>,
-) {
-    let mut next = GraphicsInfo::default();
-    if let Some(adapter) = adapter {
-        next.adapter = adapter.name.clone();
-        next.renderer = format!("{:?}", adapter.backend);
-    }
-    if let Ok(on_monitor) = windows.single()
-        && let Ok(monitor) = monitors.get(on_monitor.0)
-    {
-            next.monitor = format!("{} - {} x {}", monitor.name.as_deref().unwrap_or("Current display"), monitor.physical_width, monitor.physical_height);
-    }
-    if let Some(q) = quality {
-        next.quality_active = true;
-        next.msaa = q.msaa;
-        next.shadows = q.shadows;
-    }
-    if let Some(fx) = post {
-        next.post_active = true;
-        next.bloom = fx.bloom;
-        next.post_aa = match fx.aa {
-            crate::render::post::Aa::Off => None,
-            crate::render::post::Aa::Fxaa => Some("FXAA".to_owned()),
-            crate::render::post::Aa::Smaa => Some("SMAA".to_owned()),
-        };
-    }
-    if *info != next { *info = next; }
+/// The shared Graphics page offers Team Colors where the mounted game has the option.
+pub(crate) fn offer_team_colors(data: Option<Res<ScreenData>>, mut info: ResMut<GraphicsInfo>) {
+    let team_colors = data.is_some_and(|d| crate::render::team_colour_option::offered(d.content.profile()));
+    if info.team_colors != team_colors { info.team_colors = team_colors; }
 }
 
-/// The reference uses checkbox marks over the scene, without filled button rows.
-#[allow(clippy::type_complexity)]
-pub(crate) fn paint_graphics_checks(mut checks: Query<&mut BackgroundColor, (With<crate::ui::theme::Checkbox>, Or<(With<crate::frontend::screens::view::SettingToggle>, With<crate::frontend::screens::view::WindowedMode>)>)>) {
-    for mut background in &mut checks { background.0 = Color::NONE; }
+pub(super) fn open_controls(mut commands: Commands) {
+    commands.insert_resource(controls::ControlsPageOpen);
+}
+
+pub(super) fn close_controls(mut commands: Commands) {
+    commands.remove_resource::<controls::ControlsPageOpen>();
 }

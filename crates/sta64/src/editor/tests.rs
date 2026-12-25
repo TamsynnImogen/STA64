@@ -14,7 +14,7 @@ pub(super) fn app() -> (App, EntityId) {
     app_with_content(sta_content::fake::db())
 }
 
-fn app_with_content(content: sta_content::ContentDb) -> (App, EntityId) {
+pub(super) fn app_with_content(content: sta_content::ContentDb) -> (App, EntityId) {
     let content = Arc::new(content);
     let setup = GameSetup {
         seed: 1,
@@ -41,7 +41,7 @@ fn app_with_content(content: sta_content::ContentDb) -> (App, EntityId) {
         .add_message::<ButtonClicked>()
         .add_message::<crate::ui::theme::DropdownChanged>()
         .add_message::<Notice>()
-        .add_message::<crate::game::flow::LeaveMatch>()
+        .add_message::<crate::shared::run::LeaveMatch>()
         .insert_resource(ContentRes(setup.content))
         .insert_resource(AnimClock::new(ClockMode::Wall, 0))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
@@ -263,7 +263,7 @@ fn palette_rows_are_left_aligned_text_and_remain_clickable() {
     }).unwrap();
     assert_eq!(node.justify_content, JustifyContent::FlexStart);
     assert_eq!(background.0, Color::NONE);
-    assert!(app.world().get::<crate::ui::theme::WidgetState>(row).is_none());
+    assert!(app.world().get::<crate::shared::widgets::WidgetState>(row).is_none());
 
     crate::ui::theme::click(app.world_mut(), row);
     app.update();
@@ -372,7 +372,7 @@ fn inspector_apply_is_atomic_and_undo_restores_both_world_and_map() {
     let bytes = sta_bzn::write::write(&map).unwrap();
     app.insert_resource(Document::new("bzn/test.bzn".into(), bytes, map).unwrap());
     app.insert_resource(AuthoredIds(BTreeMap::from([(id, 0)])));
-    app.init_resource::<crate::ui::hud::instance_names::InstanceNames>();
+    app.init_resource::<crate::shared::instance_names::InstanceNames>();
     hotkey(&mut app);
     app.world_mut().resource_mut::<Editing>().inspected = Some(id);
     app.update();
@@ -533,7 +533,7 @@ fn inspector_advanced_view_and_folds_preserve_pending_edits() {
     let mut dropdowns = world.query::<(Entity, &Dropdown)>();
     let (view, _) = dropdowns.iter(world).find(|(_, choice)| choice.value() == Some("Advanced")).unwrap();
     let fold = {
-        let mut captions = world.query::<(&ChildOf, &crate::ui::sprite_font::SpriteText)>();
+        let mut captions = world.query::<(&ChildOf, &crate::render::sprite_font::SpriteText)>();
         let (parent, _) = captions.iter(world).find(|(_, text)| text.text.eq_ignore_ascii_case("-  GameObject")).unwrap();
         parent.parent()
     };
@@ -597,7 +597,7 @@ fn inspector_shield_switch_preserves_authored_pools_on_reopen() {
     assert_eq!(shields[0], [Fixed::ZERO, Fixed::from_int(50)]);
 
     let (mut reopened, reopened_id) = spawn();
-    let mut names = crate::ui::hud::instance_names::InstanceNames::default();
+    let mut names = crate::shared::instance_names::InstanceNames::default();
     doc.restore_properties(&mut reopened, &BTreeMap::from([(reopened_id, index)]), &mut names, false).unwrap();
     assert_eq!(reopened.view().unit(reopened_id).unwrap().shields, shields);
 }
@@ -677,7 +677,7 @@ fn localized_editor_captions_do_not_become_instance_names() {
     }).unwrap();
     let def = sta_content::unit::unit_def("fx_cruiser", &odf, None, &mut Vec::new());
     let (mut app, id) = app_with_content(sta_content::ContentDb::builder().unit(def).build().unwrap());
-    app.insert_resource(crate::ui::i18n::Strings::from_game("de", "\"SHIP_KEY\", \"Kreuzer\""));
+    app.insert_resource(crate::shared::i18n::Strings::from_game("de", "\"SHIP_KEY\", \"Kreuzer\""));
     hotkey(&mut app);
     app.world_mut().resource_mut::<Editing>().palette.root = vec![palette::Entry {
         slot: 2, label: "fx_cruiser".into(),
@@ -686,19 +686,19 @@ fn localized_editor_captions_do_not_become_instance_names() {
     app.world_mut().resource_mut::<Selection>().0 = vec![id];
     app.update();
     let world = app.world_mut();
-    let mut texts = world.query::<&crate::ui::sprite_font::SpriteText>();
+    let mut texts = world.query::<&crate::render::sprite_font::SpriteText>();
     assert!(texts.iter(world).any(|t| t.text == "F3  Kreuzer"));
     assert!(texts.iter(world).any(|t| t.text == "Kreuzer"));
     let editing = world.resource::<Editing>();
     let link = world.resource::<SimLink>();
     let content = world.resource::<ContentRes>();
     assert_eq!(editing.caption(Some(&content.0), "unknown"), "unknown");
-    let rows = inspector::rows(id, link, Some(content), None, None, true, &editing.strings);
+    let rows = inspector::rows(id, link, Some(content), None, None, true, false, &editing.strings);
     assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Kreuzer");
     let inputs = BTreeMap::from([("name", "Kreuzer")]);
     let plan = inspector::plan(id, link, content, None, None, None, true, &inputs, false, &editing.strings).unwrap();
     assert!(plan.edit.name.is_none());
     let object = sta_bzn::MapObject { instance_name: "Aurora".into(), ..default() };
-    let rows = inspector::rows(id, link, Some(content), Some(&object), None, true, &editing.strings);
+    let rows = inspector::rows(id, link, Some(content), Some(&object), None, true, true, &editing.strings);
     assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Aurora");
 }

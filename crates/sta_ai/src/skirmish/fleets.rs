@@ -1,8 +1,9 @@
 //! The Armada II family computer player's fleets and strike forces (the fourth part of the
 //! strategic planner): they turn the goals the scheduler carries out ([`super::goals`]) into
 //! orders. Every rule here is read from the executable (stock Armada II), static, unless a line
-//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine (no patch site,
-//! static) and Roots changes a few constants and the explore order, as noted where they apply.
+//! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine but who defends (`send_defenders`) (no patch site,
+//! static) and Roots changes a few constants and the explore order, as noted where they apply,
+//! and takes a colony ship out of its fleet when it accepts a colonize order.
 //!
 //! In a seat that keeps a strategic planner (the Armada II family profiles on a map with bounds),
 //! the fleets replace the attack waves and the home defence of [`super::SkirmishController`]:
@@ -72,7 +73,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Controller as UnitController, Profile, UnitDef};
+use sta_content::{ContentDb, Controller as UnitController, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::command::{Command, Order};
@@ -81,6 +82,7 @@ use sta_sim::world::EntityKind;
 
 use super::goals::{Execution, product};
 use super::plan::GoalKind;
+use super::rules::{Tuning, has_the_hooks_planner_changes};
 use super::strategic_map::{AI_STEP_TICKS, ROOT_CLASS_VALUE};
 use super::{OrderKey, SkirmishController};
 
@@ -307,7 +309,7 @@ pub struct Fleets {
     /// In creation order.
     fleets: Vec<Fleet>,
     next_id: u32,
-    /// The last hit on each unit: when (game clock) and by whom.
+    /// The last enemy hit on each unit: when (game clock) and by whom.
     hits: BTreeMap<EntityId, (Tick, EntityId)>,
     /// Strike force members: special forces to the planner.
     strike_members: BTreeSet<EntityId>,
@@ -375,13 +377,12 @@ impl Fleets {
         self.fleets.len() - 1
     }
 
-    /// Note the hits of the last tick at game clock `clock`, and forget those older than any
-    /// window reads.
-    fn note_hits(&mut self, clock: Tick, events: &[SimEvent]) {
-        for e in events {
-            if let SimEvent::Hit { by, target, .. } = e {
-                self.hits.insert(*target, (clock, *by));
-            }
+    /// Note the hits of the last tick, which `view` closes, and forget those older than any window
+    /// reads. Only a registered hit by an enemy of the unit's owner counts ([`SimEvent::enemy_hit`]).
+    fn note_hits(&mut self, db: &ContentDb, view: &WorldView, events: &[SimEvent]) {
+        let clock = view.clock;
+        for (target, by) in events.iter().filter_map(|e| e.enemy_hit(Some(db), |target, by| enemies(view, target, by))) {
+            self.hits.insert(target, (clock, by));
         }
         self.hits.retain(|_, (t, _)| clock.saturating_sub(*t) < ATTACK_HIT_WINDOW);
     }
@@ -390,6 +391,12 @@ impl Fleets {
     fn under_attack(&self, unit: EntityId, clock: Tick, window: Tick) -> bool {
         self.hits.get(&unit).is_some_and(|&(t, _)| clock.saturating_sub(t) < window)
     }
+}
+
+/// Whether `by`'s owner is an enemy of `target`'s; `None` when one of them is gone.
+pub(super) fn enemies(view: &WorldView, target: EntityId, by: EntityId) -> Option<bool> {
+    let (t, a) = view.unit(target).zip(view.unit(by))?;
+    Some(view.player(t.owner).is_some_and(|p| p.relations.contains(&(a.owner, Relation::Enemy))))
 }
 
 /// An order a fleet gives.
@@ -411,7 +418,7 @@ struct Step<'a> {
     /// Units the seat's team sees.
     seen: BTreeSet<EntityId>,
     orders: &'a BTreeMap<EntityId, OrderKey>,
-    roots: bool,
+    tuning: Tuning,
     rng: &'a mut u64,
     acts: Vec<Act>,
 }
@@ -549,7 +556,7 @@ fn power(def: &UnitDef) -> Fixed {
 // --- the stage machines ---
 
 fn attack_fleet(fleet: &mut Fleet, fleets: &Fleets, s: &mut Step) {
-    let wait = if s.roots { ROOTS_ATTACK_RALLY_WAIT } else { ATTACK_RALLY_WAIT };
+    let wait = if s.tuning == Tuning::Roots { ROOTS_ATTACK_RALLY_WAIT } else { ATTACK_RALLY_WAIT };
     match fleet.stage {
         Stage::Idle => {
             if fleet.dest.is_some() {
@@ -698,7 +705,8 @@ fn defend(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], protect: &
     }
 }
 
-/// Send `defenders` after `victim`'s last attacker: a live craft that is no starbase and an enemy.
+/// Send `defenders` after `victim`'s last attacker: a live craft that is no starbase and shows an
+/// enemy owner (read from the executable, static).
 /// Within [`DEFENDERS_GUARD`] of sending them for the same victim nothing new goes (but the victim
 /// counts as answered).
 fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], victim: EntityId, s: &mut Step) -> bool {
@@ -712,10 +720,10 @@ fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], vi
         return true;
     }
     fleet.defended = Some((victim, s.clock));
-    if !s.enemy(a.owner) {
+    if !s.enemy(s.view.perceived_owner(attacker).unwrap_or(a.owner)) {
         return true;
     }
-    let hooks = s.db.profile().has_fo_hook();
+    let hooks = has_the_hooks_planner_changes(s.db.profile());
     let units: Vec<EntityId> = defenders.iter().copied().filter(|&d| {
         s.view.unit(d).is_some_and(|u| {
             !u.flags.contains(UnitFlags::DYING)
@@ -755,7 +763,7 @@ fn explore_fleet(fleet: &mut Fleet, s: &mut Step) {
             }
         }
         _ => {
-            let key = if s.roots { OrderKey::SearchAndDestroy } else { OrderKey::Scout };
+            let key = if s.tuning == Tuning::Roots { OrderKey::SearchAndDestroy } else { OrderKey::Scout };
             let idle: Vec<EntityId> = fleet.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&key)).collect();
             scout(idle, s);
         }
@@ -779,7 +787,7 @@ fn with_units(order: Order, units: Vec<EntityId>) -> Order {
 /// Send `units` scouting; Roots: searching and destroying (read from the Roots executable,
 /// static).
 fn scout(units: Vec<EntityId>, s: &mut Step) {
-    if s.roots {
+    if s.tuning == Tuning::Roots {
         s.act(units.clone(), Order::SearchAndDestroy { units }, Some(OrderKey::SearchAndDestroy));
     } else {
         s.act(units.clone(), Order::Scout { units }, Some(OrderKey::Scout));
@@ -788,7 +796,7 @@ fn scout(units: Vec<EntityId>, s: &mut Step) {
 
 fn siege_fleet(fleet: &mut Fleet, fleets: &Fleets, s: &mut Step) {
     let Some(dest) = fleet.dest else { return };
-    let (max_time, max_distance) = if s.roots {
+    let (max_time, max_distance) = if s.tuning == Tuning::Roots {
         (ROOTS_SIEGE_MAX_RALLY_TIME, ROOTS_SIEGE_MAX_RALLY_DISTANCE)
     } else {
         (SIEGE_MAX_RALLY_TIME, SIEGE_MAX_RALLY_DISTANCE)
@@ -845,9 +853,10 @@ fn rally_siege(fleet: &mut Fleet, dest: Vec3, s: &mut Step) {
 /// The enemy stations (starbase classes) in the square of the rally distance plus
 /// [`SIEGE_TURRET_BUFFER`] around the rally point, nearest the rally point first, every recheck
 /// time or when `force`d. The engines' two round tests compare a distance with a squared radius
-/// and so pass everything the square holds (bug-compatible).
+/// and so pass everything the square holds (bug-compatible). They ask the station's real owner, so a
+/// disguise does not spare it (read from the executable, static).
 fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
-    let recheck = if s.roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
+    let recheck = if s.tuning == Tuning::Roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
     if !force && s.clock.saturating_sub(fleet.listed_at) < recheck {
         return;
     }
@@ -930,8 +939,8 @@ impl SkirmishController {
         let me = view.player(self.cfg.player)?;
         let fleets = self.fleets.as_mut()?;
         let map = self.cfg.map.as_ref()?;
-        // The plain band whatever the match's map depth (the controller is not told it yet; the simulation clamps to the depth's band).
-        let (floor, ceiling) = self.cfg.content.rules().overview.combat_height_band(sta_content::MapDepth::Normal);
+        // The band of the match's map depth, as the simulation clamps to it (the view carries the depth the match counts).
+        let (floor, ceiling) = self.cfg.content.rules().overview.combat_height_band(view.attrs.map_depth);
         let (mut min, mut max) = map.bounds;
         min.y = min.y.max(floor);
         max.y = max.y.min(ceiling).max(min.y);
@@ -945,7 +954,7 @@ impl SkirmishController {
             bounds: (min, max),
             seen: view.visible_to(seat).into_iter().map(|u| u.id).collect(),
             orders: &self.orders,
-            roots: self.cfg.content.profile() == Profile::Fo4,
+            tuning: Tuning::of(self.cfg.content.profile()),
             rng: &mut self.rng,
             acts: Vec::new(),
         };
@@ -964,7 +973,22 @@ impl SkirmishController {
     pub(crate) fn observe_fleets(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let seat = self.cfg.player;
         let Some(fleets) = self.fleets.as_mut() else { return };
-        fleets.note_hits(view.clock, events);
+        fleets.note_hits(&self.cfg.content, view, events);
+        // Roots: a craft running the colony ship controller leaves its AI fleet when it takes a
+        // colonize order, from whoever gave it. Stock and the Fleet Operations engines keep it in
+        // the fleet (read from the executables, static). STA64 keeps a strike-force member's mark
+        // (whether the engine's mark is more than the fleet was not read; interim).
+        if Tuning::of(self.cfg.content.profile()) == Tuning::Roots {
+            for e in events {
+                let SimEvent::Ordered { units, kind: sta_sim::OrderedKind::Colonize, .. } = e else { continue };
+                for &id in units {
+                    let colony_ship = view.unit(id).and_then(|u| self.cfg.content.unit(u.def)).is_some_and(|d| d.controller == Some(UnitController::ColonyShip));
+                    if colony_ship {
+                        fleets.leave(id);
+                    }
+                }
+            }
+        }
         // A ship of an explore fleet whose move the game gave up on (no way there) counts a
         // failure at the fleet's destination: the engines count one where an explore-goal craft
         // finds no path. STA64's signal is its stuck-order watch (interim).

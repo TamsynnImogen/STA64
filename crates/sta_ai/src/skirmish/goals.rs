@@ -1090,8 +1090,8 @@ fn arrival(db: &sta_content::ContentDb, key: sta_core::ContentKey) -> Option<Arr
 impl SkirmishController {
     /// The planner's upkeep for the tick `view` closes, whatever the seat's strategy does: the
     /// strategic map's, and the agents and escort goals of the seat's new units.
-    pub(crate) fn observe_planner(&mut self, view: &WorldView, events: &[sta_sim::SimEvent]) {
-        self.observe_strategic_map(view, events);
+    pub(crate) fn observe_planner(&mut self, view: &WorldView, events: &[sta_sim::SimEvent], out: &mut Vec<sta_sim::command::Command>) {
+        self.observe_strategic_map(view, events, out);
         let Some(goals) = self.goals.as_mut() else { return };
         let (db, seat) = (&self.cfg.content, self.cfg.player);
         let from = view.units.partition_point(|u| u.id <= goals.newest());

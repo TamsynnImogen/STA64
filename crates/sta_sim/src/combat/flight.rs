@@ -1,8 +1,10 @@
 //! The flight of a torpedo under `ordnance_flight` (issue #1068, stock Armada II).
 //!
-//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`]) whose ordnance names a
-//! `lifeSpan` is flown as the original flies it, instead of homing on its target's current
-//! position every tick:
+//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`], in the Armada II family the
+//! engine's plain [`sta_content::weapon::MISSILE_CLASS`], and under the Fleet Operations profiles the
+//! hooks' [`sta_content::weapon::UNI_TORPEDO_CLASS`], which run the same stock missile routine: read
+//! from the executable and the hooks, static) whose ordnance names a `lifeSpan` is flown
+//! as the original flies it, instead of homing on its target's current position every tick:
 //!
 //! - It has a life, `lifeSpan`, counted from the tick it was fired. On the tick the life has
 //!   run out it vanishes with no effect and no hit event (measured, repeated; the exact tick
@@ -100,12 +102,17 @@ pub fn flies(profile: Profile, features: &Features, w: &WeaponDef) -> bool {
 /// engines, which keep it unpatched (read from the executable and the hook, static). They take
 /// the stock default life, the 3D launch and flight, and drop a target that turns hidden.
 pub(super) fn stock(profile: Profile) -> bool {
-    profile == Profile::Sta1Classic || profile.is_armada2()
+    match profile {
+        // Read from the executables and the hooks, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours.
+        Profile::Native => false,
+    }
 }
 
 /// The shot's life in ticks. Other profiles keep the authored positive-life rule.
 pub(super) fn life_ticks(profile: Profile, features: &Features, w: &WeaponDef) -> Option<u64> {
-    if !features.ordnance_flight || w.kind != WeaponKind::Projectile || !sta_content::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
+    if !features.ordnance_flight || w.kind != WeaponKind::Projectile || !sta_content::weapon::flies_as_torpedo(profile, &w.class.0) {
         return None;
     }
     let life = if stock(profile) {
@@ -164,7 +171,14 @@ pub(super) fn adopt(profile: Profile, features: &Features, w: &WeaponDef, from: 
 
 /// Cannon aim corrects for the component of target velocity across its line of sight.
 fn lead(at: Vec3, target: &Entity, speed: Fixed) -> Vec3 {
-    let difference_to_target = difference(target.pos, at);
+    lead_to(at, target.pos, target, speed)
+}
+
+/// The engine's lead for a shot at `at` flying at `speed` toward `goal` on `target`: the course to `goal` turned by the
+/// part of the target's velocity across it (read from the executable, static; the torpedo launch and the micro drain's
+/// every-tick aim share the routine).
+pub(crate) fn lead_to(at: Vec3, goal: Vec3, target: &Entity, speed: Fixed) -> Vec3 {
+    let difference_to_target = difference(goal, at);
     let distance = length(difference_to_target);
     let epsilon = Fixed::from_f64(0.001);
     if distance < epsilon {
@@ -247,10 +261,13 @@ fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDe
                 heading = steer(heading, aim, limit.clamp(Fixed::ZERO, tangent));
             } else {
                 heading = aim;
-                let shields_up = if db.profile() == Profile::Sta1Classic {
-                    t.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO
-                } else {
-                    t.shields.now[0] > Fixed::ZERO
+                let shields_up = match db.profile() {
+                    // Its one health pool stands in for the shields; that the shot asks for it is not established.
+                    Profile::Sta1Classic => t.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO,
+                    // Not established for the shot either.
+                    Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => t.shields.now[0] > Fixed::ZERO,
+                    // Not reached: no torpedo of Native flies here (`stock`).
+                    Profile::Native => t.shields.now[0] > Fixed::ZERO,
                 };
                 if shields_up && weapon.base.ignore_shield != Some(true)
                     && let Some(shape) = super::ordnance_motion::shield_hit_shape(db, t.def)
@@ -287,6 +304,6 @@ fn turn(heading: (Fixed, Fixed), dir: (Fixed, Fixed), max: Fixed) -> (Fixed, Fix
 /// The target of a shot as the flight sees it: present, including a dying
 /// craft, with phase cloak and a unit ordnance passes through
 /// ([`crate::specials::Specials::passes_ordnance`]) excluded. The weapons step handles nebula cover.
-pub(super) fn valid<'a>(units: &'a Entities, specials: &crate::specials::Specials, db: &ContentDb, id: EntityId) -> Option<&'a Entity> {
+pub(crate) fn valid<'a>(units: &'a Entities, specials: &crate::specials::Specials, db: &ContentDb, id: EntityId) -> Option<&'a Entity> {
     units.get(id).filter(|u| u.hull[1] > Fixed::ZERO && !specials.phased(db, u) && !specials.passes_ordnance(u.id))
 }

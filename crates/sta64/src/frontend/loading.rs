@@ -49,24 +49,28 @@ use std::f32::consts::TAU;
 
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{ComputedUiRenderTargetInfo, UiSystems, UiTargetCamera};
 use bevy::window::PrimaryWindow;
 use sta_bench::marks::{Mark, Val as MarkVal};
 use sta_content::MapDef;
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use super::loading_stock::{self, StockLoadScreen, StockPlan};
-use crate::ui::i18n::{Strings, tr};
-use crate::ui::gui_sprites::{GuiImage, GuiImageSource};
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use super::loading_stock::{self, LogoQuad, StockLoadScreen, StockPlan};
+use crate::shared::i18n::{Strings, tr};
+use crate::render::gui_sprites::{GuiImage, GuiImageSource};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::render::model_scene::{self, SpawnCtx};
 use crate::render::textures::{Loader, TextureCache};
 use crate::ui::theme::{Fill, ProgressBar, Theme, ThemePlugin, mix};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
+
+use crate::shared::camera::{LoadingCamera, StillCamera};
 
 // ---------------------------------------------------------------------------
 // The load as stages
@@ -396,9 +400,6 @@ type ScreenParts = Or<(With<LoadingRoot>, With<LoadingCamera>, With<LoadingSky>)
 pub const LOADING_LAYER: usize = 29;
 
 #[derive(Component)]
-pub(crate) struct LoadingCamera;
-
-#[derive(Component)]
 pub(super) struct BriefingCamera;
 
 #[derive(Component)]
@@ -461,7 +462,6 @@ impl Plugin for LoadingPlugin {
                     fit_scale,
                     update_screen,
                     update_stock_bar,
-                    fit_stock_box,
                     turn_sky,
                     tick_progress,
                     log_marks,
@@ -470,7 +470,10 @@ impl Plugin for LoadingPlugin {
                     .in_set(GameSet::Ui)
                     .in_set(LoadingScreen)
                     .after(crate::ui::profile::ProfileSync),
-            );
+            )
+            // Once the size and scale drawn at are known, before they are laid out: the picture
+            // follows a resize in the same frame.
+            .add_systems(PostUpdate, place_stock_picture.after(UiSystems::Propagate).before(UiSystems::Content));
     }
 }
 
@@ -731,7 +734,7 @@ fn show_screen(
         && let (Some(v), Some(imgs)) = (vfs.as_deref(), images.as_deref_mut())
     {
         let mut loader = Loader { vfs: &v.0, cache: cache.as_deref_mut().unwrap_or(&mut fallback_cache), images: imgs, formats };
-        logo = plan.quads.iter().filter_map(|q| Some((q.rect, loader.colour(&q.texture, false)?))).collect();
+        logo = plan.quads.iter().filter_map(|q| Some((q.clone(), loader.picture_tile(&q.texture)?))).collect();
         if logo.len() != plan.quads.len() {
             logo.clear(); // part of a picture is worse than the screen's own backdrop
         }
@@ -752,20 +755,28 @@ fn show_screen(
     if let Some(image) = &target.0 {
         cam.insert(RenderTarget::from(image.clone()));
     }
+    if !logo.is_empty() {
+        let view = PerspectiveProjection { fov: loading_stock::PICTURE_FOV, ..default() };
+        // The stock look shows textures untouched, as the map cameras do.
+        cam.insert((StillCamera, Projection::Perspective(view), Tonemapping::None, DebandDither::Disabled));
+    }
     if briefing.is_some() {
         cam.insert(BriefingCamera);
     }
     let cam = cam.id();
 
-    // The map's sky, six faces about the camera, when the install has them.
+    // The content's own screen has a sky of its own; else the map's, six faces about the camera,
+    // when the install has them.
     let mut faces = 0;
-    if logo.is_empty()
-        && let (Some(vfs), Some(mut meshes), Some(mut materials), Some(mut images)) = (vfs, meshes, materials, images)
-    {
+    if let (Some(vfs), Some(mut meshes), Some(mut materials), Some(mut images)) = (vfs, meshes, materials, images) {
+        if !logo.is_empty() {
+            let cache = cache.as_deref_mut().unwrap_or(&mut fallback_cache);
+            spawn_stock_sky(&mut commands, &mut meshes, &mut materials, Loader { vfs: &vfs.0, cache, images: &mut images, formats });
+        }
         let background = briefing.and_then(|d| d.sky()).unwrap_or(&info.background);
         let prefix = background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
         let has = |n: &str| sta_assets::find_texture(&vfs.0, n).is_some();
-        if !prefix.is_empty() && (has(&format!("{prefix}0")) || has(&format!("{prefix}.1"))) {
+        if logo.is_empty() && !prefix.is_empty() && (has(&format!("{prefix}0")) || has(&format!("{prefix}.1"))) {
             let sky = commands.spawn((LoadingSky, Transform::from_scale(Vec3::splat(5.0)), Visibility::default())).id();
             let cache = cache.as_deref_mut().unwrap_or(&mut fallback_cache);
             let mut loader = Loader { vfs: &vfs.0, cache, images: &mut images, formats };
@@ -797,33 +808,63 @@ fn show_screen(
     });
 }
 
-/// The logo model's quads, in a 4:3 box centred on black (the box is fitted by [`fit_stock_box`]).
-fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[([f32; 4], Handle<Image>)]) {
-    p.spawn((fill_node(), BackgroundColor(Color::BLACK), Pickable::IGNORE));
-    p.spawn((StockPictureBox, fill_node(), Pickable::IGNORE)).with_children(|b| {
-        for ([x, y, w, h], image) in logo {
-            b.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(x * 100.0),
-                    top: Val::Percent(y * 100.0),
-                    width: Val::Percent(w * 100.0),
-                    height: Val::Percent(h * 100.0),
-                    ..default()
-                },
-                ImageNode::new(image.clone()),
-                Pickable::IGNORE,
-            ));
+/// The sky about the camera that shows beside the logo model in a wide window. Without the model, or
+/// without a texture it names (it would be drawn white), the camera's black stays.
+fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, textures: Loader<'_>) {
+    let model = match loading_stock::sky_model(textures.vfs) {
+        Ok(Some(model)) => model,
+        Ok(None) => return,
+        Err(e) => {
+            warn!("loading screen: {e}");
+            return;
         }
-    });
+    };
+    let sky = commands.spawn((LoadingSky, Transform::from_scale(Vec3::splat(5.0)), Visibility::default())).id();
+    let stats = model_scene::spawn(
+        &mut SpawnCtx {
+            commands: &mut *commands,
+            meshes,
+            materials,
+            textures,
+            team: Color::WHITE,
+            borg: false,
+            sprites: &Default::default(),
+            damage: model_scene::DamageNodes::LeftOut,
+            normal_maps: false,
+            parts: None,
+            model_key: String::new(),
+            unlit: true,
+            scale: 1.0,
+            diffuse_tint: false,
+        },
+        &model,
+        sky,
+    );
+    if !stats.missing_textures.is_empty() {
+        warn!("loading screen: no sky, its textures are missing: {}", stats.missing_textures.join(", "));
+        commands.entity(sky).despawn();
+    }
 }
 
-/// The stock look's bar and tip, placed in fractions of the window.
+/// The logo model's quads, placed by [`place_stock_picture`].
+fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[(LogoQuad, Handle<Image>)]) {
+    for (quad, image) in logo {
+        p.spawn((
+            StockPictureTile(quad.clone()),
+            Node { position_type: PositionType::Absolute, ..default() },
+            // Each texture fills its quad; the default mode would keep the texture's own shape.
+            ImageNode { image: image.clone(), image_mode: NodeImageMode::Stretch, ..default() },
+            Pickable::IGNORE,
+        ));
+    }
+}
+
 /// The window's size in pixels; a 16:9 stand-in where there is no window (a headless run).
 fn window_px(window: Option<&Window>) -> [f32; 2] {
     window.map_or([16.0, 9.0], |w| [w.width().max(1.0), w.height().max(1.0)])
 }
 
+/// The stock look's bar and tip, placed in fractions of the window.
 fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, plan: &StockPlan, tip: Option<(String, Option<String>)>, fraction: f32, window: [f32; 2]) {
     let pct = |v: f32| Val::Percent(v * 100.0);
     if let Some((words, sprite)) = tip {
@@ -854,18 +895,21 @@ fn stock_fill_node([x, y, w, h]: [f32; 4]) -> Node {
     Node { position_type: PositionType::Absolute, left: pct(x), top: pct(y), width: pct(w), height: pct(h), ..default() }
 }
 
-/// The picture box is 4:3, contained in the window and centred; the bars are the black behind it.
+/// One tile of the stock look's picture.
 #[derive(Component)]
-struct StockPictureBox;
+struct StockPictureTile(LogoQuad);
 
-fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes: Query<&mut Node, With<StockPictureBox>>) {
-    let size = window.map_or(Vec2::new(16.0, 9.0), |w| Vec2::new(w.width(), w.height()));
-    let [x, y, w, h] = super::screens::stock::layout::contain_fit(size, loading_stock::PICTURE_ASPECT);
-    let pct = |v: f32| Val::Percent(v * 100.0);
-    for mut n in &mut boxes {
-        let (left, top, width, height) = (pct(x), pct(y), pct(w), pct(h));
-        if (n.left, n.top, n.width, n.height) != (left, top, width, height) {
-            (n.left, n.top, n.width, n.height) = (left, top, width, height);
+/// Put the tiles on the whole pixels [`LogoQuad::pixels`] gives for what the screen is drawn on,
+/// whatever its scale factor and the UI's scale (`Val::Px` is multiplied by both).
+fn place_stock_picture(mut tiles: Query<(&StockPictureTile, &ComputedUiRenderTargetInfo, &mut Node)>) {
+    for (tile, target, mut node) in &mut tiles {
+        let size = target.physical_size().as_vec2();
+        if size.min_element() <= 0.0 || target.scale_factor() <= 0.0 {
+            continue;
+        }
+        let [left, top, width, height] = tile.0.pixels(size.to_array()).map(|v| Val::Px(v / target.scale_factor()));
+        if (node.left, node.top, node.width, node.height) != (left, top, width, height) {
+            (node.left, node.top, node.width, node.height) = (left, top, width, height);
         }
     }
 }
@@ -873,11 +917,14 @@ fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes
 /// The stock bar's fill and colour follow the progress.
 fn update_stock_bar(
     progress: Res<LoadProgress>, stock: Res<StockLoadScreen>, window: Option<Single<&Window, With<PrimaryWindow>>>,
-    mut fill: Query<(&mut Node, &mut BackgroundColor), With<StockBarFill>>,
+    mut fill: Query<(&mut Node, &mut BackgroundColor, &ComputedUiRenderTargetInfo), With<StockBarFill>>,
 ) {
     let Some(plan) = &stock.plan else { return };
-    for (mut node, mut color) in &mut fill {
-        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction(), window_px(window.as_deref().map(|w| &**w))));
+    for (mut node, mut color, target) in &mut fill {
+        // A frame run has no window; what the screen is drawn on is known from its second frame.
+        let size = target.physical_size().as_vec2();
+        let size = if size.min_element() > 0.0 { size.to_array() } else { window_px(window.as_deref().map(|w| &**w)) };
+        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction(), size));
         if (node.left, node.top, node.width, node.height) != (want.left, want.top, want.width, want.height) {
             (node.left, node.top, node.width, node.height) = (want.left, want.top, want.width, want.height);
         }
@@ -888,9 +935,9 @@ fn update_stock_bar(
 /// Put the sky's faces on the screen's own render layer, so no other camera draws
 /// them (the layer is set here, not propagated: the map plugin owns the
 /// propagation plugin).
-fn layer_sky(mut commands: Commands, sky: Query<&Children, With<LoadingSky>>, layered: Query<(), With<RenderLayers>>) {
-    for kids in &sky {
-        for k in kids.iter() {
+fn layer_sky(mut commands: Commands, sky: Query<Entity, With<LoadingSky>>, children: Query<&Children>, layered: Query<(), With<RenderLayers>>) {
+    for sky in &sky {
+        for k in children.iter_descendants(sky) {
             if !layered.contains(k) {
                 commands.entity(k).insert(RenderLayers::layer(LOADING_LAYER));
             }
@@ -1013,7 +1060,7 @@ fn update_screen(
 
 /// The sky turns slowly about the camera: a full turn in about three minutes.
 fn turn_sky(
-    clock: Option<Res<AnimClock>>, time: Res<Time>, mut camera: Query<&mut Transform, With<LoadingCamera>>,
+    clock: Option<Res<AnimClock>>, time: Res<Time>, mut camera: Query<&mut Transform, (With<LoadingCamera>, Without<StillCamera>)>,
     deployment: Option<Res<super::deployment::Deployment>>,
 ) {
     if deployment.is_some_and(|d| d.show_scene()) {
@@ -1056,6 +1103,10 @@ fn parse_script(at: &str) -> Option<Vec<LoadReport>> {
 /// `two_bases()` map, and a scripted load ([`frame_script`]). The sky's faces
 /// come from the directory `STA64_UI_LOADING_SKY` names (a data directory with
 /// `textures/<sky>0..5.png`), else the gradient and stars stand in.
+///
+/// With `--install-root` (and `--mod`) the interface profile comes from the mounted content as in
+/// the game, so content with a loading screen of its own shows that; `STA64_UI_LOADING_SEED=<n>`
+/// picks another of its tips (the same one every time for one number).
 pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32)) {
     let map = sta_content::fake::two_bases();
     let mut info = LoadInfo::from_map(&map);
@@ -1071,12 +1122,20 @@ pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32))
             Err(e) => eprintln!("loading sky: {e}"),
         }
     }
+    if std::env::var_os("STA64_UI_LOADING_SKY").is_none() {
+        // The sky fixture is no game's content: it keeps STA64's own look.
+        app.add_plugins(crate::ui::profile::UiProfilePlugin);
+    }
     let script = frame_script();
+    let seed = std::env::var("STA64_UI_LOADING_SEED").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
     app.insert_resource(UiScale(size.1 as f32 / layout::SCREEN_H))
         .insert_resource(LoadingConfig { fit_scale: false, log: true })
         .insert_resource(LoadingTarget(Some(target)))
         .insert_resource(info)
+        .insert_resource(StockLoadScreen { seed: Some(seed), ..default() })
+        .init_resource::<crate::render::gui_sprites::GuiSprites>()
         .add_plugins(LoadingPlugin)
+        .add_systems(Update, crate::render::gui_sprites::paint.in_set(GameSet::Ui).after(LoadingScreen).after(crate::ui::theme::WidgetPaint))
         .add_systems(
             Update,
             (move |mut reports: MessageWriter<LoadReport>, mut sent: Local<bool>| {
@@ -1091,6 +1150,8 @@ pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32))
         );
 }
 
+#[cfg(test)]
+mod stock_layout_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1270,7 +1331,7 @@ mod tests {
         app.update();
         let old_root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();
         let progress = app.world().resource::<LoadProgress>().fraction();
-        let stock = crate::ui::profile::UiProfile::FleetOps.theme();
+        let stock = crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::FleetOps);
         *app.world_mut().resource_mut::<Theme>() = stock.clone();
         app.update();
         let root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();
@@ -1318,7 +1379,7 @@ mod tests {
 
     #[test]
     fn the_stock_look_draws_the_contents_bar_and_tip_and_holds_its_delay() {
-        let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n"), ("Dynamic_Localized_Strings.h", "\"INVENTED_TIP\", \"Invented advice\"")], UiProfile::FleetOps);
+        let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n"), ("Dynamic_Localized_Strings.h", "\"INVENTED_TIP\", \"Invented advice\"")], crate::shared::ui_profile::UiProfile::FleetOps);
         app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
         app.update();
         assert_eq!(count::<StockBarFill>(&mut app), 1);
@@ -1342,7 +1403,7 @@ mod tests {
     #[test]
     fn the_hold_is_real_time_at_any_frame_rate() {
         for fps in [30.0f64, 60.0, 144.0] {
-            let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps);
+            let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], crate::shared::ui_profile::UiProfile::FleetOps);
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / fps)));
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();
@@ -1370,7 +1431,7 @@ mod tests {
     #[test]
     fn an_armada_profile_ignores_a_mounted_loading_screen_file() {
         for info in ["[Mod]\nProfile=sta2\n", "[Mod]\nProfile=sta1\n"] {
-            let (mut app, root) = stock_app_as(&[("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Armada2, info);
+            let (mut app, root) = stock_app_as(&[("odf/system/loadscreen.odf", STOCK_ODF)], crate::shared::ui_profile::UiProfile::Armada2, info);
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();
             assert_eq!(count::<StockBarFill>(&mut app), 0, "{info}");
@@ -1381,7 +1442,7 @@ mod tests {
 
     #[test]
     fn without_the_odf_or_on_the_native_look_the_screen_is_unchanged() {
-        for (files, profile) in [(vec![("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps), (vec![("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Lcars)] {
+        for (files, profile) in [(vec![("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], crate::shared::ui_profile::UiProfile::FleetOps), (vec![("odf/system/loadscreen.odf", STOCK_ODF)], crate::shared::ui_profile::UiProfile::Lcars)] {
             let (mut app, root) = stock_app(&files, profile);
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();

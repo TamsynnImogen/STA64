@@ -52,10 +52,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use crate::repair::dock::DockMotion;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3, TICK_HZ};
 
+use self::rules::{FreighterRules, FreighterWork, MiningYield};
 use crate::command::{Edit, TeamOp};
 use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv, Table};
@@ -70,12 +71,15 @@ pub(crate) use ai_priority::PlanRows;
 pub(crate) mod dock;
 mod freight_rules;
 mod node_choice;
-pub(crate) use node_choice::{ChoiceWorld, picks_in_step};
+pub(crate) use node_choice::{ChoiceWorld, ThreatGrid, picks_in_step, sat_add, threat_value, threatening};
 mod orbital;
 mod passive;
 mod crew;
 mod personnel;
 mod remembered;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
 pub(crate) use remembered::{carried_slot, is_drop_off_target, offers_drop_off};
 pub mod recycle;
 #[cfg(test)]
@@ -160,13 +164,14 @@ const NODE_DEFAULT_RATE: i32 = 10;
 /// Whether an empty freighter of `def` whose last resource was `res` keeps an idle record for it
 /// ([`Economy::end_empty`]).
 fn keeps_carried(db: &ContentDb, def: ContentKey, res: u8) -> bool {
-    db.profile().is_armada2() && res != script_world::default_slot(db, def)
+    FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter && res != script_world::default_slot(db, def)
 }
 
 /// Whether an empty idle record keeps its node: the Armada II family, while the node is a live
 /// resource node ([`Economy::cancel_keeping_node`]).
 fn keeps_node(db: &ContentDb, units: &Entities, m: &Miner) -> bool {
-    db.profile().is_armada2() && m.node != EntityId::NONE
+    FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter
+        && m.node != EntityId::NONE
         && units.get(m.node).is_some_and(|n| n.kind == EntityKind::Resource
             && !n.flags.contains(crate::view::UnitFlags::DYING)
             && db.unit(n.def).is_none_or(EntityKind::mineable_def))
@@ -232,11 +237,13 @@ fn carriable_slot(db: &ContentDb, miner: &sta_content::UnitDef, node_def: Conten
 /// freighter's race `miningRateModifier` (`modifier`; absent: 1) times the campaign difficulty
 /// factor of its owner (`difficulty`; [`beam_window`]); otherwise the freighter's own rate (Native)
 /// or 15.
-fn mining_rate(db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fixed>, difficulty: Option<Fixed>) -> Fixed {
-    if !db.profile().is_armada2() {
-        return cfg.rate;
+fn mining_rate(mining: MiningYield, db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fixed>, difficulty: Option<Fixed>) -> Fixed {
+    match mining {
+        MiningYield::FreighterRateEveryTick => cfg.rate,
+        MiningYield::NodeRatePerBeamShot => {
+            per_tick(orbital::product(node_rate(db, node), difficulty.unwrap_or(Fixed::ONE), modifier.unwrap_or(Fixed::ONE)))
+        }
     }
-    per_tick(orbital::product(node_rate(db, node), difficulty.unwrap_or(Fixed::ONE), modifier.unwrap_or(Fixed::ONE)))
 }
 
 /// The node's `miningRate` per second (absent: the engine's default, read from the executable,
@@ -256,11 +263,13 @@ fn node_rate(db: &ContentDb, node: ContentKey) -> Fixed {
 fn node_trickle(db: &ContentDb, def: ContentKey, infinite: bool) -> Option<(Fixed, Fixed)> {
     let d = db.unit(def)?;
     let n = d.node_income?;
-    if db.profile().is_armada2() {
-        return Some((n.trickle_amount?, n.trickle_fraction.unwrap_or(Fixed::ZERO)));
+    match MiningYield::of(db.profile()) {
+        MiningYield::NodeRatePerBeamShot => Some((n.trickle_amount?, n.trickle_fraction.unwrap_or(Fixed::ZERO))),
+        MiningYield::FreighterRateEveryTick => {
+            let (floor, fraction) = (n.trickle_amount?, n.trickle_fraction?);
+            (d.class.0 == "planet" && floor > Fixed::ZERO && !infinite).then_some((floor, fraction))
+        }
     }
-    let (floor, fraction) = (n.trickle_amount?, n.trickle_fraction?);
-    (d.class.0 == "planet" && floor > Fixed::ZERO && !infinite).then_some((floor, fraction))
 }
 
 /// One mining step on a node holding `left` at `rate` (per tick), `limit` the most the miner can
@@ -292,8 +301,13 @@ fn full(capacity: Fixed, cargo: Fixed) -> bool {
 
 /// Whether the node's data says it never depletes (`infinite`).
 fn is_infinite(db: &ContentDb, def: ContentKey) -> bool {
+    // Read from every game's executable or hook, static; Native ours.
+    let moon_header_counts = match db.profile() {
+        Profile::Sta1Classic => true,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+    };
     db.unit(def).is_some_and(|d| {
-        db.profile() == sta_content::Profile::Sta1Classic && d.a1_infinite_moon
+        moon_header_counts && d.a1_infinite_moon
             || d.node_income.and_then(|n| n.infinite) == Some(true)
     })
 }
@@ -444,9 +458,12 @@ pub struct Economy {
     /// The computer seats' build-cost handicaps ([`crate::ai_handicap`]), ascending seat. Saved,
     /// and hashed once any exists.
     ai_cost: crate::ai_handicap::Rows,
+    /// The match's unit cost modifier ([`crate::ai_handicap::unit_cost`]), `f32` bits; `None` for
+    /// one. Saved, and hashed when set.
+    unit_cost: Option<u32>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
-    /// there. Empty between steps, not part of the state.
-    announce: Vec<EntityId>,
+    /// there. Waits over the ticks of a script pause, so saved (`snapshot::NextTickRec`); not hashed.
+    pub(crate) announce: Vec<EntityId>,
 }
 
 /// Plain form of [`Economy`] for snapshots (bits of every [`Fixed`]).
@@ -579,7 +596,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty() && self.unit_cost.is_none()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -594,6 +611,16 @@ impl Economy {
     /// Whether `id` has an active mining order.
     pub fn is_mining(&self, id: EntityId) -> bool {
         self.miners.get(id).is_some_and(|m| m.phase != Phase::Idle)
+    }
+
+    /// The resource `id` mines, [`EntityId::NONE`] while it has none yet; `None` when it does not mine.
+    pub(crate) fn mining_node(&self, id: EntityId) -> Option<EntityId> {
+        self.miners.get(id).filter(|m| m.phase != Phase::Idle).map(|m| m.node)
+    }
+
+    /// Whether `id` flies a trade route.
+    pub(crate) fn is_trading(&self, id: EntityId) -> bool {
+        self.traders.get(id).is_some_and(|trader| trader.has_route())
     }
 
     /// What `id` carries, including while idle.
@@ -661,7 +688,7 @@ impl Economy {
     }
 
     pub(crate) fn a1_dilithium_cap(&self, db: &ContentDb, player: PlayerId) -> Option<Fixed> {
-        if db.profile() != sta_content::Profile::Sta1Classic { return None; }
+        if !rules::dilithium_store_is_limited(db.profile()) { return None; }
         self.a1_dilithium_caps.binary_search_by_key(&player, |row| row.0).ok()
             .map(|i| self.a1_dilithium_caps[i].1)
             .or_else(|| db.rules().legacy_start().max_dilithium.map(|max| Fixed::from_int(max as i32)))
@@ -692,6 +719,21 @@ impl Economy {
         *stock = crate::team_pool::dilithium_after(*stock, amount, cap, true);
     }
 
+    /// What the freighter `m` of `def` just mined: into its hold, or straight to its owner when its mining beam
+    /// credits the team.
+    fn credit_or_load(&mut self, db: &ContentDb, owner: PlayerId, def: ContentKey, m: &mut Miner, mined: Fixed) {
+        // The resource actually selected from the node's pools decides the beam.
+        let beam = db.unit(def).and_then(|unit| {
+            let i = sta_content::weapon::mining_hardpoint(db, unit, usize::from(m.res))?;
+            db.weapon(unit.hardpoints[i].weapon.key)
+        });
+        if beam.is_some_and(|beam| db.direct_mining_credit(beam)) {
+            self.credit_stock(Some(db), owner, m.res, mined);
+        } else {
+            m.cargo = m.cargo + mined;
+        }
+    }
+
     /// The other resource pools of nodes, `(node, resource, amount bits)` ascending, for the snapshot.
     pub(crate) fn pool_rows(&self) -> Vec<(u32, u8, i64)> {
         self.pools.iter().map(|(&(id, res), &left)| (id.0, res, left.to_bits())).collect()
@@ -718,7 +760,7 @@ impl Economy {
 
     pub(crate) fn restore_a1_dilithium_caps(&mut self, rows: Vec<(PlayerId, Fixed)>, players: &[(PlayerId, sta_core::TeamId)], db: Option<&ContentDb>) -> bool {
         if rows.is_empty() { return true; }
-        if !db.is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        if !db.is_some_and(|db| rules::dilithium_store_is_limited(db.profile()))
             || rows.windows(2).any(|w| w[0].0 >= w[1].0)
             || rows.iter().any(|&(p, v)| !(Fixed::ZERO..=Fixed::from_int(1_000_000_000)).contains(&v)
                 || !players.iter().any(|&(player, _)| player == p))
@@ -812,8 +854,8 @@ impl Economy {
             // cargo, and Roots not at all (`node_choice`): otherwise the step picks a node at once.
             let picks_at_once = node == EntityId::NONE
                 && node_choice::picks_in_step(db)
-                && !(node_choice::unloads_before_picking(db)
-                    && old.is_some_and(|m| {
+                && (FreighterRules::of(db.profile()).keeps_load_without_node
+                    || !old.is_some_and(|m| {
                         let fallback = cfg_of(db, u.def).map_or(Fixed::ZERO, |cfg| cfg.unload);
                         self.has_drop_off(db, units, id, m.res, fallback)
                     }));
@@ -1039,7 +1081,8 @@ impl Economy {
         }
         // The Armada II family's own node choice (`node_choice`): what it reads that this step
         // does not change.
-        let mut pick = node_choice::picks_in_step(db).then(|| node_choice::PickCtx::new(world));
+        let (freighter, mining) = (FreighterRules::of(db.profile()), MiningYield::of(db.profile()));
+        let mut pick = (freighter.work == FreighterWork::RunByFreighter).then(|| node_choice::PickCtx::new(world));
         // An occupied berth stays reserved for this tick, even if its freighter
         // drains the last cargo before the next waiter is processed.
         let mut occupied = self.docked_stations(units);
@@ -1066,9 +1109,16 @@ impl Economy {
         // Keep claims for the whole tick, including when an incumbent fills its hold.
         // A later arrival can then never extract from the same node in this tick.
         for id in ids {
+            if world.paused.binary_search(&id).is_ok() {
+                continue;
+            }
             let Some(mut m) = self.miners.get(id).copied() else {
                 continue;
             };
+            // The station does the unloading, in its own update; a freighter on its way out flies by itself.
+            if m.phase == Phase::Unloading && self.docks.get(id).is_some_and(|t| t.motion != Some(DockMotion::Leaving) && world.paused.binary_search(&t.station).is_ok()) {
+                continue;
+            }
             let was = m.phase;
             let mut dock = None;
             // The work ended with no node to pick (not a record a script wrote).
@@ -1122,7 +1172,7 @@ impl Economy {
                             m.phase = Phase::ToNode;
                         }
                         None if m.cargo > Fixed::ZERO
-                            && node_choice::keeps_looking(db, def, owner, world.ai_seats)
+                            && node_choice::keeps_looking(db, def, owner, world.computer_seats)
                             && self.no_node_drop_off(db, units, id, &Miner { node: EntityId::NONE, ..m }, def) =>
                         {
                             // Cargo aboard and a station that takes it (the remembered one, else
@@ -1131,7 +1181,7 @@ impl Economy {
                             m.node = EntityId::NONE;
                             m.phase = Phase::ToDock;
                         }
-                        None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                        None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
                             // Its stop handler orders it to mine again without a node: it waits
                             // where it is with any load and looks again next update.
                             set_target(units, id, None);
@@ -1147,7 +1197,7 @@ impl Economy {
                             ctx.moved(db, units, id, EntityId::NONE);
                             continue;
                         }
-                        None if m.cargo > Fixed::ZERO && node_choice::stops_loaded_without_node(db) => {
+                        None if m.cargo > Fixed::ZERO && freighter.keeps_load_without_node => {
                             // Roots: the order ends where the freighter is, the load aboard.
                             set_target(units, id, None);
                             self.docks.remove(id);
@@ -1247,7 +1297,7 @@ impl Economy {
                         // CON-51, #1786: the node's trickle floor, infinity and depletion.
                         let infinite = self.is_infinite(db, m.node, node_def);
                         let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
-                        let mut rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner));
+                        let mut rate = mining_rate(mining, db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner));
                         // Armada II family: only while mining-beam shots live, each shot mining the rate.
                         if let Some(shots) = self.beam_shots(db, def, id, m.res, tick) {
                             rate = rate * Fixed::from_int(shots as i32);
@@ -1255,18 +1305,7 @@ impl Economy {
                         mined_this_tick = true;
                         let room = (capacity - m.cargo).max(Fixed::ZERO);
                         let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
-                        // Use the resource actually selected from the node's pools.
-                        if db.profile() == sta_content::Profile::Fo4
-                            && let Some(unit) = db.unit(def)
-                            && let Some(i) =
-                                sta_content::weapon::mining_hardpoint(db, unit, usize::from(m.res))
-                            && let Some(beam) = db.weapon(unit.hardpoints[i].weapon.key)
-                            && db.direct_mining_credit(beam)
-                        {
-                            self.credit_stock(Some(db), owner, m.res, take);
-                        } else {
-                            m.cargo = m.cargo + take;
-                        }
+                        self.credit_or_load(db, owner, def, &mut m, take);
                         if let Some(rest) = rest {
                             self.set_left(db, m.node, node_def, m.res, rest);
                         }
@@ -1281,7 +1320,7 @@ impl Economy {
                             set_target(units, id, None);
                             break;
                         }
-                        let dying_ok = !node_choice::unloads_before_picking(db) && m.node == EntityId::NONE;
+                        let dying_ok = freighter.keeps_load_without_node && m.node == EntityId::NONE;
                         let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload, dying_ok) else {
                             // Retain a beamless freighter's last leg. A beam miner
                             // clears its old orbit point when there is no receiver.
@@ -1300,12 +1339,12 @@ impl Economy {
                             .map(|other| dock::span(db, other.def, berth.authored))
                             .fold(Fixed::ZERO, |sum, width| sum + width);
                         let can_dock = ahead == Fixed::ZERO && !occupied.contains(&ticket.station);
-                        let corridor = berth.corridor(db, def, at);
+                        let corridor = berth.corridor(db, def, station);
                         let target = if can_dock {
                             corridor.as_ref().map_or(berth.pos, |frame| frame.entry)
                         } else {
-                            let extra = corridor.as_ref().map_or(Fixed::ZERO, |_| dist(at, berth.pos) + dock::span(db, def, true));
-                            berth.waiting_point(extra + ahead + dock::span(db, def, berth.authored))
+                            let back = ahead + dock::span(db, def, berth.authored);
+                            corridor.as_ref().map_or_else(|| berth.waiting_point(back), |frame| frame.behind(back).entry)
                         };
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
@@ -1326,7 +1365,11 @@ impl Economy {
                             set_target(units, id, Some(p));
                             break;
                         }
-                        if ticket.motion.is_none() && dist(pos, target) > arrive {
+                        // A place in the line or a guided entry under another station: touching that station
+                        // is having arrived. The guided last leg passes stations.
+                        let covered = || (corridor.is_some() || !can_dock)
+                            && units.get(id).is_some_and(|ship| crate::avoid::stopped_at_station_over(db, units, ship, target, ticket.station, arrive));
+                        if ticket.motion.is_none() && dist(pos, target) > arrive && !covered() {
                             steer(units, id, target);
                             break;
                         }
@@ -1364,7 +1407,7 @@ impl Economy {
                         m.phase = Phase::Unloading;
                         // A computer player's freighter drops its node as it docks and picks
                         // again from here once empty (`node_choice`).
-                        if pick.is_some() && world.ai_seats.contains(&owner) {
+                        if pick.is_some() && world.computer_seats.contains(&owner) {
                             m.node = EntityId::NONE;
                         }
                     }
@@ -1373,7 +1416,7 @@ impl Economy {
                         // berth until the craft clears the output plane.
                         let leaving = self.docks.get(id).is_some_and(|t| t.motion == Some(DockMotion::Leaving));
                         if leaving && let Some(station) = self.docks.get(id).and_then(|t| units.get(t.station))
-                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station.pos)
+                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station)
                             && let Some(ship) = units.get_mut(id)
                             && (!ship.mobile() || !frame.depart(ship))
                         {
@@ -1437,7 +1480,7 @@ impl Economy {
                             // Empty with no node, it forgets its station at its next step; a
                             // computer player's freighter dropped its node on arrival
                             // (`remembered`).
-                            if m.node == EntityId::NONE || (pick.is_some() && world.ai_seats.contains(&owner)) {
+                            if m.node == EntityId::NONE || (pick.is_some() && world.computer_seats.contains(&owner)) {
                                 self.forget_station(id);
                             }
                             // The Armada II family keeps a node that is still worth mining, else
@@ -1452,7 +1495,7 @@ impl Economy {
                                         m.res = res;
                                         m.phase = Phase::ToNode;
                                     }
-                                    None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                                    None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
                                         // It mines again without a node and looks every update.
                                         self.forget_station(id);
                                         m.node = EntityId::NONE;
@@ -1483,7 +1526,7 @@ impl Economy {
             // Armada II family (read from the Armada II and Roots executables, static; FO3/FO4
             // derived): a mining beam already in flight keeps mining its node for the rest of its
             // `lifeSpan` even after the freighter stops working the node (stop, move, or dock).
-            if !mined_this_tick && db.profile().is_armada2() {
+            if !mined_this_tick && mining == MiningYield::NodeRatePerBeamShot {
                 let shots = self.live_beam_shots(id, m.res, tick);
                 if shots > 0
                     && let Some(node_def) = units.get(m.node).map(|u| u.def)
@@ -1492,21 +1535,11 @@ impl Economy {
                     let left = self.left_of(db, m.node, node_def, m.res);
                     let infinite = self.is_infinite(db, m.node, node_def);
                     let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
-                    let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner))
+                    let rate = mining_rate(mining, db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner))
                         * Fixed::from_int(shots as i32);
                     let room = (capacity - m.cargo).max(Fixed::ZERO);
                     let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
-                    if db.profile() == sta_content::Profile::Fo4
-                        && let Some(unit) = db.unit(def)
-                        && let Some(i) =
-                            sta_content::weapon::mining_hardpoint(db, unit, usize::from(m.res))
-                        && let Some(beam) = db.weapon(unit.hardpoints[i].weapon.key)
-                        && db.direct_mining_credit(beam)
-                    {
-                        self.credit_stock(Some(db), owner, m.res, take);
-                    } else {
-                        m.cargo = m.cargo + take;
-                    }
+                    self.credit_or_load(db, owner, def, &mut m, take);
                     if let Some(rest) = rest {
                         self.set_left(db, m.node, node_def, m.res, rest);
                     }
@@ -1621,6 +1654,10 @@ impl Economy {
         self.hash_beams(h);
         self.hash_mining_difficulty(h);
         crate::ai_handicap::hash(&self.ai_cost, "ai-cost", h);
+        if let Some(bits) = self.unit_cost {
+            h.str("unit-cost");
+            h.u64(u64::from(bits));
+        }
         self.hash_ship_attacks(h);
         self.hash_plans(h);
         self.hash_personnel(h);
@@ -1638,29 +1675,47 @@ impl Economy {
 
     /// The state in plain form, for the snapshot.
     pub(crate) fn to_rec(&self) -> EconomyRec {
+        let Economy {
+            stock,
+            nodes,
+            miners,
+            // Records of their own.
+            personnel: _,
+            adjust: _,
+            pools: _,
+            seen: _,
+            infinite: _,
+            docks: _,
+            remembered: _,
+            ship_attacks: _,
+            plans: _,
+            traders: _,
+            latinum_traded: _,
+            other_traded: _,
+            crew_traded: _,
+            trade_display_to: _,
+            a1_dilithium_caps: _,
+            beams: _,
+            mining_difficulty: _,
+            ai_cost: _,
+            unit_cost: _,
+            // `Sim::refresh_seat_rules` works it out from the races.
+            seat: _,
+            announce: _, // `snapshot::NextTickRec`
+        } = self;
         EconomyRec {
-            stock: self
-                .stock
+            stock: stock
                 .iter()
                 .map(|(p, s)| (p.0, s.map(Fixed::to_bits)))
                 .collect(),
-            nodes: self
-                .nodes
+            nodes: nodes
                 .iter()
                 .map(|(id, f)| (id.0, f.to_bits()))
                 .collect(),
-            miners: self
-                .miners
+            miners: miners
                 .iter()
-                .map(|(id, m)| {
-                    (
-                        id.0,
-                        m.node.0,
-                        m.res,
-                        m.cargo.to_bits(),
-                        m.unloaded.to_bits(),
-                        m.phase.code(),
-                    )
+                .map(|(id, &Miner { node, res, cargo, unloaded, phase })| {
+                    (id.0, node.0, res, cargo.to_bits(), unloaded.to_bits(), phase.code())
                 })
                 .collect(),
         }

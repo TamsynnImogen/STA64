@@ -162,6 +162,9 @@ fn carrier_rows(rows: &mut Vec<Row>, db: &sta_content::ContentDb, def: &sta_cont
     }
 }
 
+/// `keeps_tilt`: the object has, or an edit gives it, a map record. The simulation knows a heading only, so
+/// without a record there is nowhere to keep a pitch or a roll and their rows are read-only.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rows(
     id: EntityId,
     link: &SimLink,
@@ -169,6 +172,7 @@ pub(super) fn rows(
     object: Option<&MapObject>,
     extras: Option<&ObjectProperties>,
     can_change_identity: bool,
+    keeps_tilt: bool,
     strings: &sta_content::StringTable,
 ) -> Vec<Row> {
     let view = link.real_curr();
@@ -197,8 +201,9 @@ pub(super) fn rows(
         game_object.group("Position").row(&mut rows, label, Some(key), value.to_string());
     }
     let [yaw, pitch, roll] = angles(object, unit.heading);
-    for (label, key, value) in [("Roll", "roll", roll), ("Pitch", "pitch", pitch), ("Yaw", "yaw", yaw)] {
-        game_object.row(&mut rows, label, Some(key), value.to_string());
+    let tilt = |key| keeps_tilt.then_some(key);
+    for (label, key, value) in [("Roll", tilt("roll"), roll), ("Pitch", tilt("pitch"), pitch), ("Yaw", Some("yaw"), yaw)] {
+        game_object.row(&mut rows, label, key, value.to_string());
     }
 
     if def.hull > Fixed::ZERO || unit.hull[1] > Fixed::ZERO {
@@ -214,7 +219,7 @@ pub(super) fn rows(
 
     let craft = Section::new("Craft");
     let name_section = if is_craft(def) { craft } else { Section::new(subclass(def).unwrap_or("GameObject")) };
-    use crate::ui::hud::model::craft_names;
+    use crate::shared::craft_names;
     let identity = craft_names::identity_in(def, view.craft_name(id), strings);
     let name = view.attrs.names.iter().find(|row| row.0 == id).map(|row| row.1.as_str())
         .or_else(|| object.map(|object| object.instance_name.as_str()).filter(|name| !name.is_empty()))
@@ -328,6 +333,14 @@ fn as_pair(now: Fixed, max: Fixed, field: &str) -> Result<[Fixed; 2], String> {
     Ok([now, max])
 }
 
+/// Whether the live edit differs from the unit as it is. Names every field: a new one does not compile until it
+/// is compared.
+fn edits(edit: &Inspection, unit: &sta_sim::UnitView) -> bool {
+    let Inspection { id: _, owner, at, heading, label, name, properties } = edit;
+    *owner != unit.owner || *at != unit.pos || *heading != unit.heading
+        || label.is_some() || name.is_some() || *properties != ObjectProperties::default()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan(
     id: EntityId,
@@ -344,7 +357,10 @@ pub(super) fn plan(
     let unit = link.real_curr().unit(id).ok_or("Object no longer available")?;
     let db = &content.0;
     let def = db.unit(unit.def).ok_or("Object definition is unavailable")?;
-    let rows = rows(id, link, Some(content), object, extras, can_change_identity, strings);
+    let shown = object;
+    let mut object = object.cloned().or(new_placement);
+    let before = object.clone();
+    let rows = rows(id, link, Some(content), shown, extras, can_change_identity, object.is_some(), strings);
     let changed = |key: &str| -> Option<&str> {
         let initial = rows.iter().find(|row| row.key == Some(key))?;
         inputs.get(key).copied().filter(|value| *value != initial.value)
@@ -354,7 +370,6 @@ pub(super) fn plan(
     let read_team = |input: &str| {
         input.trim().parse::<u8>().ok().filter(|team| *team <= 8).ok_or("Team must be 0 through 8")
     };
-    let mut object = object.cloned().or(new_placement);
     let changed_check = |key| changed(key).map(|input| match input {
         "0" => Ok(false),
         "1" => Ok(true),
@@ -403,7 +418,9 @@ pub(super) fn plan(
         }
         let [yaw, pitch, roll] = next.map(f32::to_radians);
         let rotation = Mat3::from_quat(Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll));
-        heading = (Fixed::from_f64(f64::from(yaw.sin())), Fixed::from_f64(f64::from(yaw.cos())));
+        // Pitched past the vertical, the front points the other way: the heading a reload reads from the matrix.
+        let facing = if pitch.cos() < -0.0001 { -1.0 } else { 1.0 };
+        heading = (Fixed::from_f64(f64::from(yaw.sin() * facing)), Fixed::from_f64(f64::from(yaw.cos() * facing)));
         if let Some(object) = &mut object {
             let scale = basis(object);
             let matrix = Mat3::from_cols(rotation.x_axis * scale.x_axis.length(), rotation.y_axis * scale.y_axis.length(), rotation.z_axis * scale.z_axis.length());
@@ -541,11 +558,12 @@ pub(super) fn plan(
             object.instance_name = value.clone();
         }
     }
-    let changed = restore || owner != unit.owner || at != unit.pos || heading != unit.heading
-        || label.is_some() || name.is_some() || live != ObjectProperties::default()
-        || extras.map_or(saved != ObjectProperties::default(), |before| *before != saved);
+    let edit = Inspection { id, owner, at, heading, label, name, properties: live };
+    // The whole map record, the whole companion record and every field of the live edit, so a field added to one
+    // of them cannot be forgotten here.
+    let changed = restore || object != before || saved != extras.cloned().unwrap_or_default() || edits(&edit, unit);
     Ok(Plan {
-        edit: Inspection { id, owner, at, heading, label, name, properties: live },
+        edit,
         object,
         saved,
         changed,

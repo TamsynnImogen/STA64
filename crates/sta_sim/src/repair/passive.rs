@@ -3,13 +3,13 @@
 //! ([`super::a2_modified_system_time`]: the time times the race's `repairStrength` times the
 //! race's crew-status factor, `repairYellow` at yellow crew, `repairRed` at red).
 //!
-//! - **Armada II family** (Sta2Classic, Fo3, FleetOps4, Fo4; read from the executables, static,
+//! - **[`PassiveRepair::HeedsEffects`]** (the Armada II family; read from the executables, static,
 //!   the Fleet Operations hooks do not patch it): every tick, while the craft is alive, not
 //!   exploding, not derelict and allowed to repair, each system below its maximum gains the tick
 //!   length over its modified time per hit point, unless a timed switch-off is still running or a
 //!   script switched it off. Destroyed systems (`SubsystemRow::destroyed`) mend too and come
 //!   back on once whole (`Sim::yard_repair_system`).
-//! - **Armada I** (measured on the original, bench batch 5): `<system>RepairTime` is the time for
+//! - **[`PassiveRepair::IgnoresEffects`]** (Armada I; measured on the original, bench batch 5): `<system>RepairTime` is the time for
 //!   the whole system ([`super::seconds_per_hit_point`]), so a destroyed system comes back whole
 //!   after the modified time whatever its hit points; a system a script switched off mends but
 //!   stays off. STA64's choices there, not measured: the repair runs point by point at that rate,
@@ -17,13 +17,13 @@
 //!   is read each tick.
 //!
 //! Both: a system whose ODF leaves `<system>RepairTime` out takes
-//! [`ABSENT_SECONDS_PER_POINT`] a point (in the Armada II family at yards and repair ships too;
-//! Armada I repairs it at once there, as before, not measured); a system at no hit points that a script's
-//! damage left switched on stays as it is. Native has no passive repair.
+//! [`ABSENT_SECONDS_PER_POINT`] a point (at yards and repair ships it is
+//! `untimed_systems_whole_at_once` in [`SystemRules`]).
 
 use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
+use super::rules::{PassiveRepair, SystemRules};
 use super::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 use crate::Sim;
 use crate::command::Subsystem;
@@ -35,8 +35,7 @@ use crate::world::EntityKind;
 pub(crate) const ABSENT_SECONDS_PER_POINT: Fixed = Fixed::ONE;
 
 /// System `n`'s modified seconds per hit point, `None` for an instant repair (an authored time
-/// of zero or less; without the key: Native, and Armada I at yards and repair ships, as before,
-/// since only the Armada II family's default was read). A time too large for the fixed-point
+/// of zero or less, or no key at a yard or repair ship where the game then repairs at once). A time too large for the fixed-point
 /// range is the slowest repair, never an instant one. `service`: a yard's or repair ship's repair.
 /// `hyper`: the repair factor of the craft's timed hyper effect that divides the time (see
 /// [`Sim::hyper_repair_factor`]).
@@ -44,7 +43,7 @@ pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profi
     let hp = def.system_hit_points[n];
     let per_point = match def.repair.system_times[n] {
         Some(authored) => seconds_per_hit_point(authored, hp, profile),
-        None if profile == Profile::Native || (service && profile == Profile::Sta1Classic) => return None,
+        None if service && SystemRules::of(profile).untimed_systems_whole_at_once => return None,
         None => Some(ABSENT_SECONDS_PER_POINT),
     };
     let slowest = Fixed::from_bits(i64::MAX);
@@ -67,16 +66,18 @@ pub(crate) fn points_mended(seconds: Fixed, per_point: Option<Fixed>) -> Fixed {
 }
 
 impl Sim {
-    /// One tick of passive system repair (Armada I and the Armada II family).
+    /// One tick of passive system repair.
     pub(crate) fn step_passive_repair(&mut self, db: &ContentDb) {
         let profile = db.profile();
-        let armada_one = profile == Profile::Sta1Classic;
-        if !(armada_one || profile.is_armada2()) || self.subsystems.is_empty() {
+        let passive = SystemRules::of(profile).passive;
+        if passive == PassiveRepair::Never || self.subsystems.is_empty() {
             return;
         }
         let tick = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
         for (id, row) in self.subsystems.to_rows() {
-            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id) {
+            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id)
+                || self.specials.update_skipped(profile, id, self.clock)
+            {
                 continue;
             }
             let Some(u) = self.units.get(id).filter(|u| {
@@ -91,7 +92,7 @@ impl Sim {
             let (factors, crew_fraction) = self.repair_factors(db, id);
             // The timed hyper effect divides the modified time in passive repair too (read from
             // the executable, static: one routine serves all three repair paths).
-            let hyper = if armada_one { None } else { self.hyper_repair_factor(db, id) };
+            let hyper = if passive == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
             for n in 0..5 {
                 let hp = def.system_hit_points[n];
                 let on = match n {
@@ -99,18 +100,23 @@ impl Sim {
                     1 => !flags.contains(UnitFlags::WEAPONS_OFF),
                     _ => row.off & (1 << n) == 0,
                 };
-                // Only what a hit destroyed and switched off, or a damaged working system, mends.
-                // The Armada II family also mends a system a script switched on at zero hit
-                // points: its repair looks only at the hit points, not at the switch (read from
-                // the executable, static). Elsewhere such a system stays where it is.
-                if hp <= Fixed::ZERO || row.damage[n] <= 0 || (on && row.damage[n] >= hp.to_bits() && armada_one) {
+                if hp <= Fixed::ZERO || row.damage[n] <= 0 {
                     continue;
                 }
-                // The Armada II family: the permanent-disable flag (an Armada II `Disable*` call;
-                // elsewhere a switch-off without the destroyed latch that a script's `active =
-                // false` did not make) or a running timed switch-off holds it.
-                let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
-                if !armada_one && ((!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.timed_off(id, n)) {
+                let held = match passive {
+                    PassiveRepair::Never => true,
+                    // Only what a hit destroyed and switched off, or a damaged working system, mends.
+                    PassiveRepair::IgnoresEffects => on && row.damage[n] >= hp.to_bits(),
+                    // The permanent-disable flag (an Armada II `Disable*` call; elsewhere a switch-off
+                    // without the destroyed latch that a script's `active = false` did not make) or a
+                    // running timed switch-off holds it. A system a script switched on at zero hit
+                    // points mends: the repair looks only at the hit points, not at the switch.
+                    PassiveRepair::HeedsEffects => {
+                        let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
+                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.timed_off(id, n)
+                    }
+                };
+                if held {
                     continue;
                 }
                 let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false, hyper);

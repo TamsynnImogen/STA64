@@ -39,7 +39,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sta_core::{Fixed, Vec3};
 
-use crate::{ContentDb, Warning};
+use crate::{AiDifficulty, ContentDb, Warning};
 
 /// A map: what is in it at tick 0, and what it looks like.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,6 +65,9 @@ pub struct MapDef {
     /// A wormhole with no entry has none ("").
     #[serde(default)]
     pub wormhole_names: Vec<WormholeName>,
+    /// The names the map file gives its other objects, one entry per named object in file order.
+    #[serde(default)]
+    pub object_names: Vec<ObjectName>,
     /// The labels of mission-addressable regions, in map order. Armada I
     /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
@@ -82,6 +85,32 @@ pub struct MapDef {
     /// Armada I Map Units. Index by player slot, without the neutral team.
     #[serde(default)]
     pub a1_teams: Vec<crate::a1_start::Team>,
+    /// The computer level a start location's kind fixes for its seat (Armada II family): the
+    /// seat of the map's own computer teams and of fixed-level skirmish seats, whoever controls
+    /// it. A seat with no entry takes its level from the lobby, or none.
+    #[serde(default)]
+    pub start_levels: Vec<(u8, AiDifficulty)>,
+}
+
+/// The computer level a start location of kind `kind` fixes, if any: the map's own scripted-mission
+/// computer teams and the fixed easy and hard seats. The kind strings are the ones map data
+/// writes; a `player` or `empty` location fixes none. The Armada II family engines compare the
+/// string exactly as the map stores it, case by case and untrimmed (read from the executables,
+/// static). Armada I and Native keep STA64's own reading, trimmed and in any case (not measured).
+pub fn start_kind_level(profile: crate::Profile, kind: &str) -> Option<AiDifficulty> {
+    let folded;
+    let kind = if profile.is_armada2() {
+        kind
+    } else {
+        folded = kind.trim().to_ascii_lowercase();
+        folded.as_str()
+    };
+    match kind {
+        "ai-mission" | "ai-medium" => Some(AiDifficulty::Medium),
+        "ai-easy" => Some(AiDifficulty::Easy),
+        "ai-hard" => Some(AiDifficulty::Hard),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +268,14 @@ pub struct WormholeLink {
 pub struct WormholeName {
     pub gate: u32,
     pub name: Vec<u8>,
+}
+
+/// The name the map file gives an object that is no wormhole: `object` is an index into
+/// [`MapDef::objects`]. A craft or station takes it as it is placed (`sta_sim`'s spawn).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectName {
+    pub object: u32,
+    pub name: String,
 }
 
 /// A wormhole's map record carries its name buffer only above this file version; at or below it the
@@ -681,6 +718,8 @@ impl MapDef {
                         if let (Some(gate), true) = (gates[index], named) {
                             map.wormhole_names.push(WormholeName { gate, name: o.instance_name_raw.clone() });
                         }
+                    } else if let (false, Ok(object)) = (o.instance_name.is_empty(), u32::try_from(map.objects.len())) {
+                        map.object_names.push(ObjectName { object, name: object_name(o) });
                     }
                     map.objects.push(MapObject {
                         odf: placed_odf,
@@ -708,6 +747,9 @@ impl MapDef {
         let limit = if multiplayer { m.start_count.max(0) as usize } else { usize::MAX };
         let centre = [(lo[0] + hi[0]) * 0.5, (lo[2] + hi[2]) * 0.5];
         for (i, loc) in m.start_locs.iter().enumerate().skip(1).take(limit.min(255)) {
+            if let Some(level) = start_kind_level(db.profile(), &loc.kind) {
+                map.start_levels.push(((i - 1) as u8, level));
+            }
             let at_default = default.is_some_and(|d| d[0] == loc.pos[0] && d[2] == loc.pos[2]);
             if (!multiplayer && at_default) || !loc.pos.iter().all(|v| v.is_finite()) {
                 continue;
@@ -750,11 +792,13 @@ impl MapDef {
             scenery: Scenery::default(),
             wormhole_links: Vec::new(),
             wormhole_names: Vec::new(),
+            object_names: Vec::new(),
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),
             objective: MapObjective::ToTheDeath,
             a1_teams: Vec::new(),
+            start_levels: Vec::new(),
         }
     }
 }
@@ -868,7 +912,7 @@ pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup)
     let mut out = Vec::new();
     // The swap is the Fleet Operations hooks' replace weapon: Armada I and stock Armada II have no
     // such class and place a marker as its own class (read from the executables and hooks, static).
-    if matches!(db.profile(), crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) {
+    if db.profile().is_stock_armada() {
         return out;
     }
     // The weapon is read from the unit's own ODF keys: the database does not define
@@ -890,6 +934,16 @@ pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup)
         }
     }
     out
+}
+
+/// The name the map gives `o`, its bytes read as the class files are
+/// ([`crate::strings::decode_text`]), so that it meets the same entry of the class's name list. A
+/// name edited since the map was read no longer goes with its bytes and is taken as it is.
+fn object_name(o: &sta_bzn::MapObject) -> String {
+    if String::from_utf8_lossy(&o.instance_name_raw).trim() != o.instance_name {
+        return o.instance_name.clone();
+    }
+    crate::strings::decode_text(&o.instance_name_raw).trim().to_owned()
 }
 
 #[cfg(test)]
@@ -1165,7 +1219,7 @@ mod tests {
             min_extent: [0.0, -500.0, 0.0],
             size: [10000.0, 1000.0, 10000.0],
             objects: vec![
-                named("fx_moon", 1.0, b"Moon Name"),
+                named("fx_moon", 1.0, b"Mo\xF6n Name "),
                 named("nonesuch", 2.0, b"Lost"),
                 named("fx_gate", 3.0, b"Quux Rift"),
                 named("fx_gate", 4.0, b""),
@@ -1180,6 +1234,10 @@ mod tests {
             c.map.wormhole_names,
             [WormholeName { gate: 1, name: b"Quux Rift".to_vec() }, WormholeName { gate: 3, name: b" Corge\xFF ".to_vec() }]
         );
+        assert_eq!(c.map.object_names, [ObjectName { object: 0, name: "Moön Name".into() }]);
+        // A name edited since wins over the stored bytes.
+        m.objects[0].instance_name = "Edited".into();
+        assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.object_names[0].name, "Edited");
         // At or below the version that added the buffer, the engine reads no name.
         m.version = WORMHOLE_NAME_VERSION;
         assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_names.is_empty());
@@ -1331,6 +1389,47 @@ mod tests {
         assert_eq!(m.starts.iter().map(|s| s.slot).collect::<Vec<_>>(), [0, 1]);
         b.start_locs.clear();
         assert!(MapDef::from_bzn(&b, &db).0.starts.is_empty());
+    }
+
+    /// A start location's kind fixes a computer level, also where the location sits on the default
+    /// position (an unused slot of a mission map).
+    #[test]
+    fn start_location_kinds_fix_computer_levels() {
+        let db = crate::fake::db();
+        let mut b = sample();
+        b.mission_type = "mission".into();
+        for (loc, kind) in b.start_locs.iter_mut().skip(1).zip(["ai-mission", "ai-easy", "ai-hard"]) {
+            loc.kind = kind.into();
+        }
+        b.start_locs.push(loc(100.0, 100.0));
+        b.start_locs[4].kind = "ai-medium".into();
+        b.start_locs.push(loc(200.0, 100.0));
+        b.start_locs[5].kind = "empty".into();
+        let m = MapDef::from_bzn(&b, &db).0;
+        assert_eq!(m.start_levels, [(0, AiDifficulty::Medium), (1, AiDifficulty::Easy), (2, AiDifficulty::Hard), (3, AiDifficulty::Medium)]);
+        assert_eq!(start_kind_level(db.profile(), "player"), None);
+    }
+
+    /// The Armada II family compares a start location's kind exactly: another case or a blank
+    /// around it fixes no level there; Armada I and Native fold case and trim.
+    #[test]
+    fn start_location_kinds_match_exactly_in_the_armada_two_family() {
+        use crate::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(start_kind_level(profile, "ai-easy"), Some(AiDifficulty::Easy), "{profile:?}");
+            assert_eq!(start_kind_level(profile, "AI-EASY"), None, "{profile:?}");
+            assert_eq!(start_kind_level(profile, " ai-hard"), None, "{profile:?}");
+            assert_eq!(start_kind_level(profile, "ai-mission "), None, "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(start_kind_level(profile, " AI-Easy "), Some(AiDifficulty::Easy), "{profile:?}");
+        }
+        let db = ContentDb::builder().profile(Profile::Fo4).build().unwrap();
+        let mut b = sample();
+        b.mission_type = "mission".into();
+        b.start_locs[1].kind = "AI-Hard".into();
+        b.start_locs[2].kind = "ai-hard".into();
+        assert_eq!(MapDef::from_bzn(&b, &db).0.start_levels, [(1, AiDifficulty::Hard)]);
     }
 
     /// #1484: an Armada I craft's stored crew and health become the object's initial state:

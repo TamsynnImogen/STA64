@@ -101,6 +101,12 @@ fn find(s: &Session, slot: usize) -> SeatView {
     s.view().seats[slot].clone()
 }
 
+/// Whether the seat is on this machine's table and `is` holds for it. For every wait: a joiner's room is
+/// open a moment before the host's table arrives, so the seat may not be there yet.
+pub(crate) fn seat_is(s: &Session, slot: usize, is: impl Fn(&SeatView) -> bool) -> bool {
+    s.view().seats.get(slot).is_some_and(is)
+}
+
 // ---------------------------------------------------------------------------
 // The state machine
 // ---------------------------------------------------------------------------
@@ -218,7 +224,7 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
     let code = host.code();
     let mut guest = join_on(&r, code, "", cfg("Riker")).expect("join");
     pump(&mut [&mut host, &mut guest], "the guest seated on both screens", |s| {
-        s[1].phase == Phase::Open && s[0].view().seats[1].kind == Kind::Human && s[1].view().seats.get(1).is_some_and(|x| x.kind == Kind::Human)
+        s[1].phase == Phase::Open && seat_is(s[0], 1, |x| x.kind == Kind::Human) && seat_is(s[1], 1, |x| x.kind == Kind::Human)
     });
     assert_eq!(find(&host, 1).name, "Riker");
     assert_eq!(seats(&host), seats(&guest), "both tables agree");
@@ -229,7 +235,7 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
     guest.choose("kli", 1);
     host.set_slot_race(0, "rom");
     host.set_slot_team(0, 0);
-    pump(&mut [&mut host, &mut guest], "side changes propagate", |s| find(s[0], 1).race == "kli" && find(s[1], 0).race == "rom" && find(s[0], 1).team == 1);
+    pump(&mut [&mut host, &mut guest], "side changes propagate", |s| seat_is(s[0], 1, |x| x.race == "kli") && seat_is(s[1], 0, |x| x.race == "rom") && seat_is(s[0], 1, |x| x.team == 1));
     assert_eq!(seats(&host), seats(&guest));
     // A side the install does not have is ignored.
     guest.choose("nonesuch", 1);
@@ -243,7 +249,7 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
     pump(&mut [&mut host, &mut guest], "options arrive and the ready mark lands", |s| {
         s[1].view().options.starting_resources == sta_content::StartingResources::Lots
             && s[1].view().options.directors_cut
-            && find(s[0], 1).ready
+            && seat_is(s[0], 1, |x| x.ready)
     });
     assert_eq!(host.launch_block(), None);
     assert_eq!(find(&host, 1).race, "kli", "the refused side did not change the seat");
@@ -259,9 +265,9 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
     host.set_options(launch_options);
     assert!(!find(&host, 1).ready);
     assert!(host.launch_block().unwrap().contains("Riker"));
-    pump(&mut [&mut host, &mut guest], "options change reaches the guest", |s| !find(s[1], 1).ready);
+    pump(&mut [&mut host, &mut guest], "options change reaches the guest", |s| seat_is(s[1], 1, |x| !x.ready));
     guest.set_ready(true);
-    pump(&mut [&mut host, &mut guest], "ready again", |s| find(s[0], 1).ready);
+    pump(&mut [&mut host, &mut guest], "ready again", |s| seat_is(s[0], 1, |x| x.ready));
 
     host.launch().expect("launch");
     pump(&mut [&mut host, &mut guest], "the guest sees Start", |s| s[1].phase == Phase::Launched);
@@ -285,6 +291,46 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
 }
 
 #[test]
+fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
+    let r = relay();
+    let mut data = data();
+    let mut second = (*data.maps[0].def).clone();
+    second.name = "fx_flags".into();
+    second.objective = sta_content::MapObjective::CaptureTheFlag;
+    data.maps.push(crate::frontend::screens::MapEntry::new(second));
+    data.races = Arc::new(crate::frontend::testkit::races_barring_one());
+    let row = data.maps.len() - 1;
+    let address = r.local_addr().to_string();
+    let mut host = connect_host(&address, "", SessionCfg::from_data(&data, "Picard"), &opts()).expect("host");
+    host.set_slot_race(0, "barred");
+    host.set_slot_kind(1, Kind::Computer);
+    assert_eq!(host.launch_block(), None, "an ordinary game takes every side");
+    host.set_map(row).unwrap();
+    assert_eq!(host.view().seats[0].race, "free", "the new game type drops the barred side");
+    assert_eq!(host.races(), ["free", "barred"]);
+    assert_eq!(host.launch_block(), None);
+    host.set_slot_race(1, "barred");
+    assert_eq!(host.view().seats[1].race, "barred");
+    assert!(host.launch_block().unwrap().contains("barred cannot be played"));
+    assert!(host.launch().is_err());
+    host.set_slot_race(1, "free");
+    assert_eq!(host.launch_block(), None);
+
+    // A joiner on a barred side is told so and cannot get ready; the host sees it too.
+    host.set_slot_kind(1, Kind::Open);
+    let mut guest = join_on(&r, host.code(), "", SessionCfg::from_data(&data, "Riker")).unwrap();
+    pump(&mut [&mut host, &mut guest], "the guest is seated", |s| s[1].phase == Phase::Open && seat_is(s[0], 1, |x| x.kind == Kind::Human) && seat_is(s[1], 1, |x| x.kind == Kind::Human));
+    assert_eq!(guest.ready_block(), None);
+    guest.choose("barred", 1);
+    pump(&mut [&mut host, &mut guest], "the choice arrives", |s| seat_is(s[0], 1, |x| x.race == "barred") && seat_is(s[1], 1, |x| x.race == "barred"));
+    assert!(guest.ready_block().unwrap().contains("barred cannot be played"));
+    assert!(host.launch_block().unwrap().contains("barred cannot be played"));
+    guest.choose("free", 1);
+    pump(&mut [&mut host, &mut guest], "the new choice arrives", |s| seat_is(s[1], 1, |x| x.race == "free"));
+    assert_eq!(guest.ready_block(), None);
+}
+
+#[test]
 fn three_clients_with_a_computer_seat_start_the_same_game() {
     let r = relay();
     let mut host = host_on(&r, "", "Picard");
@@ -305,7 +351,7 @@ fn three_clients_with_a_computer_seat_start_the_same_game() {
     b.choose("rom", 2);
     host.set_slot_race(3, "kli");
     pump(&mut [&mut host, &mut a, &mut b], "choices reach everyone", |s| {
-        s.iter().all(|x| find(x, 1).race == "bor" && find(x, 2).race == "rom" && find(x, 2).team == 2 && find(x, 3).race == "kli")
+        s.iter().all(|x| seat_is(x, 1, |x| x.race == "bor") && seat_is(x, 2, |x| x.race == "rom") && seat_is(x, 2, |x| x.team == 2) && seat_is(x, 3, |x| x.race == "kli"))
     });
     // Seats that do not exist cannot be edited by others: a joiner cannot set the host's seat.
     a.set_slot_race(0, "bor");
@@ -442,7 +488,7 @@ fn a_kicked_player_is_told_and_may_come_back() {
     host.set_map(1).unwrap();
     let code = host.code();
     let mut a = join_on(&r, code, "", cfg("Riker")).unwrap();
-    pump(&mut [&mut host, &mut a], "seated", |s| s[1].phase == Phase::Open && find(s[0], 1).kind == Kind::Human);
+    pump(&mut [&mut host, &mut a], "seated", |s| s[1].phase == Phase::Open && seat_is(s[0], 1, |x| x.kind == Kind::Human));
     host.kick(1);
     assert_eq!(find(&host, 1).kind, Kind::Open, "the host's table is free at once");
     pump(&mut [&mut host, &mut a], "the kicked player is told", |s| s[1].ended().is_some());
@@ -462,13 +508,13 @@ fn a_player_who_ignores_a_kick_is_cut_off_by_the_relay() {
     let r = relay();
     let mut host = host_on(&r, "", "Picard");
     let mut a = join_on(&r, host.code(), "", cfg("Riker")).unwrap();
-    pump(&mut [&mut host, &mut a], "seated", |s| s[1].phase == Phase::Open && find(s[0], 1).kind == Kind::Human);
+    pump(&mut [&mut host, &mut a], "seated", |s| s[1].phase == Phase::Open && seat_is(s[0], 1, |x| x.kind == Kind::Human));
     // The relay closes the connection without a word: the player is told what is known.
     host.control().kick(PlayerId(1)).unwrap();
     pump(&mut [&mut host, &mut a], "cut off", |s| s[1].ended().is_some());
     assert_eq!(a.ended(), Some(&Ended::RelayClosed));
     assert!(a.ended().unwrap().text().contains("closed your connection"));
-    pump(&mut [&mut host, &mut a], "the host sees the seat empty", |s| find(s[0], 1).kind == Kind::Open);
+    pump(&mut [&mut host, &mut a], "the host sees the seat empty", |s| seat_is(s[0], 1, |x| x.kind == Kind::Open));
 }
 
 #[test]
@@ -500,7 +546,7 @@ fn a_guest_leaving_frees_the_seat_and_chat_reaches_everyone() {
     let code = host.code();
     let mut a = join_on(&r, code, "", cfg("Riker")).unwrap();
     let mut b = join_on(&r, code, "", cfg("Data")).unwrap();
-    pump(&mut [&mut host, &mut a, &mut b], "seated", |s| s[1].phase == Phase::Open && s[2].phase == Phase::Open && seats(s[2]).len() == 4 && find(s[2], 2).kind == Kind::Human);
+    pump(&mut [&mut host, &mut a, &mut b], "seated", |s| s[1].phase == Phase::Open && s[2].phase == Phase::Open && seats(s[2]).len() == 4 && seat_is(s[2], 2, |x| x.kind == Kind::Human));
     a.say("Make it so.");
     b.say("  Engage!  ");
     host.say("");
@@ -509,7 +555,7 @@ fn a_guest_leaving_frees_the_seat_and_chat_reaches_everyone() {
     assert!(lines(&host).contains(&"Riker: Make it so.".to_owned()) && lines(&host).contains(&"Data: Engage!".to_owned()), "{:?}", lines(&host));
     assert!(lines(&a).contains(&"Data: Engage!".to_owned()) && lines(&b).contains(&"Riker: Make it so.".to_owned()));
     a.leave();
-    pump(&mut [&mut host, &mut b], "the seat is free on both screens", |s| find(s[0], 1).kind == Kind::Open && find(s[1], 1).kind == Kind::Open);
+    pump(&mut [&mut host, &mut b], "the seat is free on both screens", |s| seat_is(s[0], 1, |x| x.kind == Kind::Open) && seat_is(s[1], 1, |x| x.kind == Kind::Open));
     // The map cannot shrink under a seated player.
     host.set_map(0).expect_err("player in seat 2 needs a four-seat map");
     assert_eq!(host.view().seats.len(), 4);
@@ -604,7 +650,7 @@ fn a_guest_without_the_hosts_map_cannot_ready() {
     assert!(!find(&host, 1).ready);
     // A map of the same name but another digest is not the host's.
     a.leave();
-    pump(&mut [&mut host], "the seat is free", |s| find(s[0], 1).kind == Kind::Open);
+    pump(&mut [&mut host], "the seat is free", |s| seat_is(s[0], 1, |x| x.kind == Kind::Open));
     let mut c = cfg("Data");
     let mut def = (*c.maps[0].def).clone();
     def.starts.pop();
@@ -657,7 +703,7 @@ pub(crate) fn screen_of(app: &App) -> Screen {
 }
 
 pub(crate) fn texts(app: &mut App) -> Vec<String> {
-    app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
+    app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect()
 }
 
 pub(crate) fn has_text(app: &mut App, want: &str) -> bool {
@@ -763,8 +809,8 @@ fn the_main_menu_opens_the_multiplayer_screen() {
     let mut app = app();
     assert_eq!(screen_of(&app), Screen::Main);
     use crate::frontend::screens::{Act, stock::{Placed, Slot}};
-    let off: Vec<_> = app.world_mut().query::<(&Placed, &crate::ui::theme::WidgetState)>()
-        .iter(app.world()).filter(|(_, state)| **state == crate::ui::theme::WidgetState::Disabled)
+    let off: Vec<_> = app.world_mut().query::<(&Placed, &crate::shared::widgets::WidgetState)>()
+        .iter(app.world()).filter(|(_, state)| **state == crate::shared::widgets::WidgetState::Disabled)
         .map(|(placed, _)| placed.0).collect();
     assert_eq!(off, [Slot::MainCredits]);
     let multiplayer = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
@@ -847,7 +893,7 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
 
     join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
     pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
-        in_screen(a[1], Screen::Lobby) && session_of(a[0]).view().seats[1].kind == Kind::Human && session_of(a[1]).view().seats.len() == 2 && session_of(a[1]).view().seats[1].kind == Kind::Human
+        in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[0]), 1, |x| x.kind == Kind::Human) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
     assert!(has_text(&mut h, "Riker") && has_text(&mut g, "Picard (host)") && has_text(&mut g, "Riker"));
     assert!(has_text(&mut h, "Waiting for Riker to be ready."));
@@ -866,15 +912,38 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     let team = drop_of(&mut g, 1, DropCol::Team);
     pick(&mut g, team, 0);
     pump_apps(&mut [&mut h, &mut g], "the choices reach the host", |a| {
-        let v = session_of(a[0]).view();
-        v.seats[1].race == "kli" && v.seats[1].team == 0
+        seat_is(session_of(a[0]), 1, |x| x.race == "kli" && x.team == 0)
     });
+    // As in the moment before the host's table arrives: the room is open, no seat is known, and the
+    // screen and the joiner's actions do without one.
+    let table = {
+        let mut mp = g.world_mut().resource_mut::<Multiplayer>();
+        let s = mp.session.as_mut().unwrap();
+        let table = s.lobby.take();
+        s.changed = true;
+        assert_eq!(s.phase, Phase::Open);
+        assert!(s.view().seats.is_empty() && !seat_is(s, 1, |_| true));
+        assert!(s.ready_block().is_some());
+        s.set_ready(true);
+        table
+    };
+    g.update();
+    assert!(in_screen(&g, Screen::Lobby));
+    {
+        let mut mp = g.world_mut().resource_mut::<Multiplayer>();
+        let s = mp.session.as_mut().unwrap();
+        if s.lobby.is_none() {
+            s.lobby = table;
+        }
+        s.changed = true;
+    }
+    g.update();
     // It cannot edit the host's seat: no dropdown there on its screen.
     assert!(app_has_no_drop(&mut g, 0, DropCol::Side));
     // The host picks its own.
     let hs = drop_of(&mut h, 0, DropCol::Side);
     pick(&mut h, hs, 2);
-    pump_apps(&mut [&mut h, &mut g], "the host's side reaches the joiner", |a| session_of(a[1]).view().seats[0].race == "rom");
+    pump_apps(&mut [&mut h, &mut g], "the host's side reaches the joiner", |a| seat_is(session_of(a[1]), 0, |x| x.race == "rom"));
     // Chat: typed in the line, said with Enter.
     type_into(&mut g, LobbyField::Chat, "Hello, Captain");
     kit_key(g.world_mut(), KitKey::code(KeyCode::Enter));
@@ -897,7 +966,7 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     let logs = run_peers(&mut peers, 150);
     assert_eq!(logs[0], logs[1]);
     // The names and the relay are remembered for next time.
-    let s = h.world().resource::<crate::frontend::screens::Settings>();
+    let s = h.world().resource::<crate::shared::settings::Settings>();
     assert_eq!((s.player_name.as_str(), s.relay.as_str()), ("Picard", r.local_addr().to_string().as_str()));
 }
 
@@ -920,8 +989,8 @@ fn armada_one_host_amounts_reach_both_launches_despite_different_local_labels() 
     let code = session_of(&h).code().to_string();
     join_through_screens(&mut g, &relay, "Guest", &code, "");
     pump_apps(&mut [&mut h, &mut g], "both players present", |a| {
-        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2
-            && session_of(a[1]).view().seats[1].kind == Kind::Human
+        in_screen(a[1], Screen::Lobby)
+            && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
     for field in [Dilithium, Crew, Officers, Units] {
         assert!(act_entity(&mut g, MpAct::ArmadaOneStart(field)).is_none());
@@ -962,7 +1031,7 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
     let code = session_of(&h).code().to_string();
     join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
     pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
-        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2 && session_of(a[1]).view().seats[1].kind == Kind::Human
+        in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
     assert!(has_text(&mut h, "Warp: On") && has_text(&mut g, "Warp: On"), "on by default");
     assert!(act_entity(&mut h, MpAct::ToggleWarp).is_some(), "the host may set it");
@@ -977,6 +1046,16 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
         session_of(a[1]).view().options.build_time_percent == 95 && has_text(a[1], "95%")
     });
     assert!(act_entity(&mut g, MpAct::SetBuildTime(100)).is_none());
+    // The unit cost modifier: one step up, as the profile's control steps.
+    use sta_content::setup_sliders::{self, Slider};
+    let (_, _, step) = setup_sliders::range(profile, Slider::UnitCost).unwrap();
+    let up = MpAct::SetSlider(Slider::UnitCost, 100 + step);
+    assert!(act_entity(&mut g, up).is_none(), "the joiner may not set the unit cost");
+    press(&mut h, up);
+    let shown = crate::frontend::build_time::slider_caption(profile, Slider::UnitCost, 100 + step);
+    pump_apps(&mut [&mut h, &mut g], "the guest sees the unit cost", |a| {
+        session_of(a[1]).view().options.unit_cost_percent == 100 + step && has_text(a[1], &shown)
+    });
     // A change of the host's settings takes the ready marks back; ready again, then launch: the option is in both starts.
     press(&mut g, MpAct::ToggleReady);
     pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
@@ -985,6 +1064,21 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
     let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
     assert!(!mh.start.options.allow_warp && !mg.start.options.allow_warp);
     assert_eq!((mh.start.options.build_time_percent, mg.start.options.build_time_percent), (95, 95));
+    assert_eq!((mh.start.options.unit_cost_percent, mg.start.options.unit_cost_percent), (100 + step, 100 + step));
+}
+
+/// The chat log keeps its full height unless the cost and computer-player sliders sit above it,
+/// and then it ends where it always did.
+#[test]
+fn the_chat_log_shrinks_only_where_the_sliders_show() {
+    let full = layout::region(MSlot::Log);
+    assert_eq!(layout::log_region(false), full);
+    let short = layout::log_region(true);
+    assert_eq!((short.x, short.w, short.y + short.h), (full.x, full.w, full.y + full.h));
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = layout::region(MSlot::Slider(slider));
+        assert!(r.y >= full.y && r.y + r.h < short.y && r.x >= full.x && r.x + r.w <= full.x + full.w, "{slider:?}");
+    }
 }
 
 #[test]
@@ -1011,7 +1105,7 @@ fn the_host_sets_the_map_depth_and_the_joiner_sees_it_in_the_start() {
     let code = session_of(&h).code().to_string();
     join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
     pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
-        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2 && session_of(a[1]).view().seats[1].kind == Kind::Human
+        in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
     assert!(has_text(&mut h, "Map depth: Normal") && has_text(&mut g, "Map depth: Normal"), "normal by default");
     assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_some(), "the host may set it");
@@ -1195,7 +1289,7 @@ fn a_content_mismatch_shows_the_key_the_kick_and_the_host_leaving_on_the_joiners
     // A kick.
     let mut g = app();
     join_through_screens(&mut g, &r, "Riker", &code, "");
-    pump_apps(&mut [&mut h, &mut g], "seated", |a| in_screen(a[1], Screen::Lobby) && session_of(a[0]).view().seats[1].kind == Kind::Human && session_of(a[1]).phase == Phase::Open);
+    pump_apps(&mut [&mut h, &mut g], "seated", |a| in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[0]), 1, |x| x.kind == Kind::Human) && session_of(a[1]).phase == Phase::Open);
     press(&mut h, MpAct::Kick(1));
     pump_apps(&mut [&mut h, &mut g], "the kicked player's screen", |a| has_text(a[1], "The host removed you from the room."));
     assert_eq!(screen_of(&g), Screen::JoinGame);
@@ -1203,7 +1297,7 @@ fn a_content_mismatch_shows_the_key_the_kick_and_the_host_leaving_on_the_joiners
 
     // The host leaves.
     join_through_screens(&mut g, &r, "Riker", &code, "");
-    pump_apps(&mut [&mut h, &mut g], "seated again", |a| in_screen(a[1], Screen::Lobby) && session_of(a[0]).view().seats[1].kind == Kind::Human && session_of(a[1]).phase == Phase::Open);
+    pump_apps(&mut [&mut h, &mut g], "seated again", |a| in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[0]), 1, |x| x.kind == Kind::Human) && session_of(a[1]).phase == Phase::Open);
     press(&mut h, MpAct::Leave);
     assert_eq!(screen_of(&h), Screen::Multiplayer);
     pump_apps(&mut [&mut h, &mut g], "the room is gone", |a| has_text(a[1], "The host left, so the room is closed."));
@@ -1227,7 +1321,7 @@ fn player_name_and_relay_are_kept_in_the_settings_file() {
     // The Multiplayer screen starts from them.
     let mut app = app();
     {
-        let mut st = app.world_mut().resource_mut::<crate::frontend::screens::Settings>();
+        let mut st = app.world_mut().resource_mut::<crate::shared::settings::Settings>();
         st.player_name = "Jean-Luc".into();
         st.relay = "relay.example:7864".into();
     }
@@ -1270,7 +1364,7 @@ fn check_layout(screen: Screen, want: &[MSlot], rows: usize) {
                 pump_apps(&mut [&mut app], "in the lobby", |a| in_screen(a[0], Screen::Lobby));
                 if rows > 0 {
                     let g = join_on(&r, session_of(&app).code(), "", cfg("Riker")).unwrap();
-                    pump_apps(&mut [&mut app], "the guest is seated", |a| session_of(a[0]).view().seats[1].kind == Kind::Human);
+                    pump_apps(&mut [&mut app], "the guest is seated", |a| seat_is(session_of(a[0]), 1, |x| x.kind == Kind::Human));
                     _guest = Some(g);
                 }
             } else {
@@ -1280,7 +1374,7 @@ fn check_layout(screen: Screen, want: &[MSlot], rows: usize) {
             let ctx = format!("{screen:?} {name} x{scale}");
             let avail = Vec2::new(w as f32 / scale, h as f32 / scale);
             let b = fit_box(avail);
-            assert_eq!(app.world().resource::<crate::frontend::screens::stock::StockBox>().0, b, "{ctx}: the box");
+            assert_eq!(app.world().resource::<crate::ui::shell_layout::StockBox>().0, b, "{ctx}: the box");
             let theme = app.world().resource::<Theme>().clone();
             let all: Vec<(MSlot, Entity)> = app.world_mut().query::<(Entity, &Placed)>().iter(app.world()).map(|(e, p)| (p.0, e)).collect();
             for slot in want {

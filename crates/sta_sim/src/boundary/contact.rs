@@ -187,6 +187,14 @@ pub(crate) fn keeps_clear(point: Vec3, shape: &Shape, reach: Fixed) -> bool {
 /// Whether the leg from `a`, which keeps clear of `shape` ([`keeps_clear`]), to `b` keeps
 /// `reach` from it all along. Exact; `false` where the arithmetic would overflow.
 pub(crate) fn leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    if reach >= Fixed::ZERO && Leg::new(a, b, reach).is_some_and(|leg| leg.far(shape)) {
+        return true;
+    }
+    near_leg_keeps_clear(a, b, shape, reach)
+}
+
+/// [`leg_keeps_clear`] without its shortcut for far solids.
+fn near_leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
     if !keeps_clear(b, shape, reach) {
         return false;
     }
@@ -200,6 +208,20 @@ pub(crate) fn leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> 
                 && corner(min.x, min.z) && corner(min.x, max.z) && corner(max.x, min.z) && corner(max.x, max.z)
         }
         _ => visible(a, b, shape, reach),
+    }
+}
+
+/// [`leg_keeps_clear`] both ways between two points that keep clear of `shape` ([`keeps_clear`])
+/// themselves.
+pub(crate) fn leg_between_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    match *shape {
+        Shape::Solid(Solid::Sphere { centre, radius }) => {
+            leg_clear_of_circle((raw(a.x), raw(a.z)), (raw(b.x), raw(b.z)), (raw(centre.x), raw(centre.z)), raw(radius) + raw(reach)).unwrap_or(false)
+        }
+        // Exact arithmetic answers the same from either end.
+        Shape::Solid(Solid::Box { .. }) => near_leg_keeps_clear(a, b, shape, reach),
+        // An outline is tested at points along the leg, counted from its start.
+        Shape::Ellipse(_) => leg_keeps_clear(a, b, shape, reach) && leg_keeps_clear(b, a, shape, reach),
     }
 }
 

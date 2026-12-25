@@ -23,14 +23,15 @@ use bevy::render::renderer::RenderDevice;
 use sta_assets::model::Model;
 
 use super::{ARRIVAL_SECONDS, Deployment, Effect, Phase};
-use crate::frontend::loading::{BriefingCamera, LOADING_LAYER, LoadingCamera, LoadingSky};
+use crate::frontend::loading::{BriefingCamera, LOADING_LAYER, LoadingSky};
+use crate::shared::camera::LoadingCamera;
 use crate::frontend::scene::{Director, Frame, star_mesh};
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::units::{UnitModels, to_bevy};
 use crate::sim_link::SimEntities;
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::{mounted::Mounted, team_colours::TeamColours};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -226,7 +227,7 @@ fn spawn(
             team,
             borg: false,
             sprites: &assets.tables.0,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::Whole,
             normal_maps: true,
             parts: Some(&mut assets.parts),
             model_key: path,

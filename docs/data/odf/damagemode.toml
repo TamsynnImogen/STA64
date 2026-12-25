@@ -7,5 +7,6 @@ purpose = "Selects how damage splits between shields and hull (shield-first, hul
 
 [support]
 status = "yes"
+note = "Read by the hooks' own ordnance classes only, `unitorpedo` and `unibeam`; on any other class it does nothing (the hooks' code names a pulse class but defines none). 1: all damage goes past the shields, which lose nothing. 2: only the shields take damage; the part that bleeds through them and what is more than they hold are lost, so hull, systems and crew behind them are never hurt. Every other value splits the damage as usual. The shield hit is drawn whatever the value, also without damage: it only asks for raised shields and `ignoreShield` off. Hull sparks follow the damage behind the shields, the hit sound and the impact explosion do not ask for the key (all: executable and hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

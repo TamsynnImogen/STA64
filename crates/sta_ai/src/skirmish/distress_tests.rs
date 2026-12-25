@@ -111,6 +111,28 @@ fn answered(ai: &mut SkirmishController, v: &WorldView, events: &[SimEvent]) -> 
     }).flatten().map(|id| id.0).collect()
 }
 
+/// A hit of a weapon with `registerTargetHit = 0` makes nobody call for help.
+#[test]
+fn a_hit_the_target_does_not_register_calls_no_help() {
+    let db = content(Profile::Fo4);
+    let mut quiet = db.weapons().next().unwrap().clone();
+    quiet.fleet_policy.suppress_retaliation = true;
+    let weapon = db.key(&quiet.odf).unwrap();
+    let mut b = ContentDb::builder().profile(Profile::Fo4);
+    for w in db.weapons() { b = b.weapon(if w.odf == quiet.odf { quiet.clone() } else { w.clone() }); }
+    for u in db.units() { b = b.unit(u.clone()); }
+    let silent = Arc::new(b.build().unwrap());
+    assert_eq!(silent.key(&quiet.odf), Some(weapon));
+    let SimEvent::Hit { target, by, facing, shield, hull, at, .. } = hit(STATION) else { unreachable!() };
+    let hit = SimEvent::Hit { target, by, weapon, facing, shield, hull, at };
+    for (db, calls) in [(&db, true), (&silent, false)] {
+        let mut ai = controller(db, Difficulty::Normal, true);
+        let v = view(db, 30, &field());
+        answered(&mut ai, &v, std::slice::from_ref(&hit));
+        assert_eq!(ai.forced_pass, calls);
+    }
+}
+
 #[test]
 fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     let db = content(Profile::Sta2Classic);
@@ -135,6 +157,23 @@ fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     let mut ai = controller(&db, Difficulty::Normal, true);
     assert_eq!(answered(&mut ai, &view(&db, 30, &field()), &[hit(2)]), [2, 3]);
     assert!(!ai.forced_pass);
+}
+
+/// A blast that names no shooter (a self-destruct, a latinum load, a mine) calls no help; an artillery round's, which
+/// names its shooter and no weapon, does.
+#[test]
+fn only_a_blast_with_a_shooter_calls_help() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        for (by, calls) in [(EntityId(ATTACKER), true), (EntityId::NONE, false)] {
+            let SimEvent::Hit { target, weapon, facing, shield, hull, at, .. } = hit(STATION) else { unreachable!() };
+            assert_eq!(weapon, ContentKey::NONE);
+            let ring = SimEvent::Hit { target, by, weapon, facing, shield, hull, at };
+            let mut ai = controller(&db, Difficulty::Normal, true);
+            answered(&mut ai, &view(&db, 30, &field()), &[ring]);
+            assert_eq!(ai.forced_pass, calls, "{profile:?}");
+        }
+    }
 }
 
 #[test]
@@ -258,4 +297,49 @@ fn the_seats_distress_state_is_saved() {
     assert_eq!(restored.engaged, ai.engaged);
     let later = 30 + u64::from(TICK_HZ);
     assert_eq!(answered(&mut restored, &view(&db, later, &field()), &[hit(4)]), answered(&mut ai, &view(&db, later, &field()), &[hit(4)]));
+}
+
+/// The seat tells the sim of each map pass, on its plan's slot and forced by a call, when the content
+/// aims a weapon by the threat peak, and only then (`sta_sim::threat_peak`).
+#[test]
+fn a_map_pass_is_reported_where_a_weapon_is_aimed_at_the_threat_peak() {
+    let plain = content(Profile::Fo4);
+    let mut weapon = plain.weapons().next().unwrap().clone();
+    weapon.odf = "fx_peak_launcher".into();
+    weapon.a1_special = Some(sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::Stasis));
+    weapon.base.targets.ai_location = Some(true);
+    let mut b = ContentDb::builder().profile(Profile::Fo4).weapon(weapon);
+    for w in plain.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in plain.units() {
+        b = b.unit(u.clone());
+    }
+    let aimed = Arc::new(b.build().unwrap().with_strategic_map(*plain.strategic_map()));
+    for (db, reports) in [(plain, false), (aimed, true)] {
+        let mut ai = controller(&db, Difficulty::Hard, true);
+        let slot = AI_STEP_TICKS;
+        assert!(crate::skirmish::strategic_map::map_pass_due(slot, ai.cfg.params.plan.values().recompute_strategy_period, ME));
+        let passes = |ai: &mut SkirmishController, clock| {
+            let mut out = Vec::new();
+            ai.observe_strategic_map(&view(&db, clock, &field()), &[], &mut out);
+            out.iter().filter(|c| c.player == ME && c.kind == CommandKind::MapPass).count()
+        };
+        assert_eq!(passes(&mut ai, slot), usize::from(reports));
+        assert_eq!(passes(&mut ai, 2 * slot), 0);
+        answered(&mut ai, &view(&db, 2 * slot, &field()), &[hit(STATION)]);
+        assert_eq!(passes(&mut ai, 3 * slot), usize::from(reports), "forced");
+    }
+}
+
+/// The call asks the owner the attacker shows: a disguised enemy's fire brings nobody.
+#[test]
+fn an_attacker_in_our_colours_is_not_answered() {
+    let db = content(Profile::Sta2Classic);
+    for (shown, answer) in [(FOE, vec![2, 3]), (ME, vec![])] {
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, 30, &field());
+        v.perceived_owners = vec![(EntityId(ATTACKER), shown)];
+        assert_eq!(answered(&mut ai, &v, &[hit(STATION)]), answer);
+    }
 }

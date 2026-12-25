@@ -41,9 +41,10 @@
 //!   nothing; the script binding counts `isAI = true` there as unsupported. The original is not quite as inert: a `SetIsAITeam(computer, false)` followed
 //!   in the same tick by `EnableTeam` / `DisableTeam` would see the flag false and have them
 //!   ignored until the next tick forces it back; here they apply. On the human
-//!   seat it would hand the player's units to the AI; that is not supported
-//!   (the script binding counts `SetIsAITeam(human seat, true)` as
-//!   unsupported; no stock mission does it).
+//!   seat no computer player starts, as there is no controller for it (the script binding counts
+//!   `SetIsAITeam(human seat, true)` as unsupported; no stock mission does it); in the Armada II
+//!   family the simulation keeps the flag, and the seat's craft follow the computer seats' idle
+//!   rules (`sta_sim::ai_team`).
 //! - `Replan` (`ResetStrategyCycle`): timing only. Armada I plans with an
 //!   authored `recompute_strategy_period` restart their game-clock cycle and
 //!   stagger strategic evaluations by team. Other seats plan on their next
@@ -415,7 +416,9 @@ impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let (flags, replan) = self.take_requests();
         let replan = std::mem::take(&mut self.replan) || replan;
-        // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it.
+        // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it,
+        // and its plan no longer skips the replacement tech test.
+        self.ai.report_plan_tech(flags.ai, out);
         if !flags.ai {
             self.replan = replan;
             return;
@@ -432,7 +435,7 @@ impl Controller for ScriptedAi {
         } else {
             // The engines keep every team's strategic map, agents and escort goals from the start,
             // before any plan loads.
-            self.ai.observe_planner(view, events);
+            self.ai.observe_planner(view, events, out);
             self.ai.end_ai_step(view.clock);
         }
         self.ai.answer_distress(view, events, out);

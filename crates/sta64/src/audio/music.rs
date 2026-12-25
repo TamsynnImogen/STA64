@@ -7,8 +7,11 @@
 //!   length in seconds). There is no battle or calm data in any ODF.
 //! - Armada II / Fleet Operations: each race's system ODF has one
 //!   `singleplayermusic` and one `multiplayermusic` file (`Federation.mp3`,
-//!   `borg.mp3` ...), and `sounds/music/` holds `Shell.ogg` (front end) and
-//!   `Loading.mp3`. Again no battle data.
+//!   `borg.mp3` ...). Again no battle data.
+//! - The menus have a list of their own, which `game::flow` builds per game
+//!   (`MenuMusic`): one looped file, or in the Fleet Operations 4 engines the shell
+//!   track followed by the shuffled music of every race. It plays from its first
+//!   track each time the menus open and starts over after its last.
 //!
 //! So the playlist comes from the data (`sta_content::RaceDef::playlist`) and the
 //! calm/battle split is STA64's own: [`MusicConfig::battle`] is an optional second
@@ -25,7 +28,7 @@ use sta_sim::{EntityId, PlayerId};
 
 use super::{Mixer, Resolver};
 use crate::app::{AppState, GameSet};
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, SimLink, SimMsg};
 
 /// What the player is looking at, which picks the playlist family.
@@ -244,6 +247,10 @@ impl Director {
             if self.playing.take().is_some() {
                 out.push(Out::Stop);
             }
+            if self.hold && self.mode == Some(Mode::Menu) {
+                // The menu list starts over after a full-screen movie (inferred, not measured).
+                self.cursors[Mode::Menu as usize] = Cursor::default();
+            }
             self.mode = want;
             self.retry_at = None;
         }
@@ -285,7 +292,7 @@ pub fn threat_weight(ev: &SimEvent, local: PlayerId, owner: &dyn Fn(EntityId) ->
     match ev {
         SimEvent::Fired { shooter, target: Target::Entity(t), .. } if hostile(*shooter, *t) => 0.25,
         SimEvent::Fired { shooter, target: Target::None | Target::Point(_), .. } if mine(*shooter) => 0.25,
-        SimEvent::Hit { target, by, .. } if hostile(*target, *by) => 1.0,
+        SimEvent::Hit { target, by, .. } if *by != EntityId::NONE && hostile(*target, *by) => 1.0,
         SimEvent::ShieldsDown { id, .. } if mine(*id) => 1.0,
         SimEvent::Destroyed { id, by, .. } => match by {
             Some(b) if hostile(*id, *b) => 3.0,
@@ -301,6 +308,9 @@ struct MusicState {
     director: Director,
     /// Who owned each unit, kept after it dies so `Destroyed` can be read.
     owners: HashMap<EntityId, PlayerId>,
+    /// The menu track that played last. Its decoded copy goes when the next one starts: a menu list
+    /// can hold every race's music, too much to keep decoded at once.
+    menu_track: Option<String>,
 }
 
 /// Registers the music systems. [`MusicConfig`] and [`Context`] are resources the
@@ -312,10 +322,10 @@ impl Plugin for MusicPlugin {
         app.add_message::<SimMsg>()
             .init_resource::<Context>()
             .init_resource::<MusicConfig>()
-            .insert_resource(MusicState { director: Director::new(MusicConfig::default()), owners: HashMap::new() })
+            .insert_resource(MusicState { director: Director::new(MusicConfig::default()), owners: HashMap::new(), menu_track: None })
             .add_systems(OnEnter(AppState::Loading), forget_owners)
             .add_systems(OnExit(AppState::InGame), forget_owners)
-            .add_systems(Update, (context_from_state, sync_director, run_music).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (context_from_state, sync_director, run_music).chain().in_set(GameSet::Audio).in_set(crate::app::AudioStep::Music));
     }
 }
 
@@ -337,9 +347,10 @@ fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Conte
 fn sync_director(
     ctx: Res<Context>,
     cfg: Res<MusicConfig>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
+    movies: Option<Res<crate::media::Movies>>,
     mut st: ResMut<MusicState>,
 ) {
     // A mod may supply different samples under exactly the same audio name.
@@ -351,7 +362,10 @@ fn sync_director(
     }
     st.director.set_context(*ctx);
     // Also held while the cutscene's own music fades out, so the two do not overlap (INTERIM, not measured).
-    st.director.set_hold(crate::ui::presentation::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading()));
+    let cutscene = crate::shared::run::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading());
+    // The menus open after the intro: their first track must not run out unheard under a movie.
+    let movie = *ctx == Context::Menu && movies.is_some_and(|m| m.fullscreen_busy());
+    st.director.set_hold(cutscene || movie);
 }
 
 fn run_music(
@@ -384,7 +398,11 @@ fn run_music(
     for o in st.director.advance(dt, &mut length) {
         match o {
             Out::Stop => mixer.backend.stop_bus(Bus::Music),
-            Out::Play { name, .. } => {
+            Out::Play { name, mode } => {
+                let now = (mode == Mode::Menu).then(|| name.clone());
+                if let Some(old) = std::mem::replace(&mut st.menu_track, now) {
+                    resolver.0.forget(&old, &name);
+                }
                 if let Some(s) = super::builtin(&name).or_else(|| resolver.0.resolve(&name)) {
                     mixer.backend.play(&s, Bus::Music, None);
                 }
@@ -587,6 +605,29 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_list_skips_a_broken_track_and_wraps_to_its_first() {
+        let mut d = Director::new(MusicConfig { menu: list(&["menu1", "bad", "menu2"]), ..cfg() });
+        d.set_context(Context::Menu);
+        assert_eq!(step(&mut d, 0.1), vec![play("menu1", Mode::Menu)]);
+        assert_eq!(step(&mut d, 30.0), vec![play("menu2", Mode::Menu)]);
+        assert_eq!(step(&mut d, 30.0), vec![play("menu1", Mode::Menu)]);
+    }
+
+    #[test]
+    fn a_movie_over_the_menus_starts_the_list_over() {
+        let mut d = Director::new(MusicConfig { menu: list(&["menu1", "menu2"]), ..cfg() });
+        d.set_context(Context::Menu);
+        d.set_hold(true);
+        assert!(step(&mut d, 60.0).is_empty(), "nothing plays under the intro");
+        d.set_hold(false);
+        assert_eq!(step(&mut d, 0.1), vec![play("menu1", Mode::Menu)]);
+        d.set_hold(true);
+        assert_eq!(step(&mut d, 0.1), vec![Out::Stop]);
+        d.set_hold(false);
+        assert_eq!(step(&mut d, 0.1), vec![play("menu1", Mode::Menu)]);
+    }
+
+    #[test]
     fn empty_playlists_stay_silent() {
         let mut d = Director::new(MusicConfig::default());
         d.set_context(Context::Menu);
@@ -628,6 +669,7 @@ mod tests {
         assert_eq!(w(hit(1, 11)), 1.0);
         assert_eq!(w(hit(11, 1)), 1.0);
         assert_eq!(w(hit(1, 2)), 0.0, "friendly fire");
+        assert_eq!(w(hit(1, 0)), 0.0, "a blast that names no shooter");
         assert_eq!(w(hit(11, 12)), 0.0, "others fighting each other");
         assert_eq!(w(SimEvent::Destroyed { id: id(1), by: Some(id(11)), cause: sta_sim::Removal::Exploded }), 3.0);
         assert_eq!(w(SimEvent::Destroyed { id: id(11), by: Some(id(1)), cause: sta_sim::Removal::Exploded }), 3.0);
@@ -673,7 +715,7 @@ mod tests {
 
     #[test]
     fn remount_restarts_a_same_named_menu_track_once_even_before_it_ends() {
-        use crate::viewer::Mounted;
+        use crate::shared::mounted::Mounted;
 
         let (mut app, log) = app(MusicConfig { menu: list(&["audio-test:100"]), ..default() }, Context::Silent);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
@@ -717,6 +759,31 @@ mod tests {
         assert_eq!(plays(&log), ["audio-test:300"]);
         app.update();
         assert_eq!(plays(&log), ["audio-test:200"]);
+    }
+
+    #[test]
+    fn a_full_screen_movie_holds_the_menu_music_but_not_a_match() {
+        use crate::media::Movies;
+        let c = MusicConfig { menu: list(&["audio-test:100", "audio-test:110"]), calm: list(&["audio-test:200"]), ..Default::default() };
+        let (mut app, log) = app(c, Context::Silent);
+        app.insert_resource(Movies::busy_for_test());
+        *app.world_mut().resource_mut::<Context>() = Context::Menu;
+        app.update();
+        app.update();
+        assert!(plays(&log).is_empty(), "the menu list waits for the movie");
+        app.insert_resource(Movies::default());
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:100"], "and starts from its first track");
+        app.insert_resource(Movies::busy_for_test());
+        app.update();
+        assert!(log.drain().contains(&Call::StopBus { bus: Bus::Music }));
+        app.insert_resource(Movies::default());
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:100"], "again from the first track");
+        app.insert_resource(Movies::busy_for_test());
+        *app.world_mut().resource_mut::<Context>() = Context::Game;
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:200"], "a match's music is not held");
     }
 
     #[test]
@@ -768,7 +835,7 @@ mod tests {
     /// when it ends (a script's own music is another stream and does not come through here).
     #[test]
     fn a_cineractive_stops_the_ambient_music_and_a_new_track_starts_after_it() {
-        use crate::ui::presentation::CineractiveState;
+        use crate::shared::run::CineractiveState;
         let c = MusicConfig { calm: list(&["audio-test:200", "audio-test:300"]), ..Default::default() };
         let (mut app, log) = app(c, Context::Game);
         app.init_resource::<CineractiveState>();

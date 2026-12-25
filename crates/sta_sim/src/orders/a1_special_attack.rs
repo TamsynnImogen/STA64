@@ -24,7 +24,7 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 /// special is pending. A completed cast gives control back to its last task.
 ///
 /// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
-/// player's special ordered out of reach: the order replaced the craft's orders, so a completed
+/// player's special ordered out of reach, or while the craft's weapons are off: the order replaced the craft's orders, so a completed
 /// cast returns to nothing and takes the order flow's follow-up instead
 /// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -73,6 +73,14 @@ impl SpecialAttack {
 }
 
 impl Scripted {
+    /// `id`'s special in slot `gone` has left: an ordered later one moves along. An order of the
+    /// special itself finds another weapon there and ends.
+    pub(crate) fn vacate_special_slot(&mut self, id: EntityId, gone: u8) {
+        if let Some(process) = self.special_attacks.get_mut(id) && process.slot > gone {
+            process.slot -= 1;
+        }
+    }
+
     pub(crate) fn a1_special_pending(&self, id: EntityId) -> bool {
         self.special_attacks.get(id).is_some()
     }
@@ -139,7 +147,8 @@ impl LastSpecialBeneficial {
 
     /// The snapshot record: the listed crafts in id order.
     pub(crate) fn rows(&self) -> Vec<EntityId> {
-        self.0.iter().copied().collect()
+        let LastSpecialBeneficial(crafts) = self;
+        crafts.iter().copied().collect()
     }
 
     /// `None` for rows out of order, repeated or of an unknown entity.
@@ -190,6 +199,24 @@ impl Sim {
             let key = weapon.key;
             self.scripted.special_attacks.insert(id, SpecialAttack { slot, weapon: key, target, detour: None });
         }
+    }
+
+    /// Whether the special order `id` holds asks a fully cloaked craft to decloak: once in reach
+    /// of the order's unit target, with a weapon that does not set `cloakEnable` (Armada II
+    /// family; read from the executables, static). Only Roots does so for an order at a point;
+    /// elsewhere such an order waits under the cloak until the player drops it.
+    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> bool {
+        if !db.profile().is_armada2() {
+            return false;
+        }
+        let Some(held) = self.scripted.special_attacks.get(id) else { return false };
+        let aimed = match held.target {
+            Target::Entity(_) => true,
+            Target::Point(_) => db.profile() == Profile::Fo4,
+            Target::None => false,
+        };
+        aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
+            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true))
     }
 
     /// The regular weapons' target of each craft holding a commanded special (Armada II family;
@@ -287,7 +314,7 @@ impl Sim {
             return Vec::new();
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = crate::combat::targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         let mut rows = Vec::new();
@@ -312,6 +339,7 @@ impl Sim {
                 && seen.is_none_or(|ids| ids.binary_search(&ordered).is_ok())
                 && dip.units_enemy(crate::relations::Side::of(u, u.owner), side(o))
                 && !self.marked_for(u, o)
+                && !self.nebula_hides(db, u, o)
                 && !planets.block(u.pos, o.pos, ordered)
                 && (!targeting_me_only || self.weapons.current_target(ordered) == Some(id));
             if valid {
@@ -320,13 +348,24 @@ impl Sim {
             let reach = def.sensor.max(range);
             let candidates = self.units.iter().filter(|t| crate::combat::weapons::within_3d(u.pos, t.pos, reach)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                && !self.marked_for(u, t));
+                && !self.marked_for(u, t) && !self.nebula_hides(db, u, t));
             match crate::combat::targeting::best(db, u, reach, false, candidates) {
                 Some(pick) if pick.id == ordered => {}
                 pick => rows.push((id, pick.map(|p| p.id))),
             }
         }
         rows
+    }
+
+    /// A special ordered at a target under a cease-fire its weapon does not override: the craft
+    /// stops instead ([`Sim::step_a1_special_attack`]). True when it did.
+    pub(crate) fn stop_special_under_cease_fire(&mut self, db: &ContentDb, c: &crate::command::Command, id: EntityId, slot: u8, target: Target) -> bool {
+        let stops = !self.ai_seats.contains(&c.player) && self.a2_special_hold_valid(db, c.player, id, slot, target)
+            && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft);
+        stops && self.apply_command(&crate::command::Command {
+            player: c.player, seq: c.seq,
+            kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+        })
     }
 
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
@@ -363,6 +402,13 @@ impl Sim {
             self.finish_a1_special_attack(id);
             return;
         };
+        // The engine's attack routine turns the order into a stop while a cease-fire is on (read
+        // from the executable, static). STA64 lets a weapon that overrides the cease-fire go on.
+        if self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
+            self.finish_a1_special_attack(id);
+            self.set_target(id, None);
+            return;
+        }
         let at = match target {
             Target::None => None,
             Target::Point(at) => Some(at),
@@ -375,19 +421,40 @@ impl Sim {
         // Armada I's process belongs to the mission script; the Armada II family's is its owner's order.
         let commanded = db.profile() != Profile::Sta1Classic;
         let player = if commanded { self.units.get(id).map_or(PlayerId::SCRIPT, |u| u.owner) } else { PlayerId::SCRIPT };
-        if self.order_a2_special(db, player, id, slot, target)
-            .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
+        // A held order at a running toggled special ([`Sim::a2_toggle_refire`]) triggers it only
+        // once in reach, as a switch-off (dropped while its shot timer runs); out of reach the
+        // craft only closes in (read from the executable, static).
+        let refire = commanded && self.a2_toggle_refire(db, id, slot, target);
+        let switch_off = refire && self.a2_special_in_reach(db, id, slot, target);
+        if (!refire || switch_off)
+            && self.order_a2_special(db, player, id, slot, target)
+                .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
             self.finish_a1_special_attack(id);
-            if commanded {
+            if switch_off {
+                self.after_toggle_switch_off(db, (player, 0), id, slot, target);
+            } else if commanded {
                 self.after_commanded_special(db, (player, 0), id, slot, target, false);
             }
             return;
         }
-        // A target it may no longer take ends the order; energy, ammunition or a cooldown it
-        // lacks keep it waiting, and it fires once they allow (the engine retries each tick).
+        // A target it may no longer take ends the order.
         if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
             self.finish_a1_special_attack(id);
+            return;
+        }
+        // In reach, the engine triggers the weapon once and the order is spent: a cooldown that
+        // still runs, or special energy or ammunition it lacks, make the weapon's own update drop
+        // the shot, and the order's follow-up runs all the same (read from the executable,
+        // static; the Fleet Operations hooks add no readiness test, static). Anything else that
+        // stops the cast (a cloak, a weapons hold) keeps the order, retried each tick.
+        // So does a target the weapon's `validTargets` leaves out.
+        if commanded && self.a2_special_in_reach(db, id, slot, target) && self.a2_special_unready(db, id, slot)
+            && !self.a2_special_refuses(db, id, slot, target)
+        {
+            self.finish_a1_special_attack(id);
+            self.delay_for_unfired_special(db, id, slot);
+            self.after_unfired_special(db, (player, 0), id, slot, target);
             return;
         }
         let out_of_reach = if commanded {

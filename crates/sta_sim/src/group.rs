@@ -14,22 +14,24 @@
 //!   (1200 in the Armada II family, 800 in 3D in Armada I), else starts a new
 //!   cluster. A split places the groups across the mean bearing at intervals
 //!   of `FORMATION_SPACING * ceil(sqrt(n))`. Armada I starts at the clicked point.
+//!   An order onto a wormhole gate makes no group (`crate::wormholes`).
 //! - **Formations and slot assignment (G3).** When the content ships formation
 //!   files (`!db.formations().is_empty()`), slots are taken in file order from
 //!   the chosen formation (or [`BuiltIn::Sheet`] if no `.frm` matches). The
 //!   formation is centred on the cluster's centroid, oriented along the mean
 //!   of its members' headings, and each slot's offset (stored in multiples of
 //!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
-//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
-//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is STA64's
-//!   own interim value and stays in `sta_sim` until moved into `GroupRules`
-//!   under G12). Each slot goes to the nearest unassigned
+//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` by the
+//!   members' collision radius; the engine's own class radius is an accepted
+//!   difference in the Armada II family (`docs/DIFFERENCES.md`). The 28-unit
+//!   floor stays in `sta_sim` until moved into `GroupRules` under G12. Each slot goes to the nearest unassigned
 //!   craft whose `shipType` letter appears earliest in the slot's priority list
 //!   (`?` matches any craft). Content without formation files falls back to
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
 //!   explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`) stay
 //!   valid and keep their SIM-02 layout on all content until UI-54 replaces
-//!   the HUD formations page.
+//!   the HUD formations page. Roots takes its scale from another per-class
+//!   value that is not identified; INTERIM: the Armada II rule.
 //! - **Leader (G2).** Armada II family: the member in the lowest-rank slot
 //!   taken (first in file order on a tie; STA64's tie-break).
 //! - **Move mode (G4).** Resolved from `Order::Move`'s `mode` or the content's
@@ -40,13 +42,26 @@
 //!   order, removed, transferred or dying leaves its group; the group's
 //!   minimum cruise and warp speeds are recomputed, and if the leader left,
 //!   the lowest-rank remaining member takes over without recomputing offsets
-//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
+//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27). That is stock
+//!   Armada II's rule. Fleet Operations 3.2.7 and Roots choose a new leader
+//!   but do not give it the order, so the group probably stops there (static;
+//!   the Roots readme says the followers continue); Armada I's followers
+//!   probably stop (inferred).
+//! - **End of a move (G10).** `Sim::prune_groups`. Roots appears never to
+//!   dissolve a group (inferred); INTERIM: the Armada II rule. A formation follower still far
+//!   from the destination then flies on to its place beside the leader.
 
 pub mod a1;
 pub mod formation_move;
 pub mod group_move;
 pub mod pace;
+mod places;
+mod rules;
 pub(crate) mod solids;
+#[cfg(test)]
+mod cluster_places_tests;
+#[cfg(test)]
+mod stragglers_tests;
 
 use std::collections::BTreeSet;
 
@@ -56,12 +71,11 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{MoveMode, Order};
 use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
-use crate::world::{Entities, Fnv};
+use crate::world::{Entities, Fnv, Table};
 use crate::Sim;
 
-/// Minimum formation scale radius, world units (STA64's own interim floor on
-/// `UnitDef::radius` until SIM-32 lands and until this constant moves into
-/// `sta_content::GroupRules` under G12).
+/// Minimum formation scale radius, world units: the floor on the largest member's
+/// radius (read from the executables, static, stock Armada II and Roots; moves into `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
@@ -216,6 +230,9 @@ pub struct Group {
     /// are paced by the group's warp minimum alone and leave warp each on its own (B1b), where
     /// a player's group keeps G7's leader-relative pace.
     pub script_fleet: bool,
+    /// The stretches of a group move flown in file past a solid (G5, the solids rule), from the
+    /// order on; empty when nothing stands in the way.
+    pub files: Vec<solids::Stretch>,
 }
 
 impl Group {
@@ -238,7 +255,7 @@ impl Group {
     /// formation-local space. Zero for the leader itself.
     pub fn offset_from_leader(&self, id: EntityId) -> Option<Vec3> {
         let m = self.member(id)?;
-        let l = self.leader_member();
+        let l = self.member(self.leader)?;
         Some(Vec3 {
             x: m.offset.x - l.offset.x,
             y: m.offset.y - l.offset.y,
@@ -315,6 +332,9 @@ pub(crate) struct GroupsRec {
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
     groups: Vec<Group>,
+    /// The points on each craft's way that lie in a group move's file (ADR 0011 G5): kept by
+    /// craft, because one whose group dissolves still flies them (`Sim::leave_stalled_files`).
+    filed: Table<Vec<Vec3>>,
     warned_relative_to_ship: bool,
 }
 
@@ -369,8 +389,9 @@ impl Groups {
                 let anchor = leader_u
                     .and_then(|u| u.target)
                     .unwrap_or_else(|| {
-                        leader_destination_target(
+                        destination_target(
                             g,
+                            g.leader_member().offset,
                             leader_u.map_or(g.destination, |u| u.pos),
                             is_a1,
                         )
@@ -423,40 +444,40 @@ impl Groups {
         GroupId(next)
     }
 
-    /// Remove `id` from its group, if any. If the leader left, the lowest-rank
-    /// remaining member takes over (G9) and `Some((new_leader, dest))` is
-    /// returned for a `MoveMode::Formation` group so it takes over the stored
-    /// destination; pace speeds are recomputed (G7, G10). An empty group is dropped.
-    pub(crate) fn leave(
-        &mut self,
-        id: EntityId,
-        units: &Entities,
-        db: Option<&ContentDb>,
-    ) -> Option<(EntityId, Vec3)> {
-        let pos = self.groups.iter().position(|g| g.contains(id))?;
-        let g = &mut self.groups[pos];
-        if let Ok(idx) = g.members.binary_search_by_key(&id, |m| m.entity) {
-            g.members.remove(idx);
-        }
-        if g.members.is_empty() {
-            self.groups.remove(pos);
-            return None;
-        }
-        let mut takeover = None;
-        if g.leader == id {
-            let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
-            if let Some(db) = armada_one {
-                a1::elect_a1_leader(g, units, db);
-            } else {
-                g.elect_leader();
+    /// Remove `ids` from their groups. In a group whose leader left, the lowest-rank member that
+    /// stays takes over (G9); of a `MoveMode::Formation` group it is returned with the stored
+    /// destination, which it takes over too. Pace speeds are recomputed (G7, G10). An empty group
+    /// is dropped.
+    ///
+    /// Craft that leave together must be given together: one by one, the next of them would be
+    /// handed the destination just before it leaves itself.
+    pub(crate) fn leave(&mut self, ids: &[EntityId], units: &Entities, db: Option<&ContentDb>) -> Vec<(EntityId, Vec3)> {
+        let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
+        let mut takeovers = Vec::new();
+        self.groups.retain_mut(|g| {
+            let before = g.members.len();
+            g.members.retain(|m| !ids.contains(&m.entity));
+            if g.members.len() == before {
+                return true;
             }
-            if g.mode == MoveMode::Formation {
-                let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
-                takeover = Some((g.leader, leader_destination_target(g, leader_pos, armada_one.is_some())));
+            if g.members.is_empty() {
+                return false;
             }
-        }
-        g.recompute_pace(units);
-        takeover
+            if ids.contains(&g.leader) {
+                if let Some(db) = armada_one {
+                    a1::elect_a1_leader(g, units, db);
+                } else {
+                    g.elect_leader();
+                }
+                if g.mode == MoveMode::Formation {
+                    let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
+                    takeovers.push((g.leader, destination_target(g, g.leader_member().offset, leader_pos, armada_one.is_some())));
+                }
+            }
+            g.recompute_pace(units);
+            true
+        });
+        takeovers
     }
 
     /// Tests: put follower `id` into solo mode (ADR 0011 G6) toward `to`.
@@ -465,6 +486,23 @@ impl Groups {
         if let Some(m) = self.groups.iter_mut().flat_map(|g| g.members.iter_mut()).find(|m| m.entity == id) {
             m.state = FollowerState { solo_target: Some(to), ..FollowerState::default() };
         }
+    }
+
+    /// Move the point `from` of a file on the way of `id` to `to`.
+    pub(crate) fn move_file_point(&mut self, id: EntityId, from: Vec3, to: Vec3) {
+        for p in self.filed.get_mut(id).into_iter().flatten().filter(|p| (p.x, p.z) == (from.x, from.z)) {
+            *p = to;
+        }
+    }
+
+    /// The points on the way of `id` that lie in a file, for the map bounds to keep in.
+    pub(crate) fn file_points_mut(&mut self, id: EntityId) -> impl Iterator<Item = &mut Vec3> {
+        self.filed.get_mut(id).into_iter().flatten()
+    }
+
+    /// The points on each craft's way that lie in a file, ascending.
+    pub(crate) fn filed(&self) -> impl Iterator<Item = (EntityId, &[Vec3])> {
+        self.filed.iter().map(|(id, points)| (id, points.as_slice()))
     }
 
     /// Move the solo point of follower `id` (ADR 0011 G6) to `to`, if it flies one.
@@ -476,7 +514,18 @@ impl Groups {
         }
     }
 
+    /// `new` flies on along the waypoints of `old`: those in a file stay marked as such, so that it
+    /// can leave the file too (`Sim::leave_stalled_files`).
+    pub(crate) fn hand_on_file(&mut self, old: EntityId, new: EntityId) {
+        if let Some(points) = self.filed.get(old).cloned() {
+            self.filed.insert(new, points);
+        }
+    }
+
     pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
+        if let Some(points) = self.filed.remove(old) {
+            self.filed.insert(new, points);
+        }
         let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
         let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");
         group.members[index].entity = new;
@@ -500,6 +549,7 @@ impl Groups {
     }
 
     pub(crate) fn to_rec(&self) -> GroupsRec {
+        let Groups { groups: _ /* below */, filed: _ /* a record of its own */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
         GroupsRec {
             version: 2,
             groups: self.groups.clone(),
@@ -572,6 +622,7 @@ impl Groups {
                     min_cruise_speed: g.min_cruise_speed,
                     min_warp_speed: g.min_warp_speed,
                     script_fleet: false,
+                    files: Vec::new(),
                 })
                 .collect(),
         };
@@ -620,6 +671,9 @@ impl Groups {
             if g.min_cruise_speed < Fixed::ZERO || g.min_warp_speed < Fixed::ZERO {
                 return Err("negative group pace speed");
             }
+            if g.files.iter().any(|f| f.gap <= Fixed::ZERO) {
+                return Err("a file without room between its craft");
+            }
             if g.members.windows(2).any(|w| w[0].entity >= w[1].entity) {
                 return Err("group members out of order");
             }
@@ -642,10 +696,27 @@ impl Groups {
                 return Err("group leader is not a member");
             }
         }
-        Ok(Groups { groups: rec.groups, warned_relative_to_ship: false })
+        Ok(Groups { groups: rec.groups, filed: Table::default(), warned_relative_to_ship: false })
+    }
+
+    /// The points in files ([`Groups::filed`]) of a snapshot.
+    pub(crate) fn restore_filed(&mut self, rows: Vec<(EntityId, Vec<Vec3>)>, units: &Entities) -> Option<()> {
+        if rows.iter().any(|(id, points)| points.is_empty() || units.get(*id).is_none()) {
+            return None;
+        }
+        self.filed = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        for (id, points) in self.filed.iter() {
+            h.str("filed");
+            h.u64(u64::from(id.0));
+            h.u64(points.len() as u64);
+            for f in points.iter().flat_map(|p| [p.x, p.y, p.z]) {
+                h.fixed(f);
+            }
+        }
         if self.groups.is_empty() {
             return;
         }
@@ -684,6 +755,15 @@ impl Groups {
             if g.script_fleet {
                 h.str("script-fleet");
             }
+            if !g.files.is_empty() {
+                h.str("files");
+                h.u64(g.files.len() as u64);
+                for f in &g.files {
+                    for x in [f.from.x, f.from.y, f.from.z, f.to.x, f.to.y, f.to.z, f.gap] {
+                        h.fixed(x);
+                    }
+                }
+            }
             h.u64(g.members.len() as u64);
             for m in &g.members {
                 h.u64(u64::from(m.entity.0));
@@ -710,18 +790,19 @@ impl Groups {
     }
 }
 
-/// Target for a newly promoted leader taking over `g`'s stored destination (G9).
-fn leader_destination_target(g: &Group, leader_pos: Vec3, is_a1: bool) -> Vec3 {
+/// The place at `g`'s stored destination for a member with slot offset `offset`, coming from `from`:
+/// for a newly promoted leader taking the destination over (G9), and for a straggler without a leader.
+fn destination_target(g: &Group, offset: Vec3, from: Vec3, is_a1: bool) -> Vec3 {
     if !is_a1 && matches!(g.formation, GroupFormation::Fallback(FORM_NONE)) {
         return g.destination;
     }
     let bearing = if is_a1 {
         (Fixed::ZERO, Fixed::ONE)
     } else {
-        unit_vec_xz(g.destination.x - leader_pos.x, g.destination.z - leader_pos.z)
+        unit_vec_xz(g.destination.x - from.x, g.destination.z - from.z)
             .unwrap_or((Fixed::ZERO, Fixed::ONE))
     };
-    let rot = rotate_offset(g.leader_member().offset, bearing);
+    let rot = rotate_offset(offset, bearing);
     Vec3 {
         x: g.destination.x + rot.x,
         y: g.destination.y + rot.y,
@@ -930,7 +1011,7 @@ fn assign_content_slots(
         .or_else(|| unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z))
         .unwrap_or((Fixed::ZERO, Fixed::ONE));
 
-    // Scale by largest member radius over m_shipRadius (G3; floor 28, INTERIM until SIM-32).
+    // Scale by largest member radius over m_shipRadius (G3; floor 28; which radius: `docs/DIFFERENCES.md`).
     // Both `slot.offset` and `formation.radius` are in multiples of `FORMATION_SPACING`, so
     // `slot.offset * (max_r / formation.radius)` scales directly to world units without
     // multiplying and dividing by `spacing`.
@@ -1101,11 +1182,17 @@ impl Sim {
     /// Remove `id` from its group, and if a new leader takes over a formation
     /// group, give it the stored destination (G9).
     pub(crate) fn leave_group(&mut self, id: EntityId) {
-        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units, self.content.as_deref())
-            && formation_move::is_formation_move_profile(self.content.as_deref())
-            && let Some(u) = self.units.get_mut(new_leader)
-        {
-            u.target = Some(dest);
+        self.leave_groups(&[id]);
+    }
+
+    /// [`Sim::leave_group`] of the craft of one order, all at once: none of them takes over.
+    pub(crate) fn leave_groups(&mut self, ids: &[EntityId]) {
+        for (new_leader, dest) in self.groups.leave(ids, &self.units, self.content.as_deref()) {
+            if formation_move::is_formation_move_profile(self.content.as_deref())
+                && let Some(u) = self.units.get_mut(new_leader)
+            {
+                u.target = Some(dest);
+            }
         }
     }
 
@@ -1144,16 +1231,21 @@ impl Sim {
         // craft start moving immediately without forming a new group.
         let start_now = !queue || ids.iter().all(|&id| is_idle(self, id));
         if start_now {
-            for &id in ids {
-                self.leave_group(id);
-            }
+            self.leave_groups(ids);
         } else {
             // Queued move on a mixed batch: any idle craft starts now and leaves its old group.
-            for &id in ids {
-                if is_idle(self, id) {
-                    self.leave_group(id);
-                }
-            }
+            let idle: Vec<EntityId> = ids.iter().copied().filter(|&id| is_idle(self, id)).collect();
+            self.leave_groups(&idle);
+        }
+
+        // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
+        // owner is an ordinary point.
+        let gates = self.paired_gates();
+        let onto_gate = |sim: &Sim, dest: Vec3| {
+            ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+        };
+        if onto_gate(self, to) {
+            return ids.iter().map(|&id| (id, vec![to])).collect();
         }
 
         let rules = self.group_rules();
@@ -1177,6 +1269,8 @@ impl Sim {
         };
 
         let mut targets: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(ids.len());
+        let apart = self.content.as_deref().is_some_and(|db| rules::cluster_places_are_kept_apart(db.profile()));
+        let mut given = places::Places::default();
         for (cluster, cluster_dest) in clusters.into_iter().zip(dests) {
             let centroid = cluster.centroid();
             let bearing = if is_a1 {
@@ -1192,7 +1286,7 @@ impl Sim {
             // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
             // unspread move otherwise. Under Armada I (`Sta1Classic`), G3
             // uses a square grid of `ceil(sqrt(n))` cells aligned to map axes.
-            let gate_dest = self.is_gate_destination(cluster_dest);
+            let gate_dest = onto_gate(self, cluster_dest);
             let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
             let (formation_tag, members, leader) = if gate_dest {
                 // A group ordered onto a wormhole gate must target the gate's
@@ -1332,49 +1426,55 @@ impl Sim {
             } else {
                 Vec3::ZERO
             };
+            // Where a craft of this cluster comes to rest, relative to the cluster's destination.
+            let place = |offset: Vec3| {
+                let rel = Vec3 {
+                    x: offset.x - layout_centre.x,
+                    y: offset.y - layout_centre.y,
+                    z: offset.z - layout_centre.z,
+                };
+                rotate_offset(rel, bearing)
+            };
+            let cluster_dest = if has_offsets && apart {
+                let places: Vec<(Vec3, Fixed)> = members
+                    .iter()
+                    .map(|m| (place(m.offset), self.unit(m.entity).map_or(Fixed::ZERO, |u| self.body_radius(u.def))))
+                    .collect();
+                let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
+                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, cloaked)
+            } else {
+                cluster_dest
+            };
             let leader_offset = members
                 .iter()
                 .find(|m| m.entity == leader)
                 .map_or(Vec3::ZERO, |m| m.offset);
+            let mut files = Vec::new();
             if resolved_mode == MoveMode::Group && start_now {
                 let leader_dest = if has_offsets {
-                    let rel = Vec3 {
-                        x: leader_offset.x - layout_centre.x,
-                        y: leader_offset.y - layout_centre.y,
-                        z: leader_offset.z - layout_centre.z,
-                    };
-                    let rot = rotate_offset(rel, bearing);
-                    Vec3 {
-                        x: cluster_dest.x + rot.x,
-                        y: cluster_dest.y + rot.y,
-                        z: cluster_dest.z + rot.z,
-                    }
+                    places::add(cluster_dest, place(leader_offset))
                 } else {
                     cluster_dest
                 };
-                targets.extend(self.group_move_routes(
+                let planned = self.group_move_routes(
                     &members,
                     leader,
                     leader_dest,
                     cluster_dest,
                     has_offsets,
-                ));
+                );
+                targets.extend(planned.routes);
+                files = planned.files;
+                for (id, points) in planned.filed {
+                    let points = points.into_iter().map(|p| self.clamp_move_goal(p)).collect();
+                    self.groups.filed.insert(id, points);
+                }
             } else {
                 for m in &members {
                     let target = if !has_offsets {
                         cluster_dest
                     } else {
-                        let rel = Vec3 {
-                            x: m.offset.x - layout_centre.x,
-                            y: m.offset.y - layout_centre.y,
-                            z: m.offset.z - layout_centre.z,
-                        };
-                        let rot = rotate_offset(rel, bearing);
-                        Vec3 {
-                            x: cluster_dest.x + rot.x,
-                            y: cluster_dest.y + rot.y,
-                            z: cluster_dest.z + rot.z,
-                        }
+                        places::add(cluster_dest, place(m.offset))
                     };
                     targets.push((m.entity, vec![target]));
                 }
@@ -1392,6 +1492,7 @@ impl Sim {
                     min_cruise_speed: Fixed::ZERO,
                     min_warp_speed: Fixed::ZERO,
                     script_fleet: false,
+                    files,
                 };
                 group.recompute_pace(&self.units);
                 self.groups.groups.push(group);
@@ -1419,6 +1520,7 @@ impl Sim {
             Order::Formation { .. }
             | Order::Cloak { .. }
             | Order::Special { .. }
+            | Order::SpecialPressed { .. }
             | Order::Autonomy { .. }
             | Order::Rally { .. }
             | Order::Recrew { .. }
@@ -1450,11 +1552,10 @@ impl Sim {
             | Order::Trade { units, .. } => units,
             Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
-        for &id in units {
-            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.leave_group(id);
-            }
-        }
+        let leaving: Vec<EntityId> = units.iter().copied()
+            .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
+            .collect();
+        self.leave_groups(&leaving);
     }
 
     /// The rows of [`crate::attrs::AttrsView::order_rows`]: each craft in a movement group, with
@@ -1500,18 +1601,67 @@ impl Sim {
         self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind, by_script });
     }
 
+    /// The formation `g` has dissolved: a follower still farther than `near` from the destination
+    /// flies on to its own place there, beside the leader. Until now it steered at a point that moved
+    /// with the group, or at the solo point of its way back into it (ADR 0011 G6); kept as its order,
+    /// an old one of those would end its move halfway. `constrain_targets` then keeps the place on the map.
+    ///
+    /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
+    /// follow the leader at their offset, not a point (read from the executable, static, in part,
+    /// stock Armada II). The other games follow by STA64's own choice, not measured.
+    fn send_stragglers_to_their_places(&mut self, g: &Group, near: Fixed, is_a1: bool) {
+        // A leader already on its next order, or after an enemy, no longer marks the destination.
+        let leader = self
+            .units
+            .get(g.leader)
+            .map(|l| (l.target.unwrap_or(l.pos), l.heading))
+            .filter(|&(anchor, _)| formation_move::within_xz(anchor, g.destination, near));
+        for m in g.members.iter().filter(|m| m.entity != g.leader) {
+            if self.has_own_job(m.entity) {
+                continue;
+            }
+            let Some(u) = self.units.get(m.entity) else { continue };
+            if formation_move::within_xz(u.pos, g.destination, near) {
+                continue;
+            }
+            let place = match (leader, g.offset_from_leader(m.entity)) {
+                (Some((anchor, heading)), Some(offset)) => {
+                    let rot = rotate_offset(offset, if is_a1 { (Fixed::ZERO, Fixed::ONE) } else { heading });
+                    Vec3 { x: anchor.x + rot.x, y: anchor.y + rot.y, z: anchor.z + rot.z }
+                }
+                // No leader there, or it was lost in this very tick.
+                _ => destination_target(g, m.offset, u.pos, is_a1),
+            };
+            let place = self.clamp_move_goal(place);
+            // At rest in its place already: no new move.
+            let reach = u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance());
+            if u.target.is_none() && crate::kinematics::way_to_rest(u, place) <= reach {
+                continue;
+            }
+            if let Some(u) = self.units.get_mut(m.entity) {
+                u.target = Some(place);
+            }
+        }
+    }
+
     /// Drop members that are gone or dying, and dissolve groups once the
     /// rule's share of members (`dissolve_share_percent`) is within
     /// `dissolve_distance` of the destination (ADR 0011 G10; evidence: read
     /// from the executable, static, not measured; Roots interim uses the
     /// Armada II rule). Empty or all-idle groups are also dropped.
     pub(crate) fn prune_groups(&mut self) {
+        let gone: Vec<EntityId> = self.groups.filed.iter().map(|(id, _)| id).filter(|&id| self.units.get(id).is_none()).collect();
+        for id in gone {
+            self.groups.filed.remove(id);
+        }
         if self.groups.is_empty() {
             return;
         }
         let rules = self.group_rules();
         let armada_one = self.content.as_deref().filter(|db| db.profile() == Profile::Sta1Classic);
         let formation_profile = formation_move::is_formation_move_profile(self.content.as_deref());
+        let is_a1 = armada_one.is_some();
+        let mut ended = Vec::new();
         let mut i = 0;
         while i < self.groups.groups.len() {
             let mut changed = false;
@@ -1525,11 +1675,11 @@ impl Sim {
                     changed = true;
                 }
             }
-            let dissolved = {
+            let (dissolved, all_idle) = {
                 let g = &self.groups.groups[i];
                 let total = g.members.len();
                 if total == 0 {
-                    true
+                    (true, true)
                 } else {
                     let near = g
                         .members
@@ -1548,11 +1698,15 @@ impl Sim {
                                 .course(m.entity)
                                 .is_none_or(|c| c.waypoints.is_empty())
                     });
-                    by_share || all_idle
+                    (by_share || all_idle, all_idle)
                 }
             };
             if dissolved {
-                self.groups.groups.remove(i);
+                let g = self.groups.groups.remove(i);
+                // With nobody under way their orders have ended, and no new one is given.
+                if g.mode == MoveMode::Formation && !all_idle {
+                    ended.push(g);
+                }
             } else {
                 if changed {
                     let takeover = {
@@ -1569,7 +1723,7 @@ impl Sim {
                                     self.units.get(g.leader).map_or(g.destination, |u| u.pos);
                                 takeover = Some((
                                     g.leader,
-                                    leader_destination_target(g, leader_pos, armada_one.is_some()),
+                                    destination_target(g, g.leader_member().offset, leader_pos, armada_one.is_some()),
                                 ));
                             }
                         }
@@ -1584,6 +1738,9 @@ impl Sim {
                 }
                 i += 1;
             }
+        }
+        for g in &ended {
+            self.send_stragglers_to_their_places(g, rules.dissolve_distance, is_a1);
         }
     }
 }

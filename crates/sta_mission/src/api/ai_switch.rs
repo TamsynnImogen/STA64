@@ -20,9 +20,14 @@
 //!   `taint.rs` treats it as a gap call; none of the switches is a world effect there, so it
 //!   blocks no later mission end by its name.
 //! * `SetIsAITeam` on a computer seat has no lasting effect (the original forces the flag
-//!   back every tick). `SetIsAITeam(<the human's seat>, true)` would hand the player's units
-//!   to the AI: not supported, counted as unsupported; it is not a world gap (no stock
-//!   mission does it), so it blocks no mission end.
+//!   back every tick). `SetIsAITeam(<the human's seat>, true)` starts no computer player here:
+//!   the hub has no controller for that seat, so the call is counted as unsupported; it is not a
+//!   world gap (no stock mission does it), so it blocks no mission end. In the Armada II family the
+//!   seat's craft still take the computer seats' idle rules (next point).
+//! * In the Armada II family `SetIsAITeam` also reaches the simulation as
+//!   `Edit::AiTeam { lobby: false }`, which keeps the flag for the computer seats' idle rules
+//!   (red-alert pursuit, a freighter's choice of its node, Roots' marker freighter) where it lasts: on a seat that is not a computer
+//!   seat of the setup, or one a script made human (`sta_sim::ai_team`). Armada I sends nothing.
 //! * The calls change no object and no query answer: the condition queries
 //!   (`IsCompromised`, `CountStations`, ...) read nothing from the AI (read from the
 //!   executable, static), which is why none of them is a world effect for `taint.rs`.
@@ -63,6 +68,9 @@ pub(crate) fn set_is_ai(c: &mut Ctx, call: &str, team: Option<PlayerId>, ai: boo
         && c.content.as_ref().is_some_and(|db| db.profile().is_armada2())
         && super::state_queries::flag_forced_back(c, t);
     c.ai_requests.push(AiRequest::SetAi(t, ai));
+    if c.content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
+        c.edit(sta_sim::command::Edit::AiTeam { seat: t, ai, lobby: false });
+    }
     if travel {
         c.roots.force_travel(t);
     }

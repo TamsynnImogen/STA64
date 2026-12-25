@@ -30,9 +30,13 @@
 //! `SimEvent::CloakChanged { on: true }` comes when the unit becomes cloaked,
 //! `{ on: false }` when it stops being so (the start of disengaging). Running
 //! out of energy disengages. Special energy does not refill in any cloak
-//! state. A toggle (`Order::Special`, the cloak button) is ignored while any
-//! cloak engages or disengages (the Fleet Operations device, too, acts on a
-//! trigger only while off or fully cloaked); a decloak order (`Order::Cloak`) is
+//! state. A toggle (`Order::Special`, the cloak button) made while a cloak
+//! engages or disengages is kept and acts once the device is fully cloaked or
+//! off (measured in Roots for the plain device while it engages, otherwise read
+//! from the executables and the hook DLLs, static). A cloak has no reload,
+//! except the Fleet Operations device: after a decloak it waits `shotDelay`
+//! before it engages again, and drops a press made meanwhile. A decloak order
+//! (`Order::Cloak`) is
 //! ignored while engaging in Armada I and II and finishes the engage and
 //! starts a full disengage in the Fleet Operations profiles (all read from
 //! the executable, static). Cloaked units are not picked as targets by other
@@ -58,12 +62,18 @@ pub(crate) mod a1;
 mod a2;
 mod a1_support;
 pub(crate) mod automatic;
+pub(crate) mod ordnance_effects;
+pub(crate) use ordnance_effects::{Landed, Landing};
 pub(crate) mod probe;
+pub(crate) mod rules;
+pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
+pub use rules::a_special_press_is_a_command;
 pub(crate) use a1::pd_enabled;
-pub use a2::{affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
+pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
+pub(crate) use a2::Round as ArtilleryRound;
 
 /// The special abilities the sim knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +157,25 @@ pub struct CloakDef {
     pub recloak_crew: bool,
 }
 
+/// A cloak that began to engage (`on`) or disengage and was not said yet ([`SimEvent::CloakStarted`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CloakStart {
+    id: EntityId,
+    on: bool,
+    weapon: sta_core::ContentKey,
+    ticks: Tick,
+}
+
+/// A recloak wait to be timed: the device's wait, and whether the craft's crew factor scales it
+/// ([`CloakDef::recloak`], [`CloakDef::recloak_crew`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecloakDue {
+    id: EntityId,
+    weapon: sta_core::ContentKey,
+    ticks: Tick,
+    crew: bool,
+}
+
 /// The unit's specials in hardpoint order.
 pub fn specials_of<'a>(
     db: &'a ContentDb,
@@ -210,11 +239,11 @@ pub fn point_defence_slot(db: &ContentDb, u: &UnitDef) -> Option<u8> {
 }
 
 /// Whether the pool holds enough energy to switch on a toggleable PD weapon.
-/// Switching off does not require energy.
+/// Switching off does not require energy. The Armada II family asks the full `specialEnergyCost` of every
+/// point defence class (read from the executable and the hooks, static).
 pub fn point_defence_has_energy(db: &ContentDb, weapon: &WeaponDef, energy: Option<Fixed>) -> bool {
-    let a1 = weapon.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
     match energy {
-        Some(energy) if db.weapon_features(weapon).pd_debt_timer || (db.profile().is_armada2() && !a1) => {
+        Some(energy) if db.weapon_features(weapon).pd_debt_timer || rules::special_gate(db.profile()).point_defence_full_cost => {
             energy >= weapon.energy_cost
         }
         Some(energy) => energy > Fixed::ZERO || weapon.energy_cost == Fixed::ZERO,
@@ -260,24 +289,30 @@ pub struct Specials {
     /// flag otherwise ([`Specials::invincible`]).
     invincible: Table<bool>,
     cloak: Table<CloakState>,
-    /// Fleet Operations cloaks asked to engage with too little special energy: the request stays
-    /// and engages once the pool holds the cost (the hooks keep the trigger; stock drops it).
+    /// Cloaks with a request they have not acted on: a press made while the device engages or
+    /// disengages, a phase device short of energy, a Fleet Operations cloak asked to engage with too
+    /// little special energy (the stock devices drop that one).
     pending: Table<()>,
     /// Ticks left before a Fleet Operations cloak may engage again after a decloak.
     recloak: Table<Tick>,
     /// Recloak timers started since the sim last timed them ([`crate::Sim::time_recloaks`]): the
     /// wait takes the team's reload modifier and a draw from the sim RNG, which this module does
-    /// not hold. Timed before the cloak step and after the tick's reactions, so never carried over
-    /// a tick boundary (neither hashed nor saved).
-    recloak_due: Vec<(EntityId, CloakDef)>,
+    /// not hold. Timed before the cloak step and after the tick's reactions; a decloak ordered in
+    /// the step in which a script pauses the match waits for the end of the pause, so they are
+    /// saved (`snapshot::NextTickRec`).
+    pub(crate) recloak_due: Vec<RecloakDue>,
     /// Units whose `WEAPONS_OFF` this module set.
     muted: Table<()>,
     /// State changes of a cloak not yet said as [`SimEvent::CloakStarted`]; flushed by the step
-    /// that follows (never carried over a tick boundary, so neither hashed nor saved).
-    started: Vec<(EntityId, bool, CloakDef)>,
+    /// that follows. A craft that engages as it is built waits for the next tick's, so they are
+    /// saved (`snapshot::NextTickRec`).
+    pub(crate) started: Vec<CloakStart>,
     /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
     /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
     crew_delay: Vec<(EntityId, Fixed)>,
+    /// The craft a cloak enhancer covers, ascending ([`Specials::cloak_enhanced`]), for the orders of
+    /// this tick. Set by the sim before them; not state of its own (neither hashed nor saved).
+    enhanced_for_orders: Vec<EntityId>,
     /// The units ordnance passes through, ascending id: the replacement results still warping in
     /// ([`crate::warp_in`]). Set by the sim before each tick's combat; not state of its own
     /// (neither hashed nor saved).
@@ -286,6 +321,11 @@ pub struct Specials {
     pub(crate) a2: a2::State,
     /// The live probe torpedoes, in launch order ([`probe`]); saved as a record of their own.
     probes: Vec<probe::Probe>,
+    /// Running shield charges ([`ordnance_effects`]); saved as a record of their own.
+    pub(crate) ordnance: ordnance_effects::State,
+    /// Craft whose weapons are down and whose running `overrideSubSystem` weapons went off for
+    /// it, ascending ([`weapon_hold`]); saved as a record of their own.
+    pub(crate) weapons_dropped: Vec<EntityId>,
 }
 
 /// The Fleet Operations cloak's pending requests and recloak timers (snapshot format 122).
@@ -351,14 +391,17 @@ impl Specials {
         self.effective_cloak(db, unit).is_some_and(|c| c.fleet && !c.disable_weapons)
     }
 
-    /// A script can switch the actual weapons system while a cloak is holding it (Armada I, and
-    /// Roots, whose point defence fires under the cloak's hold but not with the weapons switched
-    /// off): switching off drops the cloak's hold, so the weapons stay off after the cloak;
-    /// switching on during a cloak that holds the weapons keeps them held. INTERIM for Roots:
-    /// derived from the flag the cloak and the switch share there, not measured.
+    /// The unit has a cloak state (engaging, cloaked, disengaging) of a cloak that switches its weapons off.
+    pub(crate) fn cloak_holds_weapons(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
+        self.cloak.get(unit.id).is_some() && self.effective_cloak(db, unit).is_some_and(|cloak| cloak.disable_weapons)
+    }
+
+    /// A script can switch the actual weapons system while a cloak is holding it
+    /// ([`rules::script_switch_is_not_the_cloaks`]): switching off drops the cloak's hold, so the
+    /// weapons stay off after the cloak; switching on during a cloak that holds the weapons keeps
+    /// them held.
     pub(crate) fn edit_weapons_under_cloak(&mut self, db: &ContentDb, unit: &crate::Unit, enabled: bool) -> bool {
-        let hold = enabled && self.cloak.get(unit.id).is_some()
-            && self.effective_cloak(db, unit).is_some_and(|cloak| cloak.disable_weapons);
+        let hold = enabled && self.cloak_holds_weapons(db, unit);
         if hold {
             self.muted.insert(unit.id, ());
         } else {
@@ -374,7 +417,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty() && self.ordnance.is_empty() && self.weapons_dropped.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -393,7 +436,7 @@ impl Specials {
 
     /// `Edit::MaxSpecialEnergy`: the unit's maximum, written raw as the loader does, within
     /// 0..1e9 (STA64's bounds). The energy is left as it is: the refill and the energy edits
-    /// clamp to the new maximum. The pool is made (full, at the old maximum) if it was not yet.
+    /// clamp to the new maximum (the Armada II family's energy edits do not). The pool is made (full, at the old maximum) if it was not yet.
     /// False for a unit with no pool.
     pub(crate) fn set_max_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
         let Some(def) = units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).and_then(|unit| db.unit(unit.def)) else {
@@ -459,6 +502,22 @@ impl Specials {
         Some(())
     }
 
+    /// `Edit::SetEnergy` in the Armada II family: the energy as given, above the maximum or below zero,
+    /// as the engine's setter stores it (read from the executable, static), within -1e9..1e9 (STA64's
+    /// bounds). The next refill brings it back within the pool; a cloaked craft has none. Other games clamp it
+    /// ([`Specials::set_energy`]).
+    pub(crate) fn write_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
+        if !self.set_energy(units, db, id, to) {
+            return false;
+        }
+        if rules::weapon_start(db.profile()).energy_as_written {
+            let bound = Fixed::from_int(1_000_000_000);
+            self.energy.insert(id, to.max(-bound).min(bound));
+        }
+        true
+    }
+
+    /// Set the energy within the pool. False for a unit with no pool.
     pub(crate) fn set_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
         let Some(def) = units
             .get(id)
@@ -475,6 +534,20 @@ impl Specials {
     /// The unit's special-energy pool, for the point-defence drain.
     pub(crate) fn energy_mut(&mut self, id: EntityId) -> Option<&mut Fixed> {
         self.energy.get_mut(id)
+    }
+
+    /// The unit's special energy; its maximum while the pool has not been made (pools start full).
+    pub(crate) fn energy_left(&self, id: EntityId, def: &UnitDef) -> Fixed {
+        self.energy_of(id).unwrap_or_else(|| self.max_energy(id, def))
+    }
+
+    /// Take `cost` from the unit's pool, if it has one. A negative cost gives energy, up to the maximum.
+    pub(crate) fn pay_energy(&mut self, id: EntityId, def: &UnitDef, cost: Fixed) {
+        self.ensure_pool(id, def);
+        let max = self.max_energy(id, def);
+        if let Some(energy) = self.energy_mut(id) {
+            *energy = if cost < Fixed::ZERO { (*energy - cost).min(max.max(*energy)) } else { *energy - cost };
+        }
     }
 
     /// Make the unit's pool now if it has one and it has not been made yet
@@ -580,17 +653,48 @@ impl Specials {
             }
         }
         self.hash_probes(h);
+        self.ordnance.hash_into(h);
+        // Absent while no such craft is down, so digests without one stay as they were.
+        if !self.weapons_dropped.is_empty() {
+            h.str("weapons-dropped");
+            h.u64(self.weapons_dropped.len() as u64);
+            for id in &self.weapons_dropped {
+                h.u64(id.0 as u64);
+            }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
+        let Specials {
+            energy,
+            cloak,
+            pending,
+            recloak,
+            muted,
+            a1,
+            a2,
+            // Records of their own.
+            max: _,
+            invincible: _,
+            probes: _,
+            ordnance: _,
+            weapons_dropped: _,
+            // `snapshot::NextTickRec`.
+            recloak_due: _,
+            started: _,
+            // Set anew by every tick before it reads them.
+            crew_delay: _,
+            enhanced_for_orders: _,
+            ordnance_pass: _,
+        } = self;
         SpecialsRec {
-            energy: self.energy.iter().map(|(i, e)| (i, *e)).collect(),
-            cloak: self.cloak.iter().map(|(i, c)| (i, *c)).collect(),
-            pending: self.pending.iter().map(|(i, _)| i).collect(),
-            recloak: self.recloak.iter().map(|(i, n)| (i, *n)).collect(),
-            muted: self.muted.iter().map(|(i, _)| i).collect(),
-            a1: self.a1.to_rec(),
-            a2: self.a2.clone(),
+            energy: energy.iter().map(|(i, e)| (i, *e)).collect(),
+            cloak: cloak.iter().map(|(i, c)| (i, *c)).collect(),
+            pending: pending.iter().map(|(i, _)| i).collect(),
+            recloak: recloak.iter().map(|(i, n)| (i, *n)).collect(),
+            muted: muted.iter().map(|(i, _)| i).collect(),
+            a1: a1.to_rec(),
+            a2: a2.clone(),
         }
     }
 
@@ -607,10 +711,13 @@ impl Specials {
             invincible: Table::default(),
             started: Vec::new(),
             crew_delay: Vec::new(),
+            enhanced_for_orders: Vec::new(),
             ordnance_pass: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
             probes: Vec::new(),
+            ordnance: Default::default(),
+            weapons_dropped: Vec::new(),
         })
     }
 
@@ -681,11 +788,11 @@ impl Specials {
             }
         }
         let state = self.cloak.get(id).copied();
-        // The Fleet Operations cloak keeps a button press made while it engages or disengages
-        // as a request, cleared only when the device acts on it (off or fully cloaked) or when
-        // the recloak wait drops it ([`Specials::step`]; read from the hook DLLs, static). The
-        // stock devices ignore it.
-        if on.is_none() && def.fleet && matches!(state, Some(CloakState::Engaging(_) | CloakState::Disengaging(_))) {
+        // A button press made while the device engages or disengages is kept until the device acts on
+        // it, off or fully cloaked ([`Specials::step`]). The Fleet Operations cloak drops it while its
+        // recloak wait runs. Read from the executables and the hook DLLs, static; measured in Roots
+        // for a plain device that engages.
+        if on.is_none() && matches!(state, Some(CloakState::Engaging(_) | CloakState::Disengaging(_))) {
             if self.recloak_running(id) {
                 return false;
             }
@@ -707,16 +814,12 @@ impl Specials {
                 Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
                     // The Fleet Operations hooks' decloak finishes the engage and decloaks at
                     // once, so the full disengage time runs (read from a hook DLL, static).
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                     true
                 }
                 Some(CloakState::Cloaked) => {
                     // The flag drops and the event comes with the next step.
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                     true
                 }
                 _ => false,
@@ -747,7 +850,7 @@ impl Specials {
             *e = *e - def.cost;
         }
         self.cloak.insert(id, CloakState::Engaging(def.ticks));
-        self.started.push((id, true, def));
+        self.started.push(CloakStart { id, on: true, weapon: def.weapon, ticks: def.ticks });
         if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
             self.muted.insert(id, ());
         }
@@ -771,13 +874,9 @@ impl Specials {
         {
             self.energy.insert(id, e.max);
         }
-        // The Fleet Operations device keeps a pending request in the trigger it uses for every
-        // request, and the jump does not clear it: on its next step the now fully cloaked device
-        // takes it as a decloak, or drops it while the recloak timer runs (read from the hook
-        // DLLs and the executable, static). The stock devices hold no request.
-        if !def.fleet {
-            self.pending.remove(id);
-        }
+        // The jump does not clear a request the device holds: on its next step the now fully cloaked
+        // device takes it as a decloak, or, a Fleet Operations one, drops it while its recloak wait
+        // runs (read from the executables and the hook DLLs, static).
         self.cloak.insert(id, CloakState::Cloaked);
         if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
             self.muted.insert(id, ());
@@ -802,15 +901,15 @@ impl Specials {
             Some(state) => { self.cloak.insert(new, state); }
             None => { self.cloak.remove(new); }
         }
-        self.started.retain(|s| s.0 != new);
+        self.started.retain(|s| s.id != new);
         match self.recloak.get(old.id).copied() {
             Some(n) => { self.recloak.insert(new, n); }
             None => { self.recloak.remove(new); }
         }
         // A recloak wait started in this step and not yet timed moves with the cloak.
-        self.recloak_due.retain(|r| r.0 != new);
-        for row in self.recloak_due.iter_mut().filter(|r| r.0 == old.id) {
-            row.0 = new;
+        self.recloak_due.retain(|r| r.id != new);
+        for row in self.recloak_due.iter_mut().filter(|r| r.id == old.id) {
+            row.id = new;
         }
         if self.pending.get(old.id).is_some() { self.pending.insert(new, ()); } else { self.pending.remove(new); }
         if state.is_some() && def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
@@ -859,22 +958,51 @@ impl Specials {
         self.crew_delay = rows;
     }
 
+    /// Start the disengage. It uses up any request the device still held.
+    fn start_decloak(&mut self, id: EntityId, def: CloakDef) {
+        self.pending.remove(id);
+        self.cloak.insert(id, CloakState::Disengaging(def.ticks));
+        self.started.push(CloakStart { id, on: false, weapon: def.weapon, ticks: def.ticks });
+        self.start_recloak(id, def);
+    }
+
     /// Start the recloak timer of a Fleet Operations cloak that begins to decloak; the sim times
     /// it ([`crate::Sim::time_recloaks`]) before anything reads it.
     fn start_recloak(&mut self, id: EntityId, def: CloakDef) {
         if def.recloak > 0 {
-            self.recloak_due.retain(|r| r.0 != id);
-            self.recloak_due.push((id, def));
+            self.recloak_due.retain(|r| r.id != id);
+            self.recloak_due.push(RecloakDue { id, weapon: def.weapon, ticks: def.recloak, crew: def.recloak_crew });
         }
     }
 
     /// The Fleet Operations cloak's recloak wait runs, or was started this tick.
     fn recloak_running(&self, id: EntityId) -> bool {
-        self.recloak.get(id).is_some() || self.recloak_due.iter().any(|r| r.0 == id)
+        self.recloak.get(id).is_some() || self.recloak_due.iter().any(|r| r.id == id)
+    }
+
+    /// The craft a cloak enhancer covers during this tick's orders (see [`Specials::enhanced_for_orders`]).
+    pub(crate) fn set_enhanced_for_orders(&mut self, ids: Vec<EntityId>) {
+        self.enhanced_for_orders = ids;
+    }
+
+    /// Every cloak fire gate of the craft is open to an order given now: a cloak enhancer covers it,
+    /// or its Fleet Operations cloak leaves the weapons on.
+    pub(crate) fn cloak_gate_open_to_orders(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
+        self.enhanced_for_orders.binary_search(&unit.id).is_ok() || self.cloak_fire_open(db, unit)
+    }
+
+    /// The running recloak waits as (unit, special slot, the tick the cloak may engage again),
+    /// ascending: what the Fleet Operations hooks' button sweep measures.
+    pub(crate) fn recloak_ready(&self, db: &ContentDb, units: &Entities, tick: Tick) -> Vec<(EntityId, u8, Tick)> {
+        self.recloak.iter().filter_map(|(id, left)| {
+            let def = db.unit(units.get(id)?.def)?;
+            let slot = specials_of(db, def).position(|(kind, _)| kind == SpecialKind::Cloak)?;
+            Some((id, u8::try_from(slot).ok()?, tick.saturating_add(*left)))
+        }).collect()
     }
 
     /// The recloak timers started since the last call, for [`crate::Sim::time_recloaks`].
-    pub(crate) fn take_recloaks(&mut self) -> Vec<(EntityId, CloakDef)> {
+    pub(crate) fn take_recloaks(&mut self) -> Vec<RecloakDue> {
         std::mem::take(&mut self.recloak_due)
     }
 
@@ -905,6 +1033,7 @@ impl Specials {
     /// ([`Specials::cloak_enhanced`]); their weapons are not held off. `unresearched`: units
     /// with a request or a fully cloaked Fleet Operations cloak whose device their team has not
     /// researched, ascending ([`crate::Sim::unresearched_cloaks`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         units: &mut Entities,
@@ -913,6 +1042,7 @@ impl Specials {
         events: &mut Vec<SimEvent>,
         enhanced: &[EntityId],
         unresearched: &[EntityId],
+        tick: Tick,
     ) {
         let gone: Vec<EntityId> = self
             .energy
@@ -935,8 +1065,10 @@ impl Specials {
             self.pending.remove(id);
             self.recloak.remove(id);
         }
+        // The device's step is one of its craft's weapons', and those are skipped with the craft.
+        let skipped = |specials: &Self, id: EntityId| specials.update_skipped(db.profile(), id, tick);
         // The recloak timers run down whatever the cloak does.
-        let timers: Vec<(EntityId, Tick)> = self.recloak.iter().map(|(i, n)| (i, *n)).collect();
+        let timers: Vec<(EntityId, Tick)> = self.recloak.iter().map(|(i, n)| (i, *n)).filter(|r| !skipped(self, r.0)).collect();
         for (id, n) in timers {
             if n <= 1 {
                 self.recloak.remove(id);
@@ -947,14 +1079,18 @@ impl Specials {
         // Pools start full and refill.
         let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
         for &id in &ids {
-            let Some(e) = units
+            let Some((e, keeps)) = units
                 .get(id)
                 .and_then(|u| db.unit(u.def))
-                .and_then(|d| self.pool(id, d))
+                // An effect object's own update refills nothing (read from the executables, static).
+                .and_then(|d| Some((self.pool(id, d)?, crate::combat::effect_objects::is_effect_object(db.profile(), d))))
             else {
                 continue;
             };
+            let paused = skipped(self, id);
             match self.energy.get_mut(id) {
+                Some(_) if keeps => {}
+                Some(_) if paused => {}
                 // No refill in any cloak state (read from the executable, static).
                 Some(_) if self.cloak.get(id).is_some() => {}
                 Some(v) => {
@@ -971,11 +1107,11 @@ impl Specials {
         // Requests the device takes on its step (read from the executables and the hook DLLs,
         // static): a fully cloaked device decloaks (a phase device or Fleet Operations cloak short
         // of energy, a Fleet Operations cloak whose research is gone, or a press it kept); an off
-        // device engages (a Fleet Operations request kept for lack of energy or made while it
-        // disengaged; it waits while the research is missing). The Fleet Operations cloak keeps a
-        // request made while it engages or disengages, and drops any while its recloak timer
-        // runs; the stock devices drop what they do not act on.
-        let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).collect();
+        // device engages (a Fleet Operations request it cannot pay for or whose research is
+        // missing waits; a stock one is dropped). A request made while the device engages or
+        // disengages waits for the end of that; the Fleet Operations cloak drops any while its
+        // recloak timer runs.
+        let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).filter(|&id| !skipped(self, id)).collect();
         for id in waiting {
             let def = units.get(id).and_then(|u| self.effective_cloak(db, u));
             let Some((def, flags)) = def.zip(units.get(id).map(|u| u.flags)) else {
@@ -998,20 +1134,13 @@ impl Specials {
                     }
                 }
                 Some(CloakState::Cloaked) => {
-                    self.pending.remove(id);
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                 }
-                Some(CloakState::Engaging(_) | CloakState::Disengaging(_)) => {
-                    if !def.fleet {
-                        self.pending.remove(id);
-                    }
-                }
+                Some(CloakState::Engaging(_) | CloakState::Disengaging(_)) => {}
             }
         }
         let cloaking: Vec<(EntityId, CloakState)> =
-            self.cloak.iter().map(|(i, c)| (i, *c)).collect();
+            self.cloak.iter().map(|(i, c)| (i, *c)).filter(|r| !skipped(self, r.0)).collect();
         for (id, state) in cloaking {
             let Some(def) = units
                 .get(id)
@@ -1020,7 +1149,8 @@ impl Specials {
                 self.cloak.remove(id);
                 continue;
             };
-            if db.profile().has_fo_hook() && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
+            // Weapons that come back on under the cloak (a repair, a script) are held anew.
+            if db.profile().is_armada2() && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
                 if def.disable_weapons && units.get(id).is_some_and(|unit| !unit.flags.contains(UnitFlags::WEAPONS_OFF)) {
                     self.muted.insert(id, ());
                 } else if !def.disable_weapons && self.muted.remove(id).is_some() {
@@ -1094,8 +1224,8 @@ impl Specials {
 
     /// Say the cloak state changes made since the last flush, in the order they happened.
     fn flush_started(&mut self, events: &mut Vec<SimEvent>) {
-        for (id, on, def) in std::mem::take(&mut self.started) {
-            events.push(SimEvent::CloakStarted { id, on, weapon: def.weapon, ticks: def.ticks });
+        for CloakStart { id, on, weapon, ticks } in std::mem::take(&mut self.started) {
+            events.push(SimEvent::CloakStarted { id, on, weapon, ticks });
         }
     }
 
@@ -1172,9 +1302,7 @@ impl Specials {
                 self.cloak.get(id),
                 Some(CloakState::Engaging(_) | CloakState::Cloaked)
             ) {
-                self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                self.started.push((id, false, def));
-                self.start_recloak(id, def);
+                self.start_decloak(id, def);
                 self.settle_visible(units, id, events);
             }
         }
@@ -1257,12 +1385,12 @@ impl crate::Sim {
             return;
         }
         let upgrades = crate::ship_upgrades::ShipUpgrades::collect(db, &self.units);
-        for (id, def) in due {
+        for RecloakDue { id, weapon, ticks, crew } in due {
             let Some(unit) = self.units.get(id) else { continue };
-            let crew = if def.recloak_crew { self.specials.crew_delay_of(id) } else { Fixed::ONE };
+            let crew = if crew { self.specials.crew_delay_of(id) } else { Fixed::ONE };
             let team = upgrades.multiplier(unit.owner, crate::ship_upgrades::Effect::WeaponReload);
-            let timing = db.weapon(def.weapon).is_some_and(|w| db.weapon_features(w).weapon_shot_timing);
-            let ticks = crate::combat::weapons::reload_delay(def.recloak, timing, crew * team, &mut self.rng);
+            let timing = db.weapon(weapon).is_some_and(|w| db.weapon_features(w).weapon_shot_timing);
+            let ticks = crate::combat::weapons::reload_delay(ticks, timing, crew * team, &mut self.rng);
             self.specials.set_recloak(id, ticks);
         }
     }
@@ -1283,8 +1411,8 @@ impl crate::Sim {
     }
 
     /// The stock devices' engage switches off every toggled-on weapon of the craft except the
-    /// cloak: a toggled point defence, switched-on auras and boosts, sustained beams (Armada II
-    /// family; read from the executable, static). The Fleet Operations cloak does so only with
+    /// cloak: a toggled point defence, a reflect weapon, switched-on auras and boosts, sustained beams
+    /// (Armada II family; read from the executable, static). The Fleet Operations cloak does so only with
     /// `disableWeapons` on (read from the hook DLLs, static). An immediate cloak runs no engage
     /// and switches nothing off. Acts on the engages said since event `from`.
     pub(crate) fn toggle_off_for_cloak(&mut self, db: &ContentDb, from: usize) {
@@ -1302,6 +1430,7 @@ impl crate::Sim {
                 continue;
             }
             self.weapons.switch_off_point_defence(db, id, def, &mut self.events);
+            self.specials.a1.drop_reflector(id);
             self.specials.a2.end_toggles(id);
         }
     }
@@ -1312,6 +1441,13 @@ impl crate::Sim {
         for id in built {
             self.cloak_spawned_unit(id);
         }
+    }
+
+    /// The special an order's `slot` names on `id`: its own ones first, then those it gained in play. The engine
+    /// adds a gained weapon to the same list its buttons and special orders read (read from the executable, static).
+    pub(crate) fn ordered_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<(usize, SpecialKind, &'a WeaponDef)> {
+        let def = db.unit(self.units.get(id)?.def)?;
+        with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot))
     }
 
     /// Whether an engage of the unit's cloaking device passes the research test: the device's
@@ -1349,19 +1485,23 @@ impl crate::Sim {
     /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
     /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
     /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
-    /// 0), and Roots' fire-from-cloak class.
+    /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks nobody: the engine
+    /// asks for a commanded target (read from the executable, static). A held special order decloaks its craft the same way
+    /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
             return;
         }
         let ids: Vec<EntityId> = self.specials.cloak.iter()
-            .filter(|(id, state)| **state == CloakState::Cloaked && self.weapons.attack_of(*id).is_some()
-                && enhanced.binary_search(id).is_err())
+            .filter(|(id, state)| **state == CloakState::Cloaked && enhanced.binary_search(id).is_err())
             .map(|(id, _)| id)
+            .filter(|&id| self.held_special_decloaks(db, id)
+                || self.weapons.attack_of(id).is_some() && !self.attacks_without_a_target(id))
             .filter(|&id| {
                 let Some(unit) = self.units.get(id) else { return false };
                 let Some(def) = db.unit(unit.def) else { return false };
-                let cloak_fire = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key))
+                // A commanded special asks its own weapon's key only ([`Sim::held_special_decloaks`]).
+                let cloak_fire = !self.held_special_decloaks(db, id) && def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key))
                     .any(crate::combat::hit_roll::fires_from_cloak);
                 let open_fleet_cloak = self.specials.effective_cloak(db, unit).is_some_and(|c| c.fleet && !c.disable_weapons);
                 !cloak_fire && !open_fleet_cloak && !fires_from_full_cloak(db, def)
@@ -1375,8 +1515,8 @@ impl crate::Sim {
 
 /// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
 /// executable, static): its fully-cloaked test reads false for a unit of this class in regular
-/// and artillery fire and in the attack order.
-const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
+/// and artillery fire, in the attack order and where an area weapon asks `hitCloaked`.
+pub(crate) const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
 
 /// Roots (`Fo4`): a unit whose `avoidanceClass` is [`ROOTS_FIRE_FROM_CLOAK_CLASS`] fires its regular
 /// weapons from a full cloak and stays cloaked. The special weapons keep their own cloak gate
@@ -1391,7 +1531,8 @@ pub(crate) fn fires_from_full_cloak(db: &ContentDb, def: &sta_content::UnitDef) 
 /// only the full cloak, so during the engage and the disengage a special is ordered as usual
 /// (read from the executables, static); the full cloak is [`cloak_lets_special`]'s.
 pub(crate) fn passes_cloak_hold(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    db.a1_cloaked_special(weapon) || db.profile().is_armada2() && weapon.a2_special.is_some()
+    db.a1_cloaked_special(weapon)
+        || rules::special_gate(db.profile()).one_trigger && (weapon.a1_special.is_some() || weapon.a2_special.is_some())
 }
 
 /// The full-cloak gate of a special order: a fully cloaked craft may fire or switch on only a
@@ -1406,8 +1547,7 @@ pub(crate) fn cloak_lets_special(flags: UnitFlags, weapon: &WeaponDef, open: imp
 /// Operations hooks replace the engine's decloak with one that does, for every device; Armada I
 /// and II decloak only a fully cloaked craft (read from the executable and hook DLLs, static).
 fn decloak_aborts_engage(profile: sta_content::Profile) -> bool {
-    use sta_content::Profile;
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 fn set_flag(units: &mut Entities, id: EntityId, f: UnitFlags, on: bool) {
@@ -1427,3 +1567,9 @@ mod a1_tests;
 mod a2_tests;
 #[cfg(test)]
 mod probe_tests;
+#[cfg(test)]
+mod weapon_hold_tests;
+#[cfg(test)]
+mod cloak_gate_tests;
+#[cfg(test)]
+mod pause_tests;

@@ -33,9 +33,12 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
-//! - Fleet Operations 4 ordnance defence scans allied targets' incoming
+//! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
+//!   debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
-//!   lookups, and skips beneficial shots and shots it already missed. The
+//!   lookups, and skips beneficial shots and shots it already missed. Under
+//!   Roots it takes the artillery rounds of other sides too, wherever they are aimed, and
+//!   a timer holds it for `shotDelay` after each attempt; Evolution's has neither. The
 //!   eligibility and scan rules were read statically. Shot ID order stands in
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
@@ -62,6 +65,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
+use super::rules::{OrdnanceDefence, point_defence_covers_allies};
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -131,14 +135,15 @@ pub(crate) type PdRec = Vec<(EntityId, Vec<u64>)>;
 
 impl Pd {
     pub(crate) fn to_rec(&self) -> PdRec {
-        self.ready
+        let Pd { ready } = self;
+        ready
             .iter()
             .map(|(id, ms)| {
                 let row = if ms.iter().any(|mount| !mount.missed.is_empty()) {
                     let mut row = vec![WITH_MISSES];
-                    for mount in ms {
-                        row.extend([mount.ready, u64::from(mount.on), mount.timer.to_bits() as u64, mount.missed.len() as u64]);
-                        row.extend(mount.missed.iter().copied().map(u64::from));
+                    for Mount { ready, on, timer, missed } in ms {
+                        row.extend([*ready, u64::from(*on), timer.to_bits() as u64, missed.len() as u64]);
+                        row.extend(missed.iter().copied().map(u64::from));
                     }
                     row
                 } else if ms.iter().any(Mount::modelled) {
@@ -235,6 +240,27 @@ impl Pd {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn reload(&self, id: EntityId, i: usize) -> Fixed {
+        self.ready.get(id).and_then(|row| row.get(i)).map_or(Fixed::ZERO, |mount| mount.timer)
+    }
+
+    /// Adds `hold` ticks to what is left of the reload of the point defence at hardpoint `i` of `id` (a craft of
+    /// `mounts` hardpoints); a debt is forgotten first.
+    pub(crate) fn delay(&mut self, id: EntityId, mounts: usize, i: usize, hold: u64) {
+        if self.ready.get(id).is_none() {
+            self.ready.insert(id, vec![Mount::default(); mounts]);
+        }
+        if let Some(mount) = self.ready.get_mut(id).and_then(|row| row.get_mut(i)) {
+            mount.timer = mount.timer.max(Fixed::ZERO) + Fixed::from_int(hold.min(i32::MAX as u64) as i32);
+        }
+    }
+
+    /// The tick each hardpoint may cycle again, by its unit (the other model's timers run only while its unit's do).
+    pub(super) fn waits(&mut self) -> impl Iterator<Item = (EntityId, &mut u64)> {
+        self.ready.iter_mut().flat_map(|(id, mounts)| mounts.iter_mut().map(move |m| (id, &mut m.ready)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.ready.is_empty()
     }
@@ -242,10 +268,20 @@ impl Pd {
     /// Switch off every point-defence mount of `id` that is on, except the Fleet Operations
     /// ordnance defence, which is not a toggled weapon. Returns whether any went off.
     pub(crate) fn switch_off_toggled(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef) -> bool {
+        self.switch_off(db, id, def, |w| !w.ordnance_defence)
+    }
+
+    /// Switch off every point-defence mount of `id` that is on and sets `overrideSubSystem`, the
+    /// ordnance defence included (`specials::weapon_hold`). Returns whether any went off.
+    pub(crate) fn switch_off_override(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef) -> bool {
+        self.switch_off(db, id, def, crate::specials::weapon_hold::overrides)
+    }
+
+    fn switch_off(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, which: impl Fn(&sta_content::WeaponDef) -> bool) -> bool {
         let Some(mounts) = self.ready.get_mut(id) else { return false };
         let mut any = false;
         for (m, hp) in mounts.iter_mut().zip(&def.hardpoints) {
-            if m.on && db.weapon(hp.weapon.key).is_some_and(|w| !w.ordnance_defence) {
+            if m.on && db.weapon(hp.weapon.key).is_some_and(&which) {
                 m.on = false;
                 m.missed.clear();
                 any = true;
@@ -288,6 +324,7 @@ impl Pd {
         subsystems: &super::damage::Subsystems,
         ammunition: &mut super::ammunition::Ammunition,
         progress: &mut Progress,
+        bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -302,25 +339,26 @@ impl Pd {
         }
         for u in units.iter() {
             if u.hull[1] <= Fixed::ZERO
-                || (u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !specials.point_defence_under_cloak(db, u, subsystems))
                 || u.is_unfinished()
                 || specials.stasis(u.id, tick)
-                || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)
             {
                 continue;
             }
+            // Weapons down but by the unit's own cloak: only a mount with `overrideSubSystem` works.
+            let down = u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !specials.point_defence_under_cloak(db, u, subsystems)
+                || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick);
             let Some(def) = db.unit(u.def) else { continue };
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 let Some(w) = db.weapon(hp.weapon.key) else {
                     continue;
                 };
-                if w.kind != WeaponKind::PointDefence {
+                if w.kind != WeaponKind::PointDefence || down && !crate::specials::weapon_hold::overrides(w) {
                     continue;
                 }
                 // Under the cloak's own hold (`Specials::point_defence_under_cloak`) the ordnance
                 // defence fires and a toggled point defence follows its switch; a mount STA64 does
                 // not model as toggled stays held with the other weapons.
-                if u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !(w.ordnance_defence || crate::specials::pd_enabled(db, w)) {
+                if !down && u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !(w.ordnance_defence || crate::specials::pd_enabled(db, w)) {
                     continue;
                 }
                 let feats = db.weapon_features(w);
@@ -331,16 +369,16 @@ impl Pd {
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
-                if db.profile() == sta_content::Profile::FleetOps4 && w.ordnance_defence && feats.pd_energy {
+                if w.ordnance_defence && feats.pd_energy && OrdnanceDefence::of(db.profile()) != OrdnanceDefence::AsPointDefence {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
-                        Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc,
+                        Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc, (tick, bounds.map_or(sta_core::Vec3::ZERO, |(min, _)| min)),
                             |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
                     }
                     continue;
                 }
                 if feats.pd_energy || a1 {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer || a1, db.profile().is_armada2(),
+                        u.id, i, w, cycle, feats.pd_debt_timer || a1, point_defence_covers_allies(db.profile()),
                         u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
@@ -400,6 +438,7 @@ impl Pd {
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
         arc: super::weapons::ArcGate,
+        (tick, corner): (u64, sta_core::Vec3),
         mut spend: impl FnMut(&sta_content::WeaponDef) -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
@@ -407,46 +446,72 @@ impl Pd {
         if !mount.on {
             return;
         }
+        let timed = OrdnanceDefence::of(db.profile()) == OrdnanceDefence::OwnScanWithATimer && cycle.is_none();
+        let shot_delay = Fixed::from_int(weapon.refire.min(i32::MAX as u64) as i32);
+        if timed {
+            mount.timer = (mount.timer - Fixed::ONE).max(Fixed::ZERO);
+        }
         let empty = drain_energy(unit.id, weapon.energy_cost, specials);
-        mount.missed.retain(|id| shots.binary_search_by_key(id, |shot| shot.id).is_ok());
-        shots.retain(|shot| {
-            if cycle.as_ref().is_some_and(|c| c.tick < mount.ready) { return true; }
-            let Some(target) = units.get(shot.target) else { return true };
-            let Some(projectile) = db.weapon(shot.weapon) else { return true };
-            if !teams.confirmed_ally(unit.owner, target.owner)
+        let roots = crate::specials::follows_artillery(db.profile());
+        // What it may take, with what each kind of ordnance is asked: a torpedo flies at an ally of both sides'
+        // word; an artillery round has no target, and the owner's own word on its firer decides (read from the
+        // hooks, static).
+        let mut incoming: Vec<(u32, sta_content::ContentKey, sta_core::Vec3, bool)> = shots.iter().map(|shot| {
+            let guarded = units.get(shot.target).is_some_and(|target| teams.confirmed_ally(unit.owner, target.owner));
+            (shot.id, shot.weapon, shot.pos, guarded)
+        }).collect();
+        if roots {
+            incoming.extend(specials.a2.artillery(db, tick).map(|round| {
+                (round.id, round.weapon, round.pos, teams.view(unit.owner, round.owner) != crate::view::Relation::Ally)
+            }));
+        }
+        mount.missed.retain(|id| incoming.iter().any(|row| row.0 == *id));
+        if roots {
+            incoming.sort_by_key(|&(id, _, pos, _)| (scan_cell(pos.z - corner.z), scan_cell(pos.x - corner.x), id));
+        }
+        let mut downed = Vec::new();
+        for (id, key, pos, guarded) in incoming {
+            if cycle.as_ref().is_some_and(|c| c.tick < mount.ready) || timed && mount.timer > Fixed::ZERO { break; }
+            let Some(projectile) = db.weapon(key) else { continue };
+            if !guarded
                 || projectile.base.beneficial == Some(true)
-                || (shot.pos.x - unit.pos.x).abs() > weapon.range
-                || (shot.pos.z - unit.pos.z).abs() > weapon.range || !arc.allows(unit, shot.pos)
+                || (pos.x - unit.pos.x).abs() > weapon.range
+                || (pos.z - unit.pos.z).abs() > weapon.range || !arc.allows(unit, pos)
             {
-                return true;
+                continue;
             }
             let ordnance = projectile.ordnance_name.as_deref().unwrap_or(&projectile.odf);
-            if weapon.ordnance_defence_targets.as_ref().is_some_and(|lookup| {
+            if weapon.valid_targets.as_ref().is_some_and(|lookup| {
                 super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base) != Fixed::ONE
             }) {
-                return true;
+                continue;
             }
-            let Err(index) = mount.missed.binary_search(&shot.id) else { return true };
-            if !spend(weapon) { return true; }
+            let Err(index) = mount.missed.binary_search(&id) else { continue };
+            if !spend(weapon) { continue; }
             let chance = weapon.base.hit_chance.as_ref().map_or(Fixed::ONE, |lookup| {
                 super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base)
             });
             // A fired attempt can miss. Skipped candidates and failed
             // ammunition debits never reach this point.
             if let Some(cycle) = &mut cycle { cycle.fired(mount); }
+            if timed { mount.timer = shot_delay; }
             if draw(rng) > chance {
-                mount.missed.insert(index, shot.id);
+                mount.missed.insert(index, id);
                 events.push(SimEvent::WeaponFireSound { shooter: unit.id, weapon: weapon.key });
-                return true;
+                continue;
             }
             events.push(SimEvent::Fired {
                 shooter: unit.id,
                 weapon: weapon.key,
                 hardpoint,
-                target: Target::Point(shot.pos),
+                target: Target::Point(pos),
             });
-            false
-        });
+            downed.push(id);
+        }
+        shots.retain(|shot| !downed.contains(&shot.id));
+        for id in downed {
+            specials.a2.intercept_artillery(db, id);
+        }
         if empty {
             mount.on = false;
             mount.missed.clear();
@@ -548,6 +613,12 @@ impl Pd {
     }
 }
 
+/// The row or column of the search grid `offset` from the map's corner lies in: cells of 200 units, taken row by row,
+/// the oldest ordnance of a cell first (read from the executable, static).
+fn scan_cell(offset: Fixed) -> i64 {
+    offset.to_bits().div_euclid(Fixed::from_int(200).to_bits()).max(0)
+}
+
 fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
     let Some(energy) = specials.energy_mut(id) else { return cost > Fixed::ZERO };
     *energy = (*energy - cost / Fixed::from_int(TICK_HZ as i32)).max(Fixed::ZERO);
@@ -557,13 +628,22 @@ fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
 #[cfg(test)]
 #[test]
 fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
+    // Evolution's class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    fleet_ops_pd_scan(sta_content::Profile::FleetOps4, &[&[1, 2, 4], &[1, 2, 4]]);
+    fleet_ops_pd_scan(sta_content::Profile::Fo4, &[&[1, 2, 3, 4], &[1, 2, 3, 4], &[1, 2, 4], &[1, 2, 4]]);
+}
+
+/// Shots left after each scan of a point defence with a delay of two ticks.
+#[cfg(test)]
+fn fleet_ops_pd_scan(profile: sta_content::Profile, left: &[&[u32]]) {
     use std::sync::Arc;
-    use sta_content::{Lookup, Profile, UnitDef, WeaponDef};
+    use sta_content::{Lookup, UnitDef, WeaponDef};
     use sta_core::{PlayerId, Vec3};
 
     let mut intercept = WeaponDef::new("defence", "ordnancedefenseweapon", WeaponKind::PointDefence);
     intercept.range = Fixed::from_int(30);
-    intercept.ordnance_defence_targets = Some(Lookup {
+    intercept.refire = 2;
+    intercept.valid_targets = Some(Lookup {
         base: Fixed::ONE,
         rows: vec![(Arc::from("ignored"), Fixed::ZERO)].into(),
     });
@@ -575,7 +655,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     beneficial.base.beneficial = Some(true);
     let mut craft = UnitDef::new("defender", "craft");
     craft.hull = Fixed::from_int(100);
-    let db = Arc::new(ContentDb::builder().profile(Profile::FleetOps4).unit(craft)
+    let db = Arc::new(ContentDb::builder().profile(profile).unit(craft)
         .weapon(intercept)
         .weapon(beneficial)
         .weapon(WeaponDef::new("hit", "torpedo", WeaponKind::Projectile))
@@ -609,16 +689,16 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     let mut events = Vec::new();
     let scan = |pd: &mut Pd, shots: &mut Vec<Shot>, events: &mut Vec<SimEvent>| {
         Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], None, 0, weapon, unit, &db, &sim.units,
-            crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), |_| true, &mut Rng::new(7), events);
+            crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), (0, Vec3::ZERO), |_| true, &mut Rng::new(7), events);
     };
-    scan(&mut pd, &mut shots, &mut events);
-    assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), [1, 2, 4]);
-    assert!(matches!(events.as_slice(), [SimEvent::WeaponFireSound { .. }, SimEvent::Fired { .. }]));
-    let mut restored = Pd::from_rec(pd.to_rec()).unwrap();
-    assert_eq!(restored.to_rec(), pd.to_rec());
-    events.clear();
-    scan(&mut restored, &mut shots, &mut events);
-    assert!(events.is_empty());
+    for (step, want) in left.iter().enumerate() {
+        scan(&mut pd, &mut shots, &mut events);
+        assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), *want, "{profile:?} scan {step}");
+        let restored = Pd::from_rec(pd.to_rec()).unwrap();
+        assert_eq!(restored.to_rec(), pd.to_rec());
+        pd = restored;
+    }
+    assert!(matches!(events.as_slice(), [SimEvent::WeaponFireSound { .. }, SimEvent::Fired { .. }]), "{profile:?}: the miss is not tried again");
 }
 
 #[test]

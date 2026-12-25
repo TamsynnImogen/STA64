@@ -555,7 +555,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let valid = {
                 let c = c.borrow();
                 !special_forces::removed_this_tick(&c, id)
-                    && c.alive(id).is_some_and(|u| c.def(u).is_none_or(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft))
+                    && c.alive(id).is_some_and(|u| special_forces::can_flag(&c, u))
             };
             if !valid {
                 return Ok(0i64);

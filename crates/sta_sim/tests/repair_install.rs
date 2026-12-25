@@ -88,7 +88,7 @@ fn check_repair(db: Arc<ContentDb>, yard_name: &str) {
             let attachment = station.repair_attachment.expect("installed repair node");
             let bounds = craft.repair_bounds.expect("installed hull bounds");
             let scaled = sta_content::repair_geometry::scale_position;
-            let offset = sta_sim::repair::a2_dock_offset(station.repair.repair_side.unwrap_or(2), attachment.axes[2],
+            let offset = sta_sim::repair::a2_dock_offset(sta_sim::repair::repair_side(db.profile(), station), attachment.axes[2],
                 sta_sim::repair::DockBounds { min: scaled(bounds.min, craft.scale), max: scaled(bounds.max, craft.scale) },
                 craft.radius, false).unwrap();
             let root = scaled(attachment.origin, station.scale);

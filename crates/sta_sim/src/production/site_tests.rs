@@ -324,49 +324,73 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
     assert_eq!(beside_nebula(Profile::Sta1Classic, true, false, 300), Ok(()));
 }
 
+/// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
+/// nebula that lets anyone build inside, with this `nebulaType`, `effectRadius` and model
+/// radius (zero: none read).
+fn beside_typed_nebula(profile: Profile, kind: i32, effect_radius: i32, model_radius: i32, d: i32) -> Result<(), SiteError> {
+    let bare = yard(0);
+    let base = stations(profile, &[("bare", &bare)]);
+    let mut builder = ContentDb::builder().profile(profile);
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
+    neb.radius = Fixed::from_int(model_radius);
+    neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
+    neb.nebula_effects = Some(sta_content::NebulaEffects {
+        disable_weapons: false,
+        disable_shields: false,
+        disable_crew: false,
+        disable_sensors: false,
+        disable_cloak: false,
+        hide_contents: false,
+        damage: Fixed::ZERO,
+        damage_variance: Fixed::ZERO,
+        crew_loss: sta_content::OrdnanceCrewLoss::default(),
+        regen: Fixed::ZERO,
+        repair: Fixed::ZERO,
+        speed_coefficient: Fixed::ONE,
+        speed_limit: None,
+        max_speed_fraction: None,
+        kind,
+        expiry: None,
+    });
+    builder = builder.unit(neb);
+    let db = builder.build().unwrap();
+    let region = sta_content::Region {
+        kind: sta_content::RegionKind::Nebula,
+        odf: "neb".into(),
+        shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(effect_radius) },
+    };
+    check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(d, 0), site::FORWARD, MapDepth::Normal), site::region_obstacle(&db, &region))
+}
+
 /// Armada II family: `nebulaType = 6` blocks station placement in the object layer even when
 /// `canWeBuildInHere = 1`, whereas `nebulaType = 5` has no reader and does not (read from the
 /// executables, static).
 #[test]
 fn nebula_type_6_blocks_station_placement_in_object_layer() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for (kind, expected) in [(6, Err(SiteError::Blocked)), (5, Ok(()))] {
-            let bare = yard(0);
-            let base = stations(profile, &[("bare", &bare)]);
-            let mut builder = ContentDb::builder().profile(profile);
-            for unit in base.units() {
-                builder = builder.unit(unit.clone());
-            }
-            let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
-            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
-            neb.nebula_effects = Some(sta_content::NebulaEffects {
-                disable_weapons: false,
-                disable_shields: false,
-                disable_crew: false,
-                disable_sensors: false,
-                disable_cloak: false,
-                hide_contents: false,
-                damage: Fixed::ZERO,
-                damage_variance: Fixed::ZERO,
-                crew_loss: sta_content::OrdnanceCrewLoss::default(),
-                regen: Fixed::ZERO,
-                repair: Fixed::ZERO,
-                speed_coefficient: Fixed::ONE,
-                speed_limit: None,
-                max_speed_fraction: None,
-                kind,
-                expiry: None,
-            });
-            builder = builder.unit(neb);
-            let db = builder.build().unwrap();
-            let region = sta_content::Region {
-                kind: sta_content::RegionKind::Nebula,
-                odf: "neb".into(),
-                shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(100) },
-            };
-            let res = check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(0, 0), site::FORWARD, MapDepth::Normal), site::region_obstacle(&db, &region));
-            assert_eq!(res, expected, "{profile:?} nebulaType={kind}");
+        for (kind, expected) in [(6, Err(SiteError::Blocked)), (5, Ok(())), (0, Ok(()))] {
+            assert_eq!(beside_typed_nebula(profile, kind, 100, 0, 0), expected, "{profile:?} nebulaType={kind}");
         }
+    }
+}
+
+/// Armada II family: a `nebulaType = 6` nebula blocks only when its centre lies strictly within
+/// its radius of the station box and within the object search's reach of it, however large
+/// the nebula (read from the executables, static).
+#[test]
+fn nebula_type_6_blocks_only_near_its_centre() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // A large nebula: its centre 100 units off the box does not block, 40 units off does.
+        assert_eq!(beside_typed_nebula(profile, 6, 500, 0, 150), Ok(()), "{profile:?}");
+        assert_eq!(beside_typed_nebula(profile, 6, 500, 0, 90), Err(SiteError::Blocked), "{profile:?}");
+        // The model's radius, when read, replaces `effectRadius`; the comparison is strict.
+        assert_eq!(beside_typed_nebula(profile, 6, 500, 30, 79), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(beside_typed_nebula(profile, 6, 500, 30, 80), Ok(()), "{profile:?}");
+        // Other types never block in the object layer, however close.
+        assert_eq!(beside_typed_nebula(profile, 0, 500, 0, 0), Ok(()), "{profile:?}");
     }
 }
 

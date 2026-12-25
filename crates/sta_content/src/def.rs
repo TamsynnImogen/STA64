@@ -532,17 +532,19 @@ impl BuildDef {
 
     /// The build time in ticks, at least one, for a builder whose team takes the computer-player
     /// build-time handicap `ai` (every item) in a match whose build-time modifier is `setup` (the
-    /// items it scales): the seconds as read times the handicap, then times the modifier, each
-    /// product in single precision as the Armada II family engines multiply them (read from the
-    /// executables, static), rounded half up to ticks. Without either factor, `ticks`.
-    pub fn ticks_for(&self, ai: Option<f32>, setup: Option<f32>) -> Tick {
+    /// items it scales): the seconds as read times the handicap (the AI slider times the level's
+    /// factor, exact), stored as a single once ([`crate::build_time::extended_product`]), then
+    /// times the modifier in single precision, as the Armada II family engines multiply them
+    /// (read from the executables, static), rounded half up to ticks. Without either factor,
+    /// `ticks`.
+    pub fn ticks_for(&self, ai: Option<f64>, setup: Option<f32>) -> Tick {
         let setup = setup.filter(|_| self.setup_scale.build);
         if ai.is_none() && setup.is_none() {
             return self.ticks.max(1);
         }
         let mut seconds = self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32).max(0.0);
         if let Some(ai) = ai {
-            seconds *= ai;
+            seconds = crate::build_time::extended_product(ai, seconds);
         }
         let ticks = match setup {
             Some(factor) => crate::build_time::scaled_ticks(seconds, factor),
@@ -809,7 +811,7 @@ pub struct LatinumFreighter {
     /// craft's speed; interpolated by the load fraction.
     pub speed_fraction: Fixed,
     /// Fleet Operations Roots only: `explosionUnitsPerLatinum` holds the engine's marker value, so
-    /// a human player's stop order sends the freighter back to mining.
+    /// an idle freighter of a seat no computer player runs is sent back to mining on every update.
     pub stop_resumes_mining: bool,
 }
 
@@ -852,7 +854,8 @@ pub struct Wreckage {
     pub threshold: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A shockwave's own rule (an explosion ring's): what each frame deals to what it reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfDestructBlast {
     pub damage: Fixed,
     pub radius_factor: Fixed,
@@ -865,6 +868,35 @@ pub struct SelfDestructBlast {
     /// hit does, with these keys, not those of the weapon that started the blast (read from the
     /// executables, static; Armada I and the Armada II family alike).
     pub crew_loss: OrdnanceCrewLoss,
+    /// The shockwave's rows per target class; `None` when no key has any.
+    pub rows: Option<Arc<BlastRows>>,
+}
+
+/// A shockwave's rows per target class, looked up as a weapon's are (read from the executables,
+/// static: Armada I and the Armada II family alike). A key without rows is empty here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlastRows {
+    pub damage: Lookup,
+    pub variance: Lookup,
+    pub threshold: Lookup,
+    pub shield_crew: Lookup,
+    pub hull_crew: Lookup,
+}
+
+impl SelfDestructBlast {
+    /// The damage, its variance and the crew keys against a target of class `odf`: each key's row for
+    /// the class, else its plain value. The variance is never below zero.
+    pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+        let plain = (self.damage, self.variance, self.crew_loss);
+        let Some(rows) = self.rows.as_deref() else { return plain };
+        let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
+        let crew_loss = OrdnanceCrewLoss {
+            threshold: pick(&rows.threshold, self.crew_loss.threshold),
+            shield: pick(&rows.shield_crew, self.crew_loss.shield),
+            hull: pick(&rows.hull_crew, self.crew_loss.hull),
+        };
+        (pick(&rows.damage, self.damage), pick(&rows.variance, self.variance).max(Fixed::ZERO), crew_loss)
+    }
 }
 
 /// Fleet Operations class flags with stock behavior as the default.
@@ -903,6 +935,9 @@ pub struct UnitDef {
     /// an empty list (see `target_hardpoints::weapon_nodes`).
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
+    /// `clearsFog` (Fleet Operations hooks, any game object; default 1): off, the object's sensors
+    /// clear no fog for anyone, and its owner sees it only through another scanner (read from the hooks, static).
+    pub clears_fog: bool,
     pub yard_vanish: u8,
     pub yard_research: bool,
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
@@ -1113,12 +1148,13 @@ pub struct UnitDef {
     pub launch_rise: Fixed,
     /// The Armada II family: the height of the model's class sphere centre above its origin, at
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
-    /// builders only.
+    /// builders and freight receivers (trading, mining stations and starbases), the units with a
+    /// default rally.
     pub sphere_centre_height: Fixed,
     /// The Armada II family: the engine's class radius the build exit leg, the ahead-of-yard
-    /// fallback and the default rally use ([`Self::class_radius`]): a positive `collisionRadius`
-    /// in Roots, else the model's class sphere radius ([`crate::model_sphere`]); zero elsewhere,
-    /// or with no model, where [`Self::radius`] stands in.
+    /// fallback and the default rally use ([`Self::class_radius`]): the model's class sphere radius
+    /// ([`crate::model_sphere`]), in every Armada II-family profile; zero elsewhere, or with no
+    /// model, where [`Self::radius`] stands in.
     pub build_radius: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
@@ -1190,8 +1226,10 @@ pub struct UnitDef {
     pub resource: Option<u8>,
     /// Armada I's `infinite` flag on a resource moon.
     pub a1_infinite_moon: bool,
-    /// Stock Armada I's `scout` mark for recording cells in the exploration grid.
-    pub a1_scout: bool,
+    /// The class key `scout`: stock Armada I's mark for recording cells in the exploration grid;
+    /// in the Armada II family a computer player's scout draw, which also decides whether the
+    /// craft takes the red-alert pursuit outside missions (`sta_sim` `alert::a2`).
+    pub scout: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -1245,7 +1283,6 @@ pub struct UnitDef {
 pub struct FighterDef {
     pub carriers: Lookup,
     pub operation_range: Fixed,
-    pub clears_fog: bool,
 }
 
 /// One `buildItem#Provided` grant of a research station (read from the hooks, static): value 1
@@ -1319,6 +1356,8 @@ pub struct UnitStatsDef {
     pub move_below_combat_area: Option<bool>,
     /// `shieldPad`.
     pub shield_pad: Option<Fixed>,
+    /// `shieldScale` as written; only Roots reads it ([`UnitDef::shield_contact_scale`]).
+    pub shield_scale: Option<Fixed>,
     /// `maxExtraWeapons` (Armada II).
     pub max_extra_weapons: Option<i32>,
     /// `extraWeaponHardpoints`, as written. Only the Fleet Operations profiles use it
@@ -1374,6 +1413,10 @@ pub struct UnitStatsDef {
     /// Roots only: the class's `percentNebulaWarn` is exactly zero, so the single-selection builder card keeps
     /// showing the race icon when the class's build queue is full. `false` for every other class.
     pub race_icon_at_full_queue: bool,
+    /// Roots only: the class's `percentNebulaWarn` is exactly +0.0, so the engine's entry check refuses its craft
+    /// every automatic way through a wormhole gate (path routing, following or guarding through, the gate cursor); a
+    /// move ordered onto the gate still takes it in (read from the executable, static). `false` for every other class.
+    pub gate_routes_refused: bool,
 }
 
 /// What a nebula costs the path planner (SIM-23), from its ODF.
@@ -1470,7 +1513,7 @@ pub enum NebulaKind {
     Danger,
     /// 3: a craft inside loses its timed damage effects.
     Hiding,
-    /// 4: an AI scout's refuge when fleeing under attack (belongs to AI scouting / strategic planner; not yet wired).
+    /// 4: a computer scout's refuge when fleeing under attack (`sta_sim` `orders::a2_scout`).
     Refuge,
     /// 6: blocks station placement in the object layer even with `canWeBuildInHere = 1`.
     Blocking,
@@ -1512,9 +1555,9 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
-    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
-    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
-    /// collision radius.
+    /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
+    /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
+    /// else the collision radius.
     pub fn class_radius(&self) -> Fixed {
         if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
     }
@@ -1562,6 +1605,19 @@ impl UnitDef {
         }
     }
 
+    /// Roots: the factor on the radii of this craft's shield ellipsoid where ordnance meets it, its
+    /// `shieldScale` (the Roots engine reads the key into the class slot stock used for `upBuffer`
+    /// and scales its ordnance collision test by it when non-zero; read from the executable,
+    /// static). `None` in every other game, which has no such key, and for an absent, zero or
+    /// negative value (STA64's rule: the engine skips only an exact zero, and a negative value
+    /// would turn the shield inside out; no shipped data sets one).
+    pub fn shield_contact_scale(&self, profile: crate::Profile) -> Option<Fixed> {
+        if profile != crate::Profile::Fo4 {
+            return None;
+        }
+        self.stats.shield_scale.filter(|s| *s > Fixed::ZERO)
+    }
+
     /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a
     /// computer player controls or the neutral side owns. Each of `northBuffer` (circle), `westBuffer`
     /// (cloverleaf) and `eastBuffer` (fly-by) whose raw value is not zero bits (minus zero counts)
@@ -1598,7 +1654,7 @@ impl UnitDef {
     /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
     /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
     pub fn footprint_aligned(&self, profile: crate::Profile) -> bool {
-        matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4)
+        profile.is_fleet_ops4_family()
             && self.raw.str("footprintAligned").is_some_and(|v| {
                 let v = v.trim_end_matches(';').trim();
                 if v.eq_ignore_ascii_case("true") {
@@ -1667,7 +1723,7 @@ impl UnitDef {
     /// `buildyard`, which the hooks build on it (read from the hooks, static). An authored
     /// flag overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
-        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native
+        self.repair.repair_facility.unwrap_or(profile.is_original_game()
             && (self.class.0 == "shipyard" || self.class.0 == "buildyard" && profile.has_fo_hook()))
     }
 
@@ -1696,6 +1752,13 @@ impl UnitDef {
         ((f64::from(seconds) * f64::from(sta_core::TICK_HZ)).round() as u64).max(1)
     }
 
+    /// Whether the class is built on the engine's producer class (shipyard, starbase and the
+    /// like). Read from the executable, static.
+    pub fn is_producer_class(&self) -> bool {
+        matches!(self.class.0.as_str(),
+            "shipyard" | "starbase" | "buildyard" | "constructionrig" | "evolver" | "mining" | "research" | "planet" | "producer")
+    }
+
     /// Roots (`Fo4`): the patched engine forces the `shipClass` of every producer class (those
     /// built on the engine's producer class) whose ODF names a `buildHardpoint` to the repair
     /// word, and the Roots hook's selection asks that word, not the station flag. Such a yard
@@ -1703,8 +1766,7 @@ impl UnitDef {
     /// executable and hook, static). The other engines keep the station flag.
     pub fn roots_yard_as_ship(&self, profile: crate::Profile) -> bool {
         profile == crate::Profile::Fo4
-            && matches!(self.class.0.as_str(),
-                "shipyard" | "starbase" | "buildyard" | "constructionrig" | "evolver" | "mining" | "research" | "planet" | "producer")
+            && self.is_producer_class()
             && self.raw.str("buildHardpoint").is_some_and(|node| !node.trim().is_empty())
     }
 
@@ -1747,6 +1809,7 @@ impl UnitDef {
         UnitDef {
             ammunition: crate::ammunition::Config::default(),
             fighter: None,
+            clears_fog: true,
             yard_vanish: 0,
             yard_research: false,
             original_class: None,
@@ -1860,7 +1923,7 @@ impl UnitDef {
             destroyed_cost: None,
             resource: None,
             a1_infinite_moon: false,
-            a1_scout: false,
+            scout: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
@@ -2043,6 +2106,27 @@ pub enum FederationWeaponDef {
     Integrate { combined: String, parts: [String; 2] },
 }
 
+/// What a weapon class says about its icon in the single-unit display's effect bar, all three keys read by the three
+/// Fleet Operations hooks only (read from the hooks, static). Every field is stored inverted or off so that
+/// `Default` is the keys' own defaults: `showEffectIcon` true, `hasNegativeEffectOnOwner` false, `showAsEffectIcon`
+/// false.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EffectIconDef {
+    /// `showEffectIcon = 0`: an effect this weapon casts gets no icon.
+    pub hidden: bool,
+    /// `hasNegativeEffectOnOwner`: the weapon's icon is a negative (red) one, sorted after the positive ones.
+    pub negative: bool,
+    /// `showAsEffectIcon`: a unit that mounts the weapon shows its icon permanently.
+    pub shown_as_effect: bool,
+}
+
+impl EffectIconDef {
+    /// Whether any key differs from its default.
+    pub fn is_set(self) -> bool {
+        self != Self::default()
+    }
+}
+
 /// Authored Fleet Operations overrides. Disabled flags preserve stock behavior.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FleetWeaponPolicy {
@@ -2055,7 +2139,10 @@ pub struct FleetWeaponPolicy {
     /// `showOnlyIfHasTech` (the 3.x hook only): the special's button is hidden, not greyed, while its technology is
     /// unavailable to the team (read from the hooks, static; Evolution and Roots have no reader).
     pub hide_without_tech: bool,
+    /// `showRange`: the interface draws the weapon's reach while its button or picture is pointed at.
     pub display_range: bool,
+    /// `visibleRange`: the radius drawn for `showRange`, as written, zero and below included; `None`: the weapon's
+    /// own `range` (read from the hooks, static).
     pub visible_range: Option<Fixed>,
 }
 
@@ -2068,6 +2155,38 @@ pub struct GroundOrdnance {
     pub life: Tick,
 }
 
+/// How the after-match log says a craft came about, in the order of the engine's own list; the first
+/// changes of class also say how the craft before it went (Armada II family; read from the
+/// executables, static).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LogOrigin {
+    #[default]
+    Built,
+    Evolved,
+    /// Joined from other craft.
+    Fused,
+    /// Split off another craft.
+    Separated,
+    /// Taken from another side.
+    Taken,
+    Assimilated,
+}
+
+impl LogOrigin {
+    /// A `replacementCreationType` value. The hooks store any integer unchecked (read from the hooks,
+    /// static); one outside the engine's list counts as built here (STA64's own rule).
+    pub fn from_key(value: i64) -> Self {
+        match value {
+            1 => Self::Evolved,
+            2 => Self::Fused,
+            3 => Self::Separated,
+            4 => Self::Taken,
+            5 => Self::Assimilated,
+            _ => Self::Built,
+        }
+    }
+}
+
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
@@ -2077,14 +2196,20 @@ pub struct WeaponDef {
     pub damage_controls: Option<Box<WeaponDamageControls>>,
     pub fleet_policy: FleetWeaponPolicy,
     pub ground_ordnance: Option<GroundOrdnance>,
+    /// `replacementRegisterAsNew = 0`: the first craft it makes goes on under its old ship's entry
+    /// in the after-match log.
     pub replacement_keeps_log: bool,
-    pub replacement_log_creation: u8,
+    /// `replacementCreationType`: what the log says of a craft with an entry of its own.
+    pub replacement_log_creation: LogOrigin,
     pub hull_impact: Option<String>,
     pub shield_impact: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     pub odf: String,
+    /// The class of the ordnance, or the weapon's own without one.
     pub class: ClassLabel,
+    /// The weapon's own class (its launcher's `classLabel`), whatever it fires.
+    pub launcher: ClassLabel,
     pub kind: WeaponKind,
     pub range: Fixed,
     /// Damage per hit.
@@ -2110,6 +2235,9 @@ pub struct WeaponDef {
     pub energy_drain: Fixed,
     /// Special energy to trigger the weapon (`specialEnergyCost`).
     pub energy_cost: Fixed,
+    /// Special energy a regular shot needs and takes, once per volley: the ordnance's `specialEnergyCost` (zero when
+    /// absent). A negative one gives energy. Which games charge it is `sta_sim`'s rule.
+    pub shot_energy: Fixed,
     /// The special energy the Evolution and Roots hooks measure a special-weapon button's recharge fill against:
     /// the weapon's own `specialEnergyCost` (zero when absent; the engine's weapon default) plus its ordnance's
     /// `specialEnergyCost` when it has an ordnance (read from the Roots hook and the executable, static).
@@ -2119,6 +2247,8 @@ pub struct WeaponDef {
     pub a1_special: Option<A1SpecialDef>,
     /// Typed Armada II special class parameters.
     pub a2_special: Option<A2SpecialDef>,
+    /// What the ordnance does when it lands, whatever launched it (Armada II family).
+    pub ordnance_effect: Option<crate::weapon::OrdnanceEffect>,
     pub federation: Option<FederationWeaponDef>,
     /// ODF reference authored by a stock special that creates a map object.
     pub stock_object: Option<String>,
@@ -2156,8 +2286,10 @@ pub struct WeaponDef {
     pub ordnance_defence: bool,
     /// In-flight ordnance class name from `ordName`, for Fleet Ops target lookups.
     pub ordnance_name: Option<String>,
-    /// `validTargets` on a Fleet Operations ordnance-defence weapon.
-    pub ordnance_defence_targets: Option<Lookup>,
+    /// `validTargets` (Fleet Operations hooks): the weapon shoots a target only when the entry of the
+    /// target's own class, else the base value, is exactly one (`sta_sim::combat::hit_roll::valid_target`).
+    /// An ordnance-defence weapon looks up the incoming ordnance's class. `None`: the key is absent, every target.
+    pub valid_targets: Option<Lookup>,
     /// Indexed reloads used by a Fleet Operations CannonImp mount.
     pub cannon_cycle: Option<CannonCycleDef>,
     pub cannon_targets: Option<CannonTargets>,
@@ -2166,12 +2298,21 @@ pub struct WeaponDef {
     /// The launcher is an area launcher (`areacannon` or `areamissile`): its `hitCondition`
     /// skips one relation only and lets neutrals through (read from the executables, static).
     pub area_launcher: bool,
+    /// What a non-special area launcher searches by (Armada II family); only an effect object fires one
+    /// as a weapon of its own.
+    pub area_volley: Option<AreaVolley>,
     /// A probe torpedo ordnance behind a non-special area launcher (Armada II family; see
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    /// A `regeneration` weapon without `special` under a Fleet Operations hook: its `regenModifier`, hull and
+    /// shield points a second. It has no button; a craft that is granted it runs it by itself
+    /// (`sta_sim::specials`).
+    pub unordered_regeneration: Option<Fixed>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
+    /// The Fleet Operations effect-bar keys of the weapon class (see [`EffectIconDef`]).
+    pub effect_icon: EffectIconDef,
     pub preserve_status: bool,
     /// What makes another weapon class this one's equivalent when a replacement or a rank-up
     /// carries `preserveStatus` weapon state over ([`WeaponDef::equivalent`]).
@@ -2534,6 +2675,7 @@ pub struct CannonTargets {
     pub primary: bool,
     pub repeat_targets: bool,
     pub self_target: bool,
+    /// `autoTargetClosest`: the nearest candidates first, also when the key is absent (read from the hooks, static).
     pub closest: bool,
     pub relation: u8,
     pub invalid: u8,
@@ -2558,6 +2700,15 @@ pub struct ProbeDef {
     pub hit_condition: u32,
 }
 
+/// The keys only the area launcher classes read ([`WeaponDef::area_volley`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaVolley {
+    /// `maxTargets` (the classes' built-in cap when absent).
+    pub max_targets: u32,
+    /// `hitCondition`; each class has its own table.
+    pub hit_condition: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct A1AreaCannon {
     pub max_targets: u32,
@@ -2574,6 +2725,7 @@ pub enum A1AreaRelation {
 /// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UniOrdnanceDef {
+    /// `damageMode`: 1 [`Self::hull_only`], 2 [`Self::shields_only`]; every other value splits the damage as usual.
     pub damage_mode: i32,
     pub rolls: u16,
     pub effects: [(Lookup, Lookup); 11],
@@ -2584,6 +2736,19 @@ pub struct UniOrdnanceDef {
     pub boarding_subtract: bool,
 }
 
+impl UniOrdnanceDef {
+    /// All damage goes past the shields, which lose nothing (read from the hooks and the executable, static).
+    pub fn hull_only(&self) -> bool {
+        self.damage_mode == 1
+    }
+
+    /// Only the shields take damage: what goes through them or is more than they hold is lost, so hull, systems and
+    /// crew behind them take none (read from the hooks and the executable, static).
+    pub fn shields_only(&self) -> bool {
+        self.damage_mode == 2
+    }
+}
+
 /// The rows of a [`Lookup`]: `(name, value)` in file order.
 pub type LookupRows = Arc<[(Arc<str>, Fixed)]>;
 
@@ -2591,6 +2756,16 @@ impl Lookup {
     /// The rows as `(name, value)`, in file order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Fixed)> {
         self.rows.iter().map(|(name, v)| (&**name, *v))
+    }
+
+    /// The row for the unit ODF `odf`, if any. The last matching row wins, as a later row replaces an
+    /// earlier one of the same name.
+    pub fn row(&self, odf: &str) -> Option<Fixed> {
+        let want = odf.trim_end_matches(".odf");
+        self.iter()
+            .filter(|(name, _)| name.strip_suffix(".odf").unwrap_or(name).eq_ignore_ascii_case(want))
+            .map(|(_, v)| v)
+            .last()
     }
 }
 
@@ -2862,6 +3037,17 @@ pub struct StatusMatch {
 }
 
 impl WeaponDef {
+    /// An `areamissile`, whose search has other rules than the `areacannon`'s.
+    pub fn is_area_missile(&self) -> bool {
+        self.launcher_in(&["areamissile"])
+    }
+
+    /// Whether the weapon's own class is one of `classes`. `class` is the ordnance's where there is one, so a rule
+    /// about a launcher class asks here.
+    pub fn launcher_in(&self, classes: &[&str]) -> bool {
+        classes.contains(&self.launcher.0.as_str())
+    }
+
     /// Whether `other` is this weapon's equivalent, the test the Fleet Operations hooks use to carry
     /// `preserveStatus` state to a new class: a ranged object affector matches another one with the
     /// same `affectorType`; any other weapon one of the same weapon type, the same `buttonSlot` and the
@@ -2910,6 +3096,7 @@ impl WeaponDef {
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
+            launcher: ClassLabel::new(class),
             kind,
             range: Fixed::ZERO,
             damage: Fixed::ZERO,
@@ -2923,10 +3110,12 @@ impl WeaponDef {
             effect_ticks: 0,
             energy_drain: Fixed::ZERO,
             energy_cost: Fixed::ZERO,
+            shot_energy: Fixed::ZERO,
             recharge_need: Fixed::ZERO,
             a1_special: None,
             a2_special: None,
             federation: None,
+            ordnance_effect: None,
             stock_object: None,
             a1_utritium_scale: None,
             special_wave: None,
@@ -2941,19 +3130,22 @@ impl WeaponDef {
             ignore_shot_delay_effects: false,
             ordnance_defence: false,
             ordnance_name: None,
-            ordnance_defence_targets: None,
+            valid_targets: None,
             cannon_cycle: None,
             cannon_targets: None,
             a1_area_cannon: None,
             area_launcher: false,
+            area_volley: None,
             probe: None,
             uni_ordnance: None,
+            unordered_regeneration: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
+            effect_icon: EffectIconDef::default(),
             fleet_policy: FleetWeaponPolicy::default(),
             ground_ordnance: None,
             replacement_keeps_log: false,
-            replacement_log_creation: 0,
+            replacement_log_creation: LogOrigin::Built,
             hull_impact: None,
             shield_impact: None,
             preserve_status: false,

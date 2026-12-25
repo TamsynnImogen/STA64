@@ -1,6 +1,6 @@
 # Native GUI button sprites (UI-27)
 
-Status: implemented (`crates/sta64/src/ui/gui_sprites.rs`); the stock HUD (UI-18) now builds on it, see [STOCK_HUD_CFG.md](STOCK_HUD_CFG.md).
+Status: implemented (`crates/sta64_render/src/render/gui_sprites.rs`); the stock HUD (UI-18) now builds on it, see [STOCK_HUD_CFG.md](STOCK_HUD_CFG.md).
 
 This is the bounded artwork foundation for UI-18, not the stock HUD layout or
 UI-profile switch. Existing grid cells, capabilities, orders, tooltips and
@@ -62,8 +62,8 @@ measurement remain manual.
 The install audit is opt-in and ships no game assets:
 
 ```sh
-STA64_TEST_INSTALL=/path/to/install STA64_TEST_MOD='mod name' \
-  cargo test -p sta64 --lib ui::gui_sprites::tests::installed_button_atlases --jobs 2 -- --nocapture
+STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD='mod name' \
+  cargo test -p sta64_render --lib render::gui_sprites::tests::installed_button_atlases --jobs 2 -- --nocapture
 ```
 
 Optional `STA64_TEST_GUI_TABLES` and `STA64_TEST_GUI_BUTTONS` are comma-separated

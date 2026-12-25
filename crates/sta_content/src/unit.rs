@@ -410,7 +410,7 @@ pub(crate) fn unit_def_as(
         d.auto_expire = hooked && !ball && crate::lifecycle::auto_expire_ticks(odf).is_some();
         crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
-    d.a1_scout = odf.bool("scout") == Some(true);
+    d.scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
@@ -500,6 +500,9 @@ pub(crate) fn unit_def_as(
     d.ferengi_role = match (d.class.0.as_str(), d.controller) {
         ("cargo_ship", Some(Controller::Trader)) => Some(crate::def::FerengiRole::Trader),
         ("scavenger", Some(Controller::Salvage)) => Some(crate::def::FerengiRole::Scavenger),
+        // The Armada II family's salvage controller never reads the class: it tows derelicts for
+        // an unowned craft of any class that carries a tractor (executable, static).
+        (_, Some(Controller::Salvage)) if profile.is_armada2() => Some(crate::def::FerengiRole::Scavenger),
         _ => None,
     };
     if d.class.0 == "cargo_ship" {
@@ -586,7 +589,7 @@ pub(crate) fn unit_def_as(
     // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
     // is no system, and a craft whose ODF leaves the key out keeps the engine's minimal system
     // (read from the executables, static). STA64's own profile keeps absent as no system.
-    let craft_systems = profile != crate::Profile::Native && has_craft_systems_in(profile, class);
+    let craft_systems = profile.is_original_game() && has_craft_systems_in(profile, class);
     d.system_hit_points = SYSTEM_HIT_POINT_KEYS.map(|key| match r.num(key) {
         // STA64's own profile keeps fractional hit points.
         Some(v) if profile == crate::Profile::Native => Fixed::from_f64(v.max(0.0)),
@@ -660,10 +663,6 @@ pub(crate) fn unit_def_as(
         d.fighter = Some(crate::def::FighterDef {
             carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
             operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
-            // The three FO hooks read only the plural spelling (static).
-            clears_fog: r.flag("clearsFog")
-                .or_else(|| (profile == crate::Profile::Native).then(|| r.flag("clearFog")).flatten())
-                .unwrap_or(true),
         });
     }
     if class.eq_ignore_ascii_case("buildyard") {
@@ -676,6 +675,10 @@ pub(crate) fn unit_def_as(
     // (read from the executables and hooks, static). Native keeps them.
     if profile.has_fo_hook() || profile == crate::Profile::Native {
         d.fleet_policy.invincible = r.flag("invincible") == Some(true);
+        // The three hooks read only the plural spelling (static).
+        d.clears_fog = r.flag("clearsFog")
+            .or_else(|| (profile == crate::Profile::Native).then(|| r.flag("clearFog")).flatten())
+            .unwrap_or(true);
         d.fleet_policy.priority_build = r.flag("priorityBuild") == Some(true);
         d.original_class = r.text("originalClass").map(|name| stem(&name))
             .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("null"));
@@ -932,7 +935,7 @@ pub(crate) fn unit_def_as(
     // Black holes: every game reads the same class keys and runs the same pull, horizon and warp
     // routines; the 3.x, Evolution and Roots engines carry them unchanged (read from the executables,
     // static). Native has no black hole.
-    if (profile == crate::Profile::Sta1Classic || profile.is_armada2()) && d.class.0 == "blackhole_obj" {
+    if profile.is_original_game() && d.class.0 == "blackhole_obj" {
         d.black_hole = Some(crate::def::BlackHoleDef {
             radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
             event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
@@ -978,8 +981,11 @@ pub(crate) fn unit_def_as(
     }
     // Roots: a class whose `percentNebulaWarn` parses bit for bit to +0.0 keeps the builder card's race icon at a
     // full build queue, which every other engine hides there (read from the executable, static).
-    d.stats.race_icon_at_full_queue = profile == crate::Profile::Fo4
-        && odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == 0.0f32.to_bits());
+    let warn_is_zero = odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == 0.0f32.to_bits());
+    d.stats.race_icon_at_full_queue = profile == crate::Profile::Fo4 && warn_is_zero;
+    // Roots: the engine copies the class value onto each craft and its wormhole entry check refuses a craft whose copy
+    // is all zero bits, so `-0.0` and an absent key pass (read from the executable, static).
+    d.stats.gate_routes_refused = profile == crate::Profile::Fo4 && warn_is_zero;
     if armada_one {
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.stats.ship_type = None;
@@ -1000,7 +1006,7 @@ pub(crate) fn unit_def_as(
     // `defaultSpecialWeaponAutonomy`, `defaultMovementAutonomy` and `defaultAlertStatus`: only the
     // Evolution and Roots hooks read them, in the same creation step; Armada I, stock Armada II and
     // the 3.x hook do not (read from the executable and hooks, static).
-    if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+    if profile.is_fleet_ops4_family() {
         d.stats.default_special_weapon_autonomy = creation_default(odf, "defaultSpecialWeaponAutonomy", &file, warnings);
         d.stats.default_movement_autonomy = creation_default(odf, "defaultMovementAutonomy", &file, warnings);
         d.stats.default_alert_status = creation_default(odf, "defaultAlertStatus", &file, warnings);
@@ -1021,7 +1027,7 @@ pub(crate) fn unit_def_as(
     // Only objects STA64 gives orders to at all can refuse them: craft and stations (a map
     // object's controller does nothing STA64 models).
     let commandable = d.class.is_craft() || d.class.is_station() || d.movement.max_speed > Fixed::ZERO;
-    d.orders_refused = profile != crate::Profile::Native && commandable && d.controller.is_none();
+    d.orders_refused = profile.is_original_game() && commandable && d.controller.is_none();
     // Armada II family: such a unit does nothing on its own either (`sta_sim::controller`), so a
     // name the game does not know (often misspelt) is worth a hint to the mod author. An absent
     // name is not warned: many fixture and helper files leave it out.
@@ -1418,6 +1424,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         distance_below_grid: signed(&mut r, "distanceBelowGrid"),
         move_below_combat_area: r.flag("moveBelowCombatArea"),
         shield_pad: signed(&mut r, "shieldPad"),
+        shield_scale: signed(&mut r, "shieldScale"),
         max_extra_weapons: whole(&mut r, "maxExtraWeapons"),
         extra_weapon_hardpoints: list("extraWeaponHardpoints"),
         can_attack: r.flag("canAttack"),
@@ -1440,6 +1447,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         missile_controller: odf.quoted("aiName") == Some(MISSILE_CONTROLLER),
         officer_cap_bonus: None,
         race_icon_at_full_queue: false,
+        gate_routes_refused: false,
     }
 }
 
@@ -1649,17 +1657,21 @@ maxRotationSpeed = 0.5
     }
 
     #[test]
-    fn only_native_accepts_the_fighter_fog_alias() {
+    fn clears_fog_is_a_key_of_every_object_under_the_hooks_and_only_native_accepts_its_alias() {
         use crate::Profile::*;
-        let clears = |profile, keys| {
-            let ship = odf(&format!("classLabel = \"fighter\"\n{keys}"));
-            unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new())
-                .fighter.unwrap().clears_fog
-        };
-        for profile in [Fo3, FleetOps4, Fo4, Native] {
-            assert!(clears(profile, ""));
-            assert_eq!(clears(profile, "clearFog = 0"), profile != Native);
-            assert!(!clears(profile, "clearsFog = 0\nclearFog = 1"));
+        for class in ["fighter", "craft", "starbase"] {
+            let clears = |profile, keys| {
+                let ship = odf(&format!("classLabel = \"{class}\"\n{keys}"));
+                unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new()).clears_fog
+            };
+            for profile in [Fo3, FleetOps4, Fo4, Native] {
+                assert!(clears(profile, ""));
+                assert_eq!(clears(profile, "clearFog = 0"), profile != Native);
+                assert!(!clears(profile, "clearsFog = 0\nclearFog = 1"), "{class} {profile:?}");
+            }
+            for profile in [Sta1Classic, Sta2Classic] {
+                assert!(clears(profile, "clearsFog = 0"), "{profile:?} has no such key");
+            }
         }
     }
 
@@ -1994,7 +2006,7 @@ maxRotationSpeed = 0.5
              hullTargetHardpoints = \"hp01\" \"\" \"hp03\"\ncriticalTargetHardpoints = \"hp10\"\n\"hp11\" \"hp12\"\n\
              enginesTargetHardpoints = \"e1\" \"e2\"\nsensorsTargetHardpoints = \"s1\"\nweaponsSparkTime = 1.5\n\
              shipType = \"F\"\nisHero = 1\nselfDestruct = \"GSelfD\"\nmissileDetonator = \"gdeton\"\ndefaultGreenAlert = 0\n\
-             alwaysUseSpecialWeapons = 1\ndamagedScan = 250\navoidanceClass = 3\ncollisionRadius = 12.5\ndistanceBelowGrid = 50\nshieldPad = -2\n\
+             alwaysUseSpecialWeapons = 1\ndamagedScan = 250\navoidanceClass = 3\ncollisionRadius = 12.5\ndistanceBelowGrid = 50\nshieldPad = -2\nshieldScale = 1.5\n\
              maxExtraWeapons = 2\ncanAttack = 0\ncanAttackPlanets = 1\ncanOnlyAttackPlanets = 0\nrecyclesInPlace = 1\n\
              shipIsBuiltByEvolution = 1\nshipIsBuiltByShips = 0\nhealthRate = 0.2\npercentNebulaWarn = 0.5\n\
              dockingSpeedFactor = 0.25\ndecommissionValue = 40\naiName = \"Fed_Destroyer\"\n\
@@ -2015,6 +2027,9 @@ maxRotationSpeed = 0.5
         assert_eq!((s.damaged_scan, s.avoidance_class, s.max_extra_weapons), (Some(Fixed::from_int(250)), Some(3), Some(2)));
         assert_eq!((s.collision_radius, s.shield_pad), (Some(Fixed::from_f64(12.5)), Some(Fixed::from_int(-2))));
         assert_eq!(s.distance_below_grid, Some(Fixed::from_int(50)));
+        assert_eq!(s.shield_scale, Some(Fixed::from_f64(1.5)));
+        assert_eq!(d.shield_contact_scale(crate::Profile::Fo4), Some(Fixed::from_f64(1.5)), "Roots reads it");
+        assert_eq!(d.shield_contact_scale(crate::Profile::Fo3), None, "no other game does");
         assert_eq!(s.can_attack, Some(false));
         assert_eq!((s.can_attack_planets, s.can_only_attack_planets, s.recycles_in_place), (Some(true), Some(false), Some(true)));
         assert_eq!((s.built_by_evolution, s.built_by_ships), (Some(true), Some(false)));
@@ -2109,6 +2124,13 @@ maxRotationSpeed = 0.5
             let text = format!("classLabel = \"{class}\"\naiName = \"{name}\"\n");
             let d = unit_def_for_profile("ship", &odf(&text), None, None, crate::Profile::Sta2Classic, false, &mut Vec::new());
             assert_eq!(d.ferengi_role, role, "{class} {name}");
+        }
+        // The salvage controller does not read the class in the Armada II family; Armada I keeps
+        // the scavenger class.
+        let text = format!("classLabel = \"craft\"\naiName = \"{salvage}\"\n");
+        for (profile, role) in [(crate::Profile::Fo4, Some(Scavenger)), (crate::Profile::Sta2Classic, Some(Scavenger)), (crate::Profile::Sta1Classic, None)] {
+            let d = unit_def_for_profile("ship", &odf(&text), None, None, profile, false, &mut Vec::new());
+            assert_eq!(d.ferengi_role, role, "{profile:?}");
         }
     }
 

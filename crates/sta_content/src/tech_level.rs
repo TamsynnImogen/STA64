@@ -37,7 +37,7 @@ pub const DEFAULT_TECH_LEVEL: u32 = 0;
 /// Roots profiles (when set), else [`TECH_LEVEL_DEFAULT_TREE`]. An empty entry counts as none.
 pub fn tree_file(vfs: &sta_vfs::Vfs, index: &OdfIndex, profile: Profile, level: u32) -> String {
     let mut copies = index.versions(TECH_LEVEL_ODF);
-    if copies.len() > 1 && matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+    if copies.len() > 1 && profile.is_fleet_ops4_family()
         && !crate::profile::a2fo_module_selected(vfs, "A2FOFeaturePack")
     {
         // This fixed lookup tries directories before layers (hook, measured,
@@ -66,7 +66,7 @@ pub fn tree_file(vfs: &sta_vfs::Vfs, index: &OdfIndex, profile: Profile, level: 
 }
 
 fn default_tree_file(profile: Profile, cfg: impl FnOnce() -> Option<sta_assets::cfg_h::CfgH>) -> String {
-    let configured = matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+    let configured = profile.is_fleet_ops4_family()
         .then(cfg)
         .flatten()
         .and_then(|cfg| {

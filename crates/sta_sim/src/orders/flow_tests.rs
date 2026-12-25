@@ -9,6 +9,7 @@ use sta_content::{
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::Job;
+use crate::world::EntityKind;
 use crate::command::{Command, CommandKind, Order, Target};
 use crate::movement::approach_tests;
 use crate::{Sim, WorldSource};
@@ -23,6 +24,7 @@ fn v(x: i32, z: i32) -> Vec3 {
 
 fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
     let mut w = WeaponDef::new(name, name, WeaponKind::Beam);
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.base.special = Some(true);
     w.range = Fixed::from_int(400);
     w.energy_cost = Fixed::from_int(10);
@@ -60,6 +62,9 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     miner.miner = true;
     miner.max_dilithium = Fixed::from_int(40);
     miner.weapon_for_ships = Some("zap".to_owned());
+    // An object a weapon makes.
+    let mut field = UnitDef::new("st_field", "u_ball_obj");
+    field.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 5, storm: None });
     let mut zap = special("zap", A2Effect::Myotron, A2Target::Entity);
     edit(&mut zap);
     let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
@@ -70,7 +75,7 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     ]) {
         b = b.weapon(w);
     }
-    for u in base.units().cloned().chain([caster, mute, pure, miner, idle]) {
+    for u in base.units().cloned().chain([caster, mute, pure, miner, idle, field]) {
         b = b.unit(u);
     }
     Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
@@ -191,14 +196,12 @@ fn a_special_whose_ordnance_invalidates_the_target_attacks_without_one() {
 }
 
 #[test]
-fn a_special_on_a_friend_or_on_itself_attacks_without_a_target() {
-    for (slot, friend) in [(1u8, true), (2, false)] {
-        let mut s = scene(Profile::Sta2Classic, "st_caster", |_| {});
-        let target = if friend { Target::Entity(s.friend) } else { Target::None };
-        cast(&mut s, slot, target);
-        // (An idle craft may have taken an attack row on the enemy near it by itself.)
-        assert!(matches!(job(&s), Some(Job::AttackAny)), "slot {slot}");
-    }
+fn a_special_on_a_friend_attacks_without_a_target() {
+    let mut s = scene(Profile::Sta2Classic, "st_caster", |_| {});
+    let friend = s.friend;
+    cast(&mut s, 1, Target::Entity(friend));
+    // (An idle craft may have taken an attack row on the enemy near it by itself.)
+    assert!(matches!(job(&s), Some(Job::AttackAny)));
 }
 
 #[test]
@@ -256,6 +259,7 @@ fn a_ram_keeps_its_run_after_the_follow_up() {
             w.a2_special.as_mut().unwrap().effect = A2Effect::FleetOps(FleetSpecial {
                 kind: FleetSpecialKind::Ram { probability: Fixed::ONE }, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO,
             });
+            w.range = Fixed::ONE; // the target is out of reach: the run goes on
             w.base.switch_to_attack = switch;
             w.base.need_target = need;
         });
@@ -266,16 +270,254 @@ fn a_ram_keeps_its_run_after_the_follow_up() {
     }
 }
 
+const ARMADA_2: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// Makes `zap` a special used without a target.
+fn untargeted(w: &mut WeaponDef) {
+    let special = w.a2_special.as_mut().unwrap();
+    (special.effect, special.target) = (A2Effect::ContainmentBreach, A2Target::Immediate);
+}
+
+fn press(slot: u8, me: EntityId) -> Command {
+    order(ME, Order::Special { units: vec![me], slot, target: Target::None })
+}
+
+/// The press that leaves the weapon of `me` as it is.
+fn left_alone(slot: u8, me: EntityId) -> Command {
+    order(ME, Order::SpecialPressed { units: vec![me], slot })
+}
+
+/// A press without a target, whether the special fires, is recharging or is left as it is: an
+/// attack goes on without its target, a move goes on, and no order follows.
 #[test]
-fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
-    for attack_first in [true, false] {
+fn a_press_without_a_target_forgets_the_ordered_target_and_leaves_a_move() {
+    for profile in ARMADA_2 {
+        for (name, recharging, given) in [("ready", false, press(2, EntityId(0))), ("recharging", true, press(2, EntityId(0))), ("left alone", false, left_alone(2, EntityId(0)))] {
+            let case = format!("{profile:?}, {name}");
+            let mut s = scene(profile, "st_caster", |_| {});
+            let (me, enemy) = (s.me, s.enemy);
+            let given = match given.kind {
+                CommandKind::Order(Order::Special { .. }) => press(2, me),
+                _ => left_alone(2, me),
+            };
+            if recharging {
+                s.sim.step(&[press(2, me)]);
+            }
+            s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+            assert_eq!(attacking(&s), Some(enemy), "{case}: attacks first");
+            assert!(s.sim.apply_command(&given), "{case}");
+            assert_eq!(attacking(&s), None, "{case}: the target is forgotten");
+            assert!(matches!(job(&s), Some(Job::AttackAny)), "{case}: the attack goes on");
+
+            s.sim.apply_command(&order(ME, Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: None }));
+            s.sim.apply_command(&given);
+            assert!(s.sim.unit(me).unwrap().target.is_some() && job(&s).is_none(), "{case}: a move goes on");
+        }
+    }
+}
+
+/// A Fleet Operations cannon whose beam makes an object is a special like the Armada II one: its button, pressed or left
+/// alone, does the same to an attack and to a warp.
+#[test]
+fn a_press_of_an_object_making_cannon_counts_as_an_order() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let after = |class: &str, alone: bool, warps: bool| {
+            let files = [
+                ("zap.odf", format!("classLabel = \"{class}\"\nspecial = 1\ntargetLocation = 1\nrange = 400\nshotDelay = 1\nordName = \"beam\"\n")),
+                ("beam.odf", "classLabel = \"utribeam\"\nobjectName = \"st_field\"\nspecialEnergyCost = 10\nlifeSpan = 1\n".to_owned()),
+            ];
+            let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["zap".to_owned()], &mut |file, layer| {
+                files.iter().find(|(name, _)| layer == 0 && name.eq_ignore_ascii_case(file)).map(|(_, text)| text.clone())
+            }).unwrap();
+            let cannon = loaded.weapon(loaded.key("zap").unwrap()).unwrap();
+            let mut s = scene(profile, "st_caster", |w| {
+                *w = cannon.clone();
+                w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+            });
+            let (me, enemy) = (s.me, s.enemy);
+            if warps {
+                s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+                (0..60).for_each(|_| drop(s.sim.step(&[])));
+                assert!(s.sim.scripted.is_warp(me), "{profile:?} {class}: warping first");
+            } else {
+                s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+                assert_eq!(attacking(&s), Some(enemy), "{profile:?} {class}: attacks first");
+            }
+            let at = s.sim.unit(me).unwrap().pos;
+            let given = if alone { left_alone(0, me) } else { order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Point(at) }) };
+            assert!(s.sim.apply_command(&given), "{profile:?} {class}, left alone {alone}: takes the press");
+            assert_eq!(attacking(&s), None, "{profile:?} {class}, left alone {alone}: the ordered target is forgotten");
+            assert!(!s.sim.scripted.is_warp(me), "{profile:?} {class}, left alone {alone}: the warp ends");
+            format!("{:?}", job(&s))
+        };
+        for (alone, warps) in [(true, false), (true, true), (false, false), (false, true)] {
+            assert_eq!(after("cannonimp", alone, warps), after("cannon", alone, warps), "{profile:?}, left alone {alone}, at warp {warps}");
+        }
+    }
+}
+
+/// A computer player fires its specials without this command: its craft keep their orders.
+#[test]
+fn a_computer_players_special_without_a_target_leaves_its_orders() {
+    let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+    let (me, enemy) = (s.me, s.enemy);
+    s.sim.ai_seats.push(ME);
+    s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+    assert!(s.sim.apply_command(&press(2, me)));
+    assert_eq!(attacking(&s), Some(enemy));
+    assert!(job(&s).is_none());
+}
+
+/// Armada I and STA64's own profile keep the order, and a press that leaves the weapon alone is
+/// nothing to them.
+#[test]
+fn a_press_leaves_the_ordered_target_outside_the_armada_two_family() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let mut s = scene(profile, "st_caster", |_| {});
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+        s.sim.apply_command(&press(2, me));
+        assert!(!s.sim.apply_command(&left_alone(2, me)), "{profile:?}");
+        assert_eq!(attacking(&s), Some(enemy), "{profile:?}");
+    }
+}
+
+/// A press without a target ends the warp unless the weapon sets `warpEnable`, and the move goes
+/// on at impulse speed.
+#[test]
+fn a_press_without_a_target_drops_the_warp_and_the_move_goes_on() {
+    for (warp_enable, ends) in [(None, true), (Some(true), false)] {
+        for alone in [false, true] {
+            let case = format!("warpEnable {warp_enable:?}, left alone {alone}");
+            let mut s = scene(Profile::Fo4, "st_caster", |w| {
+                untargeted(w);
+                w.base.warp_enable = warp_enable;
+            });
+            let me = s.me;
+            let goal = v(0, 6000);
+            s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: goal, queue: false })]);
+            for _ in 0..60 {
+                s.sim.step(&[]);
+            }
+            assert!(s.sim.scripted.is_warp(me), "{case}: warping first");
+            s.sim.apply_command(&if alone { left_alone(0, me) } else { press(0, me) });
+            assert_eq!(s.sim.scripted.is_warp(me), !ends, "{case}");
+            for _ in 0..60 {
+                s.sim.step(&[]);
+            }
+            let unit = s.sim.unit(me).unwrap();
+            assert_eq!(unit.target, Some(goal), "{case}: the move goes on");
+            assert_eq!(unit.speed <= unit.stats.max_speed, ends, "{case}: at impulse speed");
+        }
+    }
+}
+
+/// A special that needs several ships and finds too few still counts as pressed.
+#[test]
+fn a_press_of_a_special_that_needs_several_ships_forgets_the_ordered_target() {
+    for alone in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |w| {
+            untargeted(w);
+            w.multi_ship = true;
+            w.energy_cost = Fixed::from_int(5000); // more than the craft has: nothing fires
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+        assert!(s.sim.apply_command(&if alone { left_alone(0, me) } else { press(0, me) }), "left alone {alone}");
+        assert_eq!(attacking(&s), None, "left alone {alone}");
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "left alone {alone}");
+    }
+}
+
+/// An attack at a point goes on without the point.
+#[test]
+fn a_press_without_a_target_ends_an_attack_at_a_point() {
+    for alone in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+        let me = s.me;
+        s.sim.apply_command(&order(ME, Order::AttackPoint { units: vec![me], at: v(0, 900) }));
+        assert!(matches!(job(&s), Some(Job::AttackPoint { .. })), "left alone {alone}: attacks the point first");
+        assert!(s.sim.apply_command(&if alone { left_alone(2, me) } else { press(2, me) }));
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "left alone {alone}");
+    }
+}
+
+/// A special order still waiting for its target ends with a press without one.
+#[test]
+fn a_press_without_a_target_drops_a_waiting_special() {
+    for alone in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 3000);
+        assert!(s.sim.apply_command(&order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Entity(enemy) })));
+        assert!(s.sim.scripted.a1_special_pending(me), "it waits first");
+        assert!(s.sim.apply_command(&if alone { left_alone(2, me) } else { press(2, me) }));
+        assert!(!s.sim.scripted.a1_special_pending(me));
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "left alone {alone}");
+    }
+}
+
+/// A craft that cannot move takes a special order at a target out of reach and fires once the
+/// target has come into reach.
+#[test]
+fn a_craft_that_cannot_move_waits_for_the_target_of_its_special() {
+    for kind in [EntityKind::Craft, EntityKind::Station] {
+        let mut s = scene(Profile::Fo4, "st_caster", |_| {});
+        let (me, enemy) = (s.me, s.enemy);
+        let unit = s.sim.unit_mut(me).unwrap();
+        unit.stats.max_speed = Fixed::ZERO;
+        unit.kind = kind;
+        assert!(!unit.mobile(), "{kind:?}");
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 3000);
+        s.sim.step(&[order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Entity(enemy) })]);
+        for _ in 0..20 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.scripted.a1_special_pending(me), "{kind:?}: it waits");
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 150);
+        s.sim.step(&[]);
+        assert!(!s.sim.scripted.a1_special_pending(me), "{kind:?}: it fired");
+    }
+}
+
+/// A cease-fire turns a waiting special order into a stop and refuses a new one the same way. A
+/// press without a target fires nothing but still counts as a command.
+#[test]
+fn a_cease_fire_stops_a_waiting_special() {
+    for overrides in [false, true] {
+        let mut s = scene(Profile::Fo4, "st_caster", |w| w.fleet_policy.override_cease_fire = overrides);
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.unit_mut(enemy).unwrap().pos = v(0, 3000);
+        let special = order(ME, Order::Special { units: vec![me], slot: 0, target: Target::Entity(enemy) });
+        s.sim.step(std::slice::from_ref(&special));
+        assert!(s.sim.scripted.a1_special_pending(me), "it waits first");
+        s.sim.fleet_ops4.rules.cease_fire_until = s.sim.clock + 100;
+        s.sim.step(&[]);
+        assert_eq!(s.sim.scripted.a1_special_pending(me), overrides);
+        assert_eq!(s.sim.unit(me).unwrap().target.is_some(), overrides);
+        s.sim.apply_command(&order(ME, Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: None }));
+        s.sim.apply_command(&special);
+        assert_eq!(s.sim.scripted.a1_special_pending(me), overrides, "a new one");
+        assert!(overrides || s.sim.unit(me).unwrap().target.is_none(), "the move ends");
+        s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
+        s.sim.apply_command(&press(2, me));
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "the press counts");
+    }
+}
+
+/// A cloak pressed during an attack: the attack goes on without its target, whatever
+/// `switchToAttack` says, and does not bring the craft out of the cloak again.
+#[test]
+fn a_craft_that_cloaks_in_an_attack_stays_cloaked_and_a_move_goes_on() {
+    for (switch, attack_first) in [(None, true), (Some(false), true), (None, false), (Some(false), false)] {
+        let case = format!("switchToAttack {switch:?}, attack first {attack_first}");
         let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
             w.class = sta_content::ClassLabel("cloakingdevice".into());
             w.a2_special = None;
             w.base.special = None;
             w.energy_cost = Fixed::ZERO;
             w.effect_ticks = 3;
-            w.base.switch_to_attack = Some(false);
+            w.base.switch_to_attack = switch;
             w.base.need_target = None;
         });
         let (me, enemy) = (s.me, s.enemy);
@@ -289,12 +531,14 @@ fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
         for _ in 0..10 {
             s.sim.step(&[]);
         }
-        assert_eq!(attacking(&s) == Some(enemy), attack_first);
-        let took = s.sim.apply_command(&order(ME, Order::Special { units: vec![me], slot: 0, target: Target::None }));
-        assert!(took, "the cloak engages");
-        assert_eq!(attacking(&s), None, "attack first {attack_first}");
-        // Not in an attack state (a move): the order stays.
-        assert_eq!(s.sim.unit(me).unwrap().target.is_some(), !attack_first, "attack first {attack_first}");
+        assert_eq!(attacking(&s) == Some(enemy), attack_first, "{case}");
+        assert!(s.sim.apply_command(&press(0, me)), "{case}: the cloak engages");
+        assert_eq!(matches!(job(&s), Some(Job::AttackAny)), attack_first, "{case}");
+        assert_eq!(s.sim.unit(me).unwrap().target.is_some(), !attack_first, "{case}: the move goes on");
+        for _ in 0..12 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.unit(me).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED), "{case}: it stays cloaked");
     }
 }
 

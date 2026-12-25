@@ -68,6 +68,10 @@ fn game_with_content(content: Arc<ContentDb>) -> Sim {
 }
 
 fn evolution_game() -> Sim {
+    evolution_game_in(None)
+}
+
+fn evolution_game_in(profile: Option<sta_content::Profile>) -> Sim {
     let mut embryo = UnitDef::new("fx_embryo", "evolver");
     embryo.race = "fx".into();
     embryo.hull = Fixed::from_int(100);
@@ -81,7 +85,11 @@ fn evolution_game() -> Sim {
     station.odf = "fx_evolved_station".into();
     station.class = sta_content::ClassLabel::new("research");
     station.is_starbase = true;
-    let db = ContentDb::builder().unit(embryo).unit(ship).unit(station).build().unwrap();
+    let mut builder = ContentDb::builder();
+    if let Some(profile) = profile {
+        builder = builder.profile(profile).features(profile.features());
+    }
+    let db = builder.unit(embryo).unit(ship).unit(station).build().unwrap();
     let mut sim = game_with_content(Arc::new(db));
     fund(&mut sim, 80);
     sim
@@ -111,6 +119,34 @@ fn evolution_charges_once_and_consumes_the_embryo_at_completion() {
     assert!(product.target.is_none());
     assert!(sim.unit(embryo).is_none());
     assert_eq!(dilithium(&sim), Fixed::from_int(40));
+}
+
+/// What an evolver turns into, a ship or a station, takes its name by the name setter's rule; in
+/// Roots it draws its own.
+#[test]
+fn what_an_evolver_turns_into_keeps_its_name_except_in_roots() {
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    use sta_content::Profile;
+    for profile in Profile::ALL.into_iter().filter(|&p| p != Profile::Sta1Classic) {
+        for (product, at, kept_row) in [("fx_evolved_ship", None, Some(1)), ("fx_evolved_station", Some(v(100, 220)), None)] {
+            let mut sim = evolution_game_in(Some(profile));
+            set_names(&mut sim, &[("fx_embryo", &["Aster"]), ("fx_evolved_ship", &["Birch", "Aster"]), ("fx_evolved_station", &["Cedar"])]);
+            let embryo = spawn(&mut sim, "fx_embryo", v(100, 220));
+            assert_eq!(shown(&sim, embryo), "Aster");
+            assert!(build(&mut sim, embryo, product, at), "{profile:?} {product}");
+            let new = (0..60).find_map(|_| sim.step(&[]).events.iter().find_map(|e| match e {
+                SimEvent::Replaced { old, new, .. } if *old == embryo => Some(*new),
+                _ => None,
+            })).expect("evolution completed");
+            if profile == Profile::Fo4 {
+                let drew = row(&sim, new).expect("an entry of its own class");
+                assert_eq!(drew.repeat, 0, "{product}");
+                assert!(product == "fx_evolved_ship" || shown(&sim, new) == "Cedar");
+            } else {
+                assert_eq!((shown(&sim, new).as_str(), row(&sim, new).map(|n| n.row)), ("Aster", kept_row), "{profile:?} {product}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -1069,6 +1105,61 @@ fn cancel_waiting_and_active_jobs_preserves_order_and_refunds_only_payments() {
     }
 }
 
+/// A game whose classes `locked` refuse to leave a build queue (`allowBuildQueuePop` off).
+fn game_with_locked(locked: &[&str]) -> Sim {
+    let base = content(false);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        u.fleet_policy.lock_queue = locked.contains(&u.odf.as_str());
+        b = b.unit(u);
+    }
+    game_with_content(Arc::new(b.build().unwrap()))
+}
+
+/// `allowBuildQueuePop` (Fleet Operations hooks, static): the queued item's class refuses the
+/// cancel, the builder's does not.
+#[test]
+fn cancel_asks_the_class_of_the_queued_item() {
+    for (locked, first, second) in [("fx_yard", true, true), ("fx_cruiser", true, false)] {
+        let mut sim = game_with_locked(&[locked]);
+        let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+        fund(&mut sim, 5000);
+        assert!(build(&mut sim, yard, "fx_frigate", None));
+        assert!(build(&mut sim, yard, "fx_cruiser", None));
+        let jobs = sim.production_view().remove(0).jobs;
+        for (slot, taken) in [(1, second), (0, first)] {
+            let out = sim.step(&[cmd(P0, slot, CommandKind::Order(Order::CancelBuild {
+                builder: yard, slot, job: jobs[slot as usize].queue_id.unwrap(),
+            }))]);
+            assert_eq!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), taken, "{locked} slot {slot}");
+        }
+        let left: Vec<_> = sim.production_view().into_iter().flat_map(|p| p.jobs).map(|j| j.def).collect();
+        assert_eq!(left, if second { vec![] } else { vec![jobs[1].def] }, "{locked}");
+    }
+}
+
+/// A stop drops the queue but the builds whose class refuses it, which go on; the builder's own
+/// class does not matter.
+#[test]
+fn a_stop_leaves_the_locked_items_of_a_queue() {
+    for (locked, stays) in [("fx_yard", false), ("fx_cruiser", true)] {
+        let mut sim = game_with_locked(&[locked]);
+        let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+        fund(&mut sim, 5000);
+        for what in ["fx_frigate", "fx_cruiser", "fx_frigate"] {
+            assert!(build(&mut sim, yard, what, None));
+        }
+        let jobs = sim.production_view().remove(0).jobs;
+        sim.step(&[cmd(P0, 9, CommandKind::Order(Order::Stop { units: vec![yard] }))]);
+        let left: Vec<_> = sim.production_view().into_iter().flat_map(|p| p.jobs).map(|j| j.queue_id).collect();
+        assert_eq!(left, if stays { vec![jobs[1].queue_id] } else { vec![] }, "{locked}");
+    }
+}
+
 #[test]
 fn cancel_rejects_stale_slots_foreign_builders_and_same_class_replacements() {
     let mut sim = game(true);
@@ -1228,5 +1319,23 @@ fn a_hull_released_beyond_the_outline_drives_on_without_a_jump() {
         assert!((now.x - last.x).abs() < Fixed::from_int(10) && (now.z - last.z).abs() < Fixed::from_int(10), "jumped from {:?} to {:?}", last.to_f32(), now.to_f32());
         assert!(now.x >= last.x, "went back through the outline: {:?} to {:?}", last.to_f32(), now.to_f32());
         last = now;
+    }
+}
+
+/// `allowBuildQueuePop` keeps queue items; a rig on its way to build such a station gives the job up,
+/// with its refund, like any other (the hooks ask the build in work and the queue, static).
+#[test]
+fn a_rig_gives_up_a_locked_station_it_has_not_begun() {
+    let away = |rig| Order::Move { units: vec![rig], to: v(0, 300), queue: false, mode: None };
+    let stop = |rig| Order::Stop { units: vec![rig] };
+    for order in [&away as &dyn Fn(EntityId) -> Order, &stop] {
+        let mut sim = game_with_locked(&["fx_station"]);
+        let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+        fund(&mut sim, 1500);
+        assert!(build(&mut sim, rig, "fx_station", Some(v(400, 0))));
+        assert!(sim.production.is_deploying(rig));
+        sim.step(&[cmd(P0, 9, CommandKind::Order(order(rig)))]);
+        assert!(!sim.production.is_deploying(rig));
+        assert_eq!(dilithium(&sim), Fixed::from_int(1500));
     }
 }

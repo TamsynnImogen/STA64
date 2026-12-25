@@ -7,11 +7,13 @@ sources:
   - crates/sta_content/src/profile.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta64/src/audio/voices.rs
+  - crates/sta64/src/audio/pause_warning.rs
   - crates/sta_sim/src/production/mod.rs
   - crates/sta_sim/src/replacement.rs
   - crates/sta64/src/audio/ambient.rs
   - crates/sta64/src/audio/mixer.rs
   - crates/sta64/src/audio/mod.rs
+  - crates/sta64_shared/src/shared/sound.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/unit.rs
   - crates/sta64/src/audio/event_gate.rs
@@ -42,8 +44,9 @@ giving a new name and pointing a key at it.
 | Replace a sound effect or voice line | add a file with the same name in your mod |
 | Use Ogg or MP3 instead of WAV | add a file with the same name and another extension |
 | Give a weapon another firing sound | set `fireSound` in the weapon ODF |
-| Give a special weapon an impact sound | set `hitSound` in its ordnance ODF |
+| Give a weapon an impact sound | set `hitSound` in its ordnance ODF (Armada II family: every ordnance; Armada I: special weapons; see below) |
 | Trigger an event when a shot hits | set `shotInfo` in its ordnance ODF to an event name |
+| Tell a team that a pause took hold | the engine's warning event, or in Roots `hitChanceMod` on the launching weapon (see "Pause warnings" below) |
 | Give a replacement a voice line | set `replacementEvent` in the replacement weapon ODF (Fleet Operations builds; see [Fleet Operations rules](../rules/fleet-operations/)) |
 | Give a map object a looping sound | set `ambientSound` (and the two ambient factors) in its ODF |
 | Change what a unit says when selected or ordered | the unit's voice keys (`eventSelect`, `eventMove`, `eventAttack`, ...; see [Unit voices](#unit-voices)) |
@@ -115,17 +118,59 @@ Everything is decoded to stereo at the file's own sample rate.
   maximum distances. A key it leaves out takes the engine's own default, not
   the stock file's value. A positional sound plays at full volume within the
   minimum distance and then fades by inverse distance, faster with a higher
-  roll-off, and fades no further beyond the maximum distance. Without that ODF,
+  roll-off, and fades no further beyond the maximum distance. In Fleet
+  Operations 4 and Roots it fades out completely instead: the level is the
+  square of the share of the way that is left to the maximum distance, and the
+  roll-off factor has no effect. Stock Armada II plays no sound of an object
+  beyond the maximum distance. Without that ODF,
   STA64 uses its own fade. The distance and Doppler factors only affect Doppler
-  shift, which STA64 does not play yet.
-- **Impact sounds.** A special weapon's ordnance `hitSound` plays at what it
-  hits, in every game. An ordinary weapon's ordnance ignores the key.
+  shift: a positional sound plays higher while the camera moves towards it and
+  lower while it moves away, more strongly with a higher Doppler factor (0
+  turns it off). The same distance factor means opposite things in the games.
+  Stock Armada II's sound system takes it as metres per map unit, so a larger
+  one makes the shift stronger. The Fleet Operations builds take it as map
+  units per metre, so a larger one makes it weaker. Fleet Operations 3.x
+  ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
+  its speed. A ship's own sounds move with the ship and shift with its motion
+  too; a looping ambient sound shifts with the camera only. In the Armada II
+  family a ship's or gate's own sounds are silent while the player does not see
+  it: the Fleet Operations builds and Roots bring one back when the object is
+  seen again, stock Armada II ends it. In the Fleet
+  Operations builds the shift has no limit, so a large factor in a mod can
+  bend a sound very far, down to standing still, and the camera's speed counts
+  per second of game time. For stock Armada II STA64 keeps the shift within one
+  octave for now. Armada I is not shifted yet.
+- **Impact sounds.** In the Armada II family (stock and every Fleet
+  Operations build), an ordnance's `hitSound` plays at what it hits on every
+  hit, whatever its class and whether the shields or the hull take it. A
+  beam's plays when the beam ends, not when it first touches. When the hit
+  also builds an impact explosion (Fleet Operations builds: `explosionHit` on
+  a hull hit; `explosionShieldHit` on a shield hit, only when it names an
+  explosion that exists), that explosion's `explSound` plays as well, at the
+  same moment: you hear both, and neither replaces the other. A beam's hull
+  explosion sounds when it is drawn. This was measured on stock Armada II
+  and Roots; for Fleet Operations 3.x and 4 (Evolution) STA64 applies the
+  same rule until it is measured there. In Armada I, a special weapon's
+  ordnance plays its `hitSound`; other hits play the impact explosion's
+  sound. A hit with neither sound plays STA64's generic shield or hull hit
+  sound.
 - **Impact events.** An ordnance's `shotInfo` names an event of the events
   table that every hit of that ordnance triggers at the unit it hit, in every
   game and for every ordnance class. An empty name, or one the table does not
   have, triggers nothing. Like other unit events, it is heard when the unit hit
   is yours, or when the event is `Global`. STA64 plays it in your race and
   without a position for now.
+- **Pause warnings** (Armada II, Fleet Operations, Roots). When a `temporal`
+  ordnance takes hold, the engine triggers its own warning event at that place,
+  whether or not it catches a ship. The event decides the rest: its `Sound`, its
+  `Text` (a notice, looked up in the string table) and its `Marker`, a ring on
+  the minimap (`radius`, `shrink`, `time` and `color`, in lower case). Without
+  `Global` only the team that launched it gets them. In Roots the launching
+  weapon's `hitChanceMod` can pick another event, by its number in the engine's
+  list (the list in `crates/sta64/src/audio/pause_warning.rs`, counted from 0),
+  and a `Global` event whose `Marker` has `shrink 0.023` goes only to the
+  launching team and its allies, one with `shrink 0.024` only to its enemies.
+  For other events STA64 does not show `Text` and `Marker` yet.
 - **Replacement lines.** A replacement weapon's `replacementEvent` (Fleet
   Operations builds) is said by the new vessel, or by the old one when it
   stays. It is heard by the speaker's owner only.
@@ -136,7 +181,8 @@ Everything is decoded to stereo at the file's own sample rate.
   the nearest such object in reach, and every object in reach adds to its
   level: each is at full level within the minimum distance times its own
   `ambientMinimumFactor` and fades with distance beyond it, and their levels
-  add up in power.
+  add up in power. In the Armada II family an object the player does not see
+  adds nothing.
 
 ## Button sounds
 
@@ -300,7 +346,8 @@ station's cancel was not heard.
   played yet. The fusing weapon's `offSound` plays once at the fused ship when
   the fusion completes (Armada II family).
 - Nebula areas carry no ambient loop yet.
-- Positional sound is cut off beyond a maximum distance, and the number of
+- Positional sound is cut off beyond the maximum distance (not in Fleet
+  Operations 3.x), and the number of
   voices started per sound and overall is capped, so very large battles do not
   play every shot.
 

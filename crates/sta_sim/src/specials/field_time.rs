@@ -48,6 +48,11 @@ fn field(db: &ContentDb, e: &Effect) -> Option<(FieldKind, Tick)> {
 }
 
 impl Specials {
+    /// Did a special weapon make the storm or ball `id` at tick `now`?
+    pub(crate) fn field_made_at(&self, db: &ContentDb, id: EntityId, now: Tick) -> bool {
+        self.a2.effects.iter().any(|e| e.target == id && field(db, e).is_some_and(|(_, started)| started == now))
+    }
+
     /// Every storm and ball a special weapon made, with its phase and the seconds left, ascending id.
     pub(crate) fn field_rows(&self, db: &ContentDb, units: &Entities, now: Tick) -> Vec<FieldRow> {
         let mut rows: Vec<FieldRow> = self

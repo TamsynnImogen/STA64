@@ -8,9 +8,9 @@ sources:
   - crates/sta_assets/src/lib.rs
   - crates/sta_assets/src/dds.rs
   - crates/sta_assets/src/bmp.rs
-  - crates/sta64/src/render/textures.rs
-  - crates/sta64/src/render/mapped.rs
-  - crates/sta64/src/render/planet.rs
+  - crates/sta64_render/src/render/textures.rs
+  - crates/sta64_render/src/render/mapped.rs
+  - crates/sta64_render/src/render/planet.rs
   - docs/ARCHITECTURE.md
 adr:
   - "0004 D1"
@@ -74,7 +74,9 @@ lava) when the planet ODF sets `STA64_groundAlphaGlow = 1`. See
 | PNG | `.png` | Bevy's decoder |
 | BMP | `.bmp` | menu and shell images and map-type textures; 1 to 32 bit, RLE, OS/2 and Windows headers |
 
-Height maps in the old bump convention become tangent-space normal maps at load.
+A SOD bump texture is a normal map when it is a DDS and a height map when it is a
+TGA; heights become a normal map at load. See
+[SOD bump maps](../hulls/#sod-bump-maps).
 
 ### Which file wins
 

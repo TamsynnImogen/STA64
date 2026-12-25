@@ -22,6 +22,9 @@
 //! - Its enemy, every tick: the ward's attacker when the ward took an enemy hit within
 //!   [`ATTACKER_WINDOW`], else what an idle craft would pick in its weapon reach. It fires at that
 //!   enemy without an attack order, so it never chases it.
+//! - Radii are the engine's class radii, and distances run between the middles of the shapes they
+//!   are measured about (`crate::avoid::object_centre`). Like every STA64 move, the guard's flight
+//!   brings its own [`Entity::pos`] to the point.
 //! - The far point lies beside the ward, [`FAR_MARGIN`] past the two radii, toward the guard
 //!   (no enemy) or toward the enemy.
 //! - A station ward with no enemy (not an orbital mining station) is circled at
@@ -68,6 +71,7 @@ use sta_content::{ContentDb, ContentKey, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::{Job, db_radius, flat};
+use crate::avoid::object_centre;
 use crate::combat::ordnance_motion::{difference, direction, length};
 use crate::combat::targeting;
 use crate::movement::approach;
@@ -158,8 +162,8 @@ impl Sim {
     /// `FORMATION_SPACING`. Zero when either is gone or they share a centre.
     pub(super) fn guard_offset(&self, id: EntityId, ward: EntityId) -> Vec3 {
         let (Some(u), Some(w)) = (self.units.get(id), self.live_ward(ward)) else { return Vec3::ZERO };
-        let spacing = (OFFSET_RADII * (db_radius(self, u) + db_radius(self, w))).max(self.group_rules().formation_spacing);
-        let d = difference(u.pos, w.pos);
+        let spacing = (OFFSET_RADII * (self.class_radius(u.def) + self.class_radius(w.def))).max(self.group_rules().formation_spacing);
+        let d = self.content.as_deref().map_or_else(|| difference(u.pos, w.pos), |db| difference(object_centre(db, u), object_centre(db, w)));
         let len = length(d);
         if len == Fixed::ZERO {
             return Vec3::ZERO;
@@ -185,26 +189,27 @@ impl Sim {
         if let Some(e) = enemy {
             self.scripted.guard_tick.fire.push((id, e));
         }
-        let enemy_pos = enemy.and_then(|e| self.units.get(e)).map(|e| e.pos);
-        let reach = db_radius(self, &u) + db_radius(self, &w) + Fixed::from_int(FAR_MARGIN);
-        let toward = difference(enemy_pos.unwrap_or(u.pos), w.pos);
+        let enemy_at = enemy.and_then(|e| self.units.get(e)).map(|e| object_centre(db, e));
+        let reach = self.class_radius(u.def) + self.class_radius(w.def) + Fixed::from_int(FAR_MARGIN);
+        let (u_at, w_at) = (object_centre(db, &u), object_centre(db, &w));
+        let toward = difference(enemy_at.unwrap_or(u_at), w_at);
         let far = match length(toward) {
-            len if len == Fixed::ZERO => w.pos,
+            len if len == Fixed::ZERO => w_at,
             len => {
                 let dir = direction(toward, len);
-                Vec3 { x: w.pos.x + dir.x * reach, y: w.pos.y + dir.y * reach, z: w.pos.z + dir.z * reach }
+                Vec3 { x: w_at.x + dir.x * reach, y: w_at.y + dir.y * reach, z: w_at.z + dir.z * reach }
             }
         };
         let orbital = db.unit(w.def).is_some_and(|d| d.class.0 == ORBITAL_MINING_CLASS);
         if enemy.is_none() && w.kind == EntityKind::Station && !orbital {
             // Circled as a colony ship circles its planet (the same routine in the original).
             let radius = reach * Fixed::from_int(CIRCLE_FACTOR);
-            if let Some(point) = crate::colony::orbit_point(w.pos, u.pos, radius, u.stats.too_close_to_turn) {
+            if let Some(point) = crate::colony::orbit_point(w_at, u.pos, radius, u.stats.too_close_to_turn) {
                 self.set_target(id, Some(point));
             }
             return;
         }
-        if length(difference(u.pos, far)) > Fixed::from_int(PLANNING_DISTANCE) {
+        if length(difference(u_at, far)) > Fixed::from_int(PLANNING_DISTANCE) {
             self.set_target(id, Some(far));
             return;
         }
@@ -215,7 +220,7 @@ impl Sim {
             return;
         }
         // Keep station: the offset in the ward's facing frame, on the ward's goal while it moves.
-        let anchor = if self.on_plain_move(&w) { w.target.unwrap_or(w.pos) } else { w.pos };
+        let anchor = if self.on_plain_move(&w) { w.target.map_or(w_at, |goal| crate::avoid::centre_at(db, w.def, goal, w.heading)) } else { w_at };
         let turned = crate::group::rotate_offset(offset, w.heading);
         let station = Vec3 { x: anchor.x + turned.x, y: anchor.y + turned.y, z: anchor.z + turned.z };
         let point = match self.follower_obstacles() {
@@ -239,8 +244,8 @@ impl Sim {
         if !dip.is_seat(u.owner) {
             return None;
         }
-        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-        let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t);
+        let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t) && !self.nebula_hides(db, u, t);
         let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < ATTACKER_WINDOW);
         if hit {
             // INTERIM: STA64 keeps no last-attacker record; the nearest enemy aiming at the ward
@@ -254,7 +259,7 @@ impl Sim {
                 return Some(t.id);
             }
         }
-        if self.alerts.opportunity(u.id, self.clock, false) == crate::alert::Opportunity::No {
+        if self.alerts.opportunity(u.id, self.clock, crate::alert::rules::a_wary_unit_returns_fire_only(db.profile())) == crate::alert::Opportunity::No {
             return None;
         }
         let candidates: Vec<&Entity> = self.units.iter().filter(|t| ok(t)).collect();
@@ -286,7 +291,7 @@ impl Sim {
 
         // The ward's attacker: the nearest enemy craft within the leash that
         // has the ward as its attack target (nobody is picked by a seatless unit).
-        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         // A target marked invalid for the guard's team is no pick (`combat::invalid_target`).
         let ok = |t: &Entity| targeting::candidate(db, &u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(&u, t);
         let attacker = if dip.is_seat(u.owner) {
@@ -325,6 +330,13 @@ impl Sim {
             }
         } else if has_target.is_some() && off <= half {
             self.set_target(id, None);
+        }
+    }
+
+    /// The object `ward` left the world: its guards end now, so none is saved with a ward that is gone.
+    pub(crate) fn end_guards_of(&mut self, ward: EntityId) {
+        for (guard, _) in self.scripted.guards().into_iter().filter(|&(_, of)| of == ward) {
+            self.end_guard(guard);
         }
     }
 

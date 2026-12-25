@@ -7,5 +7,6 @@ purpose = "How the new vessel is recorded in the post-game log (normal, evolved,
 
 [support]
 status = "yes"
+note = "How a new entry in the after-match log says the craft came about: 0 built, 1 evolved, 2 fused, 3 separated, each with a line of its own from the string table; 4 taken and 5 assimilated write no such line. No effect when the old entry goes on (`replacementRegisterAsNew`; read from the executables and the hooks, static). The hooks take any integer; STA64 treats one outside 0 to 5 as 0."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

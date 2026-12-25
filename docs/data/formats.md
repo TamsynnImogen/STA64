@@ -172,15 +172,17 @@ was measured. Do not infer runtime support from a materialised field.
 
 Guide p. 113 gives separate filenames for the shell and loading screen.
 On FO3, FO4 and Roots, `sta_content::layered::cfg_h` resolves the mounted
-header. `sta64/game/flow.rs` selects `cfgSOUND_SHELL_MUSIC` and temporarily
+header. `sta64/game/flow.rs` plays `cfgSOUND_SHELL_MUSIC` (FO3 loops it, FO4
+and Roots follow it with every race's music, shuffled) and temporarily
 uses `cfgSOUND_LOADING_MUSIC` while loading. The music director restarts
 after a successful mount change even when both layers use the same name.
 The flow tests exercise the menu, loading, match and return with a test
-mixer. Stock Armada and Native retain their existing selection.
-Both keys remain partial. With absent or empty values STA64 retains the
-race fallback for the shell and continues the menu playlist during loading.
-Compare the guide's implicit filenames and original playback before changing
-those fallbacks. A valid silent clip can win a mounted lookup.
+mixer. Stock Armada loops one sound its executable names; Native plays the
+first playable race's track. Both keys remain partial: the lists of FO4
+and Roots are measured, the other rules and the defaults are read from the
+executables, static. An absent key uses the
+hooks' default file name, an empty one names no file; with no loading track
+the menu playlist continues. A valid silent clip can win a mounted lookup.
 
 ## Discrepancies to retain in testing
 
@@ -201,14 +203,16 @@ show that the AIP reader substituted the value.
 
 Ordnance (pp. 276, 279) and Explosion (p. 326) cross from inherited ODFs
 to the sound bank. `sta_content/src/weapon.rs` retains the source assignment.
-`sta64/src/audio/sfx.rs` chooses the immediate cue and defers drawn beam
-explosion audio. `sta64/src/audio/mod.rs` resolves variants on the active
+`sta64/src/audio/sfx.rs` chooses the immediate cues (the ordnance's
+`hitSound` and the impact explosion's `explSound`, both where both apply)
+and defers drawn beam explosion audio. `sta64/src/audio/mod.rs` resolves variants on the active
 mount. With debug logging, compare the requested name with the winning
 asset layer. The synthetic mixer tests cover shields, hull, special weapons
 and fallback across profiles. For a read-only decode check set
 `STA64_IMPACT_ROOT`, `STA64_IMPACT_MOD` and `STA64_IMPACT_LAUNCHERS`
 (comma-separated launcher stems with ordinary authored hit cues) and run
 `tools/agent-cargo test -p sta64 --lib installed_ordnance_cues -- --ignored --nocapture`.
-Original-engine timing and the collision of two authored cues still require
-audible comparison. The guide's 16-character explosion filename limit also
+A bench measurement on stock Armada II and Roots (2026-12-23) settled
+timing and the collision of two authored cues: both play, a beam's hit
+sound when the beam ends. The guide's 16-character explosion filename limit also
 needs reconciliation with the current 15-byte field before changing it.

@@ -14,10 +14,13 @@ use super::layout::{self, Slot, region};
 use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
-use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot, SettingSlider, SettingToggle};
-use crate::frontend::screens::{Act, Col, OptionsPage, Screen, SettingKey};
-use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label, slider_focusable, tab_bar, tab_panel};
+use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot};
+use crate::frontend::screens::{Act, Col, Screen};
+use crate::ui::options::OptionsPage;
+use crate::shared::i18n::{tr, trf};
+use crate::ui::options::{options_node, options_page};
+use crate::ui::theme::{disabled_button, dropdown, kit_button, kit_text, label};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A control placed by the layout: which slot, so tests and systems find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +38,7 @@ pub(crate) enum CaptionBox {
 
 pub(crate) fn fit_captions(
     boxes: Query<(Ref<ComputedNode>, &Children, &CaptionBox)>,
-    mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::ui::sprite_font::SpriteText>>,
+    mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::render::sprite_font::SpriteText>>,
 ) {
     for (area, children, style) in &boxes {
         let mut space = area.content_box().size();
@@ -79,6 +82,12 @@ pub struct SeatDrop {
 /// The box a screen's regions are fractions of.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StockBoxNode;
+
+/// The races a seat's side dropdown lists, in the install's skirmish order. A race the
+/// map's game type bars stays listed, as in the original (executable, static).
+pub fn race_ids(ctx: &Ctx) -> Vec<String> {
+    ctx.data.races()
+}
 
 /// A caption: the mounted `label.map`'s text for `key`, else the translated `fallback`.
 pub fn cap(ctx: &Ctx, key: &str, fallback: &str) -> String {
@@ -529,6 +538,10 @@ fn map_caption(ctx: &Ctx, r: Rect) -> impl Bundle {
         Some(map) => trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]),
         None => tr("No maps found."),
     };
+    let caption = match view::barred_side(ctx) {
+        Some(why) => format!("{caption}\n{why}"),
+        None => caption,
+    };
     (
         CaptionBox::Plain, Pickable::IGNORE,
         Node {
@@ -796,6 +809,14 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     ) {
         put(p, Slot::AdvancedBuildTime, r, control);
     }
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = position(ctx, b, Slot::AdvancedSlider(slider));
+        if let Some(control) = crate::frontend::build_time::slider_control(
+            t, r.size(), profile, slider, ctx.draft.options.slider_percent(slider), true, Act::SetSlider,
+        ) {
+            put(p, Slot::AdvancedSlider(slider), r, control);
+        }
+    }
     if let Some(caption) = super::super::view::directors_caption(ctx) {
         act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);
     }
@@ -926,7 +947,7 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
             let mut bt = at_height(t, r.height());
             bt.caps_buttons = false;
             bt.text_size = (r.height() * 0.54).clamp(11.0, t.text_size);
-            put(p, Slot::OptionsEntry(i), r, (kit_button(&bt, &label, r.width()), crate::frontend::shell_art::ShellButton::Main, act));
+            put(p, Slot::OptionsEntry(i), r, (kit_button(&bt, &label, r.width()), crate::ui::shell_art::ShellButton::Main, act));
         }
         Screen::Main
     };
@@ -937,19 +958,10 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
     back_theme.text_size = (back_rect.height() * 0.46).clamp(10.0, t.text_size);
     put(p, Slot::OptionsBack, back_rect, (
         kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back_rect.width()),
-        crate::frontend::shell_art::ShellButton::OptionsBack,
+        crate::ui::shell_art::ShellButton::OptionsBack,
         Act::Goto(back),
     ));
 }
-
-const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
-    ("Master volume", SettingKey::MasterVolume),
-    ("Music", SettingKey::MusicVolume),
-    ("Effects", SettingKey::EffectsVolume),
-    ("Voices", SettingKey::VoiceVolume),
-];
-
-const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
 
 fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if ctx.armada_i() {
@@ -974,63 +986,4 @@ fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         off_button(p, ctx, b, Slot::MapPickerAccept, &tr("Select map"));
     }
     act_button(p, ctx, b, Slot::MapPickerCancel, &tr("Cancel"), Act::Goto(Screen::Setup));
-}
-
-fn options_node(theme: &crate::ui::theme::Theme, body: Rect) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(body.min.x), top: Val::Px(body.min.y),
-        width: Val::Px(body.width()), height: Val::Px(body.height()),
-        flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap),
-        ..default()
-    }
-}
-
-/// The settings controls are shared with the tabbed panel in the in-game menu.
-fn options_page(
-    p: &mut Box_,
-    t: &crate::ui::theme::Theme,
-    s: &crate::frontend::screens::Settings,
-    controls: &super::controls::ControlsDraft,
-    info: Option<&super::GraphicsInfo>,
-    width: f32,
-    page: OptionsPage,
-) {
-    let mut slider = |name: &str, key: SettingKey| {
-        p.spawn(Node { column_gap: Val::Px(t.gap), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-            r.spawn((Node { width: Val::Px(width * 0.35), ..default() }, children![label(t, &tr(name))]));
-            r.spawn((slider_focusable(t, width * 0.5, 0.0, 100.0, s.number(key).unwrap_or(0.0), 5.0), SettingSlider(key)));
-        });
-    };
-    match page {
-        OptionsPage::Sound => {
-            for (name, key) in SOUND_SLIDERS {
-                slider(name, key);
-            }
-        }
-        OptionsPage::Game => slider(GAME_SLIDER.0, GAME_SLIDER.1),
-        OptionsPage::Graphics => super::graphics::body(p, t, s, &info.cloned().unwrap_or_default(), width),
-        OptionsPage::Controls => super::controls::body(p, t, controls, width),
-    }
-}
-
-/// The tabbed options panel used in the in-game menu.
-#[allow(clippy::too_many_arguments)]
-pub fn options_body(p: &mut Box_, t: &crate::ui::theme::Theme, settings: &crate::frontend::screens::Settings, controls: &super::controls::ControlsDraft, tab: usize, info: Option<&super::GraphicsInfo>, body: Rect, mark: impl Bundle) {
-    let titles = OptionsPage::ALL.map(OptionsPage::title);
-    let refs = titles.each_ref().map(String::as_str);
-    p.spawn((mark, options_node(t, body))).with_children(|p| {
-        let tab = tab.min(refs.len() - 1);
-        let bar = p.spawn(tab_bar(t, &refs, tab)).id();
-        for (index, page) in OptionsPage::ALL.into_iter().enumerate() {
-            p.spawn(tab_panel(bar, index)).insert(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(t.gap),
-                display: if index == tab { Display::Flex } else { Display::None },
-                ..default()
-            }).with_children(|p| {
-                options_page(p, t, settings, controls, info, body.width(), page);
-            });
-        }
-    });
 }

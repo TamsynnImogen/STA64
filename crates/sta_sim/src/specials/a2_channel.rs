@@ -86,7 +86,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
                 reach,
-                channel.mine,
+                channel.mine.then(|| self.perceived_owner(target.id)).flatten(),
             )
             || self.assimilation_refused(rule, channel.target)
             || matches!(rule.effect, A2Effect::TractorBeam(_)) && !self.is_match_flag(channel.target)
@@ -281,7 +281,8 @@ impl Sim {
 }
 
 /// Rule: a tractor beam ends once its target's centre is more than this multiple of the weapon's
-/// `range` from its owner's, in three dimensions, in every game (read from the executables, static).
+/// `range` from its owner's, in three dimensions (Armada II family, read from the executables, static).
+/// INTERIM for Armada I, whose tractor beam update has no such test (static).
 const TRACTOR_BREAK_RANGES: (i32, i32) = (5, 2);
 
 fn tractor_broken(owner: sta_core::Vec3, target: sta_core::Vec3, range: Fixed) -> bool {
@@ -300,7 +301,7 @@ fn shield_total(shields: &Shields) -> Fixed {
         .fold(Fixed::ZERO, |sum, n| sum + n.max(Fixed::ZERO))
 }
 
-fn shield_room(shields: &Shields) -> Fixed {
+pub(in crate::specials) fn shield_room(shields: &Shields) -> Fixed {
     shields.now[..count(shields)]
         .iter()
         .copied()
@@ -323,7 +324,7 @@ fn take_shields(shields: &mut Shields, mut amount: Fixed) {
     }
 }
 
-fn give_shields(shields: &mut Shields, mut amount: Fixed) {
+pub(in crate::specials) fn give_shields(shields: &mut Shields, mut amount: Fixed) {
     let n = count(shields);
     let caps = shields.caps();
     for (pool, cap) in shields.now[..n].iter_mut().zip(caps) {

@@ -136,11 +136,11 @@ The optional installed-data GPU fixture is
 
 ```sh
 export STA64_GPU_TESTS=1 STA64_HUD_TESTS=1
-export STA64_TEST_INSTALL=/path/to/STA64
-export STA64_TEST_MOD='STA2 Classic' STA64_HUD_PROFILE=a2
+export STA64_TEST_ROOTS_INSTALL=/path/to/roots
+export STA64_TEST_ROOTS_MOD='STA2 Classic' STA64_HUD_PROFILE=a2
 export STA64_HUD_CAPTURE_DIR=/path/to/capture-directory
-# cargo test -p sta64 --lib installed_stock_hud_renders_on_gpu --jobs 2 -- --nocapture --test-threads=1
-# Repeat with STA64_TEST_MOD=FO4 STA64_HUD_PROFILE=fo.
+# cargo test -p sta64_ui --lib installed_stock_hud_renders_on_gpu --jobs 2 -- --nocapture --test-threads=1
+# Repeat with STA64_TEST_ROOTS_MOD=FO4 STA64_HUD_PROFILE=fo.
 ```
 
 The fixture renders offscreen, without creating a window or injecting input. It
@@ -352,8 +352,8 @@ then asserts both actual tooltip text nodes through the mounted I18n plugin:
 
 ```sh
 renice -n 19 -p $$ >/dev/null && STA64_TOOLTIP_TESTS=1 \
-  STA64_TEST_INSTALL=/path/to/install STA64_TEST_MOD="STA2 Classic" \
-  cargo test -p sta64 --lib --jobs 2 installed_command_tooltips_resolve_from_the_mounted_header -- --nocapture
+  STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD="STA2 Classic" \
+  cargo test -p sta64_ui --lib --jobs 2 installed_command_tooltips_resolve_from_the_mounted_header -- --nocapture
 ```
 
 This requires local game data, uses no OS input automation, and does not

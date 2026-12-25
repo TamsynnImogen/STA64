@@ -8,8 +8,9 @@ sources:
   - crates/sta_vfs/src/lib.rs
   - crates/sta_vfs/src/mods.rs
   - crates/sta_vfs/src/order.rs
-  - crates/sta64/src/app.rs
+  - crates/sta64_shared/src/app.rs
   - crates/sta64/src/platform.rs
+  - crates/sta64_shared/src/shared/user_dirs.rs
   - crates/sta64/src/frontend/screens/mod_actions.rs
   - crates/sta_mission/src/converted.rs
   - docs/INSTALL_ROOTS.md
@@ -64,9 +65,11 @@ Use `--mod <name>`, or open the Mod manager (a main-menu button; under Options o
 the stock-looking menus), select a row and press **Launch mod**. The first row is
 the base game. A mod's own `info.ini` never selects itself.
 
-:::note[Unverified]
-I found no code that remembers the chosen mod between runs.
-:::
+STA64 does not remember the chosen mod: the next start without `--mod` is the base
+game again, as in the original games. A shortcut made in the Mod manager keeps it.
+
+The start-up log says what is running: its `Profile:` line ends with the active mod
+and its parents (`active mod MyMod over ParentMod`), or with `no mod active`.
 
 ## Where STA64 writes
 

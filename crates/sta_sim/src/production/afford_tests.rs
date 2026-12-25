@@ -9,7 +9,7 @@ use sta_core::{Fixed, PlayerId};
 use super::afford::{Shortfall, build_shortfall, first_short};
 use super::can_pay;
 use crate::economy::{Economy, RESOURCES};
-use crate::view::PlayerView;
+use crate::view::{PlayerView, WorldView};
 
 const P: PlayerId = PlayerId(3);
 
@@ -87,19 +87,84 @@ fn view(have: [f64; 4], officers: [f64; 2]) -> PlayerView {
     }
 }
 
-#[test]
-fn build_shortfall_names_resources_first_then_officers() {
-    let db = db([20.0, 0.0, 3.0, 0.0], 4.0);
-    let key = db.key("fx_station").unwrap();
-    assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [0.0, 0.0]), key), None);
-    assert_eq!(build_shortfall(&db, &view([19.0, 0.0, 0.0, 0.0], [0.0, 0.0]), key), Some(Shortfall::Resource(0)));
-    assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 2.0, 0.0], [0.0, 0.0]), key), Some(Shortfall::Resource(2)));
-    assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [2.0, 5.0]), key), Some(Shortfall::Officers), "2 + 4 is over 5");
-    assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [1.0, 5.0]), key), None, "1 + 4 fits 5");
-    assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [9.0, 0.0]), key), None, "a limit of 0 is no cap");
+/// [`build_shortfall`] for `p`, the one player of a view without cost rules.
+fn shortfall(db: &ContentDb, p: &PlayerView, key: sta_core::ContentKey) -> Option<Shortfall> {
+    build_shortfall(db, &WorldView { players: vec![p.clone()], ..WorldView::default() }, P, key)
 }
 
-/// The Armada II family names a crew shortfall after the resources: the station's `crewCost` above
+/// A client's answer is the sim's at any price: the unit cost modifier, a computer seat's
+/// handicap, a resource the race does not use and a race free of latinum.
+#[test]
+fn the_client_test_answers_as_the_sim_charges() {
+    let free_of_latinum = sta_content::SeatRaceRule { latinum_scale: Fixed::ZERO, ..Default::default() };
+    let no_metal = sta_content::SeatRaceRule { unused: [false, false, true, false], ..Default::default() };
+    // Prices and stocks around them; the listed cost is 20 dilithium, 10 latinum, 6 metal.
+    let cases = [
+        (None, None, None, [20.0, 10.0, 6.0, 0.0], None),
+        (Some(0.5f32), None, None, [10.0, 5.0, 3.0, 0.0], None),
+        (Some(0.5), None, None, [9.0, 5.0, 3.0, 0.0], Some(Shortfall::Resource(0))),
+        (Some(1.5), None, None, [20.0, 10.0, 6.0, 0.0], Some(Shortfall::Resource(0))),
+        (Some(1.5), None, None, [30.0, 15.0, 9.0, 0.0], None),
+        (Some(1.5), Some(0.5f32), None, [15.0, 7.0, 4.0, 0.0], None),
+        (None, None, Some(free_of_latinum), [20.0, 0.0, 6.0, 0.0], None),
+        (None, None, Some(no_metal), [20.0, 10.0, 0.0, 0.0], None),
+    ];
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let db = db_in(profile, [20.0, 10.0, 6.0, 0.0], 0.0);
+        let key = db.key("fx_station").unwrap();
+        for (unit, handicap, rule, stock, want) in &cases {
+            let mut eco = Economy::default();
+            eco.set_stock(P, stock.map(fx));
+            eco.set_unit_cost(unit.map(f32::to_bits));
+            eco.set_ai_cost(handicap.iter().map(|h| (P, h.to_bits())).collect());
+            if let Some(rule) = rule {
+                eco.set_seat_rule(P, *rule);
+            }
+            let view = WorldView { players: vec![view(*stock, [0.0, 0.0])], cost_rules: eco.cost_rule_rows([P].into_iter()), ..WorldView::default() };
+            let label = format!("{profile:?}: {unit:?} {handicap:?} {rule:?} {stock:?}");
+            assert_eq!(build_shortfall(&db, &view, P, key), *want, "{label}");
+            assert_eq!(can_pay(&eco, &db, P, key), want.is_none(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn build_shortfall_names_resources_first_then_officers_outside_the_armada_two_family() {
+    let db = db([20.0, 0.0, 3.0, 0.0], 4.0);
+    let key = db.key("fx_station").unwrap();
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [0.0, 0.0]), key), None);
+    assert_eq!(shortfall(&db, &view([19.0, 0.0, 0.0, 0.0], [0.0, 0.0]), key), Some(Shortfall::Resource(0)));
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 2.0, 0.0], [0.0, 0.0]), key), Some(Shortfall::Resource(2)));
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [2.0, 5.0]), key), Some(Shortfall::Officers), "2 + 4 is over 5");
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [1.0, 5.0]), key), None, "1 + 4 fits 5");
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [9.0, 0.0]), key), None, "a limit of 0 is no cap");
+}
+
+/// The Armada II family names what its start tests first: dilithium, officers, crew, then the other
+/// resources, as the refused start does ([`super::afford::start_shortfall`]).
+#[test]
+fn build_shortfall_names_what_the_start_lacks_first_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db_in(profile, [20.0, 5.0, 3.0, 2.0], 4.0);
+        let key = db.key("fx_station").unwrap();
+        let need = f64::from(db.unit(key).unwrap().crew.to_f32());
+        let ask = |have, officers, crew| shortfall(&db, &PlayerView { crew: Some(fx(crew)), ..view(have, officers) }, key);
+        let (full, few) = ([0.0, 9.0], [2.0, 5.0]);
+        assert_eq!(ask([19.0, 0.0, 0.0, 0.0], few, need - 1.0), Some(Shortfall::Resource(0)), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], few, need - 1.0), Some(Shortfall::Officers), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], full, need - 1.0), Some(Shortfall::Crew), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], full, need), Some(Shortfall::Resource(1)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 0.0, 0.0], full, need), Some(Shortfall::Resource(2)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 3.0, 0.0], full, need), Some(Shortfall::Resource(3)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 3.0, 2.0], full, need), None, "{profile:?}");
+    }
+    let db = db_in(Profile::Sta1Classic, [20.0, 0.0, 3.0, 0.0], 4.0);
+    let key = db.key("fx_station").unwrap();
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 0.0, 0.0], [2.0, 5.0]), key), Some(Shortfall::Resource(2)), "Armada I keeps its order");
+}
+
+/// The Armada II family names a crew shortfall after dilithium: the station's `crewCost` above
 /// the team crew, a team below zero even for a cost of 0. Native and a seat without a crew pool
 /// are not tested.
 #[test]
@@ -109,12 +174,12 @@ fn build_shortfall_names_the_crew_in_the_armada_two_family() {
         let db = db_in(profile, [20.0, 0.0, 0.0, 0.0], 0.0);
         let key = db.key("fx_station").unwrap();
         let crew = f64::from(db.unit(key).unwrap().crew.to_f32());
-        assert_eq!(build_shortfall(&db, &with_crew(Some(crew)), key), None, "{profile:?}");
-        assert_eq!(build_shortfall(&db, &with_crew(Some(crew - 1.0)), key), Some(Shortfall::Crew), "{profile:?}");
-        assert_eq!(build_shortfall(&db, &with_crew(None), key), None, "{profile:?}");
+        assert_eq!(shortfall(&db, &with_crew(Some(crew)), key), None, "{profile:?}");
+        assert_eq!(shortfall(&db, &with_crew(Some(crew - 1.0)), key), Some(Shortfall::Crew), "{profile:?}");
+        assert_eq!(shortfall(&db, &with_crew(None), key), None, "{profile:?}");
         let short = PlayerView { crew: Some(fx(crew - 1.0)), ..view([19.0, 0.0, 0.0, 0.0], [0.0, 0.0]) };
-        assert_eq!(build_shortfall(&db, &short, key), Some(Shortfall::Resource(0)), "{profile:?}: resources first");
+        assert_eq!(shortfall(&db, &short, key), Some(Shortfall::Resource(0)), "{profile:?}: dilithium first");
     }
     let db = db([20.0, 0.0, 0.0, 0.0], 0.0);
-    assert_eq!(build_shortfall(&db, &with_crew(Some(0.0)), db.key("fx_station").unwrap()), None, "Native");
+    assert_eq!(shortfall(&db, &with_crew(Some(0.0)), db.key("fx_station").unwrap()), None, "Native");
 }

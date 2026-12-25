@@ -192,6 +192,26 @@ fn roots_idle_ships_assist_only_at_high_autonomy_at_impulse() {
     assert!(top > Fixed::from_int(130), "{top:?}");
 }
 
+/// A hit of a weapon with `registerTargetHit = 0` leaves no last attacker; the shot itself is still one.
+#[test]
+fn a_hit_the_target_does_not_register_leaves_no_attacker() {
+    for registers in [true, false] {
+        let mut weapon = sta_content::WeaponDef::new("fx_quiet", "phaser", sta_content::WeaponKind::Beam);
+        weapon.fleet_policy.suppress_retaliation = !registers;
+        let db = ContentDb::builder().profile(Profile::Fo4).weapon(weapon).build().unwrap();
+        let weapon = db.key("fx_quiet").unwrap();
+        let (target, by) = (EntityId(1), EntityId(2));
+        let events = [
+            SimEvent::Fired { shooter: by, weapon, hardpoint: 0, target: Target::Entity(target) },
+            SimEvent::Hit { target, by, weapon, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: v(0, 0) },
+        ];
+        let mut engagement = super::targeting::Engagement::default();
+        engagement.record(Some(&db), 5, &events);
+        assert_eq!(engagement.hit_of(target), registers.then_some((5, by)));
+        assert!(!engagement.is_empty());
+    }
+}
+
 #[test]
 fn the_best_target_has_the_highest_attack_power_per_shield_point_then_is_nearer() {
     let mut sim = approach_tests::sim(approach_tests::db(Profile::Sta2Classic, Some(1100)));
@@ -756,5 +776,27 @@ fn an_attack_without_a_target_keeps_its_target_within_the_scan_reach_in_three_di
         WorldSource::step(&mut sim, &[]);
         WorldSource::step(&mut sim, &[]);
         assert_eq!(sim.weapons.attack_of(s), Some(ids[0]), "{profile:?}");
+    }
+}
+
+/// The reach test without a square root is the one with it, at the edge of a raw unit and past every range.
+#[test]
+fn the_scan_reach_is_the_scan_distance_at_its_edge() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = powered_db(profile, &[]);
+        let def = db.unit(db.key("st_destroy").unwrap()).unwrap();
+        let at = |x: i64, y: i64, z: i64| {
+            let pos = Vec3 { x: Fixed::from_bits(x), y: Fixed::from_bits(y), z: Fixed::from_bits(z) };
+            crate::world::Entity::from_def(def, db.features(), PlayerId(1), pos, AHEAD)
+        };
+        let u = at(0, 0, 0);
+        let far = i64::from(i32::MAX) << 32;
+        for (x, y, z) in [(0, 0, 0), (1, 0, 0), (1 << 16, 0, 0), (65_537, 3, 0), (300 << 32, 40 << 32, 5), (12_345_678_901, -98_765_432_109, 7), (far, far, -far)] {
+            let t = at(x, y, z);
+            let d = super::targeting::scan_distance(&db, &u, &t);
+            for reach in [Fixed::from_int(-1), Fixed::ZERO, Fixed::from_bits(1), Fixed::from_bits(d.to_bits() - 1), d, Fixed::from_bits(d.to_bits() + 1), Fixed::from_bits(i64::MAX)] {
+                assert_eq!(super::targeting::in_scan_reach(&db, &u, &t, reach), d <= reach, "{profile:?}: {x} {y} {z} within {reach:?}");
+            }
+        }
     }
 }

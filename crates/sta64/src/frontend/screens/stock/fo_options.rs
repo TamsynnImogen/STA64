@@ -8,12 +8,16 @@ use bevy::math::Vec2;
 use bevy::prelude::*;
 
 use super::a2_options::SoundPreview;
-use super::{controls, graphics};
-use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
-use crate::frontend::screens::{Act, GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, OptionsPage, Screen, SettingKey};
-use crate::frontend::shell_art::{OptionsSlider, ShellButton, ShellFallbackFrame};
+use crate::ui::options::{controls, graphics};
+use crate::frontend::screens::view::Ctx;
+use crate::ui::options::{SettingSlider, SettingToggle, WindowedMode};
+use crate::frontend::screens::{Act, Screen};
+use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey};
+use crate::ui::options::OptionsPage;
+use crate::frontend::shell_art::{OptionsSlider, ShellFallbackFrame};
+use crate::ui::shell_art::ShellButton;
 use crate::sim_link::Bus;
-use crate::ui::i18n::tr;
+use crate::shared::i18n::tr;
 use crate::ui::theme::{checkbox, kit_button, kit_text, label, slider_focusable};
 
 use super::layout::Slot;
@@ -258,10 +262,21 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         [372.0, 360.0, 250.0, 24.0],
         (checkbox(&compact, &tr("Windowed Mode"), !s.fullscreen), WindowedMode),
     );
+    // Roots shows its Team Colors box at (372, 396) (the form definition, static); STA64's Shadows moves up for it.
+    // Fleet Operations 4 hides its box; STA64 shows it in the same place.
+    let team_colors = crate::render::team_colour_option::offered(ctx.data.content.profile());
+    if team_colors {
+        at(
+            p,
+            scale,
+            [372.0, 396.0, 250.0, 24.0],
+            (checkbox(&compact, &tr("Team Colors"), s.team_colors), SettingToggle(TeamColors)),
+        );
+    }
     at(
         p,
         scale,
-        [372.0, 396.0, 250.0, 24.0],
+        [372.0, if team_colors { 324.0 } else { 396.0 }, 250.0, 24.0],
         (checkbox(&compact, &tr("Shadows"), graphics::shadows(s, info)), SettingToggle(Shadows)),
     );
     at(
@@ -384,8 +399,9 @@ mod tests {
     use super::*;
     use crate::frontend::screens::stock::layout::art_box;
     use crate::frontend::screens::view::ModList;
-    use crate::frontend::screens::{ActiveMod, Browse, ListScroll, ScreenData, SelectedMod, Settings, SetupDraft};
-    use crate::ui::profile::UiProfile;
+    use crate::frontend::screens::{ActiveMod, Browse, ListScroll, ScreenData, SelectedMod, SetupDraft};
+    use crate::shared::settings::Settings;
+    use crate::shared::ui_profile::UiProfile;
 
     fn test_app(profile: sta_content::Profile, screen: Screen, window: Vec2) -> App {
         let mut app = App::new();
@@ -397,11 +413,11 @@ mod tests {
             .build()
             .unwrap();
         data.content = std::sync::Arc::new(db);
-        let theme = UiProfile::from_game(profile).theme();
+        let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
         let draft = SetupDraft::new(&data);
         let browse = Browse::default();
         let settings = Settings::default();
-        let controls = controls::ControlsDraft::default();
+        let controls = crate::ui::options::controls::ControlsDraft::default();
         let selected = SelectedMod::default();
         let active_mod = ActiveMod::default();
         let scroll = ListScroll::default();
@@ -471,27 +487,61 @@ mod tests {
         }
     }
 
+    /// Fleet Operations 4 and Roots show the Team Colors box, unticked by default, and no two boxes share a place.
+    #[test]
+    fn fleet_operations_4_and_roots_offer_team_colors() {
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = test_app(profile, Screen::SettingsPage(crate::ui::options::OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
+            let boxes: Vec<(SettingKey, bool, Entity)> = app.world_mut().query::<(&SettingToggle, &crate::ui::theme::Checkbox, &ChildOf)>()
+                .iter(app.world()).map(|(k, c, p)| (k.0, c.on, p.parent())).collect();
+            let team: Vec<bool> = boxes.iter().filter(|b| b.0 == crate::shared::settings::SettingKey::TeamColors).map(|b| b.1).collect();
+            assert_eq!(team, if profile == sta_content::Profile::Fo3 { vec![] } else { vec![false] }, "{profile:?}");
+            let places: Vec<(Val, Val)> = boxes.iter().map(|b| app.world().get::<Node>(b.2).map(|n| (n.left, n.top)).unwrap()).collect();
+            for (i, p) in places.iter().enumerate() {
+                assert!(!places[..i].contains(p), "{profile:?}: {:?} shares its place", boxes[i].0);
+            }
+        }
+    }
+
+    /// The page shared with the in-game menu and the LCARS interface offers the box in the same games only.
+    #[test]
+    fn the_shared_graphics_page_offers_team_colors_in_the_same_games() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = App::new();
+            let mut data = ScreenData::fake();
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            app.insert_resource(data).init_resource::<crate::ui::options::graphics::GraphicsInfo>().add_systems(Update, (super::super::offer_team_colors, crate::ui::options::read_graphics_info).chain());
+            app.update();
+            let info = app.world().resource::<crate::ui::options::graphics::GraphicsInfo>().clone();
+            let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
+            app.world_mut().commands().spawn(Node::default()).with_children(|p| crate::ui::options::graphics::body(p, &theme, &Settings::default(), &info, 900.0));
+            app.world_mut().flush();
+            let offered = app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == crate::shared::settings::SettingKey::TeamColors).count();
+            assert_eq!(offered, usize::from(profile != sta_content::Profile::Sta2Classic), "{profile:?}");
+        }
+    }
+
     #[test]
     fn fleet_ops_options_pages_and_mod_loader_spawn_their_controls() {
-        let mut gfx = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
-        let parts: Vec<graphics::GraphicsPart> = gfx.world_mut().query::<&graphics::GraphicsPart>().iter(gfx.world()).copied().collect();
-        assert!(parts.contains(&graphics::GraphicsPart::DisplayDevice));
-        assert!(parts.contains(&graphics::GraphicsPart::AntiAliasing));
-        assert!(parts.contains(&graphics::GraphicsPart::HudLayout));
-        assert!(parts.contains(&graphics::GraphicsPart::RenderScale));
+        let mut gfx = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(crate::ui::options::OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
+        let parts: Vec<crate::ui::options::graphics::GraphicsPart> = gfx.world_mut().query::<&crate::ui::options::graphics::GraphicsPart>().iter(gfx.world()).copied().collect();
+        assert!(parts.contains(&crate::ui::options::graphics::GraphicsPart::DisplayDevice));
+        assert!(parts.contains(&crate::ui::options::graphics::GraphicsPart::AntiAliasing));
+        assert!(parts.contains(&crate::ui::options::graphics::GraphicsPart::HudLayout));
+        assert!(parts.contains(&crate::ui::options::graphics::GraphicsPart::RenderScale));
 
-        let mut snd = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(OptionsPage::Sound), Vec2::new(1200.0, 900.0));
+        let mut snd = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(crate::ui::options::OptionsPage::Sound), Vec2::new(1200.0, 900.0));
         let sliders: Vec<SettingKey> = snd.world_mut().query::<&SettingSlider>().iter(snd.world()).map(|s| s.0).collect();
-        assert!(sliders.contains(&SettingKey::MusicVolume));
-        assert!(sliders.contains(&SettingKey::VoiceVolume));
-        assert!(sliders.contains(&SettingKey::EffectsVolume));
-        assert!(sliders.contains(&SettingKey::ButtonVolume));
-        assert!(sliders.contains(&SettingKey::MasterVolume));
+        assert!(sliders.contains(&crate::shared::settings::SettingKey::MusicVolume));
+        assert!(sliders.contains(&crate::shared::settings::SettingKey::VoiceVolume));
+        assert!(sliders.contains(&crate::shared::settings::SettingKey::EffectsVolume));
+        assert!(sliders.contains(&crate::shared::settings::SettingKey::ButtonVolume));
+        assert!(sliders.contains(&crate::shared::settings::SettingKey::MasterVolume));
 
-        let mut game = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(OptionsPage::Game), Vec2::new(1200.0, 900.0));
+        let mut game = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(crate::ui::options::OptionsPage::Game), Vec2::new(1200.0, 900.0));
         let gsliders: Vec<SettingKey> = game.world_mut().query::<&SettingSlider>().iter(game.world()).map(|s| s.0).collect();
-        assert!(gsliders.contains(&SettingKey::MouseScrollSpeed));
-        assert!(gsliders.contains(&SettingKey::KeyboardScrollSpeed));
+        assert!(gsliders.contains(&crate::shared::settings::SettingKey::MouseScrollSpeed));
+        assert!(gsliders.contains(&crate::shared::settings::SettingKey::KeyboardScrollSpeed));
 
         let mut mods = test_app(sta_content::Profile::Fo4, Screen::ModSelect, Vec2::new(1200.0, 900.0));
         assert!(mods.world_mut().query::<&super::super::StockBoxNode>().iter(mods.world()).next().is_some());

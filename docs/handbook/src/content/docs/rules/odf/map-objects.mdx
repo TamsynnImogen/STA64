@@ -6,29 +6,34 @@ sources:
   - crates/sta_sim/src/nebula.rs
   - crates/sta_sim/src/regions.rs
   - crates/sta_content/src/map.rs
-  - crates/sta64/src/render/space.rs
-  - crates/sta64/src/render/spin.rs
+  - crates/sta64_render/src/render/space.rs
+  - crates/sta64_render/src/render/spin.rs
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/spatial.rs
   - crates/sta_sim/src/nav/mod.rs
+  - crates/sta_sim/src/orders/a2_scout.rs
   - crates/sta_sim/src/avoid/moving.rs
   - crates/sta_sim/src/belts.rs
   - crates/sta_sim/src/nav/grid.rs
   - crates/sta_sim/src/nav/asteroids.rs
   - crates/sta_sim/src/boundary/contact.rs
-  - crates/sta64/src/render/asteroid_field.rs
+  - crates/sta64_render/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/wormholes/transit.rs
+  - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/start_effects.rs
+  - crates/sta_sim/src/combat/effect_objects.rs
   - crates/sta_mission/src/api/transwarp.rs
-  - crates/sta64/src/ui/hud/stock/selection_readouts.rs
+  - crates/sta64_ui/src/ui/hud/stock/selection_readouts.rs
   - crates/sta_sim/src/production/site.rs
+  - crates/sta_sim/src/production/rules.rs
   - crates/sta_content/src/def.rs
-  - crates/sta64/src/placement.rs
-  - crates/sta64/src/sim_link.rs
-  - crates/sta64/src/render/fx/stock_shield_hits.rs
-  - crates/sta64/src/render/fx/override_visual.rs
+  - crates/sta64_ui/src/ui/hud/placement.rs
+  - crates/sta64_shared/src/sim_link.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/override_visual.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -53,10 +58,17 @@ Part of [ODF files](../). The key table is on that page.
   not. A craft that comes from a nebula of another type straight into a type
   `1` or `2` one is warned. `3` ends the drone swarms'
   damage over time on every craft inside it, as long as it stays in. `4` is
-  the refuge an AI scout heads for when fleeing under attack; STA64 does not
-  model that yet. `6` blocks station placement in the object layer even when
-  `canWeBuildInHere = 1` (using the region's effect-radius bounding square as
-  an interim stand-in). `5`, and any other value, do nothing. A craft with no
+  the refuge a computer player's scout flies to when it flees under attack
+  ([AI](../../ai/)): the first such nebula the map lists, at its centre,
+  wherever it lies (a later one wins only when its centre lies within one
+  unit of the scout); a map with none sends the scout beside its shipyard.
+  `6` blocks station placement in the object layer even when
+  `canWeBuildInHere = 1`, but only near the nebula's centre: a site is refused
+  when the centre lies within the nebula's radius of the station's box and
+  within the engine's short object-search reach of it, so a large nebula
+  blocks only a small area around its middle. STA64 takes the radius from the
+  nebula model's footprint where it reads one, else `effectRadius` (interim),
+  and leaves out the search's rounding to whole grid cells. `5`, and any other value, do nothing. A craft with no
   owner, such as a derelict, hears nothing.
 - **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
   the engine's built-in default when the class has none). While the craft is in a nebula with `disableCrew` and its crew
@@ -76,10 +88,11 @@ Part of [ODF files](../). The key table is on that page.
   point (not a circle), once for each kind of nebula the ship is in: a ship in
   two different kinds of nebula takes `damage` twice, one outside any nebula
   takes nothing.
-- **Nebula reach** (`effectRadius`, every game). A nebula, ion storm or
-  utritium ball acts on craft within its `effectRadius` of its centre, taken
+- **Nebula reach** (`effectRadius`, every game). A nebula or ion
+  storm acts on craft within its `effectRadius` of its centre, taken
   as written with no lower or upper limit; no key anywhere in the ODF's parent
-  chain counts as `0`. An ion storm or ball with `0` reaches no craft. A nebula
+  chain counts as `0`. An ion storm with `0` reaches no craft. A utritium ball
+  acts only through its own weapons. A nebula
   acts on the map's grid cells whose centre lies within its radius, so with `0`
   it covers only a cell whose centre is exactly its own position. STA64 still
   draws such a nebula, at a size of its own.
@@ -114,6 +127,8 @@ Part of [ODF files](../). The key table is on that page.
   nebula class with `disableWeapons = 1`, `craft_speed_coefficient = 1.0` and
   `pathing_cost = 900` is flown straight through; with
   `pathingCostAuthoritative = 1` as well, routes go round it as in the original.
+  Routing by time and danger instead of the declared cost is by design (ADR 0011
+  G15); the flag is the way to get the original cost back.
   A ship that is cloaked or engaging its cloak treats a nebula with
   `disableCloak = 1` as it treats a damaging one: it goes round with the
   safety margin, enters it only when the destination is inside or there is no
@@ -136,6 +151,38 @@ Part of [ODF files](../). The key table is on that page.
   permanent. The timers count game time: they stop while the game is paused and
   follow the game speed. No other class reads `lifeTimer`: a pod or ship with
   only a `lifeTimer` stays (a Fleet Operations unit expires by `autoExpireTime`).
+- **Weapons of a utritium ball** (`u_ball_obj`, Armada II family). The ball
+  triggers its weapons by itself on every update, with no target, order, alert or
+  sight; only `shotDelay` and the special energy hold them back. Its energy
+  starts at `maxSpecialEnergy` and never comes back. Armada II and Fleet
+  Operations leave out weapons with `special = 1`; Roots fires those too, but no
+  `replaceweapon`. An `areacannon` or `areamissile` hits the nearest craft and
+  stations in its `range`, up to `maxTargets`, of the sides its `hitCondition`
+  names, the ball's own side included if you do not leave it out. It pays the
+  ordnance's `specialEnergyCost` and starts its `shotDelay` even with nobody in
+  reach. The ball does not fire in the update its `lifeTimer` ends in. A beam
+  (`phaser` ordnance) does its damage at the end of its own `lifeSpan` and ends
+  with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
+  flies on. What the ball destroys counts for its team. Its
+  own `damageValue` and `effectRadius` do nothing.
+- **Cannons of a utritium ball** (Fleet Operations 3.x, 4 and Roots). A
+  `cannonimp` with `usePrimaryTarget = 0` finds its own targets on the ball, by
+  the same keys as on a ship (`hitMode`, `baseTargets`, `hitCloaked`,
+  `hitInvalid`, `autoTargetClosest`, `targetLoop`). `hitMode = 0` takes only what
+  the ball's team sees, 1 to 6 ask no sight. With nobody to hit it pays nothing
+  and searches again on the next update, unless `alwaysDeductValues` is set. With
+  `usePrimaryTarget` at its default of 1 it does not fire on a ball, and neither
+  does a `cannon` or `launcher`: a ball has no primary target. In Roots a `cannonimp` whose ordnance
+  has a negative `specialEnergyCost` also finds moons, wrecks and other objects;
+  the ball gains the energy and the object takes no damage. A ball's ordnance of
+  class `deathchant`, `esconverter`, `temporal` or `utribeam` does what it does
+  from a ship: it chants at the target, charges its shields from the ball's
+  special energy, holds the ships around it, or makes `objectName` at its place.
+  It acts at once, without a flight, and its damage keys do nothing. A `myotron`
+  ordnance flies, and switches its target's weapons off when it hits. A made ball
+  fires from the next tick on. **Not in STA64 yet:** ordnance of a few other
+  special classes does nothing when a ball fires it, and a weapon with
+  `targetLocation` that waits for a primary target does not shoot at a point.
 
 ## Station clearance in Armada II
 
@@ -223,7 +270,9 @@ cell's centre; the ghost, the clearance test and the finished station all use
 that point, for the player's and the computer's orders alike. Under the Roots
 profile the station goes to the cell's corner instead when the class's
 `freighterSize` is `0` (more exactly, when its lowest byte is zero, so `256`
-does the same). Orbital stations keep their orbit slot. Stock Armada II and
+does the same). Orbital stations keep their orbit slot;
+a planet in reach whose slot is free is all they need, whatever else stands
+there. Stock Armada II and
 Fleet Operations 3.x do not read the key.
 
 ```ini
@@ -319,7 +368,9 @@ rotationSpeed = 0.1   // slow tumble
 
 A **mine array** (`classLabel = "minearray"`, Armada II and Fleet Operations
 profiles) waits where it was built. When an enemy craft or station comes
-within `detectRange` of its edge, the mine chases it. Its acceleration is
+near, the mine chases it: when their squared distance is at most the product of
+the two class radii ([Firing reach](../combat/#firing-reach)), each with
+`detectRange` added. Its acceleration is
 `acceleration` divided by the distance left, plus `accelCont`, less `drag`
 times its own speed, so it gets faster as it closes in. On reaching the target
 it is gone, and its `selfDestruct` explosion goes off on the target over
@@ -327,6 +378,9 @@ it is gone, and its `selfDestruct` explosion goes off on the target over
 `returnSpeed`, slowing down within `slowdownDist` of that spot. Without
 `destructRadius` the radius is 1, as in the original. Armada I has no mine
 arrays, and no other class reads these keys.
+
+The chase and the flight home belong to the mine controller, so a mine array
+needs the `aiName` that selects it. With any other `aiName` it never chases.
 
 ```ini
 classLabel = "minearray"
@@ -340,11 +394,23 @@ returnSpeed = 40
 slowdownDist = 60
 ```
 
-A background planet and a black hole turn slowly about their own up axis at
-`Rotation` radians a second (negative turns the other way). Without the key a
-background planet turns at a small default rate, a black hole at a slightly
-faster one. An ion storm, a wormhole and a utritium ball ignore the key: no
-game applies it to them.
+A background planet (`classLabel = "planet_obj"`) and a black hole turn slowly
+about their own up axis at `Rotation` radians a second of game time (positive
+turns counter-clockwise seen from above, negative the other way). Without the
+key a background planet turns at a small default rate, a black hole at a
+slightly faster one. A background planet placed tilted does not keep a steady
+axis: each step turns it in its own frame about the axis its up direction
+points along in the map, so its tilt slowly wanders as it turns. A black hole
+always turns about its own up axis. A generic background object
+(`background_obj`) never turns, whatever the key says. An ion storm turns the
+other way (clockwise) by `Rotation` radians per update, not per second. Each
+mesh piece of its model turns about its own up axis, and a piece attached to
+another turns with it as well, so nested pieces turn faster. STA64 steps it once per
+simulation step, where the original steps it once per drawn frame, so its speed
+there follows the frame rate. A wormhole and a utritium ball ignore the key: no
+game applies it to them. This holds in stock Armada II, Fleet Operations 3.x,
+4.0 and Roots; Armada I is not measured and keeps its earlier rule (a
+`background_obj` and a black hole turn, nothing else does, positive clockwise).
 
 An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
 simulation step while it is below `scalingCount` (default 2), and the model is
@@ -382,7 +448,47 @@ owner cannot pay the next tick or switches it off. A zero rate keeps the
 gate open even after `lifetime` elapses. The separate A1 compatibility
 override outside Sta1Classic retains its timed gate.
 
+In Armada II and every Fleet Operations game a craft sent onto a gate joins
+its entry queue, dives into the gate along a curve, is moved to the partner's
+centre and climbs out of it along the heading it arrived with, ending ahead of
+the partner by twice its `ScaleEffectRange` plus the craft's size. The pair
+opens for the entering craft and closes after the last one has left, over
+`AnimationTime`, between `ClosedScale` and `OpenScale`; `SpeedEffectRange`,
+`MaxSpeedFactor`, `ScaleEffectRange` and `MaxScaleFactor` speed the craft up
+and stretch it near the centre. A craft in a queue holds its fire and cannot
+be steered until it is out; an order given meanwhile replaces the one it
+carried through and takes over on the far side. Fleet Operations runs the same gate code as
+Armada II, so a gate class behaves the same in both. Several ships sent
+onto a gate each fly there on their own, not in formation; each stops at a free
+spot of its own on the far side. Ships whose goal lies beyond the gate do not
+form up again there; each flies on by itself. Temporary transwarp gates
+still set a craft down beside their far end.
+
+In Armada II and Fleet Operations a gate's sound is heard while the player sees
+the gate, wherever the camera looks, and fades with distance; it falls silent
+when the gate is lost from sight. In the Fleet Operations builds and Roots it
+comes back with the gate; in stock Armada II it is over.
+
 A gate pair sounds its `openSound` once when it starts to open and its
 `closeSound` once when it starts to close: only the gate whose own update
-switched the pair makes the sound, not both ends (which end that is can differ
-from the original for now).
+switched the pair makes the sound, not both ends. In Armada II and Fleet
+Operations the gate a craft goes into sounds the opening (for a craft a script
+stuffed into a gate, that gate), and the end that did not hold the last craft
+sounds the closing: on an ordinary trip the entry gate again, for a stuffed
+craft the stuffed gate's partner. When both ends would qualify, or neither
+does (the last craft was destroyed in the gate), STA64 picks the end for now
+and it can differ from the original.
+
+In Roots a craft class with `percentNebulaWarn = 0` (exactly zero; `-0` does
+not count) is never routed through a gate pair on its own: a move that would
+be shorter through the pair flies the long way, and the cursor over a gate
+shows the plain move when only such craft are selected. Ordered onto the gate
+itself, the craft still goes through. A mod uses this to keep small craft such
+as drones out of gates unless a player sends them. Roots also sends a cargo
+ship that carried a move through a gate back to its trade route on the far
+side.
+
+```ini
+// my_drone.odf (Roots)
+percentNebulaWarn = 0.0
+```

@@ -10,12 +10,10 @@ use super::Screen;
 use super::stock::{ScreenLayout, StockBoxNode, fo_options::{BACK_RECT, FO_DESIGN, TITLE_RECT}, layout};
 use super::view::{Act, Ctx, ModList, ScreenRoot, ScrollBox};
 use crate::app::AppState;
-use crate::frontend::shell_art::ShellButton;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{
-    List, ListItem, RowMark, Theme, WidgetState, button, disabled_button, kit_button, kit_panel,
-    kit_text,
-};
+use crate::ui::shell_art::ShellButton;
+use crate::shared::i18n::{tr, trf};
+use crate::ui::theme::{List, ListItem, RowMark, Theme, button, disabled_button, kit_button, kit_panel, kit_text};
+use crate::shared::widgets::WidgetState;
 
 const ROW_H: f32 = 62.0;
 

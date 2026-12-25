@@ -40,6 +40,46 @@ pub fn half(src: &Rgba) -> Rgba {
     }
 }
 
+/// The mip chain of a normal map: each texel is the direction of its four sources' sum, at their mean
+/// length. A plain box filter shortens the vectors where slopes differ, which darkens the relief with
+/// distance; the mean length keeps unit vectors unit and leaves a texel that holds no direction alone.
+pub fn generate_normal_mips(base: &Rgba) -> Vec<Rgba> {
+    let mut levels = vec![base.clone()];
+    while let Some(last) = levels.last() {
+        if last.width == 1 && last.height == 1 {
+            break;
+        }
+        levels.push(half_normals(last));
+    }
+    levels
+}
+
+fn half_normals(src: &Rgba) -> Rgba {
+    let (sw, sh) = (src.width as usize, src.height as usize);
+    let mut out = half(src);
+    let w = out.width as usize;
+    for (i, px) in out.pixels.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i % w, i / w);
+        let (mut sum, mut len) = ([0f32; 3], 0f32);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let at = ((y * 2 + dy).min(sh - 1) * sw + (x * 2 + dx).min(sw - 1)) * 4;
+            let v: [f32; 3] = std::array::from_fn(|c| src.pixels[at + c] as f32 / 255.0 * 2.0 - 1.0);
+            len += v.iter().map(|c| c * c).sum::<f32>().sqrt() / 4.0;
+            for (s, c) in sum.iter_mut().zip(v) {
+                *s += c;
+            }
+        }
+        let l = sum.iter().map(|c| c * c).sum::<f32>().sqrt();
+        // Vectors that cancel out have no direction to restore: the plain average stays.
+        if l > 1e-3 {
+            for (b, s) in px.iter_mut().zip(sum) {
+                *b = ((s / l * len * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
 /// Complete a partial chain (e.g. hand-authored levels that stop early) by
 /// box-filtering from the last level down to 1x1.
 pub fn complete_mips(mut levels: Vec<Rgba>) -> Vec<Rgba> {
@@ -165,6 +205,28 @@ mod tests {
         let dims: Vec<_> = m.iter().map(|l| (l.width, l.height)).collect();
         assert_eq!(dims, [(8, 2), (4, 1), (2, 1), (1, 1)]);
         assert!(m.iter().all(|l| l.pixels.iter().all(|&p| p == 100)));
+    }
+
+    #[test]
+    fn normal_mips_keep_the_length_of_the_vectors() {
+        // Two opposite slopes side by side average to straight up; a box filter would leave it short.
+        let (left, right) = ([64, 128, 238, 255], [191, 128, 238, 255]);
+        let img = Rgba { width: 4, height: 4, has_alpha: false, pixels: [left, right].concat().repeat(8) };
+        let short = generate_mips(&img)[1].pixels[2];
+        let levels = generate_normal_mips(&img);
+        let dims: Vec<_> = levels.iter().map(|l| (l.width, l.height)).collect();
+        assert_eq!(dims, [(4, 4), (2, 2), (1, 1)]);
+        assert_eq!(levels[0].pixels, img.pixels);
+        for px in levels[1..].iter().flat_map(|l| l.pixels.chunks_exact(4)) {
+            assert!(px[0].abs_diff(128) <= 1 && px[1].abs_diff(128) <= 1 && px[2] >= 253, "{px:?} (box filter: {short})");
+        }
+        // A constant map stays what it is, a grey one (no unit vector) included.
+        for texel in [[0u8, 128, 128, 255], [128, 128, 128, 255], [200, 200, 200, 255]] {
+            let img = Rgba { width: 8, height: 2, has_alpha: false, pixels: texel.repeat(16) };
+            for l in generate_normal_mips(&img) {
+                assert!(l.pixels.chunks_exact(4).all(|p| p.iter().zip(texel).all(|(a, b)| a.abs_diff(b) <= 1)), "{texel:?}: {:?}", l.pixels);
+            }
+        }
     }
 
     #[test]

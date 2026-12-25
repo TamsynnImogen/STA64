@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Damage per second dealt to affected objects"
 
 [support]
-status = { A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
-note = "Ion storm damage: a whole number in the Armada II engine (stock and every Fleet Operations engine; the fraction is dropped toward zero). Nebula damage: a float, any non-zero value deals damage, a negative one too (the drawn amount is floored at zero). On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them. Roots yes, since no Roots data reaches that path: Roots sets damageValue only on nebulae, and no Roots ion storm or utritium ball sets it (read from data). A Roots mod that sets it on a ball meets the open point."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Ion storm damage: a whole number in the Armada II engine (stock and every Fleet Operations engine; the fraction is dropped toward zero). Nebula damage: a float, any non-zero value deals damage, a negative one too (the drawn amount is floored at zero). On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 ignores it there in the Armada II family."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

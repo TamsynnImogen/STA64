@@ -9,4 +9,4 @@
 
 ## Follow-ups
 
-- [ ] #2421 Compare the remaining advanced controls with the tester's build, map, language and mod. Separate the AI-only settings from the general build-time modifier.
+- [ ] #2421: compare the remaining advanced Instant Action controls with the tester's build, map, language and mod.

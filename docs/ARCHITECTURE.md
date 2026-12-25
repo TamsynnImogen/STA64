@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client. The optional `sta_tools/shell` also uses Bevy.
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the game client, on top of `sta64_ui`, the HUD, the menus' widgets and the input, `sta64_render`, what is drawn on the map, and `sta64_shared`, the state they share ([ADR 0016](adr/0016-split-the-sta64-crate.md)). The optional `sta_tools/shell` also uses Bevy.
 
 ## Engine choice
 
@@ -23,14 +23,14 @@ deterministic lockstep. Two rules keep that from becoming a problem:
    `sta_surface` and `sta_media` are usable from command-line tools
    (`sta_tools`), the asset workbench, and other projects.
 
-The game backend is confined to `sta64`. The optional tool shell has its own entry point.
-[Proposed ADR 0018](adr/0018-client-engine-boundaries.md) maps the client adapters and the plain Rust policies in `src/engine/`.
+The game backend is confined to the `sta64*` crates. The optional tool shell has its own entry point.
+[Proposed ADR 0018](adr/0018-client-engine-boundaries.md) maps the client adapters and the plain Rust policies in `crates/sta64_shared/src/engine/`.
 
 ### Bevy upgrade checklist
 
 Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
 
-- Re-diff `crates/sta64/src/render/sprites/sprite.wesl` against the new
+- Re-diff `crates/sta64_render/src/render/sprites/sprite.wesl` against the new
   `bevy_pbr` `src/render/pbr.wesl` and carry the upstream changes into it,
   keeping only the additions its header lists (ADR 0009, S3). Update the
   version and line range in its header and in `sprite.NOTICE.md`, then run the
@@ -65,8 +65,14 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
           (players)   (Lua, as a   (lockstep     (scenes, scenarios,
                       controller)   relay)        in-process runner)
                 \          |           |            /
+                     sta64_shared (Bevy: shared client state, sim link)
+                                 |
+                     sta64_render (Bevy: what is drawn on the map)
+                                 |
+                     sta64_ui (Bevy: HUD, menus' widgets, input)
+                                 |
                      sta64 client (Bevy)
-                     render / UI / audio / input, sim link
+                     menus / match / saves / audio
 ```
 
 `sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and
@@ -147,6 +153,35 @@ through `AssetVersion` in `info.ini`.
 
 Profiles set default rules. Mods can enable implemented features at the mod or
 ODF level.
+
+### Rules that differ between the games
+
+Where the games differ inside one subject, a `rules.rs` beside the code says so
+once ([ADR 0017](adr/0017-simulation-state-and-profile-rules.md)). The rest of the subject asks the rule, not the profile. Unit and mod keys
+lie on top. `crates/sta_sim/src/repair/rules.rs` is the example to copy.
+Subjects without such a file still test the profile where they need it.
+
+How to write one:
+
+1. List every place in the subject that asks for the game, and what each game
+   gets there. The conversion changes no behaviour.
+2. Split by question. A struct holds only values that are read together; each
+   struct has its own `match` that names every game and has no `_`, so the
+   compiler asks about a new one.
+3. A lone difference that is used once stays where it is, as a full `match`.
+4. Inherit only from a real relative: `..FLEET_OPS` for Roots, which is built on
+   it. A game that is nobody's variant is written out in full, so that a new
+   field makes someone choose for it.
+5. Grade the evidence of each value where it is set, never for the whole file:
+   weak evidence must not look strong.
+6. Name fields and variants for what happens, so that the line that asks reads
+   without the rules file. A plain yes or no is a bool, not an enum. An enum
+   variant carries data only if every reader matches on the variant.
+7. Compare where the rule is used. Write a method only where two callers share
+   the decision or its test would otherwise need a whole match.
+8. A key that a unit or a mod sets stays where it is read, on top of the rule.
+9. Two places that disagree today get two fields next to each other, a test at
+   each place and a line in `docs/todo/`. The fix is a change of its own.
 
 ## Formats
 

@@ -7,15 +7,15 @@
 
 ## Follow-ups
 
-- [ ] `commandHotkeys` pairs whose command STA64 cannot give from the palette yet (no act for the command record: for example cancel and capture) stay skipped; bind them when the palette gives those commands.
-- [ ] `commandHotkeys` stop pair: STA64's own stop key gives stop, so the table's stop pair is not bound from the input map; a mod that moves stop in its input map keeps STA64's key. Decide whether the map's stop key should replace STA64's in the Armada II family.
-- [ ] Input map mouse lines: STA64 treats every mouse channel as never down, so a command bound to a mouse button in the map is never pressed (INTERIM; the original tests the mouse button like a key, read from the executable, static).
-- [ ] Input map keys given by their place in the engine's key table (a number for the key name): STA64 reads names only; the table's full order is not recorded (executable, static: the reader takes a number when the name starts with a digit).
-- [ ] Input map key names for the pause and print screen entries: by their place in the engine's table they may stand for the number lock and system request keys; STA64 takes the keys they are named for (INTERIM, not traced).
-- [ ] Input map built-in controls: a pair naming one of the engine's own controls keeps that control's kind in the original (some fire while held); STA64 fires every pair on the press only. Which built-ins are held controls is not read (executable, static).
-- [ ] Roots: whether the Roots hook serves a mod folder's own input map to the engine's reader (the reader opens the file from the working directory). STA64 takes the mod's copy through its file system (ADR 0004 D2, D6). Not read.
+- [x] `commandHotkeys` pairs whose command STA64 could not give from the palette: the cancel command has its act and pair now; capture already had both (command acts PR, leftovers in `docs/todo/odf-command-hotkeys-acts.md`).
+- [x] `commandHotkeys` stop pair: decided to follow the original. The input map's stop key replaces STA64's own in the Armada II family; a player's rebinding wins (`docs/todo/odf-stop-key-input-map.md`).
+- [x] Input map mouse lines: the left, middle and right button lines are tested like key lines.
+- [x] Input map mouse position and speed channels are no key of a chord: a line naming one adds no condition (executable, static; Roots small batch PR). The double-click channels are held from the second click (input map leftovers PR; window in `docs/todo/odf-input-map-leftovers.md`).
+- [x] Input map keys given by their place in the engine's key table: a key word starting with a digit is a place in the table, whose full order is now in code (executable, static; Roots small batch PR).
+- [x] Input map key names for the pause and print screen entries: the pause entry is the Pause key; the print screen entry is the system request code (Print Screen with Alt held), plain Print Screen cannot be bound in the original. STA64 keeps the plain key for that name, a recorded divergence (executable, static; Roots small batch PR).
+- [x] Input map built-in controls: a pair naming one of the engine's held controls gives its command on every frame its chord holds (STA64: orders and toggles on the press only, a map pick re-armed while held); every other pair on the press (executable, static; `input_map::HELD_CONTROLS`, input map leftovers PR).
+- [x] Roots: every Fleet Operations hook opens the input map through its own file system, so a mod folder's copy wins over the install's, as STA64 does through its file system (hooks, static).
 - [ ] STA64's other fixed keys (camera, groups, menus, cinematic skip) still do not follow the install's input map; only the command hotkey table's labels do.
-- [ ] Input map reader edge cases where STA64 is lenient: a `}` that is indented ends the block (the original wants it at the start of the line and misreads the rest), and a malformed or over-long block is skipped to its `}` (the original reads its remaining lines as new blocks).
 - [x] Map-driven table keys skip STA64's modifier guard: `KeyBindings::game_just_pressed` refuses a press while the group, centre, reveal or move-mode modifier is held, but a control's chord (`input_map::Control::just_pressed`) does not check them, so a map chord without a `-` line for such a modifier also fires while it is held. Decided: map chords follow the original, which has no such guard; a mod that wants a chord refused under a modifier writes a `-` line for it.
-- [ ] A map key that is also one of STA64's fixed non-command keys (camera, groups, menus) fires both; the original shares keys the same way, but no test covers the overlap.
-- [ ] No test covers a mod layer's input map replacing the install's (ADR 0004 D2, D6); `commands.rs` tests read one install only.
+- [x] A map key that is also one of STA64's fixed non-command keys (camera, groups, menus) fires both; the original shares keys the same way, but no test covers the overlap.
+- [x] (test added) No test covered a mod layer's input map replacing the install's (ADR 0004 D2, D6); `commands.rs` tests read one install only.

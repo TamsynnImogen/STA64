@@ -38,96 +38,24 @@ use sta_core::PlayerId;
 use sta_sim::replay::{ControlRec, Replay, SeatRec};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::screens::{ScreenData, StartGame};
-use crate::game::flow::{ActiveMatch, LeaveMatch};
-use crate::game::mission_host::{MissionHandle, MissionLaunch, MissionRun};
-use crate::map::MainCamera;
+use crate::game::flow::ActiveMatch;
+use crate::shared::run::LeaveMatch;
+use crate::game::mission_host::{MissionHandle, MissionLaunch};
+use crate::shared::mission_run::MissionRun;
+use crate::shared::camera::MainCamera;
 use crate::render::fog::FogMemory;
+use crate::shared::saves::{
+    LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveMatch, SaveOutcome, ListSaves, ListedSave, LoadPending,
+    SavesListed, SavesRead,
+};
 use crate::sim_link::{CommandQueue, Restored, Selection, SimLink};
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::{Mounted, Orbit};
+use crate::shared::i18n::tr;
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::{mounted::Mounted, camera::Orbit};
 use container::{ClientState, GameKind, InFlight, MapId, MapSource, SaveError, SaveInfo};
 use record::{CameraRec, ClientRecord};
-
-/// Save the running match. `description` goes into the header; the file is a new one under a
-/// generated name, or `overwrite` (a file name in `saves/`, which the caller has asked about).
-#[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub struct SaveMatch {
-    pub description: String,
-    pub overwrite: Option<String>,
-}
-
-/// Load a save: from the front end or from a running match (which is left only once the save is
-/// known to load).
-#[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub struct LoadMatch {
-    pub path: PathBuf,
-}
-
-/// Why Save is not allowed (V7). `Display` is the reason the menu shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SaveBlock {
-    NotInMatch,
-    Networked,
-    Observer,
-    /// A replay playback, a bench or a link that keeps no journal.
-    NoJournal,
-    Mission,
-    MissionDisabled,
-    MissionWait,
-    Cutscene,
-    Movie,
-    /// A computer player that cannot be saved (yet); the seat is named.
-    Controller(PlayerId),
-    /// A generated map, or one started from the editor, has no file to name.
-    NoMapFile,
-    /// A seat is under the MCP bridge: its orders do not pass through the link's in-flight list.
-    McpSeat,
-    NoSaveFolder,
-}
-
-impl std::fmt::Display for SaveBlock {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SaveBlock::NotInMatch => write!(f, "There is no match to save"),
-            SaveBlock::Networked => write!(f, "A networked game cannot be saved"),
-            SaveBlock::Observer => write!(f, "A game watched as an observer cannot be saved"),
-            SaveBlock::NoJournal => write!(f, "This game keeps no record of its orders (a replay or test session) and cannot be saved"),
-            SaveBlock::Mission => write!(f, "The mission cannot be saved at this point"),
-            SaveBlock::MissionDisabled => write!(f, "The mission script has disabled saving"),
-            SaveBlock::MissionWait => write!(f, "Finish the mission's current message or input prompt before saving"),
-            SaveBlock::Cutscene => write!(f, "A game cannot be saved while a cutscene plays"),
-            SaveBlock::Movie => write!(f, "A game cannot be saved while a movie plays"),
-            SaveBlock::Controller(seat) => write!(f, "The computer player of seat {} cannot be saved yet", seat.0),
-            SaveBlock::NoMapFile => write!(f, "This match needs a map file or a reproducible map seed before it can be saved"),
-            SaveBlock::McpSeat => write!(f, "A game with a seat under the MCP bridge cannot be saved"),
-            SaveBlock::NoSaveFolder => write!(f, "No folder for saves is known on this machine"),
-        }
-    }
-}
-
-/// The answer to a [`SaveMatch`].
-#[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub enum SaveOutcome {
-    Saved { path: PathBuf, tick: u64 },
-    NotAllowed(SaveBlock),
-    /// The container or the disk refused.
-    Refused(SaveError),
-}
-
-/// The answer to a [`LoadMatch`].
-#[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub enum LoadOutcome {
-    /// The match is running from the save. `left_out` names what of the client's record could not be read.
-    Loaded { path: PathBuf, tick: u64, left_out: Vec<String> },
-    /// The file cannot be loaded here; `reason` is the container's message. A running match is still running.
-    Refused { path: PathBuf, reason: String },
-}
-
-/// Whether Save is allowed now (V7), refreshed every frame from cheap state.
-#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
-pub struct SaveAvailability(pub Option<SaveBlock>);
 
 /// Where saves go; `None` is `saves/` in the user data directory.
 #[derive(Resource, Debug, Clone, Default)]
@@ -201,9 +129,9 @@ pub(crate) struct Env<'w> {
     mission_launch: Option<Res<'w, MissionLaunch>>,
     mission_handle: Option<Res<'w, MissionHandle>>,
     campaigns: Option<Res<'w, crate::frontend::campaign::Campaigns>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
-    authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
-    cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
+    authoring: Option<Res<'w, crate::shared::run::AuthoringRun>>,
+    cine: Option<Res<'w, crate::shared::run::CineractiveState>>,
     movies: Option<Res<'w, crate::media::Movies>>,
     mounted: Option<Res<'w, Mounted>>,
     map_files: Option<Res<'w, MapFiles>>,
@@ -216,7 +144,7 @@ impl Env<'_> {
     /// Why this install cannot load a save with this header, judged as a load judges it
     /// ([`header_check`]) without reading the rest of the file (UI-56's list greys these out). `cache`
     /// keeps what was read of each map file, so a list reads and hashes a map once, not once per save.
-    pub(crate) fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
+    fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
         if let Some(e) = header.refusal(None) {
             return Some(e.to_string());
         }
@@ -232,10 +160,10 @@ impl Env<'_> {
         }
     }
 
-    pub(crate) fn dir(&self) -> Option<PathBuf> {
+    fn dir(&self) -> Option<PathBuf> {
         match self.dir.as_deref().and_then(|d| d.0.clone()) {
             Some(d) => Some(d),
-            None => crate::platform::data_dir().map(|d| d.join("saves")),
+            None => crate::shared::user_dirs::data_dir().map(|d| d.join("saves")),
         }
     }
 
@@ -347,6 +275,42 @@ fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>) {
 fn refresh_availability(link: Option<Res<SimLink>>, env: Env<'_>, mut out: ResMut<SaveAvailability>) {
     let block = env.block(link.as_deref());
     out.set_if_neq(SaveAvailability(block));
+}
+
+/// Reads the saves folder: every file listed, newest first, the ones this build cannot load with their
+/// reasons; and what went wrong with the folder itself, if anything. Without content no save loads.
+fn read_saves(env: &Env<'_>, screen: Option<&ScreenData>) -> SavesListed {
+    let Some(dir) = env.dir() else { return SavesListed { saves: Vec::new(), error: None } };
+    let (listed, error) = match container::store::list(&dir, None) {
+        Ok(l) => (l, None),
+        Err(e) => (Vec::new(), Some(format!("{}: {e}", tr("The saves folder cannot be read")))),
+    };
+    let mut maps = MapCache::new();
+    let mut saves: Vec<ListedSave> = listed
+        .into_iter()
+        .map(|l| match l.outcome {
+            Ok(h) => {
+                let refusal = match screen {
+                    Some(screen) => env.header_refusal(screen, &h, &mut maps),
+                    None => Some(tr("no game content is loaded")),
+                };
+                ListedSave { file_name: l.file_name, path: l.path, header: Some(h), refusal }
+            }
+            Err(e) => ListedSave { file_name: l.file_name, path: l.path, header: None, refusal: Some(e.to_string()) },
+        })
+        .collect();
+    saves.sort_by(|x, y| {
+        let (a, b) = (x.header.as_ref().map(|h| h.made_at), y.header.as_ref().map(|h| h.made_at));
+        b.cmp(&a).then_with(|| x.file_name.cmp(&y.file_name))
+    });
+    SavesListed { saves, error }
+}
+
+/// The Save and Load screens' list, in the frame they ask for it.
+fn list_saves(mut requests: MessageReader<ListSaves>, env: Env<'_>, screen: Option<Res<ScreenData>>, mut listed: MessageWriter<SavesListed>) {
+    if requests.read().count() > 0 {
+        listed.write(read_saves(&env, screen.as_deref()));
+    }
 }
 
 fn install_id(env: &Env<'_>) -> (String, String) {
@@ -496,7 +460,7 @@ fn setup_of(header: &container::Header, map: &Arc<sta_content::MapDef>, content:
 }
 
 /// What a header's map file says: read once, then compared with each header that names it.
-pub(crate) struct MapFacts {
+struct MapFacts {
     map: Arc<sta_content::MapDef>,
     hash: u64,
     content: Arc<sta_content::ContentDb>,
@@ -504,7 +468,7 @@ pub(crate) struct MapFacts {
 
 /// Per list: the map files already read, by the path a header names and the tech level whose
 /// tree the content carries (an error is the reason the map cannot be used).
-pub(crate) type MapCache = std::collections::HashMap<(GameKind, String, u32), Result<Arc<MapFacts>, String>>;
+type MapCache = std::collections::HashMap<(GameKind, String, u32), Result<Arc<MapFacts>, String>>;
 
 /// The map a header names: present in the registry and readable by the exact path, with its hash and
 /// the content it runs on. The one place both a load and the list read a map.
@@ -738,6 +702,7 @@ fn request_load(
         }
         start.write(start_game.clone());
     }
+    commands.insert_resource(LoadPending);
     commands.insert_resource(PendingLoad {
         path,
         start: start_game,
@@ -802,6 +767,7 @@ fn expire_pending(
     notices.write(Notice::new(Severity::Bad, format!("Cannot load: {why}")));
     out.write(LoadOutcome::Refused { path: p.path.clone(), reason: why.to_owned() });
     commands.remove_resource::<PendingLoad>();
+    commands.remove_resource::<LoadPending>();
 }
 
 #[derive(SystemParam)]
@@ -836,6 +802,7 @@ fn finish_pending_load(
         return;
     }
     commands.remove_resource::<PendingLoad>();
+    commands.remove_resource::<LoadPending>();
     let Some(p) = pending.prepared.lock().ok().and_then(|mut g| g.take()) else { return };
     r.mining.write(crate::render::mining::MiningRestore(p.sim.active_mining_effects()));
     link.restore(Restored { sim: p.sim, replay: p.replay, controllers: p.controllers, in_flight: p.in_flight.commands, next_seq: p.in_flight.next_seq });
@@ -872,23 +839,26 @@ impl Plugin for SavePlugin {
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
+            .add_message::<ListSaves>()
+            .add_message::<SavesListed>()
             .add_message::<crate::render::mining::MiningRestore>()
             .add_message::<Notice>()
             .add_message::<LeaveMatch>()
             .add_message::<StartGame>()
             .init_resource::<SaveAvailability>()
             .add_systems(OnEnter(AppState::FrontEnd), clear_match_state)
+            .add_systems(Update, list_saves.in_set(SavesRead))
             .add_systems(
                 Update,
                 (
                     cache_facts,
                     // After the fog's update (Render): its memory is of the tick being saved.
-                    refresh_availability,
-                    save_match,
-                    request_load,
-                    begin_pending_load.run_if(in_state(AppState::FrontEnd)),
-                    expire_pending,
-                    finish_pending_load,
+                    refresh_availability.in_set(UiStep::SavePath),
+                    save_match.in_set(UiStep::SavePath),
+                    request_load.in_set(UiStep::SavePath),
+                    begin_pending_load.in_set(UiStep::SavePath).run_if(in_state(AppState::FrontEnd)),
+                    expire_pending.in_set(UiStep::SavePath),
+                    finish_pending_load.in_set(UiStep::SavePath),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

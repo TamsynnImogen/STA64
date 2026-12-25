@@ -110,6 +110,7 @@ fn a_yard_builds_in_the_scaled_time() {
         if tick == 10 {
             let row = out.view.producer_rows.iter().find(|row| row.id == yard).and_then(|row| row.building);
             assert_eq!(row.map(|[_, of]| of), Some(300));
+            assert_eq!(out.view.attrs.build_time_factor, Some(0.5), "the view carries the match's factor");
         }
         if out.events.iter().any(|e| matches!(e, SimEvent::Built { builder, .. } if *builder == yard)) {
             built = Some(tick);
@@ -118,4 +119,18 @@ fn a_yard_builds_in_the_scaled_time() {
     }
     let built = built.expect("the yard finished the ship");
     assert!((299..=301).contains(&built), "finished after {built} ticks");
+}
+
+/// A match at the default modifier carries no factor in the view.
+#[test]
+fn the_view_carries_no_factor_at_the_default() {
+    let db = content(Profile::Fo4);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::clone(&db),
+        players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    assert_eq!(sim.step(&[]).view.attrs.build_time_factor, None);
 }

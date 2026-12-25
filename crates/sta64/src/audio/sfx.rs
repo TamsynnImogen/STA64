@@ -13,7 +13,8 @@
 //! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
 //! - `Replaced` by a fusion (Armada II family): the fusing weapon's `offSound` at the fused ship, once
 //!   ([`fusion_off_sound`]).
-//! - `Hit`: an authored ordnance or impact cue ([`impact_cue`]), falling back to shield or hull damage.
+//! - `Hit`: the ordnance's `hitSound` and the impact explosion's `explSound`, each where it plays ([`impact_cues`]),
+//!   falling back to shield or hull damage when the hit has no authored cue.
 //! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
 //!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
 //!   after `shockwaveDelay` (`ring_sound`; under every look).
@@ -39,7 +40,7 @@ use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Vec3 as SimVec3};
 
 use super::play_sounds;
 use crate::app::GameSet;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, PlaySound, SimLink, SimMsg};
 
 /// Sound names the sim events do not carry themselves.
@@ -66,7 +67,7 @@ impl Default for SfxNames {
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct SfxConfig {
     pub names: SfxNames,
-    /// Beyond this distance from the camera (map units) a sound is not started.
+    /// Beyond this distance from the listener (map units) a sound is not heard ([`Hearing`]).
     pub max_distance: f32,
     /// Most voices started in any [`SfxConfig::window`] seconds.
     pub max_voices: usize,
@@ -125,6 +126,9 @@ fn forget_units(mut st: ResMut<SfxState>) {
 #[derive(Resource, Default)]
 struct SfxState {
     limiter: VoiceLimiter,
+    /// The sounds that start muted, counted apart: they take no voice from one that is heard (the original's sound
+    /// system plays the loudest first, static).
+    muted: VoiceLimiter,
     /// Last known position, definition and owner of every unit seen, for events
     /// whose unit is already gone from the view.
     seen: HashMap<EntityId, (SimVec3, ContentKey, PlayerId)>,
@@ -147,16 +151,110 @@ impl Plugin for SfxPlugin {
             .init_resource::<SfxState>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)
-            .add_systems(Update, run_sfx.in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, run_sfx.in_set(GameSet::Audio).in_set(crate::app::AudioStep::Play)
+                // An event's sound is asked for before the voice that comments on it.
+                .before_weak(super::voices::VoiceRun).before(play_sounds));
     }
 }
 
 /// Map-space position of the camera (the renderer mirrors Z).
-fn camera_map_pos(cam: &Query<&GlobalTransform, crate::map::MainCamera>) -> Option<Vec3> {
+pub(super) fn camera_map_pos(cam: &Query<&GlobalTransform, crate::shared::camera::MainCamera>) -> Option<Vec3> {
     cam.iter().next().map(|t| {
         let p = t.translation();
         Vec3::new(p.x, p.y, -p.z)
     })
+}
+
+/// What the local player sees, for who hears a sound: the player's own units, but not one with `clearsFog = 0` that the
+/// player does not see (Fleet Operations hooks and executable, static), and those in the player's visible list; with no
+/// fog data or no local player, everything.
+pub(super) struct Sight {
+    visible: Option<HashSet<EntityId>>,
+    me: Option<PlayerId>,
+    /// Own objects out of the player's sight.
+    unseen: HashSet<EntityId>,
+}
+
+impl Sight {
+    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, reveal: bool) -> Self {
+        let visible: Option<HashSet<EntityId>> = me.filter(|_| !view.visibility.is_empty()).map(|p| crate::engine::presentation::drawn_units(view, Some(p), reveal).into_iter().map(|u| u.id).collect());
+        let unseen = visible.as_ref().map_or_else(HashSet::new, |visible| {
+            view.units.iter()
+                .filter(|u| Some(u.owner) == me && !visible.contains(&u.id) && content.unit(u.def).is_some_and(|d| !d.clears_fog))
+                .map(|u| u.id)
+                .collect()
+        });
+        Sight { visible, me, unseen }
+    }
+
+    pub(super) fn sees(&self, id: EntityId, owner: PlayerId) -> bool {
+        match (&self.visible, self.me) {
+            (Some(v), Some(p)) => v.contains(&id) || owner == p && !self.unseen.contains(&id),
+            _ => true,
+        }
+    }
+}
+
+/// Which objects' sounds the local player hears: those of objects in sight, wherever the camera looks, within reach of
+/// the listener (sight, camera direction and the silence far away: measured in Roots; the rest of the Armada II family by
+/// the same per-frame rule, static).
+pub(super) struct Hearing {
+    sight: Sight,
+    ear: Option<Vec3>,
+    reach: f32,
+}
+
+impl Hearing {
+    /// `eye`: the camera; `max_distance`: `maximumDistance3D`. Fleet Operations 3.x has no silence far away: its sound
+    /// system holds the level of the maximum distance beyond it (its documented model, inferred).
+    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, camera: &super::CameraView, eye: Option<Vec3>, max_distance: f32) -> Self {
+        let profile = content.profile();
+        Hearing {
+            sight: Sight::new(view, content, me, crate::render::units::cinematic_reveal(camera.cine.as_deref())),
+            ear: eye.map(|e| Vec3::new(e.x, super::mixer::listener_height(Some(profile), e.y, camera.is_normal()), e.z)),
+            reach: if profile == sta_content::Profile::Fo3 { f32::INFINITY } else { max_distance },
+        }
+    }
+
+    /// The distance from the listener; 0 without a camera.
+    pub(super) fn distance(&self, at: &SimVec3) -> f32 {
+        self.ear.map_or(0.0, |e| Vec3::from(at.to_f32()).distance(e))
+    }
+
+    pub(super) fn in_reach(&self, at: &SimVec3) -> bool {
+        self.distance(at) <= self.reach
+    }
+
+    pub(super) fn sees(&self, id: EntityId, owner: PlayerId) -> bool {
+        self.sight.sees(id, owner)
+    }
+
+    pub(super) fn hears(&self, id: EntityId, owner: PlayerId, at: &SimVec3) -> bool {
+        self.sees(id, owner) && self.in_reach(at)
+    }
+}
+
+/// Whether an object's sound that is not heard starts and plays on all the same, muted: the Fleet Operations hooks check
+/// sight each frame only; stock Armada II starts none then and ends a running one (both read, static). Armada I and
+/// Native keep STA64's rule: none starts.
+pub(super) fn plays_on_unheard(profile: sta_content::Profile) -> bool {
+    profile.has_fo_hook()
+}
+
+/// One sound wanted this frame.
+struct Want {
+    name: String,
+    at: SimVec3,
+    /// The object it is attached to.
+    of: Option<EntityId>,
+    /// Whether the player sees that object.
+    seen: bool,
+}
+
+impl Want {
+    fn placed(name: String, at: SimVec3) -> Self {
+        Want { name, at, of: None, seen: true }
+    }
 }
 
 /// The sound of the shockwave ring `explosion` makes, and the seconds after the explosion it is made: the ring
@@ -170,8 +268,6 @@ fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef
     (radius > explosion.minimum().to_f32()).then(|| (explosion.delay().to_f32(), name.to_owned()))
 }
 
-/// The sound a special weapon's hit plays at what it hits: its ordnance's `hitSound`. Only the special ordnance classes
-/// play it, from their own hit; the plain ordnance hit never does (read from the executables, static, every engine).
 /// The `offSound` of the fusing weapon of `old` whose fused class is `new` (Armada II family; read from the
 /// executables, static): a fusion plays it once the fused ship is built and its parts are gone, at the new ship.
 /// A fusion that breaks up before that plays nothing, and no other replacement plays it.
@@ -180,7 +276,7 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
         return None;
     }
     old.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| {
-        w.class.0 == "fusingweapon"
+        w.launcher_in(&["fusingweapon"])
             && (w.stock_object.as_deref().is_some_and(|fused| fused.eq_ignore_ascii_case(&new.odf))
                 || matches!(&w.federation, Some(sta_content::def::FederationWeaponDef::Integrate { combined, .. })
                     if combined.eq_ignore_ascii_case(&new.odf)))
@@ -189,30 +285,53 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
     .filter(|name| !name.trim().is_empty())
 }
 
-/// Pick one immediate cue. The guide (Ordnance, p. 276) and FO mod feedback support
-/// explicit hitSound on ordinary phasers and photons (#2376). Keep the special-only
-/// rule elsewhere. A beam's explosion audio is scheduled by BeamImpactBuilt.
-fn impact_cue<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Option<(&'a str, &'static str)> {
-    let hit = gun.sounds.hit.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
-    if let Some(name) = hit
-        && (gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true))
-    {
-        return Some((name, "special hitSound"));
-    }
+/// Whether `gun`'s hit plays its ordnance's `hitSound` outside the Armada II family: a special weapon's does, in Armada I
+/// and Native (INTERIM for Armada I: not measured).
+fn special_plays_hit_sound(gun: &sta_content::WeaponDef) -> bool {
+    gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true)
+}
+
+/// The immediate cues of one hit, each with why it plays (for the debug log); none when a beam's impact explosion
+/// will sound from its draw event (`BeamImpactBuilt`) instead.
+///
+/// Armada II family: the ordnance's `hitSound` plays on every hit, whatever its class, on shields and hull; a beam's
+/// lands when the beam ends, which is when its `Hit` comes. A torpedo's impact explosion, when one is built
+/// (`explosionHit` on a hull hit, `explosionShieldHit` on a shield hit when it names an existing explosion), plays its
+/// own `explSound` as well: two cues, neither standing in for the other (stock Armada II and Roots: measured, bench
+/// 2026-12-23; FO 3.x and FO4 Evolution: INTERIM, inferred from the same engine and hook, not measured). A drawn beam's
+/// hull explosion sounds when its update builds it (`BeamImpactBuilt`).
+///
+/// Armada I and Native: one cue, a special weapon's `hitSound`, else the impact explosion's `explSound` (not measured).
+///
+/// A hit with no authored cue at all plays `fallback`.
+fn impact_cues<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Vec<(&'a str, &'static str)> {
+    let named = |n: Option<&'a str>| n.map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
+    let hit = named(gun.sounds.hit.as_deref());
+    let explosion_sound = |key: Option<&'a str>| {
+        key.and_then(|key| db.explosions().explosion(key)).and_then(|x| x.sound.as_deref()).map(str::trim).filter(|n| !n.is_empty())
+    };
     let beam = gun.kind == sta_content::WeaponKind::Beam;
-    let ordinary = db.profile().has_fo_hook() && matches!(gun.class.0.as_str(), "phaser" | "photontorpedo");
-    if !beam || ordinary {
-        let impact = if beam { gun.hull_impact.as_deref() } else { gun.impact_explosion(raised) };
-        if let Some(name) = impact.and_then(|key| db.explosions().explosion(key))
-            .and_then(|x| x.sound.as_deref()).map(str::trim).filter(|n| !n.is_empty())
-        {
-            return (!beam).then_some((name, "impact explSound"));
+    let mut cues = Vec::new();
+    if db.profile().is_armada2() {
+        if let Some(name) = hit {
+            cues.push((name, "ordnance hitSound"));
         }
+        if beam {
+            if cues.is_empty() && explosion_sound(gun.hull_impact.as_deref()).is_some() {
+                return cues;
+            }
+        } else if let Some(name) = explosion_sound(gun.impact_explosion(raised)) {
+            cues.push((name, "impact explSound"));
+        }
+    } else if let Some(name) = hit.filter(|_| special_plays_hit_sound(gun)) {
+        cues.push((name, "special hitSound"));
+    } else if let Some(name) = explosion_sound(gun.impact_explosion(raised)).filter(|_| !beam) {
+        cues.push((name, "impact explSound"));
     }
-    if ordinary && let Some(name) = hit {
-        return Some((name, "ordnance hitSound"));
+    if cues.is_empty() {
+        cues.push((fallback, if hit.is_some() { "profile fallback" } else { "no authored cue" }));
     }
-    Some((fallback, if hit.is_some() { "class/profile fallback" } else { "no authored cue" }))
+    cues
 }
 
 /// The sound a unit's destruction plays: its fireball's `explSound`. A self-destruct spawns the unit's `selfDestruct`
@@ -240,13 +359,13 @@ fn run_sfx(
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
     cfg: Res<SfxConfig>,
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
     (mut mining, mut beam_impacts, hit_shields, deaths): SfxShotInputs,
     mut st: ResMut<SfxState>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: super::CameraView,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
-    movies: Option<Res<crate::media::Movies>>,
+    movies: Option<Res<crate::shared::movies::MoviesPlaying>>,
     mut out: MessageWriter<PlaySound>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
@@ -254,8 +373,9 @@ fn run_sfx(
     // The advisor lines ("construction complete") are speech: dropped, not replayed, while a
     // cutscene runs, a script's message or music plays or a movie plays. Weapons, hits and
     // explosions are sound effects and play on.
-    let reveal = crate::render::units::cinematic_reveal(cine.as_deref());
-    let cutscene = crate::ui::presentation::event_voices_silenced(crate::ui::presentation::cutscene_running(cine), script_sounds.as_deref(), movies.as_deref());
+    let reveal = crate::render::units::cinematic_reveal(camera.cine.as_deref());
+    let running = camera.cine.as_deref().is_some_and(|c| c.on);
+    let cutscene = crate::ui::presentation::event_voices_silenced(running, script_sounds.as_deref(), movies.as_deref());
     let (Some(link), Some(content)) = (link, content) else {
         msgs.clear();
         mining.clear();
@@ -270,16 +390,16 @@ fn run_sfx(
     let db = &content.0;
     let me = local.and_then(|l| l.0);
     let view = link.curr();
-    let visible: Option<HashSet<EntityId>> =
-        me.filter(|_| !view.visibility.is_empty()).map(|p| crate::engine::presentation::drawn_units(view, Some(p), reveal).into_iter().map(|u| u.id).collect());
-    // Heard when the unit is the player's own or in the player's visible list; with no
-    // fog data or no local player, everything is.
-    let sees = |id: EntityId, owner: PlayerId| match (&visible, me) {
-        (Some(v), Some(p)) => v.contains(&id) || owner == p,
-        _ => true,
+    let hearing = Hearing::new(view, db, me, &camera, camera_map_pos(&cam), cfg.max_distance);
+    let sees = |id: EntityId, owner: PlayerId| hearing.sees(id, owner);
+    let plays_on = plays_on_unheard(db.profile());
+    // A sound of the object `id`, dropped here only where one that is not seen does not start.
+    let of = |id: EntityId, owner: PlayerId, name: String, at: SimVec3| {
+        let seen = sees(id, owner);
+        (seen || plays_on).then_some(Want { name, at, of: Some(id), seen })
     };
 
-    let mut want: Vec<(String, SimVec3)> = Vec::new();
+    let mut want: Vec<Want> = Vec::new();
     let mut rings: Vec<(f32, String, SimVec3)> = Vec::new();
     let mut promoted = false;
     let mut fused: HashSet<EntityId> = HashSet::new();
@@ -290,25 +410,21 @@ fn run_sfx(
                 // must not multiply the gain of the non-spatial cue (STA64 mixer policy).
                 promoted = true;
                 // The clean Fleet Ops hook plays its promotion cue for the local team (static).
-                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui });
+                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None });
             }
             SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
                     continue;
                 };
-                if sees(*shooter, owner) {
-                    want.push((name, pos));
-                }
+                want.extend(of(*shooter, owner, name, pos));
             }
             // A cloak's `fireSound` as the engage is accepted and its `offSound` as a disengage
             // starts (read from the executable, static), at the craft.
             SimEvent::CloakStarted { id, on, weapon, .. } => {
                 let Some(&(pos, _, owner)) = st.seen.get(id) else { continue };
                 let name = db.weapon(*weapon).and_then(|w| if *on { w.fire_sound.clone() } else { w.raw.str("offSound").map(str::to_owned) });
-                if let Some(name) = name.filter(|n| !n.trim().is_empty())
-                    && sees(*id, owner)
-                {
-                    want.push((name, pos));
+                if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
+                    want.extend(of(*id, owner, name, pos));
                 }
             }
             // A fusion's parts each report the fused ship; its sound plays once.
@@ -319,10 +435,9 @@ fn run_sfx(
                 }
                 if let (Some(old_def), Some(new_def)) = (db.unit(old_def), db.unit(new_def))
                     && let Some(name) = fusion_off_sound(db, old_def, new_def)
-                    && sees(*new, owner)
                 {
                     fused.insert(*new);
-                    want.push((name, pos));
+                    want.extend(of(*new, owner, name, pos));
                 }
             }
             SimEvent::GroundImpact { weapon, at } => {
@@ -335,9 +450,11 @@ fn run_sfx(
                     .and_then(|ground| db.explosions().explosion(&ground.explosion))
                     .and_then(|definition| definition.sound.clone())
                 {
-                    want.push((sound, *at));
+                    want.push(Want::placed(sound, *at));
                 }
             }
+            // An explosion ring's hit names no weapon and has no sound of its own; the explosion has.
+            SimEvent::Hit { weapon, .. } if *weapon == sta_sim::ContentKey::NONE => {}
             SimEvent::Hit { target, by, weapon, shield, at, .. } => {
                 // The impact explosion's sound goes with the explosion: a torpedo's at its hit, by the shields right
                 // after it (`HitShields`; Roots: a class whose hit effects see full shields takes the shield one); a
@@ -349,18 +466,16 @@ fn run_sfx(
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
                     let gun = db.weapon(*weapon);
-                    let cue = match gun {
-                        Some(w) => impact_cue(db, w, raised, name),
-                        None => Some((name.as_str(), "unknown weapon")),
+                    let cues = match gun {
+                        Some(w) => impact_cues(db, w, raised, name),
+                        None => vec![(name.as_str(), "unknown weapon")],
                     };
-                    debug!("impact source={by:?} unit={:?} target={target:?} shield_damage={} shields_after={raised} weapon={:?} launcher={:?} ordnance={:?} class={:?} hitSound={:?} explosion={:?} cue={:?}",
+                    debug!("impact source={by:?} unit={:?} target={target:?} shield_damage={} shields_after={raised} weapon={:?} launcher={:?} ordnance={:?} class={:?} hitSound={:?} explosion={:?} cues={:?}",
                         st.seen.get(by).and_then(|s| db.unit(s.1)).map(|u| &u.odf), *shield > Fixed::ZERO,
                         gun.map(|w| &w.odf), gun.and_then(|w| w.raw.class_label()), gun.and_then(|w| w.raw.str("ordName")),
                         gun.map(|w| &w.class), gun.and_then(|w| w.sounds.hit_source.as_ref()),
-                        gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cue);
-                    if let Some((sound, _)) = cue {
-                        want.push((sound.to_owned(), *at));
-                    }
+                        gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cues);
+                    want.extend(cues.into_iter().map(|(sound, _)| Want::placed(sound.to_owned(), *at)));
                     if let Some(gun) = db.weapon(*weapon).filter(|_| !beam)
                         && let Some(impact) = gun.impact_explosion(raised)
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.impact_radius()))
@@ -390,19 +505,16 @@ fn run_sfx(
                 debug!("destruction id={id:?} unit={} by={by:?} cause={cause:?} self_destruct={} fireball={:?} explSound={cue:?}",
                     unit.odf, blast.is_some(), unit.fx.explosion);
                 if let Some(name) = cue {
-                    want.push((name, pos));
+                    want.push(Want::placed(name, pos));
                 }
             }
-            // #1481: an Armada I gate's own sound as it opens or closes, at the gate; none when its
+            // #1481: a gate's own sound as it opens or closes, at the gate (Armada I and the Armada II family); none when its
             // definition names none.
             SimEvent::WormholeOpening { gate } | SimEvent::WormholeClosing { gate } => {
                 let Some(&(pos, def, owner)) = st.seen.get(gate) else { continue };
                 let key = if matches!(ev, SimEvent::WormholeOpening { .. }) { "openSound" } else { "closeSound" };
-                if let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty())
-                    && sees(*gate, owner)
-                {
-                    want.push((name.to_owned(), pos));
-                }
+                let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty()) else { continue };
+                want.extend(of(*gate, owner, name.to_owned(), pos));
             }
             SimEvent::Built { .. } if cutscene || db.profile().is_armada2() => {}
             SimEvent::Built { id, .. } => {
@@ -415,14 +527,14 @@ fn run_sfx(
                 let Some(def) = db.unit(def) else { continue };
                 let facility = sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Station;
                 let names = &cfg.names;
-                want.push((if facility { names.built_facility.clone() } else { names.built_ship.clone() }, pos));
+                want.push(Want::placed(if facility { names.built_facility.clone() } else { names.built_ship.clone() }, pos));
             }
             _ => {}
         }
     }
     // The stock warp sounds: the look is the Stock look and the content's profile plays them (`warp_sfx`).
     let play_warp = super::warp_sfx::profile_plays(db.profile()) && crate::render::fx::warp_flash::stock_warp(profile.as_deref(), effects.as_deref());
-    want.extend(st.warp.wanted(view, play_warp, &sees));
+    want.extend(st.warp.wanted(view, play_warp, &sees).into_iter().map(|(name, at)| Want::placed(name, at)));
     for built in beam_impacts.read() {
         let Some(&(_, _, owner)) = st.seen.get(&built.target) else { continue };
         let at = built.at;
@@ -432,7 +544,7 @@ fn run_sfx(
         let Some(gun) = db.weapon(built.weapon) else { continue };
         let Some(definition) = gun.hull_impact.as_deref().and_then(|name| db.explosions().explosion(name)) else { continue };
         if let Some(sound) = definition.sound.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            want.push((sound.to_owned(), at));
+            want.push(Want::placed(sound.to_owned(), at));
         }
         if let Some((delay, ring)) = ring_sound(db, definition, gun.impact_radius()) {
             rings.push((delay, ring, at));
@@ -440,27 +552,29 @@ fn run_sfx(
     }
     for shot in mining.read() {
         let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(&shot.shooter), db.weapon(shot.weapon).and_then(|w| w.fire_sound.clone())) else { continue };
-        if sees(shot.shooter, owner) {
-            want.push((name, pos));
-        }
+        want.extend(of(shot.shooter, owner, name, pos));
     }
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     st.rings.extend(rings.into_iter().map(|(delay, name, at)| (now + f64::from(delay), name, at)));
     let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut st.rings).into_iter().partition(|r| r.0 <= now);
     st.rings = waiting;
-    want.extend(due.into_iter().map(|(_, name, at)| (name, at)));
+    want.extend(due.into_iter().map(|(_, name, at)| Want::placed(name, at)));
     if want.is_empty() {
         return;
     }
     // Nearest first: the voice budget goes to what the player is closest to.
-    let cam_pos = camera_map_pos(&cam);
-    let dist = |p: &SimVec3| cam_pos.map_or(0.0, |c| Vec3::from(p.to_f32()).distance(c));
-    want.sort_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1)));
-    for (name, at) in want {
-        if dist(&at) > cfg.max_distance || !st.limiter.admit(now, &name, &cfg) {
+    want.sort_by(|a, b| hearing.distance(&a.at).total_cmp(&hearing.distance(&b.at)));
+    let attached = db.profile().is_armada2();
+    for w in want {
+        let heard = w.seen && hearing.in_reach(&w.at);
+        let of = w.of.filter(|_| attached);
+        if !heard && !(plays_on && of.is_some()) {
             continue;
         }
-        out.write(PlaySound { name, at: Some(at), bus: Bus::Sfx });
+        let voices = if heard { &mut st.limiter } else { &mut st.muted };
+        if voices.admit(now, &w.name, &cfg) {
+            out.write(PlaySound { name: w.name, at: Some(w.at), bus: Bus::Sfx, source: of.map(|id| crate::sim_link::SoundSource { id, heard }) });
+        }
     }
     // The unit table only needs what events can still ask about.
     if st.seen.len() > 4096 {
@@ -469,6 +583,8 @@ fn run_sfx(
 }
 
 #[cfg(test)]
+// The ticks an object is seen on are often one range.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::super::{AudioPlugin, Call, CallLog, Mixer, NullAudio, Resolver, Sound, SoundResolver};
     use super::*;
@@ -483,6 +599,32 @@ mod tests {
     impl SoundResolver for Any {
         fn resolve(&mut self, name: &str) -> Option<Sound> {
             Some(Sound { name: name.to_owned(), sample_rate: 8000, frames: Arc::from(vec![[0.0, 0.0]]) })
+        }
+    }
+
+    /// An own object with `clearsFog = 0` out of the player's sight is silent; any other own object is heard, listed or not.
+    #[test]
+    fn an_own_object_the_player_does_not_see_is_silent_only_with_clears_fog_off() {
+        for clears in [true, false] {
+            let fake = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4);
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                let mut u = u.clone();
+                u.clears_fog = clears;
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let text = r#"{ units: [{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }"#;
+            let mut view = (*sta_sim::WorldSource::view(&ScriptedSource::from_json5(text, &db).unwrap())).clone();
+            view.visibility = vec![(PlayerId(0), vec![])];
+            let sees = |view: &sta_sim::WorldView, id| Sight::new(view, &db, Some(PlayerId(0)), false).sees(EntityId(id), PlayerId(0));
+            assert_eq!(sees(&view, 1), clears);
+            assert!(sees(&view, 2), "an own object that is gone: its last sound");
+            view.visibility = vec![(PlayerId(0), vec![EntityId(1)])];
+            assert!(sees(&view, 1), "in sight");
         }
     }
 
@@ -535,8 +677,10 @@ mod tests {
         for _ in 0..frames {
             app.update();
             for c in log.drain() {
-                if let Call::Play { name, bus, at } = c {
-                    all.push((name, bus, at));
+                match c {
+                    Call::Play { name, bus, at } => all.push((name, bus, at)),
+                    Call::PlayFrom { name, bus, at, .. } => all.push((name, bus, Some(at))),
+                    _ => {}
                 }
             }
         }
@@ -696,7 +840,8 @@ mod tests {
             for w in fake.weapons() {
                 b = b.weapon(w.clone());
             }
-            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "fusingweapon", sta_content::WeaponKind::Beam);
+            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "phaser", sta_content::WeaponKind::Beam);
+            fuse.launcher = sta_content::ClassLabel::new("fusingweapon");
             fuse.stock_object = Some(fused.to_owned());
             fuse.sounds.off = Some("fuse_off.wav".to_owned());
             b = b.weapon(fuse);
@@ -861,15 +1006,22 @@ mod tests {
         assert_eq!(n, SfxConfig::default().max_per_name);
     }
 
-    /// #1552: an Armada I gate sounds its definition's `openSound` and `closeSound` where it
-    /// stands, and nothing for a key it does not have.
+    /// #1552: an Armada I gate, and a Fleet Operations one (Roots) now that those games run the
+    /// stock gate cycle, sounds its definition's `openSound` and `closeSound` where it stands, and
+    /// nothing for a key it does not have.
     #[test]
     fn a_wormhole_gate_sounds_its_own_open_and_close_sounds() {
+        for profile in [sta_content::fake::db().profile(), sta_content::Profile::Fo4] {
+            gate_sounds_under(profile);
+        }
+    }
+
+    fn gate_sounds_under(profile: sta_content::Profile) {
         let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 0, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] }],
                       events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }, { at: 8, event: { WormholeClosing: { gate: 1 } } }] }"#;
         let gate = |keys: &str| {
             let db = sta_content::fake::db();
-            let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            let mut b = sta_content::ContentDb::builder().profile(profile).features(db.features().clone());
             for w in db.weapons() {
                 b = b.weapon(w.clone());
             }
@@ -884,9 +1036,248 @@ mod tests {
         };
         let at = Some([3.0, 0.0, 4.0]);
         let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\ncloseSound = \"fx_close\"\n"), tl, Some(PlayerId(0)));
-        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)]);
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)], "{profile:?}");
         let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\n"), tl, Some(PlayerId(0)));
-        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key");
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key ({profile:?})");
+    }
+
+    /// A gate (unit 1, another player's) and a cruiser (unit 2) of ours; the gate is in our visible list only on the
+    /// given ticks.
+    struct GateInSight(ScriptedSource, Vec<std::ops::Range<sta_sim::Tick>>);
+
+    impl sta_sim::WorldSource for GateInSight {
+        fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+            let mut out = self.0.step(commands);
+            out.view = self.view();
+            out
+        }
+
+        fn view(&self) -> Arc<sta_sim::WorldView> {
+            let mut view = self.0.view();
+            let mut ids = vec![EntityId(2)];
+            if self.1.iter().any(|r| r.contains(&view.tick)) {
+                ids.insert(0, EntityId(1));
+            }
+            Arc::make_mut(&mut view).visibility = vec![(PlayerId(0), ids)];
+            view
+        }
+    }
+
+    /// How the player hears a sound of an object.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Ear {
+        Heard,
+        Muted,
+        Ended,
+    }
+
+    /// What the mixer hears of a gate that opens on tick 2, seen on the ticks `seen`: each change, the start first.
+    fn gate_heard_changes(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>) -> Vec<Ear> {
+        gate_heard_in(profile, seen, eye, false)
+    }
+
+    /// [`gate_heard_changes`], in the tactical view when `tactical`.
+    fn gate_heard_in(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>, tactical: bool) -> Vec<Ear> {
+        let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 1, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] },
+                              { id: 2, def: "fx_cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }],
+                      events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }] }"#;
+        let mut b = sta_content::ContentDb::builder().profile(profile);
+        for u in sta_content::fake::db().units() {
+            let mut u = u.clone();
+            u.hardpoints.clear();
+            if u.odf == "fx_station" {
+                u.raw = Arc::new(sta_odf::resolve("gate.odf", &mut |_| Some("openSound = \"fx_open\"\n".to_owned())).unwrap());
+            }
+            b = b.unit(u);
+        }
+        let db = b.build().unwrap();
+        let source = GateInSight(ScriptedSource::from_json5(tl, &db).unwrap(), seen.to_vec());
+        let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+        if tactical {
+            app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
+        }
+        if let Some(eye) = eye {
+            app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
+        }
+        heard_changes(&mut app, &log, 1)
+    }
+
+    /// How the sounds of `unit` are heard over the next frames: each change, the start first.
+    fn heard_changes(app: &mut App, log: &CallLog, unit: u32) -> Vec<Ear> {
+        let ear = |heard| if heard { Ear::Heard } else { Ear::Muted };
+        let mut heard = Vec::new();
+        for _ in 0..60 {
+            app.update();
+            for c in log.drain() {
+                let now = match c {
+                    Call::PlayFrom { source, heard, .. } if source == unit => ear(heard),
+                    Call::SetSource { source, motion } if source == unit => ear(motion.heard),
+                    Call::StopSource { source } if source == unit => Ear::Ended,
+                    _ => continue,
+                };
+                if heard.last() != Some(&now) {
+                    heard.push(now);
+                }
+            }
+        }
+        heard
+    }
+
+    #[test]
+    fn a_gate_sound_is_cut_when_the_gate_is_lost_from_sight_and_comes_back_with_it() {
+        use sta_content::Profile;
+        const FAMILY: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+        for profile in FAMILY {
+            assert_eq!(gate_heard_changes(profile, &[0..10, 20..1000], None), [Ear::Heard, Ear::Muted, Ear::Heard], "{profile:?}: lost, then seen again");
+            assert_eq!(gate_heard_changes(profile, &[8..1000], None), [Ear::Muted, Ear::Heard], "{profile:?}: it starts muted and plays on");
+            assert_eq!(gate_heard_changes(profile, &[0..1000], None), [Ear::Heard], "{profile:?}: in sight throughout");
+        }
+        assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..10, 20..1000], None), [Ear::Heard, Ear::Ended], "stock: cut for good");
+        assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[8..1000], None), [], "stock starts none out of sight");
+        assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], None), [Ear::Heard]);
+    }
+
+    #[test]
+    fn a_gate_sound_needs_the_listener_near_but_the_camera_not_looking() {
+        use sta_content::Profile;
+        let max = SfxConfig::default().max_distance;
+        // A fresh camera looks along -Z; the gate stands behind it, then too far away.
+        assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], Some(Vec3::new(3.0, 0.0, -100.0))), [Ear::Heard]);
+        let far = Some(Vec3::new(3.0, 0.0, -max - 10.0));
+        assert_eq!(gate_heard_changes(Profile::Fo3, &[0..1000], far), [Ear::Heard], "3.x holds its level far away");
+        assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], far), [Ear::Muted]);
+        assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], far), []);
+    }
+
+    #[test]
+    fn a_gate_sound_is_heard_from_the_lowered_listener() {
+        use sta_content::Profile;
+        let max = SfxConfig::default().max_distance;
+        // High above the gate the camera is past the maximum distance and the lowered listener is not.
+        let above = Some(Vec3::new(3.0, max * 1.5, -4.0));
+        assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], above), [Ear::Heard]);
+        assert_eq!(gate_heard_in(Profile::Fo4, &[0..1000], above, true), [Ear::Muted], "the tactical view does not lower it");
+        assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], above), []);
+    }
+
+    /// A shot of another player's cruiser (unit 1) at tick 3, the shooter seen on the ticks `seen`; `until`: it is gone then.
+    fn enemy_shot(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], until: u32) -> (App, CallLog) {
+        let tl = format!(r#"{{ units: [{{ id: 1, def: "fx_cruiser", owner: 1, until: {until}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}, {{ at: 60, pos: {{ x: 0, y: 0, z: 120 }} }}] }},
+                              {{ id: 2, def: "fx_cruiser", owner: 0, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}],
+                      events: [{{ at: 3, event: {{ Fired: {{ shooter: 1, weapon: BEAM, hardpoint: 0, target: "None" }} }} }}] }}"#);
+        let db = fake_as(profile, |_| {});
+        let tl = tl.replace("BEAM", &db.key("fx_beam").unwrap().0.to_string());
+        let source = GateInSight(ScriptedSource::from_json5(&tl, &db).unwrap(), seen.to_vec());
+        scene_from(db, source, Some(PlayerId(0)))
+    }
+
+    #[test]
+    fn a_ship_s_own_sound_is_not_followed_into_the_fog() {
+        use sta_content::Profile;
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (mut app, log) = enemy_shot(profile, &[0..10, 20..1000], 1000);
+            assert_eq!(heard_changes(&mut app, &log, 1), [Ear::Heard, Ear::Muted, Ear::Heard], "{profile:?}");
+        }
+        let (mut app, log) = enemy_shot(Profile::Sta2Classic, &[0..10, 20..1000], 1000);
+        assert_eq!(heard_changes(&mut app, &log, 1), [Ear::Heard, Ear::Ended], "stock: cut for good");
+        // While it is muted nothing says where the ship goes.
+        let (mut app, log) = enemy_shot(Profile::Fo4, &[0..10], 1000);
+        let mut muted = Vec::new();
+        for _ in 0..60 {
+            app.update();
+            muted.extend(log.drain().into_iter().filter_map(|c| match c {
+                Call::SetSource { source: 1, motion } if !motion.heard => Some(motion),
+                _ => None,
+            }));
+        }
+        assert_eq!(muted.len(), 1, "{muted:?}");
+        assert_eq!(muted[0].velocity, [0.0; 3]);
+    }
+
+    #[test]
+    fn a_sound_ends_with_its_object() {
+        for profile in [sta_content::Profile::Fo4, sta_content::Profile::Sta2Classic] {
+            let (mut app, log) = enemy_shot(profile, &[0..1000], 12);
+            assert_eq!(heard_changes(&mut app, &log, 1), [Ear::Heard, Ear::Ended], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn an_object_out_of_sight_carries_no_ambient_loop_in_the_armada_two_family() {
+        use sta_content::Profile;
+        let loops = |profile, seen: &[std::ops::Range<sta_sim::Tick>]| {
+            let mut b = sta_content::ContentDb::builder().profile(profile);
+            for u in sta_content::fake::db().units() {
+                let mut u = u.clone();
+                u.hardpoints.clear();
+                u.sounds.ambient = (u.odf == "fx_station").then(|| "hum.wav".into());
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 1, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] },
+                                  { id: 2, def: "fx_cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }], events: [] }"#;
+            let source = GateInSight(ScriptedSource::from_json5(tl, &db).unwrap(), seen.to_vec());
+            let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+            if !app.is_plugin_added::<super::super::ambient::AmbientPlugin>() {
+                app.add_plugins(super::super::ambient::AmbientPlugin);
+            }
+            app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 100.0, 0.0)));
+            let mut n = 0;
+            for _ in 0..20 {
+                app.update();
+                n += log.drain().iter().filter(|c| matches!(c, Call::PlayLoop { .. })).count();
+            }
+            n
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!((loops(profile, &[]), loops(profile, &[0..1000])), (0, 1), "{profile:?}");
+        }
+        assert_eq!(loops(Profile::Sta1Classic, &[]), 1, "Armada I is not read: unchanged");
+    }
+
+    #[test]
+    fn sounds_nobody_hears_take_no_voice_from_one_that_is_heard() {
+        // Unseen ships close by fire more often than one name may sound; our own, farther off, fires last.
+        let shots = SfxConfig::default().max_per_name + 2;
+        let unseen: String = (0..shots).map(|i| format!(r#"{{ id: {}, def: "fx_cruiser", owner: 1, rails: [{{ at: 0, pos: {{ x: {i}, y: 0, z: 0 }} }}] }},"#, i + 10)).collect();
+        let fired: String = (0..shots).map(|i| format!(r#"{{ at: 3, event: {{ Fired: {{ shooter: {}, weapon: BEAM, hardpoint: 0, target: "None" }} }} }},"#, i + 10)).collect();
+        let tl = format!(r#"{{ units: [{unseen} {{ id: 2, def: "fx_cruiser", owner: 0, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 900 }} }}] }}],
+            events: [{fired} {{ at: 3, event: {{ Fired: {{ shooter: 2, weapon: BEAM, hardpoint: 0, target: "None" }} }} }}] }}"#);
+        let db = fake_as(sta_content::Profile::Fo4, |_| {});
+        let tl = tl.replace("BEAM", &db.key("fx_beam").unwrap().0.to_string());
+        let source = GateInSight(ScriptedSource::from_json5(&tl, &db).unwrap(), Vec::new());
+        let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::default()));
+        let mut played = Vec::new();
+        for _ in 0..20 {
+            app.update();
+            played.extend(log.drain().into_iter().filter_map(|c| if let Call::PlayFrom { source, heard, .. } = c { Some((source, heard)) } else { None }));
+        }
+        assert!(played.contains(&(2, true)), "{played:?}");
+        assert_eq!(played.iter().filter(|p| !p.1).count(), SfxConfig::default().max_per_name, "{played:?}");
+    }
+
+    #[test]
+    fn a_shot_s_sound_moves_with_the_shooter_in_the_armada_two_family() {
+        let tl = r#"{ units: [{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }, { at: 60, pos: { x: 0, y: 0, z: 120 } }] }],
+                      events: [{ at: 3, event: { Fired: { shooter: 1, weapon: BEAM, hardpoint: 0, target: "None" } } }] }"#;
+        for (profile, follows) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta2Classic, true), (sta_content::Profile::Sta1Classic, false)] {
+            let (mut app, log) = scene_in(fake_as(profile, |_| {}), tl, Some(PlayerId(0)));
+            let mut places = Vec::new();
+            for _ in 0..40 {
+                app.update();
+                places.extend(log.drain().into_iter().filter_map(|c| match c {
+                    Call::SetSource { source: 1, motion } => Some(motion),
+                    _ => None,
+                }));
+            }
+            assert_eq!(!places.is_empty(), follows, "{profile:?}");
+            if follows {
+                let (first, last) = (places[0], places[places.len() - 1]);
+                assert!(last.at[2] > first.at[2] + 5.0, "{first:?} {last:?}");
+                assert!(last.velocity[2] > 0.0 && last.heard, "{last:?}");
+            }
+        }
     }
 
     /// The fake content under `profile`, `tweak` applied to every weapon.
@@ -918,7 +1309,7 @@ mod tests {
         for stem in std::env::var("STA64_IMPACT_LAUNCHERS").unwrap().split(',') {
             let gun = db.weapon(db.key(stem.trim()).expect("launcher key")).expect("weapon");
             for raised in [true, false] {
-                let (cue, reason) = impact_cue(&db, gun, raised, "fallback").unwrap();
+                let (cue, reason) = impact_cues(&db, gun, raised, "fallback")[0];
                 assert_eq!(Some(cue), gun.sounds.hit.as_deref(), "{stem} {reason}");
                 let sound = bank.resolve(cue).expect("authored WAV");
                 assert!(!sound.frames.is_empty());
@@ -927,53 +1318,112 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ordinary_fo_phaser_and_photon_hits_reach_the_mixer_once() {
-        for profile in sta_content::Profile::ALL {
-            let db = fake_as(profile, |w| {
-                let beam = w.odf == "fx_beam";
-                w.class.0 = if beam { "phaser" } else { "photontorpedo" }.into();
-                w.sounds.hit = Some(if beam { " spark_hit.wav " } else { "blast_hit.wav" }.into());
-            });
-            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
-            let names: Vec<_> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
-            let expected = if profile.has_fo_hook() { ["spark_hit.wav", "blast_hit.wav"] } else { ["xhit_pulse1.wav", "xhit_pulse2.wav"] };
-            assert_eq!(names, expected, "{profile:?}");
-        }
+    /// The names of `impact_cues`.
+    fn cue_names<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool) -> Vec<&'a str> {
+        impact_cues(db, gun, raised, "default").into_iter().map(|c| c.0).collect()
     }
 
     #[test]
-    fn impact_explosions_keep_priority_and_beams_wait_for_the_draw_event() {
-        let db = fake_as(sta_content::Profile::FleetOps4, |_| {}).with_explosions(sta_content::ExplosionTable::from_parts(
-            [explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
-        let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
-        gun.class.0 = "photontorpedo".into();
-        gun.hull_impact = Some("burst".into());
-        gun.shield_impact = None;
-        for value in ["", " NULL "] {
-            gun.sounds.hit = Some(value.into());
-            assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "default");
-        }
-        gun.sounds.hit = Some("custom.wav".into());
-        assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "custom.wav");
-        assert_eq!(impact_cue(&db, &gun, false, "default").unwrap().0, "burst.wav");
-        gun.kind = sta_content::WeaponKind::Beam;
-        gun.class.0 = "phaser".into();
-        assert_eq!(impact_cue(&db, &gun, false, "default"), None);
-    }
-
-    #[test]
-    fn outside_the_fo_phaser_and_photon_rule_only_special_weapons_play_hit_sound() {
+    fn every_ordnance_class_plays_its_hit_sound_in_the_armada_two_family_and_only_specials_elsewhere() {
         for profile in sta_content::Profile::ALL {
-            // Both shots name a hit sound; only the torpedo is a special weapon.
+            // Both shots name a hit sound in a class of no special standing; only the torpedo is a special weapon.
             let db = fake_as(profile, |w| {
                 w.class.0 = "test_ordnance".into();
-                w.sounds.hit = Some(format!("{}_hit.wav", w.odf));
+                w.sounds.hit = Some(format!(" {}_hit.wav ", w.odf));
                 w.base.special = Some(w.odf == "fx_torpedo");
             });
             let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
             let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
-            assert_eq!(names, ["xhit_pulse1.wav", "fx_torpedo_hit.wav"], "{profile:?}");
+            let expected = if profile.is_armada2() { ["fx_beam_hit.wav", "fx_torpedo_hit.wav"] } else { ["xhit_pulse1.wav", "fx_torpedo_hit.wav"] };
+            assert_eq!(names, expected, "{profile:?}");
+        }
+    }
+
+    /// An explosion ring's hits name no weapon and are silent in every game. Before: each played the plain hit sound.
+    #[test]
+    fn a_rings_hits_make_no_sound() {
+        let ring = FIRING.replace("by: 1, weapon: BEAM", &format!("by: 0, weapon: {}", sta_sim::ContentKey::NONE.0));
+        for profile in sta_content::Profile::ALL {
+            let count = |timeline: &str| {
+                let (mut app, log) = scene_in(fake_as(profile, |_| {}), timeline, Some(PlayerId(0)));
+                run(&mut app, &log, 30).len()
+            };
+            assert_eq!(count(&ring) + 1, count(FIRING), "{profile:?}: the beam's hit sounds, the ring's does not");
+        }
+    }
+
+    #[test]
+    fn the_hit_sound_and_the_impact_explosion_sound_both_reach_the_mixer() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let db = fake_as(profile, |w| {
+                w.class.0 = "test_ordnance".into();
+                w.sounds.hit = Some("bolt_hit.wav".into());
+                w.hull_impact = Some("burst".into());
+                w.shield_impact = None;
+            })
+            .with_explosions(sta_content::ExplosionTable::from_parts([explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n == "bolt_hit.wav" || n == "burst.wav").collect();
+            // The beam on shields: its hit sound only (its hull explosion sounds from the draw, not here); the torpedo
+            // on the hull: its hit sound and its explosion's, together.
+            assert_eq!(names, ["bolt_hit.wav", "bolt_hit.wav", "burst.wav"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_two_cues_are_independent_in_the_armada_two_family() {
+        let explosions = || sta_content::ExplosionTable::from_parts(
+            [explosion("burst", Some("burst.wav")), explosion("quiet", None)], [], sta_content::ChunkCfg::default());
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let db = fake_as(profile, |_| {}).with_explosions(explosions());
+            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+            gun.class.0 = "test_ordnance".into();
+            gun.hull_impact = Some("burst".into());
+            gun.shield_impact = None;
+            gun.sounds.hit = Some("custom.wav".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav"], "no shield explosion is built ({profile:?})");
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav", "burst.wav"], "{profile:?}");
+            gun.shield_impact = Some("missing".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav"], "a shield explosion that does not exist ({profile:?})");
+            gun.shield_impact = Some("burst".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav", "burst.wav"], "{profile:?}");
+            gun.hull_impact = Some("quiet".into());
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "a silent explosion adds nothing ({profile:?})");
+            // Without a hit sound the explosion plays alone; with neither, the hit's fallback.
+            gun.hull_impact = Some("burst".into());
+            for value in ["", " NULL "] {
+                gun.sounds.hit = Some(value.into());
+                assert_eq!(cue_names(&db, &gun, false), ["burst.wav"], "{profile:?}");
+            }
+            gun.shield_impact = None;
+            assert_eq!(cue_names(&db, &gun, true), ["default"], "{profile:?}");
+            // A beam: its hit sound at its hit (when it ends); its hull explosion sounds from its draw event.
+            gun.kind = sta_content::WeaponKind::Beam;
+            gun.sounds.hit = Some("custom.wav".into());
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "{profile:?}");
+            gun.sounds.hit = None;
+            assert!(cue_names(&db, &gun, false).is_empty(), "{profile:?}");
+            gun.hull_impact = None;
+            assert_eq!(cue_names(&db, &gun, false), ["default"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn outside_the_armada_two_family_one_cue_plays_a_specials_hit_sound_first() {
+        for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+            let db = fake_as(profile, |_| {}).with_explosions(sta_content::ExplosionTable::from_parts(
+                [explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
+            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+            gun.hull_impact = Some("burst".into());
+            gun.shield_impact = None;
+            gun.sounds.hit = Some("custom.wav".into());
+            gun.a1_special = None;
+            gun.a2_special = None;
+            gun.base.special = Some(false);
+            assert_eq!(cue_names(&db, &gun, false), ["burst.wav"], "{profile:?}");
+            assert_eq!(cue_names(&db, &gun, true), ["default"], "{profile:?}");
+            gun.base.special = Some(true);
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "{profile:?}");
         }
     }
 
@@ -1053,11 +1503,11 @@ mod tests {
                                { at: 30, event: { Built: { builder: 1, id: 6 } } },
                                { at: 3, event: { Fired: { shooter: 1, weapon: BEAM, hardpoint: 0, target: { Entity: 5 } } } }] }"#;
         let (mut app, log) = scene(tl, Some(PlayerId(0)));
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         let during = run(&mut app, &log, 16);
         assert!(!during.iter().any(|p| p.0.contains("ConstructionComplete")), "advisor speech is dropped: {during:?}");
         assert!(during.iter().any(|p| p.0 == "fx_beam_fire"), "real sound effects play on: {during:?}");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let after = run(&mut app, &log, 500);
         let said: Vec<_> = after.iter().filter(|p| p.0.contains("ConstructionComplete")).collect();
         assert_eq!(said.len(), 1, "only the later one: {after:?}");

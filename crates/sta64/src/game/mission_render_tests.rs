@@ -4,7 +4,8 @@
 //! (the state lines, no PNG); `STA64_GPU_TESTS=1` adds the offscreen frames.
 
 use super::*;
-use crate::bench::mission_render::{MissionRenderPlugin, Opts, Triggers, read_states};
+use crate::bench::mission_render::{MissionRenderPlugin, read_states};
+use crate::shared::launch_options::{MissionRenderOpts as Opts, Triggers};
 
 /// Invented: a cineractive that cuts to black with a shot, fades back in, ends, and wins.
 const SCRIPT: &str = "script = {}\n\
@@ -51,7 +52,7 @@ fn render_app(dir: &Path, render: bool) -> App {
     };
     let mut app = app(with_tutorial_script(SCRIPT));
     app.add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin).add_systems(Update, content);
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     app.add_plugins(MissionRenderPlugin { opts, dir: dir.join("out"), size: (320, 180), render });
     app
 }
@@ -113,7 +114,7 @@ fn the_render_runs_plan_timeline_equals_a_tick_by_tick_run() {
     let opts = Opts { mission: "syn_tut1".into(), plan: Some(plan_path), fast_until: 1000.0, stop_at: Some(14.0), ..Opts::default() };
     let mut app = app(with_tutorial_script("script = {}\nMMM.register(function(t)\n  if t > 1e9 then Mission:finish(true, 0) end\nend)\n"));
     app.add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin).add_systems(Update, content);
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     app.add_plugins(MissionRenderPlugin { opts, dir: dir.join("out"), size: (320, 180), render: false });
     run_out(&mut app);
     let end = app.world().resource::<SimLink>().real_curr().tick;
@@ -165,7 +166,7 @@ fn with_a_gpu_each_dump_writes_its_frame() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let _gpu = crate::bench::frames::gpu_serial();
+    let _gpu = sta_testkit::gpu_serial();
     let dir = temp_dir("mission-render-gpu");
     let plan = dir.join("plan.lua");
     std::fs::write(&plan, PLAN).unwrap();
@@ -189,7 +190,7 @@ fn with_a_gpu_each_dump_writes_its_frame() {
         .add_plugins((FlowPlugin, crate::sim_link::SimLinkPlugin, MenuSceneCorePlugin, ScreensPlugin, LoadingPlugin, PresentationPlugin, crate::media::campaign::CampaignMoviesPlugin))
         .add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin)
         .add_systems(Update, (build_fake.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>), content));
-    app.world_mut().spawn((Camera3d::default(), crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((Camera3d::default(), crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     let opts = Opts { mission: "syn_tut1".into(), plan: Some(plan), dump_on: Triggers { shot: true, ..Triggers::default() }, ..Opts::default() };
     app.add_plugins(MissionRenderPlugin { opts, dir: dir.join("out"), size: (320, 180), render: true });
     // Driven by `update`, not `run`: the render plugins finish their set-up here.

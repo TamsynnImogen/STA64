@@ -25,7 +25,17 @@ fn scene_with(
     profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target, edit: impl FnOnce(&mut WeaponDef),
     build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>),
 ) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_on(profile, control, bypass, effect, target, edit, build, |_, _| {}, MapDef::empty())
+}
+
+/// [`scene_with`], with `enemy` editing the enemy's class and adding units to the content, on `map`.
+#[allow(clippy::too_many_arguments)]
+fn scene_on(
+    profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target, edit: impl FnOnce(&mut WeaponDef),
+    build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>), enemy_build: impl FnOnce(&mut UnitDef, &mut Vec<UnitDef>), map: MapDef,
+) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
+    weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
         weapon.refire = Tick::from(TICK_HZ) * 20;
@@ -55,6 +65,8 @@ fn scene_with(
     enemy.hull = user.hull;
     enemy.sensor = user.sensor;
     enemy.shields = user.shields;
+    let mut units = Vec::new();
+    enemy_build(&mut enemy, &mut units);
     // The object a field-creating special places.
     let mut field = UnitDef::new("field_fixture", "ionstorm_obj");
     field.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 5, storm: None });
@@ -62,11 +74,14 @@ fn scene_with(
     for weapon in extra {
         builder = builder.weapon(weapon);
     }
+    for unit in units {
+        builder = builder.unit(unit);
+    }
     let db = Arc::new(builder.unit(user).unit(enemy).unit(field).build().unwrap());
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 905,
         content: db.clone(),
-        map: Arc::new(MapDef::empty()),
+        map: Arc::new(map),
         options: GameOptions::default(),
         players: vec![
             PlayerSetup { id: PlayerId(0), team: TeamId(0), control, race: "test".into() },
@@ -119,8 +134,9 @@ fn regeneration_reacts_to_a_recent_hit_and_stays_active() {
 
 #[test]
 fn shield_remodulation_covers_an_ally_with_half_shields_under_fire() {
-    let (mut sim, _, [caster, ally], _) = scene_with_effect(
+    let (mut sim, _, [caster, ally], _) = scene_with_weapon(
         Profile::Sta2Classic, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+        |w| w.base.targets.allied_craft = Some(true),
     );
     sim.units.get_mut(ally).unwrap().shields.now[0] = Fixed::from_int(500);
     assert!(casts(&sim.step(&[])).is_empty());
@@ -214,6 +230,26 @@ fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() 
     }
 }
 
+/// A computer player's new craft fires no special before its first wait (`shotDelay` here) is over, alone or through
+/// the team's timer.
+#[test]
+fn a_new_crafts_automatic_special_waits_its_first_wait() {
+    const WAIT: Tick = 20 * TICK_HZ as Tick;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for bypass in [true, false] {
+            let (mut sim, _, casters, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), bypass, A2Effect::Polaron, A2Target::Entity,
+                |w| w.initial_shot_delay_modifier = Some(Fixed::ONE),
+            );
+            for tick in 0..WAIT {
+                assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}, bypass {bypass}: at {tick}");
+            }
+            let fired: Vec<_> = (0..5).flat_map(|_| casts(&sim.step(&[]))).collect();
+            assert!(fired.contains(&casters[0]), "{profile:?}, bypass {bypass}: {fired:?}");
+        }
+    }
+}
+
 #[test]
 fn commanded_specials_are_independent_of_cadence_and_a2_autonomy() {
     let (mut sim, _, casters, foe) = scene(Profile::Sta2Classic, Control::Human, false);
@@ -257,6 +293,91 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
     }
 }
 
+/// Armada II family: a derelict fills none of the enemy slots of an automatic special, whether it is cast at a
+/// unit or at a place, unless the caster is on search and destroy.
+#[test]
+fn automatic_specials_pass_over_a_derelict() {
+    for profile in ARMADA_TWO {
+        for (derelict, hunting) in [(false, false), (true, false), (true, true)] {
+            let name = format!("{profile:?} derelict {derelict} search and destroy {hunting}");
+            let expected = !derelict || hunting;
+            let hunt = |sim: &mut Sim, caster| if hunting {
+                sim.scripted = crate::orders::Scripted::from_rows(vec![(caster, crate::orders::Job::SearchAndDestroy)]).unwrap();
+            };
+            let (mut sim, _, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {},
+            );
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(casts(&sim.step(&[])).contains(&first), expected, "{name}: at a unit");
+
+            // The crewed enemies stand out of reach, so only the derelict could be the near one.
+            let (mut sim, db, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
+            );
+            crowd(&mut sim, &db, foe, [[-100.0, 400.0], [-100.0, 410.0]]);
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(point_casts(&sim.step(&[])).iter().any(|cast| cast.0 == first), expected, "{name}: at a place");
+
+            // The crewed enemies in reach are marked invalid, so only the derelict could be the shielded one.
+            let (mut sim, db, [first, _], foe) = temporal_scene(profile, true, Some(true), 4.0);
+            for marked in &crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]])[1..] {
+                sim.invalid_targets.mark_now(*marked, PlayerId(0));
+            }
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            sim.alerts.stamp(first, sim.clock);
+            assert_eq!(temporal_utility_of(&sim, &db, first).is_some(), expected, "{name}: temporal");
+        }
+    }
+}
+
+/// `validTargets`: the computer's special passes over a target its table leaves out (read from the hooks and the
+/// executable, static).
+#[test]
+fn automatic_specials_pass_over_a_class_the_table_leaves_out() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (base, cast) in [(Fixed::ZERO, false), (Fixed::ONE, true)] {
+            let (mut sim, _, [first, _], _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.valid_targets = Some(sta_content::Lookup { base, rows: Vec::new().into() }),
+            );
+            assert_eq!(casts(&sim.step(&[])).contains(&first), cast, "{profile:?} base {base:?}");
+        }
+    }
+}
+
+/// The engineering team helps no craft its table leaves out, ordered or by the computer.
+#[test]
+fn an_engineering_team_passes_over_a_class_the_table_leaves_out() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (control, ordered) in [(Control::Ai("skirmish".into()), false), (Control::Idle, true)] {
+            for (base, helped) in [(Fixed::ZERO, false), (Fixed::ONE, true)] {
+                let (mut sim, _, [first, second], _) = scene_with_weapon(
+                    profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| {
+                        w.a2_special = None;
+                        w.a1_special = Some(sta_content::A1SpecialDef {
+                            kind: sta_content::A1SpecialKind::EngineeringTeam, duration_ticks: 0, flight_ticks: 0, radius: Fixed::ZERO,
+                            limit: 1, bonus_damage: Fixed::ZERO, reflect_missile: false, reflect_beam: false, reflect_chance: None,
+                            hit_condition: 1, shields_returned: Fixed::ONE, detect_class: 0,
+                        });
+                        w.base.targets.allied_craft = Some(true);
+                        w.valid_targets = Some(sta_content::Lookup { base, rows: Vec::new().into() });
+                    },
+                );
+                sim.units.get_mut(second).unwrap().shields.now[0] = Fixed::from_int(100);
+                let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+                    units: vec![first], slot: 0, target: Target::Entity(second),
+                }) };
+                sim.step(if ordered { std::slice::from_ref(&order) } else { &[] });
+                let shields = sim.units.get(second).unwrap().shields.now[0];
+                assert_eq!(shields >= Fixed::from_int(1000), helped, "{profile:?} ordered {ordered} base {base:?}: {shields:?}");
+            }
+        }
+    }
+}
+
 /// The Fleet Operations hooks and Roots keep the stock Armada II choice: their computer craft use
 /// their specials too.
 #[test]
@@ -283,7 +404,7 @@ fn located(flagged: Option<bool>) -> impl FnOnce(&mut WeaponDef) {
     }
 }
 
-fn crowd_field_cannon() -> A2Effect {
+fn growing_field() -> A2Effect {
     A2Effect::Stock(sta_content::stock_special::StockSpecial::Field {
         kind: sta_content::stock_special::FieldKind::Ultritium, growth: 10, shrink: 0, scale: Fixed::ONE,
     })
@@ -307,13 +428,14 @@ fn point_casts(out: &TickOutput) -> Vec<(EntityId, Vec3)> {
 }
 
 /// Armada II family: a point-target special with `AItargetLocation` is scored without a unit target
-/// and cast at the mean position of the assessed enemies; without the key the computer never casts it.
+/// and cast at the mean position of the assessed enemies; without the key the computer scores its
+/// unit picks and casts it at the first best one, here the threatening enemy.
 #[test]
 fn a_location_special_is_cast_at_the_mean_enemy_position() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for flagged in [None, Some(true)] {
             let (mut sim, db, [first, second], foe) = scene_with_weapon(
-                profile, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point,
+                profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point,
                 located(flagged),
             );
             let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
@@ -322,9 +444,37 @@ fn a_location_special_is_cast_at_the_mean_enemy_position() {
                 .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
             let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
             let cast = point_casts(&sim.step(&[]));
-            let expected = if flagged.is_some() { vec![(first, centre), (second, centre)] } else { vec![] };
+            let at = if flagged.is_some() { centre } else { sim.units.get(foe).unwrap().pos };
+            let expected = vec![(first, at), (second, at)];
             assert_eq!(cast, expected, "{profile:?} AItargetLocation {flagged:?}");
         }
+    }
+}
+
+/// A Fleet Operations cannon with an object-making beam, read from its files, is cast so too, and its object stands there.
+#[test]
+fn a_fleet_operations_cannon_makes_its_object_amid_the_enemies() {
+    let files = [("automatic.odf", "classLabel = \"cannonimp\"\nspecial = 1\ntargetLocation = 1\nneedTarget = 1\nAItargetLocation = 1\n\
+        range = 360\nshotDelay = 20\ninitialShotDelayModifier = 0\nordName = \"beam\"\n"),
+        ("beam.odf", "classLabel = \"utribeam\"\nobjectName = \"field_fixture\"\nspecialEnergyCost = 40\nlifeSpan = 1\n")];
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["automatic".to_owned()], &mut |file, layer| {
+            files.iter().find(|(name, _)| layer == 0 && name.eq_ignore_ascii_case(file)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let cannon = loaded.weapon(loaded.key("automatic").unwrap()).unwrap().clone();
+        let (mut sim, db, [first, second], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point,
+            |w| { *w = cannon; w.initial_shot_delay_modifier = Some(Fixed::ZERO); },
+        );
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos.x).fold(Fixed::ZERO, |a, b| a + b);
+        let cast = point_casts(&sim.step(&[]));
+        assert_eq!(cast.iter().map(|(id, at)| (*id, at.x)).collect::<Vec<_>>(), [first, second].map(|id| (id, sum / Fixed::from_int(3))), "{profile:?}");
+        sim.step(&[]);
+        let made: Vec<_> = sim.units.iter().filter(|u| Some(u.def) == db.key("field_fixture")).map(|u| (u.owner, u.pos.x)).collect();
+        assert_eq!(made, vec![(sim.units.get(first).unwrap().owner, cast[0].1.x); 2], "{profile:?}");
+        let def = db.unit(sim.units.get(first).unwrap().def).unwrap();
+        assert_eq!(sim.specials.energy_left(first, def), Fixed::from_int(60), "{profile:?}: paid");
     }
 }
 
@@ -333,20 +483,183 @@ fn a_location_special_is_cast_at_the_mean_enemy_position() {
 #[test]
 fn a_location_special_waits_for_a_crowd_within_reach() {
     let (mut sim, db, _, foe) = scene_with_weapon(
-        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point, located(Some(true)),
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
     );
     crowd(&mut sim, &db, foe, [[0.0, 260.0], [0.0, 280.0]]);
     let (mut few, _, _, _) = scene_with_weapon(
-        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point, located(Some(true)),
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
     );
     assert!(point_casts(&few.step(&[])).is_empty(), "one enemy");
     let (mut far, db, _, foe) = scene_with_weapon(
-        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point,
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point,
         |w| { located(Some(true))(w); w.range = Fixed::from_int(150); },
     );
     crowd(&mut far, &db, foe, [[0.0, 260.0], [0.0, 280.0]]);
     assert!(point_casts(&far.step(&[])).is_empty(), "nearest enemy out of reach");
     assert_eq!(point_casts(&sim.step(&[])).len(), 2);
+}
+
+/// A temporal (stasis) launcher aimed at points, with `AItargetLocation` as `flagged`.
+fn temporal(flagged: Option<bool>) -> impl FnOnce(&mut WeaponDef) {
+    move |w| {
+        w.a2_special = None;
+        let mut data = sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::Stasis);
+        data.radius = Fixed::from_int(100);
+        data.duration_ticks = 10;
+        w.a1_special = Some(data);
+        w.base.targets.location = Some(true);
+        w.base.targets.ai_location = flagged;
+    }
+}
+
+/// [`scene`] with a temporal launcher on both casters and enemies of `power` each.
+fn temporal_scene(profile: Profile, bypass: bool, flagged: Option<bool>, power: f64) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_on(
+        profile, Control::Ai("skirmish".into()), bypass, growing_field(), A2Target::Point, temporal(flagged), |_, _| {},
+        move |enemy, _| enemy.attack_power = Some(Fixed::from_f64(power)), MapDef::empty(),
+    )
+}
+
+/// Armada II family: a temporal weapon with `AItargetLocation` is cast at the mean position of the
+/// assessed enemies once its caster is under fire and their summed `attackPower` is above the minimum;
+/// without the key, or with the caster unharmed, the computer does not cast it.
+#[test]
+fn a_temporal_location_special_is_cast_under_fire_at_the_mean_enemy_position() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, second], foe) = temporal_scene(profile, true, Some(true), 1.0);
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        assert!(point_casts(&sim.step(&[])).is_empty(), "{profile:?}: not under fire");
+        sim.alerts.stamp(first, sim.clock);
+        sim.alerts.stamp(second, sim.clock);
+        let n = Fixed::from_int(foes.len() as i32);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos)
+            .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+        let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+        assert_eq!(point_casts(&sim.step(&[])), [(first, centre), (second, centre)], "{profile:?}");
+
+        let (mut unflagged, _, casters, _) = temporal_scene(profile, true, None, 4.0);
+        for caster in casters {
+            unflagged.alerts.stamp(caster, unflagged.clock);
+        }
+        assert!(point_casts(&unflagged.step(&[])).is_empty(), "{profile:?}: without the key");
+    }
+}
+
+/// The summed enemy `attackPower` must be strictly above the minimum, and a shielded enemy pick
+/// must exist (an enemy marked invalid for the caster's team does not count).
+#[test]
+fn a_temporal_location_special_needs_enemy_power_and_a_valid_shielded_pick() {
+    let (mut weak, _, casters, _) = temporal_scene(Profile::Fo4, true, Some(true), 1.5);
+    for caster in casters {
+        weak.alerts.stamp(caster, weak.clock);
+    }
+    assert!(point_casts(&weak.step(&[])).is_empty(), "power at the minimum");
+    let (mut marked, _, casters, foe) = temporal_scene(Profile::Fo4, true, Some(true), 2.0);
+    for caster in casters {
+        marked.alerts.stamp(caster, marked.clock);
+    }
+    marked.invalid_targets.mark_now(foe, PlayerId(0));
+    assert!(point_casts(&marked.step(&[])).is_empty(), "the only enemy marked invalid");
+    let (mut strong, _, casters, _) = temporal_scene(Profile::Fo4, true, Some(true), 2.0);
+    for caster in casters {
+        strong.alerts.stamp(caster, strong.clock);
+    }
+    assert_eq!(point_casts(&strong.step(&[])).len(), 2);
+}
+
+/// A caster with little crew left scores the fixed high score, above the power-based score of an
+/// unharmed one: it wins its team's single cast.
+#[test]
+fn a_temporal_location_special_prefers_a_caster_low_on_crew() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [first, second], _) = temporal_scene(profile, false, Some(true), 4.0);
+        for caster in [first, second] {
+            sim.alerts.stamp(caster, sim.clock);
+            sim.units.get_mut(caster).unwrap().crew = Some([Fixed::from_int(100), Fixed::from_int(100)]);
+        }
+        sim.units.get_mut(second).unwrap().crew = Some([Fixed::from_int(20), Fixed::from_int(100)]);
+        let mut cast = Vec::new();
+        for _ in 0..=DEFAULT_READY + 2 {
+            for caster in [first, second] {
+                sim.alerts.stamp(caster, sim.clock);
+            }
+            cast = point_casts(&sim.step(&[])).into_iter().map(|(caster, _)| caster).collect();
+            if !cast.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(cast, [second], "{profile:?}");
+    }
+}
+
+/// A spread group whose nearest enemy is within reach but whose mean position lies beyond the cast
+/// range of the caster's centre: the Armada II family computer still scores the weapon and casts it at
+/// that point (the original fires at the point with no distance test).
+#[test]
+fn a_temporal_location_special_casts_at_a_mean_position_beyond_its_cast_range() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, second], foe) = temporal_scene(profile, true, Some(true), 1.0);
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 900.0], [0.0, 950.0]]);
+        sim.alerts.stamp(first, sim.clock);
+        sim.alerts.stamp(second, sim.clock);
+        let n = Fixed::from_int(foes.len() as i32);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos)
+            .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+        let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+        let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+        let caster = sim.units.get(first).unwrap().pos;
+        assert!(!crate::specials::a1::in_range(caster, centre, weapon.range), "{profile:?}: the mean lies beyond the range");
+        // Three enemies of power one: twice the power above the minimum, over the power.
+        let score = Fixed::from_int(2) * Fixed::from_f64(1.5) / Fixed::from_int(3);
+        assert_eq!(temporal_utility_of(&sim, &db, first), Some((score, Target::Point(centre))), "{profile:?}");
+        assert_eq!(point_casts(&sim.step(&[])), [(first, centre), (second, centre)], "{profile:?}: cast at once, no approach");
+    }
+}
+
+/// The computer's score of the fixture temporal weapon for `caster`, as [`utility_of`] builds its situation.
+fn temporal_utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Target)> {
+    let unit = sim.units.get(caster).unwrap();
+    let situation = Situation {
+        caster: unit,
+        enemies: sim.units.iter().filter(|u| u.owner != unit.owner && u.kind == EntityKind::Craft).collect(),
+        allies: sim.units.iter().filter(|u| u.owner == unit.owner && u.id != caster && u.kind == EntityKind::Craft).collect(),
+        scan: Fixed::from_int(1000),
+    };
+    let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+    sim.automatic_a1_utility(db, &situation, weapon, weapon.a1_special.unwrap())
+}
+
+/// A caster whose hull is below a quarter scores the fixed high score too (above the fraction that
+/// raises a badly damaged caster's team score, so only the temporal score decides).
+#[test]
+fn a_temporal_location_special_prefers_a_caster_low_on_hull() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [first, second], _) = temporal_scene(profile, false, Some(true), 4.0);
+        sim.units.get_mut(second).unwrap().hull[0] = Fixed::from_int(240);
+        let mut cast = Vec::new();
+        for _ in 0..=DEFAULT_READY + 2 {
+            for caster in [first, second] {
+                sim.alerts.stamp(caster, sim.clock);
+            }
+            cast = point_casts(&sim.step(&[])).into_iter().map(|(caster, _)| caster).collect();
+            if !cast.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(cast, [second], "{profile:?}");
+    }
+}
+
+/// Armada I keeps its own special choice: no temporal location score.
+#[test]
+fn armada_one_gives_a_temporal_special_no_location_score() {
+    let (mut sim, _, casters, _) = temporal_scene(Profile::Sta1Classic, true, Some(true), 4.0);
+    for _ in 0..3 {
+        for caster in casters {
+            sim.alerts.stamp(caster, sim.clock);
+        }
+        assert!(point_casts(&sim.step(&[])).is_empty());
+    }
 }
 
 const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
@@ -399,6 +712,89 @@ fn idle_stations_cast_by_game_and_never_for_a_human_player() {
         }
         let (mut sim, _, casters, _) = scene(profile, Control::Human, false);
         assert_eq!(casts(&sim.step(&[raise_autonomy(&casters)])), casters, "{profile:?} human craft");
+    }
+}
+
+/// What the craft of [`a_craft_on_its_way_chooses_only_near_the_end_of_its_course`] is doing.
+#[derive(Debug, Clone, Copy)]
+enum Doing {
+    Standing,
+    /// On a move to this far away, with a further leg to that far.
+    Moving(i32, Option<i32>),
+    /// Guarding a craft this far away.
+    Guarding(i32),
+    /// On a patrol, on its way to the first point, of these two.
+    Patrolling(i32, i32),
+    /// Following the leader of a formation that is on a move to this far away.
+    Following(i32),
+    /// On an attack, its course ending this far away.
+    Attacking(i32),
+}
+
+/// Armada II family, high special weapon autonomy, a player's craft or a computer player's: on a move or a guard it
+/// chooses a special only within 750 of the end of its course, on a patrol of its last point, in a formation of the end
+/// of its leader's course, its slot counted in; one that stands or attacks always chooses, however far
+/// the enemy it sees is. Before: outside an attack only with an enemy within 750.
+#[test]
+fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
+    use Doing::*;
+    let to = |z: i32| Vec3 { x: Fixed::from_int(-100), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    for profile in ARMADA_TWO {
+        for control in [Control::Human, Control::Ai("skirmish".into())] {
+            for (doing, chooses) in [
+                (Standing, true), (Moving(-2000, None), false), (Moving(-600, None), true), (Moving(-600, Some(-2000)), false),
+                (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
+                (Patrolling(-300, -3000), false), (Patrolling(-3000, -300), true), (Following(-3000), false), (Following(-300), true),
+            ] {
+                let tag = format!("{profile:?} {control:?} {doing:?}");
+                let (mut sim, _, [craft, other], foe) = scene_with(
+                    profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
+                    |user, _| user.movement = sta_content::MoveStats::default(),
+                );
+                for id in [craft, other] {
+                    sim.autonomy.set_for_test(id, [0, 0]);
+                }
+                // In the scan and the weapon's range, further than 750.
+                sim.units.get_mut(foe).unwrap().pos = to(850);
+                sim.units.get_mut(other).unwrap().pos = to(if let Guarding(z) = doing { z } else { -5000 });
+                if let Guarding(_) = doing {
+                    let guard = Order::Guard { units: vec![craft], ward: other };
+                    for order in [vec![Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(guard) }], vec![], vec![]] {
+                        assert!(casts(&sim.step(&order)).is_empty(), "{tag}: low autonomy");
+                    }
+                }
+                let mut craft = craft;
+                if let Following(z) = doing {
+                    let beside = sim.units.get(craft).unwrap().pos;
+                    sim.units.get_mut(other).unwrap().pos = Vec3 { x: beside.x + Fixed::from_int(100), ..beside };
+                    let order = Order::Move { units: vec![craft, other], to: to(-3000), queue: false, mode: Some(crate::command::MoveMode::Formation) };
+                    assert!(casts(&sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }])).is_empty(), "{tag}");
+                    let leader = sim.groups.of_entity(craft).unwrap_or_else(|| panic!("{tag}: no group")).leader;
+                    craft = if leader == craft { other } else { craft };
+                    // A group breaks up near its destination, so only the leader's own course ends there.
+                    sim.movement.set_waypoints(leader, vec![to(z)]);
+                }
+                let unit = sim.units.get_mut(craft).unwrap();
+                match doing {
+                    Moving(z, _) | Attacking(z) => unit.target = Some(to(z)),
+                    Patrolling(first, last) => {
+                        unit.target = Some(to(first));
+                        sim.movement.set_waypoints(craft, vec![to(last)]);
+                        let patrol = Job::Patrol { points: vec![to(first), to(last)], leg: 0, by_script: true };
+                        sim.scripted = crate::orders::Scripted::from_rows(vec![(craft, patrol)]).unwrap();
+                    }
+                    Standing | Guarding(_) | Following(_) => {}
+                }
+                if let Moving(_, Some(then)) = doing {
+                    sim.movement.push_waypoint(craft, to(then));
+                }
+                if let Attacking(_) = doing {
+                    sim.weapons.set_attack(craft, foe);
+                }
+                sim.autonomy.set_for_test(craft, [0, 2]);
+                assert_eq!(casts(&sim.step(&[])), if chooses { vec![craft] } else { vec![] }, "{tag}");
+            }
+        }
     }
 }
 
@@ -458,7 +854,9 @@ fn a_cease_fire_holds_automatic_casts_unless_the_weapon_overrides_it() {
 /// A second special, switched on by an order, of weapon class `class`.
 fn with_regeneration(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
     move |user, extra| {
-        let mut regenerate = WeaponDef::new("regenerate", class, WeaponKind::Projectile);
+        let mut regenerate = WeaponDef::new("regenerate", "photontorpedo", WeaponKind::Projectile);
+        // As the parser leaves a launcher with an ordnance: `class` is the ordnance's.
+        regenerate.launcher = sta_content::ClassLabel::new(class);
         regenerate.a2_special = Some(A2SpecialDef {
             target: A2Target::Immediate, effect: A2Effect::Regeneration(Fixed::from_int(100)), duration: 1, flight: 1,
             max_targets: 1, hit_condition: 2, projectile: false,
@@ -490,3 +888,426 @@ fn a_special_in_use_stops_the_choice_except_the_hook_classes() {
         }
     }
 }
+
+/// The computer's score of the fixture weapon for `caster`, against every other seat's unit as an
+/// enemy and its own seat's as allies.
+fn utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Target)> {
+    let unit = sim.units.get(caster).unwrap();
+    let situation = Situation {
+        caster: unit,
+        enemies: sim.units.iter().filter(|u| u.owner != unit.owner && u.kind == EntityKind::Craft).collect(),
+        allies: sim.units.iter().filter(|u| u.owner == unit.owner && u.id != caster && u.kind == EntityKind::Craft).collect(),
+        scan: Fixed::from_int(1000),
+    };
+    let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+    let dip = Diplomacy::new(&sim.players, &sim.relations);
+    sim.automatic_a2_utility(db, &situation, weapon, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
+}
+
+fn score_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Fixed {
+    utility_of(sim, db, caster).map_or(Fixed::ZERO, |(score, _)| score)
+}
+
+fn close(a: Fixed, b: f64) -> bool {
+    (f64::from(a.to_f32()) - b).abs() < 1e-5
+}
+
+fn set_energy(sim: &mut Sim, db: &ContentDb, unit: EntityId, energy: f64) {
+    sim.specials.ensure_pool(unit, db.unit(db.key("caster").unwrap()).unwrap());
+    *sim.specials.energy_mut(unit).unwrap() = Fixed::from_f64(energy);
+}
+
+fn set_crew(sim: &mut Sim, unit: EntityId, now: i32, max: i32) {
+    sim.units.get_mut(unit).unwrap().crew = Some([Fixed::from_int(now), Fixed::from_int(max)]);
+}
+
+fn holding_beam(party: i32, interval_seconds: u64) -> A2Effect {
+    A2Effect::HoldingBeam { delay: 0, interval: interval_seconds * Tick::from(TICK_HZ), party: Fixed::from_int(party) }
+}
+
+/// An enemy class worth `value`.
+fn worth(value: f64) -> impl FnOnce(&mut UnitDef, &mut Vec<UnitDef>) {
+    move |enemy, _| enemy.stats.intrinsic_value = Some(Fixed::from_f64(value))
+}
+
+fn holding_scene(profile: Profile, control: Control, effect: A2Effect, edit: impl FnOnce(&mut WeaponDef)) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    let (mut sim, db, casters, foe) = scene_on(
+        profile, control, true, effect, A2Target::Entity, edit, |_, _| {}, worth(0.4), MapDef::empty(),
+    );
+    for unit in casters {
+        set_crew(&mut sim, unit, 100, 100);
+    }
+    set_crew(&mut sim, foe, 50, 100);
+    sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::from_int(500);
+    (sim, db, casters, foe)
+}
+
+/// Stock Armada II and Fleet Operations 3.x: the holding beam scores the target's shield fraction
+/// times 1.1 less its crew fraction times its `intrinsicValue`, behind its gates: a hero, a caster
+/// below a fifth of its special energy or below its race's red crew level, or a crewless target
+/// score nothing, and so does a target without shields.
+#[test]
+fn the_stock_holding_beam_weighs_shields_crew_and_intrinsic_value() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3] {
+        let ai = || Control::Ai("skirmish".into());
+        let (mut sim, db, [caster, _], foe) = holding_scene(profile, ai(), holding_beam(0, 1), |_| {});
+        let (score, target) = utility_of(&sim, &db, caster).unwrap();
+        assert!(close(score, 0.5 * 0.6 * 0.4), "{profile:?} {score:?}");
+        assert_eq!(target, Target::Entity(foe));
+        set_energy(&mut sim, &db, caster, 19.0);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} energy below a fifth");
+        set_energy(&mut sim, &db, caster, 20.0);
+        assert!(score_of(&sim, &db, caster) > Fixed::ZERO, "{profile:?} energy at a fifth");
+        set_crew(&mut sim, caster, 20, 100);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} caster crew below red");
+        set_crew(&mut sim, caster, 100, 100);
+        sim.units.get_mut(foe).unwrap().crew = None;
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} crewless target");
+
+        // A target with its shields down scores zero and is never held.
+        let (mut sim, db, [caster, _], foe) = holding_scene(profile, ai(), holding_beam(0, 1), |_| {});
+        sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::ZERO;
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} unshielded");
+        assert!(casts(&sim.step(&[])).is_empty(), "{profile:?} unshielded");
+
+        let (sim, db, [caster, _], _) = scene_on(
+            profile, ai(), true, holding_beam(0, 1), A2Target::Entity, |_| {}, |_, _| {},
+            |enemy, _| enemy.stats.is_hero = Some(true), MapDef::empty(),
+        );
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} hero");
+    }
+}
+
+/// Fleet Operations 4.0 and Roots: the holding beam scores the boarding party per second times 20
+/// over the target's crew, at most one, and a beam with no boarding party one, whatever the
+/// target's `intrinsicValue`. A caster no computer player controls scores 0.75 in 4.0, nothing in
+/// Roots; with a `specialEnergyCost` the caster needs more than a fifth of its special energy.
+#[test]
+fn the_hook_holding_beam_weighs_the_boarding_party_against_the_crew() {
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let ai = || Control::Ai("skirmish".into());
+        let (mut sim, db, [caster, _], foe) = holding_scene(profile, ai(), holding_beam(0, 1), |_| {});
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ONE, "{profile:?} no boarding party");
+        sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::ZERO;
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ONE, "{profile:?} shields do not count");
+
+        let (mut sim, db, [caster, _], foe) = holding_scene(profile, ai(), holding_beam(5, 2), |_| {});
+        assert!(close(score_of(&sim, &db, caster), 5.0 / 2.0 * 20.0 / 50.0), "{profile:?}");
+        set_crew(&mut sim, foe, 10, 100);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ONE, "{profile:?} capped at one");
+        set_crew(&mut sim, caster, 25, 100);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} caster crew at red");
+
+        let (mut sim, db, [caster, _], _) = holding_scene(profile, ai(), holding_beam(5, 2), |w| w.energy_cost = Fixed::from_int(10));
+        set_energy(&mut sim, &db, caster, 20.0);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ZERO, "{profile:?} energy at a fifth with a cost");
+        let (mut sim, db, [caster, _], _) = holding_scene(profile, ai(), holding_beam(5, 2), |_| {});
+        set_energy(&mut sim, &db, caster, 20.0);
+        assert!(score_of(&sim, &db, caster) > Fixed::ZERO, "{profile:?} energy at a fifth without a cost");
+
+        let (sim, db, [caster, _], _) = holding_scene(profile, Control::Human, holding_beam(5, 2), |_| {});
+        let expected = if profile == Profile::FleetOps4 { Fixed::from_f64(0.75) } else { Fixed::ZERO };
+        assert_eq!(score_of(&sim, &db, caster), expected, "{profile:?} human caster");
+    }
+}
+
+fn tech_beam() -> A2Effect {
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam {
+        effect: sta_content::stock_special::Beam::TechAssimilation { time: 300 }, drain: Fixed::ZERO, reach: Fixed::ZERO,
+    })
+}
+
+/// Every Armada II family game: the tech-assimilation beam scores the target's `intrinsicValue` when
+/// it carries an `assimilatable` weapon the caster lacks, while the caster has a free extra slot.
+#[test]
+fn the_tech_assimilation_beam_scores_a_target_with_a_weapon_to_take() {
+    for profile in ARMADA_TWO {
+        for (slots, carries, expected) in [(1, true, Some(0.4)), (0, true, None), (1, false, None)] {
+            let (sim, db, [caster, _], foe) = scene_on(
+                profile, Control::Ai("skirmish".into()), true, tech_beam(), A2Target::Entity, |_| {},
+                move |user, extra| {
+                    user.stats.max_extra_weapons = Some(slots);
+                    let mut gun = WeaponDef::new("takeable", "phaser", WeaponKind::Beam);
+                    gun.assimilatable = carries.then(|| "tech".to_owned());
+                    extra.push(gun);
+                },
+                |enemy, _| {
+                    enemy.stats.intrinsic_value = Some(Fixed::from_f64(0.4));
+                    enemy.hardpoints.push(Hardpoint { weapon: DefRef::new("takeable"), node: "hp01".into(), arc: None });
+                },
+                MapDef::empty(),
+            );
+            let got = utility_of(&sim, &db, caster);
+            match expected {
+                Some(value) => {
+                    let (score, target) = got.unwrap();
+                    assert!(close(score, value), "{profile:?} {slots} {carries}");
+                    assert_eq!(target, Target::Entity(foe));
+                }
+                None => assert!(got.is_none_or(|(score, _)| score == Fixed::ZERO), "{profile:?} {slots} {carries}"),
+            }
+        }
+    }
+}
+
+/// Armada II family: on equal scores the first candidate is kept, here the ally with the lowest
+/// shield fraction over the one with the most shield points, whatever their ids.
+#[test]
+fn equal_scores_keep_the_first_candidate() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [caster, strong], _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+            |w| w.base.targets.allied_craft = Some(true),
+        );
+        let weak = sim.spawn_def(db.key("caster").unwrap(), PlayerId(0), Vec3::from_f32([-100.0, 0.0, 100.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(weak > strong);
+        let unit = sim.units.get_mut(strong).unwrap();
+        unit.shields.max = Fixed::from_int(2000);
+        unit.shields.now[0] = Fixed::from_int(900);
+        sim.units.get_mut(weak).unwrap().shields.now[0] = Fixed::from_int(400);
+        for ally in [strong, weak] {
+            sim.alerts.stamp(ally, sim.clock);
+        }
+        assert_eq!(utility_of(&sim, &db, caster).unwrap().1, Target::Entity(weak), "{profile:?}");
+    }
+}
+
+/// Armada II family: the remodulation goes to allies only with `targetAlliedCraft`; a weapon that
+/// targets enemy craft instead takes the enemy picks.
+#[test]
+fn the_allied_flag_picks_allies_whatever_the_effect() {
+    let (mut sim, db, [caster, ally], foe) = scene_with_weapon(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+        |w| w.base.targets.enemy_craft = Some(true),
+    );
+    for unit in [ally, foe] {
+        sim.units.get_mut(unit).unwrap().shields.now[0] = Fixed::from_int(400);
+        sim.alerts.stamp(unit, sim.clock);
+    }
+    assert_eq!(utility_of(&sim, &db, caster).unwrap().1, Target::Entity(foe));
+}
+
+/// Roots: the weakest-ally pick passes over a cloaked ally, so the remodulation goes to the ally
+/// with the most shield points; the other games keep the cloaked one.
+#[test]
+fn roots_remodulation_passes_over_a_cloaked_weakest_ally() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [caster, cloaked], _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+            |w| w.base.targets.allied_craft = Some(true),
+        );
+        let other = sim.spawn_def(db.key("caster").unwrap(), PlayerId(0), Vec3::from_f32([-100.0, 0.0, 100.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let unit = sim.units.get_mut(cloaked).unwrap();
+        unit.shields.now[0] = Fixed::from_int(300);
+        unit.flags = unit.flags.with(UnitFlags::CLOAKED, true);
+        sim.units.get_mut(other).unwrap().shields.now[0] = Fixed::from_int(450);
+        for ally in [cloaked, other] {
+            sim.alerts.stamp(ally, sim.clock);
+        }
+        let expected = if profile == Profile::Fo4 { other } else { cloaked };
+        assert_eq!(utility_of(&sim, &db, caster).unwrap().1, Target::Entity(expected), "{profile:?}");
+    }
+}
+
+/// Roots: a remodulation that needs no target is cast at its own carrier when that is hit and at
+/// half shields or below; the other games never cast it.
+#[test]
+fn roots_casts_an_untargeted_remodulation_on_its_carrier() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [caster, other], _) = scene_with_effect(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Immediate,
+        );
+        sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::from_int(500);
+        assert!(casts(&sim.step(&[])).is_empty(), "{profile:?} not hit");
+        sim.alerts.stamp(caster, sim.clock);
+        let out = sim.step(&[]);
+        if profile == Profile::Fo4 {
+            assert_eq!(casts(&out), [caster], "{profile:?}");
+            assert!(out.events.iter().any(|event| matches!(event,
+                SimEvent::Fired { shooter, target: Target::Entity(target), .. } if *shooter == caster && *target == caster)));
+        } else {
+            assert!(!casts(&out).contains(&caster), "{profile:?}");
+        }
+        assert!(!casts(&out).contains(&other), "{profile:?} full shields");
+    }
+}
+
+/// Armada II family: a team's waiting cast prefers a caster under an attack order (x1.2) on equal
+/// scores, as it prefers one below a fifth of its hull (x1.5).
+#[test]
+fn an_attacking_caster_wins_the_team_slot_on_equal_scores() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [_, attacking], foe) = scene(profile, Control::Ai("skirmish".into()), false);
+        sim.weapons.set_attack(attacking, foe);
+        while sim.automatic_specials.get(PlayerId(0)).queued.is_none() {
+            assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}");
+        }
+        assert_eq!(sim.automatic_specials.get(PlayerId(0)).queued.unwrap().caster, attacking, "{profile:?}");
+    }
+}
+
+/// Armada II family: a unit-target special with `AItargetLocation` is never cast by the computer.
+#[test]
+fn a_unit_special_with_ai_location_is_never_cast() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, _, _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+            |w| w.base.targets.ai_location = Some(true),
+        );
+        assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}");
+    }
+}
+
+fn repulsion_wave() -> A2Effect {
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::Repulsion { force: Fixed::from_int(5), cone_cos: Some(Fixed::ZERO) })
+}
+
+/// Armada II family: a point special without `AItargetLocation`, here a repulsion wave, is cast at the
+/// enemy unit it picks.
+#[test]
+fn a_point_special_without_ai_location_is_cast_at_an_enemy() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, _], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, repulsion_wave(), A2Target::Point, |_| {},
+        );
+        let at = sim.units.get(foe).unwrap().pos;
+        // Enemy shields over allied shields, halved.
+        assert_eq!(utility_of(&sim, &db, first), Some((Fixed::from_f64(0.5), Target::Point(at))), "{profile:?}");
+        assert!(point_casts(&sim.step(&[])).contains(&(first, at)), "{profile:?}");
+    }
+}
+
+/// Armada II family: the repulsion wave with `AItargetLocation` scores the enemies' shields over the
+/// allies' and aims at the enemies' mean position; it waits while the allies outnumber the enemies,
+/// and alone it scores highest.
+#[test]
+fn the_repulsion_wave_location_score_weighs_shields_and_numbers() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, _], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, repulsion_wave(), A2Target::Point, located(Some(true)),
+        );
+        let at = sim.units.get(foe).unwrap().pos;
+        assert_eq!(utility_of(&sim, &db, first), Some((Fixed::from_f64(0.5), Target::Point(at))), "{profile:?}");
+        sim.spawn_def(db.key("caster").unwrap(), PlayerId(0), Vec3::from_f32([0.0, 0.0, -100.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert_eq!(utility_of(&sim, &db, first), None, "{profile:?} outnumbered");
+        let (mut sim, db, [first, second_alone], _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, repulsion_wave(), A2Target::Point, located(Some(true)),
+        );
+        assert!(sim.despawn(second_alone, None));
+        let (score, _) = utility_of(&sim, &db, first).unwrap();
+        assert!(score > Fixed::from_int(1000), "{profile:?} no allied shields");
+    }
+}
+
+/// Armada II family: the growing-field cannon weighs the crowd's `attackPower` by 0.1, Roots by 0.2,
+/// besides its random part.
+#[test]
+fn roots_doubles_the_field_cannon_crowd_weight() {
+    let score = |profile| {
+        let (mut sim, db, [first, _], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
+        );
+        crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        score_of(&sim, &db, first) - utility::growing_field_draw(&mut sim.rng.clone())
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert!(close(score(profile), 3.0 * 0.5 * 0.1), "{profile:?}");
+    }
+    assert!(close(score(Profile::Fo4), 3.0 * 0.5 * 0.2));
+}
+
+/// A `nebula_obj` definition from ODF text, as the content loader makes one.
+fn nebula_def(odf: &str) -> UnitDef {
+    let text = format!("classLabel = \"nebula_obj\"\nunitName = \"{odf}\"\ncraft_speed_coefficient = 1\n");
+    let stems = [odf.to_owned()];
+    let (db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone())).unwrap();
+    db.units().next().unwrap().clone()
+}
+
+fn nebula_flux() -> A2Effect {
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::NebulaFlux { radius: Fixed::from_int(50), damage: Fixed::ONE })
+}
+
+/// Armada II family: the nebula flux with `AItargetLocation` aims at an enemy within its reach that
+/// sits in a nebula, and is not cast while none does.
+#[test]
+fn the_nebula_flux_aims_at_an_enemy_in_a_nebula() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    for profile in ARMADA_TWO {
+        for inside in [false, true] {
+            let mut map = MapDef::empty();
+            let centre = if inside { Vec3::from_f32([0.0, 0.0, 200.0]) } else { Vec3::from_f32([3000.0, 0.0, 3000.0]) };
+            map.regions = vec![Region { kind: RegionKind::Nebula, odf: "test_nebula".into(), shape: RegionShape::Sphere { centre, radius: Fixed::from_int(100) } }];
+            let (sim, db, [first, _], foe) = scene_on(
+                profile, Control::Ai("skirmish".into()), true, nebula_flux(), A2Target::Point, located(Some(true)), |_, _| {},
+                |_, units| units.push(nebula_def("test_nebula")), map,
+            );
+            let at = sim.units.get(foe).unwrap().pos;
+            let expected = inside.then_some((Fixed::ONE, Target::Point(at)));
+            assert_eq!(utility_of(&sim, &db, first), expected, "{profile:?} in a nebula {inside}");
+        }
+    }
+}
+
+/// Armada I (its tie rule is not read): on equal scores the candidate with the lowest id is kept,
+/// here over the first (threatening) candidate.
+#[test]
+fn armada_one_keeps_the_lowest_id_on_equal_scores() {
+    let (mut sim, db, [caster, _], low) = scene_on(
+        Profile::Sta1Classic, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {}, |_, _| {},
+        |enemy, units| {
+            enemy.stats.intrinsic_value = Some(Fixed::from_f64(0.5));
+            let mut worthy = enemy.clone();
+            worthy.odf = "worthy".into();
+            worthy.stats.intrinsic_value = Some(Fixed::from_f64(0.75));
+            units.push(worthy);
+        },
+        MapDef::empty(),
+    );
+    let high = sim.spawn_def(db.key("worthy").unwrap(), PlayerId(1), Vec3::from_f32([0.0, 0.0, 250.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert!(high > low);
+    // Both score a half; the damaged, more valuable one is the threat pick and comes first.
+    let unit = sim.units.get_mut(high).unwrap();
+    unit.hull[0] = unit.hull[1] / Fixed::from_int(2);
+    assert_eq!(utility_of(&sim, &db, caster), Some((Fixed::from_f64(0.5), Target::Entity(low))));
+}
+
+/// Roots: a remodulation that needs a target, ordered without one, is refused; only one with
+/// `needTarget = 0` remodulates its carrier.
+#[test]
+fn roots_refuses_a_targeted_remodulation_ordered_without_a_target() {
+    let (mut sim, _, [caster, _], _) = scene_with_weapon(
+        Profile::Fo4, Control::Human, false, A2Effect::Remodulate, A2Target::Entity,
+        |w| w.base.targets.allied_craft = Some(true),
+    );
+    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+        units: vec![caster], slot: 0, target: Target::None,
+    }) };
+    assert!(casts(&sim.step(&[order])).is_empty());
+}
+
+/// A micro drain with no tick of life cast by automatic casting (after the tick's special-shot update) leaves no shot
+/// behind: the snapshot after that tick loads and runs on as the live match (#2333).
+#[test]
+fn a_zero_life_micro_drain_cast_automatically_leaves_a_snapshot_that_loads() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, db, _, _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true,
+            A2Effect::MicroDrain { system: 0, per_second: Fixed::from_int(40) }, A2Target::Immediate,
+            |w| {
+                w.a2_special.as_mut().unwrap().flight = 0;
+                w.a2_special.as_mut().unwrap().projectile = true;
+            },
+        );
+        assert!(!casts(&sim.step(&[])).is_empty(), "{profile:?}: cast automatically");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap_or_else(|e| panic!("{profile:?}: {e:?}"));
+        for _ in 0..5 {
+            assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest, "{profile:?}");
+        }
+    }
+}
+
+mod area;
+mod damage;
+mod point_defence;
+mod threat_peak;

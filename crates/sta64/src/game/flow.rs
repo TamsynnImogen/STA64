@@ -15,7 +15,7 @@
 //! - **Loading.** Waits for the build to put a [`SimLink`] up and for the loading
 //!   screen to finish, then `InGame`. A build that fails returns to the front end
 //!   with a notice.
-//! - **InGame.** F10 (or Enter/Esc once the match is decided) writes
+//! - **InGame.** F10 (or Enter or the game menu's key, Esc unless rebound, once the match is decided) writes
 //!   [`LeaveMatch`]; the state returns to `FrontEnd`, [`clear_match`] takes the
 //!   match's resources down (the map's own entities go in `map::clear_match`)
 //!   and the scene and the menu music come back with the state.
@@ -31,21 +31,20 @@ use sta_content::MapDef;
 use sta_sim::PlayerId;
 use sta_sim::setup::{Control, GameSetup};
 
-use super::{LocalRace, SkirmishCfg, verdict};
-use crate::app::{AppState, GameSet};
+use super::SkirmishCfg;
+use crate::shared::{local_player::LocalRace, outcome::MatchOutcome};
+use crate::app::{AppState, GameSet, UiStep};
+use crate::shared::run::{MatchFogLifted, MatchMap};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::frontend::loading_stock::StockLoadScreen;
 use crate::frontend::scene::{MenuMap, MenuSceneConfig};
 use crate::frontend::screens::{ActiveMod, Browse, MapEntry, ModChosen, ModLaunchOptions, Screen, ScreenData, SelectedMod, SetupDraft, StartGame};
 use crate::map::{Catalogue, MapBrowser, MapSeat};
 use crate::sim_link::{CommandQueue, Selection, SimLink};
-use crate::ui::notices::{Notice, Severity};
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::notices::{Notice, Severity};
+use crate::shared::{mounted::Mounted, team_colours::TeamColours};
 
-/// Present when the app runs the front end flow (the map view then waits for the
-/// loading screen instead of building at start).
-#[derive(Resource)]
-pub struct Flow;
+use crate::shared::run::{Flow, LeaveMatch};
 
 /// The match being started or played, from the setup screen.
 #[derive(Resource, Debug, Clone)]
@@ -67,20 +66,37 @@ pub struct ActiveMatch {
 #[derive(Resource)]
 struct MatchPaletteBackup(Option<TeamColours>);
 
-/// Leave the match for the front end.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LeaveMatch;
-
 /// The scene the front end opens each time it is entered.
 #[derive(Resource, Clone)]
 pub struct MenuSceneSource(pub MenuSceneConfig);
 
-/// Mounted front-end cues. Loading can temporarily replace the shell playlist.
+/// The mount's front-end music. Loading can temporarily replace the shell playlist.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuMusic {
-    pub shell: Vec<String>,
+    /// Always first.
+    pub shell: Option<String>,
+    /// Follows the shell track in a random order, drawn each time the menus open.
+    pub pool: Vec<String>,
     pub loading: Option<String>,
 }
+
+impl MenuMusic {
+    /// The menu playlist for one visit to the menus: the shell track, then the pool shuffled by `seed`.
+    pub(crate) fn playlist(&self, mut seed: u64) -> Vec<String> {
+        let mut pool = self.pool.clone();
+        for last in (1..pool.len()).rev() {
+            seed = crate::clock::splitmix64(seed);
+            pool.swap(last, (seed % (last as u64 + 1)) as usize);
+        }
+        self.shell.iter().cloned().chain(pool).collect()
+    }
+}
+
+/// The menu sound the Armada I and II executables name themselves, and the Fleet Operations hooks'
+/// default for an absent `cfgSOUND_SHELL_MUSIC` (read from the executable, static).
+const DEFAULT_SHELL_MUSIC: &str = "shellsd0.wav";
+/// The Fleet Operations hooks' default for an absent `cfgSOUND_LOADING_MUSIC` (read from the executable, static).
+const DEFAULT_LOADING_MUSIC: &str = "loading.wav";
 
 /// Where the mount came from, for remounting with another mod.
 #[derive(Resource, Debug, Clone)]
@@ -93,15 +109,6 @@ pub struct FlowConfig {
 pub const LEAD_FRAMES: u32 = 3;
 /// Frames a build may take with no builder to answer before it is given up.
 const GIVE_UP_FRAMES: u32 = 3600;
-
-/// Whether the map view's systems run: always outside the front end flow, and
-/// from loading to the match's end inside it.
-pub fn match_running(state: Option<Res<State<AppState>>>, flow: Option<Res<Flow>>) -> bool {
-    match (flow, state) {
-        (Some(_), Some(s)) => matches!(s.get(), AppState::Loading | AppState::InGame),
-        _ => true,
-    }
-}
 
 /// Validate the offline roster and return the local participant, if playing.
 fn local_seat(setup: &GameSetup) -> Result<Option<PlayerId>, &'static str> {
@@ -145,11 +152,15 @@ impl Plugin for FlowPlugin {
                 Update,
                 (
                     on_start
+                        // The start asked for by a click is carried out in the next frame.
+                        .before_weak(crate::frontend::screens::on_buttons)
                         .before(crate::frontend::loading::LoadingScreen)
                         .run_if(in_state(AppState::FrontEnd)),
-                    remount.after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
-                    drive_load.run_if(in_state(AppState::Loading)),
-                    (leave_keys, on_leave).chain().run_if(in_state(AppState::InGame)),
+                    // A load sees the files that are mounted now, and is refused if they changed while it was checked.
+                    remount.after(crate::frontend::screens::on_buttons).before_weak(UiStep::SavePath).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
+                    // A save or a load sees the match as this frame's step of the load leaves it.
+                    drive_load.before_weak(UiStep::SavePath).run_if(in_state(AppState::Loading)),
+                    (leave_keys, on_leave).chain().in_set(UiStep::MatchLeave).run_if(in_state(AppState::InGame)),
                     show_match_ui.after(crate::ui::presentation::consume),
                     apply_menu_music.after(remount),
                 )
@@ -182,13 +193,15 @@ pub(crate) fn invalidate_mount_caches(
         }
     }
     // A table from the old mount's map names entries of another palette.
-    commands.remove_resource::<crate::viewer::MapTeamColours>();
+    commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();
     reset(textures);
     reset(parts);
     reset(models);
     reset(moons);
     reset(silhouettes);
-    reset(surfaces);
+    if let Some(mut s) = surfaces {
+        s.forget();
+    }
     reset(bridge_art);
     reset(objectives_art);
     if let Some(mut t) = tables {
@@ -264,13 +277,16 @@ fn on_start(
         commands.insert_resource(palette);
     }
     commands.insert_resource(MapSeat(local.map(|p| p.0)));
+    let (fog_lifted, shroud_lifted) = fog.lifted();
+    commands.insert_resource(MatchFogLifted { fog: fog_lifted, shroud: shroud_lifted });
+    commands.insert_resource(MatchMap(setup.map.name.clone()));
     commands.insert_resource(ActiveMatch { setup, local, speed, fog, mcp_seat, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }
 
 /// Loading: the loading screen first, then the build, then in.
 #[allow(clippy::too_many_arguments)]
-fn drive_load(
+pub(crate) fn drive_load(
     active: Option<ResMut<ActiveMatch>>,
     link: Option<Res<SimLink>>,
     browser: Option<ResMut<MapBrowser>>,
@@ -359,17 +375,16 @@ fn drive_load(
     }
 }
 
-/// F10 leaves the match at any time; Enter or Esc once it is decided.
-pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
-    (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
+/// F10 leaves the match at any time, unless a selected producer builds with that key; Enter or the game menu's key (Esc unless rebound) once it is decided.
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, function_keys: crate::shared::keys::FunctionKeys, outcome: MatchOutcome,
     mut leave: MessageWriter<LeaveMatch>,
     log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
+    bindings: Option<Res<crate::shared::keys::KeyBindings>>,
 ) {
     if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
-    let (Some(keys), Some(link)) = (keys, link) else { return };
-    // A mission ends by its script, not by elimination.
-    let decided = mission.is_none() && editor.is_none() && document.is_none() && verdict(link.curr(), link.player()).is_some();
-    if keys.just_pressed(KeyCode::F10) || (decided && keys.any_just_pressed([KeyCode::Enter, KeyCode::Escape])) {
+    let Some(keys) = keys.filter(|_| outcome.link.is_some()) else { return };
+    let decided = outcome.verdict().is_some();
+    if function_keys.just_pressed(KeyCode::F10) || (decided && (keys.just_pressed(KeyCode::Enter) || crate::ui::ingame_menu::menu_key_pressed(&keys, bindings.as_deref()))) {
         leave.write(LeaveMatch);
     }
 }
@@ -399,6 +414,8 @@ fn clear_match(
         }
     }
     commands.remove_resource::<ActiveMatch>();
+    commands.remove_resource::<MatchFogLifted>();
+    commands.remove_resource::<MatchMap>();
     if let Some(palette) = palette {
         if let Some(original) = &palette.0 {
             commands.insert_resource(original.clone());
@@ -408,7 +425,7 @@ fn clear_match(
         commands.remove_resource::<MatchPaletteBackup>();
     }
     // The map's own team colours end with its match: the menu scene's ships take the palette's.
-    commands.remove_resource::<crate::viewer::MapTeamColours>();
+    commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();
     commands.remove_resource::<SimLink>();
     commands.remove_resource::<SkirmishCfg>();
     commands.remove_resource::<LocalRace>();
@@ -431,8 +448,8 @@ fn clear_match(
 /// control groups, move targets, the drag, the cursor aim, a placement or target waiting for a
 /// click, and the animation clock's pause.
 fn reset_input(
-    groups: Option<ResMut<crate::input::select::ControlGroups>>,
-    targets: Option<ResMut<crate::input::orders::OrderTargets>>,
+    groups: Option<ResMut<crate::shared::selection::ControlGroups>>,
+    targets: Option<ResMut<crate::shared::selection::OrderTargets>>,
     drag: Option<ResMut<crate::input::select::Drag>>,
     aim: Option<ResMut<crate::input::orders::Aim>>,
     hud: Option<ResMut<crate::ui::hud::HudState>>,
@@ -464,8 +481,8 @@ type MatchUi = Or<(With<crate::ui::hud::HudRoot>, With<crate::ui::radar::RadarRo
 /// The HUD and the radar belong to the match: hidden in the front end and the load.
 fn show_match_ui(
     state: Option<Res<State<AppState>>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    editor: Option<Res<crate::editor::Editing>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    editor: Option<Res<crate::shared::run::EditorOpen>>,
     mut ui: Query<(&mut Visibility, Has<crate::ui::radar::RadarRoot>), MatchUi>,
 ) {
     // Not over a script's cineractive either: the cinematic view has no HUD panel (Refit, static).
@@ -483,15 +500,12 @@ fn apply_menu_music(
 ) {
     let (Some(menu), Some(mut music)) = (menu, music) else { return };
     if !(menu.is_changed() || music.is_added() || state.is_changed()) { return; }
-    // Loading shares the menu bus. Leave the shell track uninterrupted when
-    // the active profile supplies no separate cue, including stock A1 and A2.
-    let want = match (state.get(), &menu.loading) {
-        (AppState::Loading, Some(track)) => std::slice::from_ref(track),
-        _ => menu.shell.as_slice(),
-    };
-    if music.menu != want {
-        music.menu.clear();
-        music.menu.extend_from_slice(want);
+    match (state.get(), &menu.loading) {
+        // A new order for each visit; client-side only, the sim's random numbers are not touched.
+        (AppState::FrontEnd, _) => music.menu = menu.playlist(crate::frontend::screens::menu_random()),
+        // Loading shares the menu bus. Without a cue of its own the shell list plays on.
+        (AppState::Loading, Some(track)) => music.menu = vec![track.clone()],
+        _ => {}
     }
 }
 
@@ -506,19 +520,42 @@ pub(crate) struct FrontEndData {
     pub menu_music: MenuMusic,
 }
 
-/// The front end's playlist. The Fleet Operations hooks (FO 3.x, FO 4, Roots) play
-/// `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC` on the menus (the key is read by the hooks, static;
-/// the value is read from data). Elsewhere, or when the key is absent or empty, the first
-/// playable race's single-player track as before (INTERIM: the Armada I and II executables'
-/// own menu track has not been read).
-pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> MenuMusic {
+/// The front end's music, per game (FO 4 and Roots measured, the others read from the executables,
+/// static). Armada I and II loop one file they name themselves. The Fleet Operations hooks read `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC`:
+/// FO 3.x loops that file, FO 4 and Roots play it first and then the music of every race
+/// ([`sta_content::Races::menu_pool`]) in a random order. Native keeps STA64's own rule, the first
+/// playable race's single-player track. A file `exists` does not find is left out with a warning, and
+/// so is a race track that `named` does not find: a race that names a `.wav` where the mount has only
+/// an `.ogg` of that name adds nothing (measured).
+pub(crate) fn menu_music(
+    profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, races: &sta_content::Races,
+    exists: &dyn Fn(&str) -> bool, named: &dyn Fn(&str) -> bool,
+) -> MenuMusic {
+    use sta_content::Profile;
+    let mut missing = std::collections::BTreeSet::new();
+    let mut found = |name: &str, has: &dyn Fn(&str) -> bool| {
+        let ok = has(name);
+        if !ok && missing.insert(name.to_owned()) {
+            warn!("menu music: no sound file {name:?} in this mount, skipped");
+        }
+        ok
+    };
+    // An empty value names no file. A silent clip is a valid one.
+    let configured = |key, default: &str| {
+        Some(cfg.and_then(|c| c.raw(key)).map_or(default, str::trim).to_owned()).filter(|s| !s.is_empty())
+    };
+    let shell = match profile {
+        Profile::Sta1Classic | Profile::Sta2Classic => Some(DEFAULT_SHELL_MUSIC.to_owned()),
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => configured("cfgSOUND_SHELL_MUSIC", DEFAULT_SHELL_MUSIC),
+        Profile::Native => races.playable().into_iter().find_map(|r| r.single_player_music.clone()),
+    };
+    let pool = if matches!(profile, Profile::FleetOps4 | Profile::Fo4) { races.menu_pool() } else { Vec::new() };
     // Guide p. 113 distinguishes pre-launch music from the loading screen.
-    // A configured silent clip is still a valid override.
-    let track = |key| cfg.filter(|_| profile.has_fo_hook())
-        .and_then(|c| c.raw(key)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let loading = if profile.has_fo_hook() { configured("cfgSOUND_LOADING_MUSIC", DEFAULT_LOADING_MUSIC) } else { None };
     MenuMusic {
-        shell: track("cfgSOUND_SHELL_MUSIC").or(race_track).into_iter().collect(),
-        loading: track("cfgSOUND_LOADING_MUSIC"),
+        shell: shell.filter(|name| found(name, exists)),
+        pool: pool.into_iter().filter(|name| found(name, named)).collect(),
+        loading: loading.filter(|name| found(name, exists)),
     }
 }
 
@@ -571,8 +608,10 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     }
     info!("front end: {} multiplayer maps of {}, {} mods, in {:.1?}", maps.len(), names.len(), mods.len(), t0.elapsed());
     let cfg = sta_content::layered::cfg_h(vfs, "RTS_CFG.h");
-    let race_track = races.playable().into_iter().find_map(|r| r.single_player_music.clone());
-    let menu_music = menu_music(db.profile(), cfg.as_ref(), race_track);
+    let lookup = db.profile().sound_lookup();
+    let exists = |name: &str| crate::audio::builtin(name).is_some() || lookup.find(vfs, name).is_some();
+    let named = |name: &str| crate::audio::builtin(name).is_some() || sta_assets::audio::has_named_sound(vfs, name);
+    let menu_music = menu_music(db.profile(), cfg.as_ref(), &races, &exists, &named);
     let scene = MenuSceneConfig::new(db.clone(), MenuMap::from_vfs(vfs, &db), MapDef::empty());
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);
@@ -583,7 +622,7 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
 }
 
 type RemountIntro<'w> = (
-    Option<Res<'w, crate::media::IntroSettings>>,
+    Option<Res<'w, crate::shared::movies::IntroSettings>>,
     Option<ResMut<'w, crate::media::MovieIds>>,
     Option<ResMut<'w, Messages<crate::media::PlayMovie>>>,
 );
@@ -678,14 +717,14 @@ pub(crate) fn browser_for(data: &ScreenData, summary: String) -> MapBrowser {
 #[test]
 fn authoring_keeps_only_the_radar_and_play_restores_the_hud() {
     let mut app = App::new();
-    app.insert_resource(State::new(AppState::InGame)).init_resource::<crate::editor::Editing>()
+    app.insert_resource(State::new(AppState::InGame)).init_resource::<crate::shared::run::EditorOpen>()
         .add_systems(Update, show_match_ui);
     let radar = app.world_mut().spawn((crate::ui::radar::RadarRoot, Visibility::Hidden)).id();
     let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
     app.update();
     assert_eq!(app.world().get::<Visibility>(radar), Some(&Visibility::Inherited));
     assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Hidden));
-    app.world_mut().remove_resource::<crate::editor::Editing>();
+    app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
     app.update();
     assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Inherited));
     app.insert_resource(State::new(AppState::FrontEnd));

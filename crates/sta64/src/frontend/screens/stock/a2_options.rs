@@ -5,16 +5,19 @@
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
-use super::{controls, graphics};
-use crate::frontend::shell_art::{OptionsDropdown, OptionsSlider, ShellButton};
-use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
-use crate::frontend::screens::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, OptionsPage, SettingKey};
+use crate::ui::options::{controls, graphics};
+use crate::frontend::shell_art::{OptionsDropdown, OptionsSlider};
+use crate::ui::shell_art::ShellButton;
+use crate::frontend::screens::view::Ctx;
+use crate::ui::options::{SettingSlider, SettingToggle, WindowedMode};
+use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey};
+use crate::ui::options::OptionsPage;
 use crate::sim_link::{Bus, PlaySound};
-use crate::ui::i18n::{tr, trf};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{
     ButtonClicked, Theme, checkbox, kit_button, kit_text, label, slider_focusable,
 };
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 type Box<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
@@ -155,6 +158,7 @@ pub(in crate::frontend::screens) fn play_sound_preview(
                 name: name.trim().to_owned(),
                 at: None,
                 bus: preview.bus,
+                source: None,
             });
         }
     }

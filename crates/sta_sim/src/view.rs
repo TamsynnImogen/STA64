@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sta_content::def::LogOrigin;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 
 use crate::event::SimEvent;
@@ -75,6 +76,12 @@ pub struct WorldView {
     /// (`crate::sensors::Passes::own`). Empty means omniscient, as there.
     #[serde(default)]
     pub scanned: Vec<(PlayerId, Vec<EntityId>)>,
+    /// Where each seat sees the ground: the discs of the sensor pass that made `visibility`
+    /// ([`crate::sensors::SightMap`]). A spot is in a seat's sight by
+    /// [`crate::sensors::SightMap::covers`], the rule the sim itself uses (#2484). `None` in a
+    /// view the sim did not build. Derived; no state of its own.
+    #[serde(default)]
+    pub sight: Option<crate::sensors::SightMap>,
     /// Temporary base sensor ranges, ascending entity id. Apply the owning
     /// team's research multiplier to these just as for a definition's range.
     #[serde(default)]
@@ -99,6 +106,10 @@ pub struct WorldView {
     pub cease_fire_until: Tick,
     #[serde(default)]
     pub refit_log: Vec<RefitRecord>,
+    /// The teams of effect objects that are gone while a shot, an effect or a dying victim still names them, ascending
+    /// id: whose kill it is.
+    #[serde(default)]
+    pub gone_objects: Vec<(EntityId, PlayerId)>,
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
@@ -163,7 +174,8 @@ pub struct WorldView {
     /// cost handicap), ascending seat. Derived from the economy's rows; no state of its own.
     #[serde(default)]
     pub cost_rules: Vec<CostRule>,
-    /// AI-seat craft currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
+    /// Damaged craft of computer sides without a yard that are flying to an open spot at their base (Fleet Operations),
+    /// ascending id. Other warp moves are not in it. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
     /// Producers a craft they built is still leaving through their build output (the way out the production node
@@ -175,6 +187,11 @@ pub struct WorldView {
     /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
     #[serde(default)]
     pub aura_rows: Vec<AuraRow>,
+    /// The effects that show an icon in a Fleet Operations single-unit display's effect bar, in effect order: ascending
+    /// by unit, the effects of one unit in the order they were cast. Empty outside the three Fleet Operations hook
+    /// profiles. Derived from the special-weapon effects; presentation only.
+    #[serde(default)]
+    pub effect_bar_rows: Vec<EffectBarRow>,
     #[serde(default)]
     pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
     /// Producers with a queue, a build in progress, a rally point, a weld, research pods, a berth
@@ -628,6 +645,12 @@ impl WorldView {
         self.units.binary_search_by_key(&id, |u| u.id).ok().map(|i| &self.units[i])
     }
 
+    /// The team of `id`, also of an effect object that is gone while something of it still destroys units.
+    pub fn owner_of(&self, id: EntityId) -> Option<PlayerId> {
+        self.unit(id).map(|u| u.owner)
+            .or_else(|| self.gone_objects.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.gone_objects[i].1))
+    }
+
     /// The name the simulation drew for the craft from its class's `possibleCraftNames`.
     pub fn craft_name(&self, id: EntityId) -> Option<crate::craft_names::CraftName> {
         self.craft_names.binary_search_by_key(&id, |n| n.0).ok().map(|i| self.craft_names[i].1)
@@ -653,16 +676,17 @@ impl WorldView {
     }
 
     /// `cost` as `player` pays it for a build: [`Economy::build_cost`](crate::economy::Economy::build_cost)
-    /// as the view carries its rules (unused resources zeroed, the latinum factor, then a computer seat's
-    /// handicap, truncated).
+    /// as the view carries its rules (unused resources zeroed, the latinum factor, then the unit cost
+    /// modifier and a computer seat's handicap, truncated).
     pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let Ok(i) = self.cost_rules.binary_search_by_key(&player, |r| r.player) else { return cost.to_vec() };
         let r = &self.cost_rules[i];
         let scaled = crate::economy::seat::scaled_by(r.latinum_scale, &r.unused, cost);
-        match r.factor {
-            Some(bits) => scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, f32::from_bits(bits))).collect(),
-            None => scaled,
+        if r.factor.is_none() && r.unit_cost.is_none() {
+            return scaled;
         }
+        let (unit, handicap) = (r.unit_cost.map_or(1.0, f32::from_bits), r.factor.map_or(1.0, f32::from_bits));
+        scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
@@ -701,6 +725,28 @@ pub struct UnitView {
     /// sources that do not track it.
     #[serde(default)]
     pub autonomy: Option<[u8; 2]>,
+}
+
+/// What an effect on a unit is, for its effect-bar icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EffectBarKind {
+    /// A weapon the unit has been granted for a time (`extraWeapon`), `granted` the weapon class.
+    ExtraWeapon { granted: ContentKey },
+    /// A line-of-sight effect of a spy or sleeper agent: the caster sees what the unit sees.
+    LineOfSight,
+    /// A slowing special's slow.
+    Slow,
+}
+
+/// One effect on a unit that may show an icon in the effect bar ([`WorldView::effect_bar_rows`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectBarRow {
+    pub unit: EntityId,
+    pub kind: EffectBarKind,
+    /// The weapon class that cast it; [`ContentKey::NONE`] when no class is known.
+    pub caster: ContentKey,
+    /// Ticks the effect has left; `None` for one that does not run out (the slow).
+    pub ticks_left: Option<Tick>,
 }
 
 /// Which aura reaches a craft, for its wave light ([`WorldView::aura_rows`]).
@@ -766,16 +812,21 @@ pub enum Relation {
     Enemy,
 }
 
-/// A replacement as it appears in the Fleet Operations vessel log.
+/// A craft or station that took another's place under the Fleet Operations hooks, and what the
+/// after-match log makes of it (`crate::ship_log`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefitRecord {
     pub source: EntityId,
     pub vessel: EntityId,
+    /// Whose log entry the vessel goes by: its own, or that of the first ship of the line it goes on.
     pub log_id: EntityId,
+    /// The class that entry was opened with, which it keeps.
+    pub entry: ContentKey,
     pub owner: PlayerId,
     pub definition: ContentKey,
     pub clock: Tick,
-    pub evolved: bool,
+    /// How an entry of its own says the vessel came about; `Built` on one that goes on.
+    pub origin: LogOrigin,
 }
 
 /// One seat's build-cost rules ([`WorldView::build_cost`]).
@@ -787,6 +838,9 @@ pub struct CostRule {
     pub unused: Vec<bool>,
     /// A computer seat's cost handicap, the factor's `f32` bits.
     pub factor: Option<u32>,
+    /// The match's unit cost modifier, `f32` bits; `None` for one.
+    #[serde(default)]
+    pub unit_cost: Option<u32>,
 }
 
 /// One player.

@@ -1,0 +1,4 @@
+# TODO from docs/craft-push-accepted-difference
+
+- [ ] Push between craft by the padded shield ellipsoid (Armada II family): try it again once very large ships get past parked crowds and narrow gaps without jamming (`movement-waypoint-radius.md`), and best after the ellipsoid counts sprite nodes (#2798). The code and its tests are on the branch `movement/craft-push-by-shield-shape` (PR #2792). Condition: no game shows more stuck ships or more ended orders, each scene counted from several slightly shifted starts. Then delete the row in `docs/DIFFERENCES.md`.
+- [ ] Two craft on the same spot (Armada II family): the original pushes a craft straight up by its own radius, also when the two middles are less than 0.01 apart (read from the executable, static). STA64 uses the sum of both radii, and only when they are exactly equal.

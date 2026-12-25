@@ -56,6 +56,15 @@
 //!   become the crew.
 //! - Capture changes owner and race on one tick, the order becomes Stop and the
 //!   perceived owner follows (M); the carrier goes on transporting to it.
+//! - A capture by fighting needs the crew at zero and survivors left (S). A starbase
+//!   (`is_starbase`) taken that way, by any party, lets the capturing seat see what the
+//!   old owner's seat sees for 5 s ([`CAPTURE_VIEW`]), one way only, ending early when
+//!   the station changes hands again (S). Under the Fleet Operations hooks a craft that
+//!   is not a starbase, taken that way by the hooks' own party (the uni-ordnance
+//!   boarding effect), is invulnerable for 5 s and shows the remodulation bubble
+//!   ([`CAPTURE_INVULNERABLE`]; the hooks, static); transporter, commando-team and
+//!   holding-beam parties run the stock rule, which gives a craft nothing (S). A derelict
+//!   taken without a fight gets neither.
 //! - The carrier stops when `(crew - max) / maxCrew <= crewRedStatus` after a
 //!   pulse (M); its shields go to 0 at the first pulse and return in full in one
 //!   step a fixed time after the last (M); the target's recharge delay is set to 3.0 s on every
@@ -77,6 +86,8 @@ use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::casualty::{Ctx, kill_crew};
+use super::rules::{Transporter, captured_starbase_shares_its_sight};
+use crate::avoid::object_centre;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -88,6 +99,12 @@ const SHIELDS_DOWN: Fixed = Fixed::from_bits(42_949_673);
 pub(crate) const DEFENCE_FACTOR: Fixed = Fixed::from_bits(6_442_450_944);
 /// 0.25, the executable's default `crewRedStatus`.
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
+/// 5 s of game time: how long a starbase taken by fighting boarders lets the capturing seat see
+/// what the station's old owner sees (Armada II family; read from the executable, static).
+pub(crate) const CAPTURE_VIEW: Tick = 5 * TICK_HZ as Tick;
+/// 5 s of game time: the remodulation-type invulnerability the Fleet Operations hooks give a
+/// craft (not a starbase) their own boarding party takes by fighting (read from the hooks, static).
+pub(crate) const CAPTURE_INVULNERABLE: Tick = 5 * TICK_HZ as Tick;
 
 /// The transporter numbers of the content: `RTS_CFG.h`'s `TRANSPORTER_*`
 /// (the engine's defaults for a key the header leaves out) and the executable's
@@ -109,8 +126,7 @@ pub(crate) struct TransportRules {
     pub target_shield_hold: Tick,
     /// How long after a pulse the carrier's shields stay off (3.3 s, M; not a data key).
     pub carrier_shield_return: Tick,
-    /// The Armada I profile (SIM-71): the original's earlier transporter (see the module docs).
-    pub armada1: bool,
+    pub transporter: Transporter,
 }
 
 /// Seconds as ticks, rounded to the nearest; negative reads as zero.
@@ -129,7 +145,7 @@ impl TransportRules {
             min_crew: Fixed::from_int(9),
             target_shield_hold: 3 * TICK_HZ as Tick,
             carrier_shield_return: 99,
-            armada1: db.profile() == Profile::Sta1Classic,
+            transporter: Transporter::of(db.profile()),
         }
     }
 }
@@ -165,7 +181,7 @@ pub fn transport_allowed(db: &ContentDb, def: &UnitDef, crew_max: Fixed) -> bool
     let crewed = crew_max > Fixed::ZERO;
     def.planet_role.is_none()
         && crewed
-        && (db.profile() == Profile::Sta1Classic || db.unit_features(def).crew_loss_on_hit)
+        && (Transporter::of(db.profile()) == Transporter::RacesOnly || db.unit_features(def).crew_loss_on_hit)
 }
 
 /// The sim's own answer to "may this unit be ordered to transport now?": [`transport_allowed`] and
@@ -206,20 +222,22 @@ fn shield_hold(db: &ContentDb, def: &UnitDef, rules: &TransportRules) -> Tick {
     shield_delay(db, def, rules.target_shield_hold)
 }
 
-/// A unit's `shieldDelay` in ticks, its parent class's when its own ODF has none. With no value in the
-/// class chain the Armada II family (every Fleet Operations engine included) waits not at all: the root
-/// craft class starts the key at zero and no hook reads it (read from the executables, static). Armada I and
-/// Native keep `fallback`, STA64's interim wait.
+/// A unit's `shieldDelay` in ticks, its parent class's when its own ODF has none; without a value in the
+/// class chain, what each game does then.
 pub(crate) fn shield_delay(db: &ContentDb, def: &UnitDef, fallback: Tick) -> Tick {
-    match def.transport.shield_delay {
-        Some(seconds) => ticks(seconds),
-        None if db.profile().is_armada2() => 0,
-        None => fallback,
+    if let Some(seconds) = def.transport.shield_delay {
+        return ticks(seconds);
+    }
+    match db.profile() {
+        // The root craft class starts the key at zero and no hook reads it (read from the executables, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => 0,
+        // INTERIM: STA64's own wait.
+        Profile::Sta1Classic | Profile::Native => fallback,
     }
 }
 
 /// The carrier race's `crewRedStatus` (data), the executable's 0.25 when absent.
-fn crew_red_status(db: &ContentDb, race: &str) -> Fixed {
+pub(crate) fn crew_red_status(db: &ContentDb, race: &str) -> Fixed {
     db.rules().race_repair_of(race).and_then(|r| r.crew_red_status).unwrap_or(DEFAULT_CREW_RED)
 }
 
@@ -345,6 +363,26 @@ impl Transports {
         }
     }
 
+    /// The same for a carrier whose update is skipped.
+    pub(crate) fn pause_carrier_hold(&mut self, id: EntityId) {
+        if let Some(until) = self.holds.get_mut(&(id, CARRIER_HOLD)) {
+            *until = until.saturating_add(1);
+        }
+    }
+
+    /// Parties on their way to a craft whose update is skipped wait a tick longer: the craft itself counts them down
+    /// (read from the executables, static).
+    fn hold_parties(&mut self, skipped: impl Fn(EntityId) -> bool) {
+        let mut any = false;
+        for p in self.parties.iter_mut().filter(|p| skipped(p.target)) {
+            p.arrive += 1;
+            any = true;
+        }
+        if any {
+            self.parties.sort_by_key(|p| (p.arrive, p.seq));
+        }
+    }
+
     /// Holds that ended by `tick` are dropped (before the recharge pass); returns the
     /// carriers whose shields-off hold ended, ascending.
     pub(crate) fn expire(&mut self, tick: Tick) -> Vec<EntityId> {
@@ -389,17 +427,19 @@ impl Transports {
     }
 
     pub(crate) fn to_rec(&self) -> TransportsRec {
+        let Transports { rows, parties, next_seq, holds } = self;
         TransportsRec {
             version: 2,
-            rows: self.rows.iter().map(|(c, r)| (*c, r.target, r.next_pulse)).collect(),
-            attacks: self.rows.iter().filter(|(_, r)| r.attack).map(|(c, _)| *c).collect(),
-            parties: self
-                .parties
+            rows: rows.iter().map(|(&c, &TransportRow { target, next_pulse, attack: _ /* `attacks` */ })| (c, target, next_pulse)).collect(),
+            attacks: rows.iter().filter(|(_, r)| r.attack).map(|(c, _)| *c).collect(),
+            parties: parties
                 .iter()
-                .map(|p| (p.arrive, p.seq, p.target, p.size.to_bits(), p.strength.to_bits(), p.race.clone(), p.team, p.source))
+                .map(|Party { arrive, seq, target, size, strength, race, team, source }| {
+                    (*arrive, *seq, *target, size.to_bits(), strength.to_bits(), race.clone(), *team, *source)
+                })
                 .collect(),
-            next_seq: self.next_seq,
-            holds: self.holds.iter().map(|((id, kind), t)| (*id, *kind, *t)).collect(),
+            next_seq: *next_seq,
+            holds: holds.iter().map(|((id, kind), t)| (*id, *kind, *t)).collect(),
         }
     }
 
@@ -527,17 +567,16 @@ impl Sim {
         if attack && (self.ai_seats.binary_search(&player).is_ok() || !player.is_player()) {
             return false;
         }
-        // Armada I has no commandeer keys (S).
-        let armada1 = db.profile() == Profile::Sta1Classic;
-        // Armada I bars Gemini duplicates at either end of a transport (read from the executable, static).
-        if armada1 && self.specials.is_gemini(target) {
+        let races_only = Transporter::of(db.profile()) == Transporter::RacesOnly;
+        // Gemini duplicates are barred at either end of a transport.
+        if races_only && self.specials.is_gemini(target) {
             return false;
         }
         let Some(t) = self.units.get(target).filter(|t| alive(t)) else { return false };
         let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station)
             && t.crew.is_some_and(|c| c[1] >= Fixed::ONE)
             && db.unit(t.def).is_some_and(|d| d.planet_role.is_none());
-        if !target_ok || !(armada1 || can_be_commandeered(&db, self.unit_race(target).unwrap_or(""))) {
+        if !target_ok || !(races_only || can_be_commandeered(&db, self.unit_race(target).unwrap_or(""))) {
             return false;
         }
         let target_owner = t.owner;
@@ -547,12 +586,12 @@ impl Sim {
             .filter(|&id| {
                 id != target
                     && !self.production.is_welding(id)
-                    && !(armada1 && self.specials.is_gemini(id))
+                    && !(races_only && self.specials.is_gemini(id))
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         let def = db.unit(u.def);
                         matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                             // The carrier's race must be allowed to take units of another team.
-                            && (armada1 || self.same_team(u.owner, target_owner) || can_commandeer(&db, self.unit_race(id).unwrap_or("")))
+                            && (races_only || self.same_team(u.owner, target_owner) || can_commandeer(&db, self.unit_race(id).unwrap_or("")))
                             && (!player.is_player() || u.owner == player)
                             && def.is_some_and(|d| u.crew.is_some_and(|c| can_transport(&db, d, c)))
                             && (!attack || def.is_some_and(|d| attack_capable(&db, d)))
@@ -564,9 +603,9 @@ impl Sim {
         if ids.is_empty() {
             return false;
         }
-        // Armada I runs the transport beside whatever the carrier is doing (measured).
-        // Elsewhere it replaces that, like every such order; the carrier does not move.
-        if !armada1 {
+        // The transport replaces whatever the carrier is doing, like every such order, or runs beside
+        // it; the carrier does not move.
+        if !races_only {
             self.weapons.stop_attack(&self.units, player, &ids);
             self.economy.cancel(self.content.as_deref(), &self.units, player, &ids);
             self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
@@ -596,11 +635,11 @@ impl Sim {
         ended
     }
 
-    /// What other orders do to a transporting carrier: they end its transport. Not in Armada I
-    /// (move, stop and attack measured; the others read from the executable, static).
+    /// What other orders do to a transporting carrier: they end its transport, where it is an order itself
+    /// ([`Transporter`]).
     pub(crate) fn transports_after_order(&mut self, player: PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
-        if self.transports.rows.is_empty() || self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
+        if self.transports.rows.is_empty() || self.content.as_deref().is_some_and(|db| Transporter::of(db.profile()) == Transporter::RacesOnly) {
             return;
         }
         let units: &[EntityId] = match order {
@@ -639,10 +678,17 @@ impl Sim {
         let ids: Vec<EntityId> = self.transports.rows.keys().copied().collect();
         for id in ids {
             let Some(row) = self.transports.rows.get(&id).copied() else { continue };
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                if let Some(row) = self.transports.rows.get_mut(&id).filter(|r| r.next_pulse > self.clock) {
+                    row.next_pulse += 1;
+                }
+                continue;
+            }
             if self.clock >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
                 self.transports.rows.remove(&id);
             }
         }
+        self.transports.hold_parties(|id| self.specials.update_skipped(db.profile(), id, self.clock));
         let due = self.transports.parties.partition_point(|p| p.arrive <= self.clock);
         let arriving: Vec<Party> = self.transports.parties.drain(..due).collect();
         self.transports.reset_seq();
@@ -658,16 +704,21 @@ impl Sim {
         let Some(t) = self.units.get(target).filter(|u| alive(u)) else { return false };
         let (Some(cdef), Some(tdef)) = (db.unit(c.def), db.unit(t.def)) else { return false };
         let (Some([cnow, cmax]), Some([tnow, tmax])) = (c.crew, t.crew) else { return false };
-        // Armada I measures the range centre to centre (S); Armada II surface to surface (M).
-        let reach = if rules.armada1 { rules.range } else { rules.range + cdef.radius + tdef.radius };
-        if tmax < Fixed::ONE || !within(c.pos, t.pos, reach) {
+        let races_only = rules.transporter == Transporter::RacesOnly;
+        // Centre to centre or surface to surface.
+        let near = if races_only {
+            within(c.pos, t.pos, rules.range)
+        } else {
+            within(object_centre(db, c), object_centre(db, t), rules.range + cdef.class_radius() + tdef.class_radius())
+        };
+        if tmax < Fixed::ONE || !near {
             return false;
         }
         let (owner, tshield, tpos_owner) = (c.owner, shield_total(t), t.owner);
         let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(owner, tpos_owner);
         if enemy {
             let derelict = self.subsystems.get(target).is_some_and(|r| r.derelict);
-            if !attack && if rules.armada1 { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN } {
+            if !attack && if races_only { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN } {
                 return false;
             }
         } else if tnow >= tmax {
@@ -677,11 +728,9 @@ impl Sim {
         if size <= Fixed::ZERO {
             return false;
         }
-        // Armada I has no unit multiplier (S).
-        let strength = race_strength(db, self.unit_race(carrier).unwrap_or("")) * if rules.armada1 { Fixed::ONE } else { boarding_multiplier(cdef) };
+        let strength = race_strength(db, self.unit_race(carrier).unwrap_or("")) * if races_only { Fixed::ONE } else { boarding_multiplier(cdef) };
         let race = self.unit_race(carrier).unwrap_or("").to_owned();
-        // Armada I's carrier keeps its shields (no such key, S).
-        let drops = !rules.armada1 && drops_shields(cdef);
+        let drops = !races_only && drops_shields(cdef);
         let tick = self.clock;
         if enemy {
             self.transports.hold(target, TARGET_HOLD, tick + shield_hold(db, tdef, rules));
@@ -717,30 +766,38 @@ impl Sim {
         after - rules.party > level
     }
 
-    /// A party reaches its target (see the module docs).
-    pub(crate) fn resolve_party(&mut self, db: &ContentDb, p: Party) {
+    /// A party reaches its target (see the module docs). True when it took the target by
+    /// fighting (not a derelict taken without a fight).
+    pub(crate) fn resolve_party(&mut self, db: &ContentDb, p: Party) -> bool {
         let target = p.target;
-        self.resolve_arrival(db, p);
-        // Armada I runs no casualty model to clear the derelict latch (`casualty::step`
-        // does it elsewhere), so a re-crewed unit clears it here (S: crew of 1 or more).
-        if db.profile() == Profile::Sta1Classic {
-            let Some(t) = self.units.get_mut(target).filter(|t| alive(t)) else { return };
-            let (Some(def), Some([now, _])) = (db.unit(t.def), t.crew) else { return };
+        let fought = self.resolve_arrival(db, p);
+        let clears_at_once = match db.profile() {
+            // It runs no casualty model to clear the derelict latch, so a re-crewed unit clears it here
+            // (S: crew of 1 or more).
+            Profile::Sta1Classic => true,
+            // The casualty model clears it on the next tick (`casualty::step`).
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+        };
+        if clears_at_once {
+            let Some(t) = self.units.get_mut(target).filter(|t| alive(t)) else { return fought };
+            let (Some(def), Some([now, _])) = (db.unit(t.def), t.crew) else { return fought };
             if now >= Fixed::ONE && self.subsystems.get(target).is_some_and(|r| r.derelict) {
                 let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
                 super::casualty::clear_derelict(t, def, &mut ctx);
             }
         }
+        fought
     }
 
-    fn resolve_arrival(&mut self, db: &ContentDb, p: Party) {
+    /// True when the party took the target by fighting.
+    fn resolve_arrival(&mut self, db: &ContentDb, p: Party) -> bool {
         // A party whose carrier is gone is lost (S).
         if self.units.get(p.source).is_none() {
-            return;
+            return false;
         }
-        let Some(t) = self.units.get(p.target).filter(|t| alive(t)) else { return };
-        let Some([now, max]) = t.crew.filter(|c| c[1] > Fixed::ZERO) else { return };
-        let Some(def) = db.unit(t.def) else { return };
+        let Some(t) = self.units.get(p.target).filter(|t| alive(t)) else { return false };
+        let Some([now, max]) = t.crew.filter(|c| c[1] > Fixed::ZERO) else { return false };
+        let Some(def) = db.unit(t.def) else { return false };
         let owner = t.owner;
         let derelict = self.subsystems.get(p.target).is_some_and(|r| r.derelict);
         let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(p.team, owner);
@@ -752,44 +809,51 @@ impl Sim {
             if derelict && !p.race.is_empty() && self.same_team(p.team, owner) {
                 self.attrs.set_race(p.target, &p.race);
             }
-            return;
+            return false;
         }
         if derelict {
             if let Some(t) = self.units.get_mut(p.target) {
                 t.crew = Some([(now + p.size).min(max), max]);
             }
+            // Taken without a fight: no shared view, no invulnerability (S).
             self.capture(p.target, &p);
-            return;
+            return false;
         }
-        let defence = if db.profile() == Profile::Sta1Classic {
-            // Armada I: the two races' strengths only (S).
-            race_strength(db, self.unit_race(p.target).unwrap_or(""))
-        } else {
-            boarding_multiplier(def) * race_strength(db, self.unit_race(p.target).unwrap_or("")) * DEFENCE_FACTOR
+        let race = race_strength(db, self.unit_race(p.target).unwrap_or(""));
+        let defence = match Transporter::of(db.profile()) {
+            Transporter::RacesOnly => race,
+            Transporter::UnitAndRace => boarding_multiplier(def) * race * DEFENCE_FACTOR,
         };
         if defence <= Fixed::ZERO {
-            return;
+            return false;
         }
         let (kills, survivors) = outcome(p.size, p.strength, defence, now);
         let takes = kills > now;
         let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
-        let Some(t) = self.units.get_mut(p.target) else { return };
+        let Some(t) = self.units.get_mut(p.target) else { return false };
         // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
         let latched = kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat;
         if latched {
             super::casualty::a1_empty_health(t);
             self.a1_drop_attacks_on(p.target);
         }
-        let Some(t) = self.units.get_mut(p.target) else { return };
+        let Some(t) = self.units.get_mut(p.target) else { return false };
         let emptied = t.crew.is_some_and(|c| c[0] <= Fixed::ZERO);
         if takes && survivors > Fixed::ZERO && emptied && self.capture(p.target, &p) {
             if let Some(t) = self.units.get_mut(p.target) {
                 t.crew = Some([survivors.min(max), max]);
             }
+            // A starbase taken by fighting boarders, whatever brought them, lets the capturing seat see
+            // what the old owner sees for 5 s, one way only (ends early in `Specials::capture_views`).
+            if def.is_starbase && captured_starbase_shares_its_sight(db.profile()) && owner != p.team && self.players.iter().any(|(q, _)| *q == owner) {
+                self.specials.give_capture_view(p.target, p.source, p.team, owner, self.clock.saturating_add(CAPTURE_VIEW));
+            }
+            return true;
         } else if emptied {
             // A tie (or a refused capture) leaves a derelict that keeps its owner; its order is Stop.
             self.stop_order(p.target);
         }
+        false
     }
 
     /// Armada I: when a unit latches derelict, every attack on it ends, ordered or picked;
@@ -836,7 +900,9 @@ impl Sim {
             self.production.restore_queue_after_refused_capture(id, queue);
             return false;
         }
-        self.perception.remove(id);
+        // The transfer keeps what the unit showed; the boarders show themselves, which ends attacks on it
+        // from a side that now sees it otherwise.
+        self.set_perceived_owner(id, p.team);
         if !p.race.is_empty() {
             self.attrs.set_race(id, &p.race);
         }

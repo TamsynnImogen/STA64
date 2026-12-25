@@ -80,9 +80,9 @@ Use the repository's low-priority, two-job Cargo workflow:
 
 ```sh
 STA64_DEFIANT_TESTS=1 STA64_TEST_MODEL=fdestroy2 \
-STA64_TEST_INSTALL=/path/to/install STA64_TEST_MOD='STA2 Classic' \
+STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD='STA2 Classic' \
 STA64_GPU_TESTS=1 STA64_GPU_OUT=/path/to/output \
-cargo test -p sta64 --lib --jobs 2 defiant -- --nocapture --test-threads=1
+cargo test -p sta64_render --lib --jobs 2 defiant -- --nocapture --test-threads=1
 ```
 
 Without the GPU flag, the CPU probes still run. With it, the GPU test captures
@@ -100,7 +100,7 @@ chain. It runs after render preparation and does not change gameplay or material
 Logs identify snapshots with `unit-visual`. This trace is off unless requested.
 
 Missing unit models now produce a warning identifying the actor, ODF and model.
-`RUST_LOG=info,sta64::render::units=debug` also records attachment mesh/triangle
+`RUST_LOG=info,sta64_render::render::units=debug` also records attachment mesh/triangle
 counts and missing textures. The diagnostic launcher enables both automatically.
 
 On 2026-11-11, the user confirmed **Hull stays visible** after the requested

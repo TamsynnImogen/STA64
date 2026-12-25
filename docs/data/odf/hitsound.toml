@@ -6,6 +6,6 @@ kind = "string"
 purpose = "Sound played on impact (extension required)"
 
 [support]
-status = "partial"
-note = "Ordnance, guide p. 276 (file with extension, default Null). Static evidence established playback for specials. The guide is broader. FO phasers and photons now use the inherited cue before synthetic fallback, pending in-game comparison (#2376). Other ordinary classes retain prior behaviour."
-verified = { A1 = "exe", A2 = "exe" }
+status = { A1 = "partial", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Ordnance, guide p. 276 (file with extension, default Null). Stock Armada II and Roots (measured, bench 2026-12-23): the ordnance's hitSound plays on every hit, whatever its class, on shields and hull alike; a beam's when the beam ends, not at first contact. Where a hit builds an impact explosion (Fleet Operations hooks: explosionHit on a hull hit; on a shield hit only when explosionShieldHit names an existing explosion), that explosion's explSound plays as well: two cues, independent, neither falls back to or suppresses the other. Stock Armada II builds no impact explosion. An earlier static read (only a fixed list of special ordnance classes plays it) is wrong for both games. STA64: sta64 audio/sfx.rs impact_cues; a hit with neither cue keeps the shield or hull fallback sound (not measured). FO 3.x and FO4 Evolution: partial, the same rule INTERIM, inferred from the shared engine and hook family, not benched. Armada I: partial, special weapons play it (not measured; its class list is not traced)."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

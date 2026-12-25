@@ -21,7 +21,26 @@ permissions:
   contents: read
 
 jobs:
+  # A tag needs its CHANGELOG.md section and no changeset left over
+  # (.changeset/README.md, "Releasing"); the section becomes the release notes.
+  notes:
+    name: release notes
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/changesets.py notes "${GITHUB_REF_NAME#v}" > notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+
   build:
+    needs: notes
+    # Skipped notes (no tag) must not skip the build; failed ones must.
+    if: ${{ !cancelled() && needs.notes.result != 'failure' }}
     name: ${{ matrix.os }}-${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -131,18 +150,23 @@ jobs:
   release:
     name: draft release
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && needs.build.result == 'success'
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: sta64-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
       - name: Draft release with the four artefacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la dist
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "STA64 $GITHUB_REF_NAME" --notes "Built by the release workflow from $GITHUB_SHA."
+          printf '\nBuilt by the release workflow from %s.\n' "$GITHUB_SHA" >> notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "STA64 $GITHUB_REF_NAME" --notes-file notes.md

@@ -4,9 +4,10 @@
 //!
 //! Each tick a finished mine array:
 //! 1. looks for an enemy craft or station (both views of the two seats enemy, not dying) whose
-//!    centre is within its own radius plus `detectRange` of the mine's centre, and chases the first
-//!    one found; with none it heads home, the place where it stood when it was finished.
-//! 2. moves. Chasing: with `d` the distance to the target's centre less half its radius (at least
+//!    distance from the mine, squared, is at most its class radius plus `detectRange` times the mine's class
+//!    radius plus `detectRange`, and chases the first one found; with none it heads home, the place
+//!    where it stood when it was finished.
+//! 2. moves. Chasing: with `d` the distance to the target's centre less half its class radius (at least
 //!    0.0001) and `v` the mine's speed, the acceleration toward the target is
 //!    `acceleration / d + accelCont - v drag`; the mine's velocity is turned onto the line to the
 //!    target, it moves `v dt + a dt^2 / 2` along it and its speed becomes `v + a dt`. When that step
@@ -15,6 +16,10 @@
 //!    Going home: `returnSpeed`, scaled down linearly within `slowdownDist` of home, straight at
 //!    home, never past it; within 0.001 of home it stands.
 //!
+//! The chase and the return home are the mine controller's (`aiName`), not the class label's: a
+//! mine array that names another controller runs that controller and never chases (read from the
+//! executable, static; Roots' executable leaves the mine controller as stock).
+//!
 //! Interim (STA64's own): the first enemy is the one with the lowest id, where the engine takes the
 //! first its map grid lists; a mine array under construction does nothing.
 
@@ -22,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, MineArray};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
+use crate::avoid::object_centre;
 use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{EntityKind, Fnv};
@@ -71,15 +77,17 @@ fn length(a: Vec3) -> Fixed {
     (a.x * a.x + a.y * a.y + a.z * a.z).sqrt()
 }
 
-/// Whether `b` is within `reach` of `a` in 3D, widened so far points cannot overflow.
-fn within(a: Vec3, b: Vec3, reach: Fixed) -> bool {
-    if reach < Fixed::ZERO {
-        return false;
-    }
-    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
-    let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
-    let r = i128::from(reach.to_bits());
-    dx * dx + dy * dy + dz * dz <= r * r
+/// Whether a mine at `mine` of class radius `own` notices a unit at `at` of class radius `theirs`: the squared distance
+/// against the product of the two radii, each widened by `detect`.
+fn notices(mine: Vec3, own: Fixed, at: Vec3, theirs: Fixed, detect: Fixed) -> bool {
+    let wide = |radius: Fixed| i128::from((radius + detect).max(Fixed::ZERO).to_bits());
+    crate::combat::weapons::squared_3d(mine, at) <= wide(own) * wide(theirs)
+}
+
+/// Whether `def` runs the mine array's chase: an Armada II family mine array whose `aiName` names
+/// the mine controller (see the module docs).
+pub(crate) fn chases(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile().is_armada2() && def.mine_array.is_some() && def.controller == Some(sta_content::Controller::Mine)
 }
 
 impl MineArrays {
@@ -88,7 +96,8 @@ impl MineArrays {
     }
 
     pub(crate) fn rows(&self) -> &[(EntityId, Mine)] {
-        &self.rows
+        let MineArrays { rows } = self;
+        rows
     }
 
     pub(crate) fn restore(rows: Vec<(EntityId, Mine)>) -> Option<MineArrays> {
@@ -164,7 +173,7 @@ impl Sim {
         if !db.profile().is_armada2() {
             return;
         }
-        let keys_of = |db: &ContentDb, def| db.unit(def).and_then(|d| d.mine_array);
+        let keys_of = |db: &ContentDb, def| db.unit(def).filter(|d| chases(db, d)).and_then(|d| d.mine_array);
         let finished: Vec<(EntityId, Vec3, MineArray)> = self
             .units
             .iter()
@@ -193,8 +202,8 @@ impl Sim {
                         mine.mode = Mode::Idle;
                         continue;
                     };
-                    let radius = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-                    match chase(keys, pos, mine.vel, t.pos, radius, dt) {
+                    let radius = db.unit(t.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+                    match chase(keys, pos, mine.vel, object_centre(&db, t), radius, dt) {
                         Chase::Move(to, vel) => (to, vel),
                         Chase::Hit => {
                             hits.push((*id, t.pos, keys.destruct_radius));
@@ -217,15 +226,17 @@ impl Sim {
         }
     }
 
-    /// The first enemy craft or station whose edge is within `detect` of a mine at `pos`.
+    /// The first enemy craft or station a mine at `pos` notices ([`notices`]).
     fn prey(&self, db: &ContentDb, mine: EntityId, pos: Vec3, owner: sta_core::PlayerId, detect: Fixed) -> Option<EntityId> {
         let dip = Diplomacy::new(&self.players, &self.relations);
+        let radius = |def| db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+        let own = self.units.get(mine).map_or(Fixed::ZERO, |m| radius(m.def));
         self.units
             .iter()
             .filter(|u| u.id != mine && matches!(u.kind, EntityKind::Craft | EntityKind::Station))
             .filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
             .filter(|u| dip.is_seat(owner) && dip.is_seat(u.owner) && dip.confirmed(owner, u.owner) == Relation::Enemy)
-            .find(|u| within(pos, u.pos, db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius) + detect))
+            .find(|u| notices(pos, own, object_centre(db, u), radius(u.def), detect))
             .map(|u| u.id)
     }
 }

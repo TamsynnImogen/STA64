@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Starfield: `STAR_DETAIL_LEVEL` stays a fixed `ART_CFG.h` detail row; the player's graphics detail setting does not pick it yet (needs settings plumbing).
+- [ ] Armada I: let the graphics detail setting pick the `ART_CFG.h` star row (today always the middle row).

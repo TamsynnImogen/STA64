@@ -2,12 +2,22 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore: ['docs/**']
+    # Drafts run too, so marking a pull request ready starts no second run of the
+    # same head. `labeled` is here for `full-ci`.
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
   push:
     branches: [main]
-    paths-ignore: ['docs/**']
+    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
+  # `linux` for a check of one branch: `all` takes eight long jobs and can hold up
+  # every pull request.
   workflow_dispatch:
+    inputs:
+      os:
+        description: Systems to run on
+        type: choice
+        options: [all, linux]
+        default: all
 
 # Pull requests: one group per PR, a new push cancels the old run.
 # Everything else (pushes to main, manual runs): one group per ref that never
@@ -28,9 +38,10 @@ env:
 
 jobs:
   # Decides whether the sta64 job is needed and which OSes it runs on.
-  # Pushes to main and manual runs: everything, 4 OSes. Pull requests:
+  # Pushes to main and manual runs: everything, 4 OSes (a manual run with
+  # `os: linux`: ubuntu-latest only). Pull requests:
   # 4 OSes with the `full-ci` label, otherwise ubuntu-latest, and only if the
-  # PR touches sta64, its assets, the bench scenes, the workspace manifests,
+  # PR touches a `sta64*` crate, the assets, the bench scenes, the workspace manifests,
   # the toolchain pin or this workflow. Uses the GitHub API for the file list
   # (no checkout, no third-party action); if that fails it runs sta64.
   changes:
@@ -48,11 +59,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          MANUAL_OS: ${{ inputs.os }}
           FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           all='["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]'
+          if [ "$MANUAL_OS" = linux ]; then
+            echo "game=true" >> "$GITHUB_OUTPUT"; echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" != pull_request ]; then
             echo "game=true" >> "$GITHUB_OUTPUT"; echo "os=$all" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -63,7 +78,7 @@ jobs:
             echo "file list unavailable, running sta64"; echo "game=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "$files"
-          if echo "$files" | grep -Eq '^(crates/sta64/|assets/|bench/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$files" | grep -Eq '^(crates/sta64(_[a-z]+)?/|assets/|bench/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "game=true" >> "$GITHUB_OUTPUT"
           else
             echo "game=false" >> "$GITHUB_OUTPUT"
@@ -82,13 +97,14 @@ jobs:
       - run: python3 tools/test_third_party_notices.py
       - run: python3 tools/third_party_notices.py --check
 
-  # Full 4-OS matrix on main and on PRs labelled `full-ci`; Linux only otherwise.
+  # Full 4-OS matrix on main, on PRs labelled `full-ci` and on manual runs with
+  # `os: all`; Linux only otherwise.
   core:
     name: core crates (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((inputs.os != 'linux' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -99,8 +115,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude sta64
-      - run: cargo clippy --locked --workspace --exclude sta64 --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui
+      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui --all-targets -- -D warnings
       # TOOL-06: the bench report, with its per-tick digests, so a platform that
       # drifts can be compared with `sta-bench diff`. `cargo test` above already
       # ran every tier-1 scenario, including the `golden-*` ones that pin a
@@ -131,7 +147,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # On main the Windows and macOS runners take most of 90 minutes for the
+    # shipped build plus the test build, and often ran into that limit mid-test.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - name: Linux deps
@@ -139,14 +157,21 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       # Why not a `[profile.ci]` without LTO: a new profile name rebuilds and
       # caches every dependency a second time (the cache is at about 9.8 of
-      # 10 GB), and LTO only touches the linked binary, not the test build.
-      # What costs the time is LLVM code generation of the sta64 crate with
+      # 10 GB). The tests below do switch LTO off (`CARGO_PROFILE_RELEASE_LTO=off`
+      # on that step only): `cargo test --release` passes `-C lto=thin` to every
+      # test crate, so one rustc optimised Bevy and all dependencies again for
+      # each test binary. `off`, not `false` (which still runs thin LTO inside
+      # the crate). Cargo rebuilds the dependencies per LTO setting (checked: one
+      # artefact set each for thin, off and false), so on main the dependency
+      # cache holds a second release set, for the test build; opt-level,
+      # overflow checks and debug assertions are the release profile's.
+      # What costs the rest of the time is LLVM code generation of the `sta64*` crates with
       # codegen-units = 1 (about 10 min release build, 13 min test build on
       # ubuntu-latest, against 26 s for `cargo check`). Cargo allows
       # `codegen-units` per package but not `lto`, so the same release profile
       # (opt-level, overflow checks, debug assertions, every dependency and its
-      # cache) stays and only the sta64 crate gets 16 codegen units.
-      # PRs also set opt-level = 1 for sta64 (dependencies keep opt-level 3 and
+      # cache) stays and only the `sta64*` crates get 16 codegen units.
+      # PRs also set opt-level = 1 for them (dependencies keep opt-level 3 and
       # their cache). PRs: for every release-profile step. main: the shipped build and the
       # bench smoke below run with the shipped profile (codegen-units = 1),
       # then the override applies to the test build only.
@@ -155,7 +180,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.sta64]\ncodegen-units = 16\nopt-level = 1\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -164,7 +189,7 @@ jobs:
         run: cargo build --locked -p sta64 --release
       # No separate `cargo check` on PRs: clippy --all-targets compiles the same
       # targets and fails on the same errors.
-      - run: cargo clippy --locked -p sta64 --all-targets -- -D warnings
+      - run: cargo clippy --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --all-targets -- -D warnings
       # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
       # runs the same scene through the binary and checks its digest.
       - name: Bench smoke (sim-only)
@@ -175,8 +200,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.sta64]\ncodegen-units = 16\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      - run: cargo test --locked -p sta64 --release
+          printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - name: Tests (release profile, no LTO)
+        run: cargo test --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --release
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
 
   # #1299: the converter's committed expected files are the output of the Python
   # tools under one pinned CPython (`tests/staleness/mod.rs`). The other jobs use

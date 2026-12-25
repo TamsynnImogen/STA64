@@ -8,14 +8,16 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use sta_content::StartingResources;
 
-use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, SettingKey, SetupDraft, Settings};
+use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, SetupDraft};
+use crate::shared::settings::{SettingKey, Settings};
 #[cfg(not(target_os = "android"))]
-use super::data::WindowSize;
+use crate::shared::settings::WindowSize;
 use super::{Col, ListScroll, Screen};
 use crate::app::AppState;
-use crate::frontend::shell_art::ShellButton;
-use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{Theme, UiButton, WidgetState, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
+use crate::ui::shell_art::ShellButton;
+use crate::shared::i18n::{tr, trf};
+use crate::ui::theme::{Theme, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A screen's root node: everything of the screen hangs under it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,8 @@ pub enum Act {
     CycleMapDepth,
     CycleMatchSpeed,
     SetBuildTime(u16),
+    /// One of the game setup's cost and computer-player sliders (Armada II family), to a percent.
+    SetSlider(sta_content::setup_sliders::Slider, u16),
     PickTeamColour(usize),
     RandomTeamColour,
     CloseAdvanced(bool),
@@ -68,33 +72,7 @@ pub enum Act {
     Exit,
 }
 
-/// The slider of a setting.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SettingSlider(pub SettingKey);
-
-/// The toggle of a setting.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SettingToggle(pub SettingKey);
-
-/// The Graphics tab's windowed size dropdown.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct WindowSizeSelect;
-
-/// The Graphics tab's multisampling choice.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct MsaaSelect;
-
-/// The Graphics tab's 3D render scale choice (#1141).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct RenderScaleSelect;
-
-/// The Graphics tab's stock HUD layout choice (centred or stretched).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct HudFitSelect;
-
-/// Windowed mode is the inverse of the stored fullscreen preference.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct WindowedMode;
+use crate::ui::options::{SettingSlider, SettingToggle, WindowSizeSelect};
 
 /// Map select's list.
 #[derive(Component, Debug, Clone, Copy)]
@@ -144,7 +122,7 @@ pub(super) fn bounded_list(theme: &Theme, rows: &[&str], picked: Option<usize>, 
 }
 
 impl Ctx<'_> {
-    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::ui::profile::UiProfile::theme))
+    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::shared::ui_profile::UiProfile::theme))
     /// set no capitals; LCARS and Armada I keep them.
     pub(super) fn stock_look(&self) -> bool {
         !self.theme.caps_buttons
@@ -160,10 +138,7 @@ impl Ctx<'_> {
 
     pub(super) fn fleet_ops(&self) -> bool {
         self.stock_look()
-            && matches!(
-                self.data.content.profile(),
-                sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4
-            )
+            && self.data.content.profile().has_fo_hook()
     }
 }
 
@@ -171,18 +146,18 @@ impl Ctx<'_> {
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub data: &'a ScreenData,
-    pub strings: Option<&'a crate::ui::i18n::Strings>,
+    pub strings: Option<&'a crate::shared::i18n::Strings>,
     pub draft: &'a SetupDraft,
     pub browse: &'a Browse,
     pub settings: &'a Settings,
-    pub controls: &'a super::stock::controls::ControlsDraft,
+    pub controls: &'a crate::ui::options::controls::ControlsDraft,
     pub selected: &'a SelectedMod,
     pub active_mod: &'a ActiveMod,
     pub scroll: &'a ListScroll,
     pub layout: super::stock::ScreenLayout,
     /// The box the stock screens are laid out in, logical px.
     pub stock_box: Vec2,
-    pub graphics: Option<&'a super::stock::GraphicsInfo>,
+    pub graphics: Option<&'a crate::ui::options::GraphicsInfo>,
     /// The installed campaigns (UI-25), for Single Player's cards.
     pub campaigns: Option<&'a crate::frontend::campaign::Campaigns>,
     pub editor_maps: &'a [String],
@@ -286,11 +261,18 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
     })
 }
 
+/// Why the launch is refused when a chosen side may not play the map's game type.
+pub(super) fn barred_side(ctx: &Ctx) -> Option<String> {
+    let race = ctx.draft.barred_race(ctx.data)?;
+    Some(crate::frontend::lobby::barred_text(&ctx.data.race_label(race, ctx.strings)))
+}
+
 fn setup(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
     let draft = ctx.draft.clone();
     let map = ctx.data.maps.get(draft.map).map(|m| (m.title().to_owned(), m.slots()));
     let can_launch = draft.to_setup(ctx.data).is_some();
+    let barred = barred_side(ctx);
     let load_game = ctx.armada_ii();
     let race_labels: Vec<_> = draft.seats.iter().map(|seat| ctx.data.setup_side_label(&seat.race, ctx.strings)).collect();
     let control_choices = SeatControl::choices(draft.observing);
@@ -355,6 +337,9 @@ fn setup(ctx: &Ctx) -> impl Bundle {
             None => {
                 p.spawn(label(&t, &tr("No maps found.")));
             }
+        }
+        if let Some(why) = &barred {
+            p.spawn(label(&t, why));
         }
         if let Some(fields) = &starts {
             p.spawn(row(t.gap)).with_children(|r| {
@@ -461,6 +446,13 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
             &t, Vec2::new(360.0, t.button_h), profile, draft.options.build_time_percent, true, Act::SetBuildTime,
         ) {
             p.spawn(control);
+        }
+        for slider in sta_content::setup_sliders::Slider::ALL {
+            if let Some(control) = crate::frontend::build_time::slider_control(
+                &t, Vec2::new(360.0, t.button_h), profile, slider, draft.options.slider_percent(slider), true, Act::SetSlider,
+            ) {
+                p.spawn(control);
+            }
         }
         if let Some(caption) = &directors {
             p.spawn((button(&t, caption, 360.0), Act::ToggleDirectorsCut));

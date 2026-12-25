@@ -77,15 +77,16 @@ impl Economy {
 
     /// A destroyed unit's `destroyed*Cost` charged to `owner` (Fleet Operations hooks, static):
     /// each pool loses the cost, never below zero; a negative cost refunds. The resource parts are
-    /// scaled by the owner's cost factor (a computer seat's cost handicap outside a scripted
-    /// mission, [`crate::ai_handicap`]), the product in single precision and not truncated; the
-    /// crew is not scaled. STA64 has no unit cost modifier, which the hooks also apply: one.
+    /// scaled by the owner's cost factor: the match's unit cost modifier times a computer seat's
+    /// cost handicap outside a scripted mission ([`crate::ai_handicap`]), that product rounded to
+    /// single precision, each charge in single precision and not truncated; the crew is not
+    /// scaled.
     pub(crate) fn charge_destroyed(&mut self, owner: PlayerId, cost: &sta_content::DestroyedCost) {
         let limit = Fixed::from_int(POOL_LIMIT);
-        let factor = self.cost_factor(owner);
+        let factor = self.amount_factor(owner);
         let stock = self.slot(owner);
         for (pool, &c) in stock.iter_mut().zip(&cost.resources) {
-            let c = factor.map_or(c, |m| Fixed::from_f64(f64::from(c.to_f32() * m)));
+            let c = super::seat::scaled_amount(c, factor);
             *pool = (*pool - c).max(Fixed::ZERO).min(limit.max(*pool));
         }
         if cost.crew > Fixed::ZERO {
@@ -100,21 +101,40 @@ impl Economy {
 }
 
 impl crate::Sim {
-    /// Fleet Operations Roots: the freighters among `ids` that a stop order sends back to mining
-    /// instead (a craft of a seat no computer player runs, whose data carries the marker; read
-    /// from the Roots executable, static). They are ordered to mine without a node and taken out
-    /// of `ids`; one with no node to mine waits where it is and looks again every update
-    /// (`node_choice::keeps_looking`).
-    pub(crate) fn resume_mining_on_stop(&mut self, ids: &mut Vec<EntityId>) {
-        let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
-        let resume: Vec<(EntityId, PlayerId)> = ids.iter().filter_map(|&id| {
-            let u = self.units.get(id).filter(|u| u.kind == EntityKind::Craft && !self.ai_seats.contains(&u.owner))?;
-            db.unit(u.def)?.latinum_freighter.filter(|l| l.stop_resumes_mining).map(|_| (id, u.owner))
-        }).collect();
+    /// Fleet Operations Roots: every update, each idle freighter whose data carries the marker
+    /// and whose seat no computer player runs is ordered to mine without a node: the craft
+    /// controller's idle routine does it on every update in its stop state, so after a stop order,
+    /// at the end of a move or once built (read from the Roots executable, static). A computer
+    /// seat is the engine's AI team: a skirmish computer player or a mission's computer seat
+    /// (STA64's AI and idle seats, [`crate::Sim::computer_seat`]; read from the executable,
+    /// static), with the AI-team flag a mission script left on the seat deciding instead
+    /// ([`crate::ai_team`]). Idle here:
+    /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
+    /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
+    /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
+    pub(crate) fn resume_mining_when_idle(&mut self) {
+        let Some(db) = self.content.clone().filter(|db| FreighterRules::of(db.profile()).marked_freighters_resume_mining) else { return };
+        let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {
+            u.kind == EntityKind::Craft
+                && !self.computer_seat(u.owner)
+                && db.unit(u.def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining)
+                && !u.flags.contains(crate::view::UnitFlags::DYING)
+                && u.progress.is_none_or(|p| p >= Fixed::ONE)
+                && u.target.is_none()
+                && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                && self.weapons.attack_of(u.id).is_none()
+                && self.scripted.job(u.id).is_none()
+                && !self.economy.is_mining(u.id)
+                && self.repairs.yard_of(u.id).is_none()
+                && !self.repairs.guided(u.id)
+                && self.transports.target_of(u.id).is_none()
+                && self.recycles.job_of(u.id).is_none()
+                && !self.production.is_deploying(u.id)
+                && !self.production.is_welding(u.id)
+                && !self.wormhole_transit.in_transit(u.id)
+        }).map(|u| (u.id, u.owner)).collect();
         for (id, owner) in resume {
-            if !self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE).is_empty() {
-                ids.retain(|&other| other != id);
-            }
+            self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE);
         }
     }
 }

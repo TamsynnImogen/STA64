@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgFREIGHTERS_PER_MOON"
 status = "yes"
-note = "Cap a computer player's freighter applies when it picks its own resource node (economy/node_choice.rs): stock Armada II skips a node that already has this many live, not derelict freighters of any team on it; the Fleet Operations hooks skip it when its own freighterSize plus those of the freighters on it exceed the value. Absent: the engine's compiled default. A human team's freighter has no cap. Armada I has no such entry. Executable and hooks (static)."
+note = "Cap a computer player's freighter applies when it picks its own resource node (economy/node_choice.rs): stock Armada II skips a node that already has this many live, not derelict freighters of any team on it; the Fleet Operations hooks skip it when its own freighterSize plus those of the freighters on it exceed the value. Absent: the engine's compiled default. A human team's freighter has no cap; a mission's own computer side counts as a computer player (the owner's AI-team flag). Armada I has no such entry. Executable and hooks (static)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

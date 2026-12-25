@@ -29,13 +29,17 @@ pub(crate) mod random_map;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+
+use crate::shared::local_player::LocalRace;
 use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TeamId};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
 use crate::app::{LaunchConfig, Opponent};
+use crate::shared::outcome::{MatchOutcome, Verdict, verdict};
 use crate::sim_link::SimLink;
-use crate::ui::notices::{Notice, Severity};
+use crate::ui::hud::gui_sheet::{gui_layout, gui_names};
+use crate::shared::notices::{Notice, Severity};
 
 /// What the command line asked of the match.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -53,22 +57,6 @@ impl SkirmishCfg {
     }
 }
 
-/// The local player's race, once the match is built: what the HUD and the
-/// music are set from.
-#[derive(Resource, Debug, Clone, PartialEq, Eq)]
-pub struct LocalRace {
-    pub name: String,
-    pub interface: Option<String>,
-    pub interface_sprites: Option<String>,
-    /// The race ODF's `interfaceSpritesOverrideGlobal` (STA64 extension): its sprite table wins
-    /// over the global GUI sprite file.
-    pub sprites_override_global: bool,
-    /// The gameplay playlist (calm music), empty when the install names none.
-    pub music: Vec<String>,
-    /// The race ODF's in-game button sounds (`clickSound`, `rolloverSound` or their defaults);
-    /// `None` in Armada I, whose engine has no such keys, and for a race the install does not list.
-    pub button_sounds: Option<sta_content::RaceButtonSounds>,
-}
 
 /// The seats of a skirmish, and what was decided on the way.
 pub struct Seats {
@@ -182,77 +170,11 @@ pub fn start(setup: &GameSetup, races: &Races) -> (sta_sim::Sim, Vec<sta_content
     (sim, warnings, controllers(setup))
 }
 
-/// Read a GUI cfg of the mount (`misc/<name>`, includes by name) as the HUD's layout.
-pub fn gui_layout(vfs: &sta_vfs::Vfs, name: &str) -> Option<sta_content::GuiLayout> {
-    let mut load = |n: &str| {
-        let p = format!("misc/{}", n.rsplit(['/', '\\']).next()?);
-        vfs.read(&p)?.ok().map(|b| String::from_utf8_lossy(&b).into_owned())
-    };
-    let (cfg, warnings) = sta_content::GuiCfg::load(name, &mut load);
-    if cfg.files().is_empty() {
-        warn!("hud: {name} not found; stock sizes");
-        return None;
-    }
-    for w in warnings.iter().take(5) {
-        debug!("hud cfg: {w}");
-    }
-    let mut layout = cfg.layout_auto();
-    fill_from_base_layer(vfs, name, &mut layout);
-    Some(layout)
-}
-
-/// The keys a mod's sheet may leave unstated while the base game's sheet of the same name states them (each key on its own).
-const BASE_LAYER_KEYS: [&str; 12] = [
-    "systemIconHealthyColor", "systemIconLowColor", "systemIconCriticalColor", "systemIconDisabledColor", "systemIconDestroyedColor",
-    "weaponIconColor", "weaponIconLowColor", "weaponIconCriticalColor", "weaponIconDisabledColor", "weaponIconDestroyedColor",
-    "specialEnergyIconColor", "officerIconColor",
-];
-
-/// Where the mod's sheet (as resolved above, includes and all) leaves a key of `BASE_LAYER_KEYS` unstated,
-/// take it from the same file one layer down: each name is read from the next layer that has it
-/// below the winning one (read from data; a mod's own value always wins).
-fn fill_from_base_layer(vfs: &sta_vfs::Vfs, name: &str, layout: &mut sta_content::GuiLayout) {
-    let missing: Vec<&str> = BASE_LAYER_KEYS.into_iter().filter(|k| !layout.colours.keys().any(|have| have.eq_ignore_ascii_case(k))).collect();
-    if missing.is_empty() {
-        return;
-    }
-    let mut load = |n: &str| {
-        let p = format!("misc/{}", n.rsplit(['/', '\\']).next()?);
-        let below = vfs.resolve_all(&p);
-        let (layer, source) = *below.get(1).or_else(|| below.first())?;
-        let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    };
-    let (base, _) = sta_content::GuiCfg::load(name, &mut load);
-    if base.files().is_empty() {
-        return;
-    }
-    let base = base.layout_auto();
-    for key in missing {
-        if let Some((k, c)) = base.colours.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            layout.colours.insert(k.clone(), *c);
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct GuiCandidates {
     source: Option<String>,
     mounted: bool,
     layouts: Vec<(String, sta_content::GuiLayout)>,
-}
-
-fn gui_names(name: &str) -> Vec<String> {
-    let Some(stem) = name.get(..name.len().saturating_sub(4)).filter(|_| name.to_ascii_lowercase().ends_with(".cfg")) else {
-        return vec![name.to_owned()];
-    };
-    const ASPECTS: [&str; 4] = ["4x3", "5x4", "16x10", "16x9"];
-    if ASPECTS.iter().any(|suffix| stem.to_ascii_lowercase().ends_with(suffix)) {
-        return vec![name.to_owned()];
-    }
-    let mut names = vec![name.to_owned()];
-    names.extend(ASPECTS.map(|suffix| format!("{stem}{suffix}.cfg")));
-    names
 }
 
 fn closest_gui(layouts: &[(String, sta_content::GuiLayout)], aspect: f32) -> Option<(&str, &sta_content::GuiLayout)> {
@@ -269,10 +191,10 @@ fn closest_gui(layouts: &[(String, sta_content::GuiLayout)], aspect: f32) -> Opt
 /// Point the HUD and the music at the local race, when the match is (re)built.
 pub fn apply_race(
     race: Option<Res<LocalRace>>,
-    vfs: Option<Res<crate::viewer::Mounted>>,
+    vfs: Option<Res<crate::shared::mounted::Mounted>>,
     hud: Option<ResMut<crate::ui::hud::HudConfig>>,
     music: Option<ResMut<crate::audio::MusicConfig>>,
-    skin: Option<ResMut<crate::ui::gui_sprites::GuiSkin>>,
+    skin: Option<ResMut<crate::render::gui_sprites::GuiSkin>>,
     mut candidates: Local<GuiCandidates>,
 ) {
     let Some(race) = race else {
@@ -337,39 +259,6 @@ pub fn apply_race(
     }
 }
 
-/// The match's result, once it is decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    Victory,
-    Defeat,
-}
-
-/// Who has won, from a view: the game is over when one team or none has a seat
-/// left and at least one seat has been eliminated (SIM-13's rule). `me`'s team
-/// wins when it is the one left.
-pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
-    let mine = view.players.iter().find(|p| p.id == me)?;
-    let objective_winners = view.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref())
-        .or_else(|| view.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()))
-        .or_else(|| view.assault.as_ref().and_then(|mode| mode.winners.as_ref()));
-    if let Some(winners) = objective_winners {
-        return Some(if winners.contains(&me) { Verdict::Victory } else { Verdict::Defeat });
-    }
-    if let Some(mode) = view.armada_one_victory {
-        return mode.won(me).map(|won| if won { Verdict::Victory } else { Verdict::Defeat });
-    }
-    if !view.players.iter().any(|p| p.eliminated) {
-        return None;
-    }
-    let mut alive: Vec<TeamId> = view.players.iter().filter(|p| !p.eliminated).map(|p| p.team).collect();
-    alive.sort();
-    alive.dedup();
-    if alive.len() > 1 {
-        return None;
-    }
-    Some(if mine.eliminated { Verdict::Defeat } else { Verdict::Victory })
-}
-
 #[derive(Component)]
 pub struct EndBanner;
 
@@ -377,22 +266,12 @@ pub struct EndBanner;
 /// (a new view that is undecided again) clears it.
 pub(crate) fn outcome(
     mut commands: Commands,
-    link: Option<Res<SimLink>>,
+    outcome: MatchOutcome,
     mut shown: Local<Option<Verdict>>,
     mut notices: MessageWriter<Notice>,
     banner: Query<Entity, With<EndBanner>>,
-    mission: Option<Res<mission_host::MissionRun>>,
-    (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
 ) {
-    let link = link.filter(|_| mission.is_none() && editor.is_none() && document.is_none());
-    let Some(link) = link else {
-        for e in &banner {
-            commands.entity(e).despawn();
-        }
-        *shown = None;
-        return;
-    };
-    let now = verdict(link.curr(), link.player());
+    let now = outcome.verdict();
     if now == *shown {
         return;
     }
@@ -400,7 +279,7 @@ pub(crate) fn outcome(
         commands.entity(e).despawn();
     }
     *shown = now;
-    let Some(v) = now else { return };
+    let (Some(v), Some(link)) = (now, &outcome.link) else { return };
     let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
     let colonized = link.curr().planet_majority.as_ref().is_some_and(|mode| mode.winners.is_some());
     let defended = link.curr().assault.as_ref().is_some_and(|mode| mode.winners.is_some());
@@ -445,7 +324,7 @@ pub(crate) fn outcome(
         ))
         .with_children(|p| {
             // UI-16: the mod's sprite font, the baked TTF where it has none.
-            use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+            use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
             p.spawn(sprite_text_styled(title, 72.0, colour, SpriteTextStyle::default().centered()));
             p.spawn(sprite_text_styled(line, 24.0, Color::WHITE, SpriteTextStyle::default().centered()));
         });
@@ -463,9 +342,9 @@ struct TradeAmounts;
 fn trade_panel(
     mut commands: Commands,
     link: Option<Res<SimLink>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
-    teams: Option<Res<crate::viewer::TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
+    teams: Option<Res<crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     mut panels: Query<(Entity, &mut Text, &mut TextColor), With<TradePanel>>,
     mut amounts: Query<&mut TextSpan, With<TradeAmounts>>,
 ) {
@@ -483,7 +362,7 @@ fn trade_panel(
             label("TRADE_LATINUM_AMOUNT", "Latinum: %d", round(totals[1])),
             label("TRADE_METAL_AMOUNT", "Metal: %d", round(totals[2])),
         ];
-        let colour = crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), trade.to)
+        let colour = crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), trade.to)
             .unwrap_or(Color::WHITE);
         Some((heading, format!("\n{}", rows.join("\n")), colour))
     });
@@ -499,7 +378,7 @@ fn trade_panel(
         }
         (Some((heading, totals, colour)), None) => {
             commands.spawn((
-                TradePanel, crate::map::MatchEntity, Text::new(heading), TextFont::from_font_size(15.0), TextColor(colour),
+                TradePanel, crate::shared::match_markers::MatchEntity, Text::new(heading), TextFont::from_font_size(15.0), TextColor(colour),
                 Node { position_type: PositionType::Absolute, top: Val::Percent(8.0), right: Val::Percent(3.0), ..default() },
                 GlobalZIndex(49), bevy::picking::Pickable::IGNORE,
             )).with_child((TradeAmounts, TextSpan::new(totals), TextColor(Color::WHITE)));
@@ -512,7 +391,7 @@ fn trade_panel(
 fn assault_clock(
     mut commands: Commands,
     link: Option<Res<SimLink>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mut labels: Query<(Entity, &mut Text), With<AssaultClock>>,
 ) {
     let clock = link.as_ref().and_then(|link| {
@@ -561,7 +440,7 @@ impl Plugin for GamePlugin {
         // Headless frame runs have no notice plugin; the match still posts its notices.
         app.add_message::<Notice>()
             .add_plugins((mission_convert::MissionConvertPlugin, convert_frontend::ConvertFrontendPlugin))
-            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome, assault_clock, trade_panel).in_set(crate::app::GameSet::Ui));
+            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::render::gui_sprites::paint), outcome, assault_clock, trade_panel).in_set(crate::app::GameSet::Ui));
     }
 }
 
@@ -583,9 +462,9 @@ mod gui_selection_tests {
 
     #[test]
     fn race_cfg_tracks_canvas_aspect_mount_and_absence() {
-        use crate::ui::gui_sprites::GuiSkin;
+        use crate::render::gui_sprites::GuiSkin;
         use crate::ui::hud::HudConfig;
-        use crate::viewer::Mounted;
+        use crate::shared::mounted::Mounted;
         use std::fs;
 
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -714,8 +593,12 @@ mod convert_e2e_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod ingame_menu_tests;
+#[cfg(test)]
 mod mission_tests;
 #[cfg(test)]
 mod net_match_tests;
+#[cfg(test)]
+mod save_menu_tests;
 #[cfg(test)]
 mod tests;

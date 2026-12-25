@@ -331,7 +331,10 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     step(&mut ai, &db, 0, &armies(300, 500), true);
     step(&mut ai, &db, 200 * AI_STEP_TICKS, &armies(450, 750), true);
     let saved = ai.save_state().unwrap();
-    let tail = postcard::to_allocvec(&(&ai.posture, ai.forced_pass, &ai.engaged)).unwrap().len();
+    let tail = postcard::to_allocvec(&(&ai.posture, ai.forced_pass, &ai.engaged)).unwrap().len()
+        + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
+        + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
+        + postcard::to_allocvec(&ai.base_sites).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.posture(), ai.posture());
@@ -347,4 +350,57 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     let mut fresh = controller(&db, Difficulty::Hard, true);
     fresh.restore_state(&old).unwrap();
     assert_eq!(fresh.posture(), &Posture::default());
+}
+
+/// Fleet Operations 4.0: a skirmish seat's computer player tells the sim whether the plan it holds
+/// now skips the replacement tech test, as its stance loads plans over the setup plan: each plan
+/// that sets `checkTechnologyAvailable` decides it, one that leaves it out keeps it. The state is
+/// saved. Roots' hook does not ask, so Roots sends nothing.
+#[test]
+fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let mut db = (*db).clone();
+        for (name, check) in [(files::AGGRESSIVE, 1), (files::DEFENSIVE, 0)] {
+            db = db.with_plan_file(name, Aip::parse(name, &format!("int escort_priority = {};\nint checkTechnologyAvailable = {check};\n", mark(name))).0);
+        }
+        let db = Arc::new(db);
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        // The strengths are summed anew every so many AI steps.
+        let sum = |k: u64| k * STRENGTH_STEPS * AI_STEP_TICKS;
+        let switches = |ai: &mut SkirmishController, clock, mine, theirs| {
+            step(ai, &db, clock, &sides(mine, theirs), true);
+            let mut out = Vec::new();
+            ai.report_plan_tech(true, &mut out);
+            out.into_iter().map(|c| c.kind).collect::<Vec<_>>()
+        };
+        let expect = |skips: Option<bool>| -> Vec<CommandKind> {
+            if profile == Profile::FleetOps4 { skips.map(CommandKind::PlanSkipsTech).into_iter().collect() } else { Vec::new() }
+        };
+        // Aggressive: its personality checks.
+        assert_eq!(switches(&mut ai, 0, 500, 500), expect(None), "{profile:?}: the setup plan checked nothing yet: no report");
+        // Defensive: its personality skips.
+        assert_eq!(switches(&mut ai, sum(1), 100, 900), expect(Some(true)), "{profile:?}");
+        let saved = ai.save_state().unwrap();
+        // Exploring: its personality leaves the key out, so the defensive value stays.
+        assert_eq!(switches(&mut ai, sum(2), 300, 500), expect(None), "{profile:?}");
+        assert_eq!(switches(&mut ai, sum(3), 500, 500), expect(Some(false)), "{profile:?}");
+        // A restored seat knows what it last reported.
+        let mut restored = controller(&db, Difficulty::Normal, true);
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(restored.tech_skip_sent, if profile == Profile::FleetOps4 { Some(true) } else { None });
+        assert_eq!(switches(&mut restored, sum(2), 300, 500), expect(None), "{profile:?}");
+    }
+}
+
+/// The all-out attack asks the real owner: a disguise does not spare a unit from it.
+#[test]
+fn an_all_out_attack_takes_a_disguised_enemy_too() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    let mut v = view(&db, posture_secs(1801), &sides(500, 500), true);
+    v.perceived_owners = vec![(EntityId(9), ME)];
+    let mut out = Vec::new();
+    ai.posture_step(&v, &mut out);
+    assert!(out.iter().any(|c| matches!(c.kind, CommandKind::Order(Order::Attack { target: EntityId(9), .. }))), "{out:?}");
 }

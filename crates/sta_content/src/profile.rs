@@ -88,21 +88,70 @@ struct LayerInfo {
     asset_version: Option<u32>,
 }
 
-impl Profile {
-    /// Every profile, for tables and tests.
-    pub const ALL: [Profile; 6] = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic];
+/// [`Profile::ALL`] from the one list below, which the compiler checks: a new profile does not
+/// compile until it is in it.
+macro_rules! every_profile {
+    ($($profile:ident),+ $(,)?) => {
+        impl Profile {
+            /// Every profile, for tables and tests.
+            pub const ALL: [Profile; [$(Profile::$profile),+].len()] = [$(Profile::$profile),+];
+        }
 
+        const _: fn(Profile) = |profile| match profile {
+            $(Profile::$profile => {})+
+        };
+    };
+}
+
+every_profile!(Native, Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic);
+
+/// Groups of games. Each is a full match, so that a new profile is decided here and not by a default.
+/// `tools/profile_guard.py` lists them (`FAMILIES`).
+impl Profile {
+    /// Armada II and every game built on its engine.
     pub fn is_armada2(self) -> bool {
-        matches!(self, Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4)
+        match self {
+            Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Native => false,
+        }
     }
 
     /// The game runs a Fleet Operations hook. Every hook build (3.x, Evolution, Roots) reads the
     /// same Fleet Operations craft and weapon keys: each has its string and a code reference in all
     /// three hooks (read from the hooks, static). Rules a hook build changes stay per profile.
     pub fn has_fo_hook(self) -> bool {
-        matches!(self, Self::Fo3 | Self::FleetOps4 | Self::Fo4)
+        match self {
+            Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Sta2Classic | Self::Native => false,
+        }
     }
 
+    /// Fleet Operations 4 or Roots, which is built on it.
+    pub fn is_fleet_ops4_family(self) -> bool {
+        match self {
+            Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Sta2Classic | Self::Fo3 | Self::Native => false,
+        }
+    }
+
+    /// One of the two Armada games without a Fleet Operations hook.
+    pub fn is_stock_armada(self) -> bool {
+        match self {
+            Self::Sta1Classic | Self::Sta2Classic => true,
+            Self::Fo3 | Self::FleetOps4 | Self::Fo4 | Self::Native => false,
+        }
+    }
+
+    /// An original game or a build of one, whose rules STA64 follows, as opposed to STA64's own.
+    pub fn is_original_game(self) -> bool {
+        match self {
+            Self::Sta1Classic | Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Native => false,
+        }
+    }
+}
+
+impl Profile {
     /// Stable lower-case key used in saves and content hashes.
     pub fn name(self) -> &'static str {
         match self {
@@ -237,13 +286,13 @@ impl Profile {
                     // the executable and the hook, static: the routine is the stock one in
                     // both executables and the hook does not patch the rule): the target rows
                     // of `damageBase` (Roots adds a damage multiplier on top, not implemented),
-                    // the target masks (the hook adds a target gate before them, not
-                    // implemented), the beam's damage at the end of its life, the torpedo
+                    // the target masks (the hook adds the `validTargets` gate before
+                    // them), the beam's damage at the end of its life, the torpedo
                     // flight, the warp ramp and gate, routing round warp-suppression fields,
                     // the empty shield's hold and the engines-off coast. FO's own `unibeam`
                     // and `unitorpedo` classes keep the stock beam and missile routines too;
-                    // STA64 applies these two rules to the stock classes only (not
-                    // implemented yet for the FO classes).
+                    // STA64 flies `unitorpedo` by the torpedo flight and lands `unibeam` at
+                    // the end of its life.
                     weapon_target_damage: true,
                     weapon_target_masks: true,
                     beam_damage_at_end: true,
@@ -272,8 +321,6 @@ impl Profile {
                     // delay (read from the executable and the hook, static).
                     crew_weapon_delay: true,
                     dying_phase: true,
-                    // `weapon_cloak_fire` stays off: the hook replaces the cloak test of
-                    // regular fire (read from the hook, static); its rule is not implemented.
                     ..off
                 }
             }
@@ -308,14 +355,12 @@ impl Profile {
             //   phase, the beam's damage at the end of its life, the torpedo flight, the
             //   warp ramp and gate, routing round warp-suppression fields, the empty
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
-            //   `unitorpedo` classes keep the stock beam and missile routines; STA64
-            //   applies those two rules to the stock classes only (not implemented yet).
-            // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
-            //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
-            //   stays off (not implemented yet): the stock laser's routine is unchanged, but
+            //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
+            //   `unitorpedo` by the torpedo flight and lands `unibeam` at the end of its life.
+            // - `pd_energy` stays off (not implemented yet): the stock laser's routine is unchanged, but
             //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
             //   which `sta_sim` would then run through the stock toggle; its own path is for
-            //   FO 4 only.
+            //   FO 4 and Roots only.
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,
@@ -376,7 +421,6 @@ impl Profile {
                 weapon_hit_roll: true,
                 weapon_target_damage: true,
                 weapon_target_masks: true,
-                weapon_cloak_fire: true,
                 crew_weapon_delay: true,
                 // Measured on the stock Armada II bench (#1772 batch 4): weapon reach with both
                 // radii, a special ordered out of reach closes in, an attack order decloaks.
@@ -606,6 +650,14 @@ fn fleetops_major(v: &str) -> Option<u32> {
 
 fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
+}
+
+/// A file `<folder>/<name>` of the original game's own folder, the one that holds the mounted `Data`; any
+/// letter case. The engine opens its data there too, but STA64 mounts only `Data` and the mods, so this is for
+/// single files the engine itself asks for by name. `None` for a flat install (its folder is the mount).
+pub fn game_folder_file(vfs: &Vfs, folder: &str, name: &str) -> Option<PathBuf> {
+    let game = host_data_dir(vfs)?.parent()?;
+    find_ci(&find_ci(game, folder)?, name).filter(|p| p.is_file())
 }
 
 fn host_data_dir(vfs: &Vfs) -> Option<&Path> {
@@ -1200,6 +1252,19 @@ mod tests {
     }
 
     #[test]
+    fn game_folder_files_lie_beside_data() {
+        let game = Tmp::new();
+        game.file("Data/sod/other.sod", "");
+        game.file("Data/Mods/Alone/info.ini", "[mod]\nstandalone=1\n");
+        let find = |name| game_folder_file(&Vfs::mount_install(&game.0, name).unwrap(), "sod", "sky.sod");
+        assert_eq!(find(None), None);
+        game.file("SOD/Sky.SOD", "");
+        let file = game.0.join("SOD/Sky.SOD");
+        assert_eq!(find(None), Some(file.clone()));
+        assert_eq!(find(Some("Alone")), Some(file), "a standalone mod runs in the same game");
+    }
+
+    #[test]
     fn module_presence_fallback_belongs_to_the_host() {
         let data = Tmp::new();
         data.file("Data/Mods/Child/info.ini", "[mod]\nName=Child\n");
@@ -1233,6 +1298,24 @@ mod tests {
         assert!(selected(Some("Child")));
         data.file("Data/Mods/Child/info.ini", "[mod]\nParentMod=Parent\n[modules]\nreject1=A2FONormalWeaponTech\n");
         assert!(!selected(Some("Child")));
+    }
+
+    #[test]
+    fn the_groups_of_games() {
+        let groups = |p: Profile| {
+            [p.is_armada2(), p.has_fo_hook(), p.is_fleet_ops4_family(), p.is_stock_armada(), p.is_original_game()]
+        };
+        assert_eq!(
+            Profile::ALL.map(|p| (p, groups(p))),
+            [
+                (Profile::Native, [false, false, false, false, false]),
+                (Profile::Fo4, [true, true, true, false, true]),
+                (Profile::FleetOps4, [true, true, true, false, true]),
+                (Profile::Fo3, [true, true, false, false, true]),
+                (Profile::Sta2Classic, [true, false, false, true, true]),
+                (Profile::Sta1Classic, [false, false, false, true, true]),
+            ]
+        );
     }
 
     #[test]
@@ -1359,7 +1442,7 @@ mod tests {
         let roots = Profile::Fo4.features();
         assert!(!roots.pay_on_queue);
         // Roots' executable rewrites the hit roll and the death timer (their variants are in the sim);
-        // the hook replaces the cloak test of regular fire (not implemented).
+        // no original asks `cloakEnable` for regular fire.
         assert!(roots.weapon_hit_roll && roots.dying_phase && !roots.weapon_cloak_fire);
         let clean = Profile::FleetOps4.features();
         assert!(clean.pd_energy && !clean.pd_debt_timer);
@@ -1404,7 +1487,7 @@ mod tests {
             ]
         );
         let f = Profile::Fo3.features();
-        assert!(!f.weapon_cloak_fire, "the hook replaces the cloak test of regular fire");
+        assert!(!f.weapon_cloak_fire, "no original asks `cloakEnable` for regular fire");
         assert!(!f.weapon_damage_controls && !f.pd_energy && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
         assert_eq!(Profile::from_name("FO 3.2.7"), None, "only the listed names parse");
         assert_eq!([Profile::from_name("fo3"), Profile::from_name("FO327"), Profile::from_name("fleetops-3")], [Some(Profile::Fo3); 3]);
@@ -1427,7 +1510,6 @@ mod tests {
             "weapon_hit_roll",
             "weapon_target_damage",
             "weapon_target_masks",
-            "weapon_cloak_fire",
             "crew_weapon_delay",
             "shield_zero_hold",
             "beam_damage_at_end",

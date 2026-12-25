@@ -6,17 +6,86 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
+use crate::production::site;
+use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
+
+pub(crate) mod orders;
+
+/// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
+/// into the map, in world units (read from the executable, static).
+pub(crate) const OPEN_SPOT_EDGE_EXTRA: i32 = 20;
+
+/// The distance between the points the engine's open-spot search tries (read from the executable, static).
+const OPEN_SPOT_STEP: i32 = 75;
+
+/// How a game looks for an open spot ([`Sim::open_spot`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenSpotRules {
+    /// The Armada II engine's search, giving up after `tries` points.
+    Engine { tries: usize },
+    /// STA64's own.
+    Ring,
+}
+
+impl OpenSpotRules {
+    fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            Profile::Sta2Classic => Self::Engine { tries: 225 }, // S
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Engine { tries: 2048 }, // S: the hooks raise it
+            // Nothing in Armada I looks for an open spot in STA64; its own search was not read.
+            Profile::Sta1Classic | Profile::Native => Self::Ring,
+        }
+    }
+
+    /// Whether the object a replacement takes the place of blocks its own spot: the engine's search leaves nothing
+    /// out (read from the hooks, static).
+    fn source_blocks(self) -> bool {
+        matches!(self, Self::Engine { .. })
+    }
+}
+
+/// The points of the engine's open-spot search in its order, in steps from the start: square rings from the inside out,
+/// each row by row from the lowest z, each row from the lowest x (read from the executable, static).
+fn square_rings() -> impl Iterator<Item = (i32, i32)> {
+    (0i32..).flat_map(|ring| (-ring..=ring).flat_map(move |j| {
+        let step = if j.abs() == ring { 1 } else { 2 * ring };
+        (-ring..=ring).step_by(step as usize).map(move |i| (i, j))
+    }))
+}
+
+/// What a replacement does with a class the match's tech tree names nowhere ([`sta_content::techtree::TechTree::names`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnknownClass {
+    /// Mode 0 admits it, over a full fleet cap too: the test the hooks make there answers yes before it looks at any
+    /// requirement or capacity. Modes 1 and 2 ask whether the class is available, and there it is not (read from the
+    /// hooks, static).
+    AdmittedInModeZero,
+    /// It goes through the same tests as any other class.
+    Tested,
+}
+
+impl UnknownClass {
+    fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            Profile::FleetOps4 | Profile::Fo4 => Self::AdmittedInModeZero,
+            // The 3.x hook has no tech test, the Armada engines have no such weapon.
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => Self::Tested,
+        }
+    }
+}
 
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
 /// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
 /// test at all: it admits on its fleet cap (and race limits) alone, skipped with
 /// `replacementIgnoreFleetCap` or `warpIn`; it has no `ignoreTechTree`. The 4.x and Roots hooks
-/// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or for a computer owner
-/// whose plan sets `checkTechnologyAvailable` to 0 (`ai_unchecked`) they admit the slot without
-/// their single tech test, which includes the capacity requirements. Native keeps both keys, each
-/// for its own test.
+/// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or (4.0 only) for a computer
+/// owner whose current plan skips the tech test (`ai_unchecked`, [`Sim::ai_owner_skips_tech`]) they
+/// admit the slot without their single tech test, which includes the capacity requirements. Native keeps both keys, each
+/// for its own test. What a tree does not name has its own rule ([`Sim::slot_bypass`]).
 fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions, ai_unchecked: bool) -> (bool, bool) {
     use sta_content::Profile;
     match profile {
@@ -35,26 +104,17 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
     mode == 1 && profile != sta_content::Profile::Fo3
 }
 
-/// A source craft's current command as `replacementMaintainOrders` hands it on: the command
-/// the hooks record each tick (by kind: none, a point, a target object), mapped onto STA64's
-/// order state, and the transport it runs, which the 4.x and Roots hooks restart.
-struct Carried {
-    command: CarriedOrder,
-    transport: Option<EntityId>,
+/// The slots of weapons a hit gave for a while (`extraWeapon`), above every hardpoint's: this plus the weapon's key,
+/// since a unit has a given class once and its place in the list moves when another gift ends.
+pub(crate) const GRANTED_SLOTS: usize = 1 << 16;
+
+pub(crate) fn granted_slot(weapon: ContentKey) -> usize {
+    GRANTED_SLOTS + weapon.0 as usize
 }
 
-enum CarriedOrder {
-    None,
-    Move(Vec3),
-    Warp(Vec3),
-    Patrol(Vec3),
-    Attack(EntityId),
-    AttackPoint(Vec3),
-    Guard(EntityId),
-    SearchAndDestroy,
-    Scout,
-    Mine,
-    Repair,
+/// The weapon of a [`granted_slot`].
+fn granted_weapon(slot: usize) -> Option<ContentKey> {
+    slot.checked_sub(GRANTED_SLOTS).and_then(|key| u32::try_from(key).ok()).map(ContentKey)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -70,6 +130,12 @@ struct Mount {
     /// ([`Replacements::pending_rows`]); hashed only when set.
     #[serde(skip)]
     pending: Option<Target>,
+    /// Fleet Operations `warpIn`: the point of the weapon's last use at a point, which a use at
+    /// an object leaves in place (read from the executable, static); `None` after a use at the
+    /// zero vector, which the hooks do not take for a point. Saved in a record of its own
+    /// appended in the development format ([`Replacements::point_rows`]); hashed only when set.
+    #[serde(skip)]
+    last_point: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -80,15 +146,20 @@ struct Actor {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Replacements(Table<Actor>);
+pub(crate) struct Replacements {
+    actors: Table<Actor>,
+    /// The orders `replacementMaintainOrders` hands on, by craft.
+    pub(crate) orders: orders::OrderRecords,
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Record(Vec<(EntityId, Actor)>);
 
 impl Replacements {
     pub(crate) fn remove(&mut self, id: EntityId) {
-        self.0.remove(id);
-        for (_, actor) in self.0.iter_mut() {
+        self.orders.remove(id);
+        self.actors.remove(id);
+        for (_, actor) in self.actors.iter_mut() {
             for (_, mount) in &mut actor.mounts {
                 for slot in &mut mount.children {
                     if *slot == Some(id) { *slot = None; }
@@ -101,18 +172,26 @@ impl Replacements {
         }
     }
 
+    /// Put the first use of a new weapon off to `until`; a wait it already has is kept.
+    pub(crate) fn seed_wait(&mut self, id: EntityId, index: usize, until: Tick) {
+        if self.mount(id, index).is_none() {
+            self.set_mount(id, index, Mount { ready: until, ..Mount::default() });
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.actors.is_empty() && self.orders.is_empty()
     }
 
     pub(crate) fn record(&self) -> Record {
-        Record(self.0.iter().map(|(id, actor)| (id, actor.clone())).collect())
+        let Replacements { actors, orders: _ /* `OrderRecords::saved` */ } = self;
+        Record(actors.iter().map(|(id, actor)| (id, actor.clone())).collect())
     }
 
     /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
     pub(crate) fn restore(record: Record, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         let cap = |id: EntityId, index: usize| db.map(|db| units.get(id).and_then(|unit| db.unit(unit.def))
-            .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key))
+            .and_then(|def| db.weapon(granted_weapon(index).or_else(|| Some(def.hardpoints.get(index)?.weapon.key))?))
             .and_then(|weapon| weapon.replace.as_ref())
             .map_or(0, |rule| rule.options.concurrent_children));
         let bad_mount = |id: EntityId, index: usize, mount: &Mount| {
@@ -127,12 +206,12 @@ impl Replacements {
         }) {
             return None;
         }
-        Some(Self(Table::from_rows(record.0)?))
+        Some(Self { actors: Table::from_rows(record.0)?, orders: Default::default() })
     }
 
     /// The kept Roots orders ([`Mount::pending`]) by owner and hardpoint, ascending.
     pub(crate) fn pending_rows(&self) -> Vec<(EntityId, u32, Target)> {
-        self.0.iter()
+        self.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| Some((id, u32::try_from(*index).ok()?, mount.pending?))))
             .collect()
     }
@@ -154,7 +233,7 @@ impl Replacements {
                 Target::Entity(t) => units.contains(t),
             };
             let index = usize::try_from(index).ok()?;
-            let mount = self.0.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
+            let mount = self.actors.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
             if !aimed {
                 return None;
             }
@@ -163,10 +242,39 @@ impl Replacements {
         Some(())
     }
 
+    /// The `warpIn` weapons' last points ([`Mount::last_point`]) by owner and hardpoint, ascending.
+    pub(crate) fn point_rows(&self) -> Vec<(EntityId, u32, Vec3)> {
+        self.actors.iter()
+            .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| Some((id, u32::try_from(*index).ok()?, mount.last_point?))))
+            .collect()
+    }
+
+    /// Puts back the points [`Self::point_rows`] wrote. Refuses rows out of order or repeated,
+    /// at the zero vector, outside the Fleet Operations profiles, or for a mount not kept.
+    pub(crate) fn restore_points(&mut self, rows: Vec<(EntityId, u32, Vec3)>, db: Option<&ContentDb>) -> Option<()> {
+        if rows.is_empty() {
+            return Some(());
+        }
+        if !db.is_some_and(|db| db.profile().has_fo_hook())
+            || !rows.windows(2).all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1))
+        {
+            return None;
+        }
+        for (id, index, point) in rows {
+            let index = usize::try_from(index).ok()?;
+            let mount = self.actors.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
+            if point == Vec3::ZERO {
+                return None;
+            }
+            mount.1.last_point = Some(point);
+        }
+        Some(())
+    }
+
     pub(crate) fn hash_into(&self, hash: &mut Fnv) {
         hash.str("replaceweapon");
-        hash.u64(self.0.len() as u64);
-        for (id, actor) in self.0.iter() {
+        hash.u64(self.actors.len() as u64);
+        for (id, actor) in self.actors.iter() {
             hash.u64(u64::from(id.0));
             hash.u64(actor.parent.map_or(0, |key| u64::from(key.0)));
             hash.u64(actor.original.map_or(0, |key| u64::from(key.0)));
@@ -187,26 +295,45 @@ impl Replacements {
                         _ => hash.u64(0),
                     }
                 }
+                // A kept point adds its row, so mounts without one digest as before.
+                if let Some(p) = mount.last_point {
+                    hash.str("lastpoint");
+                    for v in [p.x, p.y, p.z] { hash.fixed(v); }
+                }
             }
         }
+        self.orders.hash_into(hash);
     }
 
     /// The class whose replacement weapon made `id`, if a replacement did.
     pub(crate) fn parent_of(&self, id: EntityId) -> Option<ContentKey> {
-        self.0.get(id)?.parent
+        self.actors.get(id)?.parent
+    }
+
+    /// The tick the replacement weapon at hardpoint `index` of `id` may be used again (tests).
+    #[cfg(test)]
+    pub(crate) fn ready_at(&self, id: EntityId, index: usize) -> Option<Tick> {
+        self.mount(id, index).map(|mount| mount.ready)
     }
 
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
-        let actor = self.0.get(id)?;
+        let actor = self.actors.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
         Some(&actor.mounts[at].1)
     }
 
-    fn set_mount(&mut self, id: EntityId, index: usize, mount: Mount) {
-        if self.0.get(id).is_none() {
-            self.0.insert(id, Actor::default());
+    /// The given `weapon` of `id` is gone, and what it kept with it.
+    fn forget_granted(&mut self, id: EntityId, weapon: ContentKey) {
+        if let Some(actor) = self.actors.get_mut(id) {
+            actor.mounts.retain(|(index, _)| *index != granted_slot(weapon));
         }
-        let mounts = &mut self.0.get_mut(id).expect("actor was inserted").mounts;
+    }
+
+    fn set_mount(&mut self, id: EntityId, index: usize, mount: Mount) {
+        if self.actors.get(id).is_none() {
+            self.actors.insert(id, Actor::default());
+        }
+        let mounts = &mut self.actors.get_mut(id).expect("actor was inserted").mounts;
         match mounts.binary_search_by_key(&index, |row| row.0) {
             Ok(at) => mounts[at].1 = mount,
             Err(at) => mounts.insert(at, (index, mount)),
@@ -237,20 +364,66 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
-    /// The 4.x and Roots hooks also admit a replacement without their tech test when its owner is a
-    /// computer player whose current plan sets `checkTechnologyAvailable` to 0, or does not set it
-    /// (the plan's initial value is 0; read from the hooks and the executable, static). STA64 takes
-    /// the seat race's Instant Action plan as that plan (interim: a plan the computer player switches
-    /// to later is not followed).
+    /// The weapon in `slot` of `id`: a hardpoint's, or one it was given ([`granted_slot`]) and still has.
+    pub(crate) fn replacement_weapon<'a>(&self, db: &'a ContentDb, id: EntityId, slot: usize) -> Option<&'a WeaponDef> {
+        match granted_weapon(slot) {
+            Some(key) => self.specials.fleet_extra_weapons(id, self.clock).any(|given| given == key).then(|| db.weapon(key))?,
+            None => db.weapon(db.unit(self.units.get(id)?.def)?.hardpoints.get(slot)?.weapon.key),
+        }
+    }
+
+    /// A `replaceweapon` that `id` is given for a while starts on its first wait, as a built-in one does.
+    pub(crate) fn seed_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
+        if !crate::specials::rules::weapon_start(db.profile()).specials_wait { return; }
+        let Some(w) = db.weapon(weapon).filter(|w| w.replace.is_some()) else { return };
+        let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
+        if wait > 0 {
+            self.replacements.seed_wait(id, granted_slot(weapon), self.clock.saturating_add(wait));
+        }
+    }
+
+    /// The given `weapon` of `id` ends: its timers and child slots are in the weapon object the engine deletes.
+    pub(crate) fn forget_granted_replacement(&mut self, id: EntityId, weapon: ContentKey) {
+        self.start_effects.drop_slot(id, granted_slot(weapon));
+        self.replacements.forget_granted(id, weapon);
+    }
+
+    /// The 4.0 hook also admits a replacement without its tech test when its owner is a computer
+    /// player (the team's AI flag, not whether its strategy is switched on) whose current plan sets
+    /// `checkTechnologyAvailable` to 0 or leaves it out: the team's plan starts from the base plan
+    /// and takes the value of the last plan loaded into it that sets the key (read from the hook
+    /// and the executable, static). Roots' hook jumps past that test, so there only the key
+    /// counts (read from the hook, static). The computer player reports the value
+    /// ([`CommandKind::PlanSkipsTech`](crate::command::CommandKind::PlanSkipsTech)).
     fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
         self.units.get(id).is_some_and(|u| self.ai_owner_skips_tech(db, u.owner))
     }
 
     /// [`Sim::ai_skips_tech`] for the seat `owner`.
     pub(crate) fn ai_owner_skips_tech(&self, db: &ContentDb, owner: PlayerId) -> bool {
-        self.ai_seats.contains(&owner)
-            && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
-                .is_some_and(sta_content::Aip::skips_technology_check)
+        db.profile() == sta_content::Profile::FleetOps4 && self.plan_skips_tech.binary_search(&owner).is_ok()
+    }
+
+    /// Take a computer player's report of whether its current plan skips the replacement tech
+    /// test. Always accepted from a computer seat, AI or idle (the caller checks that).
+    pub(crate) fn set_plan_skips_tech(&mut self, owner: PlayerId, skips: bool) -> bool {
+        match (self.plan_skips_tech.binary_search(&owner), skips) {
+            (Err(at), true) => self.plan_skips_tech.insert(at, owner),
+            (Ok(at), false) => { self.plan_skips_tech.remove(at); }
+            _ => {}
+        }
+        true
+    }
+
+    /// Hash the seats whose plan skips the test, once any exists.
+    pub(crate) fn hash_plan_skips_tech(&self, h: &mut Fnv) {
+        if !self.plan_skips_tech.is_empty() {
+            h.str("plan-skips-tech");
+            h.u64(self.plan_skips_tech.len() as u64);
+            for p in &self.plan_skips_tech {
+                h.u64(u64::from(p.0));
+            }
+        }
     }
 
     /// The Fleet Operations hooks' weapon-state copy, run by a replacement weapon, a rank-up and
@@ -264,15 +437,22 @@ impl Sim {
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
         if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
-        let special_slot = |def, mount| specials_indexed(db, def)
-            .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+        // The new craft's weapons are built, with their first waits, before the old ones' state is carried over.
+        if old_def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.preserve_status)) {
+            self.make_first_waits(db, new);
+        }
+        let special_slot = |def, mount| specials_indexed(db, def).enumerate()
+            .find(|(_, (i, kind, _))| *i == mount && matches!(kind, SpecialKind::A1(_) | SpecialKind::A2(_)))
+            .and_then(|(slot, (_, kind, _))| Some((u8::try_from(slot).ok()?, matches!(kind, SpecialKind::A2(_)))));
         for (from, old_mount) in old_def.hardpoints.iter().enumerate() {
             let Some(old_weapon) = db.weapon(old_mount.weapon.key).filter(|weapon| weapon.preserve_status) else { continue };
             for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
                 let Some(new_weapon) = db.weapon(new_mount.weapon.key).filter(|weapon| old_weapon.equivalent(weapon)) else { continue };
                 self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
-                if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
-                    self.specials.copy_preserved_a2(source.id, new, from, to);
+                match (special_slot(old_def, from), special_slot(new_def, to)) {
+                    (Some((from, true)), Some((to, true))) => self.specials.copy_preserved_a2(source.id, new, from, to),
+                    (Some((from, false)), Some((to, false))) => self.specials.copy_preserved_a1(source.id, new, from, to),
+                    _ => {}
                 }
                 if let (Some(old_rule), Some(new_rule)) = (&old_weapon.replace, &new_weapon.replace) {
                     let mut mount = self.replacements.mount(source.id, from).cloned().unwrap_or_default();
@@ -301,8 +481,8 @@ impl Sim {
     /// Links a replacement to its source class and the class it began as, keeping any weapon
     /// state already carried to it.
     fn link_replacement(&mut self, new: EntityId, parent: ContentKey, original: ContentKey) {
-        let mounts = self.replacements.0.get(new).map(|actor| actor.mounts.clone()).unwrap_or_default();
-        self.replacements.0.insert(new, Actor { parent: Some(parent), original: Some(original), mounts });
+        let mounts = self.replacements.actors.get(new).map(|actor| actor.mounts.clone()).unwrap_or_default();
+        self.replacements.actors.insert(new, Actor { parent: Some(parent), original: Some(original), mounts });
     }
 
     fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
@@ -338,7 +518,9 @@ impl Sim {
     /// - the other timed effects on the source are copied unscaled with the time they have left
     ///   ([`crate::specials::Specials::copy_timed_effects`]).
     /// - Roots only: a recrew the source has pending stays pending on the new unit, and when both
-    ///   objects are planets the colony state is copied ([`crate::colony::Colonies::copy_row`]).
+    ///   objects are yards (class label `shipyard` or `starbase`) the new one takes the source's rally point
+    ///   ([`crate::production::Production::copy_rally`]). Roots copies no planet state: a planet
+    ///   replaced by a planet keeps its new class's colony state.
     ///
     /// The hooks also merge the source's per-team visibility and seen masks into the new object's;
     /// STA64 derives sight each tick and keeps no such mask for ships, so nothing is carried.
@@ -348,9 +530,8 @@ impl Sim {
         }
         let vessel = |kind: EntityKind| matches!(kind, EntityKind::Craft | EntityKind::Station);
         let Some(unit) = self.units.get(new).cloned() else { return };
-        let planet = |def: ContentKey| db.unit(def).is_some_and(|d| d.planet_role.is_some());
-        if db.profile() == sta_content::Profile::Fo4 && planet(source.def) && planet(unit.def) {
-            self.colonies.copy_row(source.id, new);
+        if db.profile() == sta_content::Profile::Fo4 {
+            self.production.copy_rally(source, &unit, db);
         }
         if unit.kind == EntityKind::Craft {
             self.specials.copy_slow(source.id, new, self.clock);
@@ -392,8 +573,47 @@ impl Sim {
             });
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
+        if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
+            self.copy_downed_shields(source.id, new);
+        }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
+        }
+    }
+
+    /// What the Fleet Operations hooks' replace weapon hands every new unit whatever
+    /// `transferStats` says (read from the hooks, static; the 3.x, 4.x and Roots hooks alike):
+    /// - a craft built from a craft takes its motion while its engines are online
+    ///   ([`Self::carry_motion`]);
+    /// - a mining freighter built from one takes its load, capped at the new hold, when the new
+    ///   class mines that resource ([`crate::economy::Economy::carry_cargo`]);
+    /// - when both units have a cloaking device, the new one takes the source's device state
+    ///   ([`crate::specials::Specials::carry_cloak`]).
+    ///
+    /// The hooks copy, so a source that stays (`replacementKeepOwner`) keeps its own load and cloak.
+    fn carry_replacement_state(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
+        let Some(unit) = self.units.get(new).filter(|u| u.kind == EntityKind::Craft) else {
+            return;
+        };
+        let def = unit.def;
+        if source.kind == EntityKind::Craft {
+            if let Some(next) = db.unit(def) {
+                self.carry_motion(source, new, next);
+            }
+            self.economy.carry_cargo(db, source.id, new, def);
+        }
+        self.specials.carry_cloak(db, &mut self.units, source, new);
+    }
+
+    /// The source craft's speed and turn rate onto the new craft `new` of class `next`, when the
+    /// new craft's engines are online: a craft starts with a system online only when its class
+    /// gives that system hit points, so a class without engine hit points starts still (read from
+    /// the hooks and the executable, static).
+    fn carry_motion(&mut self, source: &Entity, new: EntityId, next: &sta_content::UnitDef) {
+        let Some(vessel) = self.units.get_mut(new) else { return };
+        if !vessel.flags.contains(UnitFlags::ENGINES_OFF) && next.system_hit_points[0] > Fixed::ZERO {
+            vessel.speed = source.speed;
+            vessel.omega = source.omega;
         }
     }
 
@@ -425,8 +645,9 @@ impl Sim {
         if let Some(race) = self.attrs.race(id).map(str::to_owned) {
             self.attrs.set_race(new, &race);
         }
-        if let Some(name) = self.switches.get(id).name {
-            self.apply_switch_edit(&crate::command::Edit::Name(new, name));
+        if let Some(name) = self.handed_on_craft_name(id) {
+            self.set_craft_name(new, &name);
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
         }
         if let Some(mode) = self.attack_modes.get(id).copied() {
             self.attack_modes.insert(new, mode);
@@ -445,12 +666,13 @@ impl Sim {
         self.recrew.transfer(id, vessel, db);
         self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
-        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);
         if capture {
             self.carry_capture_state(db, &source, new, next);
         }
+        self.log_successor(db, &source, new, LogEntry::GoesOn);
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
@@ -521,11 +743,7 @@ impl Sim {
         // any new craft.
         let linked = craft && source.kind == EntityKind::Craft;
         if linked {
-            let vessel = self.units.get_mut(new).expect("newly built replacement");
-            if !vessel.flags.contains(UnitFlags::ENGINES_OFF) && next.system_hit_points[0] > Fixed::ZERO {
-                vessel.speed = source.speed;
-                vessel.omega = source.omega;
-            }
+            self.carry_motion(&source, new, next);
             self.economy.carry_cargo(&db, old, new, odf);
             if db.profile() == sta_content::Profile::Fo4 {
                 let next_rank = db.unit(source.def).and_then(|d| d.rank.as_ref()).and_then(|r| r.promotion.as_ref()).map_or(Fixed::ZERO, |p| p.required_xp);
@@ -541,9 +759,11 @@ impl Sim {
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
-            let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
+            let original = self.replacements.actors.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
         }
+        // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
+        self.log_successor(&db, &source, new, LogEntry::GoesOn);
         self.retire(old);
         if linked {
             self.events.push(SimEvent::Replaced { old, new, select: false });
@@ -563,21 +783,32 @@ impl Sim {
         // The hook tests one byte of the integer it loads: a value of 256 holds nothing.
         db.profile() == sta_content::Profile::Fo4
             && self.production.has_queue(id)
-            && self.units.get(id).and_then(|unit| db.unit(unit.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(hardpoint)?.weapon.key))
+            && self.replacement_weapon(db, id, hardpoint)
                 .and_then(|weapon| weapon.replace.as_ref())
                 .is_some_and(|rule| rule.options.required_crew as u8 != 0)
     }
 
-    /// Each tick, before the replacement rows run: the timers Roots' production hold stops
+    /// Each tick, before the replacement rows run: the orders to hand on are recorded
+    /// ([`orders`]), and the timers Roots' production hold stops
     /// ([`Sim::queue_holds_replacement`]) are put off by the tick, the weapon's shot timer and
     /// its instant cycle alike.
     pub(crate) fn step_replacement_holds(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
+        let Some(db) = self.content.clone() else { return };
+        self.record_carried_orders(&db);
+        // The weapons of a paused craft stand still ([`Sim::hold_weapon_waits`]).
+        let paused = self.specials.skipped_updates(db.profile(), self.clock);
+        for (_, actor) in self.replacements.actors.iter_mut().filter(|(id, _)| paused.binary_search(id).is_ok()) {
+            for (_, mount) in actor.mounts.iter_mut().filter(|(_, mount)| mount.ready >= self.clock) {
+                mount.ready = mount.ready.saturating_add(1);
+            }
+        }
+        if db.profile() != sta_content::Profile::Fo4 {
+            return;
+        }
         self.step_pending_replacements(&db);
-        let held: Vec<(EntityId, usize)> = self.replacements.0.iter()
+        let held: Vec<(EntityId, usize)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter(|(_, mount)| mount.ready > self.clock).map(move |(index, _)| (id, *index)))
-            .filter(|&(id, index)| self.queue_holds_replacement(&db, id, index))
+            .filter(|&(id, index)| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, index))
             .collect();
         for (id, index) in held {
             if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
@@ -587,7 +818,7 @@ impl Sim {
         }
         if !self.start_effects.is_empty() {
             let mut start_effects = std::mem::take(&mut self.start_effects);
-            start_effects.hold_cycles(|id, hardpoint| self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
+            start_effects.hold_cycles(|id, slot| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, slot));
             self.start_effects = start_effects;
         }
     }
@@ -603,13 +834,17 @@ impl Sim {
         for id in ids {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
-            let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            let Some((mount, SpecialKind::Replace, weapon)) = self.ordered_special(db, id, slot) else { continue };
+            // A given one keeps its state under its own slot, which it shares with its timers.
+            let index = if mount < def.hardpoints.len() { mount } else { granted_slot(weapon.key) };
+            if self.replacement_weapon(db, id, index).is_none() { continue; }
             if db.profile().has_fo_hook() && !weapon.fleet_policy.override_subsystem
                 && (source.flags.contains(UnitFlags::WEAPONS_OFF)
                     || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
             {
                 continue;
             }
+            self.make_first_waits(db, id);
             accepted |= self.execute_replacement(db, id, index, weapon, target, true);
         }
         accepted
@@ -627,6 +862,18 @@ impl Sim {
         db.key(name).filter(|&key| db.unit(key).is_some()).map(|key| (key, [Fixed::ZERO; 3]))
     }
 
+    /// Which admission tests the slot that chose `key` skips: those its keys skip ([`admission_bypass`]), and both for a
+    /// class the tech tree does not name where [`UnknownClass`] admits it.
+    fn slot_bypass(&self, db: &ContentDb, id: EntityId, rule: &ReplaceDef, key: ContentKey) -> (bool, bool) {
+        let unknown = rule.mode == 0
+            && UnknownClass::of(db.profile()) == UnknownClass::AdmittedInModeZero
+            && db.tech_tree().zip(db.name(key)).is_some_and(|(tree, name)| !tree.names(name));
+        if unknown {
+            return (true, true);
+        }
+        admission_bypass(db.profile(), &rule.options, self.ai_skips_tech(db, id))
+    }
+
     fn replacement_choices(
         &mut self, db: &ContentDb, id: EntityId, source: ContentKey, rule: &ReplaceDef, room: usize,
     ) -> Vec<(ContentKey, [Fixed; 3])> {
@@ -635,7 +882,7 @@ impl Sim {
             return self.label_or_rank_choice(db, id, source, rule.mode).into_iter().collect();
         }
         if matches!(rule.mode, 3 | 4) {
-            let lineage = self.replacements.0.get(id);
+            let lineage = self.replacements.actors.get(id);
             let key = if rule.mode == 3 {
                 lineage.and_then(|actor| actor.parent)
             } else {
@@ -663,7 +910,7 @@ impl Sim {
             if options.ignore_same_class && key == source {
                 continue;
             }
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, skip_tech, skip_cap, options.keep_owner, reversed,
@@ -696,6 +943,15 @@ impl Sim {
             && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)).cloned() else { return false };
         if manual && weapon.base.need_target == Some(true) && target == Target::None {
             return false;
+        }
+        // An order at a point sets the weapon's point, one at an object leaves it (read from the
+        // executable, static); only `warpIn` reads it (`warp_goal` below).
+        let warp_in = options.warp_in && db.profile().has_fo_hook();
+        let left_out = if OpenSpotRules::of(db.profile()).source_blocks() { EntityId::NONE } else { id };
+        if warp_in && let Target::Point(at) = target {
+            let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
+            mount.last_point = (at != Vec3::ZERO).then_some(at);
+            self.replacements.set_mount(id, index, mount);
         }
         let aim = match target {
             Target::Entity(target) => {
@@ -733,7 +989,7 @@ impl Sim {
         // A manual activation the team cannot pay says its first lack under the Fleet Operations 4
         // and Roots hooks, and nothing is charged (read from the hooks, static; the 3.x hook is not
         // read). INTERIM: STA64 tests the free children before the costs, the hooks after them.
-        let says_refusal = manual && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
         let costs = self.economy.scaled_cost(source.owner, &options.cost);
@@ -804,26 +1060,29 @@ impl Sim {
         if choices.is_empty() {
             return false;
         }
-        // The hooks carry one recorded command (`current_command`); Native keeps its own rule:
-        // the attack target, else the move target with its waypoints.
-        let carried = (options.maintain_orders && db.profile().has_fo_hook()).then(|| self.current_command(id, &source));
+        // The hooks hand on one recorded order (`orders`); Native keeps its own rule: the attack
+        // target, else the move target with its waypoints.
+        let carried = if options.maintain_orders { self.carried_orders(db, &source) } else { None };
         let native_carry = (options.maintain_orders && !db.profile().has_fo_hook())
             .then(|| (self.weapons.attack_of(id).filter(|&target| target != id), self.movement.course(id).cloned()));
-        let name = options.keep_name.then(|| self.switches.names().into_iter()
-            .find(|row| row.0 == id).map(|(_, name)| name)).flatten();
-        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
+        // stock engine has the weapon or the key (read from the executables, static).
+        let keeps_name = options.keep_name
+            && !db.profile().is_stock_armada();
+        let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
+        // The first ship or station that takes the name.
+        let mut named = None;
+        let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
-        // the destination is the target object when it is an enemy of the source, else a target
-        // point other than the zero vector, else the owner (a computer owner's side target point is
-        // not kept: INTERIM). A target object that is no enemy sends the results to the owner: the
-        // point the hooks keep under such a target is not read (INTERIM).
-        let warp_in = options.warp_in && db.profile().has_fo_hook();
+        // the destination is the target object when it is an enemy of the source, else the
+        // weapon's last point other than the zero vector (an order at an object leaves the point
+        // of an earlier order at a point), else a computer owner's current base site
+        // (`crate::base_sites`), else the owner (read from the hooks, static).
         let off_map = if warp_in { self.off_map_pose() } else { None };
         let warp_goal = match target {
-            Target::Point(at) if at == Vec3::ZERO => source.pos,
-            Target::Entity(t) if !self.is_enemy_target(&source, t) => source.pos,
-            _ => aim,
+            Target::Entity(t) if self.is_enemy_target(&source, t) => aim,
+            _ => mount.last_point.or_else(|| self.computer_base_site(source.owner)).unwrap_or(source.pos),
         };
         let mut flights = Vec::new();
         let mut spawned = Vec::new();
@@ -833,7 +1092,7 @@ impl Sim {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
@@ -847,9 +1106,9 @@ impl Sim {
             if warp_in {
                 // The offset in world axes, then the open-spot search with nothing left out.
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
-                at = self.open_replacement_position(db, key, EntityId::NONE, goal);
+                at = self.open_spot(db, key, EntityId::NONE, goal);
             } else if options.find_open_spot || options.warp_in {
-                at = self.open_replacement_position(db, key, id, at);
+                at = self.open_spot(db, key, left_out, at);
             }
             let craft = db.unit(key).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft);
             // A craft warping in starts off the map, the offset turned with the start's facing. A
@@ -859,20 +1118,24 @@ impl Sim {
                 Some((start, (fx, fz))) => {
                     let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
                     if options.find_open_spot {
-                        entry = self.open_replacement_position(db, key, id, entry);
+                        entry = self.open_spot(db, key, left_out, entry);
                     }
                     (entry, (fx, fz))
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
-                    (self.open_replacement_position(db, key, id, source.pos), source.heading)
+                    (self.open_spot(db, key, left_out, source.pos), source.heading)
                 }
                 None => (at, source.heading),
             };
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, heading) else { continue };
             first_spawned |= slot == 0;
             self.copy_preserved_weapons(db, &source, new);
-            if options.transfer_extra_weapons {
-                self.specials.copy_fleet_extra_weapons(id, new, self.clock);
+            if options.transfer_extra_weapons && let Some(def) = db.unit(key) {
+                self.specials.copy_fleet_extra_weapons(id, new, def, self.clock);
+                let gained: Vec<_> = self.specials.fleet_extra_weapons(new, self.clock).collect();
+                for weapon in gained {
+                    self.start_granted_wait(db, new, weapon);
+                }
             }
             self.link_replacement(new, source.def, original);
             let new_vessel = self.units.get(new).is_some_and(|unit| {
@@ -885,6 +1148,9 @@ impl Sim {
                 self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
                 self.copy_replacement_systems(db, &source, new);
             }
+            if db.profile().has_fo_hook() {
+                self.carry_replacement_state(db, &source, new);
+            }
             // `replacementResetSpecialEnergy` fills the new craft's pool after its spawn engage
             // (Roots) and the stat transfer, so the engage's cost is not kept (read from the hook,
             // static).
@@ -894,8 +1160,9 @@ impl Sim {
             if options.reset_crew && let Some(crew) = self.units.get_mut(new).and_then(|unit| unit.crew.as_mut()) {
                 crew[0] = crew[1];
             }
-            if let Some(name) = &name {
-                self.apply_switch_edit(&crate::command::Edit::Name(new, name.clone()));
+            if new_vessel && let Some(name) = &name {
+                self.set_craft_name(new, name);
+                named.get_or_insert(new);
             }
             if warp_in && entry != at && craft {
                 // The flight takes the craft over; a carried order would be overridden by it.
@@ -903,8 +1170,8 @@ impl Sim {
             } else if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
                 self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
-            } else if let Some(carried) = &carried && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
-                self.carry_command(db, source.owner, new, carried);
+            } else if let Some(carried) = &carried {
+                self.carry_orders(source.owner, new, carried);
             } else if let Some((attack, course)) = &native_carry && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 if let Some(target) = *attack {
                     self.weapons.order_attack(db, &self.units, source.owner, &[new], target);
@@ -913,6 +1180,7 @@ impl Sim {
                     if let Some(course) = course {
                         self.movement.set_waypoints(new, course.waypoints.clone());
                     }
+                    self.groups.hand_on_file(id, new);
                 }
             }
             spawned.push(new);
@@ -920,7 +1188,13 @@ impl Sim {
         let Some(&last) = spawned.last() else { return false };
         if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
-                self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+                // Only the first result (the hooks' slot 0) can go on under the old entry.
+                let entry = if i == 0 && first_spawned && weapon.replacement_keeps_log {
+                    LogEntry::GoesOn
+                } else {
+                    LogEntry::New(weapon.replacement_log_creation)
+                };
+                self.log_successor(db, &source, new, entry);
                 // `replacementEnemyOfAll`: every hook marks each new object hostile to every other
                 // class (`relations`; read from the hooks, static).
                 if options.enemy_of_all {
@@ -949,13 +1223,11 @@ impl Sim {
         // captain voice on the newest vessel when the source goes (`replacementKeepOwner` 0), or
         // on the source when it stays; when that object is not a vessel the other one speaks,
         // and when neither is, nobody does. An absent or unknown event is silent.
-        if db.profile().has_fo_hook() && options.event.is_some()
-            && let Some(key) = def.hardpoints.get(index).map(|hp| hp.weapon.key)
-        {
+        if db.profile().has_fo_hook() && options.event.is_some() {
             let vessel = |id: EntityId| self.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
             let (first, second) = if options.keep_owner { (id, last) } else { (last, id) };
             if let Some(speaker) = [first, second].into_iter().find(|&who| vessel(who)) {
-                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: key });
+                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: weapon.key });
             }
         }
         if options.keep_owner {
@@ -974,6 +1246,9 @@ impl Sim {
             self.fleet_ops4.replace_carrier(id, last);
             self.retire(id);
         }
+        if let Some(new) = named {
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
+        }
         if db.profile().has_fo_hook() {
             // `selectMode` (read from the hooks, static): 1 selects every result, 2 none, any
             // other value each result where the source is selected; the first result joins the
@@ -981,7 +1256,7 @@ impl Sim {
             // `ignoreInterface` (4.x and Roots; the 3.x hook's group rule is not traced yet).
             self.events.push(SimEvent::Replaced { old: id, new: spawned[0], select: false });
             if options.select_mode != 2 {
-                let group = first_spawned && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                let group = first_spawned && db.profile().is_fleet_ops4_family()
                     && self.units.get(spawned[0]).and_then(|u| db.unit(u.def)).is_some_and(|def| !def.fleet_policy.ignore_interface);
                 self.events.push(SimEvent::ReplacementSelect { old: id, results: spawned.clone(), always: options.select_mode == 1, group });
             }
@@ -995,8 +1270,14 @@ impl Sim {
         }
         // The flights start once each result is complete, so it is built for its owner first. The
         // 3.x hook tests its fleet cap on arrival, the 4.0 and Roots hooks their tech test, each
-        // unless its own bypass key is set.
-        let tested = if db.profile() == sta_content::Profile::Fo3 { !options.ignore_fleet_cap } else { !options.ignore_tech_tree };
+        // unless its own bypass key is set. The 4.0 and Roots hooks decide the bypass here, at the
+        // launch, and keep it with the flight, so the plan the source's computer player holds now
+        // counts, not the one it holds on arrival (read from the hooks, static).
+        let tested = if db.profile() == sta_content::Profile::Fo3 {
+            !options.ignore_fleet_cap
+        } else {
+            !(options.ignore_tech_tree || self.ai_owner_skips_tech(db, source.owner))
+        };
         for (new, to) in flights {
             self.begin_warp_in(new, to, options.warp_speed, tested);
         }
@@ -1013,12 +1294,14 @@ impl Sim {
     /// while the production hold holds the weapon, kept while the owner still lacks the energy,
     /// else carried out as the order would have been (read from the hook, static).
     fn step_pending_replacements(&mut self, db: &ContentDb) {
-        let pending: Vec<(EntityId, usize, Target)> = self.replacements.0.iter()
+        let pending: Vec<(EntityId, usize, Target)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| mount.pending.map(|target| (id, *index, target))))
             .collect();
         for (id, index, target) in pending {
-            let Some(weapon) = self.units.get(id).and_then(|u| db.unit(u.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key)) else { continue };
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                continue;
+            }
+            let Some(weapon) = self.replacement_weapon(db, id, index) else { continue };
             if self.queue_holds_replacement(db, id, index) {
                 if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
                     mount.pending = None;
@@ -1051,77 +1334,54 @@ impl Sim {
         self.specials.energy_of(id).unwrap_or(capacity) - weapon.energy_cost
     }
 
-    /// The one current command of `id` that `replacementMaintainOrders` hands on, in STA64's
-    /// order state ([`Carried`]).
-    fn current_command(&self, id: EntityId, source: &Entity) -> Carried {
-        use crate::orders::Job;
-        let transport = self.transports.target_of(id);
-        let command = match self.scripted.job(id) {
-            Some(Job::Guard { ward, .. }) => CarriedOrder::Guard(*ward),
-            Some(Job::SearchAndDestroy) => CarriedOrder::SearchAndDestroy,
-            Some(Job::Scout { .. } | Job::A1Scout(_)) => CarriedOrder::Scout,
-            Some(Job::Patrol { points, .. }) if points.len() == 2 => CarriedOrder::Patrol(points[1]),
-            Some(Job::AttackPoint { at }) => CarriedOrder::AttackPoint(*at),
-            Some(Job::Warp) => source.target.map_or(CarriedOrder::None, CarriedOrder::Warp),
-            _ => match self.weapons.attack_of(id).filter(|&target| target != id) {
-                Some(target) => CarriedOrder::Attack(target),
-                None if self.economy.is_mining(id) => CarriedOrder::Mine,
-                None if self.repairs.guided(id) => CarriedOrder::Repair,
-                None => source.target.map_or(CarriedOrder::None, CarriedOrder::Move),
-            },
-        };
-        Carried { command, transport }
+    /// The open-spot search for an object of class `key` near `origin`: a replacement's result, or a computer craft
+    /// falling back to its base ([`Sim::step_ai_retreat`]). `without` is no obstacle. The rule is the game's
+    /// ([`OpenSpotRules`]).
+    pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3) -> Vec3 {
+        self.open_spot_among(db, key, without, origin, Vec::new())
     }
 
-    /// `replacementMaintainOrders` (read from the hooks, static): every tick the hooks record the
-    /// source craft's current command, and each new craft gets it again unless it is none or a
-    /// stop. One command only: a queued waypoint list or a move's further legs are not carried;
-    /// a patrol is the patrol command to its far point, from where the new craft stands. The 4.x
-    /// and Roots hooks also start the source's transport again, at its target, when the new craft
-    /// can transport to it.
-    fn carry_command(&mut self, db: &ContentDb, owner: PlayerId, new: EntityId, carried: &Carried) {
-        let units = vec![new];
-        let order = match carried.command {
-            CarriedOrder::None => None,
-            CarriedOrder::Attack(target) => {
-                self.weapons.order_attack(db, &self.units, owner, &units, target);
-                None
-            }
-            CarriedOrder::Move(to) => {
-                self.set_target(new, Some(to));
-                None
-            }
-            CarriedOrder::Warp(to) => Some(Order::MoveWarp { units, to, queue: false }),
-            CarriedOrder::AttackPoint(at) => Some(Order::AttackPoint { units, at }),
-            CarriedOrder::Guard(ward) => Some(Order::Guard { units, ward }),
-            CarriedOrder::SearchAndDestroy => Some(Order::SearchAndDestroy { units }),
-            CarriedOrder::Scout => Some(Order::Scout { units }),
-            CarriedOrder::Patrol(to) => {
-                let from = self.units.get(new).map_or(to, |u| u.pos);
-                Some(Order::Patrol { units, points: vec![from, to] })
-            }
-            CarriedOrder::Mine => Some(Order::Mine { units, node: EntityId::NONE }),
-            CarriedOrder::Repair => Some(Order::Repair { units, yard: None }),
-        };
-        let mut orders: Vec<Order> = order.into_iter().collect();
-        if let Some(target) = carried.transport
-            && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
-        {
-            orders.push(Order::Transport { units: vec![new], target, attack: false });
-        }
-        for order in orders {
-            self.apply_command(&crate::command::Command { player: owner, seq: 0, kind: crate::command::CommandKind::Order(order) });
+    /// [`Sim::open_spot`] with `taken` as further obstacles, for the engine's search.
+    pub(crate) fn open_spot_among(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>) -> Vec3 {
+        match OpenSpotRules::of(db.profile()) {
+            OpenSpotRules::Engine { tries } => self.engine_open_spot(db, key, without, origin, taken, tries),
+            OpenSpotRules::Ring => self.ring_open_spot(db, key, without, origin),
         }
     }
 
-    fn open_replacement_position(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
+    /// The Armada II engine's search: it moves the point into the map shrunk by `MAP_EDGE_BUFFER` plus
+    /// [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), then tries `tries` points on square rings
+    /// ([`square_rings`]) and answers the first that lies strictly inside the map shrunk by `MAP_EDGE_BUFFER` and
+    /// passes the class's placement test ([`site::spot_candidate`]), or the moved point when none does (read from the
+    /// executable and the hooks, static).
+    fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>, tries: usize) -> Vec3 {
+        // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
+        const UNIT: i64 = 1 << 32;
+        let buffer = db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO);
+        let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
+        let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
+        let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
+        let mut obstacles = taken;
+        obstacles.extend(self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth));
+        let inside = |at: Vec3| self.bounds.is_none_or(|(lo, hi)| {
+            lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
+        });
+        square_rings()
+            .take(tries)
+            .map(|(i, j)| Vec3 { x: start.x + Fixed::from_int(i * OPEN_SPOT_STEP), y: start.y, z: start.z + Fixed::from_int(j * OPEN_SPOT_STEP) })
+            .find(|&at| inside(at) && site::check_candidate(self.bounds.as_ref(), site::spot_candidate(db, key, at, self.map_depth), obstacles.iter().copied()).is_ok())
+            .unwrap_or(start)
+    }
+
+    /// STA64's own search: rings of eight points, as far apart as the object is wide.
+    fn ring_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3) -> Vec3 {
         let radius = db.unit(key).map_or(Fixed::ZERO, |def| def.radius).max(Fixed::ONE);
         let step = radius + radius;
         for ring in 0..=16 {
             let distance = Fixed::from_int(ring) * step;
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let at = Vec3 { x: origin.x + Fixed::from_int(dx) * distance, y: origin.y, z: origin.z + Fixed::from_int(dz) * distance };
-                if self.units.iter().filter(|u| u.id != source).all(|u| {
+                if self.units.iter().filter(|u| u.id != without).all(|u| {
                     let other = db.unit(u.def).map_or(Fixed::ZERO, |def| def.radius);
                     let x = (at.x - u.pos.x).abs();
                     let z = (at.z - u.pos.z).abs();
@@ -1181,6 +1441,7 @@ mod tests {
         edit(&mut base);
         edit(&mut result);
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         let raw = sta_odf::resolve("replace_test", &mut |_| Some(format!(
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
@@ -1241,6 +1502,7 @@ mod tests {
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         let tree_name = if tree_text.trim_start().starts_with('<') { "replace.xml" } else { "replace.tt" };
         let (tree, warnings) = TechTree::parse(tree_name, tree_text);
@@ -1391,6 +1653,42 @@ CrewCost = -30
         }
     }
 
+    /// A class the tech tree names nowhere is admitted in mode 0 by the 4.x and Roots hooks, over a full fleet cap too,
+    /// whoever owns the source; one the tree lists or only mentions keeps its test, and so does mode 2.
+    #[test]
+    fn a_class_the_tree_does_not_name_replaces_in_mode_zero() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        let named = "replacementMode = 2\nreplacement0Condition = replace_base\n";
+        let mentioned = "<techtree><object ODF=\"replace_base.odf\"/><object ODF=\"other.odf\"><requirement>\
+            <obj>replace_result.odf</obj></requirement></object></techtree>";
+        for (profile, odf, tree, cap_full, fires) in [
+            (FleetOps4, "", "replace_base 0\n", false, true),
+            (Fo4, "", "replace_base 0\n", false, true),
+            (FleetOps4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "replacementKeepOwner = 1\n", "replace_base 0\n", true, true),
+            // Listed: withheld, or its prerequisite is missing.
+            (Fo4, "", "replace_base 0\nreplace_result -1\n", false, false),
+            (Fo4, "", "replace_base 0\nreplace_result 1 missing_prerequisite\n", false, false),
+            // Only mentioned.
+            (FleetOps4, "", mentioned, false, false),
+            (Fo4, "", mentioned, false, false),
+            // Mode 2 asks whether the class is available.
+            (Fo4, named, "replace_base 0\n", false, false),
+            (Fo4, named, "replace_base 0\nreplace_result 0\n", false, true),
+            // The 3.x hook has no tech test; STA64's own profile keeps its rule.
+            (Fo3, "", "replace_base 0\n", false, true),
+            (Native, "", "replace_base 0\n", false, false),
+        ] {
+            for owner in [OWNER, PlayerId(2)] {
+                let (mut sim, _, old, new) = capped_fixture_in(Some(profile), odf, cap_full, tree);
+                let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[Command { player: owner, ..use_weapon(source, Target::None) }]);
+                assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {odf:?} {tree:?} {owner:?}");
+            }
+        }
+    }
+
     /// Mode 1 reverses the tech test in the 4.x hooks only; the 3.x hook has none to reverse.
     #[test]
     fn only_the_four_x_hooks_reverse_mode_one() {
@@ -1401,24 +1699,30 @@ CrewCost = -30
         }
     }
 
-    /// The 4.x and Roots hooks admit a computer player's replacement without the tech test when its plan sets
-    /// `checkTechnologyAvailable` to 0 or leaves it out (before: the test always ran, and a plan without the
-    /// line kept it).
+    /// The 4.0 hook admits a computer player's replacement without the tech test while the plan the
+    /// seat holds now skips it, as its computer player reports; Roots' hook does not ask the plan.
+    /// Only a computer seat's report counts, and a later report replaces an earlier one (before:
+    /// both hooks took the seat race's Instant Action plan for the whole match).
     #[test]
-    fn a_computer_plan_without_the_tech_check_skips_the_four_x_admission_test() {
+    fn the_computer_players_current_plan_decides_the_four_zero_admission_test() {
         use sta_content::Profile::{FleetOps4, Fo4};
         const AI: PlayerId = PlayerId(2);
-        // A negative check leaves the line out of the plan.
-        for (profile, check, owner, fires) in [
-            (Fo4, 0, AI, true), (FleetOps4, 0, AI, true), (Fo4, 1, AI, false), (Fo4, 0, OWNER, false),
-            (Fo4, -1, AI, true), (FleetOps4, -1, AI, true), (Fo4, -1, OWNER, false),
+        let plan = |player, skips| Command { player, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+        // The reports given before the activation, in order; who owns the source; whether it fires.
+        for (profile, reports, owner, fires) in [
+            (FleetOps4, vec![plan(AI, true)], AI, true),
+            (FleetOps4, vec![], AI, false),
+            (FleetOps4, vec![plan(AI, false)], AI, false),
+            // A plan loaded later: skipping, then checking again, and the reverse.
+            (FleetOps4, vec![plan(AI, true), plan(AI, false)], AI, false),
+            (FleetOps4, vec![plan(AI, false), plan(AI, true)], AI, true),
+            // A human seat has no computer player: its report is refused.
+            (FleetOps4, vec![plan(OWNER, true)], OWNER, false),
+            (Fo4, vec![plan(AI, true)], AI, false),
         ] {
             let (_, db, old, new) = capped_fixture_in(
                 Some(profile), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
             );
-            let line = if check < 0 { String::new() } else { format!("int checkTechnologyAvailable = {check};\n") };
-            let aip = sta_content::Aip::parse("plan.aip", &format!("{line}int unrelated = 1;\n")).0;
-            let db = Arc::new((*db).clone().with_instant_action_aip("test", aip));
             let mut sim = Sim::from_setup(&GameSetup {
                 seed: 7, content: db, map: Arc::new(MapDef::empty()),
                 players: vec![
@@ -1428,10 +1732,74 @@ CrewCost = -30
                 options: GameOptions::default(),
             });
             let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            for report in &reports {
+                sim.step(std::slice::from_ref(report));
+            }
             sim.step(&[Command { player: owner, seq: 0,
                 kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
-            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} check {check} owner {owner:?}");
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {reports:?} owner {owner:?}");
         }
+    }
+
+    /// A scripted mission's own computer seats are idle seats (no human drives them): their
+    /// computer player's report counts as an AI seat's does. The base plan leaving the key out
+    /// skips the test from the first report; a loaded plan setting it to 1 stops that; a human
+    /// seat's report is refused. The idle seat's state survives a save and load.
+    #[test]
+    fn a_mission_computer_seats_plan_report_counts() {
+        const MISSION_AI: PlayerId = PlayerId(2);
+        let plan = |player, skips| Command { player, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+        for (reports, owner, fires) in [
+            (vec![plan(MISSION_AI, true)], MISSION_AI, true),
+            (vec![plan(MISSION_AI, true), plan(MISSION_AI, false)], MISSION_AI, false),
+            (vec![plan(OWNER, true)], OWNER, false),
+        ] {
+            let (_, db, old, new) = capped_fixture_in(
+                Some(sta_content::Profile::FleetOps4), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+            );
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 7, content: db, map: Arc::new(MapDef::empty()),
+                players: vec![
+                    PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                    PlayerSetup { id: MISSION_AI, team: TeamId(2), race: "test".into(), control: Control::Idle },
+                ],
+                options: GameOptions::default(),
+            });
+            let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            for report in &reports {
+                sim.step(std::slice::from_ref(report));
+            }
+            let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("an idle seat's plan state loads");
+            assert_eq!(back.digest(), sim.digest());
+            sim.step(&[Command { player: owner, seq: 0,
+                kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{reports:?} owner {owner:?}");
+        }
+    }
+
+    /// The seats whose plan skips the test survive a save and load and are in the digest.
+    #[test]
+    fn the_plans_tech_skip_is_saved_and_hashed() {
+        const AI: PlayerId = PlayerId(2);
+        let (_, db, _, _) = capped_fixture_in(Some(sta_content::Profile::FleetOps4), "replacementKeepOwner = 1\n", false, "replace_base 0\n");
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7, content: db, map: Arc::new(MapDef::empty()),
+            players: vec![
+                PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                PlayerSetup { id: AI, team: TeamId(2), race: "test".into(), control: Control::Ai("test".into()) },
+            ],
+            options: GameOptions::default(),
+        });
+        let before = sim.digest();
+        sim.step(&[]);
+        let mut plain = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        sim.step(&[Command { player: AI, seq: 1, kind: CommandKind::PlanSkipsTech(true) }]);
+        plain.step(&[]);
+        assert_ne!(sim.digest(), plain.digest(), "the report is in the digest");
+        assert_ne!(before, sim.digest());
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads");
+        assert_eq!(back.plan_skips_tech, [AI]);
+        assert_eq!((back.digest(), back.snapshot()), (sim.digest(), sim.snapshot()));
     }
 
     /// `required*` gate a 3.x replacement on each pool holding the amount, spending none; the 4.x hooks show
@@ -1683,6 +2051,121 @@ CrewCost = -30
         }
     }
 
+    /// The Fleet Operations hooks' open-spot search first moves its point inside the map edge by
+    /// `MAP_EDGE_BUFFER` plus the search's extra margin, in whole units toward zero; the height is
+    /// kept and a point already inside is not moved. Native has no such rule. Before: no profile
+    /// moved the point.
+    #[test]
+    fn the_open_spot_search_starts_inside_the_map_edge() {
+        let half = 8192; // `MapDef::empty`
+        let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(7), z: Fixed::from_int(z) };
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
+            for (buffer, margin) in [(None, 20), (Some(100.0), 120), (Some(55.5), 75)] {
+                // Small enough to stand at the moved point.
+                let (sim, db, _, new) = fixture_class_with(Some(profile), "craft", "", |def| def.launch = Some(clearance(10)));
+                let mut rules = db.rules().clone();
+                rules.cfg.map_edge_buffer = buffer.map(Fixed::from_f64);
+                let db = (*db).clone().with_rules(rules);
+                let fo = profile.has_fo_hook();
+                let edge = half - margin;
+                for (origin, moved) in [
+                    (at(half + 400, 300), at(edge, 300)),
+                    (at(-half - 500, -half - 1), at(-edge, -edge)),
+                    (at(300, -half + 10), at(300, -edge)),
+                    (at(300, 400), at(300, 400)),
+                ] {
+                    let found = sim.open_spot(&db, new, EntityId::NONE, origin);
+                    assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
+                }
+            }
+        }
+    }
+
+    /// A launch point that only gives the class its footprint: three quarters of `clear` to each side.
+    fn clearance(clear: i32) -> sta_content::LaunchPoint {
+        sta_content::LaunchPoint { offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO, dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(clear), node: None }
+    }
+
+    fn spot(x: i32, z: i32) -> Vec3 {
+        Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+    }
+
+    /// Ships that take one spot after the other fill square rings from the inside out, row by row. Before: nine points
+    /// a ring, twice the ship's radius apart.
+    #[test]
+    fn the_open_spot_search_fills_square_rings_row_by_row() {
+        let steps = [
+            (0, 0),
+            (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1),
+            (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2), (-2, -1), (2, -1), (-2, 0), (2, 0), (-2, 1), (2, 1),
+            (-2, 2), (-1, 2), (0, 2), (1, 2), (2, 2),
+            (-3, -3),
+        ];
+        for profile in HOOKS {
+            let (mut sim, db, _, new) = fixture_in(Some(profile), "");
+            for (i, j) in steps {
+                let found = sim.open_spot(&db, new, EntityId::NONE, spot(300, 400));
+                assert_eq!(found, spot(300 + 75 * i, 400 + 75 * j), "{profile:?}");
+                sim.spawn_def(new, OWNER, found, HEADING).unwrap();
+            }
+        }
+    }
+
+    /// The hooks try 2048 points, stock Armada II 225; with none free the answer is the start point. Before: every game
+    /// gave up after 17 rings of nine points.
+    #[test]
+    fn the_open_spot_search_gives_up_after_the_games_number_of_points() {
+        // The source covers rings 0 to 22 of a result's spots, and no more.
+        let wide = |def: &mut UnitDef| if def.odf == "replace_base" { def.launch = Some(clearance(2250)) };
+        let (mut stock, db, old, new) = fixture_class_with(Some(sta_content::Profile::Sta2Classic), "craft", "", wide);
+        stock.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        assert_eq!(stock.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), Vec3::ZERO, "stock ends with ring 7");
+        for profile in HOOKS {
+            let (mut sim, db, old, new) = fixture_class_with(Some(profile), "craft", "", wide);
+            sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            // 2025 points in rings 0 to 22, then 23 of ring 23's first row.
+            for i in -23..0 {
+                let found = sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO);
+                assert_eq!(found, spot(75 * i, -75 * 23), "{profile:?}");
+                sim.spawn_def(new, OWNER, found, HEADING).unwrap();
+            }
+            assert_eq!(sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), Vec3::ZERO, "{profile:?}: no more tries");
+        }
+    }
+
+    /// The whole ship must stand inside the edge margin, not only its centre, and a craft with a model takes the room of
+    /// its model box.
+    #[test]
+    fn the_open_spot_search_tests_the_whole_ship() {
+        for profile in HOOKS {
+            let (sim, db, _, new) = fixture_in(Some(profile), "");
+            let edge = 8192 - 20;
+            let found = sim.open_spot(&db, new, EntityId::NONE, spot(9000, 300));
+            assert_eq!(found, spot(edge - 75, 225), "{profile:?}: too wide for the moved point itself");
+
+            let boxed = |def: &mut UnitDef| if def.odf == "replace_result" {
+                def.repair_bounds = Some(sta_content::repair_geometry::RepairBounds { min: spot(-100, -100), max: spot(100, 100) });
+            };
+            let (mut sim, db, old, new) = fixture_class_with(Some(profile), "craft", "", boxed);
+            sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            assert_eq!(sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), spot(-150, -150), "{profile:?}: the first ring is too near");
+        }
+    }
+
+    /// `replacementFindOpenSpot`: the hooks' search leaves nothing out, so the ship being replaced blocks its own spot.
+    /// Native places the result on it. Before: every game did.
+    #[test]
+    fn a_replaced_ship_blocks_its_own_spot_under_the_hooks() {
+        let expected = HOOKS.map(|profile| (profile, spot(-75, -75)));
+        for (profile, place) in expected.into_iter().chain([(sta_content::Profile::Native, Vec3::ZERO)]) {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), "replacementFindOpenSpot = 1\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[use_weapon(source, Target::Entity(source))]);
+            let result = sim.units.iter().find(|u| u.def == new).unwrap_or_else(|| panic!("{profile:?}: a result"));
+            assert_eq!(result.pos, place, "{profile:?}");
+        }
+    }
+
     /// Roots: with `warpInSpeed` 0, an owner short of the energy with no live child destroys
     /// itself (a real death).
     #[test]
@@ -1725,7 +2208,7 @@ CrewCost = -30
         def.movement.max_speed = Fixed::from_int(10);
     }
 
-    /// `replacementMaintainOrders` hands on the one current command: a move without its queued
+    /// `replacementMaintainOrders` hands on the one current command: a move to the last of its
     /// waypoints, a guard order.
     #[test]
     fn maintained_orders_carry_one_command() {
@@ -1734,10 +2217,11 @@ CrewCost = -30
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
             sim.set_target(source, Some(goal));
-            sim.movement.set_waypoints(source, vec![Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO }]);
+            let last = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.movement.set_waypoints(source, vec![Vec3 { x: Fixed::from_int(900), ..Vec3::ZERO }, last]);
             sim.step(&[use_weapon(source, Target::None)]);
             let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            assert_eq!(sim.units.get(result).unwrap().target, Some(goal), "{profile:?}");
+            assert_eq!(sim.units.get(result).unwrap().target, Some(last), "{profile:?}");
             assert!(sim.movement.course(result).is_none_or(|c| c.waypoints.is_empty()), "{profile:?}: no queued waypoint");
 
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
@@ -1766,14 +2250,17 @@ CrewCost = -30
         let queued = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
         sim.set_target(source, Some(goal));
         sim.movement.set_waypoints(source, vec![queued]);
+        sim.groups.restore_filed(vec![(source, vec![goal])], &sim.units).unwrap();
         sim.step(&[use_weapon(source, Target::None)]);
         let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
         assert_eq!(sim.units.get(result).unwrap().target, Some(goal));
         assert_eq!(sim.movement.course(result).map(|c| c.waypoints.clone()), Some(vec![queued]), "the queued waypoint");
+        assert_eq!(sim.groups.filed().collect::<Vec<_>>(), [(result, &[goal][..])], "the point in a file, which it can leave");
     }
 
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the
-    /// 3.x hook does not.
+    /// 3.x hook does not. In 4.x and Roots the move before the transport stays on record; for 3.x
+    /// STA64 records nothing during one (#2300).
     #[test]
     fn maintained_orders_restart_the_transport_in_the_four_x_hooks() {
         for (profile, restarts) in [(sta_content::Profile::Fo3, false), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo4, true)] {
@@ -1788,8 +2275,13 @@ CrewCost = -30
             let t = sim.units.get_mut(target).unwrap();
             t.crew = Some([Fixed::from_int(10), Fixed::from_int(100_000)]);
             t.shields.now = [Fixed::ZERO; 4];
+            let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.set_target(source, Some(goal));
+            sim.step(&[]);
             assert!(sim.apply_transport(OWNER, &[source], target, false), "{profile:?}: transport ordered");
             sim.step(&[]);
+            let kept = if restarts { vec![(source, orders::CarriedOrder::Move(goal))] } else { Vec::new() };
+            assert_eq!(sim.replacements.orders.rows(), kept, "{profile:?}: recorded");
             assert_eq!(sim.transports.target_of(source), Some(target), "{profile:?}: still transporting");
             // The instant weapon goes off while the transport runs: an order to use it would end it.
             for _ in 0..crate::TICK_HZ { sim.step(&[]); }
@@ -1974,6 +2466,49 @@ CrewCost = -30
                     assert_eq!(sim.specials.fleet_extra_weapons(output, until).count(), 0, "{profile:?}: and no more");
                 }
             }
+        }
+    }
+
+    /// A weapon the replacement takes over from a grant is a new one: it starts on its first wait.
+    #[test]
+    fn a_granted_weapon_waits_again_on_the_replacement() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let mut gun = WeaponDef::new("granted_gun", "phaser", WeaponKind::Beam);
+            gun.damage = Fixed::ONE;
+            gun.refire = 100;
+            gun.initial_shot_delay_modifier = Some(Fixed::ONE);
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", |_| {}, |builder| builder.weapon(gun));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let gun = db.key("granted_gun").unwrap();
+            sim.specials.add_fleet_extra_weapon(source, gun, sim.clock + 3000);
+            assert!(sim.specials.fleet_extra_ready(source, gun, sim.clock));
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert!(!sim.specials.fleet_extra_ready(output, gun, sim.clock + 90), "{profile:?}");
+            assert!(sim.specials.fleet_extra_ready(output, gun, sim.clock + 100), "{profile:?}");
+        }
+    }
+
+    /// A given weapon the replacement is built with is not given to it a second time.
+    #[test]
+    fn a_granted_weapon_the_replacement_is_built_with_is_not_carried_over() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let guns = |builder: sta_content::ContentBuilder| ["granted_gun", "other_gun"].into_iter()
+                .fold(builder, |builder, name| builder.weapon(WeaponDef::new(name, "phaser", WeaponKind::Beam)));
+            let built_in = |unit: &mut UnitDef| if unit.odf == "replace_result" {
+                unit.hardpoints.push(Hardpoint { weapon: DefRef::new("granted_gun"), node: "hp01".into(), arc: None });
+            };
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", built_in, guns);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let [gun, other] = ["granted_gun", "other_gun"].map(|name| db.key(name).unwrap());
+            for weapon in [gun, other] {
+                sim.specials.add_fleet_extra_weapon(source, weapon, sim.clock + 300);
+            }
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.specials.fleet_extra_weapons(output, sim.clock).collect::<Vec<_>>(), [other], "{profile:?}");
         }
     }
 
@@ -2249,6 +2784,7 @@ CrewCost = -30
             "classLabel = replaceweapon\nreplacement0Class0 = swap_result\nreplacement0Class0Weight = 1\n".to_owned()
         )).unwrap();
         let mut weapon = WeaponDef::new("swap_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         weapon.refire = 60;
         let db = Arc::new(ContentDb::builder().profile(Profile::Fo3)
@@ -2348,7 +2884,7 @@ CrewCost = -30
             assert_eq!((unit.def, unit.owner, unit.pos), (new_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0])));
             assert_eq!(unit.hull[0], Fixed::from_int(200), "its own stats, not the old one's");
             assert_eq!((sim.attrs.race(new), sim.labels.get(new).map(String::as_str)), (Some("made_up"), Some("anchor")));
-            assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), Some(old_def), "the replacement link");
+            assert_eq!(sim.replacements.actors.get(new).and_then(|a| a.parent), Some(old_def), "the replacement link");
             // A unit gone or dying, or a key that is no unit, is refused.
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));
@@ -2426,6 +2962,23 @@ CrewCost = -30
         }
     }
 
+    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
+    /// computer player's retreat test reads them (`repair::downed_shields`).
+    #[test]
+    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+        use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let left = Fixed::from_int(30);
+            sim.unit_mut(source).unwrap().shields.now[0] = left;
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
+        }
+    }
+
     /// A field weapon's hold on its own caster's engines while the cloud grows names the caster as
     /// its source; the copy on a replacement names the new craft, so the effect stays valid and a
     /// snapshot taken during the growth loads (the hold stays the new craft's own).
@@ -2438,6 +2991,7 @@ CrewCost = -30
         raise.range = Fixed::from_int(200);
         raise.energy_cost = Fixed::from_int(10);
         raise.refire = 4;
+        raise.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         raise.a2_special = Some(A2SpecialDef {
             effect: A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, growth: 300, shrink: 0, scale: Fixed::ONE }),
             target: A2Target::Immediate, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
@@ -2485,17 +3039,19 @@ CrewCost = -30
         }
     }
 
-    /// `transferStats` under the hooks: each other timed effect on the source (a drain, a buff, an
-    /// invulnerability, a shared sight, the hooks' own effects, a stasis hold) runs on the new
-    /// craft unscaled for the time it had left. Native copies none (read from the hooks, static).
+    /// `transferStats` under the hooks: each other timed effect on the source (a drain, a chant,
+    /// an invulnerability, a shared sight, a spy, a cloak-detection reveal, a stasis hold) runs on
+    /// the new craft unscaled for the time it had left. Native copies none (read from the hooks,
+    /// static).
     #[test]
     fn transfer_stats_carries_timed_effects_unscaled_under_the_hooks() {
-        const KINDS: [&str; 6] = ["drain", "remodulate", "chant", "intel", "fleet_drain", "spy"];
+        const KINDS: [&str; 7] = ["drain", "remodulate", "chant", "intel", "fleet_drain", "spy", "reveal"];
         for profile in HOOKS.into_iter().map(Some).chain([None]) {
             let hooked = profile.is_some();
             let (mut sim, _, old, new) = fixture_in(profile, "");
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let until = sim.clock + 900;
+            // The hold keeps the other effects of its craft from running out.
             for kind in KINDS {
                 sim.specials.hold_effect_for_test(source, kind, until);
             }
@@ -2504,21 +3060,27 @@ CrewCost = -30
             let now = sim.clock;
             for kind in KINDS {
                 let left = sim.specials.effect_left_for_test(made, kind, now);
-                assert_eq!(left, hooked.then(|| until - now), "{profile:?} {kind}: remaining time kept, unscaled");
+                assert_eq!(left, hooked.then_some(900), "{profile:?} {kind}: remaining time kept, unscaled");
             }
             assert_eq!(sim.specials.stasis(made, now), hooked, "{profile:?}: stasis");
             assert_eq!(sim.specials.a2_invulnerable(made, now), hooked, "{profile:?}: invulnerable");
         }
     }
 
-    /// A speed boost is carried too; the sim's step drops a boost whose weapon is no boost, so it
-    /// is checked on the specials alone.
+    /// The hooks recreate only their listed kinds: a speed boost, a boarding party on its way
+    /// aboard (either kind), the hooks' repair effect and a starbase capture view end with the
+    /// source (read from the hooks, static). The sim's step drops these test effects for want of their weapons, so the
+    /// carry is checked on the specials alone; it is the same call in every hook profile.
     #[test]
-    fn transfer_stats_carries_a_speed_boost_with_its_remaining_time() {
-        let mut specials = crate::specials::Specials::default();
-        specials.hold_effect_for_test(EntityId(1), "boost", 900);
-        specials.copy_timed_effects(EntityId(1), EntityId(2), 100);
-        assert_eq!(specials.effect_left_for_test(EntityId(2), "boost", 100), Some(800));
+    fn transfer_stats_does_not_carry_a_speed_boost_boarding_party_repair_or_capture_view() {
+        for kind in ["boost", "boarding", "fleet_boarding", "repair", "view"] {
+            let mut specials = crate::specials::Specials::default();
+            specials.hold_effect_for_test(EntityId(1), kind, 900);
+            specials.hold_effect_for_test(EntityId(1), "reveal", 900);
+            specials.copy_timed_effects(EntityId(1), EntityId(2), 100);
+            assert_eq!(specials.effect_left_for_test(EntityId(2), kind, 100), None, "{kind}");
+            assert_eq!(specials.effect_left_for_test(EntityId(2), "reveal", 100), Some(800), "{kind}: the reveal goes on");
+        }
     }
 
     /// An effect that has run out is not carried, and the key off carries none.
@@ -2536,19 +3098,82 @@ CrewCost = -30
         assert!(!sim.specials.a2_invulnerable(made, sim.clock));
     }
 
-    /// Roots `transferStats`: when both objects are planets the colony state (population) is
-    /// copied; the other hooks and non-planets copy none (read from the hook, static).
+    /// `transferStats` copies no colony state in any hook: what was read as a planet block is a
+    /// shipyard block (read from the hooks, static). A planet replaced by a planet keeps its new
+    /// class's state.
     #[test]
-    fn roots_transfer_stats_copies_the_colony_state_between_planets() {
+    fn transfer_stats_copies_no_colony_state_between_planets() {
         use sta_content::Profile::{FleetOps4, Fo3, Fo4};
         let planet = |d: &mut UnitDef| d.planet_role = Some(sta_content::PlanetRole::Producer);
-        for (profile, class, kept) in [(Fo4, "planet", true), (FleetOps4, "planet", false), (Fo3, "planet", false), (Fo4, "craft", false)] {
-            let (mut sim, _, old, new) = fixture_class_with(Some(profile), class, "", |d| if class == "planet" { planet(d) });
+        for profile in [Fo4, FleetOps4, Fo3] {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "planet", "", planet);
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             sim.colonies.set_row_for_test(source, Fixed::from_int(321));
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            let want = kept.then(|| Fixed::from_int(321));
-            assert_eq!(sim.planet_population(made), want, "{profile:?} {class}");
+            assert_eq!(sim.planet_population(made), None, "{profile:?}");
+        }
+    }
+
+    /// Rally test for `copy_rally`: the source and the result take class labels `from` and `to`
+    /// and a build list; the source is given a rally and replaced. Answers the result's rally.
+    fn rally_after_replace(profile: sta_content::Profile, odf: &str, from: &str, to: &str) -> Option<Target> {
+        let at = Target::Point(Vec3::from_f32([500.0, 0.0, 250.0]));
+        let (mut sim, _, old, new) = fixture_class_with(Some(profile), from, odf, |d| {
+            d.build.list = vec![DefRef::new("replace_result")];
+            if d.odf == "replace_result" {
+                d.class = sta_content::ClassLabel::new(to);
+            }
+        });
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Rally { builders: vec![source], at }) }]);
+        assert_eq!(sim.production.rally_for_test(source), Some(at), "{profile:?} {from}: the source's rally");
+        let made = replace_now(&mut sim, source, new).expect("replaced");
+        sim.production.rally_for_test(made)
+    }
+
+    /// Roots `transferStats`: when both objects are yards (class label `shipyard` or `starbase`)
+    /// the new one takes the source's rally point; the other hooks, and Roots with the key off,
+    /// leave it without one (read from the hooks and the executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_a_yard_rally_point() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        let at = Target::Point(Vec3::from_f32([500.0, 0.0, 250.0]));
+        for (profile, odf, from, to, kept) in [
+            (Fo4, "", "starbase", "starbase", true),
+            (Fo4, "", "shipyard", "starbase", true),
+            (Fo4, "", "starbase", "shipyard", true),
+            (Fo4, "transferStats = 0\n", "starbase", "starbase", false),
+            (FleetOps4, "", "starbase", "starbase", false),
+            (Fo3, "", "shipyard", "shipyard", false),
+        ] {
+            assert_eq!(rally_after_replace(profile, odf, from, to), kept.then_some(at), "{profile:?} {odf:?} {from} -> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a trading station is not a yard, so it hands on no rally, even to
+    /// another trading station or to a starbase (read from the executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_from_a_trading_station() {
+        for to in ["trading_station", "starbase"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "trading_station", to), None, "-> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a craft with a build list is not a yard (read from the
+    /// executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_from_a_craft_builder() {
+        for to in ["craft", "starbase"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "craft", to), None, "-> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a yard replaced by a unit that is not a yard (a research station,
+    /// a rig) gives it no rally (read from the executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_to_a_non_yard() {
+        for to in ["research", "constructionrig"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "starbase", to), None, "-> {to}");
         }
     }
 
@@ -2581,3 +3206,7 @@ mod script_replace_tests;
 #[cfg(test)]
 #[path = "preserve_status_tests.rs"]
 mod preserve_status_tests;
+
+#[cfg(test)]
+#[path = "replace_carry_tests.rs"]
+mod replace_carry_tests;

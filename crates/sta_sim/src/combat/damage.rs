@@ -40,9 +40,11 @@
 //! threshold) is not modelled either.
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, Tick, TICK_HZ};
 
+use super::rules::{CannotDieRules, generator_off_empties_shields};
+use super::system_rules::{Regeneration, ScriptSystemDamage, the_first_mended_point_revives};
 use crate::command::Subsystem;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -79,7 +81,8 @@ impl ZeroShieldHolds {
         if row == [0; 4] { self.rows.remove(id); } else { self.rows.insert(id, row); }
     }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, [Tick; 4])> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let ZeroShieldHolds { rows } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
     pub(crate) fn from_rows(rows: Vec<(EntityId, [Tick; 4])>, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         let valid = rows.iter().all(|(id, row)| {
@@ -151,8 +154,8 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
                 holds.clear_pool(u.id, pool);
             }
         }
-        let armada_two = db.profile().is_armada2();
-        if armada_two && (held.contains(&true) || transports.target_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
+        let hull_too = Regeneration::of(db.profile()) == Regeneration::HullAndShields;
+        if hull_too && (held.contains(&true) || transports.target_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
             // The wait is a countdown that stands still while the shields cannot regenerate: an
             // end tick pushed on by one for every such tick.
             for pool in (0..pools).filter(|&p| held[p]) {
@@ -160,17 +163,17 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
             transports.pause_target_hold(u.id);
         }
-        if armada_two {
+        if specials.update_skipped(db.profile(), u.id, tick) {
+            transports.pause_carrier_hold(u.id);
+        }
+        if hull_too && !specials.update_skipped(db.profile(), u.id, tick) {
             regenerate_hull(u, db, switches, subsystems);
         }
         if specials.stasis(u.id, tick) || specials.shields_held(u.id, tick) {
             continue;
         }
         let generator_off = subsystems.get(u.id).is_some_and(|r| r.off & (1 << system(Subsystem::Shields)) != 0);
-        if armada_two {
-            // The Armada II family: a destroyed or switched-off shield generator only stops the
-            // regeneration, the shields left keep absorbing, and a craft whose generator has no
-            // hit points never regenerates (read from the executables, static).
+        if hull_too {
             let generator = system(Subsystem::Shields);
             let def = db.unit(u.def);
             let hp = def.map_or(Fixed::ZERO, |d| d.system_hit_points[generator]);
@@ -183,7 +186,9 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             // STA64's own profile holds disabled shields at zero, even after loading an older
             // snapshot which stored the off bit alongside charged pools, or when a script tried
             // to refill a disabled generator.
-            u.shields.now.fill(Fixed::ZERO);
+            if generator_off_empties_shields(db.profile()) {
+                u.shields.now.fill(Fixed::ZERO);
+            }
             continue;
         }
         // `CraftCanRepair(false)` (SIM-58) stops the shields coming back too.
@@ -337,6 +342,7 @@ impl ImpactRule {
 
 /// The native extension scales the resolved hit before shield absorption,
 /// then converts any remaining hull or system damage to the hull scale.
+/// A shields-only hit ([`sta_content::def::UniOrdnanceDef::shields_only`]) has a hull scale of zero.
 #[derive(Clone, Copy)]
 pub(super) struct DamageChannels {
     incoming: Fixed,
@@ -346,6 +352,9 @@ pub(super) struct DamageChannels {
 
 impl DamageChannels {
     fn resolve(weapon: &sta_content::WeaponDef, target: &sta_content::UnitDef, shields_up: bool) -> Option<Self> {
+        if weapon.uni_ordnance.as_deref().is_some_and(|rule| rule.shields_only()) {
+            return Some(Self { incoming: Fixed::ONE, hull: Fixed::ZERO, basis: Fixed::ONE });
+        }
         let policy = weapon.damage_controls.as_deref()?;
         let scale = |lookup: &sta_content::Lookup| {
             super::hit_roll::row(lookup, &target.odf).unwrap_or(lookup.base).max(Fixed::ZERO)
@@ -427,12 +436,14 @@ pub(crate) fn apply(
             let blast = rule.and_then(ImpactRule::blast);
             let blast_model = def.zip(blast).filter(|(def, _)| db.unit_features(def).crew_loss_on_hit);
             let model = def.zip(weapon_def).filter(|(_, w)| blast.is_none() && db.weapon_features(w).crew_loss_on_hit);
+            // A blast hit names no weapon, so no weapon's damage channels and no uni-ordnance shield
+            // bypass reach it (read from the executables, static; the hooks leave the shockwave alone).
             let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
             let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
-                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
-            let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
+                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.hull_only());
+            let floor = hull_floor(t, CannotDieRules::of(db.profile()));
             let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
             let a1_damage = def.filter(|def| a1_health(t, def, db)
                 && (model.is_some() || blast_model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
@@ -442,7 +453,7 @@ pub(crate) fn apply(
                 (None, _, Some((def, law))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::blast_hit(t, def, db, ctx, pool, damage, law, channels);
+                    let (s, h, d) = super::casualty::after_variance(t, def, db, ctx, pool, damage, law);
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
@@ -469,9 +480,16 @@ pub(crate) fn apply(
             };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
             if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
-                // Armada I's hold is on its single health pool (below); a unit with shields there
-                // keeps regenerating them at once (not compared).
-                if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold && db.profile() != sta_content::Profile::Sta1Classic) {
+                let shields_wait = match db.profile() {
+                    // Measured in Armada II; the hooks and Roots read from the hooks and the executable, static.
+                    Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+                    // Its hold is on its single health pool (below); a unit with shields there
+                    // keeps regenerating them at once (not compared).
+                    Profile::Sta1Classic => false,
+                    // Ours; reached only where a mod switches `shield_zero_hold` on.
+                    Profile::Native => true,
+                };
+                if let Some(def) = db.unit(t.def).filter(|def| shields_wait && db.unit_features(def).shield_zero_hold) {
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = super::boarding::shield_delay(db, def, super::boarding::TransportRules::of(db).target_shield_hold);
                     let until = tick.saturating_add(delay);
@@ -541,7 +559,13 @@ pub(crate) fn apply(
 }
 
 pub(crate) fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
-    db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
+    let one_pool = match db.profile() {
+        // Measured.
+        Profile::Sta1Classic => true,
+        // Shields and hull are two pools.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+    };
+    one_pool && db.unit_features(def).a1_compat
         && unit.shields.max <= Fixed::ZERO
         && matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
 }
@@ -555,13 +579,12 @@ pub(crate) fn invincible(db: Option<&ContentDb>, unit: &crate::world::Entity) ->
     db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.invincible)
 }
 
-/// Armada II's `GameObject::SetCurHealth` keeps a protected craft at a minimum
-/// of one tenth of its maximum. Other profiles use the existing positive floor.
-pub(crate) fn hull_floor(unit: &crate::world::Entity, stock_a2: bool) -> Fixed {
+/// The hull a craft that cannot die keeps: a tenth of its maximum or one point, by `rules`.
+pub(crate) fn hull_floor(unit: &crate::world::Entity, rules: CannotDieRules) -> Fixed {
     if !unit.flags.contains(UnitFlags::IMMORTAL) {
         return Fixed::ZERO;
     }
-    if stock_a2 && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+    if rules.keeps_a_tenth_of_its_hull && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
         return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
     }
     Fixed::ONE
@@ -632,6 +655,9 @@ impl SubsystemRow {
 pub struct Subsystems {
     rows: Table<SubsystemRow>,
     a1_remainders: Table<Fixed>,
+    /// The units that became derelicts since [`Self::take_lost_crews`]. Emptied after the setup, after every order
+    /// and at the end of the tick, so it is not saved.
+    lost_crews: Vec<EntityId>,
 }
 
 impl Subsystems {
@@ -680,6 +706,14 @@ impl Subsystems {
         self.edit(id, |r| r.set_destroyed(n, true));
     }
 
+    pub(super) fn note_lost_crew(&mut self, id: EntityId) {
+        self.lost_crews.push(id);
+    }
+
+    pub(super) fn take_lost_crews(&mut self) -> Vec<EntityId> {
+        std::mem::take(&mut self.lost_crews)
+    }
+
     /// Give `id` the destroyed latches of `from` (a copy of a unit).
     pub(crate) fn copy_destroyed(&mut self, id: EntityId, from: SubsystemRow) {
         let latches = from.off & !from.switches();
@@ -697,7 +731,12 @@ impl Subsystems {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, SubsystemRow)> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let Subsystems {
+            rows,
+            a1_remainders: _, // `a1_remainder_rows`
+            lost_crews: _,    // empty between ticks
+        } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
     /// `None` for rows out of order, with unknown switch bits or negative damage.
@@ -706,7 +745,7 @@ impl Subsystems {
         // is set only while its system has damage left to mend.
         let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
         let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default() })
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default(), lost_crews: Vec::new() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
@@ -799,11 +838,15 @@ impl Sim {
                 if on && self.a2_enable_clears_flag(id, sub) {
                     return true;
                 }
+                if sub == Subsystem::Shields && !on {
+                    self.record_downed_shields(id);
+                }
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
                 self.note_a2_disable(id, sub, on);
-                if sub == Subsystem::Shields && !on {
+                let empties = self.content.as_deref().is_none_or(|db| generator_off_empties_shields(db.profile()));
+                if sub == Subsystem::Shields && !on && empties {
                     let shields = &mut self.units.get_mut(id).expect("live ship").shields;
                     if !shields.armour {
                         shields.now.fill(Fixed::ZERO);
@@ -824,19 +867,20 @@ impl Sim {
         let ship = self.units.get(id).expect("live ship");
         let Some(db) = self.content.as_deref() else { return false };
         let Some(def) = db.unit(ship.def) else { return false };
-        // The Armada II family: the craft's damage routine first returns for a phased craft, so
+        // `ScriptSystemDamage::AsAHit`: the craft's damage routine first returns for a phased craft, so
         // a phase-cloaked craft takes neither the system's damage nor the rest on its hull (read
         // from the executable, static).
-        if db.profile().is_armada2() && self.specials.phased(db, ship) {
+        let as_a_hit = ScriptSystemDamage::of(db.profile()) == ScriptSystemDamage::AsAHit;
+        if as_a_hit && self.specials.phased(db, ship) {
             return true;
         }
         // It returns as early for a craft with the per-object invincible flag (the Roots
         // `invincible` field or the class's flag), not for `CraftCannotDie` (read from the
         // executable, static).
-        if db.profile().is_armada2() && self.specials.invincible(Some(db), ship, self.clock) {
+        if as_a_hit && self.specials.invincible(Some(db), ship, self.clock) {
             return true;
         }
-        if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
+        if CannotDieRules::of(db.profile()).engines_take_no_damage && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
             return true;
         }
         let hp = def.system_hit_points[n];
@@ -845,9 +889,9 @@ impl Sim {
         }
         let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
         // A script's write is raw: it mends a permanently disabled system without switching it on.
-        if (db.profile() == sta_content::Profile::Sta1Classic || latched) && points < Fixed::ZERO && !self.permanently_disabled(id, n) {
-            // Armada I, and a system a hit destroyed in the Armada II family: mended points bring
-            // it back (and clear its latch) once it is whole, as any repair.
+        if (latched || !the_first_mended_point_revives(db.profile())) && points < Fixed::ZERO && !self.permanently_disabled(id, n) {
+            // Where a system comes back only when it is whole, mended points work as any repair: they bring it back
+            // then, and clear its latch.
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }
@@ -856,19 +900,18 @@ impl Sim {
             let now = Fixed::from_bits(r.damage[n]);
             r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
         });
-        // The Armada II family: a raw write that leaves a destroyed system whole (it was held by
+        // `ScriptSystemDamage::AsAHit`: a raw write that leaves a destroyed system whole (it was held by
         // the permanent-disable flag) drops the latch; like any whole system switched off, it comes
         // back on once the flag is cleared (read from the executable, static).
-        let a2 = db.profile().is_armada2();
-        if latched && a2 && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
+        if latched && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
             self.mark_returning(id, n);
         }
-        // The Armada II family: points that leave the system at zero hit points take it out as a
+        // The same: points that leave the system at zero hit points take it out as a
         // hit does, and the points beyond its hit points go on to the hull, past the shields, as a
         // script's hull damage (read from the executable, static). Elsewhere it stays on and the
         // rest is dropped.
-        if points > Fixed::ZERO && a2 && self.subsystems.get(id).is_some_and(|r| r.damage[n] >= hp.to_bits()) {
+        if points > Fixed::ZERO && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] >= hp.to_bits()) {
             self.a2_script_system_down(id, n);
             let overflow = Fixed::from_bits(before.saturating_add(points.to_bits()).saturating_sub(hp.to_bits()));
             if overflow > Fixed::ZERO {
@@ -905,14 +948,14 @@ impl Sim {
         if self.permanently_disabled(id, n) {
             return;
         }
-        let Some((hp, a1)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], db.profile() == sta_content::Profile::Sta1Classic))) else {
+        let Some((hp, first_point_revives)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], the_first_mended_point_revives(db.profile())))) else {
             return;
         };
         let before = self.subsystems.get(id).unwrap_or_default();
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
         self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
         let after = self.subsystems.get(id).unwrap_or_default();
-        let back = if a1 || before.destroyed(n) { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
+        let back = if !first_point_revives || before.destroyed(n) { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
         if after.damage[n] == 0 && after.destroyed(n) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
         }
@@ -1002,11 +1045,11 @@ impl Sim {
                         Subsystem::Shields => self.specials.shields_held(id, self.clock),
                         _ => self.specials.a2_held(id, sub, self.clock),
                     };
-                    // The Armada II family reads the permanent-disable flag or a timed disable: a
+                    // `SystemSwitch::OnlineAndPermanent` reads the permanent-disable flag or a timed disable: a
                     // system switched off that the next update brings back (flag cleared, or a
                     // script's raw `active = false`) is not disabled (read from the executable,
                     // static).
-                    let returning = self.armada2_family() && self.craft_systems.get(id).returning & (1 << n) != 0;
+                    let returning = self.systems_have_two_flags() && self.craft_systems.get(id).returning & (1 << n) != 0;
                     if (switched && !destroyed && !returning) || timed {
                         bits |= 1 << n;
                     }

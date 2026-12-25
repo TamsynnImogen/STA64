@@ -69,7 +69,7 @@ fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> 
 }
 
 fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, edit: impl Fn(&mut UnitDef)) -> Sim {
-    world_with_fuse_switch(profile, drain, duration, edit, Some(false))
+    world_with_fuse_switch(profile, drain, duration, edit, Some(false), None)
 }
 
 fn world_with_fuse_switch(
@@ -78,11 +78,13 @@ fn world_with_fuse_switch(
     duration: sta_core::Tick,
     edit: impl Fn(&mut UnitDef),
     fuse_switch_to_attack: Option<bool>,
+    gate_need_target: Option<bool>,
 ) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.a2_special.as_mut().unwrap().duration = duration;
     // The wormhole generator class starts with `toggle` on.
     gate.toggle = true;
+    gate.base.need_target = gate_need_target;
     gate.federation = Some(FederationWeaponDef::Gate {
         portal: "portal".into(),
         drain,
@@ -119,7 +121,7 @@ fn world_with_fuse_switch(
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
-        crew_loss: Default::default(),
+        crew_loss: Default::default(), rows: None,
     });
     let mut portal = UnitDef::new("portal", "wormhole_obj");
     portal.hull = fixed(100);
@@ -281,18 +283,67 @@ fn transwarp_gate_traversal_cancel_and_snapshot() {
     assert!(sim.units.get(pairs[0].1).is_none());
 }
 
-/// An open gate whose weapon has `toggle` on, ordered at another point, stays open: the
-/// re-order rule for toggled specials that need a target covers sustained beams and the
-/// hologram projection only (the gate and fusion classes' own update is not read).
+/// A gate that stays open until it is closed, with the gate weapon's `needTarget` as given.
+fn open_gate(profile: Profile, need_target: Option<bool>) -> (Sim, EntityId) {
+    let mut sim = world_with_fuse_switch(profile, Fixed::ZERO, sta_core::Tick::MAX, |_| {}, Some(false), need_target);
+    let source = spawn(&mut sim, "source", 0, 0);
+    sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}: open");
+    (sim, source)
+}
+
+/// The far end of `source`'s open gate.
+fn exit_of(sim: &Sim, source: EntityId) -> Option<Vec3> {
+    let (_, _, [_, exit]) = sim.specials.a2.federation.gate_sources(sim.tick).find(|g| g.0 == source)?;
+    sim.units.get(exit).map(|u| u.pos)
+}
+
+/// An open gate whose weapon has `toggle` and `needTarget = 1`, ordered at another point in
+/// reach, closes; the new point is not used and the order is spent. Before: the order was refused
+/// and the gate stayed open.
 #[test]
-fn a_toggled_gate_ordered_at_another_point_stays_open() {
-    for profile in [Profile::Sta2Classic, Profile::Fo4] {
-        let mut sim = world_with_gate(profile, Fixed::ZERO, sta_core::Tick::MAX);
-        let source = spawn(&mut sim, "source", 0, 0);
-        sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
-        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}");
+fn a_toggled_gate_ordered_at_another_point_in_reach_closes() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        let (mut sim, source) = open_gate(profile, Some(true));
         sim.step(&[cast(0, source, 0, Target::Point(at(-300)))]);
-        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}: still open");
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "{profile:?}: closed");
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "{profile:?}: no gate at the new point");
+        assert!(!sim.scripted.a1_special_pending(source), "{profile:?}: the order is spent");
+    }
+}
+
+/// Out of reach the gate closes at once and the craft closes in; in reach it triggers the gate
+/// once, which opens it at the new point when it is ready.
+#[test]
+fn a_toggled_gate_ordered_at_a_point_out_of_reach_closes_and_opens_there_on_arrival() {
+    let (mut sim, source) = open_gate(Profile::Sta2Classic, Some(true));
+    let far = at(-1500);
+    sim.step(&[cast(0, source, 0, Target::Point(far))]);
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "closed at once");
+    assert!(sim.scripted.a1_special_pending(source), "the order is held");
+    for _ in 0..40 * TICK_HZ {
+        if exit_of(&sim, source).is_some() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    let exit = exit_of(&sim, source).expect("a gate opened on arrival");
+    assert_eq!((exit.x, exit.z), (far.x, far.z), "at the new point");
+}
+
+/// With `needTarget = 0` the engine ignores the repeat; a gate weapon that leaves the key out
+/// keeps refusing it in STA64 (the class default is not read). Either way the gate stays open.
+#[test]
+fn a_toggled_gate_without_need_target_stays_open_when_ordered_again() {
+    for (profile, need_target) in [(Profile::Sta2Classic, None), (Profile::Fo4, None), (Profile::Fo4, Some(false))] {
+        let (mut sim, source) = open_gate(profile, need_target);
+        let before = exit_of(&sim, source);
+        sim.step(&[cast(0, source, 0, Target::Point(at(-300)))]);
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?} {need_target:?}: still open");
+        assert_eq!(exit_of(&sim, source), before, "{profile:?} {need_target:?}");
     }
 }
 
@@ -422,13 +473,38 @@ fn galaxy_rendezvous_from(separation: i32) {
     );
 }
 
-/// A fusion special that switches to attack ends in the follow-up attack without a target, which
-/// is the saucer's new order: the fusion is cancelled and neither half is replaced. The saucer has
-/// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the
-/// executable, static).
+/// Two halves whose meeting points lie at the edge of a solid, so that the steering moves them out,
+/// still count as there and join, from afar and from where they need not move at all.
 #[test]
-fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses_without_replacement() {
-    let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None);
+fn halves_that_meet_at_the_edge_of_a_field_join() {
+    for start in [400, 65] {
+        let empty = world(Profile::Sta2Classic);
+        let content = empty.content.clone().unwrap();
+        let body = empty.body_radius(content.key("fsaucer").unwrap());
+        // The meeting points lie on z = 0, a few units clear of the hulls' contact with the field.
+        let centre = Vec3 { z: -(body + fixed(204)), ..Vec3::ZERO };
+        let mut map = MapDef::empty();
+        map.regions = vec![sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField,
+            odf: "field".into(),
+            shape: sta_content::RegionShape::Sphere { centre, radius: fixed(200) },
+        }];
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, content, map: Arc::new(map), options: GameOptions::default(), players: vec![seat] });
+        let (saucer, bridge) = (spawn(&mut sim, "fsaucer", 0, -start), spawn(&mut sim, "fbbridge", 0, start));
+        for id in [saucer, bridge] {
+            sim.units.get_mut(id).unwrap().stats.too_close_to_turn = fixed(50);
+        }
+        assert!(!sim.obstacles().is_empty());
+        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        let joined = (0..1200).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+        assert!(joined, "from {start}: {:?} {:?}", sim.unit(saucer).map(|u| u.pos.to_f32()), sim.unit(bridge).map(|u| u.pos.to_f32()));
+    }
+}
+
+/// The halves of a separated craft, apart, with a fusion special that switches to attack.
+fn halves_that_switch_to_attack() -> (Sim, EntityId, EntityId) {
+    let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None, None);
     let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
     let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);
     let find = |odf: &str| {
@@ -444,8 +520,30 @@ fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses
     for (id, x) in [(saucer, -180), (bridge, 180)] {
         sim.units.get_mut(id).unwrap().pos = at(x);
     }
-    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    (sim, saucer, bridge)
+}
+
+/// The press of a fusion special gives no order of its own, so `switchToAttack` does not end the
+/// fusion in an attack (read from the executable, static).
+#[test]
+fn a_fusion_special_that_switches_to_attack_still_fuses() {
+    let (mut sim, saucer, _) = halves_that_switch_to_attack();
     assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    assert!(!matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)), "no attack follows the press");
+    let joined = (0..60 * TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+    assert!(joined, "the halves fuse");
+}
+
+/// An attack without a target ordered after the fusion special is the saucer's new order: the
+/// fusion is cancelled and neither half is replaced. The saucer has the COMBAT bit and only a
+/// special, which the engine counts as a weapon list (read from the executable, static).
+#[test]
+fn an_attack_ordered_during_a_fusion_lets_it_lapse_without_replacement() {
+    let (mut sim, saucer, bridge) = halves_that_switch_to_attack();
+    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![saucer] }) };
+    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    assert!(sim.apply_command(&attack));
     assert!(
         matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)),
         "the saucer takes the attack without a target"
@@ -549,7 +647,7 @@ fn a_running_out_hologram_that_outlasts_the_run_out_is_refused_on_load() {
     sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
     sim.step(&[cast(0, source, 2, Target::None)]);
     let db = sim.content.clone();
-    let ok = |sim: &Sim| sim.specials.a2.federation.valid(sim.clock, &sim.units, db.as_deref());
+    let ok = |sim: &Sim| sim.specials.a2.valid(sim.clock, &sim.units, db.as_deref());
     assert!(ok(&sim), "a fresh run-out is valid");
     sim.specials.a2.federation.stretch_run_out(TICK_HZ.into());
     assert!(!ok(&sim), "a run-out beyond the half second is not");
@@ -634,4 +732,34 @@ fn a1_self_destruct_uses_immediate_special_and_can_cancel() {
         sim.step(&[]);
     }
     assert!(sim.view().unit(source).is_some());
+}
+
+/// Both halves of a separated ship take its name and the rejoined ship takes the saucer's, each by
+/// the name setter's rule (`crate::craft_names`).
+#[test]
+fn separated_halves_and_the_rejoined_ship_keep_the_name() {
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world(profile);
+        set_names(&mut sim, &[("fgalaxy", &["Aster"]), ("fsaucer", &["Birch", "Aster"]), ("fbbridge", &["Cedar"])]);
+        let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
+        sim.step(&[cast(0, galaxy, 0, Target::None)]);
+        let part = |sim: &Sim, odf: &str| {
+            let key = sim.content.as_ref().unwrap().key(odf).unwrap();
+            sim.units.iter().find(|u| u.def == key).map(|u| u.id)
+        };
+        let (saucer, bridge) = (part(&sim, "fsaucer").unwrap(), part(&sim, "fbbridge").unwrap());
+        assert_eq!((shown(&sim, saucer).as_str(), row(&sim, saucer).map(|n| n.row)), ("Aster", Some(1)), "{profile:?}");
+        assert_eq!((shown(&sim, bridge).as_str(), row(&sim, bridge)), ("Aster", None), "{profile:?}: not in its list");
+        sim.apply_switch_edit(&Edit::Name(saucer, "Larkspur".into()));
+        for (id, x) in [(saucer, -40), (bridge, 40)] {
+            sim.units.get_mut(id).unwrap().pos = at(x);
+        }
+        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        let joined = (0..600).find_map(|_| {
+            sim.step(&[]);
+            part(&sim, "fgalaxy")
+        }).expect("the halves rejoin");
+        assert_eq!((shown(&sim, joined).as_str(), row(&sim, joined)), ("Larkspur", None), "{profile:?}");
+    }
 }

@@ -156,10 +156,9 @@ pub struct Features {
     /// seat. On in Fo4 (the Roots engine); off elsewhere.
     pub transport_attack_by_weld: bool,
     /// A fully cloaked craft fires only its weapons with `cloakEnable` set
-    /// (SIM-73; read from the stock Armada II executable, static). Enabled in
-    /// stock Armada II. Off in the Fleet Operations family, whose hook replaces the cloak test
-    /// of regular fire (read from the hook, static; not implemented), and in Armada I (not
-    /// compared). Other profiles use the cloak device's `disableWeapons`.
+    /// (SIM-73). Off in every profile: no original asks `cloakEnable` for an ordinary weapon (read
+    /// from the executables, static). There a full cloak holds them all, unless a cloak enhancer
+    /// covers the craft or its Fleet Operations cloak sets `disableWeapons = 0`.
     pub weapon_cloak_fire: bool,
     /// A weapon whose `crewAffectsWeaponDelay` is on (default) reloads
     /// `weaponYellow` / `weaponRed` times slower at yellow / red crew status
@@ -176,8 +175,7 @@ pub struct Features {
     /// #1068; the timing is measured on stock Armada II and read from its executable,
     /// static). On for stock Armada II and the Fleet Operations family, whose engines keep the
     /// stock beam routine (read from the executable and the hook, static; FO's own `unibeam`
-    /// class keeps it too, but STA64 applies the rule to the regular beam class only, not
-    /// implemented yet for it); Armada I lands its beams at the end by profile; off elsewhere:
+    /// class keeps it too and lands the same way in those profiles); Armada I lands its beams at the end by profile; off elsewhere:
     /// a beam hits on the tick it fires.
     pub beam_damage_at_end: bool,
     /// A craft may enter or stay at warp only while its engines system has its share of hit
@@ -217,9 +215,9 @@ pub struct Features {
     /// target is gone. Measured and read from the executable (static) on stock Armada II. On
     /// for stock Armada II, Armada I and the Fleet Operations family, whose engines keep the
     /// stock missile routine (read from the executable and the hook, static; FO's own
-    /// `unitorpedo` class keeps it too, but STA64 applies the rule to the stock torpedo classes
-    /// only, not implemented yet for it); off in Native: a shot homes on its target's current
-    /// position every tick and has no life.
+    /// `unitorpedo` class runs it too and flies by it there, and in the Armada II family the
+    /// engine's plain `missile` class does); off in Native: a shot homes on its
+    /// target's current position every tick and has no life.
     pub ordnance_flight: bool,
     /// A craft that wants warp plans its way round the warp-suppression fields of planets
     /// (`sta_sim::nav`, issue #1148): each field, grown by the header's buffer key, costs the

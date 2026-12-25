@@ -9,10 +9,12 @@ use sta_sim::{PlayerId, TeamId};
 use sta_content::{RaceDef, Races, Rules, StartingResources};
 use std::sync::Arc;
 
-use super::view::{MapList, ModList, SettingSlider, SettingToggle};
+use super::view::{MapList, ModList};
+use crate::ui::options::{SettingSlider, SettingToggle};
 use super::*;
 use crate::app::configure_sets;
-use crate::ui::theme::{ButtonClicked, ListItem, Slider, SliderChanged, Toggle, ToggleChanged, UiButton, WidgetState, click};
+use crate::ui::theme::{ButtonClicked, ListItem, Slider, SliderChanged, Toggle, ToggleChanged, click};
+use crate::shared::widgets::{UiButton, WidgetState};
 
 /// What the screens sent out, kept (messages expire after two updates).
 #[derive(Resource, Default)]
@@ -81,7 +83,7 @@ fn roots(app: &mut App) -> Vec<Screen> {
 
 fn texts(app: &mut App) -> Vec<String> {
     // Kit text is a `SpriteText` (UI-16); its TTF `Text` child exists once the font plugin has run.
-    let mut out: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let mut out: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     out.extend(app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()));
     out
 }
@@ -101,7 +103,7 @@ fn disabled_button_named(app: &mut App, name: &str) -> Entity {
         .map(|(entity, state, children)| (entity, *state, children[0]))
         .collect();
     let (entity, state, _) = buttons.into_iter()
-        .find(|(_, _, child)| app.world().get::<crate::ui::sprite_font::SpriteText>(*child).is_some_and(|text| text.text.eq_ignore_ascii_case(name)))
+        .find(|(_, _, child)| app.world().get::<crate::render::sprite_font::SpriteText>(*child).is_some_and(|text| text.text.eq_ignore_ascii_case(name)))
         .unwrap_or_else(|| panic!("no {name} button"));
     assert_eq!(state, WidgetState::Disabled, "{name} should be disabled");
     entity
@@ -188,7 +190,7 @@ fn new_map_requires_a_valid_name_and_uses_the_picker_dimensions() {
 
 #[test]
 fn editor_picker_lists_vfs_paths_and_emits_the_canonical_menu_sol_path() {
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
 
     let root = a2_install();
     let bzn = root.join("Data/bzn");
@@ -329,7 +331,7 @@ fn cancelling_advanced_reverts_edits_and_ok_keeps_them() {
 #[test]
 fn authored_preview_refreshes_on_remount() {
     use super::preview::AuthoredPreview;
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
 
     let root = a2_install();
     let bzn = root.join("Data/bzn");
@@ -694,10 +696,10 @@ fn settings_sliders_and_toggles_write_the_settings() {
     go(&mut app, Screen::Settings);
     assert_eq!(count::<Slider>(&mut app), 5);
     assert_eq!(count::<Toggle>(&mut app), if cfg!(target_os = "android") { 3 } else { 4 });
-    let music = app.world_mut().query::<(Entity, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).unwrap().0;
+    let music = app.world_mut().query::<(Entity, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == crate::shared::settings::SettingKey::MusicVolume).unwrap().0;
     app.world_mut().get_mut::<Slider>(music).unwrap().value = 25.0;
     app.world_mut().write_message(SliderChanged { entity: music, value: 25.0 });
-    let toggle_key = if cfg!(target_os = "android") { SettingKey::Vsync } else { SettingKey::Fullscreen };
+    let toggle_key = if cfg!(target_os = "android") { crate::shared::settings::SettingKey::Vsync } else { crate::shared::settings::SettingKey::Fullscreen };
     let control = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == toggle_key).unwrap().0;
     click(app.world_mut(), control);
     settle(&mut app);
@@ -706,7 +708,7 @@ fn settings_sliders_and_toggles_write_the_settings() {
     // Leaving and coming back shows what was set.
     go(&mut app, Screen::Main);
     go(&mut app, Screen::Settings);
-    let music = app.world_mut().query::<(&Slider, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).unwrap().0.value;
+    let music = app.world_mut().query::<(&Slider, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == crate::shared::settings::SettingKey::MusicVolume).unwrap().0.value;
     assert_eq!(music, 25.0);
     let on = app.world_mut().query::<(&Toggle, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == toggle_key).unwrap().0.on;
     assert_eq!(on, !cfg!(target_os = "android"));
@@ -714,7 +716,7 @@ fn settings_sliders_and_toggles_write_the_settings() {
 
 #[test]
 fn window_size_choices_have_bounded_dimensions_and_keys() {
-    use crate::frontend::screens::WindowSize;
+    use crate::shared::settings::WindowSize;
 
     assert_eq!(WindowSize::default(), WindowSize::Automatic);
     assert_eq!(WindowSize::Automatic.dimensions(), None);
@@ -737,7 +739,7 @@ fn lcars_setting_updates_the_shared_ui_preference() {
     assert!(!app.world().resource::<Settings>().lcars_ui);
     assert!(!app.world().resource::<crate::ui::profile::UiPreference>().lcars);
 
-    let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::LcarsUi).unwrap().0;
+    let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == crate::shared::settings::SettingKey::LcarsUi).unwrap().0;
     app.world_mut().write_message(ToggleChanged { entity: toggle, on: true });
     settle(&mut app);
     assert!(app.world().resource::<Settings>().lcars_ui);
@@ -749,19 +751,19 @@ fn lcars_toggle_syncs_profile_theme_and_settings_screen_in_one_update() {
     let root = a2_install();
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
     let mut app = app();
-    app.world_mut().insert_resource(crate::viewer::Mounted(vfs));
+    app.world_mut().insert_resource(crate::shared::mounted::Mounted(vfs));
     settle(&mut app);
-    assert_eq!(*app.world().resource::<crate::ui::profile::UiProfile>(), crate::ui::profile::UiProfile::Armada2);
+    assert_eq!(*app.world().resource::<crate::shared::ui_profile::UiProfile>(), crate::shared::ui_profile::UiProfile::Armada2);
     go(&mut app, Screen::Settings);
     let old_roots: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<ScreenRoot>>().iter(app.world()).collect();
     let old_accent = app.world().resource::<crate::ui::theme::Theme>().accent;
-    let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::LcarsUi).unwrap().0;
+    let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == crate::shared::settings::SettingKey::LcarsUi).unwrap().0;
     app.world_mut().write_message(ToggleChanged { entity: toggle, on: true });
     app.update();
 
     assert!(app.world().resource::<Settings>().lcars_ui);
     assert!(app.world().resource::<crate::ui::profile::UiPreference>().lcars);
-    assert_eq!(*app.world().resource::<crate::ui::profile::UiProfile>(), crate::ui::profile::UiProfile::Lcars);
+    assert_eq!(*app.world().resource::<crate::shared::ui_profile::UiProfile>(), crate::shared::ui_profile::UiProfile::Lcars);
     assert_eq!(app.world().resource::<crate::ui::theme::Theme>().accent, crate::ui::theme::Theme::default().accent);
     assert_ne!(old_accent, app.world().resource::<crate::ui::theme::Theme>().accent);
     let new_roots: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<ScreenRoot>>().iter(app.world()).collect();
@@ -992,11 +994,11 @@ fn reveal_moves_the_offset_only_as_far_as_needed() {
     assert_eq!(reveal(0.0, 99, 100, 10.0, 50.0), 950.0, "never past the end");
 }
 
-fn race_strings(text: &str) -> crate::ui::i18n::Strings {
+fn race_strings(text: &str) -> crate::shared::i18n::Strings {
     let root = a2_install();
     std::fs::write(root.join("Data/Dynamic_Localized_Strings.h"), text).unwrap();
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     std::fs::remove_dir_all(root).unwrap();
     strings
 }
@@ -1052,7 +1054,7 @@ fn setup_renders_race_captions_and_refreshes_strings_without_replacing_ids() {
 
 #[test]
 fn installed_race_display_keys_resolve_federation_caption() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let root = found.root_string();
     let active = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
@@ -1064,7 +1066,7 @@ fn installed_race_display_keys_resolve_federation_caption() {
     let display_key = faction.display_key.clone().expect("installed federation displayKey");
     let mut data = ScreenData::fake();
     data.races = Arc::new(races);
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     assert_eq!(data.race_label(&id, Some(&strings)), "Federation");
     eprintln!("race caption: {} id={id} displayKey={display_key} -> Federation", active.as_deref().unwrap_or("base"));
 }

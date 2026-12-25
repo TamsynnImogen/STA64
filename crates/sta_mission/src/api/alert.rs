@@ -20,6 +20,12 @@ pub(crate) fn holds_alert(c: &Ctx, id: EntityId) -> bool {
 /// The alert of a unit: the latest alert edit queued this tick, else one the
 /// host took but the sim has not settled, else the view's row (red when absent).
 pub(crate) fn state(c: &Ctx, id: EntityId) -> AlertState {
+    // #2400: the Armada II family answers red for a unit without a behaviour controller, whose
+    // alert setters all do nothing (`sta_sim::alert`).
+    let db = c.content.as_deref();
+    if c.alive(id).and_then(|u| c.def(u)).zip(db).is_some_and(|(def, db)| sta_sim::controller::without_controller(db, def)) {
+        return AlertState::Red;
+    }
     let queued = c.commands.iter().rev().find_map(|cmd| match &cmd.kind {
         CommandKind::Edit(Edit::Alert(who, s)) if *who == id => Some(*s),
         _ => None,

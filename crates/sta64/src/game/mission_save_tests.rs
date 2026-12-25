@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use super::*;
 use crate::frontend::campaign::tests::{FakeHost, source};
-use crate::save::{LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveDir, SaveMatch, SaveOutcome, SavePlugin, tests::drain};
+use crate::save::{SaveDir, SavePlugin, tests::drain};
+use crate::shared::saves::{LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveMatch, SaveOutcome};
 use crate::sim_link::{BenchDriven, ContentRes};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use sta_mission::campaign::{CampaignBook, ShellLayout};
 use sta_sim::command::CommandKind;
 use sta_sim::replay::Replay;

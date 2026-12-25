@@ -25,8 +25,9 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header and the fingerprint trailer.
-pub(super) const LEN: usize = 120;
+pub(crate) const LEN: usize = 142;
 pub(super) const GROUPS: usize = 41;
+pub(crate) const HOMEBOUND: usize = 128;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
 pub(super) const WORMHOLE_TRANSIT: usize = 47;
@@ -73,8 +74,14 @@ pub(crate) const A1_FLIGHT: usize = 81;
 pub(crate) const BORG_FLIGHT: usize = 85;
 pub(crate) const NODE_POOLS: usize = 86;
 pub(crate) const CRAFT_NAMES: usize = 87;
+pub(crate) const FLEET_CLOAK: usize = 88;
 pub(crate) const ATTITUDES: usize = 91;
 pub(crate) const MINE_ARRAYS: usize = 92;
+/// The first record of the development format; the numbered formats end before it.
+pub(crate) const DEV_RECORDS: usize = 93;
+pub(crate) const LAST_BENEFICIAL: usize = 113;
+pub(crate) const DOWNED_SHIELDS: usize = 134;
+pub(crate) const RETREAT_SPOTS: usize = 136;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -202,8 +209,30 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(EntityId, u32, crate::command::Target)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::warp_in::Flight)>>(&mut rest, &mut out);
     cut::<sta_content::MapDepth>(&mut rest, &mut out);
+    cut::<crate::ai_handicap::TimeRows>(&mut rest, &mut out);
     cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
-    cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
+    cut::<Option<u32>>(&mut rest, &mut out);
+    cut::<std::collections::BTreeMap<EntityId, u64>>(&mut rest, &mut out);
+    cut::<Vec<(PlayerId, Fixed)>>(&mut rest, &mut out);
+    cut::<Vec<PlayerId>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::movement::approach::FlyByRun)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, u32, Vec3)>>(&mut rest, &mut out);
+    cut::<bool>(&mut rest, &mut out);
+    cut::<crate::ferengi::SalvageRec>(&mut rest, &mut out);
+    cut::<crate::ai_team::AiTeamRows>(&mut rest, &mut out);
+    cut::<crate::ferengi::HomeboundRec>(&mut rest, &mut out);
+    cut::<Vec<(PlayerId, Vec3)>>(&mut rest, &mut out);
+    cut::<crate::threat_peak::Rows>(&mut rest, &mut out);
+    cut::<Vec<PlayerId>>(&mut rest, &mut out);
+    cut::<Vec<crate::specials::ArtilleryRound>>(&mut rest, &mut out);
+    cut::<Vec<EntityId>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
+    cut::<crate::replacement::orders::SavedOrders>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>>(&mut rest, &mut out);
+    cut::<NextTickRec>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, sta_core::PlayerId)>>(&mut rest, &mut out);
+    cut::<crate::specials::ordnance_effects::Rows>(&mut rest, &mut out);
+    cut::<Vec<(sta_core::EntityId, Vec<sta_core::Vec3>)>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());
@@ -215,7 +244,7 @@ pub(super) fn join(segments: &[Vec<u8>]) -> Vec<u8> {
     segments.concat()
 }
 
-pub(super) fn enc<T: Serialize>(record: &T) -> Vec<u8> {
+pub(crate) fn enc<T: Serialize>(record: &T) -> Vec<u8> {
     postcard::to_allocvec(record).unwrap()
 }
 
@@ -247,7 +276,7 @@ pub(crate) fn legacy(bytes: &[u8], index: usize, format: u16) -> Vec<u8> {
 }
 
 /// The error text of a rejected load.
-pub(super) fn corrupt(bytes: &[u8], content: Option<Arc<ContentDb>>) -> String {
+pub(crate) fn corrupt(bytes: &[u8], content: Option<Arc<ContentDb>>) -> String {
     match Sim::from_snapshot(bytes, content) {
         Err(SnapshotError::Corrupt(why)) => why,
         other => panic!("expected Corrupt, got {:?}", other.map(|_| "a sim")),

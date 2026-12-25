@@ -79,6 +79,28 @@ pub const DEV_APPENDED: &[u8] = &[
     1, // the match's map depth (the normal one)
     0, // the computer players' build-time handicaps
     0, // the computer players' cost handicaps
+    0, // the match's unit cost modifier (none)
+    0, // the gates' last emptied queues
+    0, // the computer players' scouting plans
+    0, // the computer seats whose plan skips the replacement tech test
+    0, // the fly-by runs
+    0, // the `warpIn` weapons' last points
+    0, // the scripted-mission mark (false)
+    0, 0, // the unowned scavengers' homes and pursuits
+    0, // the AI-team flags mission scripts wrote
+    0, // the unowned scavengers on their way home with a tow
+    0, // the computer players' base sites
+    0, // the teams' peak threats
+    0, // the seats out once the match is decided
+    0, // the flights of Roots' artillery rounds
+    0, // the craft whose weapons went down (`overrideSubSystem`)
+    0, // the shield points of craft whose shield generator is off
+    0, 0, // the orders `replacementMaintainOrders` hands on and the ends of queued moves
+    0, // the open spots damaged craft without a yard fly to
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (twelve empty lists)
+    0, // the teams of effect objects that are gone
+    0, // the running shield charges
+    0, // the points of group moves' files on each craft's way
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

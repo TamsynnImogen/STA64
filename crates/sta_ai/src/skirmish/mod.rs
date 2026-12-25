@@ -76,7 +76,9 @@
 //! with three ships initially. Its defence and wave cap keep the defaults.
 
 mod a2_support;
+mod base_sites;
 mod params;
+mod rules;
 pub mod fleets;
 pub mod goals;
 pub mod plan;
@@ -91,10 +93,12 @@ use sta_content::techtree::TeamRequirement;
 use sta_content::{Aip, Availability, ContentDb, Owned, Profile, TechState, Unmet, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use sta_sim::SimEvent;
-use sta_sim::command::{Command, CommandKind, Order, ResourcePlan};
+use sta_sim::command::{Command, CommandKind, Order, ResourcePlan, ScoutPlan};
 use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
+
+use rules::Planner;
 
 pub use params::{Params, SupportGoals};
 pub use a1_goals::ArmyGoals;
@@ -468,6 +472,13 @@ struct Foe {
     strength: Fixed,
 }
 
+/// What the planner holds back from the seat's means: stock per resource, team crew and officers.
+struct Reserve {
+    stock: Vec<Fixed>,
+    crew: Fixed,
+    officers: Fixed,
+}
+
 /// The skirmish AI of one seat.
 #[derive(Debug)]
 pub struct SkirmishController {
@@ -499,7 +510,7 @@ pub struct SkirmishController {
     /// Size of the wave that goes next: drawn from the seeded generator
     /// between the AIP's minimum and the current ceiling.
     next_wave: usize,
-    /// Last tick an enemy fired at or hit each unit (AI-04).
+    /// Last attack on each unit, with its attacker, as point defence counts them (AI-04).
     pd_attacked: BTreeMap<EntityId, (Tick, EntityId)>,
     /// Units whose point defence is on, from `PointDefenceChanged`.
     pd_on: BTreeSet<EntityId>,
@@ -508,8 +519,16 @@ pub struct SkirmishController {
     scout_draws: BTreeMap<EntityId, bool>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
+    /// The last scouting plan sent (saved from state version 11).
+    scout_plan_sent: Option<ScoutPlan>,
     /// Where the resource plan's cursor may stand (saved from state version 6).
     plan_cursor: PlanCursor,
+    /// Fleet Operations 4.0: whether the sim was last told that the seat's plan skips the
+    /// replacement tech test; `None` before the first report, which the sim takes as no (saved
+    /// from state version 12).
+    tech_skip_sent: Option<bool>,
+    /// Fleet Operations: the bases the seat has founded (saved from state version 13).
+    base_sites: base_sites::BaseSites,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -611,7 +630,10 @@ impl SkirmishController {
             distress: None,
             scout_draws: BTreeMap::new(),
             plan_sent: None,
+            scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
+            tech_skip_sent: None,
+            base_sites: Default::default(),
             strategic,
             goals,
             fleets,
@@ -636,7 +658,7 @@ impl SkirmishController {
 
     fn a1_strategy_period(&self) -> Option<Tick> {
         self.cfg.params.strategy_period.filter(|&period| {
-            period > 0 && self.cfg.content.profile() == sta_content::Profile::Sta1Classic
+            period > 0 && Planner::of(self.cfg.content.profile()) == Planner::ArmadaOne
         })
     }
 
@@ -650,7 +672,7 @@ impl SkirmishController {
     }
 
     pub(crate) fn reset_a1_strategy_cycle(&mut self, clock: Tick) -> bool {
-        if self.cfg.content.profile() != sta_content::Profile::Sta1Classic {
+        if Planner::of(self.cfg.content.profile()) != Planner::ArmadaOne {
             return false;
         }
         self.strategy_epoch = clock;
@@ -724,7 +746,6 @@ impl SkirmishController {
     fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
         let me = self.cfg.player;
         for e in events {
-            self.note_attack(tick, e);
             match e {
                 // The sim ended a move order it could not serve (the stuck-order
                 // watch: no nearer for a long while): forget it, so the next plan
@@ -842,11 +863,17 @@ impl SkirmishController {
                 if u.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO) {
                     continue;
                 }
+                // Interim: an enemy that shows this seat's or an ally's colours is no target, as the
+                // seat's ships pass over it by themselves. Whose owner Armada I asks is not read.
+                let shown = view.perceived_owner(u.id).unwrap_or(u.owner);
+                if shown == seat || me.relations.contains(&(shown, Relation::Ally)) {
+                    continue;
+                }
                 let Some(def) = db.unit(u.def) else { continue };
                 let role = role_of(&db, u.def);
                 let kind = EntityKind::of_def(def);
                 if role != Role::Other || kind == EntityKind::Station
-                    || (db.profile() == sta_content::Profile::Sta1Classic && kind == EntityKind::Craft)
+                    || (Planner::of(db.profile()) == Planner::ArmadaOne && kind == EntityKind::Craft)
                 {
                     foes.push(Foe {
                         id: u.id, pos: u.pos, armed: role == Role::Warship, base: def.is_starbase,
@@ -938,22 +965,23 @@ impl SkirmishController {
             total.iter().filter(|(k, _)| role_of(&db, **k) == role).map(|(_, n)| *n).sum()
         };
 
-        // What is held back: each resource, then the team crew. The Armada II family's builds take
+        // What is held back: each resource, the team crew and the officers. The Armada II family's builds take
         // the built class's `crewCost` from the team crew with the other costs, and start only when
         // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
         let seat = self.cfg.player;
         let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
-        let mut reserve = (vec![Fixed::ZERO; me.resources.len().max(4)], Fixed::ZERO);
-        let add = |reserve: &mut (Vec<Fixed>, Fixed), d: &sta_content::UnitDef| {
+        let mut reserve = Reserve { stock: vec![Fixed::ZERO; me.resources.len().max(4)], crew: Fixed::ZERO, officers: Fixed::ZERO };
+        let add = |reserve: &mut Reserve, d: &sta_content::UnitDef| {
             for (i, &c) in view.build_cost(seat, &d.build.cost).iter().enumerate() {
-                if i >= reserve.0.len() {
-                    reserve.0.resize(i + 1, Fixed::ZERO);
+                if i >= reserve.stock.len() {
+                    reserve.stock.resize(i + 1, Fixed::ZERO);
                 }
-                reserve.0[i] = reserve.0[i] + c;
+                reserve.stock[i] = reserve.stock[i] + c;
             }
             if let Some(crew) = crew_cost(d) {
-                reserve.1 = reserve.1 + crew;
+                reserve.crew = reserve.crew + crew;
             }
+            reserve.officers = reserve.officers + d.build.officers.max(Fixed::ZERO);
         };
         // Unless the game charges on queueing, what waits behind a yard's head
         // item is not paid for yet: keep that money out of reach.
@@ -966,17 +994,24 @@ impl SkirmishController {
                 }
             }
         }
-        let affordable = |def: ContentKey, reserve: &(Vec<Fixed>, Fixed)| -> bool {
+        // The planner counts officers like a resource: what needs more than are free waits (read from the
+        // executable, static, for the Armada II family; in the other games because the sim refuses it as well).
+        // `[0, 0]`: the match sets no limit (a limit of 0 with none in use looks the same). What needs none is never held up, as in the sim.
+        let officers_free = |d: &sta_content::UnitDef, reserve: &Reserve| {
+            let [used, limit] = me.officers;
+            d.build.officers <= Fixed::ZERO || me.officers == [Fixed::ZERO; 2] || d.build.officers <= limit - used - reserve.officers
+        };
+        let affordable = |def: ContentKey, reserve: &Reserve| -> bool {
             db.unit(def).is_some_and(|d| {
                 // The seat's handicapped cost, as the original's AI reads its needs (read from the
                 // executables, static).
                 view.build_cost(seat, &d.build.cost).iter().enumerate().all(|(i, &c)| {
                     c <= Fixed::ZERO
-                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.0.get(i).copied().unwrap_or(Fixed::ZERO) >= c
-                }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.1))
+                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.stock.get(i).copied().unwrap_or(Fixed::ZERO) >= c
+                }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.crew)) && officers_free(d, reserve)
             })
         };
-        let spend = |def: ContentKey, reserve: &mut (Vec<Fixed>, Fixed)| {
+        let spend = |def: ContentKey, reserve: &mut Reserve| {
             if let Some(d) = db.unit(def) {
                 add(reserve, d);
             }
@@ -1173,8 +1208,10 @@ impl SkirmishController {
             .filter(|o| matches!(o.role, Role::Rig | Role::Evolver) && o.finished && !o.welding
                 && !self.rig_jobs.contains_key(&o.id) && !self.queued.contains_key(&o.id))
             .collect();
-        // Orbit slots of planets, nearest to a rig first; each is used once.
+        // Orbit slots of planets, nearest to a rig first; each is used once. A rig on its way holds its slot, as in the
+        // match.
         let (planets, mut taken) = sta_sim::production::orbit::from_view(&db, view);
+        taken.extend(self.rig_jobs.values().filter(|(def, ..)| db.unit(*def).is_some_and(sta_sim::production::orbit::is_orbital)).map(|&(_, _, at)| at));
         let orbit_site = |taken: &[Vec3], from: Vec3| -> Option<Vec3> {
             let mut order: Vec<_> = planets.iter().collect();
             order.sort_by_key(|p| {
@@ -1242,6 +1279,10 @@ impl SkirmishController {
             };
             spend(what, &mut reserve);
             *total.entry(what).or_default() += 1;
+            // The base number of the row that asks for it; a station no row asks for is for base 0.
+            let base = rows.iter().find(|row| db.key(&sta_content::techtree::stem(&row.unit)) == Some(what))
+                .and_then(|row| usize::try_from(row.base?).ok()).unwrap_or(0);
+            self.note_station_order(own, r, what, base, at, out);
             self.deploy_station(tick, out, r.id, what, at);
         }
     }
@@ -1256,7 +1297,7 @@ impl SkirmishController {
 
         let db = &self.cfg.content;
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
-            db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
+            db.profile().is_original_game()
         }) else {
             return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
@@ -1287,7 +1328,7 @@ impl SkirmishController {
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
-        let Some(rig) = view.unit(builder).filter(|_| matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)) else {
+        let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);
         };
         let radius = db.unit(rig.def).map_or(Fixed::ZERO, |def| def.radius);
@@ -1349,6 +1390,26 @@ impl SkirmishController {
         out.push(Command { player: self.cfg.player, seq, kind: CommandKind::ResourcePlan(plan) });
     }
 
+    /// Tell the sim whether the seat's current plan skips the tech test, when that changed: the
+    /// Fleet Operations 4.0 replacement admission asks it of a computer player whose plan sets
+    /// `checkTechnologyAvailable` to 0 or leaves it out (the plan starts from the base plan and
+    /// every load lays its keys over it), and only while the team is a computer player
+    /// (`computer`); `sta_sim`'s `replacement` reads it. Read from the hook and the executable,
+    /// static. No other game reads it, so no other profile sends it.
+    pub(crate) fn report_plan_tech(&mut self, computer: bool, out: &mut Vec<Command>) {
+        if self.cfg.content.profile() != Profile::FleetOps4 {
+            return;
+        }
+        let skips = computer && self.cfg.params.plan.values().check_technology_available == 0;
+        if self.tech_skip_sent.unwrap_or(false) == skips {
+            return;
+        }
+        self.tech_skip_sent = Some(skips);
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::PlanSkipsTech(skips) });
+    }
+
     /// Miners go to nodes; until a node has been seen they go where the map
     /// puts one. In the Armada II family they are told to mine without a node, as the
     /// engines' computer player does: each freighter then picks by the team's resource
@@ -1406,7 +1467,7 @@ impl SkirmishController {
 
     /// Defence and attack waves.
     fn military(&mut self, tick: Tick, own: &[Own], foes: &[Foe], stations: &[Vec3], home: Vec3, out: &mut Vec<Command>) {
-        let a1 = self.cfg.content.profile() == sta_content::Profile::Sta1Classic;
+        let a1 = Planner::of(self.cfg.content.profile()) == Planner::ArmadaOne;
         let a1_rules = self.cfg.params.army_goals;
         let geography = self.cfg.map.as_ref().filter(|_| a1).map_or_else(a1_goals::Geography::default, |map| {
             let bases = own.iter().filter(|unit| unit.finished && self.cfg.content.unit(unit.def).is_some_and(|def| def.is_starbase))
@@ -1556,10 +1617,11 @@ pub enum Think {
 impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
+        self.note_attacks(view, events);
         self.absorb(view.tick, events);
         // The engines choose the skirmish plans before any team's pass of the step.
         self.posture_step(view, out);
-        self.observe_planner(view, events);
+        self.observe_planner(view, events, out);
         self.observe_fleets(view, events, out);
         if mode != Think::UnitsOnly {
             let (planned, made) = self.run_goals(view);
@@ -1582,7 +1644,7 @@ impl SkirmishController {
         }
         if regular {
             self.recycle_resources(view, me, out);
-            self.point_defence(view, me, out);
+            self.point_defence(view, out);
         }
     }
 }

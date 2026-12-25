@@ -65,15 +65,18 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
 use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{SimEvent, Sim, TeamId, WorldView};
 
-use super::LocalRace;
-use super::flow::{ActiveMatch, LeaveMatch};
+use crate::shared::local_player::LocalRace;
+use super::flow::ActiveMatch;
+use crate::shared::run::LeaveMatch;
+use crate::shared::mission_run::MissionRun;
+use crate::shared::run::{MatchFogLifted, MatchMap, MissionRunning};
 use crate::app::{AppState, GameSet};
 use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
@@ -81,7 +84,7 @@ use crate::frontend::screens::{Screen, ScreenData};
 use crate::map::MapSeat;
 use crate::media::campaign::{MissionBegan, MissionEnded, MissionMovieLog, MissionMovies};
 use crate::sim_link::{ScriptRemovals, SimLink, SimMsg};
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::presentation::{ObjectivesView, ScriptReply};
 
 /// Seconds of sim time a finished mission waits for a bridge scene to end before it closes anyway.
@@ -241,6 +244,7 @@ impl MissionLaunch {
         {
             browser.maps.push(self.map.clone());
         }
+        commands.insert_resource(MissionRunning);
         commands.insert_resource(MissionRun {
             campaign: self.campaign.clone(), mission: self.mission, began: false, outcome: None,
             close_at: None, leaving: false, errors_seen: 0, blocked: None,
@@ -346,26 +350,6 @@ impl Shared {
     }
 }
 
-/// The running mission, from the start request to the debrief.
-#[derive(Resource, Debug, Clone, PartialEq)]
-pub struct MissionRun {
-    pub campaign: String,
-    pub mission: usize,
-    /// `InGame` was reached (a failed load never gets here, and records nothing).
-    pub began: bool,
-    /// What the script ended the mission with.
-    pub outcome: Option<MissionOutcome>,
-    /// The sim tick the mission closes at (the script's delay after its end).
-    pub close_at: Option<u64>,
-    /// `LeaveMatch` was written.
-    pub leaving: bool,
-    /// Script errors already looked at (see [`is_fault`]).
-    pub errors_seen: usize,
-    /// The names of the unbound and unsupported uses behind a loss, when the mission ended in a
-    /// loss after any: it is blocked, not lost (`sta_mission::blocked`).
-    pub blocked: Option<String>,
-}
-
 /// Whether a script error is a fault that ends the script's callback (so a cineractive it would
 /// have ended may never end): every error but an edit the sim rejected, which is reported and
 /// does not raise.
@@ -390,7 +374,7 @@ fn on_start_mission(
     info: Option<ResMut<LoadInfo>>,
     progress: Option<ResMut<LoadProgress>>,
     browser: Option<ResMut<crate::map::MapBrowser>>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
@@ -420,6 +404,8 @@ fn on_start_mission(
         p.begin();
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
+    commands.insert_resource(MatchFogLifted::default());
+    commands.insert_resource(MatchMap(launch.map.clone()));
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }
@@ -490,7 +476,7 @@ fn open_objectives_panel(
     run: Res<MissionRun>,
     reopen: ObjectivesReopen,
     link: Res<SimLink>,
-    cine: Res<crate::ui::presentation::CineractiveState>,
+    cine: Res<crate::shared::run::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
     mut opened: Local<(Option<(String, usize)>, u64)>,
     mut seen_attention: Local<u64>,
@@ -615,11 +601,12 @@ fn finish_mission(
     view: Option<ResMut<ObjectivesView>>,
     titles: Option<ResMut<crate::ui::presentation::Titles>>,
     fade: Option<ResMut<crate::ui::presentation::FadeState>>,
-    cineractive: Option<ResMut<crate::ui::presentation::CineractiveState>>,
-    camera: Option<ResMut<crate::input::camera_cinematic::CinematicCamera>>,
+    cineractive: Option<ResMut<crate::shared::run::CineractiveState>>,
+    camera: Option<ResMut<crate::shared::camera::CinematicCamera>>,
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
+    commands.remove_resource::<MissionRunning>();
     commands.remove_resource::<MissionLaunch>();
     commands.remove_resource::<MissionHandle>();
     ended.write(MissionEnded);
@@ -803,26 +790,34 @@ impl Plugin for MissionHostPlugin {
             .add_message::<Notice>()
             .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
-            .add_systems(Update, (share_removals, share_nebula_spins))
+            .add_systems(Update, (
+                share_removals,
+                // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
+                share_nebula_spins.before_weak(GameSet::Ui),
+            ))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
                 (
-                    on_start_mission.run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<ScreenData>),
+                    // As `flow::on_start`: a click starts the mission in the next frame.
+                    on_start_mission.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<ScreenData>),
                     // Before the presentation systems, so a release it writes is applied in the same
                     // frame, ahead of anything the sim raises in the next.
                     run_mission
+                        .in_set(crate::app::UiStep::Mission)
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<MissionHandle>)
                         .run_if(resource_exists::<MissionRun>)
                         .run_if(resource_exists::<SimLink>)
                         .before(crate::ui::presentation::consume),
                     open_objectives_panel
+                        // Opened by itself first, so a click or key of the same frame closes it.
+                        .before_weak(crate::ui::presentation::ObjectivesInput)
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<MissionRun>)
                         .run_if(resource_exists::<SimLink>)
                         .run_if(resource_exists::<ObjectivesView>)
-                        .run_if(resource_exists::<crate::ui::presentation::CineractiveState>)
+                        .run_if(resource_exists::<crate::shared::run::CineractiveState>)
                         .after(crate::ui::presentation::consume),
                 )
                     .in_set(GameSet::Ui),

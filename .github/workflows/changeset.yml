@@ -1,0 +1,36 @@
+name: changeset
+
+# Every pull request, docs-only ones too: the changesets are well formed, and
+# the pull request brings one (.changeset/README.md). A missing changeset is a
+# warning, not a failure. The profile guard (tools/profile_guard.py, ADR 0017)
+# is here because it needs the base branch and no build, for every crate; the tests of
+# tools/system_order.py because a crate move changes what the tool reads.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changeset-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The merge commit and its parents: HEAD^1 is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: python3 tools/test_changesets.py
+      - run: python3 tools/test_release.py
+      - run: python3 tools/changesets.py check
+      - run: python3 tools/changesets.py status --since HEAD^1 || echo "::warning title=No changeset::Add one with python3 tools/changesets.py add (--empty when there is nothing to tell users), see .changeset/README.md"
+      - run: python3 tools/test_system_order.py
+      - run: python3 tools/test_profile_guard.py
+        if: success() || failure()
+      - name: No new scattered tests of the game profile
+        if: success() || failure()
+        run: python3 tools/profile_guard.py check --since HEAD^1

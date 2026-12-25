@@ -1,6 +1,6 @@
 # Live unit status for the stock mouseover InfoBar
 
-Status: implemented. The shared crew and energy pairs are in `UnitView` (`crates/sta_sim/src/view.rs`) and the hover bar is `crates/sta64/src/ui/hud/stock/infobar.rs`. The snapshot format and `SEAM_REV` numbers named below are those of the original change; both have moved on (see `snapshot.rs`).
+Status: implemented. The shared crew and energy pairs are in `UnitView` (`crates/sta_sim/src/view.rs`) and the hover bar is `crates/sta64_ui/src/ui/hud/stock/infobar.rs`. The snapshot format and `SEAM_REV` numbers named below are those of the original change; both have moved on (see `snapshot.rs`).
 
 Pre-implementation contract, UI-18 continuation. Implements D1/D2/D5/D9.
 

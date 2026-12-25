@@ -39,6 +39,15 @@
 //!   and not to stay at it: a craft at warp steers with its normal controller and follows a
 //!   new line at warp. Measured, repeated (the turn at warp once). Without the switch speed
 //!   ramps both ways and a craft at warp flies straight and brakes to turn.
+//! - **Attack patterns** (Armada II family: stock, Fleet Operations 3.x and 4.0, Roots; one
+//!   engine routine each, unchanged by every hook). Once the craft no longer closes in, an
+//!   ordered pattern (or, under Roots, the one a computer or neutral craft's buffer slots pick) is
+//!   flown at no more than `combatSpeed`, every aim point kept on the map. Fly-by
+//!   ([`flyby_aim`]): runs from an anchor past the target on a side drawn at random, then
+//!   back from where it ended on the other side. Circle ([`circle_aim`]): an orbit at
+//!   `cfgDOGFIGHT_RADIUS_MODIFIER` times the target's radius, aimed `ANCHOR_PURSUIT_POINT_ANGLE`
+//!   ahead. Cloverleaf ([`cloverleaf_aim`]). Read from the executables, static; not measured.
+//!   Native keeps STA64's own pattern steering.
 //! - Not modelled: the engine's AI fleets (a fleet member at low or medium
 //!   movement autonomy may not close in or warp; STA64 has no AI fleets yet),
 //!   the engine's 10 Hz AI tick.
@@ -48,8 +57,9 @@ use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
+use crate::avoid::object_centre;
 use crate::kinematics::Plan;
-use crate::orders::missile_detonator::{self, MissileCourse};
+use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
@@ -151,6 +161,123 @@ pub(super) fn cloverleaf_aim(
         aim.z = aim.z.clamp(lo.z, hi.z);
     }
     aim
+}
+
+/// What a craft's weapons give its attack patterns (the Armada II family, read from the
+/// executable, static): the longest range of all its weapons, special weapons included; the
+/// longest range of its regular weapons (those not marked `special`); and whether a regular weapon
+/// is aimed at a point (`targetLocation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct PatternReach {
+    pub(crate) all: Fixed,
+    pub(crate) regular: Fixed,
+    pub(crate) point_aimed: bool,
+}
+
+pub(crate) fn pattern_reach(db: &ContentDb, def: &UnitDef) -> PatternReach {
+    let mut reach = PatternReach::default();
+    for w in def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key)) {
+        reach.all = reach.all.max(w.range);
+        if w.base.special != Some(true) {
+            reach.regular = reach.regular.max(w.range);
+            reach.point_aimed |= w.base.targets.location == Some(true);
+        }
+    }
+    reach
+}
+
+/// The fly-by's run past its pass point, as a share of the longest regular weapon range (a hard
+/// constant of every Armada II engine, not a config entry; read from the executable, static).
+fn flyby_length_modifier() -> Fixed {
+    Fixed::from_f64(0.8)
+}
+
+/// How near the craft must come to a fly-by run's aim point for the next run to start (the
+/// engines compare the square of it; read from the executable, static).
+fn flyby_threshold() -> Fixed {
+    Fixed::from_int(25)
+}
+
+/// The smallest circle radius of a craft with a regular weapon aimed at a point (read from the
+/// executable, static).
+fn circle_point_aimed_min_radius() -> Fixed {
+    Fixed::from_int(200)
+}
+
+/// A craft's fly-by run (the Armada II family): the target it is flown against, the anchor the run
+/// started from and the side of the target it passes on. Started at the first fly-by update of an
+/// attack, from where the craft is, on a side drawn from the simulation's random stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FlyByRun {
+    pub(crate) target: EntityId,
+    pub(crate) anchor: Vec3,
+    pub(crate) side: bool,
+}
+
+/// The Armada II family's fly-by aim (read from the executable, static; the same routine in
+/// every Armada II engine). From the anchor `A` the run passes the target `T` at `radius` on its
+/// side: the pass point `P` is `T` plus `T - A` turned a quarter turn about the vertical (its
+/// height kept) and scaled to `radius`. The aim runs on along `A -> P` past `P` by
+/// [`flyby_length_modifier`] times `regular` (the longest regular range) less `radius`. When the
+/// craft at `own` comes within [`flyby_threshold`] of that aim, the next run starts from `own`
+/// on the other side (this update still flies to the aim found).
+pub(crate) fn flyby_aim(run: &mut FlyByRun, own: Vec3, target: Vec3, radius: Fixed, regular: Fixed) -> Vec3 {
+    use crate::combat::ordnance_motion::{difference, length};
+    let d = difference(target, run.anchor);
+    let span = length(d);
+    let pass = if span == Fixed::ZERO {
+        target
+    } else {
+        let turned = if run.side { Vec3 { x: -d.z, y: d.y, z: d.x } } else { Vec3 { x: d.z, y: d.y, z: -d.x } };
+        Vec3 { x: target.x + turned.x * radius / span, y: target.y + turned.y * radius / span, z: target.z + turned.z * radius / span }
+    };
+    let run_line = difference(pass, run.anchor);
+    let run_len = length(run_line);
+    let aim = if run_len == Fixed::ZERO {
+        pass
+    } else {
+        let scale = (run_len + regular * flyby_length_modifier() - radius) / run_len;
+        Vec3 { x: run.anchor.x + run_line.x * scale, y: run.anchor.y + run_line.y * scale, z: run.anchor.z + run_line.z * scale }
+    };
+    if length(difference(aim, own)) < flyby_threshold() {
+        run.anchor = own;
+        run.side = !run.side;
+    }
+    aim
+}
+
+/// The fly-by's pass radius: the longest weapon range or twice the two bounding radii, whichever
+/// is smaller (read from the executable, static).
+pub(crate) fn flyby_radius(reach: PatternReach, target_radius: Fixed, own_radius: Fixed) -> Fixed {
+    reach.all.min(Fixed::from_int(2) * (target_radius + own_radius))
+}
+
+/// The Armada II family's circle aim (read from the executable, static; the same routine in every
+/// Armada II engine). The circle's radius is `modifier` (`cfgDOGFIGHT_RADIUS_MODIFIER`) times the
+/// target's bounding radius, at most the longest weapon range, and for a craft with a point-aimed
+/// regular weapon at least [`circle_point_aimed_min_radius`]. Its centre is over the target at the
+/// lower of the craft's own height and the height at which a point on the circle is exactly at
+/// that range. The aim is the point on the circle `angle` ahead of the craft's own bearing from the
+/// centre (`ANCHOR_PURSUIT_POINT_ANGLE`).
+pub(crate) fn circle_aim(ship: &Entity, target: Vec3, target_radius: Fixed, reach: PatternReach, modifier: Fixed, angle: Fixed) -> Vec3 {
+    let mut radius = reach.all.min(modifier * target_radius);
+    if reach.point_aimed && radius < circle_point_aimed_min_radius() {
+        radius = circle_point_aimed_min_radius();
+    }
+    // INTERIM: a radius raised past the weapon range leaves no height at range; the engine takes
+    // the root of a negative number there. STA64 takes zero.
+    let at_range = (reach.all * reach.all - radius * radius).max(Fixed::ZERO).sqrt();
+    let centre = Vec3 { x: target.x, y: at_range.min(ship.pos.y), z: target.z };
+    let radial = (ship.pos.x - centre.x, ship.pos.z - centre.z);
+    let radial = if radial == (Fixed::ZERO, Fixed::ZERO) { (-ship.heading.0, -ship.heading.1) } else { crate::world::unit_heading(radial) };
+    let (x, z) = crate::kinematics::rotate_by(radial, -angle);
+    Vec3 { x: centre.x + x * radius, y: centre.y, z: centre.z + z * radius }
+}
+
+/// An attack pattern's aim point kept on the map, as every pattern of the Armada II family keeps
+/// it (read from the executable, static).
+fn keep_on_map(aim: Vec3, bounds: Option<(Vec3, Vec3)>) -> Vec3 {
+    crate::boundary::keep_on_map(aim, bounds, Fixed::ZERO)
 }
 
 /// Phase of a craft in [`Warp`].
@@ -315,6 +442,13 @@ impl Warp {
         }
     }
 
+    /// The ramp of `id` stands still for a tick.
+    pub(crate) fn hold_ramp(&mut self, id: EntityId) {
+        if let Some(ramp) = self.ramps.get_mut(id) {
+            ramp.start += 1;
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.on.remove(id);
         self.ramps.remove(id);
@@ -392,7 +526,8 @@ impl Warp {
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, u8)> {
-        self.on.iter().map(|(id, p)| (id, *p)).collect()
+        let Warp { on, ramps: _ /* `ramps_rec` */ } = self;
+        on.iter().map(|(id, p)| (id, *p)).collect()
     }
 
     pub(crate) fn ramps_rec(&self) -> Vec<(EntityId, Ramp)> {
@@ -435,6 +570,17 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
         .max()
 }
 
+/// Whether `t` lies beyond weapons of `range` on `u`: the weapons' own reach under
+/// `fire_reach_radii`, else centre to centre on the map plane.
+pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        !crate::combat::weapons::in_fire_reach(db, u, t, range)
+    } else {
+        let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+        (dx * dx + dz * dz).sqrt() > range
+    }
+}
+
 /// The class key `canAttack` (default 1).
 pub(crate) fn class_may_attack(def: &UnitDef) -> bool {
     def.stats.can_attack.unwrap_or(true)
@@ -459,7 +605,7 @@ fn goal_gap() -> Fixed {
 }
 
 /// The engine's warp lead: drop out of warp when the goal is nearer than
-/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `k` the stretch factor ([`stretch`]; read
+/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `R` the class radius and `k` the stretch factor ([`stretch`]; read
 /// from the executable, static).
 pub(crate) fn warp_lead(vw: Fixed, vi: Fixed, r: Fixed) -> Fixed {
     let k = stretch(vw, vi);
@@ -605,6 +751,18 @@ impl Sim {
                 h.u64(*mode as u64);
             }
         }
+        if !self.flyby_runs.is_empty() {
+            h.str("flyby-runs");
+            h.u64(self.flyby_runs.len() as u64);
+            for (id, run) in self.flyby_runs.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(run.target.0));
+                h.fixed(run.anchor.x);
+                h.fixed(run.anchor.y);
+                h.fixed(run.anchor.z);
+                h.u64(u64::from(run.side));
+            }
+        }
     }
 
     pub fn attack_mode(&self, id: EntityId) -> Option<AttackMode> {
@@ -652,6 +810,11 @@ impl Sim {
         let mut plans = Vec::new();
         let attacks = self.weapons.attacks();
         self.a1_maneuvers.retain_attacks(|id| self.weapons.attack_of(id));
+        // A fly-by run lasts as long as its craft's attack (a new attack starts a new run).
+        let ended: Vec<EntityId> = self.flyby_runs.iter().filter(|(id, run)| self.weapons.attack_of(*id) != Some(run.target)).map(|(id, _)| id).collect();
+        for id in ended {
+            self.flyby_runs.remove(id);
+        }
         // What the attacker's team sees. A target it cannot see (out of sensor
         // range, or cloaked to it) is flown to where the craft was last steered,
         // at impulse and without warp; the order stands and the approach resumes
@@ -712,9 +875,11 @@ impl Sim {
             let Some(def) = db.unit(u.def) else { continue };
             // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
             let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
-            let r_own = def.radius;
-            let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-            let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+            // By the class radii about the objects' centres, as the weapons reach.
+            let r_own = def.class_radius();
+            let r_t = db.unit(t.def).map_or(Fixed::ZERO, UnitDef::class_radius);
+            let (u_at, t_at) = (object_centre(&db, u), object_centre(&db, t));
+            let (dx, dz) = (u_at.x - t_at.x, u_at.z - t_at.z);
             let centre = (dx * dx + dz * dz).sqrt();
             if self.directors_cut && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def) {
                 use crate::combat::ordnance_motion::{difference, length};
@@ -752,13 +917,7 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
-            // centre on the map plane.
-            let out_of_reach = if f.fire_reach_radii {
-                !crate::combat::weapons::within_3d(u.pos, t.pos, range + r_own + r_t)
-            } else {
-                centre > range
-            };
+            let out_of_reach = out_of_reach(&db, u, t, range);
             // Armada II family: a planet across the line from the attacker's centre to the target
             // keeps it closing, whatever the distance (read from the executable, static).
             let blocked = planets.block(u.pos, t.pos, t.id);
@@ -769,7 +928,15 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
-            let to_centre = db.profile().is_armada2() && !missile_detonator::is_planet(&db, t)
+            // The stuck-order watch ends an attack without a target or on an own pick that gets no nearer (`watchdog`),
+            // but none whose guns reach the enemy from where the craft stands.
+            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
+            self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
+            // Nor is a craft stuck that others keep from the last bit of its way, once its guns reach the target.
+            if !(out_of_reach || blocked || missile.is_some()) {
+                self.watchdog.excuse(id, self.clock);
+            }
+            let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
             let goal = if let Some(MissileCourse::Move { goal, .. }) = missile {
@@ -779,7 +946,8 @@ impl Sim {
             } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
-                Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
+                // A place for the craft's origin: less how far its shape's middle lies from there.
+                Some(Vec3 { x: t_at.x + ux * off - (u_at.x - u.pos.x), y: t.pos.y, z: t_at.z + uz * off - (u_at.z - u.pos.z) })
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
@@ -839,18 +1007,38 @@ impl Sim {
             } else {
                 self.approach_warp.remove(id);
             }
-            let goal = if !closer && phase.is_none() && combat > Fixed::ZERO {
-                self.dogfight_pattern(&db, u, def).map_or(goal, |mode| {
+            let goal = match (!closer && phase.is_none() && combat > Fixed::ZERO).then(|| self.dogfight_pattern(&db, u, def)).flatten() {
+                None => goal,
+                Some(mode) => {
                     plan.face = None;
                     plan.cap = Some(combat);
-                    Some(if mode == AttackMode::Cloverleaf && db.profile() == sta_content::Profile::Sta2Classic {
-                        cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
-                    } else {
-                        pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t)
+                    // Every Armada II engine flies the same three patterns (read from the
+                    // executables, static); Native keeps STA64's own steering.
+                    let a2 = db.profile().is_armada2();
+                    let reach = pattern_reach(&db, def);
+                    if !(a2 && mode == AttackMode::FlyBy) {
+                        self.flyby_runs.remove(id);
+                    }
+                    Some(match mode {
+                        AttackMode::Cloverleaf if a2 => {
+                            cloverleaf_aim(u, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                        }
+                        AttackMode::Circle if a2 => keep_on_map(
+                            circle_aim(u, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
+                            self.bounds,
+                        ),
+                        AttackMode::FlyBy if a2 => {
+                            let mut run = match self.flyby_runs.get(id) {
+                                Some(run) if run.target == tid => *run,
+                                _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2) },
+                            };
+                            let aim = flyby_aim(&mut run, u.pos, t_at, flyby_radius(reach, r_t, r_own), reach.regular);
+                            self.flyby_runs.insert(id, run);
+                            keep_on_map(aim, self.bounds)
+                        }
+                        _ => pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t),
                     })
-                })
-            } else {
-                goal
+                }
             };
             if let Some(u) = self.units.get_mut(id) {
                 u.target = goal;

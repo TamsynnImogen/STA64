@@ -20,6 +20,9 @@ pub struct CargoView {
     /// Armada II family keeps the last one it carried after the work ends (`Economy::end_empty`).
     #[serde(default)]
     pub carried: Option<u8>,
+    /// The hold is traded crew, which has no resource slot.
+    #[serde(default)]
+    pub crew: bool,
 }
 
 /// A resource node's amount left and what it started with (UI-48: the HUD's dilithium and
@@ -78,6 +81,7 @@ pub(super) fn rows(economy: &Economy, db: &ContentDb, units: &Entities) -> Vec<C
                 capacity: miner.map_or(cfg.capacity, |m| super::capacity_for(db, unit.def, m.res, cfg.capacity)),
                 resource: miner.filter(|_| amount > Fixed::ZERO).map(|m| m.res),
                 carried: miner.map(|m| m.res),
+                crew: false,
             })
         })
         .collect()

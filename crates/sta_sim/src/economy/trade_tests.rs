@@ -20,6 +20,11 @@ fn game() -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
 }
 
 fn game_with(profile: sta_content::Profile) -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
+    game_of(profile, false)
+}
+
+/// `gated`: the content also has a wormhole gate class, `portal`.
+fn game_of(profile: sta_content::Profile, gated: bool) -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
     let mut station = UnitDef::new("market", "trading_station");
     station.hull = n(1000);
     station.build.list = vec![DefRef::new("merchant")];
@@ -37,14 +42,11 @@ fn game_with(profile: sta_content::Profile) -> (Sim, Arc<ContentDb>, EntityId, E
     cargo.trade_cargo_capacity = Some(n(40));
     cargo.movement = MoveStats::from_f32(400.0, 1.0, 1.0, 1.0, 0.2);
     cargo.build.ticks = 4;
-    let content = Arc::new(
-        ContentDb::builder()
-            .profile(profile)
-            .unit(station)
-            .unit(cargo)
-            .build()
-            .unwrap(),
-    );
+    let mut content = ContentDb::builder().profile(profile).unit(station).unit(cargo);
+    if gated {
+        content = content.unit(UnitDef::new("portal", "wormhole_obj"));
+    }
+    let content = Arc::new(content.build().unwrap());
     let seat = |player: PlayerId| PlayerSetup {
         id: player,
         team: TeamId(player.0),
@@ -324,6 +326,8 @@ fn every_armada_two_game_tallies_crew_dilithium_and_metal_deliveries() {
             let ship = spawn(&mut sim, "merchant", HOME, 10);
             assert!(command(&mut sim, ship, TradeAction::Load(resource)));
             until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+            let shown = sim.cargo_view().into_iter().find(|row| row.entity == ship).unwrap();
+            assert_eq!((shown.crew, shown.resource), (resource == TradeResource::Crew, resource.stock_slot()));
             assert!(command(&mut sim, ship, TradeAction::Destination(away)));
             until(&mut sim, |sim| hold(sim, ship).is_none());
         }
@@ -478,4 +482,45 @@ fn the_cargo_ship_rows_show_the_route_and_the_goods_held() {
     let h = r.hold.unwrap();
     assert_eq!((h.resource, h.goods), (None, Some((home, n(2)))), "goods loaded at the home station, of its goods' value");
     assert!(h.amount > Fixed::ZERO);
+}
+
+/// A cargo ship of a team that may route through gates is moved past a gate pair; it goes through.
+/// Roots sends it back to its trade route as it leaves the exit queue; the other engines resume
+/// the move (read from the executables, static).
+#[test]
+fn roots_sends_a_cargo_ship_back_to_its_route_after_a_gate() {
+    use crate::command::WormholeEdit;
+    for (profile, trades) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, false), (sta_content::Profile::Sta2Classic, false)] {
+        let (mut sim, _, home, away) = game_of(profile, true);
+        let ship = spawn(&mut sim, "merchant", HOME, 10);
+        assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+        assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+        let portal = sim.content().unwrap().key("portal").unwrap();
+        let near = sim.spawn_def(portal, PlayerId(255), Vec3 { z: n(500), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let far = sim.spawn_def(portal, PlayerId(255), Vec3 { z: n(5500), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        for edit in [WormholeEdit::Link(near, far), WormholeEdit::Travel(HOME, true)] {
+            assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::Wormhole(edit))));
+        }
+        let goal = Vec3 { z: n(6000), ..Vec3::ZERO };
+        assert!(issuing(&mut sim, HOME, CommandKind::Order(Order::move_to(vec![ship], goal, false))));
+        assert!(sim.economy.traders.get(ship).is_some_and(|t| t.route.is_none()), "{profile:?}: the move suspends the route");
+        until(&mut sim, |sim| sim.wormhole_transit.going_into(ship).is_none() && !sim.wormhole_transit.in_transit(ship)
+            && sim.units.get(ship).is_some_and(|u| u.pos.z > n(5000)));
+        sim.step(&[]);
+        let route = sim.economy.traders.get(ship).and_then(|t| t.route);
+        let target = sim.units.get(ship).unwrap().target;
+        assert_eq!(route.is_some(), trades, "{profile:?}: {route:?}");
+        assert_eq!(target == Some(goal), !trades, "{profile:?}: {target:?}");
+    }
+}
+
+/// A cargo ship on its way or at a dock, or a station of its route, changes sides.
+#[test]
+fn a_trading_ship_or_its_station_changes_sides() {
+    let (mut sim, _, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 100);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    let docked = |s: &Sim| s.economy.traders.get(ship).is_some_and(|t| t.dock.is_some_and(|d| d.phase.is_some()));
+    crate::snapshot::hand_over::Scene { what: "trade", units: &[ship, home, away], state: &docked, ticks: [1800, 60], after: 3 }.hand_over(sim);
 }

@@ -312,22 +312,6 @@ fn a_decloak_order_while_engaging_is_ignored_in_armada_and_runs_a_full_disengage
 }
 
 #[test]
-fn the_cloak_button_is_ignored_while_a_stock_device_engages_or_disengages() {
-    for profile in sta_content::Profile::ALL {
-        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
-        run(&mut sim, &[special(1, c, 0)], 10);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
-        run(&mut sim, &[], 30);
-        run(&mut sim, &[special(1, c, 0)], 5);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}: no re-cloak while disengaging");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(_))), "{profile:?}");
-    }
-}
-
-#[test]
 fn running_out_of_energy_decloaks() {
     let (mut sim, c, _, _) = scene("fx_cloaker_frail", 2000);
     // 100 - 10 = 90 left, 1 a tick once cloaked: cloaked at step 30, drained to zero at step 120
@@ -343,20 +327,6 @@ fn running_out_of_energy_decloaks() {
             .iter()
             .any(|e| matches!(e, SimEvent::Rejected { .. }))
     );
-}
-
-#[test]
-fn the_cloak_button_is_ignored_while_a_fleet_ops_cloak_engages() {
-    for profile in sta_content::Profile::ALL {
-        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker", 2000);
-        run(&mut sim, &[special(1, c, 0)], 10);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
-        let ev = run(&mut sim, &[], 30);
-        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}: the engage goes on");
-        assert!(!cloak_events(&ev).contains(&(1, false)), "{profile:?}");
-    }
 }
 
 #[test]
@@ -720,36 +690,10 @@ fn a_red_crew_stretches_the_recloak_wait_only_under_the_crew_delay_switch() {
 
 #[test]
 fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
+    use crate::snapshot::chain;
     let (mut live, c, _, _) = scene_in(sta_content::Profile::Sta2Classic, "fx_cloaker_plain", 2000);
     run(&mut live, &[cloak(1, c, true)], 40);
-    let mut bytes = live.snapshot();
-    bytes.truncate(bytes.len() - crate::fingerprint::LEN);
-    // The development format's mining shots, mining difficulty, invalid-target marks, probe torpedoes,
-    // enemy-of-all flags, last-special beneficial flags, kept replacement weapon orders and flights
-    // of warping-in replacement results are last (eight empty lists), after the build-time modifier
-    // (one byte, 100), then the match's map depth (one byte, the normal one), and the computer
-    // players' build-time and cost handicaps (two empty lists) are the very last.
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(1));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(0));
-    assert_eq!(bytes.pop(), Some(100));
-    // The development format's special energy maximums, resource node flags and script-written
-    // objects, the crew trade tally, the craft-system fields, the seen nodes and the draw scales and seat
-    // colours, the remembered drop-off stations, the resource plans, the script's game speed, the invincible flags, the converted Mine attacks, freight motions and `HardpointShift` nodes come before it (seventeen empty records), the format-127 mine arrays before them (an empty list), the format-126
-    // attitudes before those (an empty list), the format-125 aim nodes before those (an empty
-    // list), the format-123 hit locations before those (two empty lists), the format-122 section
-    // before those: no pending request and no timer, two empty lists.
-    assert_eq!(bytes[bytes.len() - 24..], [0; 24]);
-    bytes.truncate(bytes.len() - 24);
-    bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
+    let bytes = chain::legacy(&live.snapshot(), chain::FLEET_CLOAK, 121);
     let (restored, recorded) =
         Sim::from_snapshot_with_digest(&bytes, live.content().cloned()).unwrap();
     assert_ne!(recorded, live.digest(), "format 121 omitted both lengths");

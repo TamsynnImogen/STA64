@@ -22,17 +22,25 @@ fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
-/// A build cost times a computer seat's cost handicap, truncated toward zero: the engine
-/// multiplies the whole-number cost by the single-precision factor and truncates the product.
-/// INTERIM: the Fleet Operations 4 and Roots hooks read the cost as an unsigned number, so a
-/// negative cost scaled by a factor other than one comes out as a meaningless amount there; STA64
-/// scales it like a positive one.
-pub(crate) fn handicapped_cost(cost: Fixed, factor: f32) -> Fixed {
-    // Exact in double precision for every cost within the pool bounds: a whole number times a
-    // single-precision factor.
-    let product = cost.to_bits() as f64 / ONE_BITS * f64::from(factor);
+/// A build cost under the match's unit cost modifier `unit` and a computer seat's cost handicap
+/// `handicap`, truncated toward zero: the engine multiplies the two single-precision factors (the
+/// product exact), multiplies the whole-number cost by that and truncates (read from the
+/// executables, static). INTERIM: the Fleet Operations 4 and Roots hooks read the cost as an
+/// unsigned number, so a negative cost scaled by a factor other than one comes out as a
+/// meaningless amount there; STA64 scales it like a positive one.
+pub(crate) fn handicapped_cost(cost: Fixed, unit: f32, handicap: f32) -> Fixed {
+    // The factors' product is exact in double precision; the cost times it is exact for a cost
+    // within the pool bounds and one factor of one, and otherwise rounds once at double
+    // precision where the engine rounds at extended precision (they can part only on a product
+    // within a rounding step of a whole number).
+    let product = cost.to_bits() as f64 / ONE_BITS * (f64::from(unit) * f64::from(handicap));
     let whole = product.trunc().clamp(-(LIMIT as f64), LIMIT as f64) as i64;
     Fixed::from_bits(whole << 32)
+}
+
+/// An authored amount times [`Economy::amount_factor`], in single precision and not truncated.
+pub(crate) fn scaled_amount(amount: Fixed, factor: Option<f32>) -> Fixed {
+    factor.map_or(amount, |m| Fixed::from_f64(f64::from(amount.to_f32() * m)))
 }
 
 /// `cost` per resource id with the seat race's latinum factor and unused resources applied
@@ -94,12 +102,14 @@ impl Economy {
         players
             .filter_map(|player| {
                 let rule = self.seat_rule(player);
-                let factor = self.cost_factor(player).map(f32::to_bits);
-                (rule != SeatRaceRule::default() || factor.is_some()).then(|| crate::view::CostRule {
+                let factor = self.cost_handicap(player).map(f32::to_bits);
+                let unit_cost = self.unit_cost;
+                (rule != SeatRaceRule::default() || factor.is_some() || unit_cost.is_some()).then(|| crate::view::CostRule {
                     player,
                     latinum_scale: rule.latinum_scale,
                     unused: rule.unused.to_vec(),
                     factor,
+                    unit_cost,
                 })
             })
             .collect()
@@ -146,20 +156,47 @@ impl Economy {
         &self.ai_cost
     }
 
-    /// The factor `player`'s team pays its costs with: a computer seat's cost handicap outside a
-    /// scripted mission ([`crate::ai_handicap`]); `None` for one.
-    pub(crate) fn cost_factor(&self, player: PlayerId) -> Option<f32> {
+    /// Sets the match's unit cost modifier ([`crate::ai_handicap::unit_cost`]), at the start or
+    /// from a snapshot.
+    pub(crate) fn set_unit_cost(&mut self, unit: Option<u32>) {
+        self.unit_cost = unit;
+    }
+
+    /// The match's unit cost modifier, `f32` bits, for a snapshot; `None` for one.
+    pub(crate) fn unit_cost(&self) -> Option<u32> {
+        self.unit_cost
+    }
+
+    /// A computer seat's cost handicap outside a scripted mission ([`crate::ai_handicap`]); `None`
+    /// for one.
+    pub(crate) fn cost_handicap(&self, player: PlayerId) -> Option<f32> {
         crate::ai_handicap::factor(&self.ai_cost, player)
     }
 
-    /// `cost` per resource id as `player` pays it for a build ([`Economy::scaled_cost`]), and for a
-    /// computer seat times its cost handicap, truncated to a whole number as the Armada II family's
-    /// build-cost getters return it (read from the executables and hooks, static). Crew and
-    /// officers are not part of `cost` and are never scaled.
+    /// The factors `player`'s team pays its costs with, `(unit cost modifier, handicap)`: `None`
+    /// when both are one.
+    pub(crate) fn cost_factors(&self, player: PlayerId) -> Option<(f32, f32)> {
+        let handicap = self.cost_handicap(player);
+        let unit = self.unit_cost.map(f32::from_bits);
+        (handicap.is_some() || unit.is_some()).then(|| (unit.unwrap_or(1.0), handicap.unwrap_or(1.0)))
+    }
+
+    /// The factor the Fleet Operations hooks scale a unit's authored `destroyed*Cost` and
+    /// `recycle<Resource>` amounts by: the match's unit cost modifier times a computer seat's cost
+    /// handicap, that product rounded to single precision (read from the hooks, static); `None`
+    /// for one.
+    pub(crate) fn amount_factor(&self, player: PlayerId) -> Option<f32> {
+        self.cost_factors(player).map(|(unit, handicap)| unit * handicap)
+    }
+
+    /// `cost` per resource id as `player` pays it for a build ([`Economy::scaled_cost`]), times the
+    /// match's unit cost modifier and a computer seat's cost handicap, truncated to a whole number
+    /// as the Armada II family's build-cost getters return it (read from the executables and hooks,
+    /// static). Crew and officers are not part of `cost` and are never scaled.
     pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let scaled = self.scaled_cost(player, cost);
-        let Some(factor) = self.cost_factor(player) else { return scaled };
-        scaled.into_iter().map(|c| handicapped_cost(c, factor)).collect()
+        let Some((unit, handicap)) = self.cost_factors(player) else { return scaled };
+        scaled.into_iter().map(|c| handicapped_cost(c, unit, handicap)).collect()
     }
 
     /// One scripted team-pool edit. `capacity` is the derived crew capacity
