@@ -1163,6 +1163,69 @@ mod tests {
         }
     }
 
+    /// A `replaceweapon` that starts by itself (`extra`) and makes another craft of its carrier's class.
+    fn self_starting(extra: &mut WeaponDef, delay: Tick, change: impl FnOnce(&mut sta_content::lifecycle::ReplaceOptions)) {
+        use sta_content::lifecycle::{ReplaceClass, ReplaceDef, ReplaceEntry, ReplaceOptions};
+        let mut options = ReplaceOptions { ignore_tech_tree: true, ignore_fleet_cap: true, warp_speed: Fixed::from_int(400), ..Default::default() };
+        change(&mut options);
+        *extra = WeaponDef::new(&extra.odf, "replaceweapon", WeaponKind::Beam);
+        extra.base.special = Some(true);
+        let class = ReplaceClass { odf: "fixture_scout".into(), weight: 1, offset: [Fixed::ZERO; 3] };
+        extra.replace = Some(ReplaceDef { instant: [true, false, false], delay, mode: 2, required_officers: None,
+            entries: vec![ReplaceEntry { condition: Some("fixture_scout".into()), classes: vec![class] }], options });
+    }
+
+    /// Whole ticks, over a save and load each; the craft of player 1 at the end.
+    fn step_saved(sim: &mut Sim, db: &Arc<ContentDb>, ticks: Tick) -> Vec<EntityId> {
+        for _ in 0..ticks {
+            *sim = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(db))).unwrap();
+            sim.step(&[]);
+        }
+        sim.units.iter().filter(|u| u.owner == PlayerId(1)).map(|u| u.id).collect()
+    }
+
+    /// Given by a hit it starts as a built-in one does, keeps its child slots, and goes with its grant.
+    #[test]
+    fn a_granted_replaceweapon_starts_by_itself() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let game = |seconds| {
+                let mut uni = rule(1, &[(9, 1.0, seconds)]);
+                uni.extra_weapon = Some("fixture_extra".into());
+                uni_sim_of(profile, uni, |extra, _| self_starting(extra, HZ / 2, |o| (o.keep_owner, o.concurrent_children, o.cycle) = (true, 2, HZ / 4)))
+            };
+            let (mut sim, db, source, target, ray) = game(3.0);
+            hit(&mut sim, &db, source, target, ray);
+            assert_eq!(step_saved(&mut sim, &db, HZ / 2 - 1), [target], "{profile:?}: not before its delay");
+            assert_eq!(step_saved(&mut sim, &db, 3).len(), 2, "{profile:?}: its first child");
+            let made = step_saved(&mut sim, &db, 2 * HZ);
+            assert_eq!(made.len(), 3, "{profile:?}: a child for each slot, and no more");
+            step_saved(&mut sim, &db, HZ);
+            assert_eq!(statuses(&sim, target), vec![], "{profile:?}: the grant is over");
+            sim.retire(made[2]);
+            assert_eq!(step_saved(&mut sim, &db, HZ).len(), 2, "{profile:?}: and the weapon with it");
+            hit(&mut sim, &db, source, target, ray);
+            assert_eq!(step_saved(&mut sim, &db, 2 * HZ).len(), 4, "{profile:?}: a new weapon has its own slots");
+
+            let (mut sim, db, source, target, ray) = game(0.25);
+            hit(&mut sim, &db, source, target, ray);
+            assert_eq!(step_saved(&mut sim, &db, HZ), [target], "{profile:?}: gone before its delay was over");
+        }
+    }
+
+    /// Without `replacementKeepOwner` it takes the place of its carrier.
+    #[test]
+    fn a_granted_replaceweapon_replaces_its_carrier() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut uni = rule(1, &[(9, 1.0, 3.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni, |extra, _| self_starting(extra, 0, |_| ()));
+            hit(&mut sim, &db, source, target, ray);
+            let left = step_saved(&mut sim, &db, HZ);
+            assert!(left.len() == 1 && left[0] != target, "{profile:?}: {left:?}");
+            assert_eq!(statuses(&sim, left[0]), vec![], "{profile:?}: the weapon is not handed on");
+        }
+    }
+
     /// A longer grant keeps the weapon's place in its delay cycle, and a new one begins at the first delay.
     #[test]
     fn a_granted_cannons_cycle_lasts_as_long_as_its_grant() {
