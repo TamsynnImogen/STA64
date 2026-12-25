@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
-use super::rules::{DyingDrift, WithoutController};
+use super::rules::{DyingDrift, OrdersWithoutController};
 use crate::command::Order;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -251,13 +251,13 @@ impl Sim {
     /// order nothing ever acts on is not kept: no query reads it (the command queries read the
     /// current command, which only the controller sets). Gifts change the owner, not the unit's
     /// orders, and production orders are left as they were (their route through the controller
-    /// is not traced). What each game does with such an object: [`WithoutController`].
+    /// is not traced). What each game does with such an object: [`OrdersWithoutController`].
     pub(crate) fn order_for_the_living(&self, order: &Order, by_script: bool) -> Living {
         let db = self.content.as_deref();
-        let refuses = match db.map_or(WithoutController::TakesOrders, |db| WithoutController::of(db.profile())) {
-            WithoutController::TakesOrders => false,
-            WithoutController::TakesNone => true,
-            WithoutController::TakesOnlyAScriptsCloak => !(by_script && matches!(order, Order::Cloak { .. })),
+        let refuses = match db.map_or(OrdersWithoutController::Taken, |db| OrdersWithoutController::of(db.profile())) {
+            OrdersWithoutController::Taken => false,
+            OrdersWithoutController::Refused => true,
+            OrdersWithoutController::OnlyAScriptsCloak => !(by_script && matches!(order, Order::Cloak { .. })),
         };
         let controlled = refuses
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }

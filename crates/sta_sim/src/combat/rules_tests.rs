@@ -37,10 +37,10 @@ fn each_game_gets_its_transporter() {
 
 #[test]
 fn each_game_gets_its_objects_without_a_controller() {
-    let objects = |rule| games(|p| WithoutController::of(p) == rule);
-    assert_eq!(objects(WithoutController::TakesOrders), [Native]);
-    assert_eq!(objects(WithoutController::TakesNone), [Sta1Classic]);
-    assert_eq!(objects(WithoutController::TakesOnlyAScriptsCloak), ARMADA_2_FAMILY);
+    let objects = |rule| games(|p| OrdersWithoutController::of(p) == rule);
+    assert_eq!(objects(OrdersWithoutController::Taken), [Native]);
+    assert_eq!(objects(OrdersWithoutController::Refused), [Sta1Classic]);
+    assert_eq!(objects(OrdersWithoutController::OnlyAScriptsCloak), ARMADA_2_FAMILY);
 }
 
 #[test]

@@ -228,22 +228,22 @@ pub(crate) fn captured_starbase_shares_its_sight(profile: Profile) -> bool {
     }
 }
 
-/// What an object without a controller (`aiName`) does with an order.
+/// What becomes of an order to an object without a controller (`aiName`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WithoutController {
-    TakesOrders,
-    TakesNone,
+pub(crate) enum OrdersWithoutController {
+    Taken,
+    Refused,
     /// A mission script's cloak writes the object directly.
-    TakesOnlyAScriptsCloak,
+    OnlyAScriptsCloak,
 }
 
-impl WithoutController {
+impl OrdersWithoutController {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             // S
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::TakesOnlyAScriptsCloak,
-            Profile::Sta1Classic => Self::TakesNone, // S; for a script's cloak: ?
-            Profile::Native => Self::TakesOrders, // ours
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::OnlyAScriptsCloak,
+            Profile::Sta1Classic => Self::Refused, // S; for a script's cloak: ?
+            Profile::Native => Self::Taken, // ours
         }
     }
 }
