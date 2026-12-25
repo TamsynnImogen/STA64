@@ -411,14 +411,14 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
     assert_eq!(sim.force_onto_map(id), Some(true));
     let obstacles = sim.obstacles();
     sim.movement.set_waypoints(id, legs.to_vec());
-    let u = sim.units.get_mut(id).unwrap();
-    u.stats.too_close_to_turn = Fixed::from_int(200);
-    assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < u.stats.too_close_to_turn);
     if attacks {
         let enemy = put(&mut sim, "craft", 1, v(2000, 4500));
         sim.weapons.set_attack(id, enemy);
         assert_eq!(sim.weapons.attack_of(id), Some(enemy));
     }
+    let u = sim.units.get_mut(id).unwrap();
+    u.stats.too_close_to_turn = Fixed::from_int(200);
+    assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < u.stats.too_close_to_turn);
     // Clear of the hull (475 from the centre), within the steering margin of it.
     (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(1519, 3000)));
     for _ in 0..1000 {
