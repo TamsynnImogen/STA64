@@ -6,11 +6,16 @@
 //! engine's special-weapon autonomy scores the weapon class with a utility
 //! that is zero unless an enemy hit the craft a moment ago, by the time that
 //! `registerTargetHit = 0` leaves alone (Armada II family: read from the
-//! executable, static; Armada I not read, same rule here). The rule that
-//! consumes the score was not read and is not measured. The AIP data has no
-//! PD instruction. So the rest is STA64's own: a registered enemy hit
-//! ([`SimEvent::enemy_hit`]) -> on if the pool can pay the weapon's cost;
-//! neither such a hit nor an enemy's shot at it for [`QUIET`] ticks -> off.
+//! executable, static; Armada I not read, same rule here). The AIP data has
+//! no PD instruction.
+//!
+//! INTERIM (docs/todo/combat-registered-hits.md): the utility also asks for
+//! more than two allies near, and a computer player's active special ends the
+//! choice, so the original switches PD off only when the energy is empty
+//! (Armada II family: read from the executable, static). Here a registered
+//! enemy hit ([`SimEvent::enemy_hit`]) alone switches it on if the pool can
+//! pay the weapon's cost, and [`QUIET`] ticks with neither such a hit nor an
+//! enemy's shot at the unit switch it off.
 //!
 //! The AI reads the unit's own energy from the view and learns the switch
 //! from `SimEvent::PointDefenceChanged`; it sends `Order::Special` with
