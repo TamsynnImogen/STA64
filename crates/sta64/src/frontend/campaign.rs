@@ -24,7 +24,7 @@
 //!   campaign is complete and what it opened), lost or abandoned (retry, mission list). The
 //!   result is recorded before the screen shows ([`Campaigns::finish`]) and saved.
 //! - **Progress** is [`CampaignProgress::save`]'s text in the platform config directory
-//!   ([`platform::config_dir`]), one file per campaign book (`campaign-<book digest>.txt`),
+//!   ([`crate::shared::user_dirs::config_dir`]), one file per campaign book (`campaign-<book digest>.txt`),
 //!   written atomically after every recorded result and read when the front end starts.
 //!
 //! Regions: [`layout`] (each marked measured or arranged). Nothing here changes
@@ -45,7 +45,6 @@ use crate::ui::shell_layout::StockBox;
 use crate::frontend::screens::{Screen, ScreenRoot};
 use crate::ui::shell_art::ShellButton;
 use crate::media::campaign::MissionMovieLog;
-use crate::platform;
 use crate::shared::i18n::{tr, trf};
 use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, disabled_button, font_role, kit_button, kit_text, list};
@@ -110,7 +109,7 @@ impl ProgressStore {
         ProgressStore { path: Some(dir.join(format!("campaign-{:016x}.txt", book.digest()))) }
     }
 
-    /// In the platform's config directory (`platform::config_dir`); none without one.
+    /// In the platform's config directory (`shared::user_dirs::config_dir`); none without one.
     pub fn platform(book: &CampaignBook) -> ProgressStore {
         crate::shared::user_dirs::config_dir().map_or_else(ProgressStore::none, |d| ProgressStore::in_dir(&d, book))
     }

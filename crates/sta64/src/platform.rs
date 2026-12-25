@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 #[cfg(any(target_os = "android", test))]
 use crate::engine::lifecycle::Lifecycle;
+#[cfg(any(target_os = "android", test))]
 use crate::shared::run::LifecycleGate;
 use crate::shared::user_dirs::data_dir;
 #[cfg(target_os = "android")]
