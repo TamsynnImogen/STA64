@@ -448,7 +448,26 @@ impl Sim {
                     hit = Some((s, c, r + ur + margin, o.shape()));
                 }
             }
-            let Some((_, c, ring, solid)) = hit else { continue };
+            // A craft slow enough for the flight model to end its order within `far` of its target.
+            let halts = model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
+            let on_map = |point: Vec3| volume.is_none_or(|v| !v.check(point, false).outside);
+            let Some((_, c, ring, solid)) = hit else {
+                // A point of the planner is only on the way. In a narrow way it can lie within `far`: a craft at
+                // rest would count it as reached and stand there, so it aims further on along the same bearing.
+                let on = away_from(p, t, far);
+                if halts && on != t && on_map(on) && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real) {
+                    if t == real {
+                        held.push((u.id, real));
+                    }
+                    u.target = Some(on);
+                }
+                continue;
+            };
+            // Whether a station the craft touches stops the first step toward `point` ([`finish_motion`]).
+            let stopped = |point: Vec3| {
+                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / Fixed::from_int(1024), y: p.y, z: p.z + (point.z - p.z) / Fixed::from_int(1024) }, Fixed::ONE);
+                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
+            };
             let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
                 Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far, aim),
@@ -482,13 +501,14 @@ impl Sim {
                             (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin
                         };
                         (legal_target(&volume, p, t, ur, &solids)
-                            || (away && legal_target(&volume, t, t, ur, &solids)))
+                            || (away && legal_target(&volume, t, t, ur, &solids) && !stopped(t)))
                             .then_some(t)
                     })
                     // In a curved gap no straight leg as long as a detour keeps clear of both sides.
                     // Inside the map the craft flies it all the same, as one without a map edge
-                    // does, and separation lets it slide along the side it touches.
-                    .or_else(|| [a, b].into_iter().find(|&point| !volume.check(point, false).outside))
+                    // does, first the way no station it touches stops at once.
+                    .or_else(|| [a, b].into_iter().find(|&point| on_map(point) && !stopped(point)))
+                    .or_else(|| [a, b].into_iter().find(|&point| on_map(point)))
             } else { Some(preferred) };
             // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
@@ -502,11 +522,10 @@ impl Sim {
                 target
             } else {
                 let pushed = away_from(p, target, far);
-                // The pushed point must be as legal as the one it replaces.
-                match volume {
-                    Some(v) if pushed != target && !crate::boundary::contact::legal_target(&v, p, pushed, ur, &solids) => target,
-                    _ => pushed,
-                }
+                // The pushed point must be as legal as the one it replaces, unless the craft would
+                // stand at that one: then being inside the map is enough.
+                let legal = |point: Vec3| volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, point, ur, &solids));
+                if pushed == target || legal(pushed) || (halts && on_map(pushed)) { pushed } else { target }
             };
             u.target = Some(target);
             if t == real {

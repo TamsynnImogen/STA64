@@ -56,6 +56,35 @@ fn straightening_respects_blocked_corners_between_samples() {
     assert_eq!(grid.line_cost(v(135, 15), v(65, 85)), None);
 }
 
+/// A craft on a blocked cell plans from the nearest free one it gets to, not from one behind the gap it is wedged in;
+/// one on a free cell from its own, and one with no such cell from the nearest.
+#[test]
+fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
+    use super::grid::{Grid, Spec};
+    use crate::spatial::{Shape, Solid};
+
+    let build = |solids: Vec<Shape>| {
+        Grid::build(Spec { origin: (0, 0), cell: 50, width: 12, height: 12, default_cost: 100, body: Fixed::from_int(40), solids, hazards: Default::default(), area: None })
+    };
+    let wall = |x0, z0, x1, z1| Solid::Box { min: v(x0, z0), max: v(x1, z1) }.into();
+    // Two thin walls end to end, with a gap narrower than the craft between them; it touches both, and behind it a
+    // block leaves only cells farther off than the first ones beyond the gap.
+    let grid = build(vec![wall(0, 290, 270, 300), wall(330, 290, 600, 300), wall(200, 130, 400, 182)]);
+    let craft = v(305, 250);
+    assert!(!grid.passable(grid.cell_of(craft)));
+    assert!(grid.passable(grid.cell_of(v(325, 375))));
+    let from = grid.centre(grid.entry(craft).unwrap(), Fixed::ZERO);
+    assert_eq!(from, v(175, 225));
+
+    let free = v(75, 75);
+    assert!(grid.passable(grid.cell_of(free)));
+    assert_eq!(grid.entry(free), Some(grid.cell_of(free)));
+
+    // Shut in by walls on every side: the nearest cell, as good as any.
+    let shut = build(vec![wall(240, 240, 360, 250), wall(240, 350, 360, 360), wall(240, 240, 250, 360), wall(350, 240, 360, 360)]);
+    assert!(shut.entry(v(300, 300)).is_some());
+}
+
 /// A `nebula_obj` definition from ODF text, as the content loader makes one.
 pub(super) fn nebula(odf: &str, text: &str) -> UnitDef {
     let text = format!("classLabel = \"nebula_obj\"\nunitName = \"{odf}\"\n{text}");

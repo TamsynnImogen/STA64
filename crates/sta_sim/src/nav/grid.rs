@@ -221,6 +221,20 @@ impl Spec {
         })
     }
 
+    /// Whether a craft at `a` gets to `b` in a straight line without pressing into a solid:
+    /// the body alone counts, less a slack for one that touches the solid it stands at.
+    fn leg_passes(&self, a: Vec3, b: Vec3) -> bool {
+        use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
+        let body = (self.body - Fixed::from_int(2)).max(Fixed::ZERO);
+        let (lo_x, hi_x) = (a.x.to_bits().min(b.x.to_bits()), a.x.to_bits().max(b.x.to_bits()));
+        let (lo_z, hi_z) = (a.z.to_bits().min(b.z.to_bits()), a.z.to_bits().max(b.z.to_bits()));
+        self.solids.iter().all(|s| {
+            // The exact test is for the few solids next to the leg.
+            let (x0, z0, x1, z1) = shape_extent(s, self.reach(s));
+            hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1 || !keeps_clear(a, s, body) || leg_keeps_clear(a, b, s, body)
+        })
+    }
+
     /// The hazard shape's own reach: its radius (spheres) or zero (boxes).
     fn hazard_reach(h: &Hazard) -> Fixed {
         match h.shape {
@@ -538,7 +552,8 @@ impl Grid {
     }
 
     /// The passable cell nearest `p`: its own, else the nearest within three
-    /// cells (distance to `p`, then index). `None`: walled in.
+    /// cells (distance to `p`, then index), one the craft gets to without pressing
+    /// into a solid it stands at before any other. `None`: walled in.
     pub(crate) fn entry(&self, p: Vec3) -> Option<u32> {
         let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
         let own = self.index((ci, cj));
@@ -546,7 +561,7 @@ impl Grid {
             return Some(own);
         }
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
-        let mut best: Option<(i128, u32)> = None;
+        let mut near: Vec<(i128, u32)> = Vec::new();
         for j in (cj - 3).max(0)..=(cj + 3).min(h - 1) {
             for i in (ci - 3).max(0)..=(ci + 3).min(w - 1) {
                 let k = self.index((i, j));
@@ -556,12 +571,12 @@ impl Grid {
                 let (x, z) = self.spec.centre_bits(i, j);
                 let d2 =
                     sq(x as i128 - p.x.to_bits() as i128) + sq(z as i128 - p.z.to_bits() as i128);
-                if best.is_none_or(|b| (d2, k) < b) {
-                    best = Some((d2, k));
-                }
+                near.push((d2, k));
             }
         }
-        best.map(|(_, k)| k)
+        near.sort_unstable();
+        let open = near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y)));
+        open.or(near.first()).map(|&(_, k)| k)
     }
 
     /// The cell of `component` nearest `t`: distance in half cells, then
