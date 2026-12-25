@@ -2,18 +2,14 @@
 //! material adapter. All files and image pixels are synthetic.
 
 use super::*;
-use crate::{
-    app::AppState,
-    clock::AnimClock,
-    render::{
-        appearance::{AppearancePlugin, ModelInstance, ModelNode, ModelPart, PrivateMaterial},
-        model_scene::TeamPart,
-        textures::TextureCache,
-        units::{HullShare, TeamColour},
-    },
-    sim_link::{ContentRes, SimEntity, SimLink},
-    viewer::Mounted,
-};
+use crate::app::AppState;
+use crate::clock::AnimClock;
+use crate::render::appearance::{AppearancePlugin, ModelInstance, ModelNode, ModelPart, PrivateMaterial};
+use crate::render::model_scene::TeamPart;
+use crate::render::textures::TextureCache;
+use crate::render::units::{HullShare, TeamColour};
+use crate::sim_link::{ContentRes, SimEntity, SimLink};
+use crate::shared::mounted::Mounted;
 use sta_assets::model::{Group, Maps, Mesh as SourceMesh, Model, Node, NodeKind, SourceFormat};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId};

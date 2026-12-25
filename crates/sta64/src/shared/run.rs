@@ -48,3 +48,61 @@ pub struct EditorOpen;
 pub fn play_mode(editor: Option<Res<EditorOpen>>) -> bool {
     editor.is_none()
 }
+
+/// The page of the menu that is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuPage {
+    #[default]
+    Main,
+    Options,
+    Diagnostics,
+    /// "Leave this match?"
+    ConfirmExit,
+    /// "Quit to the desktop?"
+    ConfirmQuit,
+}
+
+/// Whether the menu is open and where it is. Always present once the plugin is added; closed
+/// outside a match. Written by `ui::ingame_menu`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InGameMenu {
+    pub open: bool,
+    pub page: MenuPage,
+}
+
+/// Run condition for the map's input systems: the menu is not over the match.
+pub fn menu_closed(menu: Option<Res<InGameMenu>>) -> bool {
+    !menu.is_some_and(|m| m.open)
+}
+
+/// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
+/// Written by `map::hud_toggle`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebugOverlay(pub bool);
+
+/// A campaign mission is running, from its start request to the debrief. Inserted and removed by
+/// `game::mission_host`, together with its own `MissionRun`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissionRunning;
+
+/// The match is a network game. Inserted by `map` with the match's peer (`game::net_match::NetGame`) and removed with
+/// it by `game::net_match`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetGameRunning;
+
+/// The menu scene is open: the ships on the map are the front end's picture, not a match. Inserted and removed by
+/// `frontend::scene`, together with its own `MenuScene`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuSceneOpen;
+
+/// What the match was set up to show from the start. Inserted by `game` with the match's `ActiveMatch` and removed
+/// with it.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchFogLifted {
+    pub fog: bool,
+    pub shroud: bool,
+}
+
+/// A movie plays in a panel of the HUD, or waits for one. Written by `media`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelMovie(pub bool);

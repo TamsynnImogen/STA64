@@ -65,7 +65,7 @@ impl Plugin for ViewerPlugin {
                     input,
                     swing_light,
                     rebuild,
-                    orbit_camera,
+                    orbit_camera.in_set(crate::shared::camera::OrbitCamera),
                     hud,
                     model_scene::animate,
                     crate::render::anim::play_idle,

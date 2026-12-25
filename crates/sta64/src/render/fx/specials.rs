@@ -270,7 +270,7 @@ impl Plugin for SpecialsFxPlugin {
                     .chain()
                     .after(ConstructionSet)
                     .after(crate::render::hulls::HullApply)
-                    .before(crate::ui::hud::ghost::tint_ghost)
+                    .before(crate::render::ghost::tint_ghost)
                     .distributive_run_if(resource_exists::<SimLink>),
             );
     }

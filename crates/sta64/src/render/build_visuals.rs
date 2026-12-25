@@ -15,7 +15,7 @@ use crate::render::construction::{ConstructionEdges, ConstructionPart, Construct
 use crate::render::fx::quad::{self, FxQuadMaterial, Look};
 use crate::render::units::{LocalPlayer, NeedsModel, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, SimEntity, SimLink};
-use crate::ui::hud::ghost::{Ghost, PinnedBlueprint};
+use crate::render::ghost::{Ghost, PinnedBlueprint};
 use crate::shared::team_colours::TeamColours;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,7 +312,7 @@ fn sync_build_visuals(
     local: Res<LocalPlayer>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
-    mission: Option<Res<crate::game::mission_host::MissionRun>>,
+    mission: Option<Res<crate::shared::run::MissionRunning>>,
     mut existing: Query<(
         Entity,
         &BuildVisual,

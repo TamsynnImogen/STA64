@@ -365,13 +365,13 @@ fn sync_cameras(
     mut scene: Query<(&mut Transform, &mut GlobalTransform, &mut Camera), (With<ActionCamera>, Without<ActionSky>)>,
     mut sky: Query<(&mut Transform, &mut GlobalTransform, &mut Camera), (With<ActionSky>, Without<ActionCamera>)>,
     bench: Option<Res<ActionBench>>,
-    menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-    movies: Option<Res<crate::media::Movies>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
+    movie: Option<Res<crate::shared::run::PanelMovie>>,
     (content, a2_state): (Option<Res<ContentRes>>, Option<Res<a2::A2State>>),
 ) {
     // Only while the picture can be seen: a hidden match UI (loading, a cineractive) costs no passes.
     // Not drawn while the in-game menu is over it or a mission clip plays in the panel: nobody sees it.
-    let covered = bench.is_none() && (menu.is_some_and(|m| m.open) || movies.is_some_and(|m| m.panel_busy()));
+    let covered = bench.is_none() && (menu.is_some_and(|m| m.open) || movie.is_some_and(|m| m.0));
     let size = pictures.iter().filter(|(_, v)| v.get() && !covered).map(|(n, _)| n.size()).find(|s| s.x > 0.0 && s.y > 0.0).or(bench.as_ref().map(|b| b.size));
     let (Some(view), Some(size), Ok((main_tf, projection))) = (view, size, main.single()) else {
         // The cameras stay, switched off: showing the picture again costs neither a black frame
@@ -594,12 +594,12 @@ mod tests {
     /// in the movie panel, which shares the window's layout keys, and wakes when the clip is over.
     #[test]
     fn the_cameras_go_quiet_while_a_clip_plays_in_the_panel() {
-        use crate::media::{MovieId, MovieTarget, Movies, PlayMovie};
+        use crate::shared::run::PanelMovie;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<ActionSubject>()
-            .init_resource::<Movies>()
+            .init_resource::<PanelMovie>()
             .insert_resource(ActionView { image: Handle::default() })
             .add_systems(Update, sync_cameras);
         app.world_mut().spawn((Camera3d::default(), Transform::default(), GlobalTransform::default(), Projection::default()));
@@ -622,11 +622,10 @@ mod tests {
         assert_eq!((cams[0].2, cams[0].1.clone()), (true, Some(RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), "the sky camera draws the background layer only");
         assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::layer(GROUND_LAYER))), "the ground camera draws the fog and shroud layers only (no grid)");
         assert_eq!(cams[2].1, None, "the scene camera draws the default layer: never the ground layers");
-        let target = MovieTarget::Panel(Handle::default());
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: String::new(), target, skippable: false, plays: 1 });
+        app.insert_resource(PanelMovie(true));
         app.update();
         assert_eq!(active(&mut app), [false, false, false], "a clip in the panel: quiet");
-        app.world_mut().resource_mut::<Movies>().stop_for_test();
+        app.insert_resource(PanelMovie(false));
         app.update();
         assert_eq!(active(&mut app), [true, true, true], "the clip is over: the picture runs again");
     }

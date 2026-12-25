@@ -111,7 +111,7 @@ pub(super) fn load_art(
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (content, race, tables): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::game::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
+    (content, race, tables): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
 ) {
     let on = wanted(profile.as_deref());
     let bracket_for = roots_look(profile.as_deref(), content.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));

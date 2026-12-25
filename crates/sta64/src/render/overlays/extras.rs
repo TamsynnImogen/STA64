@@ -34,7 +34,7 @@ use bevy::ui::UiScale;
 use sta_sim::EntityId;
 
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry, readout};
-use crate::input::hover::HoverReadout;
+use super::hover_readout::HoverReadout;
 use crate::shared::selection::ControlGroups;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};

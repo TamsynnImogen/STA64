@@ -460,7 +460,7 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
             .insert_resource(crate::shared::mounted::Mounted(vfs.clone()))
             .insert_resource(crate::render::sprites::SpriteTables(sprites.clone()))
             .insert_resource(crate::sim_link::ContentRes(Arc::new(db)))
-            .insert_resource(crate::game::LocalRace { name: race.clone(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None })
+            .insert_resource(crate::shared::local_player::LocalRace { name: race.clone(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None })
             .init_resource::<SimEntities>()
             .insert_resource(Selection(if hovered { vec![] } else { vec![UNIT] }))
             .insert_resource(super::HoveredUnit(hovered.then_some(UNIT)))

@@ -581,10 +581,14 @@ fn leaving_a_match_removes_blueprints_ship_hulls_and_sparks_without_a_link() {
         3
     );
     // This is the real front-end transition: SimLink is removed before the
-    // map's match-entity sweep, so per-tick production systems cannot clean up.
+    // map's match-entity sweep (`map::clear_match`), so per-tick production systems cannot clean up.
     app.world_mut().remove_resource::<SimLink>();
     app.world_mut()
-        .run_system_once(crate::map::clear_match)
+        .run_system_once(|mut commands: Commands, match_entities: Query<Entity, Or<(With<crate::shared::match_markers::MatchEntity>, With<FromView>)>>| {
+            for entity in &match_entities {
+                commands.entity(entity).despawn();
+            }
+        })
         .unwrap();
     app.world_mut().flush();
     assert!(roots(&mut app).is_empty());

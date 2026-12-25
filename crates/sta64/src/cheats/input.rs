@@ -55,6 +55,9 @@ impl Plugin for CheatInputPlugin {
             .add_message::<KeyboardInput>()
             .add_message::<CheatSubmitted>()
             .add_message::<crate::sim_link::SimMsg>()
+            // The renderer's own keys, which know nothing of this box.
+            .configure_sets(Update, crate::app::InputStep::Reveal.run_if(game_input_free))
+            .configure_sets(Update, crate::render::map_grid::GridKey.run_if(game_input_free))
             .add_systems(PreUpdate, handle_input.after(InputSystems))
             .add_systems(Update, (script_prompt.before_weak(crate::app::InputStep::Drag), sync_overlay).chain());
     }

@@ -29,7 +29,7 @@ use sta_sim::{PlayerId, UnitView};
 
 use bevy::prelude::*;
 
-use crate::input::hover::HoverReadout;
+use super::hover_readout::HoverReadout;
 use crate::shared::mounted::Mounted;
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use crate::sim_link::ContentRes;

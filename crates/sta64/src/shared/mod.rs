@@ -8,10 +8,13 @@
 
 pub mod adapter;
 pub mod camera;
+pub(crate) mod craft_names;
 pub mod i18n;
+pub mod instance_names;
 pub mod keys;
 pub mod launch_options;
 pub mod local_player;
+pub(crate) mod map_objects;
 pub mod match_markers;
 pub(crate) mod mcp_seat;
 pub mod mounted;

@@ -16,9 +16,11 @@ use sta_sim::{ContentKey, Vec3 as SimVec3};
 use super::model::HudFeed;
 use super::{Armed, HudState, ground_point};
 use crate::input::orders::Aim;
-use crate::render::hulls::{HullMaterial, HullSource};
-use crate::render::team_colour_option::PlainLook;
 use crate::render::units::{NeedsModel, TeamColour, to_bevy};
+
+// Temporary, until INT-11: moved to `render/ghost.rs` (ADR 0016 K3, K5).
+pub(crate) use crate::render::ghost::PinnedBlueprint;
+pub use crate::render::ghost::{BLOCKED, CLEAR, FootprintGrid, Ghost, PINNED, tint_ghost};
 
 /// Live placement inputs outside WorldView; no simulation state is copied into
 /// the HUD feed or persisted by this presentation adapter.
@@ -74,41 +76,6 @@ impl PlacementInputs<'_, '_> {
 /// map loads, from the same bounds the sim was given.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
 pub struct PlacementBounds(pub Option<(SimVec3, SimVec3)>);
-
-/// Tint of a ghost over a clear site.
-pub const CLEAR: Color = Color::srgba(0.35, 1.0, 0.4, 0.75);
-/// Tint of a ghost over a blocked site.
-pub const BLOCKED: Color = Color::srgba(1.0, 0.25, 0.2, 0.75);
-
-/// Placed stations awaiting the start of construction appear as faint blueprints.
-pub const PINNED: Color = Color::srgba(0.35, 1.0, 0.4, 0.15);
-
-/// A station blueprint owned by the construction renderer, not the cursor.
-#[derive(Component, Debug)]
-pub(crate) struct PinnedBlueprint;
-
-/// The ghost entity; `status` is whether the site under the cursor is clear.
-#[derive(Component, Debug)]
-pub struct Ghost {
-    pub def: ContentKey,
-    pub status: Option<Result<(), SiteError>>,
-    painted: Option<Result<(), SiteError>>,
-    own: Vec<(Entity, Handle<StandardMaterial>)>,
-}
-
-impl Ghost {
-    pub(crate) fn pinned(def: ContentKey) -> Self {
-        Self {
-            def,
-            status: Some(Ok(())),
-            painted: None,
-            own: Vec::new(),
-        }
-    }
-}
-
-#[derive(Component)]
-pub struct FootprintGrid;
 
 /// Existing objects/regions have a neutral overlay; placement legality keeps
 /// its green/red colours on the proposed station itself.
@@ -334,24 +301,6 @@ pub fn affordable(feed: &HudFeed, armed: &Armed) -> bool {
         && !sta_sim::production::afford::crew_short(db, def, p.crew)
 }
 
-fn paint(color: Color) -> impl Fn(&mut StandardMaterial) {
-    move |m| {
-        // A dark diffuse map or its cut-out alpha must not attenuate the
-        // blueprint. These changes are made only to the ghost's material copy.
-        m.base_color_texture = None;
-        m.normal_map_texture = None;
-        m.metallic_roughness_texture = None;
-        m.occlusion_texture = None;
-        m.emissive_texture = None;
-        m.base_color = color;
-        m.alpha_mode = AlphaMode::Blend;
-        m.unlit = true;
-        m.emissive = LinearRgba::BLACK;
-        m.metallic = 0.0;
-        m.reflectance = 0.0;
-        m.perceptual_roughness = 1.0;
-    }
-}
 
 /// Keep one ghost while a placement is armed: spawn it, move it to the
 /// cursor, set its status, remove it when the placement ends.
@@ -413,12 +362,7 @@ pub fn update_ghost(
     if !have {
         commands.spawn((
             Name::new("building ghost"),
-            Ghost {
-                def: armed.what,
-                status: None,
-                painted: None,
-                own: Vec::new(),
-            },
+            Ghost::new(armed.what, None),
             NeedsModel(armed.what),
             TeamColour(Color::WHITE),
             // Faces the way the finished building will (heading +z).
@@ -428,80 +372,6 @@ pub fn update_ghost(
     }
 }
 
-/// Give the ghost's model translucent materials of its own (the model's parts
-/// share theirs with real units) and keep them tinted by the site's status.
-#[allow(clippy::too_many_arguments)]
-pub fn tint_ghost(
-    mut commands: Commands,
-    mut ghosts: Query<(Entity, &mut Ghost, Option<&PinnedBlueprint>)>,
-    children: Query<&Children>,
-    handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    hull_sources: Query<&HullSource>,
-    footprints: Query<(), With<FootprintGrid>>,
-    assets: Option<ResMut<Assets<StandardMaterial>>>,
-    sprites: crate::render::sprites::material::SpriteDemotion,
-) {
-    let Some(mut assets) = assets else { return };
-    for (root, mut g, pinned) in &mut ghosts {
-        let Some(status) = g.status else { continue };
-        let mut new_parts = false;
-        for d in children.iter_descendants(root) {
-            if footprints.get(d).is_ok() {
-                continue;
-            }
-            if let Some((_, own)) = g.own.iter().find(|(entity, _)| *entity == d) {
-                if hull_sources.get(d).is_ok() {
-                    commands
-                        .entity(d)
-                        .remove::<HullSource>()
-                        .remove::<MeshMaterial3d<HullMaterial>>()
-                        .insert(MeshMaterial3d(own.clone()));
-                }
-                continue;
-            }
-            // A sprite node on its shared look (ADR 0009 S4): its copy is the private material its
-            // own would be now, painted below with the rest.
-            if let Some(own) = sprites.demote(&mut commands, &mut assets, d) {
-                g.own.push((d, own));
-                new_parts = true;
-                continue;
-            }
-            let source = hull_sources.get(d).ok().map(|h| h.source.clone());
-            let original = source
-                .or_else(|| handles.get(d).ok().map(|h| h.0.clone()));
-            let Some(copy) = original.and_then(|h| assets.get(&h).cloned()) else {
-                continue;
-            };
-            let own = assets.add(copy);
-            // The status colour is not a team colour: the Team Colors option leaves the copy alone.
-            commands
-                .entity(d)
-                .remove::<(HullSource, MeshMaterial3d<HullMaterial>, PlainLook)>()
-                .insert(MeshMaterial3d(own.clone()));
-            g.own.push((d, own));
-            new_parts = true;
-        }
-        if g.painted == Some(status) && !new_parts && !g.own.is_empty() {
-            continue;
-        }
-        let color = if pinned.is_some() {
-            PINNED
-        } else if status.is_ok() {
-            CLEAR
-        } else {
-            BLOCKED
-        };
-        let apply = paint(color);
-        for (_, h) in &g.own {
-            if let Some(mut m) = assets.get_mut(h) {
-                apply(&mut m);
-            }
-        }
-        if !g.own.is_empty() {
-            g.painted = Some(status);
-        }
-    }
-}
 
 /// Why a click on a blocked site is refused, as the notice says it.
 pub fn refusal(e: SiteError) -> &'static str {
@@ -567,12 +437,7 @@ mod tests {
         world.insert_resource(Assets::<StandardMaterial>::default());
         let root = world
             .spawn((
-                Ghost {
-                    def,
-                    status: Some(Ok(())),
-                    painted: None,
-                    own: Vec::new(),
-                },
+                Ghost::new(def, Some(Ok(()))),
                 Transform::from_xyz(42.0, 0.0, 7.0),
                 Visibility::Inherited,
             ))
@@ -727,7 +592,7 @@ mod tests {
             let source = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
             let part = app.world_mut().spawn((MeshMaterial3d(source), PlainLook { colour: Some(Color::WHITE), ..default() })).id();
             app.world_mut()
-                .spawn(Ghost { def: ContentKey::NONE, status: Some(Err(SiteError::Blocked)), painted: None, own: Vec::new() })
+                .spawn(Ghost::new(ContentKey::NONE, Some(Err(SiteError::Blocked))))
                 .add_child(part);
             for _ in 0..4 {
                 app.update();
@@ -761,12 +626,7 @@ mod tests {
             ))
             .id();
         let root = world
-            .spawn(Ghost {
-                def: ContentKey::NONE,
-                status: Some(Ok(())),
-                painted: None,
-                own: Vec::new(),
-            })
+            .spawn(Ghost::new(ContentKey::NONE, Some(Ok(()))))
             .add_children(&[child, converted])
             .id();
         world.run_system_once(tint_ghost).unwrap();
@@ -917,12 +777,7 @@ mod tests {
         world.insert_resource(state);
         let ghost = world
             .spawn((
-                Ghost {
-                    def: what,
-                    status: None,
-                    painted: None,
-                    own: Vec::new(),
-                },
+                Ghost::new(what, None),
                 Transform::default(),
                 Visibility::Hidden,
             ))

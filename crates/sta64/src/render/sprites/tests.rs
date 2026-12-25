@@ -6,7 +6,7 @@ use super::material::{self, SpriteMaterial, SpriteSlots, SpriteState};
 use super::*;
 use crate::clock::{AnimClock, ClockMode};
 use crate::render::fx::specials::{UnitFade, apply_fade};
-use crate::ui::hud::ghost::{Ghost, tint_ghost};
+use crate::render::ghost::{Ghost, tint_ghost};
 use bevy::mesh::MeshTag;
 use bevy::render::storage::ShaderBuffer;
 use sta_assets::a2fmt::spr::SpriteTable;

@@ -11,11 +11,9 @@ use super::{
     textures::LoaderParams,
     units::{HullShare, TeamColour},
 };
-use crate::{
-    app::GameSet,
-    sim_link::{SimEntity, SimLink},
-    viewer::Mounted,
-};
+use crate::app::GameSet;
+use crate::sim_link::{SimEntity, SimLink};
+use crate::shared::mounted::Mounted;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use policy::{AppearancePolicy, SubsystemKind};

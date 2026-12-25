@@ -25,6 +25,7 @@
 use crate::render::cull::{CullParams, CullStats, ScriptView};
 use crate::render::lod_switch::{self, Class, Representation, SwitchParams};
 use crate::render::units::{FromView, MarkColour, NeedsModel, SelectRadius, TeamColour, UnitOwner};
+use crate::shared::run::MenuSceneOpen;
 use crate::sim_link::{Selection, SimEntity, SimLink};
 use sta_sim::EntityId;
 use bevy::asset::RenderAssetUsages;
@@ -317,7 +318,7 @@ impl Plugin for StrategicPlugin {
 /// The map grid and the symbols belong to the match's map view. The front end's menu scene draws
 /// its ships as models from a camera that also satisfies [`crate::shared::camera::MainCamera`], so the
 /// systems that make or draw symbols skip it, and `update` clears the handoff while it is open.
-fn in_match(menu: Option<Res<crate::frontend::scene::MenuScene>>) -> bool {
+fn in_match(menu: Option<Res<MenuSceneOpen>>) -> bool {
     menu.is_none()
 }
 
@@ -418,7 +419,7 @@ fn toggle(
     mut mode: ResMut<Mode>,
     patrol: Option<Res<crate::shared::selection::PatrolPick>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
-    path: Option<Res<crate::input::where_point::WaypointPath>>,
+    path: Option<Res<crate::shared::selection::WaypointPath>>,
     mut press: Local<Option<bool>>,
 ) {
     // Tab is also the waypoint key: it cycles the icons when it is let go, unless it laid patrol waypoints (that
@@ -536,10 +537,10 @@ fn update(
     limits: crate::render::cull::ViewLimits,
     switch: Res<SwitchParams>,
     mut stats: ResMut<CullStats>,
-    menu: Option<Res<crate::frontend::scene::MenuScene>>,
+    menu: Option<Res<MenuSceneOpen>>,
     (cine, tactical, composite, settings): (
         Option<Res<crate::shared::run::CineractiveState>>,
-        Option<Res<crate::input::camera_tactical::TacticalView>>,
+        Option<Res<crate::shared::camera::TacticalView>>,
         Query<Entity, With<crate::render::render_scale::CompositeCamera>>,
         Option<Res<crate::shared::settings::Settings>>,
     ),
@@ -551,7 +552,7 @@ fn update(
     // that cull by distance the object culling distance), nothing past them. The player's Tab
     // choice comes back with the cutscene's end.
     let cutscene = crate::shared::run::cutscene_running(cine);
-    let models = cutscene || !crate::input::camera_tactical::overview_active(tactical);
+    let models = cutscene || !crate::shared::camera::overview_active(tactical);
     let mode = effective_mode(*mode, icons_enabled(settings.as_deref()), models);
     let mode = &mode;
     // The script's distances replace the file's; the map symbols take over from the model a
@@ -1126,7 +1127,7 @@ mod view_tests {
     fn tab_cycles_the_icons_on_release_unless_it_laid_waypoints() {
         let us = [unit(1, 1, 0.0, 0.0, 0.0)];
         let mut app = rig(&world(&us), None, 300.0);
-        app.init_resource::<crate::input::where_point::WaypointPath>();
+        app.init_resource::<crate::shared::selection::WaypointPath>();
         app.update();
         let tab = |app: &mut App, down: bool| {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -1143,12 +1144,12 @@ mod view_tests {
         assert_ne!(after, before, "the release cycles the mode");
         tab(&mut app, true);
         app.update();
-        app.world_mut().resource_mut::<crate::input::where_point::WaypointPath>().laid = true;
+        app.world_mut().resource_mut::<crate::shared::selection::WaypointPath>().laid = true;
         tab(&mut app, false);
         app.update();
         assert_eq!(*app.world().resource::<Mode>(), after, "a release that laid waypoints keeps the mode");
         // A press another handler took (the editor clears Tab's press for its Back key): its release keeps the mode.
-        app.world_mut().resource_mut::<crate::input::where_point::WaypointPath>().laid = false;
+        app.world_mut().resource_mut::<crate::shared::selection::WaypointPath>().laid = false;
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keys.clear();
@@ -1339,24 +1340,26 @@ mod view_tests {
     }
 
     /// The front end's menu scene is a model view: no grid, no symbols, no handoff, however far
-    /// out its camera is; the match's map view (no `MenuScene`) has them again.
+    /// out its camera is; the match's map view (no `MenuSceneOpen`) has them again.
     #[test]
     fn the_menu_scene_has_no_grid_symbols_or_handoff() {
-        use crate::frontend::scene::{MenuMap, MenuSceneConfig, MenuSceneCorePlugin};
+        let link = |text: &str| {
+            let db = sta_content::ContentDb::builder().build().unwrap();
+            SimLink::new(Box::new(ScriptedSource::from_json5(text, &db).unwrap()), Box::new(LocalRouter::new()), PlayerId(1))
+        };
         let mut app = rig(&world(&[unit(1, 1, 0.0, 0.0, 0.0)]), None, 6000.0);
         app.update();
         app.update();
         assert!(view(&app).active, "the match view shows its grid this far out");
         let icons = |app: &mut App| app.world_mut().query::<&Icon>().iter(app.world()).count();
+        let ships = |app: &mut App| app.world_mut().query::<&SimEntity>().iter(app.world()).count();
         assert!(icons(&mut app) > 0);
-        // Open the menu scene: its sim replaces the match's, and the old icons go with the units.
-        app.insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 0))
-            .add_plugins(MenuSceneCorePlugin)
-            .insert_resource(MenuSceneConfig::new(std::sync::Arc::new(sta_content::fake::db()), MenuMap::builtin(), sta_content::fake::two_bases()));
+        // The menu scene opens: its sim replaces the match's.
+        app.insert_resource(MenuSceneOpen).insert_resource(link(&world(&[unit(2, 1, 0.0, 0.0, 0.0), unit(3, 1, 9.0, 0.0, 0.0)])));
         for _ in 0..4 {
             app.update();
         }
-        assert!(app.world().contains_resource::<crate::frontend::scene::MenuScene>());
+        assert_eq!(ships(&mut app), 2, "the scene's ships are there");
         assert!(!view(&app).active, "no grid behind the menu");
         assert!(view(&app).icons.is_empty() && view(&app).bars.is_empty());
         // Icons that existed before the scene opened are the match's; the scene adds none.
@@ -1368,11 +1371,10 @@ mod view_tests {
         let mut hidden = app.world_mut().query_filtered::<&Visibility, With<SimEntity>>();
         assert!(hidden.iter(app.world()).all(|v| *v != Visibility::Hidden), "no ship is swapped for a symbol");
         // Back to a match.
-        app.world_mut().remove_resource::<MenuSceneConfig>();
+        app.world_mut().remove_resource::<MenuSceneOpen>();
         for _ in 0..3 {
             app.update();
         }
-        assert!(!app.world().contains_resource::<crate::frontend::scene::MenuScene>());
         assert!(view(&app).active, "the match view has its grid again");
     }
 }

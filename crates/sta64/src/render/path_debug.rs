@@ -27,7 +27,7 @@ use sta_sim::path_debug::{MovingDecision, PathDebug, PlannerHazard};
 use sta_sim::spatial::{Ellipse, Shape, Solid};
 use sta_sim::{EntityId, Vec3 as SimVec3};
 
-use crate::map::DebugOverlay;
+use crate::shared::run::DebugOverlay;
 use crate::sim_link::{Selection, SimLink};
 
 /// The most selected craft worked out at once.

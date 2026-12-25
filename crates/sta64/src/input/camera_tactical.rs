@@ -22,8 +22,10 @@ use crate::render::units::{LocalPlayer, to_bevy};
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::viewer::Orbit;
 
-// The tactical camera's default pitch is this fraction of a right angle (read from the executable, static).
-const DEFAULT_PITCH: f32 = 0.275 * std::f32::consts::FRAC_PI_2;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub(crate) use crate::shared::camera::{TacticalView, overview_active};
+use crate::shared::camera::{DEFAULT_TACTICAL_PITCH, FocusBounds, TacticalFraming as Framing, TacticalShot as Shot};
+
 
 #[derive(Clone, Copy)]
 pub(crate) struct TacticalConfig {
@@ -43,77 +45,13 @@ impl TacticalConfig {
     }
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct TacticalView {
-    shot: Option<Shot>,
-    framing: Option<Framing>,
-    toggle_requested: bool,
-}
 
-impl TacticalView {
-    pub(crate) fn is_active(&self) -> bool {
-        self.shot.is_some()
-    }
 
-    pub(crate) fn request_toggle(&mut self) {
-        self.toggle_requested = true;
-    }
 
-    /// Whether a swap was requested since the last call (the tests' read of the request).
-    #[cfg(test)]
-    pub(crate) fn take_toggle_request(&mut self) -> bool {
-        std::mem::take(&mut self.toggle_requested)
-    }
-
-    /// A view with the tactical camera on at the origin (the tests' stand-in for the player's switch).
-    #[cfg(test)]
-    pub(crate) fn active_for_test() -> Self {
-        let framing = Framing { yaw: 0.0, pitch: DEFAULT_PITCH, zoom: 10.0 };
-        Self { shot: Some(Shot::enter(Vec3::ZERO, framing)), framing: Some(framing), toggle_requested: false }
-    }
-}
-
-pub(crate) fn overview_active(view: Option<Res<TacticalView>>) -> bool {
-    !view.is_some_and(|view| view.is_active())
-}
-
-#[derive(Clone, Copy)]
-struct Framing {
-    yaw: f32,
-    pitch: f32,
-    zoom: f32,
-}
-
-struct Shot {
-    focus: Vec3,
-    subject: Option<EntityId>,
-    framing: Framing,
-}
-
-impl Shot {
-    fn enter(focus: Vec3, framing: Framing) -> Self {
-        Self {
-            focus,
-            subject: None,
-            framing,
-        }
-    }
-
-    fn aim(&mut self, unit: Option<&UnitView>, point: Vec3) {
-        self.focus = unit.map_or(point, |u| to_bevy(u.pos.to_f32()));
-        self.subject = unit.map(|u| u.id);
-    }
-
-    fn pose(&self) -> Pose {
-        // The tactical camera's pose takes yaw, pitch and zoom, and scales zoom by 100
-        // (read from the executable, static).
-        Pose {
-            focus: self.focus,
-            yaw: self.framing.yaw,
-            pitch: self.framing.pitch,
-            dist: self.framing.zoom * 100.0,
-        }
-    }
+/// Turn the shot to `unit`, or to `point` where there is none.
+fn aim(shot: &mut Shot, unit: Option<&UnitView>, point: Vec3) {
+    shot.focus = unit.map_or(point, |u| to_bevy(u.pos.to_f32()));
+    shot.subject = unit.map(|u| u.id);
 }
 
 fn visible(view: &WorldView, player: Option<PlayerId>, id: EntityId) -> bool {
@@ -209,7 +147,7 @@ impl TacticalInput<'_> {
         })
     }
 
-    fn place(&self, shot: &mut Shot, transform: &mut Transform, limits: &CameraLimits) {
+    fn place(&self, shot: &mut Shot, transform: &mut Transform, bounds: &FocusBounds) {
         let dt = self.time.delta_secs().min(0.1);
         let side =
             f32::from(self.held(KeyCode::ArrowRight)) - f32::from(self.held(KeyCode::ArrowLeft));
@@ -223,7 +161,7 @@ impl TacticalInput<'_> {
             let yaw = Quat::from_rotation_y(shot.framing.yaw);
             let movement = yaw * Vec3::new(side, 0.0, -fore);
             shot.focus =
-                limits.clamp_focus(shot.focus + movement * shot.pose().dist.max(50.0) * 0.8 * dt);
+                bounds.clamp(shot.focus + movement * shot.pose().dist.max(50.0) * 0.8 * dt);
         }
         if self
             .buttons
@@ -253,7 +191,7 @@ impl TacticalInput<'_> {
 pub(crate) fn update(
     mut mode: ResMut<TacticalView>,
     input: TacticalInput,
-    limits: Res<CameraLimits>,
+    (limits, bounds): (Res<CameraLimits>, Res<FocusBounds>),
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
@@ -276,7 +214,7 @@ pub(crate) fn update(
         .read()
         .filter_map(crate::ui::radar::camera_point)
         .last()
-        .map(|p| limits.clamp_focus(Vec3::new(p.x, 0.0, -p.y)));
+        .map(|p| bounds.clamp(Vec3::new(p.x, 0.0, -p.y)));
     let requested_focus = focus_events.read().last().map(|msg| msg.0).or(radar_focus);
     let clicked = std::mem::take(&mut mode.toggle_requested);
     let (Some(link), Some(db), Ok((mut orbit, mut transform))) =
@@ -298,7 +236,7 @@ pub(crate) fn update(
     if clicked || input.toggle(db.0.profile()) {
         if let Some(shot) = mode.shot.take() {
             mode.framing = Some(shot.framing);
-            let focus = limits.clamp_focus(shot.focus);
+            let focus = bounds.clamp(shot.focus);
             orbit.focus.x = focus.x;
             orbit.focus.z = focus.z;
             return;
@@ -307,14 +245,14 @@ pub(crate) fn update(
         let nearest = nearest(view, &db.0, player, point, config.snap);
         let framing = mode.framing.unwrap_or_else(|| Framing {
             yaw: nearest.map_or(orbit.yaw, behind),
-            pitch: DEFAULT_PITCH,
+            pitch: DEFAULT_TACTICAL_PITCH,
             zoom: config.zoom,
         });
         let mut shot = Shot::enter(point, framing);
-        shot.aim(nearest, point);
+        aim(&mut shot, nearest, point);
         mode.shot = Some(shot);
     } else if let (Some(shot), Some(point)) = (mode.shot.as_mut(), requested_focus) {
-        shot.aim(nearest(view, &db.0, player, point, config.snap), point);
+        aim(shot, nearest(view, &db.0, player, point, config.snap), point);
     }
     let Some(shot) = mode.shot.as_mut() else {
         return;
@@ -336,12 +274,12 @@ pub(crate) fn update(
         && input.pressed(KeyCode::KeyV)
     {
         shot.framing.zoom = config.zoom;
-        shot.framing.pitch = DEFAULT_PITCH;
+        shot.framing.pitch = DEFAULT_TACTICAL_PITCH;
         if let Some(u) = shot.subject.and_then(|id| view.unit(id)) {
             shot.framing.yaw = behind(u);
         }
     }
-    input.place(shot, &mut transform, &limits);
+    input.place(shot, &mut transform, &bounds);
 }
 
 #[cfg(test)]
@@ -383,6 +321,7 @@ mod tests {
             .insert_resource(ContentRes(std::sync::Arc::new(db)))
             .insert_resource(LocalPlayer(Some(PlayerId(0))))
             .insert_resource(CameraLimits::from_cfg(None))
+            .init_resource::<FocusBounds>()
             .init_resource::<TacticalView>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()

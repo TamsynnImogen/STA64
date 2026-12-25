@@ -151,6 +151,7 @@ fn build_match(mut commands: Commands, active: Res<ActiveMatch>, mut browser: Re
             let (link, game) = link(nm, &side.setup, side.sim, &data.races, side.controllers, &net.options()).expect("the peer");
             commands.insert_resource(link);
             commands.insert_resource(game);
+            commands.insert_resource(crate::shared::run::NetGameRunning);
             commands.insert_resource(local);
             commands.insert_resource(crate::sim_link::ContentRes(data.content.clone()));
         }

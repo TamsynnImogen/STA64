@@ -41,7 +41,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use sta_core::EntityId;
 
-use crate::game::mission_host::MissionRun;
+use crate::shared::run::MissionRunning;
 use crate::shared::camera::MainCamera;
 use crate::render::appearance::ModelPart;
 use crate::render::cull::{CullParams, ScriptView};
@@ -122,7 +122,7 @@ fn within_draw_distance(limits: &CullParams, distance: f32, profile: sta_content
 pub(crate) fn update(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    mission: Option<Res<MissionRun>>,
+    mission: Option<Res<MissionRunning>>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<MapTeamColours>>,
     map: Res<SimEntities>,

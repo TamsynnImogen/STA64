@@ -27,7 +27,7 @@ use sta_sim::appearance::SystemAppearance;
 
 use super::readout::RowArt;
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry};
-use crate::input::hover::HoverReadout;
+use super::hover_readout::HoverReadout;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};

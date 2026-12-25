@@ -55,6 +55,7 @@ use bevy::ui::FocusPolicy;
 use bevy::window::PrimaryWindow;
 
 use crate::app::GameSet;
+use crate::shared::run::PanelMovie;
 use crate::audio::{Mixer, Volumes};
 use crate::sim_link::Bus;
 use crate::viewer::Mounted;
@@ -296,7 +297,8 @@ impl Plugin for MediaPlugin {
             .add_plugins(campaign::CampaignMoviesPlugin)
             .init_resource::<Movies>()
             .init_resource::<MovieIds>()
-            .add_systems(OnEnter(crate::app::AppState::FrontEnd), stop_panel_movies)
+            .init_resource::<PanelMovie>()
+            .add_systems(OnEnter(crate::app::AppState::FrontEnd), (stop_panel_movies, share_panel_movie).chain())
             .add_systems(PreUpdate, skip_keys.after(InputSystems))
             .add_systems(
                 Update,
@@ -306,6 +308,7 @@ impl Plugin for MediaPlugin {
                     // A save asked for in the frame a movie starts is still made.
                     intake.after_weak(crate::app::UiStep::SavePath),
                     drive,
+                    share_panel_movie,
                     fit_overlays,
                     // A fullscreen movie mutes the music after the settings gave it its volume, not before.
                     duck_music.after_weak(crate::ui::ingame_menu::apply_volumes),
@@ -392,6 +395,11 @@ fn skip_keys(
             }
         }
     }
+}
+
+/// Tell the action view whether a movie has its panel.
+fn share_panel_movie(movies: Res<Movies>, mut panel: ResMut<PanelMovie>) {
+    panel.set_if_neq(PanelMovie(movies.panel_busy()));
 }
 
 /// The match is over (the front end is entered): a panel movie of it must not play on in the menus

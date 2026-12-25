@@ -10,7 +10,7 @@
 //!   [`SimLink::set_fog_lifted`], which shows the client every unit. The sim's own views, the
 //!   controllers (AI and mission scripts), the replay log, snapshots, digests and captures never see
 //!   it, so a revealed game plays and records exactly as an unrevealed one.
-//! - Refused in a network game (a [`NetGame`] exists): the toggles do nothing there (a notice says so)
+//! - Refused in a network game ([`NetGameRunning`]): the toggles do nothing there (a notice says so)
 //!   and anything lifted is put back. The chords act only while a match runs (not in the menus), and the
 //!   lifted state carries from one single-player match to the next until toggled.
 //! - With the fog lifted and the shroud not, the 3D view draws only the units whose footprint touches
@@ -25,7 +25,7 @@
 use bevy::prelude::*;
 
 use crate::app::GameSet;
-use crate::game::net_match::NetGame;
+use crate::shared::run::NetGameRunning;
 use crate::shared::keys::{Action, KeyBindings};
 use crate::sim_link::SimLink;
 use crate::shared::notices::{Notice, Severity};
@@ -69,7 +69,7 @@ fn toggle(reveal: &mut Reveal, keys: &ButtonInput<KeyCode>, bindings: &KeyBindin
 
 /// Read the chords and hand the fog to the link. Runs while a match runs only (not in the front end's
 /// menus, where the modifier may be held while typing); a network game is refused even before its link exists.
-fn update_reveal(keys: Option<Res<ButtonInput<KeyCode>>>, bindings: Res<KeyBindings>, net: Option<Res<NetGame>>, editor: Option<Res<crate::shared::run::EditorOpen>>, mut reveal: ResMut<Reveal>, link: Option<ResMut<SimLink>>, mut notices: MessageWriter<Notice>) {
+fn update_reveal(keys: Option<Res<ButtonInput<KeyCode>>>, bindings: Res<KeyBindings>, net: Option<Res<NetGameRunning>>, editor: Option<Res<crate::shared::run::EditorOpen>>, mut reveal: ResMut<Reveal>, link: Option<ResMut<SimLink>>, mut notices: MessageWriter<Notice>) {
     let said = match keys {
         Some(k) => toggle(&mut reveal, &k, &bindings, net.is_some()),
         None => toggle(&mut reveal, &ButtonInput::default(), &bindings, net.is_some()),
@@ -89,7 +89,7 @@ pub struct RevealPlugin;
 
 impl Plugin for RevealPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Reveal>().init_resource::<KeyBindings>().add_message::<Notice>().add_systems(Update, update_reveal.in_set(GameSet::Input).in_set(crate::app::InputStep::Reveal).run_if(crate::shared::run::match_running).run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free));
+        app.init_resource::<Reveal>().init_resource::<KeyBindings>().add_message::<Notice>().add_systems(Update, update_reveal.in_set(GameSet::Input).in_set(crate::app::InputStep::Reveal).run_if(crate::shared::run::match_running).run_if(crate::shared::run::menu_closed));
     }
 }
 

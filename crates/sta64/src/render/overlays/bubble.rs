@@ -59,13 +59,12 @@ use sta_sim::view::Relation;
 
 use super::{ModelBounds, SelectionPalette, armada2_look};
 use crate::app::GameSet;
-use crate::shared::selection::HoveredUnit;
+use crate::shared::selection::{HoveredUnit, Standing, standing};
 use crate::render::action_camera::OVERLAY_LAYER;
 use crate::render::fx::impacts::ShieldHull;
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour};
 use crate::sim_link::{Selection, SimEntities, SimLink};
 use crate::shared::ui_profile::UiProfile;
-use crate::ui::radar::{Standing, standing};
 use crate::shared::mounted::Mounted;
 
 /// The shield ellipsoid's smallest semi-axis [S].

@@ -906,6 +906,7 @@ pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Opti
         s.control.leave();
     }
     commands.remove_resource::<NetGame>();
+    commands.remove_resource::<crate::shared::run::NetGameRunning>();
     if let Some(mut s) = start
         && let Some(nm) = s.0.take()
     {
