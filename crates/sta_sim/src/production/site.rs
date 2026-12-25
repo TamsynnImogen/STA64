@@ -141,24 +141,30 @@ pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headin
     {
         return None;
     }
+    let turns = if rotates { (0..4).find(|&turns| cardinal_heading(turns) == heading)? } else { 0 };
+    let (min, max) = model_box(db, unit, turns)?;
+    Some(Bounds { min: (add(at.x, min.0), add(at.z, min.1)), max: (add(at.x, max.0), add(at.z, max.1)) })
+}
+
+/// The model box of `unit` grown by its side buffers and turned by `turns` quarters, as `(x, z)` corners from its
+/// origin. `None` without a readable box, or when the buffers leave nothing of it.
+fn model_box(db: &ContentDb, unit: &sta_content::UnitDef, turns: u8) -> Option<((Fixed, Fixed), (Fixed, Fixed))> {
     let bounds = unit.repair_bounds?;
     let scaled = |p| sta_content::repair_geometry::scale_position(p, unit.scale);
     let min = scaled(bounds.min);
     let max = scaled(bounds.max);
-    let turns = if rotates { (0..4).find(|&turns| cardinal_heading(turns) == heading)? } else { 0 };
     let [west, south, east, north] = unit.station_placement_margins(db.profile());
     let neg = |a: Fixed| subtract(Fixed::ZERO, a);
     let (x0, z0, x1, z1) = (subtract(min.x, west), subtract(min.z, south), add(max.x, east), add(max.z, north));
     if x0 >= x1 || z0 >= z1 {
         return None;
     }
-    let (x0, z0, x1, z1) = match turns {
-        1 => (z0, neg(x1), z1, neg(x0)),
-        2 => (neg(x1), neg(z1), neg(x0), neg(z0)),
-        3 => (neg(z1), x0, neg(z0), x1),
-        _ => (x0, z0, x1, z1),
-    };
-    Some(Bounds { min: (add(at.x, x0), add(at.z, z0)), max: (add(at.x, x1), add(at.z, z1)) })
+    Some(match turns {
+        1 => ((z0, neg(x1)), (z1, neg(x0))),
+        2 => ((neg(x1), neg(z1)), (neg(x0), neg(z0))),
+        3 => ((neg(z1), x0), (neg(z0), x1)),
+        _ => ((x0, z0), (x1, z1)),
+    })
 }
 
 fn add(a: Fixed, b: Fixed) -> Fixed {
@@ -366,6 +372,22 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
                 .filter(|cell| *cell > Fixed::ZERO)
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
         }),
+    }
+}
+
+/// The spot the engine's open-spot search ([`crate::Sim::open_spot`]) tests for `what` at `at`: a station's is its site;
+/// a craft's is its model box grown by its side buffers, unturned, and by its `footprintBuffer` against the map edge and
+/// the station grid (read from the executable and the hooks, static). A craft without a readable box takes the footprint
+/// it has as an obstacle.
+pub fn spot_candidate(db: &ContentDb, what: ContentKey, at: Vec3, depth: MapDepth) -> Candidate {
+    let site = candidate(db, what, at, FORWARD, depth);
+    let craft = db.unit(what).filter(|unit| crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Craft);
+    match craft.and_then(|unit| Some((unit, model_box(db, unit, 0)?))) {
+        Some((unit, (min, max))) => {
+            let body = Bounds { min: (add(at.x, min.0), add(at.z, min.1)), max: (add(at.x, max.0), add(at.z, max.1)) };
+            Candidate { body, clearance: grow(body, unit.footprint_buffer()), ..site }
+        }
+        None => site,
     }
 }
 

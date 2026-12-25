@@ -498,6 +498,72 @@ fn a_scripts_ai_team_flag_decides_whose_craft_retreat() {
     }
 }
 
+/// A computer side with its base site at the origin and no yard, and an idle cruiser too damaged to stay out at each
+/// of `at`.
+fn idle_at_base(profile: Profile, at: &[Vec3]) -> (Sim, Vec<EntityId>) {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), Vec3::ZERO);
+    let ships = at.iter().map(|&at| {
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), at, AHEAD).unwrap();
+        let u = sim.unit_mut(ship).unwrap();
+        (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+        ship
+    }).collect();
+    (sim, ships)
+}
+
+/// Accepted difference (docs/DIFFERENCES.md): a craft on its spot stays there, although the next free one, which the
+/// original would send it to, is on the other side of the ring.
+#[test]
+fn a_craft_parked_at_a_crowded_base_stays_parked() {
+    for profile in HOOKS {
+        let (mut sim, _) = idle_at_base(profile, &[]);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let cruiser = db.key("fx_cruiser").unwrap();
+        let next = |sim: &Sim| sim.open_spot(&db, cruiser, EntityId::NONE, Vec3::ZERO);
+        // The inner rings and the first row of the fourth are taken: out of the arrival range of the site itself.
+        for _ in 0..32 {
+            let at = next(&sim);
+            sim.spawn_def(cruiser, PlayerId(1), at, AHEAD).unwrap();
+        }
+        let place = next(&sim);
+        let ship = sim.spawn_def(cruiser, PlayerId(1), place, AHEAD).unwrap();
+        assert!(crate::combat::weapons::flat(place, next(&sim)).1 > Fixed::from_int(200), "{profile:?}: the next spot is far off");
+        let u = sim.unit_mut(ship).unwrap();
+        (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+        for _ in 0..2 * TICK_HZ {
+            sim.step(&[]);
+            assert_eq!(sim.unit(ship).unwrap().target, None, "{profile:?}");
+        }
+    }
+}
+
+/// Near its base a craft looks for a spot once a second, each on its own tick; from afar it leaves at once.
+#[test]
+fn craft_near_their_base_look_for_a_spot_once_a_second() {
+    for profile in HOOKS {
+        let (mut sim, ships) = idle_at_base(profile, &[v(1500, 0), v(-1500, 0), v(0, 4000)]);
+        let mut left = [None; 3];
+        for tick in 0..TICK_HZ {
+            sim.step(&[]);
+            for (at, &ship) in left.iter_mut().zip(&ships) {
+                if at.is_none() && sim.unit(ship).unwrap().target.is_some() {
+                    *at = Some(tick);
+                }
+            }
+        }
+        let [Some(a), Some(b), Some(far)] = left else { panic!("{profile:?}: all leave within a second, {left:?}") };
+        assert_ne!(a, b, "{profile:?}: not on the same tick");
+        assert_eq!(far, 0, "{profile:?}");
+    }
+}
+
 /// Whether an idle, damaged cruiser of the computer seat leaves for its yard, at `alert`, with an enemy in reach
 /// or none, in a scripted mission or not.
 fn idle_leaves(profile: Profile, alert: AlertState, enemy: bool, mission: bool) -> bool {

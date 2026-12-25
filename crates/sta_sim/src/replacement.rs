@@ -6,6 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
+use crate::production::site;
 use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -14,6 +15,45 @@ pub(crate) mod orders;
 /// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
 /// into the map, in world units (read from the executable, static).
 pub(crate) const OPEN_SPOT_EDGE_EXTRA: i32 = 20;
+
+/// The distance between the points the engine's open-spot search tries (read from the executable, static).
+const OPEN_SPOT_STEP: i32 = 75;
+
+/// How a game looks for an open spot ([`Sim::open_spot`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenSpotRules {
+    /// The Armada II engine's search, giving up after `tries` points.
+    Engine { tries: usize },
+    /// STA64's own.
+    Ring,
+}
+
+impl OpenSpotRules {
+    fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            Profile::Sta2Classic => Self::Engine { tries: 225 }, // S
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Engine { tries: 2048 }, // S: the hooks raise it
+            // Nothing in Armada I looks for an open spot in STA64; its own search was not read.
+            Profile::Sta1Classic | Profile::Native => Self::Ring,
+        }
+    }
+
+    /// Whether the object a replacement takes the place of blocks its own spot: the engine's search leaves nothing
+    /// out (read from the hooks, static).
+    fn source_blocks(self) -> bool {
+        matches!(self, Self::Engine { .. })
+    }
+}
+
+/// The points of the engine's open-spot search in its order, in steps from the start: square rings from the inside out,
+/// each row by row from the lowest z, each row from the lowest x (read from the executable, static).
+fn square_rings() -> impl Iterator<Item = (i32, i32)> {
+    (0i32..).flat_map(|ring| (-ring..=ring).flat_map(move |j| {
+        let step = if j.abs() == ring { 1 } else { 2 * ring };
+        (-ring..=ring).step_by(step as usize).map(move |i| (i, j))
+    }))
+}
 
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
@@ -814,6 +854,7 @@ impl Sim {
         // An order at a point sets the weapon's point, one at an object leaves it (read from the
         // executable, static); only `warpIn` reads it (`warp_goal` below).
         let warp_in = options.warp_in && db.profile().has_fo_hook();
+        let left_out = if OpenSpotRules::of(db.profile()).source_blocks() { EntityId::NONE } else { id };
         if warp_in && let Target::Point(at) = target {
             let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
             mount.last_point = (at != Vec3::ZERO).then_some(at);
@@ -974,7 +1015,7 @@ impl Sim {
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
                 at = self.open_spot(db, key, EntityId::NONE, goal);
             } else if options.find_open_spot || options.warp_in {
-                at = self.open_spot(db, key, id, at);
+                at = self.open_spot(db, key, left_out, at);
             }
             let craft = db.unit(key).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft);
             // A craft warping in starts off the map, the offset turned with the start's facing. A
@@ -984,12 +1025,12 @@ impl Sim {
                 Some((start, (fx, fz))) => {
                     let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
                     if options.find_open_spot {
-                        entry = self.open_spot(db, key, id, entry);
+                        entry = self.open_spot(db, key, left_out, entry);
                     }
                     (entry, (fx, fz))
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
-                    (self.open_spot(db, key, id, source.pos), source.heading)
+                    (self.open_spot(db, key, left_out, source.pos), source.heading)
                 }
                 None => (at, source.heading),
             };
@@ -1195,37 +1236,48 @@ impl Sim {
         self.specials.energy_of(id).unwrap_or(capacity) - weapon.energy_cost
     }
 
-    /// The open-spot search for a craft of class `key` near `origin`, `source` left out: a replacement's
-    /// result, or a computer craft falling back to its base ([`Sim::step_ai_retreat`]). The
-    /// Fleet Operations hooks call the engine's search, which first moves the point into the map
-    /// shrunk by `MAP_EDGE_BUFFER` plus [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), skips
-    /// every candidate not strictly inside the map shrunk by `MAP_EDGE_BUFFER`, and answers that
-    /// moved point when nothing fits (read from the executable, static). The candidates themselves
-    /// are STA64's own ring (INTERIM, #2300); Native has no map edge rule here.
-    pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
-        let edge = db.profile().has_fo_hook().then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO));
-        let origin = match edge {
-            Some(buffer) => {
-                // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
-                const UNIT: i64 = 1 << 32;
-                let start = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
-                crate::boundary::keep_on_map(origin, self.bounds, start)
-            }
-            None => origin,
-        };
-        let inside = |at: Vec3| match (edge, self.bounds) {
-            (Some(buffer), Some((lo, hi))) => {
-                lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
-            }
-            _ => true,
-        };
+    /// The open-spot search for an object of class `key` near `origin`: a replacement's result, or a computer craft
+    /// falling back to its base ([`Sim::step_ai_retreat`]). `without` is no obstacle. The rule is the game's
+    /// ([`OpenSpotRules`]).
+    pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3) -> Vec3 {
+        match OpenSpotRules::of(db.profile()) {
+            OpenSpotRules::Engine { tries } => self.engine_open_spot(db, key, without, origin, tries),
+            OpenSpotRules::Ring => self.ring_open_spot(db, key, without, origin),
+        }
+    }
+
+    /// The Armada II engine's search: it moves the point into the map shrunk by `MAP_EDGE_BUFFER` plus
+    /// [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), then tries `tries` points on square rings
+    /// ([`square_rings`]) and answers the first that lies strictly inside the map shrunk by `MAP_EDGE_BUFFER` and
+    /// passes the class's placement test ([`site::spot_candidate`]), or the moved point when none does (read from the
+    /// executable and the hooks, static).
+    fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, tries: usize) -> Vec3 {
+        // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
+        const UNIT: i64 = 1 << 32;
+        let buffer = db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO);
+        let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
+        let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
+        let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
+        let obstacles = self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+        let inside = |at: Vec3| self.bounds.is_none_or(|(lo, hi)| {
+            lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
+        });
+        square_rings()
+            .take(tries)
+            .map(|(i, j)| Vec3 { x: start.x + Fixed::from_int(i * OPEN_SPOT_STEP), y: start.y, z: start.z + Fixed::from_int(j * OPEN_SPOT_STEP) })
+            .find(|&at| inside(at) && site::check_candidate(self.bounds.as_ref(), site::spot_candidate(db, key, at, self.map_depth), obstacles.iter().copied()).is_ok())
+            .unwrap_or(start)
+    }
+
+    /// STA64's own search: rings of eight points, as far apart as the object is wide.
+    fn ring_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3) -> Vec3 {
         let radius = db.unit(key).map_or(Fixed::ZERO, |def| def.radius).max(Fixed::ONE);
         let step = radius + radius;
         for ring in 0..=16 {
             let distance = Fixed::from_int(ring) * step;
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let at = Vec3 { x: origin.x + Fixed::from_int(dx) * distance, y: origin.y, z: origin.z + Fixed::from_int(dz) * distance };
-                if inside(at) && self.units.iter().filter(|u| u.id != source).all(|u| {
+                if self.units.iter().filter(|u| u.id != without).all(|u| {
                     let other = db.unit(u.def).map_or(Fixed::ZERO, |def| def.radius);
                     let x = (at.x - u.pos.x).abs();
                     let z = (at.z - u.pos.z).abs();
@@ -1869,7 +1921,8 @@ CrewCost = -30
         let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(7), z: Fixed::from_int(z) };
         for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
             for (buffer, margin) in [(None, 20), (Some(100.0), 120), (Some(55.5), 75)] {
-                let (sim, db, _, new) = fixture_in(Some(profile), "");
+                // Small enough to stand at the moved point.
+                let (sim, db, _, new) = fixture_class_with(Some(profile), "craft", "", |def| def.launch = Some(clearance(10)));
                 let mut rules = db.rules().clone();
                 rules.cfg.map_edge_buffer = buffer.map(Fixed::from_f64);
                 let db = (*db).clone().with_rules(rules);
@@ -1885,6 +1938,91 @@ CrewCost = -30
                     assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
                 }
             }
+        }
+    }
+
+    /// A launch point that only gives the class its footprint: three quarters of `clear` to each side.
+    fn clearance(clear: i32) -> sta_content::LaunchPoint {
+        sta_content::LaunchPoint { offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO, dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(clear), node: None }
+    }
+
+    fn spot(x: i32, z: i32) -> Vec3 {
+        Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+    }
+
+    /// Ships that take one spot after the other fill square rings from the inside out, row by row. Before: nine points
+    /// a ring, twice the ship's radius apart.
+    #[test]
+    fn the_open_spot_search_fills_square_rings_row_by_row() {
+        let steps = [
+            (0, 0),
+            (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1),
+            (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2), (-2, -1), (2, -1), (-2, 0), (2, 0), (-2, 1), (2, 1),
+            (-2, 2), (-1, 2), (0, 2), (1, 2), (2, 2),
+            (-3, -3),
+        ];
+        for profile in HOOKS {
+            let (mut sim, db, _, new) = fixture_in(Some(profile), "");
+            for (i, j) in steps {
+                let found = sim.open_spot(&db, new, EntityId::NONE, spot(300, 400));
+                assert_eq!(found, spot(300 + 75 * i, 400 + 75 * j), "{profile:?}");
+                sim.spawn_def(new, OWNER, found, HEADING).unwrap();
+            }
+        }
+    }
+
+    /// The hooks try 2048 points, stock Armada II 225; with none free the answer is the start point. Before: every game
+    /// gave up after 17 rings of nine points.
+    #[test]
+    fn the_open_spot_search_gives_up_after_the_games_number_of_points() {
+        // The source covers rings 0 to 22 of a result's spots, and no more.
+        let wide = |def: &mut UnitDef| if def.odf == "replace_base" { def.launch = Some(clearance(2250)) };
+        let (mut stock, db, old, new) = fixture_class_with(Some(sta_content::Profile::Sta2Classic), "craft", "", wide);
+        stock.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        assert_eq!(stock.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), Vec3::ZERO, "stock ends with ring 7");
+        for profile in HOOKS {
+            let (mut sim, db, old, new) = fixture_class_with(Some(profile), "craft", "", wide);
+            sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            // 2025 points in rings 0 to 22, then 23 of ring 23's first row.
+            for i in -23..0 {
+                let found = sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO);
+                assert_eq!(found, spot(75 * i, -75 * 23), "{profile:?}");
+                sim.spawn_def(new, OWNER, found, HEADING).unwrap();
+            }
+            assert_eq!(sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), Vec3::ZERO, "{profile:?}: no more tries");
+        }
+    }
+
+    /// The whole ship must stand inside the edge margin, not only its centre, and a craft with a model takes the room of
+    /// its model box.
+    #[test]
+    fn the_open_spot_search_tests_the_whole_ship() {
+        for profile in HOOKS {
+            let (sim, db, _, new) = fixture_in(Some(profile), "");
+            let edge = 8192 - 20;
+            let found = sim.open_spot(&db, new, EntityId::NONE, spot(9000, 300));
+            assert_eq!(found, spot(edge - 75, 225), "{profile:?}: too wide for the moved point itself");
+
+            let boxed = |def: &mut UnitDef| if def.odf == "replace_result" {
+                def.repair_bounds = Some(sta_content::repair_geometry::RepairBounds { min: spot(-100, -100), max: spot(100, 100) });
+            };
+            let (mut sim, db, old, new) = fixture_class_with(Some(profile), "craft", "", boxed);
+            sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            assert_eq!(sim.open_spot(&db, new, EntityId::NONE, Vec3::ZERO), spot(-150, -150), "{profile:?}: the first ring is too near");
+        }
+    }
+
+    /// `replacementFindOpenSpot`: the hooks' search leaves nothing out, so the ship being replaced blocks its own spot.
+    /// Native places the result on it. Before: every game did.
+    #[test]
+    fn a_replaced_ship_blocks_its_own_spot_under_the_hooks() {
+        let expected = HOOKS.map(|profile| (profile, spot(-75, -75)));
+        for (profile, place) in expected.into_iter().chain([(sta_content::Profile::Native, Vec3::ZERO)]) {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), "replacementFindOpenSpot = 1\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[use_weapon(source, Target::Entity(source))]);
+            let result = sim.units.iter().find(|u| u.def == new).unwrap_or_else(|| panic!("{profile:?}: a result"));
+            assert_eq!(result.pos, place, "{profile:?}");
         }
     }
 

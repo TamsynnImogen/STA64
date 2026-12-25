@@ -39,10 +39,15 @@ const CREW_POOL_MIN: Fixed = Fixed::from_int(100);
 /// Default `crewRedStatus` (0.25) when the race ODF omits it (read from the executables, static).
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
 
-/// Within this of its open spot a craft counts as arrived and is not sent again. INTERIM, STA64's own: by the
-/// code the original has no such margin, so an idle craft still below the threshold may keep moving
-/// from spot to spot (not measured).
+/// Within this of its open spot a craft counts as arrived and is not sent again. Accepted difference
+/// (docs/DIFFERENCES.md): the original has no such margin and counts the craft itself as an obstacle, so by its code
+/// a parked craft still below the threshold keeps moving from spot to spot (read from the executable and the hooks,
+/// static; not measured).
 const RALLY_ARRIVED_RANGE: Fixed = Fixed::from_int(200);
+
+/// Within this of the base site a craft looks for its spot once a second, each on its own tick: a craft parked beside a
+/// crowded base would otherwise search on every tick for as long as it is damaged. STA64's own.
+const NEAR_BASE: Fixed = Fixed::from_int(2000);
 
 fn fixed_ratio(num: Fixed, den: Fixed) -> Fixed {
     if den <= Fixed::ZERO {
@@ -81,13 +86,17 @@ impl Sim {
     }
 
     /// The open spot at its side's current base the craft `id` falls back to: `None` without a base, and for a craft
-    /// that is there already.
+    /// that is there already. The craft itself blocks no spot, so a parked one stays.
     fn fallback_spot(&self, db: &sta_content::ContentDb, id: EntityId) -> Option<Vec3> {
         let u = self.units.get(id)?;
         let site = self.computer_base_site(u.owner)?;
         let arrived = |at| crate::combat::weapons::flat(u.pos, at).1 <= RALLY_ARRIVED_RANGE;
         // At the site itself no search is needed.
         if arrived(site) {
+            return None;
+        }
+        let due = (self.clock + u64::from(id.0)).is_multiple_of(u64::from(TICK_HZ));
+        if !due && crate::combat::weapons::flat(u.pos, site).1 <= NEAR_BASE {
             return None;
         }
         Some(self.open_spot(db, u.def, id, site)).filter(|&to| !arrived(to))

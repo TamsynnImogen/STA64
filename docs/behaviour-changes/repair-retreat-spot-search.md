@@ -1,0 +1,9 @@
+# PR #0: Computer ships and replacements look for a free spot as the original does
+
+Evidence grade: read from the executable and the hooks, static; not measured. The three hooks run the same search.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| the search for a free spot: a computer ship that retreats to its base without a yard (`retreatStrength`, `crewRetreatRatio`), `replacementFindOpenSpot`, `warpIn` | Fleet Operations 3.x and 4.0, Roots | nine points a ring, as far apart as the ship is wide; only the distance to other objects counted | square rings in fixed steps, row by row, up to the hooks' number of tries; each point takes the class's full placement test: the whole ship inside the map edge, station clearance, nebulae and planned sites | the engine's search |
+| `replacementFindOpenSpot`, and `warpIn` where the result starts at its source | as above | the ship being replaced did not count: its successor took its place | it blocks its own spot: the successor appears beside it | the engine's search leaves nothing out |
+| a computer ship looking for its spot near its base | as above | on every tick | once a second | costs less; STA64's own |
