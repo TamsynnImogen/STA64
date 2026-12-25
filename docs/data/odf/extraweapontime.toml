@@ -7,6 +7,6 @@ purpose = "Seconds the granted extra weapon remains"
 
 [support]
 status = "partial"
-note = "Uni ordnance only. In FO 4 and Roots only effect objects (class `u_ball_obj`) fire the ordnance that sets the key, in FO 3.x most of it. Limit: a gained cannon or area weapon does not search for targets of its own (#2574)."
+note = "Uni ordnance only. In FO 4 and Roots only effect objects (class `u_ball_obj`) fire the ordnance that sets the key, in FO 3.x most of it. Limit: see `extraWeapon`."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

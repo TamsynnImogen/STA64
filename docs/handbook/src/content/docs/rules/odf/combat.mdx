@@ -538,6 +538,15 @@ Range and arc are tested once for the weapon, from the ship's centre.
   are ready at once in STA64; the original makes them wait too.
   A ship that already has a weapon of the class named by `extraWeapon` does not
   get a second one.
+- A given `cannonimp` with target keys of its own (`usePrimaryTarget = 0`,
+  `baseTargets` and the rest) looks for its targets like a built-in one, and one
+  with numbered `shotDelay#` keys runs through them in Fleet Operations 4.0 and
+  Roots. Crew and upgrades change its reload as they do a built-in weapon's.
+  `targetLoop` does nothing on a given cannon in STA64 yet.
+- A given `areacannon` or `areamissile` without `special` goes off by itself
+  around the ship, by its `hitCondition` and `maxTargets`, each time its reload
+  has run and the ship can pay the shot. It needs no enemy and no order, only
+  the ship's weapons switched on (inferred, not measured).
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.
