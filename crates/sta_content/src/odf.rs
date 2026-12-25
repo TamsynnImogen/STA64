@@ -418,6 +418,10 @@ pub(crate) fn resolve_for_profile(name: &str, profile: Profile, loader: &mut Loa
     resolve_exact_for_profile(name, profile, loader)
 }
 
+/// The keys that name a craft's shield effect models. Only the Fleet Operations hooks read them (read from the hooks,
+/// static); the client loads the models, so an unquoted name is reported here.
+const SHIELD_MODEL_KEYS: [&str; 9] = ["ShieldHit", "ShieldHitCritical", "ShieldDown", "ShieldAdd", "ShieldSub", "ShieldSpecial1", "ShieldSpecial2", "ShieldSpecial3", "ShieldSpecial4"];
+
 /// Every classic engine reads strings between quotes and numbers as their leading number
 /// ([`sta_odf::ValueRules::Classic`]; read from the executables, static); Native is lenient.
 pub(crate) fn value_rules(profile: Profile) -> sta_odf::ValueRules {
@@ -528,7 +532,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                     for (name, value, at) in o.unclosed_strings() {
                         // A file many definitions include is named once.
                         if unclosed.insert(at.clone()) {
-                            warn.push(Warning::new(&*at.file, format!("line {}: {name} = {value} has no closing quote; the engines ignore it", at.line)));
+                            warn.push(Warning::new(&*at.file, format!("line {}: {name} = {value} has no closing quote; a text without it is ignored", at.line)));
                         }
                     }
                 }
@@ -708,6 +712,13 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             });
         let is_hybrid = hybrid_host(odf);
         let class = if is_hybrid { "research" } else { odf.class_label().unwrap_or("") };
+        if profile.has_fo_hook() {
+            for key in SHIELD_MODEL_KEYS {
+                if let Some(raw) = odf.raw(key).filter(|raw| !raw.trim().is_empty() && !raw.contains('"')) {
+                    warnings.push(Warning::new(format!("{s}.odf"), format!("{key} = {raw} is not quoted; the engines ignore it")));
+                }
+            }
+        }
         let mut def = crate::unit::unit_def_as(s, odf, class, (phys.as_deref(), combat.as_deref()), profile, a1_features, &mut warnings);
         let default_fireball = def.fx.explosion.is_none() && odf.raw("fireball").is_none() && takes_default_fireball(&def.class.0, profile);
         if default_fireball {
@@ -1117,6 +1128,18 @@ mod tests {
             let named: Vec<_> = warnings.iter().filter(|w| w.message.contains("no closing quote")).map(ToString::to_string).collect();
             assert_eq!(named.len(), reports, "{profile:?}: {named:?}");
             assert!(named.iter().all(|w| w.starts_with("base.odf: line 3: fixtureKey")), "{named:?}");
+        }
+    }
+
+    /// The Fleet Operations hooks ignore a shield model name without quotes; the other games never read the key.
+    #[test]
+    fn a_shield_model_without_quotes_is_reported_where_the_key_is_read() {
+        for (profile, reports) in [(Profile::Fo3, 1), (Profile::FleetOps4, 1), (Profile::Fo4, 1), (Profile::Sta2Classic, 0), (Profile::Native, 0)] {
+            let (_, warnings) = load_with(profile, &Overrides::default(), &["ship".into()], &mut |_, version| {
+                (version == 0).then(|| "classLabel = \"cruiser\"\nunitName = \"Ship\"\nShieldHit = own_hit\nShieldDown = \"own_down\"\n".to_owned())
+            }).unwrap();
+            let named = warnings.iter().filter(|w| w.message.starts_with("Shield")).count();
+            assert_eq!(named, reports, "{profile:?}: {warnings:?}");
         }
     }
 
