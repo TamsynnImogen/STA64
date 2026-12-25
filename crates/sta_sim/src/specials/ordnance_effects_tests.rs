@@ -183,7 +183,7 @@ fn a_shield_charge_reaches_by_the_class_radii() {
             let a = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(Fixed::ZERO), (Fixed::ZERO, Fixed::ONE)).unwrap();
             let t = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(reach + own + own + Fixed::from_int(beyond)), (Fixed::ZERO, Fixed::ONE)).unwrap();
             sim.units.get_mut(t).unwrap().shields.now[0] = Fixed::ZERO;
-            assert!(land(&mut sim, &db, "charge", a, Landing::On(t)), "{profile:?}");
+            assert_eq!(land(&mut sim, &db, "charge", a, Landing::On(t)), holds, "{profile:?}, {beyond} beyond");
             steps(&mut sim, 5);
             assert_eq!(sim.specials.ordnance.is_empty(), !holds, "{profile:?}, {beyond} beyond");
         }
