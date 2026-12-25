@@ -1048,7 +1048,7 @@ impl Plugin for NoticePlugin {
             .add_observer(on_over)
             .add_observer(on_out)
             .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
-            .add_systems(Update, (events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect, age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Update, ((events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }

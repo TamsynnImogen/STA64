@@ -56,7 +56,7 @@ impl Plugin for CheatInputPlugin {
             .add_message::<CheatSubmitted>()
             .add_message::<crate::sim_link::SimMsg>()
             .add_systems(PreUpdate, handle_input.after(InputSystems))
-            .add_systems(Update, (script_prompt, sync_overlay).chain());
+            .add_systems(Update, (script_prompt.before_weak(crate::app::InputStep::Drag), sync_overlay).chain());
     }
 }
 

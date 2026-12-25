@@ -803,21 +803,29 @@ impl Plugin for MissionHostPlugin {
             .add_message::<Notice>()
             .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
-            .add_systems(Update, (share_removals, share_nebula_spins))
+            .add_systems(Update, (
+                share_removals,
+                // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
+                share_nebula_spins.before_weak(GameSet::Ui),
+            ))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
                 (
-                    on_start_mission.run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<ScreenData>),
+                    // As `flow::on_start`: a click starts the mission in the next frame.
+                    on_start_mission.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<ScreenData>),
                     // Before the presentation systems, so a release it writes is applied in the same
                     // frame, ahead of anything the sim raises in the next.
                     run_mission
+                        .in_set(crate::app::UiStep::Mission)
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<MissionHandle>)
                         .run_if(resource_exists::<MissionRun>)
                         .run_if(resource_exists::<SimLink>)
                         .before(crate::ui::presentation::consume),
                     open_objectives_panel
+                        // Opened by itself first, so a click or key of the same frame closes it.
+                        .before_weak(crate::ui::presentation::ObjectivesInput)
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<MissionRun>)
                         .run_if(resource_exists::<SimLink>)

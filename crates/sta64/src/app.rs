@@ -63,8 +63,77 @@ pub enum GameSet {
     Audio,
 }
 
+/// The order inside [`GameSet::Input`] of systems of several modules that share data.
+///
+/// Like [`UiStep`] and [`AudioStep`] it is a weak chain: Bevy orders only the systems in it that really share data.
+/// Bevy also applies queued commands after a system that queues some and before the next step, so a system that
+/// queues commands joins a step only where the next step is meant to see them at once.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InputStep {
+    /// A cutscene that starts drops the drag and the armed placement before anything uses them.
+    DropOnCutscene,
+    /// The right mouse button's drag, before the menu can drop it and the orders use it.
+    Drag,
+    /// A cheat acts on the match before this frame's clicks and keys do.
+    Cheats,
+    /// The editor opens or closes: it lifts the fog and drops the drag before the fog cheat and the menu key look at them.
+    EditorKey,
+    Reveal,
+    /// A menu opened this frame drops the drag and the laid waypoints before a click can use them.
+    MenuKey,
+    /// Selection and orders.
+    Orders,
+}
+
+/// The order inside [`GameSet::Ui`] of systems of several modules that share data (see [`InputStep`]).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiStep {
+    /// A capture holds the match as this frame shows it.
+    Capture,
+    /// Leaving the match by key or menu, before a mission script can ask for it.
+    MatchLeave,
+    /// A click on Save or Load, which [`SavePath`](UiStep::SavePath) carries out in the same frame.
+    SaveMenu,
+    /// The Admiral's Log reads the match before a loaded one replaces it.
+    MatchLog,
+    /// The mission script's turn, before a save takes the match.
+    Mission,
+    NetMatch,
+    Notices,
+    /// A cutscene ends after the notices: those of its last frame stay unshown.
+    CutsceneEnd,
+    /// Saves, and puts a loaded match in place of the running one.
+    SavePath,
+}
+
+/// The order inside [`GameSet::Audio`] of systems that share the mixer (see [`InputStep`]).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioStep {
+    Music,
+    /// The interface's own sounds, asked for before the match's.
+    ButtonSounds,
+    /// The seat's race chooses the voices before one is played.
+    Race,
+    Ambient,
+    /// Voices, volumes and everything played or stopped this frame.
+    Play,
+}
+
 /// Order the sets in `Update`.
 pub fn configure_sets(app: &mut App) {
+    app.configure_sets(
+        Update,
+        (InputStep::DropOnCutscene, InputStep::Drag, InputStep::Cheats, InputStep::EditorKey, InputStep::Reveal, InputStep::MenuKey, InputStep::Orders).chain_weak(),
+    )
+    .configure_sets(
+        Update,
+        (
+            UiStep::Capture, UiStep::MatchLeave, UiStep::SaveMenu, UiStep::MatchLog, UiStep::Mission, UiStep::NetMatch,
+            UiStep::Notices, UiStep::CutsceneEnd, UiStep::SavePath,
+        )
+            .chain_weak(),
+    )
+    .configure_sets(Update, (AudioStep::Music, AudioStep::ButtonSounds, AudioStep::Race, AudioStep::Ambient, AudioStep::Play).chain_weak());
     app.configure_sets(
         Update,
         (GameSet::Bench, GameSet::Input, GameSet::SimLink, GameSet::Interpolate, GameSet::Render, GameSet::Ui, GameSet::Audio).chain(),

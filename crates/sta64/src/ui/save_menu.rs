@@ -955,7 +955,7 @@ impl Plugin for SaveMenuPlugin {
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
-            .add_systems(Update, (track_pending, clicks, keys, open_requests, outcomes, close_on_leave, rebuild, crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
+            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), rebuild, crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }
 

@@ -927,9 +927,10 @@ impl Plugin for NetMatchPlugin {
             .add_systems(
                 Update,
                 (
-                    on_ready.run_if(in_state(AppState::FrontEnd)),
+                    // As `flow::on_start`.
+                    on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
-                    net_duties.run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
+                    net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

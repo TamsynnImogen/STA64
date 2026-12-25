@@ -1246,6 +1246,57 @@ The matrix in `.github/workflows/ci.yml` has no game install, so:
   treats a software adapter (wgpu `Cpu` type, WARP, llvmpipe, SwiftShader,
   Microsoft Basic Render) as none and exits 77 (skip), and a timeout fails.
 
+## Order of the systems
+
+Bevy keeps only a declared order (`.before`, `.after`, `.chain`, ordered sets). All other systems start roughly in
+the order Bevy lists them in. That list can change when a system or a set is added anywhere, and with several
+threads a waiting system can be overtaken by a later one. For two systems that share data, one of them writing it,
+the order decides which of them sees the other's change. Such an order is declared where it matters: always for a
+click, a key, a save, an order, a sound and anything the simulation reads, and where a system copies a place every
+frame (the sky follows the camera).
+
+`InputStep`, `UiStep` and `AudioStep` (`crates/sta64/src/app.rs`) declare it for systems of several modules. A new
+system that shares such data joins the step it belongs to.
+
+To see what a change does to the order:
+
+1. List the systems on the commit before and on the commit after, with an existing folder each. Bevy keeps the
+   systems' names only with its `debug` feature, which builds Bevy once more:
+
+   ```sh
+   STA64_SYSTEM_LIST=<folder> tools/agent-cargo test -p sta64 --lib --features bevy/debug plugins::tests
+   ```
+
+   Per launch mode (`front_end`, `skirmish`, `viewer`) it writes `<mode>.txt`, the systems of the `Update` schedule
+   per `GameSet`; `<mode>_order.txt`, the whole list with the points where queued commands are applied; and
+   `<mode>_pairs.txt`, one line per two systems that share data without a declared order:
+   `<listed first> | <listed second> | <data>`.
+2. Compare them:
+
+   ```sh
+   python3 tools/system_order.py <before> <after>
+   ```
+
+   Every pair needs a rule in `tools/system_order_rules.toml` that says why its order does not matter. The tool exits
+   with 1 if a pair has none, whether it changed sides or is new, and if a system is in only one of the listings.
+   For moved modules give the old and the new path (`--rename ui::sprite_font=render::sprite_font`, repeatable, names
+   without `sta64::`) and move the names in the rules file too; name a system that was really added or removed with
+   `--expect <name>`. `--all` also prints the settled pairs.
+
+   It reports without failing: pairs that got a declared order against the one they had, and rules no pair needs any
+   more (remove them).
+3. Decide each pair that is left. If the order matters, declare the one it had before, with the reason in one line;
+   where the launch modes disagree, the front end's order counts. If it does not, add the pair to the rules with the
+   reason from the code; equal frames alone are no reason.
+
+Every pair of `main` had a declared order or a rule when the rules were written (PR #2727). The listing is a manual
+step, so a pair that is left came with your change or with one since then that was not listed.
+
+The tool also prints which systems see the queued commands of a start, load, save or leave earlier or later than
+before. Prefer `.before_weak`, `.after_weak` and `.chain_weak`: they order only systems that really share data. If the
+first system queues commands, any order also applies them before the second one starts; the `_ignore_deferred` forms
+do not prevent it, they move it to a later order.
+
 ## Plan
 
 | Milestone | Bench work | First deliverables |

@@ -120,7 +120,7 @@ pub struct AmbientPlugin;
 
 impl Plugin for AmbientPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AmbientState>().add_systems(Update, run_ambient.in_set(GameSet::Audio));
+        app.init_resource::<AmbientState>().add_systems(Update, run_ambient.in_set(GameSet::Audio).in_set(crate::app::AudioStep::Ambient));
     }
 }
 

@@ -399,7 +399,7 @@ impl Plugin for AdmiralsLogPlugin {
             .add_systems(OnEnter(AppState::InGame), start)
             .add_systems(OnExit(AppState::InGame), finish)
             // On Escape the pause menu must see that its overlay still owns the key.
-            .add_systems(Update, input.in_set(GameSet::Ui).after(crate::game::flow::leave_keys))
+            .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog).after(crate::game::flow::leave_keys))
             .add_systems(Update, draw.in_set(GameSet::Ui).after(input));
     }
 }

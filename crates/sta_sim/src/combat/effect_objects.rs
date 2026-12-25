@@ -3,7 +3,11 @@
 //! The object triggers its weapons on every update, with no target. Nothing a ship's own fire asks is asked: no alert,
 //! no autonomy, no cease-fire, no technology, no ammunition, no hold at the start of a game. Only the shot timer and the
 //! special energy hold a weapon back. What a weapon does without a target is its class's own rule; the area launchers
-//! search around the object, pay and reload before they know whether anybody is there. An object goes at the start of the
+//! search around the object, pay and reload before they know whether anybody is there. The Fleet Operations cannon
+//! searches by its own keys ([`super::cannon_targets`]) and pays and reloads only for a shot, or with
+//! `alwaysDeductValues`; one that uses its primary target (the default) has none here and does nothing, as every other
+//! launcher (read from the hooks and the executables, static). With `targetLocation` such a weapon shoots at a stored
+//! point in the original; which point that is on an object is not established, and STA64 fires nothing. An object goes at the start of the
 //! update its life ends in, so it does not fire in that one, and one without a life never fires (read from the
 //! executables, static; the Fleet Operations hooks keep it).
 //!
@@ -13,18 +17,19 @@
 
 use std::collections::BTreeMap;
 
-use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::def::AreaVolley;
+use sta_content::{A2Effect, ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::Rng;
 use crate::relations::Diplomacy;
-use crate::specials::Specials;
+use crate::specials::{CloakState, Specials};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity};
 
 use super::fire_node::Planets;
 use super::rules::{ObjectTriggers, object_triggers};
-use super::weapons::{Weapons, attacks_units, random_point, shot_reload, squared_3d};
+use super::weapons::{ArcGate, Weapons, attacks_units, fires_ordnance, random_point, squared_3d};
 
 /// Is `def` an object whose weapons this module fires? Armada I's own area hazard has its path in
 /// [`super::a1_area_cannon`].
@@ -42,13 +47,36 @@ fn triggers(profile: Profile, w: &WeaponDef) -> bool {
 }
 
 /// Does the ordnance of `w` do something STA64 knows when it hits? Another one would only count as an attack.
-fn ordnance_acts(w: &WeaponDef) -> bool {
+pub(super) fn ordnance_acts(w: &WeaponDef) -> bool {
     w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0
+}
+
+/// Is there anything to a shot of `w`? One that gains energy goes off for that alone.
+pub(super) fn worth_firing(w: &WeaponDef) -> bool {
+    ordnance_acts(w) || w.shot_energy < Fixed::ZERO
 }
 
 /// Does [`Weapons::object_volleys`] fire `w` on an object of class `def`?
 pub(crate) fn fires(db: &ContentDb, def: &UnitDef, w: &WeaponDef) -> bool {
-    is_effect_object(db.profile(), def) && w.area_volley.is_some() && attacks_units(w) && ordnance_acts(w) && triggers(db.profile(), w)
+    // The shot of a special does what its ordnance does; the other effects of specials are not made here.
+    let shoots = attacks_units(w)
+        || w.base.special == Some(true) && w.a2_special.is_none_or(|s| s.effect == A2Effect::Damage) && w.replace.is_none() && fires_ordnance(w);
+    is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && worth_firing(w) && triggers(db.profile(), w)
+}
+
+/// A cannon that finds its targets itself.
+fn searches(w: &WeaponDef) -> bool {
+    w.cannon_targets.is_some_and(|rule| !rule.primary)
+}
+
+/// What an effect object's weapon asks of the world around it.
+pub(super) struct Scene<'a> {
+    pub teams: Diplomacy<'a>,
+    pub switches: &'a crate::switches::SwitchTable,
+    pub derelicts: super::targeting::Derelicts<'a>,
+    pub perception: &'a crate::world::Table<PlayerId>,
+    /// The units the object's team sees, if [`Weapons::object_asks_sight`].
+    pub seen: Option<&'a [EntityId]>,
 }
 
 /// The teams of effect objects that are gone while something of theirs may still destroy a unit: a shot in flight, a
@@ -115,11 +143,17 @@ pub(super) enum Volley {
 }
 
 impl Weapons {
+    /// May a weapon of the effect object `u` search this tick for valid enemies, which its team has to see?
+    pub(super) fn object_asks_sight(&self, tick: Tick, db: &ContentDb, u: &Entity, def: &UnitDef) -> bool {
+        def.hardpoints.iter().enumerate().any(|(i, hp)| self.may_fire(u.id, i, tick) && db.weapon(hp.weapon.key).is_some_and(|w|
+            w.cannon_targets.is_some_and(|rule| !matches!(rule.relation, 1..=6)) && fires(db, def, w)))
+    }
+
     /// The volleys the weapons of the effect object `u` fire this tick, by hardpoint, paid and with their reload
     /// started. An area launcher without anybody in reach pays too.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn object_volleys<'p>(&mut self, tick: Tick, db: &ContentDb, units: &Entities, u: &Entity, def: &UnitDef,
-        teams: Diplomacy<'_>, planets: &dyn Fn() -> &'p Planets, specials: &mut Specials, rng: &mut Rng) -> Vec<(usize, Volley)>
+        scene: &Scene<'_>, planets: &dyn Fn() -> &'p Planets, specials: &mut Specials, rng: &mut Rng) -> Vec<(usize, Volley)>
     {
         let mut volleys = Vec::new();
         // The object's own pause stops its update, triggers included.
@@ -127,8 +161,7 @@ impl Weapons {
             return volleys;
         }
         for (i, hp) in def.hardpoints.iter().enumerate() {
-            let Some(w) = db.weapon(hp.weapon.key) else { continue };
-            let Some(area) = w.area_volley.filter(|_| fires(db, def, w)) else { continue };
+            let Some(w) = db.weapon(hp.weapon.key).filter(|w| fires(db, def, w)) else { continue };
             // An ordnance makes its object after the objects' update, which comes round to it on the next tick. Asked
             // once: from then on the object has its timers.
             if !self.has_mounts(u.id) && specials.field_made_at(db, u.id, tick) {
@@ -142,25 +175,55 @@ impl Weapons {
             if w.shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < w.shot_energy {
                 continue;
             }
-            if w.shot_energy != Fixed::ZERO {
-                specials.pay_energy(u.id, def, w.shot_energy);
+            if let Some(area) = w.area_volley {
+                self.pay_and_reload(tick, db, u, def, (i, w), specials, rng);
+                volleys.extend(self.area_volley(db, units, u, w, area, w.range, scene.teams, planets, specials, rng).map(|volley| (i, volley)));
+                continue;
             }
-            let reload = shot_reload(db.weapon_features(w).weapon_shot_timing, w, Fixed::ONE, rng);
-            self.set_mount_ready(u.id, def.hardpoints.len(), i, tick.saturating_add(reload));
-            let mut found: Vec<_> = self.area_candidates(db, units, u, w, area.hit_condition, teams, specials)
-                // The missile's search passes over a target behind a planet; the cannon's does not ask.
-                .filter(|t| !w.is_area_missile() || !planets().block(u.pos, t.pos, t.id))
-                .map(|t| (squared_3d(u.pos, t.pos), t.id)).collect();
-            found.sort_unstable();
-            found.truncate(area.max_targets as usize);
+            let clear = |t: &Entity| super::hit_roll::valid_target(db, w, t) && !planets().block(u.pos, t.pos, t.id);
+            let changing = |id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_)));
+            let found: Vec<_> = self.cannon_targets(tick, db, units, u, w, Some(i as u8), ArcGate::for_unit_mount(db, def, w, hp.arc), None, &clear,
+                (scene.switches, scene.derelicts.searching()), scene.teams, scene.perception, scene.seen, &changing, w.range, usize::MAX, rng)
+                .into_iter().map(|t| t.id).collect();
+            // With nobody there it pays nothing and searches again on the next update.
+            if !found.is_empty() || w.always_deduct_values {
+                self.pay_and_reload(tick, db, u, def, (i, w), specials, rng);
+            }
             if !found.is_empty() {
-                volleys.push((i, Volley::At(found.into_iter().map(|(_, id)| id).collect())));
-            } else if !w.is_area_missile() && w.special_wave.is_none() {
-                // The missile fires nothing then; a cannon with a wave shows that.
-                volleys.push((i, Volley::Point(random_point(u.pos, w.range, rng))));
+                volleys.push((i, Volley::At(found)));
             }
         }
         volleys
+    }
+
+    /// What an area launcher of `u` fires, reaching `range`, without a target in hand.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn area_volley<'p>(&self, db: &ContentDb, units: &Entities, u: &Entity, w: &WeaponDef, area: AreaVolley, range: Fixed, teams: Diplomacy<'_>,
+        planets: &dyn Fn() -> &'p Planets, specials: &Specials, rng: &mut Rng) -> Option<Volley>
+    {
+        let mut found: Vec<_> = self.area_candidates(db, units, u, w, range, area.hit_condition, teams, specials)
+            // The missile's search passes over a target behind a planet; the cannon's does not ask.
+            .filter(|t| !w.is_area_missile() || !planets().block(u.pos, t.pos, t.id))
+            .map(|t| (squared_3d(u.pos, t.pos), t.id)).collect();
+        found.sort_unstable();
+        found.truncate(area.max_targets as usize);
+        if !found.is_empty() {
+            Some(Volley::At(found.into_iter().map(|(_, id)| id).collect()))
+        } else if !w.is_area_missile() && w.special_wave.is_none() {
+            // The missile fires nothing then; a cannon with a wave shows that.
+            Some(Volley::Point(random_point(u.pos, range, rng)))
+        } else {
+            None
+        }
+    }
+
+    /// Once per volley, whatever the number of targets.
+    #[allow(clippy::too_many_arguments)]
+    fn pay_and_reload(&mut self, tick: Tick, db: &ContentDb, u: &Entity, def: &UnitDef, (i, w): (usize, &WeaponDef), specials: &mut Specials, rng: &mut Rng) {
+        if w.shot_energy != Fixed::ZERO {
+            specials.pay_energy(u.id, def, w.shot_energy);
+        }
+        self.reload_object_weapon(tick, db, u.id, def.hardpoints.len(), i, w, rng);
     }
 }
 

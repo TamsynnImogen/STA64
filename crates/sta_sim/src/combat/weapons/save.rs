@@ -114,10 +114,7 @@ impl Weapons {
             let db = db?;
             let unit = db.unit(units.get(id)?.def)?;
             let weapon = db.weapon(unit.hardpoints.get(usize::from(index))?.weapon.key)?;
-            let cycle = fleet_ops_cycle(db, weapon)?;
-            if progress.next as usize >= cycle.delays.len()
-                || progress.reset_at.is_some() != (cycle.ready_idle_reset > 0)
-            {
+            if !progress.fits(db, weapon) {
                 return None;
             }
             self.cannon_cycles.insert((id, index), progress);

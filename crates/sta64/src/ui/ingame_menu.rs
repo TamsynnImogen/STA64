@@ -857,7 +857,7 @@ fn reset(mut menu: ResMut<InGameMenu>, clock: Option<ResMut<AnimClock>>, mut tab
 
 /// The options panel's volumes reach the mixer: `Settings` (0..=100) to `Volumes` (0..=1).
 /// The front end's sliders wrote to `Settings` and saved it, but nothing read it.
-fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::Volumes>>) {
+pub(crate) fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::Volumes>>) {
     let Some(mut v) = volumes else { return };
     if !settings.is_changed() {
         return;
@@ -897,7 +897,7 @@ impl Plugin for InGameMenuPlugin {
             .add_message::<LeaveMatch>()
             .add_systems(OnExit(AppState::InGame), reset)
             // The menu's own logic runs before the sim link: a menu opened this frame holds the next tick.
-            .add_systems(Update, (keys_and_requests, pause_key, buttons, super::pause_box::unpause, pause).chain().run_if(ingame.clone()).in_set(GameSet::Input))
+            .add_systems(Update, (keys_and_requests.in_set(crate::app::InputStep::MenuKey), pause_key, buttons, super::pause_box::unpause, pause).chain().run_if(ingame.clone()).in_set(GameSet::Input))
             .add_systems(Update, super::pause_box::draw.run_if(resource_exists::<Theme>).in_set(GameSet::Ui))
             .add_systems(
                 Update,

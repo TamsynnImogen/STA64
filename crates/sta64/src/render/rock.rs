@@ -242,7 +242,7 @@ impl Plugin for RockPlugin {
         embedded_asset!(app, "rock.wesl");
         app.add_plugins(MaterialPlugin::<RockMaterial>::default())
             .init_resource::<RockMaterials>()
-            .add_systems(Update, (apply.after(crate::render::surfaces::poll), revert_to_stock, forget, moon_nimbus))
+            .add_systems(Update, (apply.after(crate::render::surfaces::poll), revert_to_stock, forget, moon_nimbus).after_weak(crate::render::profile::ProfileKey))
             .add_systems(Update, moon_shell_look.after(crate::render::hulls::HullApply))
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }
