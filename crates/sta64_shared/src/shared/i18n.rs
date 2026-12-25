@@ -262,6 +262,16 @@ mod tests {
         assert_eq!(trf("Team {0} of {1}", &[&2, &"x"]), "Team 2 of x");
     }
 
+    /// The whole process has one table, so no other test of this crate may activate one. That is why this is not
+    /// tested in `sta64_ui`: there every test app with the text plugin does.
+    #[test]
+    fn tr_reads_the_table_activated_last() {
+        Strings::from_pairs("german", &[("Zzz switched key", "Halten")]).activate();
+        assert_eq!(tr("Zzz switched key"), "Halten");
+        Strings::default().activate();
+        assert_eq!(tr("Zzz switched key"), "Zzz switched key");
+    }
+
     #[test]
     fn parses_game_and_pair_files() {
         let g = StringTable::parse("\t\"GUI_A\",\t\"Hello there\",\n// x\n\t\"GUI_B\", \"b\"");
