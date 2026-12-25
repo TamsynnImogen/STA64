@@ -1,0 +1,5 @@
+---
+"sta64": patch
+---
+
+Tooltip lines that a mod's string table indents with tabs no longer start with "?" (seen in Fleet Operations and Roots); the briefing card while a match loads no longer shows "(Mixed-Tech)" between the match settings. The list of saved games shows your local time, and a save made by another version of STA64 is refused in plain words. Behind the menus, ships the game or mod does not have are left out instead of being drawn as grey boxes or white hulls.

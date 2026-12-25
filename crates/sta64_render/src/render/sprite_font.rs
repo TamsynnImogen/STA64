@@ -236,7 +236,7 @@ impl SpriteFont {
     /// Place `text`: one quad per drawable glyph, pen advancing by each glyph's width,
     /// `\n` starting a line `height` further down. Everything is scaled by `scale`.
     /// A character the font cannot draw is drawn as `?`, then skipped when that is
-    /// missing too.
+    /// missing too. A control code (a tab) is skipped, with no advance.
     pub fn layout(&self, text: &str, scale: f32) -> Layout {
         self.layout_xy(text, Vec2::splat(scale), false)
     }
@@ -255,10 +255,10 @@ impl SpriteFont {
                 y += h * scale.y;
                 continue;
             }
-            // The stock text routine (`round_up` is its mark: only the stock path passes it) skips a code
-            // below the space with no advance and nothing drawn, instead of showing it as `?`. Grade: read
-            // from the executable, static; not measured. A line break is the one control code STA64 keeps.
-            if round_up && (ch as u32) < 0x20 {
+            // The games' text routines skip a code below the space with no advance and nothing drawn (the string
+            // tables indent tooltip lines with tabs). Grade: Armada I and II, read from the executables, static;
+            // not measured. A line break is the one control code STA64 keeps.
+            if (ch as u32) < 0x20 {
                 continue;
             }
             let code = windows_1252(ch);
@@ -3258,20 +3258,21 @@ mod tests {
     }
 
     #[test]
-    fn the_stock_routine_skips_a_control_code_with_no_advance() {
+    fn a_control_code_is_skipped_with_no_advance() {
         let f = authored("f", 10.0, 5.5, None);
         let scale = Vec2::splat(1.2);
-        for text in ["a\tb", "a\u{1}b\u{1f}", "a\r"] {
+        for text in ["a\tb", "\tab", "\t\ta\tb\t\tc", "a\u{1}b\u{1f}", "a\r"] {
             let plain = text.chars().filter(|c| (*c as u32) >= 0x20).collect::<String>();
-            let (got, want) = (f.layout_xy(text, scale, true), f.layout_xy(&plain, scale, true));
-            assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
-            assert_eq!(got.width, want.width, "{text:?}");
+            // The stock HUD's text and every other sprite text (tooltips, menus) alike.
+            for round_up in [true, false] {
+                let (got, want) = (f.layout_xy(text, scale, round_up), f.layout_xy(&plain, scale, round_up));
+                assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
+                assert_eq!(got.width, want.width, "{text:?}");
+            }
         }
         // A line break stays a line break.
         assert_eq!(f.layout_xy("a\nb", scale, true).quads.len(), 2);
-        // Every other path keeps drawing the substitute glyph for the code, as before.
-        assert_eq!(f.layout_xy("a\tb", scale, false).quads.len(), 3);
-        assert_eq!(f.layout("a\tb", 1.0).quads.len(), 3);
+        assert!(f.layout("a\nb", 1.0).quads[1].rect[1] > 0.0);
     }
 
     fn resolve_app(fonts: SpriteFonts, canvas: StockTextCanvas) -> App {

@@ -146,7 +146,7 @@ impl Env<'_> {
     /// keeps what was read of each map file, so a list reads and hashes a map once, not once per save.
     fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
         if let Some(e) = header.refusal(None) {
-            return Some(e.to_string());
+            return Some(refusal_text(&header.map.path, &e));
         }
         if header.kind == GameKind::Mission
             && !self.campaigns.as_deref().is_some_and(|c| c.book.digest() == header.mission.campaign_digest)
@@ -277,6 +277,24 @@ fn refresh_availability(link: Option<Res<SimLink>>, env: Env<'_>, mut out: ResMu
     out.set_if_neq(SaveAvailability(block));
 }
 
+/// Why the save `name` is refused, as the player reads it. A save of another version says only that: the
+/// numbers that differ (format, revision, fingerprint) mean something in a bug report, so they go to the log.
+fn refusal_text(name: &str, e: &SaveError) -> String {
+    use sta_sim::snapshot::SnapshotError;
+    match e {
+        SaveError::ContainerVersion { .. }
+        | SaveError::SnapshotFormat { .. }
+        | SaveError::ReplayFormat { .. }
+        | SaveError::SeamRev { .. }
+        | SaveError::OtherBuild { .. }
+        | SaveError::Snapshot(SnapshotError::OtherBuild { .. } | SnapshotError::FormatVersion { .. } | SnapshotError::SeamRev { .. }) => {
+            info!("save {name}: {e}");
+            tr("it was made by another version of STA64; open it with that version")
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// Reads the saves folder: every file listed, newest first, the ones this build cannot load with their
 /// reasons; and what went wrong with the folder itself, if anything. Without content no save loads.
 fn read_saves(env: &Env<'_>, screen: Option<&ScreenData>) -> SavesListed {
@@ -296,7 +314,10 @@ fn read_saves(env: &Env<'_>, screen: Option<&ScreenData>) -> SavesListed {
                 };
                 ListedSave { file_name: l.file_name, path: l.path, header: Some(h), refusal }
             }
-            Err(e) => ListedSave { file_name: l.file_name, path: l.path, header: None, refusal: Some(e.to_string()) },
+            Err(e) => {
+                let refusal = Some(refusal_text(&l.file_name, &e));
+                ListedSave { file_name: l.file_name, path: l.path, header: None, refusal }
+            }
         })
         .collect();
     saves.sort_by(|x, y| {
@@ -545,16 +566,17 @@ struct Preparation {
 }
 
 fn read_for_load(env: &Env<'_>, screen: Option<&ScreenData>, path: &std::path::Path) -> Result<Preparation, String> {
-    let bytes = container::store::read_file(path).map_err(|e| e.to_string())?;
-    let header = container::read_header(&bytes).map_err(|e| e.to_string())?;
+    let refused = |e: SaveError| refusal_text(&path.display().to_string(), &e);
+    let bytes = container::store::read_file(path).map_err(refused)?;
+    let header = container::read_header(&bytes).map_err(refused)?;
     if let Some(e) = header.refusal(None) {
-        return Err(e.to_string());
+        return Err(refused(e));
     }
     let screen = screen.ok_or("no game content is loaded")?;
     let facts = map_facts(env, screen, &header)?;
     header_check(&facts, &header)?;
     let setup = setup_of(&header, &facts.map, facts.content.clone());
-    let loaded = container::load(&bytes, facts.content, Some(MapSource { hash: facts.hash, map: facts.map })).map_err(|e| e.to_string())?;
+    let loaded = container::load(&bytes, facts.content, Some(MapSource { hash: facts.hash, map: facts.map })).map_err(refused)?;
     let (record, left_out) = match ClientRecord::decode(loaded.client.version, &loaded.client.data) {
         Ok(ok) => ok,
         Err(why) => (ClientRecord::default(), vec![format!("the whole client record ({why})")]),

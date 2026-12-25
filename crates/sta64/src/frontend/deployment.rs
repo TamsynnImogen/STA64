@@ -57,6 +57,10 @@ impl Effect {
     }
 }
 
+/// Between the match settings on the briefing card. ASCII on purpose: the card is drawn in the mod's sprite font,
+/// and Fleet Operations' and Roots' fonts hold a picture of a word at the middle dot's code (read from data).
+const SEPARATOR: &str = "  -  ";
+
 /// Presentation-only mount configuration. These are effect identifiers, independent of race IDs.
 #[derive(Clone, Copy)]
 struct Effects {
@@ -392,27 +396,27 @@ fn start(
             None => format!("{:?} resources", setup.options.starting_resources),
         };
         let mut configuration = format!(
-            "{} seats  ·  {}  ·  {}  ·  {}",
+            "{} seats{SEPARATOR}{}{SEPARATOR}{}{SEPARATOR}{}",
             setup.players.len(),
             active.speed.label(),
             resources,
             active.fog.label()
         );
         if setup.content.profile() == Profile::Sta1Classic && setup.options.directors_cut {
-            configuration.push_str("  ·  Director’s Cut");
+            configuration.push_str(&format!("{SEPARATOR}Director’s Cut"));
         }
         if sta_sim::setup::GameOptions::warp_offered(&setup.content) && !setup.options.allow_warp {
-            configuration.push_str("  ·  Warp disabled");
+            configuration.push_str(&format!("{SEPARATOR}Warp disabled"));
         }
         match setup.options.map_depth_counted(&setup.content) {
-            sta_content::MapDepth::Skinny => configuration.push_str("  ·  Skinny map"),
-            sta_content::MapDepth::Deep => configuration.push_str("  ·  Deep map"),
+            sta_content::MapDepth::Skinny => configuration.push_str(&format!("{SEPARATOR}Skinny map")),
+            sta_content::MapDepth::Deep => configuration.push_str(&format!("{SEPARATOR}Deep map")),
             sta_content::MapDepth::Normal => {}
         }
         for slider in sta_content::setup_sliders::Slider::ALL {
             let percent = setup.options.slider_counted(&setup.content, slider);
             if percent != sta_content::setup_sliders::DEFAULT_PERCENT {
-                configuration.push_str("  ·  ");
+                configuration.push_str(SEPARATOR);
                 configuration.push_str(&super::build_time::slider_caption(setup.content.profile(), slider, percent));
             }
         }
@@ -421,7 +425,7 @@ fn start(
             .rules()
             .officer_limit(setup.options.officer_limit as usize)
         {
-            configuration.push_str(&format!("  ·  {limit} officers"));
+            configuration.push_str(&format!("{SEPARATOR}{limit} officers"));
         }
         configuration
     };
