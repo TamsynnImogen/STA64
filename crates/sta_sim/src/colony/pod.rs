@@ -159,7 +159,7 @@ impl Sim {
                 let Some(planet) = self.units.get(flight.planet).filter(|u| alive(u)) else { return false };
                 let Some(def) = db.unit(planet.def) else { return false };
                 let d = distance(flight.pos, planet.pos);
-                let surface = d - def.radius;
+                let surface = d - def.class_radius();
                 let step = (pod.speed / tick_rate) * slow_fraction(surface, pod.orbit_range);
                 if surface <= step {
                     if planet.owner == NEUTRAL || planet.owner == flight.owner {
@@ -189,7 +189,7 @@ impl Sim {
                 self.colonies.flights.remove_pods(ship);
                 continue;
             };
-            let radius = db.unit(planet.def).map_or(Fixed::ZERO, |d| d.radius);
+            let radius = db.unit(planet.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let step = Fixed::from_int(10) / tick_rate * slow_fraction(landing.remaining, landing.initial_clearance);
             landing.remaining = landing.remaining - step;
             if landing.remaining <= Fixed::ZERO {

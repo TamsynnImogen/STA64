@@ -346,12 +346,14 @@ pub fn mining_range(db: &ContentDb, def: ContentKey, node: Option<ContentKey>) -
     (w.range > Fixed::ZERO).then_some(w.range)
 }
 
-/// Distance from the node's centre at which a freighter starts to work: the surface gap under
+/// Distance from the node's centre at which a freighter starts to work: the gap between the two
+/// class radii ([`sta_content::UnitDef::class_radius`]; read from the executable, static) under
 /// `range - 15` when it has a mining beam, else 150 from the centre.
 fn work_distance(db: &ContentDb, miner: ContentKey, node: ContentKey) -> Fixed {
     match mining_range(db, miner, Some(node)) {
         Some(r) => {
-            let radii = db.unit(miner).map_or(Fixed::ZERO, |d| d.radius) + db.unit(node).map_or(Fixed::ZERO, |d| d.radius);
+            let radius = |def| db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+            let radii = radius(miner) + radius(node);
             (r - Fixed::from_int(APPROACH_SLACK) + radii).max(Fixed::ONE)
         }
         None => reach(),
@@ -360,7 +362,7 @@ fn work_distance(db: &ContentDb, miner: ContentKey, node: ContentKey) -> Fixed {
 
 /// Where a mining freighter heads while it works: a point on the circle of the weapon's range
 /// round the resource, `ANCHOR_PURSUIT_POINT_ANGLE` ahead of it (clockwise seen from above), on the
-/// freighter's own height layer (`handle & 15`; `k` 5/6, a latinum nebula 1/2). Read from the
+/// freighter's own height layer (`handle & 15` by the node's class radius; `k` 5/6, a latinum nebula 1/2). Read from the
 /// executable, static; the on-screen direction and speed are not measured.
 ///
 /// Exception: when that point is closer to the miner than its ODF `tooCloseToTurn` plus
@@ -388,7 +390,7 @@ fn orbit_point(db: &ContentDb, id: EntityId, miner: ContentKey, pos: Vec3, node_
         point = (pos.x + px * f, pos.z + pz * f);
     }
     let nd = db.unit(node_def);
-    let radius = nd.map_or(Fixed::ZERO, |d| d.radius);
+    let radius = nd.map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
     let kk = if nd.is_some_and(|d| d.class.0 == "latinum") { K_NEBULA } else { K_MOON };
     let layer = Fixed::from_int((id.0 & 15) as i32) - LAYER_MID;
     let y = node.y + layer * LAYER_STEP * radius * kk;

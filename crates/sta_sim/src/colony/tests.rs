@@ -1170,3 +1170,61 @@ fn a_colonizing_ship_or_its_planet_changes_sides() {
     let landing = |s: &Sim| s.colonies.flights.is_landing(ship);
     Scene { what: "landing", units: &[ship, planet], state: &landing, ticks: [3000, 40], after: 3 }.hand_over(sim);
 }
+
+/// The Armada II family colonizes by the class radii of the planet and the ship, by pods in flight and by beam; Armada I
+/// and Native by the hull circles. From every side the ship stops in range and the planet is taken.
+#[test]
+fn a_planet_is_colonized_by_its_class_radius_from_every_side() {
+    use sta_content::Profile;
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let family = !matches!(profile, Profile::Native | Profile::Sta1Classic);
+        for (planet_class, ship_class) in [(160, 40), (70, 6)] {
+            // Only the content of the Armada II family sets a class radius.
+            let (planet_class, ship_class) = if family { (planet_class, ship_class) } else { (0, 0) };
+            let fixture = stock_pod_content_in(profile);
+            let mut builder = ContentDb::builder().profile(profile);
+            for mut weapon in fixture.weapons().cloned() {
+                if weapon.odf == "fx_colbeam" {
+                    weapon.colonize_beam = Some(sta_content::def::ColonizeBeamDef { amount: 1000, transfer_ticks: 15, duration: 20, energy_cost: n(10) });
+                }
+                builder = builder.weapon(weapon);
+            }
+            for mut unit in fixture.units().cloned() {
+                match unit.odf.as_str() {
+                    "fx_pl_h" => unit.build_radius = n(planet_class),
+                    "fx_colony" => unit.build_radius = n(ship_class),
+                    "fx_borg_colony" => {
+                        unit.build_radius = n(ship_class);
+                        unit.special_energy_max = n(50);
+                    }
+                    _ => {}
+                }
+                builder = builder.unit(unit);
+            }
+            let db = Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()));
+            let or = |class, hull| if class > 0 { class } else { hull };
+            // Both ways to colonize start at the same range of 150.
+            let reach = (150 + 2 * or(planet_class, 100) + or(ship_class, 10) - 15) as f32;
+            for odf in ["fx_colony", "fx_borg_colony"] {
+                for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
+                    let what = format!("{profile:?}, {odf}, class radii {planet_class} and {ship_class}, from ({x}, {z})");
+                    let mut sim = game(db.clone());
+                    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+                    let ship = spawn(&mut sim, odf, PlayerId(0), at(1500 * x, 1500 * z));
+                    assert!(colonize(&mut sim, 0, ship, planet), "{what}");
+                    let mut started = None;
+                    for _ in 0..6000 {
+                        run(&mut sim, 1);
+                        if started.is_none() && sim.colonies().row(planet).is_some_and(|r| r.colonizer == Some(ship)) {
+                            started = Some(flat(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos).to_f32());
+                        }
+                        if owner(&sim, planet) == PlayerId(0) { break; }
+                    }
+                    let started = started.unwrap_or_else(|| panic!("{what}: never in range"));
+                    assert!(started <= reach + 5.0 && started > reach - 25.0, "{what}: starts at {started}, reach {reach}");
+                    assert_eq!(owner(&sim, planet), PlayerId(0), "{what}");
+                }
+            }
+        }
+    }
+}

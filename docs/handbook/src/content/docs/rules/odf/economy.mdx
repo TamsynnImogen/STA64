@@ -141,6 +141,13 @@ Each profile reads the freighter and economy keys its original game reads:
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
   uses the model origin. Mining stations keep their own default.
+- **Mining and colonizing range** (Armada II family). A freighter starts to mine
+  when the gap between its class radius and the resource's is within its mining
+  weapon's `range`, less a small margin. A resource without a mesh, such as a
+  nebula of sprites, has a class radius too, so freighters start at its edge and
+  spread over more heights. A colony ship measures the planet and itself the same
+  way. A larger `shieldPad`, on either object, moves both out a little. Armada I
+  and Native measure by the model's plain radius.
 - **Mining rate** (Armada II family). A freighter mines at the resource node's
   `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
   `10` when the node has none) times its race's `miningRateModifier` (`1`
