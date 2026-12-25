@@ -319,7 +319,11 @@ a member's cloak changes on the way.
 Armada II family: a follower more than 1000 from its slot point with under 100
 of progress in 8 s, or more than 500 from it with none in 16 s, plans its own
 route to the slot point, and plans again when that point has moved more than
-1500 since. Times are counted in ticks and kept in the group record. Evidence:
+1500 since. Once the leader has nowhere left to go, a follower short of its slot
+that makes no headway for 20 s leaves the group and plans its own way there; if
+it then makes none for 40 s, its order ends. One already on a route of its own
+replans it instead and leaves the group when its order ends (both STA64's own,
+not measured). Times are counted in ticks and kept in the group record. Evidence:
 read from the executable, static. Armada I shows no such fallback (weak
 evidence: not found); STA64 applies the same rule there, marked as STA64's
 own.
