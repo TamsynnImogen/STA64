@@ -725,7 +725,7 @@ Each becomes a package of the same shape when M3 closes.
 |---|---|---|---|---|---|---|---|---|
 | UI-01 | Selection QoL: control groups, double-click class, Refit `qol/README.md` rules, rebindable keys | `sta64_ui/src/input/select.rs`, `keys.rs` | R0-3 | `ViewLog` | UI-02 | Input-injection tests (TESTBENCH M4 mechanism) | M | Sonnet |
 | UI-02 | Orders from input: move, attack, stop, queue (Shift), formation; `OrderIssued` | `sta64_ui/src/input/orders.rs` | R0-3 | `LocalRouter` | AUD-03 | Injected right-click yields the expected `Command` | M | Sonnet |
-| UI-03 | LCARS theme and widget kit (Refit `ui/STYLE.md`), SDF fonts/icons via a port of `ui/fontbake` | `sta64_ui/src/ui/theme/`, `crates/sta64/assets/ui/` (generated, ours) | R0-3 | — | UI-04..08 | Widget gallery screen; frame baselines (local) | L | Sonnet |
+| UI-03 | LCARS theme and widget kit (Refit `ui/STYLE.md`), SDF fonts/icons via a port of `ui/fontbake` | `sta64_ui/src/ui/theme/`, `crates/sta64_render/assets/ui/` (generated, ours) | R0-3 | — | UI-04..08 | Widget gallery screen; frame baselines (local) | L | Sonnet |
 | UI-04 | HUD: cfg-driven layout, three info-panel heights, command grid (Refit `grid`), build buttons, resources bar (`ui/HUD.md`) | `sta64_ui/src/ui/hud/` | UI-03, CON-12 | `ScriptedSource`, `fake::db()` | INT-M3 | Bench `ui-hud-layout` passes | L | Sonnet |
 | UI-05 | Minimap / radar | `sta64_ui/src/ui/radar.rs` | UI-03 | `ViewLog` | INT-M3 | Frame test | M | Sonnet |
 | UI-06 | Front-end menu scene: live map, named views, decloak/warp moments (Refit `render3d/content/menu/map.ini`) | `sta64/src/frontend/scene.rs`, `assets/menu/` | CON-07, RND-02 | `two_bases()` | UI-07 | Scene loads headless; view-switch marks | L | Sonnet |
