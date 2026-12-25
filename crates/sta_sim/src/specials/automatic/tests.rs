@@ -696,12 +696,17 @@ enum Doing {
     Moving(i32, Option<i32>),
     /// Guarding a craft this far away.
     Guarding(i32),
+    /// On a patrol, on its way to the first point, of these two.
+    Patrolling(i32, i32),
+    /// Following the leader of a formation that is on a move to this far away.
+    Following(i32),
     /// On an attack, its course ending this far away.
     Attacking(i32),
 }
 
 /// Armada II family, high special weapon autonomy, a player's craft or a computer player's: on a move or a guard it
-/// chooses a special only within 750 of the end of its course; one that stands or attacks always chooses, however far
+/// chooses a special only within 750 of the end of its course, on a patrol of its last point, in a formation of the end
+/// of its leader's course, its slot counted in; one that stands or attacks always chooses, however far
 /// the enemy it sees is. Before: outside an attack only with an enemy within 750.
 #[test]
 fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
@@ -712,6 +717,7 @@ fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
             for (doing, chooses) in [
                 (Standing, true), (Moving(-2000, None), false), (Moving(-600, None), true), (Moving(-600, Some(-2000)), false),
                 (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
+                (Patrolling(-300, -3000), false), (Patrolling(-3000, -300), true), (Following(-3000), false), (Following(-300), true),
             ] {
                 let tag = format!("{profile:?} {control:?} {doing:?}");
                 let (mut sim, _, [craft, other], foe) = scene_with(
@@ -730,10 +736,24 @@ fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
                         assert!(casts(&sim.step(&order)).is_empty(), "{tag}: low autonomy");
                     }
                 }
+                let mut craft = craft;
+                if let Following(z) = doing {
+                    let beside = sim.units.get(craft).unwrap().pos;
+                    sim.units.get_mut(other).unwrap().pos = Vec3 { x: beside.x + Fixed::from_int(100), ..beside };
+                    let order = Order::Move { units: vec![craft, other], to: to(z), queue: false, mode: Some(crate::command::MoveMode::Formation) };
+                    assert!(casts(&sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }])).is_empty(), "{tag}");
+                    let leader = sim.groups.of_entity(craft).unwrap_or_else(|| panic!("{tag}: no group")).leader;
+                    craft = if leader == craft { other } else { craft };
+                }
                 let unit = sim.units.get_mut(craft).unwrap();
                 match doing {
                     Moving(z, _) | Attacking(z) => unit.target = Some(to(z)),
-                    Standing | Guarding(_) => {}
+                    Patrolling(first, last) => {
+                        unit.target = Some(to(first));
+                        sim.movement.set_waypoints(craft, vec![to(last)]);
+                        sim.scripted.rows.insert(craft, Job::Patrol { points: vec![to(first), to(last)], leg: 0, by_script: true });
+                    }
+                    Standing | Guarding(_) | Following(_) => {}
                 }
                 if let Moving(_, Some(then)) = doing {
                     sim.movement.push_waypoint(craft, to(then));

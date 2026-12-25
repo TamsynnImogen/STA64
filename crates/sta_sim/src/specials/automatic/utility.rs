@@ -323,10 +323,16 @@ impl Sim {
         combat.enemy_candidates_where(db, |enemy| keep(enemy) && !(asked && derelicts.spares(db, caster, enemy.id)))
     }
 
+    /// [`Self::enemy_picks`] among the enemies not marked invalid for the caster's team, where the original measures
+    /// the nearest enemy's distance (read from the executable, static).
+    fn unmarked_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>) -> [Option<&'a Entity>; 3] {
+        self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, combat.caster.owner))
+    }
+
     /// Whether the automatic choice may score `weapon`, which needs no target ([`untargeted_special_asks_reach`]).
     fn untargeted_in_reach(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
         !untargeted_special_asks_reach(db.profile())
-            || nearest_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2])
+            || nearest_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2])
     }
 
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
@@ -582,7 +588,7 @@ impl Sim {
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
     fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         if let A2Effect::Stock(StockSpecial::NebulaFlux { .. }) = effect {
@@ -612,13 +618,13 @@ impl Sim {
     /// `threat /` [`THREAT_PEAK_DIVISOR`] once it is at least [`MIN_THREAT_PEAK`], and the weapon is cast
     /// there, at the map's middle height.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         let caster = combat.caster;
         let power = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
         let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
-        let [_, shielded, _] = self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
+        let [_, shielded, _] = self.unmarked_picks(db, combat);
         if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
             let peak = self.threat_peaks.of(caster.owner).filter(|peak| peak.threat >= Fixed::from_int(MIN_THREAT_PEAK))?;
             return Some((peak.threat / Fixed::from_int(THREAT_PEAK_DIVISOR), Target::Point(self.threat_peak_point(peak))));
@@ -666,7 +672,7 @@ impl Sim {
                 if enemy_power() <= allied_power() {
                     Fixed::from_f64(0.1)
                 } else {
-                    if self.enemy_picks(db, combat, |_| true)[1].is_some_and(|enemy| {
+                    if self.unmarked_picks(db, combat)[1].is_some_and(|enemy| {
                         self.is_derelict(enemy.id) == Some(true) || db.unit(enemy.def).is_some_and(|def| def.is_starbase)
                     }) {
                         return None;

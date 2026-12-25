@@ -149,3 +149,14 @@ fn a_mine_layer_waits_for_an_enemy_in_reach() {
         }
     }
 }
+
+/// Armada II family: an enemy marked invalid for the caster's team does not count as the enemy in reach.
+#[test]
+fn a_marked_enemy_does_not_open_the_reach() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, _], foe) = area_scene(profile, DRAIN, A2Target::Immediate, 1, |_| {});
+        assert!(utility_of(&sim, &db, first).is_some(), "{profile:?}");
+        sim.invalid_targets.mark_now(foe, PlayerId(0));
+        assert_eq!(utility_of(&sim, &db, first), None, "{profile:?}: marked");
+    }
+}

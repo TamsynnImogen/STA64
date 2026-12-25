@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile, UnitDef};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::combat::targeting::{self, Derelicts};
 use crate::command::{AlertState, SpecialWeaponPolicy, Target};
@@ -288,8 +288,25 @@ impl Sim {
         if matches!(self.scripted.job(unit.id), Some(Job::SearchAndDestroy | Job::AttackAny)) {
             return false;
         }
-        let last = self.movement.course(unit.id).and_then(|course| course.waypoints.last().copied());
-        last.or(unit.target).is_some_and(|goal| distance(unit.pos, goal) >= Fixed::from_int(rules::CHOICE_NEAR_GOAL))
+        self.end_of_way(unit).is_some_and(|goal| distance(unit.pos, goal) >= Fixed::from_int(rules::CHOICE_NEAR_GOAL))
+    }
+
+    /// The last point of the way `unit` is on: on a patrol the last point of its whole path, whichever leg it flies, as
+    /// the original has it (read from the executable, static). A formation's follower aims at its slot by its leader
+    /// all the way; in the original it has a path of its own, so here it takes its leader's end shifted by its slot.
+    fn end_of_way(&self, unit: &Entity) -> Option<Vec3> {
+        if let Some(Job::Patrol { points, .. }) = self.scripted.job(unit.id) {
+            return points.last().copied();
+        }
+        let own = |unit: &Entity| self.movement.course(unit.id).and_then(|course| course.waypoints.last().copied());
+        let led = || {
+            let group = self.groups.of_entity(unit.id).filter(|group| group.leader != unit.id)?;
+            let leader = self.units.get(group.leader)?;
+            let (end, offset) = (own(leader).or(leader.target)?, group.offset_from_leader(unit.id)?);
+            let slot = crate::group::rotate_offset(offset, leader.heading);
+            Some(Vec3 { x: end.x + slot.x, y: end.y + slot.y, z: end.z + slot.z })
+        };
+        own(unit).or_else(led).or(unit.target)
     }
 
     /// Armada II family: whether a unit running the starbase controller's idle routine (a station
