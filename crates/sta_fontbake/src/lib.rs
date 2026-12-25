@@ -1,8 +1,8 @@
 //! Ported from Refit's `ui/fontbake` (MIT, Copyright (c) 2026 Cedric Haase; see
 //! `NOTICE.md` next to this crate's `Cargo.toml`).
 //!
-//! Bakes a TTF into the blob STA64's `ui::theme::font` loads: a single-channel signed-distance atlas
-//! plus metrics and kerning (the blob's layout is documented in `ui/theme/font.rs`).
+//! Bakes a TTF into the blob STA64's `render::ui_font` loads: a single-channel signed-distance atlas
+//! plus metrics and kerning (the blob's layout is documented in `render/ui_font.rs`).
 //!
 //! The distance is exact: the outline is flattened into segments and every texel takes
 //! the nearest one (point-segment distance), signed by the nonzero winding. Only
@@ -205,7 +205,7 @@ fn gpos_kerning(font: &FontRef, gids: &[(char, skrifa::GlyphId)]) -> Vec<(char, 
     out
 }
 
-/// Bakes one font. Blob layout: see `sta64`'s `ui/theme/font.rs`.
+/// Bakes one font. Blob layout: see `sta64`'s `render/ui_font.rs`.
 pub fn bake(ttf: &[u8]) -> Vec<u8> {
     let font = FontRef::new(ttf).expect("not a font");
     let loc = LocationRef::default();
