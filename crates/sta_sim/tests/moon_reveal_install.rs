@@ -55,6 +55,7 @@ fn an_installed_match_starts_with_its_moons_explored() {
                 explored.iter_mut().zip(seen(&sim)).for_each(|(e, now)| *e |= now);
             }
             let count = |v: &[bool]| v.iter().filter(|&&e| e).count();
+            assert!(explored.iter().all(|&e| e), "map {maps} seat {seat}: every marked moon");
             println!("map {maps} seat {seat}: {} of {} moons seen at the start, {} within five seconds", count(&start), marked.len(), count(&explored));
         }
         maps += 1;
