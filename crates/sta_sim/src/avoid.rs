@@ -10,6 +10,13 @@
 //! no room, so content without models (and every sim made without content)
 //! is untouched.
 //!
+//! The Armada II family steers clear of obstacles by a larger radius, the longest
+//! axis of the shield ellipsoid plus `shieldPad` (read from the executable,
+//! static). Steering, planning, the moving fields, the push out of solids and
+//! the solids rule for followers all keep STA64's one body instead, so that a
+//! craft can fly what was planned for it (ADR 0011 G11). How close the
+//! originals' ships pass was not measured.
+//!
 //! # Who blocks whom
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
