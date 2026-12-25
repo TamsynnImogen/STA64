@@ -27,6 +27,7 @@
 //! [measured in Fleet Operations 4 and Roots; the three games' code agrees, static; 3.x not measured]:
 //! - A selected unit and the hovered one show bars, whoever owns them; so does a damaged unit of the local player.
 //! - No delay and no fade; no special-energy bar; stations are treated like ships.
+//! - Terrain (moons, asteroids, background planets and the like) shows no bars [static, all three] ([`terrain`]).
 //! - A planet shows neither bars nor a marker in Fleet Operations 4 and Roots ([`plain_planet`]).
 //!
 //! - The control-group number is in [`super::extras`], the system icons in [`super::systems`]. Not implemented: the original's pick rules.
@@ -77,12 +78,14 @@ pub struct FleetOpsUnit {
     pub damaged: bool,
     /// See [`plain_planet`].
     pub plain_planet: bool,
+    /// See [`terrain`].
+    pub terrain: bool,
 }
 
 impl FleetOpsUnit {
     /// Whether the unit shows its shield and hull bars [measured in Fleet Operations 4 and Roots; 3.x static].
     pub fn bars(self) -> bool {
-        !self.plain_planet && (self.hovered || self.selected || (self.own && self.damaged))
+        !self.plain_planet && !self.terrain && (self.hovered || self.selected || (self.own && self.damaged))
     }
 
     /// Whether the unit shows the selection marker: only while hovered, selected or not [measured in Fleet
@@ -101,6 +104,18 @@ pub fn fleet_ops_strength(hovered: bool) -> f32 {
 /// Roots; 4 static]. Fleet Operations 3.x makes no exception for planets [static].
 pub fn plain_planet(content: Option<&ContentRes>, def: ContentKey) -> bool {
     content.is_some_and(|c| c.0.profile() != sta_content::Profile::Fo3 && c.0.unit(def).is_some_and(|d| d.planet_role.is_some()))
+}
+
+/// Whether `def` is a map object that is neither ship, station (pods and mine arrays included) nor colony planet: the Fleet Operations
+/// games give bars to those only [static, the three games' code agrees]. An unknown definition counts as a ship.
+pub fn terrain(content: Option<&ContentRes>, def: ContentKey) -> bool {
+    use sta_sim::world::EntityKind;
+    content.and_then(|c| c.0.unit(def)).is_some_and(|d| {
+        d.planet_role != Some(sta_content::PlanetRole::Producer)
+            && !matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station)
+            // Research pods and mine arrays, props in STA64, are of the ships' and stations' family there.
+            && !matches!(d.class.0.as_str(), "pod" | "minearray")
+    })
 }
 
 /// Whether a unit has lost shield or hull.
@@ -438,16 +453,21 @@ select_energy_bar bars 0 2 8 2
 
     #[test]
     fn the_fleet_operations_rule_for_every_state() {
-        for bits in 0..32u8 {
+        for bits in 0..64u8 {
             let on = |n: u8| bits & (1 << n) != 0;
-            let u = FleetOpsUnit { hovered: on(0), selected: on(1), own: on(2), damaged: on(3), plain_planet: on(4) };
+            let u = FleetOpsUnit { hovered: on(0), selected: on(1), own: on(2), damaged: on(3), plain_planet: on(4), terrain: on(5) };
             let bars = match (u.hovered || u.selected, u.own, u.damaged) {
-                (true, _, _) | (false, true, true) => !u.plain_planet,
+                (true, _, _) | (false, true, true) => !u.plain_planet && !u.terrain,
                 _ => false,
             };
             assert_eq!(u.bars(), bars, "{u:?}");
             assert_eq!(u.marker(), u.hovered && !u.plain_planet, "{u:?}");
         }
+        let db = sta_content::ContentDb::builder().unit(sta_content::UnitDef::new("tx_pod", "pod")).unit(sta_content::UnitDef::new("tx_mines", "minearray"))
+            .unit(sta_content::UnitDef::new("tx_rock", "asteroid")).unit(sta_content::UnitDef::new("tx_wreck", "scrap")).build().unwrap();
+        let of = ["tx_pod", "tx_mines", "tx_rock", "tx_wreck"].map(|odf| db.key(odf).unwrap());
+        let content = ContentRes(std::sync::Arc::new(db));
+        assert_eq!(of.map(|key| terrain(Some(&content), key)), [false, false, true, true]);
         assert_eq!((fleet_ops_strength(true), fleet_ops_strength(false)), (1.0, 0.9));
     }
 }

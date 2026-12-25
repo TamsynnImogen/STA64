@@ -233,6 +233,7 @@ fn sync_overlays(
         own: local.as_ref().is_some_and(|l| l.0 == Some(u.owner)),
         damaged: readout::damaged(u),
         plain_planet: readout::plain_planet(content.as_deref(), u.def),
+        terrain: readout::terrain(content.as_deref(), u.def),
     };
     // The Armada I marker also shows under the hovered unit, selected or not. While a cineractive
     // runs there is no marker and no bar, hovered or selected (measured on Armada I). Only the
@@ -413,6 +414,7 @@ fn sync_overlays(
 }
 
 /// Set each fill from the hull share or the view's shields; the readout's bars also take their colour.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_bars(
     link: Res<SimLink>,
     profile: Option<Res<UiProfile>>,
@@ -856,15 +858,19 @@ mod tests {
     /// The six games, in the order of the tables below.
     const GAMES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
-    /// `game`'s own look over seven units with special energy, the local player being 0:
-    /// 1 own; 2 own, damaged; 3 enemy; 4 enemy, damaged; 5 neutral, damaged; 6 own station, damaged; 7 own planet, damaged.
+    /// `game`'s own look over units with special energy, the local player being 0:
+    /// 1 own; 2 own, damaged; 3 enemy; 4 enemy, damaged; 5 neutral, damaged; 6 own station, damaged; 7 own planet, damaged;
+    /// 8 moon and 9 background planet, unowned.
     fn game_rig(game: Profile) -> App {
         let mut station = sta_content::UnitDef::new("tx_station", "starbase");
         station.is_starbase = true;
         let mut planet = sta_content::UnitDef::new("tx_planet", "planet");
         planet.planet_role = Some(sta_content::PlanetRole::Producer);
+        let mut backdrop = sta_content::UnitDef::new("tx_backdrop", "planet_obj");
+        backdrop.planet_role = Some(sta_content::PlanetRole::Background);
         let db = sta_content::ContentDb::builder().profile(game)
-            .unit(sta_content::UnitDef::new("tx_ship", "craft")).unit(station).unit(planet).build().unwrap();
+            .unit(sta_content::UnitDef::new("tx_ship", "craft")).unit(station).unit(planet)
+            .unit(sta_content::UnitDef::new("tx_moon", "moon")).unit(backdrop).build().unwrap();
         let unit = |id: u32, def: &str, owner: u8, hull_now: u32| {
             format!("{{ id: {id}, def: \"{def}\", owner: {owner}, hull: 100, hull_now: {hull_now}, energy: [3, 10], rails: [{{ at: 0, pos: {{ x: {id}, y: 0, z: 0 }} }}] }},")
         };
@@ -872,6 +878,7 @@ mod tests {
         let units = [
             unit(1, "tx_ship", 0, 100), unit(2, "tx_ship", 0, 40), unit(3, "tx_ship", 1, 100), unit(4, "tx_ship", 1, 40),
             unit(5, "tx_ship", neutral, 40), unit(6, "tx_station", 0, 40), unit(7, "tx_planet", 0, 40),
+            unit(8, "tx_moon", neutral, 100), unit(9, "tx_backdrop", neutral, 100),
         ].concat();
         let source = ScriptedSource::from_json5(&format!("{{ units: [{units}] }}"), &db).unwrap();
         let mut app = rig(TWO);
@@ -947,6 +954,10 @@ mod tests {
             (&[], Some(4), 1.5, ["", "", "4:he", "2:h 4:h 6:h 7:h", "2:h 4:h 6:h", "2:h 4:h 6:h"]),
             (&[], Some(5), 1.5, ["", "", "", "2:h 5:h 6:h 7:h", "2:h 5:h 6:h", "2:h 5:h 6:h"]),
             (&[], Some(7), 1.5, ["", "", "7:he", fo3, fo4, fo4]),
+            // Terrain shows none in Fleet Operations, selected, hovered or both.
+            (&[8, 9], None, 5.0, ["8:h 9:h", "8:h 9:h", "", fo3, fo4, fo4]),
+            (&[8], Some(8), 1.5, ["8:h", "8:h", "", fo3, fo4, fo4]),
+            (&[], Some(9), 1.5, ["", "", "", fo3, fo4, fo4]),
             // Both: Armada II adds the selected units of the hovered unit's team, a station only when hovered itself.
             (&[1, 3, 6], Some(2), 1.5, ["1:h 3:h 6:h", "1:h 3:h 6:h", "1:he 2:he", "1:h 2:h 3:h 6:h 7:h", "1:h 2:h 3:h 6:h", "1:h 2:h 3:h 6:h"]),
             (&[1], Some(6), 1.5, ["1:h", "1:h", "1:he 6:he", "1:h 2:h 6:h 7:h", "1:h 2:h 6:h", "1:h 2:h 6:h"]),
@@ -968,6 +979,8 @@ mod tests {
             (&[], Some(5), 0.0, ["", "5m", "", "5m", "5m", "5m"]),
             (&[], Some(6), 0.0, ["", "6m", "", "6m", "6m", "6m"]),
             (&[7], Some(7), 0.0, ["7r", "7m", "", "7m", "", ""]),
+            (&[], Some(8), 0.0, ["", "8m", "", "8m", "8m", "8m"]),
+            (&[], Some(9), 0.0, ["", "9m", "", "9m", "", ""]),
         ], |app| {
             sync(app);
             marks_text(app)

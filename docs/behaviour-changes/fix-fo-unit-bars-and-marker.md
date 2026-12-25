@@ -10,6 +10,7 @@ Evidence grade: measured in Fleet Operations 4 and Roots, read from the executab
 | bars on other selected units while one is hovered | FO 3.x, FO 4 | only those of the hovered unit's team, no stations | every selected unit, stations too | static; stations measured in FO 4 |
 | special-energy bar | FO 3.x, FO 4 | drawn with the others | never drawn | measured in FO 4; 3.x static |
 | strength of the bars | FO 3.x, FO 4, Roots | full, or the hover fade | full on the hovered unit, a little weaker on the others | static |
+| bars on moons, asteroids, background planets and other terrain | FO 3.x, FO 4, Roots | when damaged, or while the hover readout was up | none | static |
 | bars on planets | FO 4, Roots | as on any unit | none | measured in Roots; FO 4 static |
 | marker | FO 3.x, FO 4 | Armada I's flat marker under selected and hovered units | the race's bracket, facing the camera, on the hovered unit only | measured in FO 4; 3.x inferred from its data |
 | marker on planets | FO 4, Roots | as on any unit | none | measured in Roots; FO 4 inferred |
