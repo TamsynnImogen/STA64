@@ -243,8 +243,9 @@ impl From<Bounds> for Obstacle {
 
 /// The class radius of a class whose model has a mesh.
 ///
-/// INTERIM: an effect object without one (an ion storm) would block a site by the radius of its nodes in the original
-/// (read from the executable, static), many times what is seen of it. Not measured, so it keeps its footprint here.
+/// INTERIM: an object without a mesh would block a site by the reach of its nodes in the original (read from the
+/// executable, static), for some effect objects of a mod many times what STA64 took so far. Not measured, so it keeps
+/// its footprint here.
 fn mesh_radius(unit: &sta_content::UnitDef) -> Option<Fixed> {
     unit.shield_geometry.map(|_| unit.class_radius()).filter(|&radius| radius > Fixed::ZERO)
 }
