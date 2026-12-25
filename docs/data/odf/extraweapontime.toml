@@ -7,6 +7,6 @@ purpose = "Seconds the granted extra weapon remains"
 
 [support]
 status = { FO3 = "partial", FO4 = "partial", Roots = "yes" }
-note = "Uni ordnance only. In FO 4 and Roots only effect objects (class `u_ball_obj`) fire the ordnance that sets the key, in FO 3.x most of it. The time itself is complete in every hook; Fleet Operations 3.x and 4.0 stay partial with `extraWeapon`, whose weapons are not all checked there."
+note = "Uni ordnance only. In FO 4 and Roots only effect objects (class `u_ball_obj`) fire the ordnance that sets the key, in FO 3.x most of it. The time stands still while a pause (`temporal` ordnance) holds the target, like the waits of the weapon: the engine runs the pause's own timer only (executables and hooks, static). The time itself is complete in every hook; Fleet Operations 3.x and 4.0 stay partial with `extraWeapon`, whose weapons are not all checked there."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
