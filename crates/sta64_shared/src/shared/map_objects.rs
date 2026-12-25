@@ -3,7 +3,7 @@
 
 /// The displayed radius of a producer planet without a model, before or after
 /// its map-linked pick ghost is rebuilt from the content definition.
-pub(crate) const PLANET_FALLBACK_RADIUS: f32 = 500.0;
+pub const PLANET_FALLBACK_RADIUS: f32 = 500.0;
 
 fn producer_pick_radius(def: &sta_content::UnitDef) -> f32 {
     let radius = def.radius.to_f32();
@@ -18,7 +18,7 @@ fn producer_pick_radius(def: &sta_content::UnitDef) -> f32 {
 /// The click radius of a sim object the map draws some other way (a planet, a resource node
 /// without a mesh of its own): its definition's `radius`, for a thing a player can mine or colonise (a resource node, a
 /// producer planet). `None` for scenery, background planets included.
-pub(crate) fn ghost_pick_radius(def: &sta_content::UnitDef) -> Option<f32> {
+pub fn ghost_pick_radius(def: &sta_content::UnitDef) -> Option<f32> {
     let r = def.radius.to_f32();
     if matches!(def.planet_role, Some(sta_content::PlanetRole::Background)) {
         return None;
@@ -41,12 +41,12 @@ pub(crate) fn ghost_pick_radius(def: &sta_content::UnitDef) -> Option<f32> {
 
 /// The radius a latinum nebula (a resource volume) is drawn as gas at, and so the
 /// click radius of a resource node whose model has no extent of its own.
-pub(crate) const FIELD_RADIUS: f32 = 100.0;
+pub const FIELD_RADIUS: f32 = 100.0;
 
 /// Click radius of a resource node from its model's bounding radius `r` (zero when the
 /// model has no extent): a node with none (the latinum nebula's SOD has none) is a
 /// volume, picked by the field it is drawn as.
-pub(crate) fn resource_pick_radius(r: f32) -> f32 {
+pub fn resource_pick_radius(r: f32) -> f32 {
     if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
 }
 
@@ -54,6 +54,6 @@ pub(crate) fn resource_pick_radius(r: f32) -> f32 {
 /// shroud and the fog laid over them wherever those cover the ground behind (measured on the
 /// original). Drawn by the background camera, they get exactly that from the layers it draws after
 /// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
-pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
+pub fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
     profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
 }

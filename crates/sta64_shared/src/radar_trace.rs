@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Resource, Default)]
-pub(crate) struct Trace {
+pub struct Trace {
     pub(crate) source: &'static str,
     pub(crate) frame: u32,
     /// A radar click was logged this frame.
@@ -12,7 +12,7 @@ pub(crate) struct Trace {
 }
 
 impl Trace {
-    pub(super) fn commands(&mut self, link: &mut SimLink, batch: &[Command]) {
+    pub fn commands(&mut self, link: &mut SimLink, batch: &[Command]) {
         for command in batch.iter().filter(|c| c.player == link.player) {
             let Some(order) = command.kind.order() else {
                 continue;
@@ -38,7 +38,7 @@ impl Trace {
         }
     }
 
-    pub(super) fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent]) {
+    pub fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent]) {
         self.waiting.retain(|&id, &mut (player, seq, tick)| {
             let status = if events.contains(&SimEvent::Rejected { player, seq }) {
                 "rejected"

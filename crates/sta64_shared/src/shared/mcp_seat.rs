@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use sta_sim::command::{Command, CommandKind, Order};
 use sta_sim::{PlayerId, SimEvent, Tick};
 
-pub(crate) const LEASE_TIME: Duration = Duration::from_secs(90);
+/// How long a claimed seat stays claimed without a call.
+pub const LEASE_TIME: Duration = Duration::from_secs(90);
 const QUEUE_LIMIT: usize = 32;
 
 struct Lease {
@@ -17,7 +18,7 @@ struct Lease {
 }
 
 /// Owned by an eligible live SimLink, so a new map never inherits a lease.
-pub(crate) struct SeatControl {
+pub struct SeatControl {
     pub(crate) player: PlayerId,
     pub(crate) bounds: (sta_sim::Vec3, sta_sim::Vec3),
     lease: Option<Lease>,
@@ -27,7 +28,7 @@ pub(crate) struct SeatControl {
 }
 
 impl SeatControl {
-    pub(crate) fn new(player: PlayerId, bounds: (sta_sim::Vec3, sta_sim::Vec3)) -> Self {
+    pub fn new(player: PlayerId, bounds: (sta_sim::Vec3, sta_sim::Vec3)) -> Self {
         Self {
             player,
             bounds,
@@ -38,11 +39,11 @@ impl SeatControl {
         }
     }
 
-    pub(crate) fn claimed(&self) -> bool {
+    pub fn claimed(&self) -> bool {
         self.lease.is_some()
     }
 
-    pub(crate) fn claim(&mut self, now: Instant) -> Result<String, String> {
+    pub fn claim(&mut self, now: Instant) -> Result<String, String> {
         if self.claimed() {
             return Err("This seat is already controlled by a connected MCP client.".into());
         }
@@ -57,7 +58,7 @@ impl SeatControl {
         Ok(id)
     }
 
-    pub(crate) fn authorize(&mut self, id: Option<&str>, now: Instant) -> Result<(), String> {
+    pub fn authorize(&mut self, id: Option<&str>, now: Instant) -> Result<(), String> {
         let Some(lease) = &mut self.lease else {
             return Err("No active seat lease. Claim the seat first.".into());
         };
@@ -68,14 +69,14 @@ impl SeatControl {
         Ok(())
     }
 
-    pub(crate) fn release(&mut self) -> bool {
+    pub fn release(&mut self) -> bool {
         let was_claimed = self.lease.take().is_some();
         self.pending.clear();
         self.results.clear();
         was_claimed
     }
 
-    pub(crate) fn expire(&mut self, now: Instant) -> bool {
+    pub fn expire(&mut self, now: Instant) -> bool {
         if self
             .lease
             .as_ref()
@@ -87,7 +88,7 @@ impl SeatControl {
         }
     }
 
-    pub(crate) fn enqueue(&mut self, order: Order) -> Result<u32, String> {
+    pub fn enqueue(&mut self, order: Order) -> Result<u32, String> {
         if self.pending.len() >= QUEUE_LIMIT {
             return Err(
                 "The seat's order queue is full. Let the match advance before retrying.".into(),
@@ -110,7 +111,7 @@ impl SeatControl {
 
     /// Drop controller commands already in the local router at handoff and
     /// apply the MCP player's orders in the ordinary tick/replay batch.
-    pub(crate) fn merge_orders(&mut self, batch: &mut Vec<Command>) -> Vec<u32> {
+    pub fn merge_orders(&mut self, batch: &mut Vec<Command>) -> Vec<u32> {
         if !self.claimed() {
             return Vec::new();
         }

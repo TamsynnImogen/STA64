@@ -33,7 +33,7 @@ RULES = Path(__file__).with_name("system_order_rules.toml")
 
 
 def short(name):
-    name = name.replace("sta64::", "")
+    name = re.sub(r"\bsta64(_[a-z]+)?::", "", name)
     return re.sub(r"^(?:\w+::)+(?=Messages<)", "", name) if "Messages<" in name else name
 
 

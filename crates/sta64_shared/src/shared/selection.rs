@@ -40,7 +40,7 @@ pub struct WaypointPath {
 }
 
 /// Whether a unit can be picked at all: not while it is dying.
-pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
+pub fn selectable(unit: &sta_sim::UnitView) -> bool {
     let flags = unit.flags;
     flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
 }
@@ -51,7 +51,7 @@ pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
 /// everything in a view that carries no visibility data. Click selection, right-click orders, the order
 /// cursor and HUD targeting apply this rule. Hover (`hover.rs`) filters by the seat the link speaks as
 /// instead, with or without a `LocalPlayer` (kept as it was; its fog test relies on it).
-pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::PlayerId>, id: EntityId) -> bool {
+pub fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::PlayerId>, id: EntityId) -> bool {
     let Some(player) = local else { return true };
     if view.visibility.is_empty() {
         return true;
@@ -61,7 +61,7 @@ pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::Play
 
 /// Whether `id` is an object of `player` with `clearsFog = 0` that the player does not see. The engine selects nothing its
 /// user does not see (Fleet Operations hooks and executable, static); every other own object is always seen.
-pub(crate) fn own_unseen(view: &sta_sim::WorldView, content: Option<&sta_content::ContentDb>, player: sta_sim::PlayerId, id: EntityId) -> bool {
+pub fn own_unseen(view: &sta_sim::WorldView, content: Option<&sta_content::ContentDb>, player: sta_sim::PlayerId, id: EntityId) -> bool {
     view.unit(id).is_some_and(|u| u.owner == player && content.and_then(|db| db.unit(u.def)).is_some_and(|def| !def.clears_fog))
         && !target_seen(view, Some(player), id)
 }

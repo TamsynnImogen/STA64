@@ -1255,7 +1255,7 @@ the order decides which of them sees the other's change. Such an order is declar
 click, a key, a save, an order, a sound and anything the simulation reads, and where a system copies a place every
 frame (the sky follows the camera).
 
-`InputStep`, `UiStep` and `AudioStep` (`crates/sta64/src/app.rs`) declare it for systems of several modules. A new
+`InputStep`, `UiStep` and `AudioStep` (`crates/sta64_shared/src/app.rs`) declare it for systems of several modules. A new
 system that shares such data joins the step it belongs to.
 
 To see what a change does to the order:

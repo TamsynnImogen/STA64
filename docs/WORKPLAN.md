@@ -437,7 +437,7 @@ Every package owns the paths in its *owns* column. Hotspots and their rules:
 |---|---|
 | `sta64/src/main.rs`, `app.rs` | R0 and INT packages only, with the narrow TOOL-10 platform-entry exception below. |
 | `sta64/src/plugins.rs` | Append-only: one `app.add_plugins(...)` line per package, at the end of its lane's block. Rebase conflicts are resolved by keeping both lines. |
-| `sta64/src/sim_link.rs`, `clock.rs`, `sta_core`, the seam modules of `sta_content`/`sta_sim` | Seam files: changed only by seam PRs. |
+| `sta64_shared/src/sim_link.rs`, `clock.rs`, `sta_core`, the seam modules of `sta_content`/`sta_sim` | Seam files: changed only by seam PRs. |
 | Workspace `Cargo.toml` | Members written once in R0-2. A new external dependency is one line appended to `[workspace.dependencies]`, named in the PR description. A new crate needs a seam PR. |
 | `sta64/Cargo.toml`, `Cargo.lock` | Append one dependency per line. Never hand-merge `Cargo.lock`: rebase, then `cargo update -w`. |
 | `.github/workflows/*` | TOOL lane. Others request a job in their PR description; TOOL-06 adds it. |

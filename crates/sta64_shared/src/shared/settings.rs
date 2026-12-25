@@ -164,7 +164,7 @@ impl Settings {
         })
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "only tests read a switch by its key"))]
+    /// A switch by its key; `None` for a key that is no switch (for tests).
     pub fn flag(&self, k: SettingKey) -> Option<bool> {
         Some(match k {
             SettingKey::Fullscreen => self.fullscreen,
@@ -315,7 +315,7 @@ impl HudFit {
 
 /// The briefing screen's choices (`frontend::deployment`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeploymentOptions {
+pub struct DeploymentOptions {
     pub cinematics: bool,
     pub auto_entry: bool,
     pub arrival: bool,

@@ -41,7 +41,7 @@ jobs:
   # Pushes to main and manual runs: everything, 4 OSes (a manual run with
   # `os: linux`: ubuntu-latest only). Pull requests:
   # 4 OSes with the `full-ci` label, otherwise ubuntu-latest, and only if the
-  # PR touches sta64, its assets, the bench scenes, the workspace manifests,
+  # PR touches a `sta64*` crate, the assets, the bench scenes, the workspace manifests,
   # the toolchain pin or this workflow. Uses the GitHub API for the file list
   # (no checkout, no third-party action); if that fails it runs sta64.
   changes:
@@ -78,7 +78,7 @@ jobs:
             echo "file list unavailable, running sta64"; echo "game=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "$files"
-          if echo "$files" | grep -Eq '^(crates/sta64/|assets/|bench/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$files" | grep -Eq '^(crates/sta64(_[a-z]+)?/|assets/|bench/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "game=true" >> "$GITHUB_OUTPUT"
           else
             echo "game=false" >> "$GITHUB_OUTPUT"
@@ -115,8 +115,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude sta64
-      - run: cargo clippy --locked --workspace --exclude sta64 --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_shared
+      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_shared --all-targets -- -D warnings
       # TOOL-06: the bench report, with its per-tick digests, so a platform that
       # drifts can be compared with `sta-bench diff`. `cargo test` above already
       # ran every tier-1 scenario, including the `golden-*` ones that pin a
@@ -165,13 +165,13 @@ jobs:
       # artefact set each for thin, off and false), so on main the dependency
       # cache holds a second release set, for the test build; opt-level,
       # overflow checks and debug assertions are the release profile's.
-      # What costs the rest of the time is LLVM code generation of the sta64 crate with
+      # What costs the rest of the time is LLVM code generation of the `sta64*` crates with
       # codegen-units = 1 (about 10 min release build, 13 min test build on
       # ubuntu-latest, against 26 s for `cargo check`). Cargo allows
       # `codegen-units` per package but not `lto`, so the same release profile
       # (opt-level, overflow checks, debug assertions, every dependency and its
-      # cache) stays and only the sta64 crate gets 16 codegen units.
-      # PRs also set opt-level = 1 for sta64 (dependencies keep opt-level 3 and
+      # cache) stays and only the `sta64*` crates get 16 codegen units.
+      # PRs also set opt-level = 1 for them (dependencies keep opt-level 3 and
       # their cache). PRs: for every release-profile step. main: the shipped build and the
       # bench smoke below run with the shipped profile (codegen-units = 1),
       # then the override applies to the test build only.
@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.sta64]\ncodegen-units = 16\nopt-level = 1\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -189,7 +189,7 @@ jobs:
         run: cargo build --locked -p sta64 --release
       # No separate `cargo check` on PRs: clippy --all-targets compiles the same
       # targets and fails on the same errors.
-      - run: cargo clippy --locked -p sta64 --all-targets -- -D warnings
+      - run: cargo clippy --locked -p sta64 -p sta64_shared --all-targets -- -D warnings
       # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
       # runs the same scene through the binary and checks its digest.
       - name: Bench smoke (sim-only)
@@ -200,9 +200,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.sta64]\ncodegen-units = 16\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - name: Tests (release profile, no LTO)
-        run: cargo test --locked -p sta64 --release
+        run: cargo test --locked -p sta64 -p sta64_shared --release
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
 

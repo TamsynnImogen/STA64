@@ -1,12 +1,9 @@
-//! `app`, `clock`, `engine`, `shared` and `sim_link` are the bottom of the client's modules (ADR 0016 K3, K6):
-//! they name each other, and nothing above them. `render` stands on them alone.
+//! `render` stands on the crate `sta64_shared` alone (ADR 0016 K3, K6), until it is a crate of its own.
 
 use std::path::{Path, PathBuf};
 
-/// The modules at the bottom.
+/// The modules of `sta64_shared`.
 const BOTTOM: [&str; 5] = ["app", "clock", "engine", "shared", "sim_link"];
-/// Files of `sim_link` that lie beside it (`#[path]`).
-const BESIDE_SIM_LINK: [&str; 4] = ["radar_trace.rs", "sim_link_dying_tests.rs", "sim_link_production_tests.rs", "sim_link_warp_tests.rs"];
 
 fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -27,7 +24,7 @@ fn above(allowed: &[&str]) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(src())
         .unwrap()
         .map(|e| e.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned())
-        .filter(|n| !allowed.contains(&n.as_str()) && !BESIDE_SIM_LINK.iter().any(|f| f.strip_suffix(".rs") == Some(n)))
+        .filter(|n| !allowed.contains(&n.as_str()))
         .collect();
     names.sort();
     names.dedup();
@@ -98,13 +95,6 @@ fn reads_above(parts: &[&str], allowed: &[&str]) -> Vec<String> {
         }
     }
     bad
-}
-
-#[test]
-fn the_bottom_modules_name_none_above_them() {
-    let parts: Vec<&str> = ["app.rs", "clock.rs", "engine", "shared", "sim_link.rs"].into_iter().chain(BESIDE_SIM_LINK).collect();
-    let bad = reads_above(&parts, &BOTTOM);
-    assert!(bad.is_empty(), "the bottom layer (ADR 0016 K3) reads a module above it; hand the fact in instead:\n{}", bad.join("\n"));
 }
 
 /// Its tests included: they go into the crate `sta64_render` with it.

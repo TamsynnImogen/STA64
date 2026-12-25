@@ -4,7 +4,7 @@
 //! resource registration and frame scheduling stay with their adapters.
 
 pub(crate) mod actions;
-pub(crate) mod audio;
-pub(crate) mod lifecycle;
+pub mod audio;
+pub mod lifecycle;
 pub(crate) mod pace;
-pub(crate) mod presentation;
+pub mod presentation;

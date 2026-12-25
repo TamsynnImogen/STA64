@@ -254,6 +254,7 @@ pub struct LaunchConfig {
     pub unknown: Vec<String>,
 }
 
+/// The text of `--help`.
 pub const USAGE: &str = "\
 Usage: sta64 [options]
 

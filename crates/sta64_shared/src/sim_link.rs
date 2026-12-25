@@ -15,7 +15,7 @@
 //! mirrors Z when it places things.
 
 #[path = "radar_trace.rs"]
-pub(crate) mod radar_trace;
+pub mod radar_trace;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -142,7 +142,7 @@ impl SimLink {
     /// the views are made again, the journal continues the saved one, the command counter is the saved
     /// one and the in-flight commands go to a new router in their order. The controllers do not think:
     /// a save is taken after they thought about the last step, and their commands are in flight.
-    pub(crate) fn restore(&mut self, r: Restored) {
+    pub fn restore(&mut self, r: Restored) {
         let Restored { sim, replay, controllers, in_flight, next_seq } = r;
         *self.source.get() = Box::new(sim);
         self.game = next_game();
@@ -158,7 +158,7 @@ impl SimLink {
         self.log = Some(replay);
     }
 
-    pub(crate) fn with_mcp_seat(mut self, player: PlayerId, bounds: (sta_sim::Vec3, sta_sim::Vec3)) -> Self {
+    pub fn with_mcp_seat(mut self, player: PlayerId, bounds: (sta_sim::Vec3, sta_sim::Vec3)) -> Self {
         self.mcp = Some(SeatControl::new(player, bounds));
         self
     }
@@ -167,18 +167,18 @@ impl SimLink {
         self.mcp.as_ref().is_some_and(|seat| seat.player == player && seat.claimed())
     }
 
-    pub(crate) fn can_edit_placements(&mut self) -> bool {
+    pub fn can_edit_placements(&mut self) -> bool {
         !self.observer && self.source.get().supports_placement_edits()
     }
 
-    pub(crate) fn edit_placement(&mut self, edit: sta_sim::source::PlacementEdit) -> Option<EntityId> {
+    pub fn edit_placement(&mut self, edit: sta_sim::source::PlacementEdit) -> Option<EntityId> {
         let id = self.source.get().edit_placement(edit)?;
         self.refresh_editor_views();
         Some(id)
     }
 
     /// An editor undo/redo checkpoint was taken from this paused local world.
-    pub(crate) fn restore_editor_snapshot(&mut self, bytes: &[u8], db: Arc<ContentDb>) -> Result<(), sta_sim::snapshot::SnapshotError> {
+    pub fn restore_editor_snapshot(&mut self, bytes: &[u8], db: Arc<ContentDb>) -> Result<(), sta_sim::snapshot::SnapshotError> {
         let sim = sta_sim::Sim::from_snapshot(bytes, Some(db))?;
         *self.source.get() = Box::new(sim);
         self.game = next_game();
@@ -231,7 +231,7 @@ impl SimLink {
         self
     }
 
-    pub(crate) fn with_mission_journal(mut self, mission: bool) -> Self {
+    pub fn with_mission_journal(mut self, mission: bool) -> Self {
         self.mission_journal = mission;
         self
     }
@@ -255,7 +255,7 @@ impl SimLink {
 
     /// The path debug picture of `ids` (and the planner's obstacles when `map`) for the F11
     /// overlay, worked out without changing the game; `None` for a source with no planner.
-    pub(crate) fn path_debug(&mut self, ids: &[EntityId], map: bool) -> Option<sta_sim::path_debug::PathDebug> {
+    pub fn path_debug(&mut self, ids: &[EntityId], map: bool) -> Option<sta_sim::path_debug::PathDebug> {
         self.source.get().path_debug(ids, map)
     }
 
@@ -278,12 +278,12 @@ impl SimLink {
     /// The craft's warp phase in the sim's own view (`real_curr`), when it has one: `true` while
     /// entering or at warp, `false` while dropping out. A view without warp rows (a recorded or
     /// fed view) leaves motion classification to the view's speed.
-    pub(crate) fn warp_phase(&self, id: EntityId) -> Option<bool> {
+    pub fn warp_phase(&self, id: EntityId) -> Option<bool> {
         self.curr.warp_of(id).map(|row| row.phase != sta_sim::view::WarpPhase::Leaving)
     }
 
     /// The source's live impulse cap, including ship upgrades and overrides.
-    pub(crate) fn impulse_cap(&self, id: EntityId) -> Option<sta_sim::Fixed> {
+    pub fn impulse_cap(&self, id: EntityId) -> Option<sta_sim::Fixed> {
         self.impulse_caps.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.impulse_caps[i].1)
     }
 
@@ -319,7 +319,7 @@ impl SimLink {
         self.fog_lifted
     }
 
-    pub(crate) fn with_match_fog_lifted(mut self, lifted: bool) -> Self {
+    pub fn with_match_fog_lifted(mut self, lifted: bool) -> Self {
         self.match_fog_lifted = lifted;
         if lifted {
             self.refresh_lifted();
@@ -358,14 +358,14 @@ impl SimLink {
     /// The player's speed choice: a write of the session's game-speed setting
     /// (`CommandKind::GameSpeed`), the one a mission script writes too, the last writer winning.
     /// An observer of a local match chooses the pace as well.
-    pub(crate) fn submit_game_speed(&mut self, setting: u16) {
+    pub fn submit_game_speed(&mut self, setting: u16) {
         self.submit_local(CommandKind::GameSpeed(setting));
         if let Some(seat) = self.mcp.as_mut().filter(|seat| seat.player == self.player) {
             seat.reserve_setup_sequence(self.seq);
         }
     }
 
-    pub(crate) fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {
+    pub fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {
         if !self.observer {
             self.submit_local(CommandKind::MissionReply(reply));
         }
@@ -382,7 +382,7 @@ impl SimLink {
     /// calls this; a normal player's `submit` keeps that player's identity and cannot edit.
     /// BENCH has its own reserved identity, separate from the mission's SCRIPT sequence.
     /// The router and replay log see these requests exactly like any existing bench command.
-    pub(crate) fn submit_sandbox(&mut self, kind: CommandKind) {
+    pub fn submit_sandbox(&mut self, kind: CommandKind) {
         if self.observer {
             return;
         }
@@ -432,7 +432,7 @@ impl SimLink {
     }
 
     /// Run one tick if the router has its commands; `None` on a stall.
-    pub(crate) fn tick(&mut self) -> Option<Vec<SimEvent>> {
+    pub fn tick(&mut self) -> Option<Vec<SimEvent>> {
         self.tick_traced(None)
     }
 
@@ -550,9 +550,10 @@ pub struct SimMsg(pub SimEvent);
 /// advance several ticks, so the final pair of views can both lack the unit.
 /// Keep only the removal samples for this frame, never entire world views.
 #[derive(Resource, Default)]
-pub(crate) struct DeathSounds(pub std::collections::HashMap<EntityId, DeathSample>);
+pub struct DeathSounds(pub std::collections::HashMap<EntityId, DeathSample>);
 
-pub(crate) struct DeathSample {
+/// Where and how a unit was seen last. Written by `step_sim`, into [`DeathSounds`].
+pub struct DeathSample {
     pub pos: SimVec3,
     pub def: sta_sim::ContentKey,
     pub visible: bool,
@@ -585,7 +586,7 @@ impl DeathSounds {
 /// IDs distinguish repeated hits on the same target in one render frame.
 /// Keep just the answer, never a history of world views or simulation state.
 #[derive(Resource, Default)]
-pub(crate) struct HitShields(Vec<(MessageId<SimMsg>, bool)>);
+pub struct HitShields(Vec<(MessageId<SimMsg>, bool)>);
 
 impl HitShields {
     fn publish(
@@ -630,14 +631,14 @@ impl HitShields {
     /// Whether the hit's impact counts the target's shields as up: the hit side's shields above zero after the
     /// hit, or a Roots class whose hit effects see full shields
     /// ([`sta_content::UnitDef::hit_effects_see_full_shields`]).
-    pub(crate) fn raised(db: Option<&sta_content::ContentDb>, unit: Option<&sta_sim::UnitView>, facing: u8) -> bool {
+    pub fn raised(db: Option<&sta_content::ContentDb>, unit: Option<&sta_sim::UnitView>, facing: u8) -> bool {
         unit.is_some_and(|u| {
             u.shields.get(usize::from(facing)).is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
                 || db.is_some_and(|db| db.unit(u.def).is_some_and(|d| d.hit_effects_see_full_shields(db.profile())))
         })
     }
 
-    pub(crate) fn get(&self, id: MessageId<SimMsg>) -> Option<bool> {
+    pub fn get(&self, id: MessageId<SimMsg>) -> Option<bool> {
         // Messages are published in ascending ID order.
         self.0
             .binary_search_by_key(&id, |entry| entry.0)
@@ -763,6 +764,7 @@ fn next_game() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Steps the simulation and hands its views and events to the client.
 pub struct SimLinkPlugin;
 
 impl Plugin for SimLinkPlugin {
@@ -790,18 +792,19 @@ impl Plugin for SimLinkPlugin {
 
 /// The set of [`step_sim`] alone: whoever makes the match wait (the briefing) gives it a run condition.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct StepSim;
+pub struct StepSim;
 
 /// The ticks this frame ran, for a reader that follows the game tick by tick (the admiral's log). Kept only
 /// where such a reader inserted it. Written by `step_sim`; the reader runs after [`StepSim`] and empties it.
 #[derive(Resource, Default)]
-pub(crate) struct SteppedTicks(pub(crate) Vec<SteppedTick>);
+pub struct SteppedTicks(pub Vec<SteppedTick>);
 
-pub(crate) struct SteppedTick {
-    pub(crate) before: Arc<WorldView>,
-    pub(crate) after: Arc<WorldView>,
+/// One tick: the views on both sides of it and its events. Written by `step_sim`.
+pub struct SteppedTick {
+    pub before: Arc<WorldView>,
+    pub after: Arc<WorldView>,
     /// Every event of the tick, scripted removals included.
-    pub(crate) events: Vec<SimEvent>,
+    pub events: Vec<SimEvent>,
 }
 
 /// The ticks' record, the content and the scripted camera, which `step_sim` reads when present.
