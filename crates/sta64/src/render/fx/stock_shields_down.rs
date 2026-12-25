@@ -28,12 +28,14 @@
 //!   suppresses the paired collapse, as in A2FOExtensions. A separate disable
 //!   or a down event without that damage pair keeps the ordinary behaviour.
 //! - **Start** (Armada II's rule, read from the executable, static; the Fleet Operations hooks leave it alone, read
-//!   from the hooks, static): the sim's `ShieldsDown` event; any hit on a craft whose shields are already at zero while
-//!   no effect runs; and three states with all pools at zero: a craft in the game's first view (a loaded save, a
-//!   map's stored craft), a craft created with empty shields, a craft that stops being derelict. Never for a
-//!   cloaked or derelict craft ([`may_start`]). A pool a nebula, a cloak or a transporter holds at zero starts
-//!   nothing by itself, so the effect is not derived from the pools alone. An authored directional sector's hit
-//!   starts nothing here (above).
+//!   from the hooks, static): the sim's `ShieldsDown` event; any hit that does damage to a craft whose shields are at
+//!   zero while no effect runs, a weapon that ignores shields included; and three states with all pools at zero: a
+//!   craft in the game's first view (a loaded save, a map's stored craft), a craft created with empty shields, a craft
+//!   that stops being derelict. Never for a cloaked or derelict craft ([`may_start`]). A pool a nebula, a cloak or a
+//!   transporter holds at zero starts nothing by itself, except in the first view, so the effect is not derived from
+//!   the pools alone. Shields a special weapon has switched off are not empty: the view shows them at zero, the
+//!   original keeps their charge, and only the event starts an effect then ([`switched_off`]).
+//!   INTERIM: a hit on an authored directional sector starts nothing (not established for a sector that was empty).
 //! - **End**: when no pool is at zero, or when the craft becomes derelict (read from the executable, static).
 //! - **One effect per craft** (a craft under the hold has one pool in the original; a second simultaneous effect
 //!   would add brightness nobody measured). For a mod with directional pools this is INTERIM: what the original draws
@@ -63,6 +65,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
+use sta_sim::combat::damage::SystemView;
 use sta_sim::specials::StatusKind;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, SimEvent, UnitView};
@@ -242,9 +245,17 @@ fn any_pool_down(pools: &[[Fixed; 2]; 4]) -> bool {
     pools.iter().any(|p| p[1] > Fixed::ZERO && p[0] <= Fixed::ZERO)
 }
 
-/// Whether every pool of the craft is at zero. A craft without directional shields shows its one pool four times.
+/// Whether the craft has shields and every pool is at zero; a side without a pool does not count. A craft without
+/// directional shields shows its one pool four times.
 fn all_pools_down(pools: &[[Fixed; 2]; 4]) -> bool {
-    pools.iter().all(|p| p[1] > Fixed::ZERO && p[0] <= Fixed::ZERO)
+    any_pool_down(pools) && pools.iter().all(|p| p[0] <= Fixed::ZERO)
+}
+
+/// Whether the craft's shield generator is off without being destroyed (a special weapon's disable): the view then
+/// shows charged shields at zero as well. INTERIM: it cannot tell them from shields that are empty too.
+fn switched_off(systems: &[SystemView], id: EntityId) -> bool {
+    const GENERATOR: usize = 2;
+    systems.iter().any(|s| s.entity == id && !s.on[GENERATOR] && s.health[GENERATOR] > Fixed::ZERO)
 }
 
 /// Whether the craft is derelict: its crew is under one.
@@ -268,8 +279,8 @@ pub(super) struct Seen {
 }
 
 impl Seen {
-    /// Look at a new view: the crafts whose state starts the effect without an event.
-    fn starts(&mut self, link: &SimLink, content: &sta_content::ContentDb) -> Vec<EntityId> {
+    /// Look at a new view: the crafts whose state starts the effect without an event, each with its first pool.
+    fn starts(&mut self, link: &SimLink, content: &sta_content::ContentDb) -> Vec<(EntityId, u8)> {
         let view = link.curr();
         let first = self.game != Some(link.game());
         if !first && self.tick == view.tick {
@@ -279,18 +290,20 @@ impl Seen {
         let mut now = BTreeMap::new();
         // A building site is a new craft when it is finished.
         for u in view.units.iter().filter(|u| !u.flags.contains(UnitFlags::BUILDING)) {
-            let is_derelict = derelict(u);
+            let was_derelict = self.derelict.get(&u.id).filter(|_| !first).copied();
+            // The sim switches a re-crewed craft's generator on in its next step: until then it counts as derelict.
+            let is_derelict = derelict(u) || was_derelict == Some(true) && switched_off(link.systems(), u.id);
             now.insert(u.id, is_derelict);
             // The first tick may already hold a craft's shields down for another reason, so the view before it counts.
             let empty = match link.prev().unit(u.id).filter(|_| first) {
                 Some(before) => all_pools_down(&before.shields),
-                None => match self.derelict.get(&u.id).filter(|_| !first) {
-                    Some(was) => *was && !is_derelict,
+                None => match was_derelict {
+                    Some(was) => was && !is_derelict,
                     None => content.unit(u.def).and_then(|d| d.initial_shields).is_some_and(|s| s <= Fixed::ZERO),
                 },
             };
-            if empty && all_pools_down(&u.shields) {
-                starts.push(u.id);
+            if let Some(pool) = u.shields.iter().position(|p| p[1] > Fixed::ZERO).filter(|_| empty && all_pools_down(&u.shields) && !switched_off(link.systems(), u.id)) {
+                starts.push((u.id, pool as u8));
             }
         }
         *self = Seen { game: Some(link.game()), tick: view.tick, derelict: now };
@@ -323,13 +336,16 @@ pub(super) fn track(
         }
     }
     // The crafts to start an effect on, each with the pool that must be at zero.
-    let mut starts: Vec<(EntityId, u8)> = seen.starts(&link, &content.0).into_iter().map(|id| (id, 0)).collect();
+    let mut starts: Vec<(EntityId, u8)> = seen.starts(&link, &content.0);
     let mut last = None;
     for SimMsg(ev) in msgs.read() {
         let previous = last.replace(ev);
         match ev {
             SimEvent::ShieldsDown { id, facing } if !super::shield_sectors::paired_down(previous, &content.0, link.curr(), *id, *facing) => starts.push((*id, *facing)),
-            SimEvent::Hit { target, facing, .. } if super::shield_sectors::hit_reaches_pool(ev, &content.0, link.curr()) => starts.push((*target, *facing)),
+            SimEvent::Hit { target, facing, shield, hull, .. }
+                if (*shield > Fixed::ZERO || *hull > Fixed::ZERO)
+                    && !super::shield_sectors::authored(&content.0, link.curr(), *target, *facing)
+                    && !switched_off(link.systems(), *target) => starts.push((*target, *facing)),
             _ => {}
         }
     }

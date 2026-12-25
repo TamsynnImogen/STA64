@@ -14,11 +14,10 @@ pub(super) struct Sector(u8);
 
 impl Sector {
     fn resolved(db: &ContentDb, view: &WorldView, target: EntityId, by: EntityId, weapon: ContentKey, facing: u8) -> Option<Self> {
-        if !db.profile().is_armada2() || by == target || by == EntityId::NONE {
+        if by == target || by == EntityId::NONE {
             return None;
         }
-        let def = db.unit(view.unit(target)?.def)?;
-        if !db.unit_features(def).directional_shields || *def.shield_facings?.get(usize::from(facing))? <= Fixed::ZERO {
+        if !authored(db, view, target, facing) {
             return None;
         }
         view.unit(by)?;
@@ -60,11 +59,10 @@ pub(super) fn paired_down(previous: Option<&SimEvent>, db: &ContentDb, view: &Wo
         && Sector::resolved(db, view, target, by, weapon, facing).is_some()
 }
 
-/// Whether a hit did damage by way of the shield pool and struck no authored sector: a weapon that ignores shields
-/// leaves the pool alone, and a sector that is empty shows no collapse.
-pub(super) fn hit_reaches_pool(ev: &SimEvent, db: &ContentDb, view: &WorldView) -> bool {
-    let &SimEvent::Hit { target, by, weapon, facing, shield, hull, .. } = ev else { return false };
-    (shield > Fixed::ZERO || hull > Fixed::ZERO)
-        && !db.weapon(weapon).is_some_and(|w| w.base.ignore_shield.unwrap_or(false))
-        && Sector::resolved(db, view, target, by, weapon, facing).is_none()
+/// Whether the side of the craft is a shield sector its definition gives a charge of its own (A2FOExtensions).
+pub(super) fn authored(db: &ContentDb, view: &WorldView, id: EntityId, side: u8) -> bool {
+    db.profile().is_armada2()
+        && view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|def| {
+            db.unit_features(def).directional_shields && def.shield_facings.is_some_and(|f| f.get(usize::from(side)).is_some_and(|&cap| cap > Fixed::ZERO))
+        })
 }
