@@ -2338,7 +2338,7 @@ impl Rules {
     }
 
     /// The radius of the warp-suppression field of a unit of this definition, world units: its
-    /// bounding radius (`UnitDef::radius`) times the class's multiplier; `None` for a class with no
+    /// class radius ([`UnitDef::class_radius`]) times the class's multiplier; `None` for a class with no
     /// field, an unset multiplier or an unread radius.
     ///
     /// Read from the Armada II executable, static, for planets and black holes. The
@@ -2349,7 +2349,8 @@ impl Rules {
             "blackhole_obj" => self.fields.black_hole_dewarp_radius_multiplier,
             _ => None,
         }?;
-        (def.radius > Fixed::ZERO).then(|| def.radius * multiplier)
+        let radius = def.class_radius();
+        (radius > Fixed::ZERO).then(|| radius * multiplier)
     }
 
     /// [`Rules::warp_suppression_radius`] for a planet only: the fields the warp planner routes
@@ -2878,6 +2879,9 @@ mod field_cfg_tests {
         };
         assert_eq!(rules.warp_suppression_radius(&def("planet", 260)), Some(Fixed::from_int(1040)));
         assert_eq!(rules.warp_suppression_radius(&def("blackhole_obj", 10)), Some(Fixed::from_int(1000)));
+        // The class radius, when the content has one, in place of the hull circle.
+        let sized = UnitDef { build_radius: Fixed::from_int(300), ..def("planet", 260) };
+        assert_eq!(rules.warp_suppression_radius(&sized), Some(Fixed::from_int(1200)));
         assert_eq!(rules.warp_suppression_radius(&def("craft", 10)), None);
         assert_eq!(rules.warp_suppression_radius(&def("planet", 0)), None, "an unread radius");
         assert_eq!(Rules::default().warp_suppression_radius(&def("planet", 260)), None, "an unset key");

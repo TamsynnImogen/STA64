@@ -64,7 +64,7 @@
 //!   goal lies in does not count; the craft leaves warp at its edge by the gate. Read from the
 //!   executable, static; measured (a warp leg aimed through a field goes round it at warp).
 //!   STA64's own, INTERIM: the footprint is grown by the larger of the buffer and the craft's
-//!   own bounding radius. The measured craft kept the buffer's distance (its hull is smaller);
+//!   own class radius. The measured craft kept the buffer's distance (its hull is smaller);
 //!   the gate counts the hull, so a craft wider than the buffer would otherwise be stopped
 //!   while going round. A cost at or below open space makes no layer at all (nothing to go
 //!   round, and the planner must not be drawn into a field); a cost below zero is the
@@ -979,7 +979,7 @@ impl Sim {
             && warp_routing(db, u);
         let mut fields = black_holes.to_vec();
         if use_warp_layer {
-            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
+            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius()));
             fields.extend(wells
                 .planet_fields()
                 .iter()
