@@ -4,12 +4,13 @@
 //! Evidence (implements D5, D9): the PD weapon is a toggled special
 //! (`toggle = 1`, read from the data of Classic and FO 4.0). The original
 //! engine's special-weapon autonomy scores the weapon class with a utility
-//! that is zero unless the craft is under attack (read from the executable,
-//! static); the rule that consumes the score, and when the engine switches
-//! PD off, were not read and are not measured. The AIP data has no PD
-//! instruction. So this policy is STA64's own, built on that one fact:
-//! under attack (an enemy fired at it, or hit it) -> on if the pool can pay
-//! the weapon's cost; no attack for [`QUIET`] ticks -> off.
+//! that is zero unless an enemy hit the craft a moment ago, by the time that
+//! `registerTargetHit = 0` leaves alone (Armada II family: read from the
+//! executable, static; Armada I not read, same rule here). The rule that
+//! consumes the score was not read and is not measured. The AIP data has no
+//! PD instruction. So the rest is STA64's own: a registered enemy hit
+//! ([`SimEvent::enemy_hit`]) -> on if the pool can pay the weapon's cost;
+//! neither such a hit nor an enemy's shot at it for [`QUIET`] ticks -> off.
 //!
 //! The AI reads the unit's own energy from the view and learns the switch
 //! from `SimEvent::PointDefenceChanged`; it sends `Order::Special` with
@@ -30,34 +31,41 @@ use sta_sim::view::WorldView;
 use sta_sim::SimEvent;
 
 use super::SkirmishController;
+use super::fleets::enemies;
 
 /// Ticks without an attack before PD is switched off: three seconds.
 pub(super) const QUIET: Tick = 3 * TICK_HZ as Tick;
 
 impl SkirmishController {
-    /// Note an attack on `target` at `tick`; the event stream is global, so
-    /// only own units are looked up later.
-    pub(super) fn note_attack(&mut self, tick: Tick, event: &SimEvent) {
+    /// Note the attacks among the events of the tick `view` closes. A registered hit by an enemy is one; an enemy's
+    /// shot at a unit whose point defence is on renews it, so that a defence that stops every torpedo stays on.
+    pub(super) fn note_attacks(&mut self, view: &WorldView, events: &[SimEvent]) {
+        let tick = view.tick;
         self.pd_attacked.retain(|_, (t, _)| tick.saturating_sub(*t) < QUIET);
-        match event {
-            // A blast without a shooter is nobody's attack.
-            SimEvent::Hit { by, .. } if *by == EntityId::NONE => {}
-            SimEvent::Fired { shooter, target: Target::Entity(t), .. } | SimEvent::Hit { by: shooter, target: t, .. } => {
-                self.pd_attacked.insert(*t, (tick, *shooter));
-            }
-            SimEvent::PointDefenceChanged { id, on } => {
-                if *on {
-                    self.pd_on.insert(*id);
-                } else {
-                    self.pd_on.remove(id);
+        for event in events {
+            match *event {
+                SimEvent::Fired { shooter, target: Target::Entity(t), .. } if self.pd_on.contains(&t) => {
+                    if enemies(view, t, shooter) == Some(true) {
+                        self.pd_attacked.insert(t, (tick, shooter));
+                    }
+                }
+                SimEvent::PointDefenceChanged { id, on: true } => {
+                    self.pd_on.insert(id);
+                }
+                SimEvent::PointDefenceChanged { id, on: false } => {
+                    self.pd_on.remove(&id);
+                }
+                _ => {
+                    if let Some((target, by)) = event.enemy_hit(Some(&*self.cfg.content), |target, by| enemies(view, target, by)) {
+                        self.pd_attacked.insert(target, (tick, by));
+                    }
                 }
             }
-            _ => {}
         }
     }
 
     /// Toggle PD on own units that have it.
-    pub(super) fn point_defence(&mut self, view: &WorldView, me: &sta_sim::view::PlayerView, out: &mut Vec<Command>) {
+    pub(super) fn point_defence(&mut self, view: &WorldView, out: &mut Vec<Command>) {
         let db = std::sync::Arc::clone(&self.cfg.content);
         let seat = self.cfg.player;
         let tick = view.tick;
@@ -75,18 +83,7 @@ impl SkirmishController {
                 continue;
             }
             let cost = w.energy_cost;
-            // An attack counts when its shooter is an enemy of this seat.
-            let enemy = |shooter: EntityId| {
-                view.units
-                    .binary_search_by_key(&shooter, |s| s.id)
-                    .ok()
-                    .map(|i| view.units[i].owner)
-                    .is_some_and(|o| me.relations.iter().any(|&(p, r)| p == o && r == sta_sim::view::Relation::Enemy))
-            };
-            let attacked = self
-                .pd_attacked
-                .get(&u.id)
-                .is_some_and(|&(t, shooter)| tick.saturating_sub(t) < QUIET && enemy(shooter));
+            let attacked = self.pd_attacked.get(&u.id).is_some_and(|&(t, _)| tick.saturating_sub(t) < QUIET);
             let on = self.pd_on.contains(&u.id);
             let can_pay = u.energy.is_some_and(|[now, _]| now >= cost + cost && now > Fixed::ZERO);
             // A weapon without `toggle` is not switched off by an order (R6): sending one would be
