@@ -11,6 +11,7 @@
 //! The opened grid is a pure function of the grid's spec, as the plain one is.
 
 use super::{Area, BLOCKED, Grid, Hazard, MOVES, NO_COMPONENT, Spec, distance2, shape_extent};
+use crate::boundary::contact::leg_between_keeps_clear;
 use crate::spatial::{Shape, Solid};
 use sta_core::Fixed;
 
@@ -192,7 +193,8 @@ impl Grid {
     /// nine cells round it.
     fn links_of(&self, o: &Opening, near: &[(u32, u32)]) -> u8 {
         let (i, j) = self.coords(o.cell);
-        let near = || near.iter().map(|&(_, s)| &self.spec.solids[s as usize]);
+        let clearance = self.spec.clearance();
+        let near: Vec<_> = near.iter().map(|&(_, s)| &self.spec.solids[s as usize]).map(|s| (s, shape_extent(s, self.spec.reach(s)))).collect();
         let (w, h) = (i64::from(self.spec.width), i64::from(self.spec.height));
         let from = self.centre(o.cell, Fixed::ZERO);
         let mut links = 0;
@@ -203,9 +205,17 @@ impl Grid {
             }
             let m = self.index((a, b));
             // Both ways, so that the cells at the two ends agree on the move and a search and the
-            // descent of its field see the same ones.
+            // descent of its field see the same ones. The ends are clear: no solid's reach covers a
+            // passable cell's centre or an opening's point.
+            if !self.passable(m) {
+                continue;
+            }
             let to = self.centre(m, Fixed::ZERO);
-            if self.passable(m) && self.spec.leg_keeps_clear_of(near(), from, to) && self.spec.leg_keeps_clear_of(near(), to, from) {
+            let beside = |&(x0, z0, x1, z1): &(i64, i64, i64, i64)| {
+                let along = |a: Fixed, b: Fixed, lo: i64, hi: i64| a.max(b).to_bits() < lo || a.min(b).to_bits() > hi;
+                along(from.x, to.x, x0, x1) || along(from.z, to.z, z0, z1)
+            };
+            if near.iter().all(|(s, extent)| beside(extent) || leg_between_keeps_clear(from, to, s, clearance)) {
                 links |= 1 << d;
             }
         }
@@ -248,7 +258,10 @@ impl Grid {
         let mut out = Vec::new();
         for k in (0..self.len() as u32).filter(|&k| close[k as usize] == 2) {
             solids.clear();
-            solids.extend(near.of(k).iter().map(|&(_, s)| &spec.solids[s as usize]).map(|s| (s, spec.reach(s))));
+            let (x, z) = spec.centre_bits(self.coords(k).0, self.coords(k).1);
+            // One farther from the centre than its reach and the rim covers no point of the cell.
+            let away = |s: &Shape, r: Fixed| matches!(s, Shape::Solid(_)) && !Spec::covers(s, r + rim, x, z);
+            solids.extend(near.of(k).iter().map(|&(_, s)| &spec.solids[s as usize]).map(|s| (s, spec.reach(s))).filter(|&(s, r)| !away(s, r)));
             out.extend(clear_point(spec, self.coords(k), &solids, &shut).map(|point| Opening { cell: k, point, links: 0 }));
         }
         out
