@@ -1,4 +1,4 @@
-# PR #0: Warp and wormholes measure ships by the class radius
+# PR #2716: Warp and wormholes measure ships by the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 took the model's unpadded bounding circle. It can be larger or smaller than that circle.
 
