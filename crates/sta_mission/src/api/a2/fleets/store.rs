@@ -22,7 +22,8 @@
 //!   autonomy (stock: not at high; Roots: only at low).
 //! - When the leader is lost while a stay-in-formation send is under way, the new leader stops
 //!   and the others take their slots on it: the fleet halts where it is (the engine's leader
-//!   replacement does not send a script fleet's move again) until its stage machine sends it again.
+//!   replacement does not send a script fleet's move again; that the fleet then halts is inferred)
+//!   until its stage machine sends it again.
 //!   STA64 makes that halt one formation move to the new leader's position. A player's group
 //!   instead goes on under its new leader (ADR 0011 G9).
 //!

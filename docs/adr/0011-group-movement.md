@@ -3,7 +3,8 @@
 - **Status:** accepted
 - **Date:** 2026-11-27, cut to its decisions 2026-12-25
 - **Deciders:** Cedric. G1 to G14: 2026-11-27 (#1278, recorded by #1314). G13,
-  script fleets: 2026-12-15. G5, solids: 2026-12-20. G15: 2026-12-21. G1,
+  script fleets: 2026-12-15. G5, solids: 2026-12-20. G15: the intent
+  2026-12-21, the wording by merging #2418; cloaked craft 2026-12-21. G1,
   wormholes (#2741), and G11, body size (#2684): accepted by merging. G3 and
   G12 read existing game and mod data and add no key; if they are read as
   modding decisions, Tammy approves them too.
@@ -16,7 +17,8 @@ This ADR holds what other work, saves or promises depend on. Distances, times,
 factors and per-game exceptions live next to the code that uses them
 (`sta_sim`: `group`, `nav`, `avoid`, `watchdog`, `wormholes`; `sta_content`:
 `GroupRules`) and in [DIFFERENCES.md](../DIFFERENCES.md); changing them needs no
-amendment unless a decision here changes. They are decided on measurements.
+amendment unless a decision here changes. They are decided on
+measurements where there are any.
 
 ## Context
 
@@ -105,7 +107,7 @@ a gap that a column of its members can fly.
 
 **G6. A follower that cannot hold its slot plans for itself, then returns.**
 This holds in every profile. In Armada I, where no such rule was found, it is
-STA64's own.
+STA64's own (open question 3).
 
 **G15. Routes are costed by time; a nebula's danger by lasting damage.**
 "When I order a ship somewhere, it goes there in the most straightforward
@@ -160,7 +162,8 @@ search, with its defects and its tie order.
 
 Planning and steering use one body size of STA64's own, narrower than the
 radius by which the Armada II family steers, so that a craft can fly what was
-planned for it and groups take narrow gaps together. This settles nothing about
+planned for it. We expect that groups then split less at narrow gaps (not
+measured). This settles nothing about
 other uses of a craft's size (formation spacing, craft pushing each other
 apart, the reach of weapons, docks, boarding and wormholes).
 
@@ -176,10 +179,11 @@ Player, computer-player and mission orders use the same group record. A mission
 script's fleet follows the Armada II fleet code instead of G7 for followers at
 warp and instead of G9 when it loses its leader in a formation move: it halts.
 Groups the player or the computer player forms keep G7 and G9, also where the
-engine runs the script fleet's warp code for them, because they stay together
-better (the cohesion decision).
+engine runs the script fleet's warp code for them, because groups staying
+together ranks above exact spacing (the order in "Context").
 
-Not decided here: the computer player's fleet stages, a formation format of
+Not decided here: the computer player's fleet stages, warp pacing beyond G7's
+rule with the slowest member's warp speed, a formation format of
 STA64's own, formations in combat (the Armada II manual says a formation is
 kept while attacking; not researched).
 
@@ -187,7 +191,8 @@ kept while attacking; not researched).
 The code states beside each rule how it is known: measured, read from data,
 read from the executable (static), inferred, or STA64's own. A measurement
 replaces a static or inferred value or rule without an amendment, unless it
-contradicts a decision here. A difference from the originals that is meant to
+contradicts a decision here or is itself hard to reverse (AGENTS.md,
+"Decisions"). A difference from the originals that is meant to
 stay gets its row in [DIFFERENCES.md](../DIFFERENCES.md).
 
 ## Alternatives considered
@@ -216,9 +221,11 @@ stay gets its row in [DIFFERENCES.md](../DIFFERENCES.md).
 
 ## Open questions
 
-The numbers are those of the first version; 1, 3, 4, 5 and 6 are answered (G7,
-G6, G5, and in the code: `GroupRules`, `sta_content::formation`).
+The numbers are those of the first version; 1, 4, 5 and 6 are answered (G7, G5,
+and in the code: `GroupRules`, `sta_content::formation`).
 
 2. If a measurement shows that the group stops when its leader is lost in Fleet
    Operations 3.2.7, Roots or Armada I, does STA64 follow that or keep flying on
    as a stated improvement (G9)?
+3. Does Armada I get the fallback for a follower that cannot hold its slot (G6)?
+   STA64 applies it meanwhile.

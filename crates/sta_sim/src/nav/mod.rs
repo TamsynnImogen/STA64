@@ -7,7 +7,6 @@
 //! mover's size (read from the executable, static). Not copied: that graph, its tie order, queued
 //! nodes that are never improved, and a path walk without a length limit.
 //!
-//!
 //! - **Solids** are [`avoid`](crate::avoid)'s (SIM-21): planets, stations,
 //!   `avoidMe` props and Armada II family asteroid fields, which include Fleet Operations'
 //!   hidden `trigger_blocking` map barriers. Armada I stamps stationary fields into the planner
