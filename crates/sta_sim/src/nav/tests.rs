@@ -110,6 +110,7 @@ fn a_craft_enters_a_kept_grid_as_a_new_one() {
             for z in 180..300 {
                 let craft = v(x, z);
                 assert_eq!(kept.entry(&now, craft), new.entry(&now, craft), "creep {creep}, craft at {x},{z}");
+                assert_eq!(kept.open_entry(&now, craft), new.open_entry(&now, craft), "creep {creep}, craft at {x},{z}");
                 moved += usize::from(kept.entry(&kept.spec, craft) != new.entry(&now, craft));
             }
         }
@@ -216,7 +217,7 @@ fn armada_one_black_hole_path_cost_controls_the_planner_layer() {
         let key = db.key("well").unwrap();
         let mut sim = sim_with(Vec::new(), Arc::new(db));
         sim.spawn_def(key, PlayerId::BENCH, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules());
+        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules(), true);
         assert_eq!(hazards.first().map(|h| h.cost), expected);
         assert_eq!(solids.len(), usize::from(expected.is_none()));
 
