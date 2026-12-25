@@ -205,7 +205,6 @@ impl Sim {
         // An ownership change clears the special-forces flag (SIM-58; read from the executable, static), and the
         // craft's scripted order goes with its old owner's.
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
-        self.colonies_craft_transferred(id);
         self.switches.edit(id, |s| s.special_forces = false);
         if previous_owner != to {
             if !planet && self.content.as_deref().is_some_and(sta_content::ContentDb::has_owner_variants)
@@ -233,7 +232,7 @@ impl Sim {
     }
 
     /// Ends what ties a unit to others of the side it leaves: docks, trade routes, resupply, repairs,
-    /// recycling, crew transports and recrewing. A saved match is refused where one of them joins
+    /// recycling, crew transports, recrewing and colonizing. A saved match is refused where one of them joins
     /// two sides.
     fn leave_old_side(&mut self, id: EntityId) {
         self.weapons.ammunition.forget_markers(id);
@@ -243,6 +242,7 @@ impl Sim {
         self.recrew.remove(id);
         self.repairs.remove_entity(id);
         self.recycles.remove_entity(id);
+        self.colonies_craft_transferred(id);
     }
 
     /// A2FOODFVariants only exchanges live vessel classes of the same
@@ -267,15 +267,24 @@ impl Sim {
         let mut changes = std::mem::take(&mut self.owner_changes);
         for id in changes.drain(..) {
             let Some(unit) = self.units.get(id) else { continue };
-            // A craft warping in goes to the side that called it in when it lands (`warp_in`).
             if unit.hull[0] <= Fixed::ZERO || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some()
-                || self.warp_ins.contains(id)
                 || self.specials.temporarily_controlled_by(unit, self.clock).is_some()
             {
                 continue;
             }
             let key = self.owner_class(&db, unit.def, unit.owner);
-            if unit.def != key && let Some(new) = self.swap_owner_class(&db, id, key) {
+            if unit.def == key { continue; }
+            // Seen as neutral only for its flight (`warp_in`), which ends with this craft: the successor stays
+            // with the side it was given to. The extension builds a new craft and copies no flight (read from
+            // its source); that none goes over with the references to the craft is inferred.
+            let flying = self.warp_ins.contains(id) && self.perception.get(id) == Some(&NEUTRAL);
+            if flying {
+                self.perception.remove(id);
+            }
+            if let Some(new) = self.swap_owner_class(&db, id, key) {
+                if flying {
+                    self.register_fleet_perception(new);
+                }
                 for pending in &mut self.team_changes {
                     if *pending == id { *pending = new; }
                 }

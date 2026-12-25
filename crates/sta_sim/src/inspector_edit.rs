@@ -145,6 +145,8 @@ impl Sim {
             if next.perception.get(id) == Some(&owner) {
                 next.perception.remove(id);
             }
+            // Not `transfer_owner`: the editor also hands over what a match does not (props, resources,
+            // wrecks), to authored seats that are not in play, and keeps the class it was asked for.
             next.part_with_old_side(id, owner);
             next.refresh_ship_upgrades();
         }
