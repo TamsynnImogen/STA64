@@ -245,3 +245,17 @@ fn a_committed_self_destruct_outlasts_its_weapon() {
         assert!(game.sim.specials.a2.effects.iter().any(Effect::committed_destruct), "it still blows up at the end");
     }
 }
+
+/// A craft with a given special that works changes sides.
+#[test]
+fn a_craft_with_a_given_special_at_work_changes_sides() {
+    for (weapon, _) in specials() {
+        let mut game = Game::new(Profile::Fo4);
+        game.give(&weapon.odf, 8);
+        let order = game.order(&weapon.odf, GIVEN);
+        game.sim.step(&[order]);
+        assert!(game.at_work(GIVEN), "{}: used", weapon.odf);
+        let host = game.host;
+        crate::snapshot::hand_over::Scene { what: &weapon.odf, units: &[host], state: &|_| true, ticks: [1, 9], after: 10 }.hand_over(game.sim);
+    }
+}
