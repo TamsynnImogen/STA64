@@ -31,7 +31,7 @@
 //! carry that very weapon, each at its first copy.
 
 use sta_content::{ContentDb, ContentKey, WeaponDef};
-use sta_sim::command::{CommandKind, Order, Target};
+use sta_sim::command::{CommandKind, Order};
 use sta_sim::specials::SpecialKind;
 use sta_sim::view::UnitFlags;
 use sta_sim::EntityId;
@@ -132,8 +132,7 @@ pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityI
     let off = !shift && commands::special_giver_members(feed, &special).iter().any(|&(id, slot)| commands::special_on(feed, id, slot));
     if off || !aimed {
         let press = if shift { SpecialPress::SwitchOn } else { SpecialPress::Plain };
-        let givers = commands::special_givers(feed, &special, press);
-        let orders: Vec<_> = model::special_orders(&givers, Target::None).into_iter().map(command).collect();
+        let orders = commands::special_press_orders(feed, &special, press);
         return (!orders.is_empty()).then_some(SpecialHotkey::Orders(orders));
     }
     if let Some(h) = hovered.filter(|h| h.id != first) {

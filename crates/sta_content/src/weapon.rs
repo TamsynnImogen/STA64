@@ -608,7 +608,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
-    } else if !numbered_delays || matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+    } else if !numbered_delays || profile.is_fleet_ops4_family() {
         absent_delay
     } else {
         match numbered(odf, "shotdelay").first() {
@@ -899,7 +899,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         // Every engine runs the stock artillery class, the Fleet Operations builds included: their
         // hooks leave it alone (read from the executables and hooks, static). The hooks'
         // terrain-only cannon keeps its own rule; Native has no artillery class of its own yet.
-        let stock_artillery = profile != crate::Profile::Native && !d.fleet_policy.terrain_only
+        let stock_artillery = profile.is_original_game() && !d.fleet_policy.terrain_only
             && d.base.targets.location == Some(true) && d.base.special != Some(true);
         if class == "artillery" && (stock_artillery || d.fleet_policy.terrain_only) {
             // The native ArtilleryClass reads the shockwave name and radius from the ordnance (static).

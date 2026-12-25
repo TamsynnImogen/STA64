@@ -108,12 +108,7 @@ impl HudFeed {
     /// The name a script gave the unit (`WorldView::attrs::names`), else the one its map gave
     /// it, as written; the ODF caption and craft-name pool apply when neither exists.
     pub(crate) fn given_name(&self, u: &UnitView) -> Option<&str> {
-        let set = &self.view.attrs.names;
-        set.binary_search_by_key(&u.id, |n| n.0)
-            .ok()
-            .map(|i| set[i].1.as_str())
-            .filter(|n| !n.trim().is_empty())
-            .or_else(|| self.names.get(u.id))
+        craft_names::given(&self.view, u.id).or_else(|| self.names.get(u.id))
     }
 
     pub(crate) fn name(&self, u: &UnitView) -> String {
@@ -1428,7 +1423,7 @@ pub(super) fn special_targeted(feed: &HudFeed, members: &[(EntityId, u8)]) -> Op
     let db = feed.content.as_deref()?;
     let need_target = |&(id, slot): &(EntityId, u8)| {
         let def = feed.def(feed.view.unit(id)?)?;
-        sta_sim::specials::specials_of(db, def).nth(usize::from(slot))
+        sta_sim::specials::specials_in_view(db, def, &feed.view, id).nth(usize::from(slot))
             .filter(|(kind, _)| *kind == sta_sim::specials::SpecialKind::Replace)
             .map(|(_, weapon)| weapon.base.need_target == Some(true))
     };
@@ -1625,6 +1620,8 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
         )),
         Act::Special(key) if caps.specials.iter().any(|s| s.0 == *key) => {
             let mut orders = special_press(feed, *key, commands::SpecialPress::Plain);
+            // The one that switches or fires, not the word to the craft it leaves alone.
+            orders.retain(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. })));
             (orders.len() == 1).then(|| orders.remove(0))
         }
         Act::Cancel(b) if super::cancel::one_at_a_time(feed) => own.contains(b)
@@ -1702,10 +1699,7 @@ pub(super) fn special_press(feed: &HudFeed, key: u8, press: commands::SpecialPre
             || any(&|id, slot| sta_sim::specials::a1_special_active(&feed.view, id, slot)))
         && (kind != SpecialKind::Replace || special_targeted(feed, members) == Some(false));
     if !pressable { return Vec::new() }
-    special_orders(&commands::special_givers(feed, &special, press), sta_sim::command::Target::None).into_iter().map(|order| {
-        let units = match &order { Order::Special { units, .. } => units.clone(), _ => Vec::new() };
-        (CommandKind::Order(order), units)
-    }).collect()
+    commands::special_press_orders(feed, &special, press)
 }
 
 /// One `Order::Special` per distinct slot among `members`, in slot order, each naming the units that have the

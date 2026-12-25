@@ -502,12 +502,8 @@ fn halves_that_meet_at_the_edge_of_a_field_join() {
     }
 }
 
-/// A fusion special that switches to attack ends in the follow-up attack without a target, which
-/// is the saucer's new order: the fusion is cancelled and neither half is replaced. The saucer has
-/// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the
-/// executable, static).
-#[test]
-fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses_without_replacement() {
+/// The halves of a separated craft, apart, with a fusion special that switches to attack.
+fn halves_that_switch_to_attack() -> (Sim, EntityId, EntityId) {
     let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None, None);
     let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
     let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);
@@ -524,8 +520,30 @@ fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses
     for (id, x) in [(saucer, -180), (bridge, 180)] {
         sim.units.get_mut(id).unwrap().pos = at(x);
     }
-    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    (sim, saucer, bridge)
+}
+
+/// The press of a fusion special gives no order of its own, so `switchToAttack` does not end the
+/// fusion in an attack (read from the executable, static).
+#[test]
+fn a_fusion_special_that_switches_to_attack_still_fuses() {
+    let (mut sim, saucer, _) = halves_that_switch_to_attack();
     assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    assert!(!matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)), "no attack follows the press");
+    let joined = (0..60 * TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+    assert!(joined, "the halves fuse");
+}
+
+/// An attack without a target ordered after the fusion special is the saucer's new order: the
+/// fusion is cancelled and neither half is replaced. The saucer has the COMBAT bit and only a
+/// special, which the engine counts as a weapon list (read from the executable, static).
+#[test]
+fn an_attack_ordered_during_a_fusion_lets_it_lapse_without_replacement() {
+    let (mut sim, saucer, bridge) = halves_that_switch_to_attack();
+    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![saucer] }) };
+    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    assert!(sim.apply_command(&attack));
     assert!(
         matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)),
         "the saucer takes the attack without a target"

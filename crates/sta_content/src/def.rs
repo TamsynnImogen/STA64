@@ -1555,9 +1555,9 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
-    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
-    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
-    /// collision radius.
+    /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
+    /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
+    /// else the collision radius.
     pub fn class_radius(&self) -> Fixed {
         if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
     }
@@ -1654,7 +1654,7 @@ impl UnitDef {
     /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
     /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
     pub fn footprint_aligned(&self, profile: crate::Profile) -> bool {
-        matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4)
+        profile.is_fleet_ops4_family()
             && self.raw.str("footprintAligned").is_some_and(|v| {
                 let v = v.trim_end_matches(';').trim();
                 if v.eq_ignore_ascii_case("true") {
@@ -1723,7 +1723,7 @@ impl UnitDef {
     /// `buildyard`, which the hooks build on it (read from the hooks, static). An authored
     /// flag overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
-        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native
+        self.repair.repair_facility.unwrap_or(profile.is_original_game()
             && (self.class.0 == "shipyard" || self.class.0 == "buildyard" && profile.has_fo_hook()))
     }
 
@@ -2725,6 +2725,7 @@ pub enum A1AreaRelation {
 /// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UniOrdnanceDef {
+    /// `damageMode`: 1 [`Self::hull_only`], 2 [`Self::shields_only`]; every other value splits the damage as usual.
     pub damage_mode: i32,
     pub rolls: u16,
     pub effects: [(Lookup, Lookup); 11],
@@ -2733,6 +2734,19 @@ pub struct UniOrdnanceDef {
     pub extra_timer_reset: bool,
     pub boarding_rate: Fixed,
     pub boarding_subtract: bool,
+}
+
+impl UniOrdnanceDef {
+    /// All damage goes past the shields, which lose nothing (read from the hooks and the executable, static).
+    pub fn hull_only(&self) -> bool {
+        self.damage_mode == 1
+    }
+
+    /// Only the shields take damage: what goes through them or is more than they hold is lost, so hull, systems and
+    /// crew behind them take none (read from the hooks and the executable, static).
+    pub fn shields_only(&self) -> bool {
+        self.damage_mode == 2
+    }
 }
 
 /// The rows of a [`Lookup`]: `(name, value)` in file order.

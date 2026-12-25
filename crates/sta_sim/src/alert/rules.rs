@@ -1,5 +1,4 @@
-//! What each game does by itself at an alert level. The alert code asks these rules and never the game. What a
-//! unit on yellow may fire at is still [`super::Alerts::opportunity`], which the weapons ask.
+//! What each game does by itself at an alert level. The alert code asks these rules and never the game.
 //!
 //! A value without its evidence in words carries a grade: **S** read from the game's executable or hook, static;
 //! **M** measured on the running game; **?** kept from before these rules, not established; **ours** STA64's own
@@ -58,6 +57,16 @@ pub(crate) fn a_guard_order_sets_red(profile: Profile) -> bool {
         Profile::Native => false, // ours
         Profile::Sta1Classic => true, // ?
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // ?
+    }
+}
+
+/// Whether a unit at yellow, and a cloaked one at red, fires by itself only at an enemy that fires at it. Else yellow
+/// fires at any enemy for a while after a hit, and the cloak changes nothing.
+pub(crate) fn a_wary_unit_returns_fire_only(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false, // ours
+        Profile::Sta1Classic => true, // S, M
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // S
     }
 }
 

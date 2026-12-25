@@ -5,9 +5,9 @@
 //! a mission script switches it at run time (read from the executables, static; Roots runs the
 //! same rule). The computer seats' rules that read the flag: the red-alert pursuit
 //! ([`crate::alert::a2`]), a freighter's choice of its node (`economy::node_choice`), Roots' marker
-//! freighter (`economy::freight_rules`) and Roots' buffer attack pattern
-//! (`movement::approach`). STA64 keeps the setup's kind in `ai_seats` and
-//! `idle_seats` and the script's writes here, which override it per seat:
+//! freighter (`economy::freight_rules`), Roots' buffer attack pattern
+//! (`movement::approach`) and the retreat to repair (`repair::retreat`). STA64 keeps the setup's
+//! kind in `ai_seats` and `idle_seats` and the script's writes here, which override it per seat:
 //!
 //! * `SetIsAITeam(team, ai)` ([`Edit::AiTeam`] with `lobby` false): the AI step forces the flag
 //!   of a computer seat back on at its next tick, so on a seat of a computer start location it has
@@ -51,7 +51,8 @@ impl Sim {
     /// in a scripted mission also an idle seat, which stands in for the mission's own computer sides. Outside
     /// missions STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched off, a
     /// bench scene's seats) have no counterpart in the original and count as a human's. A flag a mission script
-    /// left on the seat decides instead.
+    /// left on the seat decides instead. Armada I has no such test, but its retreat to repair ([`crate::repair`])
+    /// asks this too: STA64 keeps that to computer sides there (interim, not measured).
     pub(crate) fn a2_computer_seat(&self, seat: PlayerId) -> bool {
         self.script_ai_team(seat).unwrap_or_else(|| {
             self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))

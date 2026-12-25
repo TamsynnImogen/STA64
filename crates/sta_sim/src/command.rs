@@ -236,6 +236,9 @@ pub enum Order {
     A1SpecialAttack { caster: EntityId, slot: u8, target: Target },
     /// Place a station with one to three clockwise quarter turns about model up.
     BuildFacing { builder: EntityId, what: ContentKey, at: Vec3, turns: u8 },
+    /// The press of a special's button reached these craft too but leaves their weapon in `slot`
+    /// as it is (Armada II family): see [`crate::orders`]' `special_press`. Appended tag 39.
+    SpecialPressed { units: Vec<EntityId>, slot: u8 },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -1386,6 +1389,7 @@ mod tests {
             (29, Order::StandDown { units: units.clone() }),
             (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
             (33, Order::TacticalAttack { units, target: EntityId(8) }),
+            (39, Order::SpecialPressed { units: vec![EntityId(7)], slot: 1 }),
             (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();

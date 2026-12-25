@@ -14,6 +14,7 @@
 //!   (1200 in the Armada II family, 800 in 3D in Armada I), else starts a new
 //!   cluster. A split places the groups across the mean bearing at intervals
 //!   of `FORMATION_SPACING * ceil(sqrt(n))`. Armada I starts at the clicked point.
+//!   An order onto a wormhole gate makes no group (`crate::wormholes`).
 //! - **Formations and slot assignment (G3).** When the content ships formation
 //!   files (`!db.formations().is_empty()`), slots are taken in file order from
 //!   the chosen formation (or [`BuiltIn::Sheet`] if no `.frm` matches). The
@@ -1214,6 +1215,16 @@ impl Sim {
             self.leave_groups(&idle);
         }
 
+        // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
+        // owner is an ordinary point.
+        let gates = self.paired_gates();
+        let onto_gate = |sim: &Sim, dest: Vec3| {
+            ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+        };
+        if onto_gate(self, to) {
+            return ids.iter().map(|&id| (id, vec![to])).collect();
+        }
+
         let rules = self.group_rules();
         let resolved_mode = MoveMode::resolve(mode, &rules);
         let has_formations = self.content.as_deref().is_some_and(|db| !db.formations().is_empty());
@@ -1250,7 +1261,7 @@ impl Sim {
             // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
             // unspread move otherwise. Under Armada I (`Sta1Classic`), G3
             // uses a square grid of `ceil(sqrt(n))` cells aligned to map axes.
-            let gate_dest = self.is_gate_destination(cluster_dest);
+            let gate_dest = onto_gate(self, cluster_dest);
             let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
             let (formation_tag, members, leader) = if gate_dest {
                 // A group ordered onto a wormhole gate must target the gate's
@@ -1485,6 +1496,7 @@ impl Sim {
             Order::Formation { .. }
             | Order::Cloak { .. }
             | Order::Special { .. }
+            | Order::SpecialPressed { .. }
             | Order::Autonomy { .. }
             | Order::Rally { .. }
             | Order::Recrew { .. }

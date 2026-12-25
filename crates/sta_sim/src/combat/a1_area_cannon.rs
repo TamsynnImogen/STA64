@@ -12,10 +12,22 @@ use super::ordnance_motion::{difference, length};
 // The engine's craft grid covers the map in 200-unit cells (static).
 const CELL: i128 = Fixed::from_int(200).to_bits() as i128;
 
+/// Whether an area cannon fires by the grid of this file.
+pub(super) fn area_cannons_search_the_grid(profile: Profile) -> bool {
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta1Classic => true,
+        // Their area launchers and effect objects are others (`effect_objects`).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Armada I Utritium Balls repeatedly activate their area launchers even
 /// without a fire target or a hull health pool (read from the executable, static).
 pub(crate) fn is_area_hazard(db: &ContentDb, def: &UnitDef) -> bool {
-    db.profile() == Profile::Sta1Classic && def.class.0 == "u_ball_obj" && def.hardpoints.iter()
+    area_cannons_search_the_grid(db.profile()) && def.class.0 == "u_ball_obj" && def.hardpoints.iter()
         .any(|point| db.weapon(point.weapon.key).is_some_and(|weapon|
             weapon.base.special != Some(true) && weapon.a1_area_cannon.is_some()))
 }

@@ -123,7 +123,8 @@ maximum hull and hull share otherwise), or when its crew share falls below
 reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
 `crewRetreatRatio`; not in missions, and not while the craft has a target it may
-fire at. Starbases and special-forces craft are skipped. With the shield
+fire at. The rules for attacking craft hold in missions too, for the mission's
+own computer sides. Starbases and special-forces craft are skipped. With the shield
 generator destroyed the shield or hull share always counts as too low; with the
 generator only switched off, by a weapon or a script, it counts as too low only
 if no shields were left at that moment.
@@ -547,6 +548,13 @@ Range and arc are tested once for the weapon, from the ship's centre.
   around the ship, by its `hitCondition` and `maxTargets`, each time its reload
   has run and the ship can pay the shot. It needs no enemy and no order, only
   the ship's weapons switched on (inferred, not measured).
+- A given `replaceweapon` with `replacementInstantPlayer`, `replacementInstantAI`
+  or `replacementInstantDerelict` starts by itself. `replacementInstantDelay`
+  counts from the hit, so it has to be shorter than `extraWeaponTime`. One with
+  a button can also be used by hand, once its first `shotDelay` wait has run;
+  both ways share its `concurrentChilds`. While a pause holds the ship, the
+  delay and `extraWeaponTime` both stand still. When the gift ends, its button, its timers and its `concurrentChilds` slots are gone; the units it
+  made stay.
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.
@@ -980,9 +988,16 @@ it enters the target's shield ellipsoid, in Armada I and in every Armada II
 game, Fleet Operations and Roots included; in Roots a positive `shieldScale` on
 the target makes that shield larger (see
 [Shields down and shield size](../../../graphics/effects/#shields-down-and-shield-size)).
-In the Fleet Operations profiles a torpedo with `damageMode = 1`, whose damage
-goes past the shields to the hull, still shows the shield hit there, even when it
-does no damage.
+In every Armada II game a torpedo that meets raised shields shows the shield hit
+there, even when it does no damage or its damage goes to the hull.
+
+In the Fleet Operations profiles the ordnance classes `unitorpedo` and `unibeam`
+also read `damageMode`:
+
+- `damageMode = 1`: all damage goes past the shields, which lose nothing.
+- `damageMode = 2`: only the shields take damage. What passes through them, and
+  what is more than they hold, is lost, so hull, systems and crew are never hurt.
+- Any other value, or no key: the shields take the damage first, as usual.
 
 ```ini title="mymod_bolt.odf"
 classLabel = "unitorpedo"

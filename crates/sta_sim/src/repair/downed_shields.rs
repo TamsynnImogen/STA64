@@ -98,7 +98,7 @@ impl Sim {
             }
         }
         let held: Vec<(EntityId, Fixed)> = self.units.iter()
-            .filter(|u| self.retreat_seat(u.owner) && self.specials.shields_held(u.id, self.clock) && !self.generator_off(u.id))
+            .filter(|u| self.a2_computer_seat(u.owner) && self.specials.shields_held(u.id, self.clock) && !self.generator_off(u.id))
             .map(|u| (u.id, points(u)))
             .collect();
         for (id, points) in held {
