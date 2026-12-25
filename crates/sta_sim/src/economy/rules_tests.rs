@@ -4,6 +4,7 @@ use sta_content::Profile::{self, *};
 use sta_core::Fixed;
 
 use super::rules::*;
+use super::recycle::recycle_ticks;
 use super::{Cfg, mining_rate, node_rate, per_tick};
 
 /// The games that pass `test`, in the order of [`Profile::ALL`].
@@ -43,6 +44,22 @@ fn each_game_gets_its_way_to_the_berth() {
     assert_eq!(approach(BerthApproach::GuidedWithBuffer), [Sta1Classic]);
     assert_eq!(approach(BerthApproach::GuidedToNode), ARMADA_2_FAMILY);
     assert_eq!(approach(BerthApproach::SteeredToNode), [Native]);
+}
+
+#[test]
+fn each_game_gets_its_recycling() {
+    let recycle = |test: fn(&RecycleRules) -> bool| games(|p| test(RecycleRules::of(p)));
+    assert_eq!(recycle(|r| r.cost == RecycleCost::Listed), [Native, Fo3, Sta1Classic]);
+    assert_eq!(recycle(|r| r.cost == RecycleCost::PricePaid), [Sta2Classic]);
+    assert_eq!(recycle(|r| r.cost == RecycleCost::PricePaidWithoutAmounts), [Fo4, FleetOps4]);
+    assert_eq!(recycle(|r| !r.pays_fractions), [Fo3]);
+    assert_eq!(recycle(|r| r.time == RecycleTime::ScaledAfterwards), [Fo4, FleetOps4, Fo3]);
+    assert_eq!(recycle(|r| r.boarding_party_blocks_station), [Fo4]);
+}
+
+#[test]
+fn scripts_of_the_armada_two_family_work_with_cargo_ships() {
+    assert_eq!(games(scripts_work_with_cargo_ships), ARMADA_2_FAMILY);
 }
 
 #[test]
@@ -86,4 +103,27 @@ fn only_a_berth_behind_the_node_reads_the_docking_buffer() {
         assert_eq!(behind(at_node), [Fixed::ZERO; 2]);
         assert_eq!(at_node.behind_node(None), Fixed::ZERO);
     }
+}
+
+#[test]
+fn the_build_time_options_scale_the_build_time_or_the_recycling_time() {
+    use RecycleTime::*;
+    let half = Fixed::from_bits(1 << 31);
+    let mut def = sta_content::UnitDef::new("o_ship", "cruiser");
+    def.build.ticks = 300;
+    def.build.setup_scale = sta_content::build_time::SetupScale { build: true, recycle: false };
+    let ticks = |def: &sta_content::UnitDef, time, ai, setup| (recycle_ticks(time, def, half, ai, setup).to_bits() >> 32) as i32;
+    for time in [ShareOfScaledBuildTime, ScaledAfterwards] {
+        assert_eq!(ticks(&def, time, None, None), 150, "{time:?}");
+        assert_eq!(ticks(&def, time, Some(2.0), None), 300, "{time:?}");
+    }
+    // Each asks its own test of the class.
+    assert_eq!(ticks(&def, ShareOfScaledBuildTime, None, Some(2.0)), 300);
+    assert_eq!(ticks(&def, ScaledAfterwards, None, Some(2.0)), 150);
+    // Four seconds of its own.
+    def.repair.recycle_time = Some(Fixed::from_int(4));
+    def.build.setup_scale.recycle = true;
+    let own = 4 * sta_core::TICK_HZ as i32;
+    assert_eq!(ticks(&def, ShareOfScaledBuildTime, Some(2.0), Some(2.0)), own);
+    assert_eq!(ticks(&def, ScaledAfterwards, Some(2.0), Some(2.0)), own * 4);
 }
