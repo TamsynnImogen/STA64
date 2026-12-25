@@ -13,11 +13,11 @@
 //!   the impact flare instead (`stock_flares.rs`).
 //! - **Explosion rings** raise none, whatever set them off: only ordnance asks for a cap (read from the executables,
 //!   static). Their `Hit` names no weapon.
-//! - **Hull-only torpedoes** (`damageMode` 1, Fleet Operations hooks): a torpedo that meets raised shields draws its cap
-//!   whatever its damage does there, also with no damage at all: the stock missile routine, which the hooks' own torpedo
-//!   class runs unchanged, asks for the craft, `ignoreShield`, the shields and the contact only (read from the executable
-//!   and the hooks, static; [`hull_only_torpedo`]). Other hits the shield absorbs nothing of draw none here (not
-//!   established).
+//! - **Torpedoes** (Armada II family): one that meets raised shields draws its cap whatever its damage does there, also
+//!   with no damage at all or with damage for the hull only (`damageMode` 1, Fleet Operations hooks): the stock missile
+//!   routine, which the hooks' own torpedo class runs unchanged, asks for the craft, `ignoreShield`, the shields and the
+//!   contact only (read from the executable and the hooks, static; [`asks_only_for_raised_shields`]). Other projectiles
+//!   the shield absorbs nothing of draw none here (not established).
 //! - **Beams** (the classes `stock_shots.rs` draws): when the beam first reaches its target, once per beam,
 //!   its pole at the beam's end; the pole follows the beam's end while the beam lives, then stays fixed in
 //!   the target's frame; a cap shorter than the beam ends early and never comes back (measured; the following
@@ -131,8 +131,9 @@ fn flipbook_starts_at_hit(profile: Profile) -> bool {
     profile.has_fo_hook()
 }
 
+/// The model `def` names with `key`, read as the engines read a string: the text between the first two quotes.
 fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
-    let name = def.raw.str(key)?.trim();
+    let name = def.raw.quoted(key)?.trim();
     (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
 }
 
@@ -183,7 +184,7 @@ const FLEET_OPS_TYPE_KEYS: [&str; 7] = ["ShieldDown", "ShieldAdd", "ShieldSub", 
 /// family compare the name without regard to letter case (read from the executables, static); Native compares it
 /// exactly.
 pub fn shield_type(profile: Profile, def: &WeaponDef) -> Option<usize> {
-    let legacy = profile == Profile::Sta1Classic || profile.is_armada2();
+    let legacy = profile.is_original_game();
     let same = |t: &str, name: &str| if legacy { t.eq_ignore_ascii_case(name) } else { t == name };
     match def.look.shield_geometry.as_deref() {
         None => Some(0),
@@ -287,7 +288,7 @@ pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<
 /// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
 /// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
 pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
-    let doubling = if matches!(profile, Profile::Fo4 | Profile::FleetOps4) { cap_scale(profile, shots) } else { 1.0 };
+    let doubling = if profile.is_fleet_ops4_family() { cap_scale(profile, shots) } else { 1.0 };
     doubling * shield_draw_scale(profile, def, drawn)
 }
 
@@ -709,12 +710,10 @@ pub struct CapMesh;
 #[derive(Component)]
 pub struct CapVisual(pub Entity);
 
-/// Whether `def` is a torpedo of the Fleet Operations hooks whose damage goes past the shields (`damageMode` 1). Its cap
-/// asks only whether the shields are up where it lands (read from the executable and the hooks, static).
-fn hull_only_torpedo(profile: Profile, def: &WeaponDef) -> bool {
-    profile.has_fo_hook()
-        && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
-        && def.uni_ordnance.as_deref().is_some_and(|rule| rule.damage_mode == 1)
+/// Whether `def` is a torpedo of the Armada II family. Its cap asks only whether the shields are up where it lands, not
+/// what they absorb (read from the executable and the hooks, static).
+fn asks_only_for_raised_shields(profile: Profile, def: &WeaponDef) -> bool {
+    profile.is_armada2() && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
 }
 
 /// What the hits in `later` took from the pool that a hit on `target`'s side `facing` meets: the view shows the pool
@@ -777,8 +776,8 @@ pub(super) fn collect_hits(
         let timeline = ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def);
         let sector = timeline.then(|| Sector::hit(&content.0, link.curr(), *target, *by, *weapon, *facing)).flatten();
         let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        // Its hit took nothing from the pool, so the level it met is the one after it.
-        let met_shield = hull_only_torpedo(content.0.profile(), def)
+        // Only matters for a hit that took nothing from the pool: the level it met is then the one after it.
+        let met_shield = asks_only_for_raised_shields(content.0.profile(), def)
             && now + taken_later(&hits[index + 1..], *target, *facing, unit_features.is_some_and(|f| f.directional_shields)) > 0.0;
         if !absorbed_hit && !met_shield && sector.is_none() {
             continue;
@@ -1105,7 +1104,7 @@ fn report(problems: &BTreeSet<String>) {
 /// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1131,7 +1130,7 @@ pub(super) fn load_assets(
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
-            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, tint_style: shield_tint_style(profile), from_hit: flipbook_starts_at_hit(profile) },
+            extras: CapExtras { layers, sprites, quad, legacy: profile.is_original_game(), tint_style: shield_tint_style(profile), from_hit: flipbook_starts_at_hit(profile) },
         })
     };
     let Some(assets) = load(default, &mut problems) else {
@@ -1160,7 +1159,7 @@ impl Plugin for StockShieldHitsPlugin {
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::ShieldHits);
         app.init_resource::<ShieldCapQueue>().init_resource::<BeamFractions>().init_resource::<CapLoadState>();
         // A new mount drops the cap of the old files; `.chain()` below runs the reload after it.
-        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
+        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             (
@@ -1168,7 +1167,7 @@ impl Plugin for StockShieldHitsPlugin {
                 (spawn_caps, update_caps).chain().after(update_shots).after(load_assets),
                 load_assets
                     .run_if(|state: Res<CapLoadState>| !state.tried)
-                    .run_if(resource_exists::<crate::viewer::Mounted>)
+                    .run_if(resource_exists::<crate::shared::mounted::Mounted>)
                     .run_if(resource_exists::<crate::render::textures::TextureCache>)
                     .run_if(resource_exists::<Assets<Mesh>>)
                     .run_if(resource_exists::<Assets<Image>>),

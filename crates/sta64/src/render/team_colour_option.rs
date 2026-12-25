@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use sta_content::Profile;
 
-use crate::frontend::screens::Settings;
+use crate::shared::settings::Settings;
 use crate::render::fx::specials::FadeMat;
 use crate::render::hulls::HullSource;
 use crate::sim_link::ContentRes;
@@ -37,7 +37,7 @@ pub fn plain_texture_name(diffuse: &str) -> String {
 
 /// Whether the game of `profile` offers the option to the player.
 pub fn offered(profile: Profile) -> bool {
-    matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+    profile.is_fleet_ops4_family()
 }
 
 /// Whether models are drawn without team colours now. Without settings (a headless run) the default holds.

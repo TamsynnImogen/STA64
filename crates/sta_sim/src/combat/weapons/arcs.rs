@@ -104,7 +104,14 @@ impl ArcGate {
             legacy,
             custom: weapon.custom_arc.filter(|_| db.rules().custom_fire_arcs()),
             traverse: None,
-            cone: db.profile().is_armada2(),
+            cone: match db.profile() {
+                // Read from the executables, static.
+                Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+                // Not established.
+                Profile::Sta1Classic => false,
+                // Ours.
+                Profile::Native => false,
+            },
             rear: weapon.rear_arc,
             world_axis: false,
         }

@@ -27,16 +27,21 @@ mod tilt_tests;
 pub(crate) use document::Document;
 use palette::{EntryKind, Palette};
 
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, InputStep};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::input::orders::{Aim, GroundAt};
 use crate::input::select::{Drag, Targetable, unit_under_where};
 use crate::map::{MapBrowser, MapSeat};
+use crate::render::units::{EditedPoses, EditedRotation};
+use crate::shared::run::EditorOpen;
 use crate::sim_link::{CommandQueue, ContentRes, Selection, SelectionChanged, SimLink};
 use crate::ui::hud::HudState;
 use crate::ui::notices::{Notice, Severity};
 use crate::ui::theme::{ButtonClicked, Checkbox, Dropdown, TextField};
 use crate::viewer::Mounted;
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub(crate) use crate::shared::run::play_mode;
 
 #[derive(Message)]
 pub(crate) struct OpenMap(pub String);
@@ -130,51 +135,54 @@ enum Shortcut {
     CycleTeam(i8),
 }
 
-pub(crate) fn play_mode(editing: Option<Res<Editing>>) -> bool {
-    editing.is_none()
-}
-
 pub(crate) fn canvas_input_free(editing: Option<Res<Editing>>) -> bool {
     editing.is_none_or(|editing| editing.inspected.is_none() && !editing.map_settings)
 }
 
-/// Where and how the editor draws a unit when that differs from the simulation.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct EditedPose<'w> {
-    editing: Option<Res<'w, Editing>>,
-    document: Option<Res<'w, Document>>,
-    ids: Option<Res<'w, AuthoredIds>>,
+/// Tell the renderer where and how the editor draws units when that differs from the simulation: the unit being
+/// dragged, and those whose map record has a pitch or a roll.
+fn share_poses(editing: Option<Res<Editing>>, document: Option<Res<Document>>, ids: Option<Res<AuthoredIds>>, mut poses: ResMut<EditedPoses>) {
+    let Some(editing) = editing else {
+        if poses.position.is_some() || !poses.rotation.is_empty() {
+            *poses = EditedPoses::default();
+        }
+        return;
+    };
+    poses.position = editing.preview();
+    poses.rotation.clear();
+    let (Some(document), Some(ids)) = (document, ids) else { return };
+    for (&unit, &object) in &ids.0 {
+        if let Some(rotation) = document.object(object).and_then(edited_rotation) {
+            poses.rotation.insert(unit, rotation);
+        }
+    }
 }
 
-impl EditedPose<'_> {
-    pub(crate) fn position(&self, id: EntityId) -> Option<SimVec3> {
-        self.editing.as_ref()?.preview_position(id)
+fn edited_rotation(object: &sta_bzn::MapObject) -> Option<EditedRotation> {
+    let [_, pitch, roll] = inspector::angles(Some(object), (Fixed::ZERO, Fixed::ONE));
+    if pitch.abs() < LEVEL_DEGREES && roll.abs() < LEVEL_DEGREES {
+        return None;
     }
-
-    /// The drawn rotation of a unit whose map record has a pitch or a roll, while editing. The simulation has a
-    /// heading only, and in play that is what is drawn.
-    pub(crate) fn rotation(&self, id: EntityId, heading: [f32; 2]) -> Option<Quat> {
-        self.editing.as_ref()?;
-        let object = self.document.as_ref()?.object(*self.ids.as_ref()?.0.get(&id)?)?;
-        let [_, pitch, roll] = inspector::angles(Some(object), (Fixed::ZERO, Fixed::ONE));
-        if pitch.abs() < LEVEL_DEGREES && roll.abs() < LEVEL_DEGREES {
-            return None;
-        }
-        if pitch.abs() > 90.0 - LEVEL_DEGREES {
-            // Straight up or down, yaw and roll are one angle: only the matrix has both.
-            return Some(crate::render::model_scene::to_bevy(&sta_assets::a2fmt::Matrix34 { m: object.transform }).rotation);
-        }
-        // The map's axes are mirrored in z, which turns the pitch's sign but not the roll's.
-        Some(crate::render::units::flight_rotation(heading, [-pitch.to_radians(), roll.to_radians()]))
+    if pitch.abs() > 90.0 - LEVEL_DEGREES {
+        // Straight up or down, yaw and roll are one angle: only the matrix has both.
+        return Some(EditedRotation::Whole(crate::render::model_scene::to_bevy(&sta_assets::a2fmt::Matrix34 { m: object.transform }).rotation));
     }
+    // The map's axes are mirrored in z, which turns the pitch's sign but not the roll's.
+    Some(EditedRotation::Attitude([-pitch.to_radians(), roll.to_radians()]))
 }
 
 /// Angles below this are rounding left by reading them back from the matrix.
 const LEVEL_DEGREES: f32 = 0.01;
 
 impl Editing {
-    pub(crate) fn preview_position(&self, id: EntityId) -> Option<SimVec3> {
-        self.gesture.as_ref().filter(|gesture| gesture.id == id).and_then(|gesture| gesture.preview)
+    /// The unit being dragged, and where to.
+    fn preview(&self) -> Option<(EntityId, SimVec3)> {
+        self.gesture.as_ref().and_then(|gesture| Some((gesture.id, gesture.preview?)))
+    }
+
+    #[cfg(test)]
+    fn preview_position(&self, id: EntityId) -> Option<SimVec3> {
+        self.preview().filter(|(unit, _)| *unit == id).map(|(_, at)| at)
     }
 }
 
@@ -243,11 +251,14 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, draw_marquee.in_set(GameSet::Ui).run_if(resource_exists::<Editing>))
             .add_systems(Update, open_map.in_set(GameSet::Ui).after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, load_map.in_set(GameSet::Ui).after(crate::map::MapRebuild).run_if(in_state(AppState::Loading)))
-            .add_systems(Update, toggle_key.in_set(GameSet::Input).before(crate::input::select::select).run_if(in_state(AppState::InGame))
+            .add_systems(Update, toggle_key.in_set(GameSet::Input).in_set(InputStep::EditorKey)
+                .before(crate::input::select::select).run_if(in_state(AppState::InGame))
                 .run_if(crate::ui::ingame_menu::menu_closed)
                 .run_if(crate::cheats::input::game_input_free)
                 .run_if(not(crate::ui::presentation::cutscene_running)))
-            .add_systems(Update, tools.in_set(GameSet::Input).after(toggle_key).after(crate::input::orders::aim)
+            .add_systems(Update, tools.in_set(GameSet::Input)
+                // A menu opened this frame takes the click.
+                .after_weak(InputStep::MenuKey).after(toggle_key).after(crate::input::orders::aim)
                 .run_if(resource_exists::<Editing>).run_if(in_state(AppState::InGame))
                 .run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free))
             .add_systems(Update, planets::attach.in_set(GameSet::Interpolate)
@@ -255,6 +266,8 @@ impl Plugin for EditorPlugin {
                 .run_if(resource_exists::<Document>).run_if(resource_exists::<AuthoredIds>)
                 .run_if(resource_exists::<crate::render::units::UnitModels>)
                 .run_if(resource_exists::<Assets<crate::render::planet::PlanetMaterial>>))
+            .init_resource::<EditedPoses>()
+            .add_systems(Update, share_poses.in_set(GameSet::Interpolate).before(crate::render::units::place))
             .add_systems(Update, (panel::draw, panel::inspector_grid_update, panel::inspector_error).chain().in_set(GameSet::Ui));
     }
 }
@@ -262,6 +275,7 @@ impl Plugin for EditorPlugin {
 fn clear(mut commands: Commands) {
     commands.remove_resource::<EditorLoad>();
     commands.remove_resource::<Editing>();
+    commands.remove_resource::<EditorOpen>();
     commands.remove_resource::<Document>();
     commands.remove_resource::<AuthoredIds>();
     commands.remove_resource::<AuthoringRun>();
@@ -313,6 +327,7 @@ fn load_map(
             browser.dirty = true;
             // Hold tick zero before the map builder publishes the link.
             commands.init_resource::<Editing>();
+            commands.init_resource::<EditorOpen>();
         }
         return;
     }
@@ -335,6 +350,7 @@ fn load_map(
         }
     }
     commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
+    commands.insert_resource(EditorOpen);
     commands.remove_resource::<EditorLoad>();
     next.set(AppState::InGame);
 }
@@ -377,8 +393,10 @@ pub(crate) fn toggle_key(
     if let Some(playing) = editing {
         link.set_fog_lifted(playing.previous_fog);
         commands.remove_resource::<Editing>();
+        commands.remove_resource::<EditorOpen>();
     } else {
         commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
+        commands.insert_resource(EditorOpen);
     }
     selection.0.clear();
     changed.write(SelectionChanged);

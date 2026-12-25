@@ -16,7 +16,7 @@ fn area_scene(
     profile: Profile, effect: A2Effect, target: A2Target, enemies: usize, edit: impl FnOnce(&mut WeaponDef),
 ) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let (mut sim, db, casters, foe) = scene_with_weapon(profile, Control::Ai("skirmish".into()), true, effect, target, |w| {
-        w.class = sta_content::ClassLabel::new("areamissile");
+        w.launcher = sta_content::ClassLabel::new("areamissile");
         w.area_launcher = true;
         w.base.targets.ai_location = (target == A2Target::Point).then_some(true);
         edit(w);

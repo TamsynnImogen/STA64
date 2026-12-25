@@ -30,6 +30,8 @@ pub(crate) struct YardRules {
     pub extra_reach: Fixed,
     pub second_order_keeps_place: bool,
     pub refills_special_energy: bool,
+    /// From the order on, no standing object moves the goal the yard gives a ship. Else only on the guided last leg.
+    pub goal_stays_put: bool,
     pub berth: Berth,
     /// The side of [`Berth::Beside`] at a yard without `repairSide` ([`super::a2_dock_offset`]'s mask: 2 left,
     /// 0 no side). The other berths have no side.
@@ -111,6 +113,7 @@ impl YardRules {
         extra_reach: Fixed::ZERO, // ours, as the reach itself
         second_order_keeps_place: false, // ?
         refills_special_energy: false, // ?
+        goal_stays_put: false, // ?
         berth: Berth::Behind, // S; without `dockingBuffer` interim
         default_side: 2, // not read
         shields: ShieldRepair::AtOnce, // ?
@@ -123,6 +126,7 @@ impl YardRules {
         extra_reach: Fixed::ZERO, // ours, as the reach itself
         second_order_keeps_place: false, // ?
         refills_special_energy: false, // ?
+        goal_stays_put: true, // S
         berth: Berth::Beside, // S
         default_side: 2, // S
         shields: ShieldRepair::AfterShieldDelay, // S
@@ -151,6 +155,7 @@ impl YardRules {
         extra_reach: Fixed::ZERO,
         second_order_keeps_place: false,
         refills_special_energy: false,
+        goal_stays_put: false,
         berth: Berth::None,
         default_side: 2,
         shields: ShieldRepair::AtOnce,
@@ -339,6 +344,20 @@ impl RetreatRules {
             Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::FLEET_OPS,
             Profile::Native => &Self::NATIVE,
         }
+    }
+}
+
+// Orders to a ship in a priority repair.
+
+/// Whether Stop ends a priority repair; else the ship refuses it like every other order.
+pub(crate) fn stop_ends_a_priority_repair(profile: Profile) -> bool {
+    match profile {
+        // From its changelog.
+        Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        // ours
+        Profile::Native => false,
     }
 }
 

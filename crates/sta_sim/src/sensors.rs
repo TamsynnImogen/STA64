@@ -79,7 +79,7 @@ pub(crate) fn range_override(
     tick: Tick,
 ) -> Option<Fixed> {
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
-    let Some(def) = content.filter(|db| db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()).and_then(|db| db.unit(e.def)) else {
+    let Some(def) = content.filter(|db| db.profile().is_original_game()).and_then(|db| db.unit(e.def)) else {
         return held.then_some(Fixed::ZERO);
     };
     let n = crate::combat::damage::system(Subsystem::Sensors);

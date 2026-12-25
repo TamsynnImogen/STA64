@@ -174,7 +174,7 @@ pub fn mod_family_base(install_root: &Path) -> bool {
 
 /// The profiles of the mod family's own base games (ADR 0004 D5).
 pub fn is_family_base(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// The active mod's compiled missions, from this install and that mod only (D6). The engine files
@@ -613,7 +613,7 @@ fn finish(state: &mut ConversionState, fin: &mut MessageWriter<ConversionFinishe
     fin.write(ConversionFinished { outcome });
 }
 
-fn start(
+pub(super) fn start(
     mut requests: MessageReader<StartConversion>,
     ctx: Res<ConvertContext>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
@@ -734,7 +734,7 @@ impl Plugin for MissionConvertPlugin {
             .init_resource::<ConversionState>()
             .init_resource::<ActiveRun>()
             .init_resource::<ConvertContext>()
-            .add_systems(Update, (start, cancel, drain).chain());
+            .add_systems(Update, (start, cancel.before_weak(crate::frontend::campaign::on_buttons), drain).chain());
     }
 }
 

@@ -1,6 +1,13 @@
 //! Formation move and the group's route (SIM-77, ADR 0011 G5, G6, G8, G10;
 //! Armada II family).
 //!
+//! A follower steers at the leader's aim point plus its slot offset, or at the leader's position
+//! plus the offset while the leader has no move order. The offset is rotated by the leader's
+//! facing, taken each tick, so the slots turn rigidly with the leader and outer slots swing wide;
+//! the final point is the leader's last waypoint plus the rotated offset. Armada I does not rotate
+//! it (`crate::group::a1`). The Armada II family has a rule for a follower whose slot lies behind
+//! it (it does not steer for the slot) that was read only in part and is not implemented.
+//!
 //! Evidence: read from the executable, static, not measured (TOOL-26); the
 //! leader's grid-radius choice (largest body radius in the group) is STA64's,
 //! as is keeping followers out of hazard nebulae (#1543): while the leader flies
@@ -9,8 +16,8 @@
 //! instead; and a follower whose leg to its slot point passes a hazard nebula
 //! its slot is not in plans that leg. On the leader's last leg slots stay where
 //! they are: a destination slot in a nebula is flown into, as stock Armada I's
-//! group move does (measured). A follower whose slot lane meets a solid the leader is clear of
-//! files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
+//! group move does (measured; the formation move near a nebula is not). A follower whose slot
+//! lane meets a solid the leader is clear of files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
@@ -43,7 +50,8 @@ pub(crate) fn within_xz(a: Vec3, b: Vec3, r: Fixed) -> bool {
 }
 
 impl Sim {
-    /// If `id` is the leader of an active `MoveMode::Formation` group under the
+    /// If `id` is the leader of an active group, in either move mode (in Armada I only in
+    /// `MoveMode::Formation`: its group moves have no file, G5), under the
     /// Armada II family rules, return the largest body radius across its
     /// members so the leader plans on a grid every member can fly (ADR 0011 G5;
     /// STA64's grid choice).
@@ -52,7 +60,7 @@ impl Sim {
             return None;
         }
         let g = self.groups.of_entity(id)?;
-        if g.mode != MoveMode::Formation || g.leader != id {
+        if g.leader != id || (g.mode != MoveMode::Formation && is_a1_profile(self.content.as_deref())) {
             return None;
         }
         Some(
@@ -135,6 +143,7 @@ impl Sim {
         let mut trail = Vec::new();
         // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
         let goal_rule = self.follower_obstacles();
+        let gates = if goal_rule.is_some() { self.paired_gates() } else { Vec::new() };
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
         // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
         let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
@@ -227,7 +236,8 @@ impl Sim {
                 // The follow branch, for a follower steering at its slot (a solo follower's
                 // point takes the plain-move rule in `crate::avoid::goal`).
                 let slot_point = match &goal_rule {
-                    Some((db, obstacles)) if m.state.solo_target.is_none() => {
+                    // On a gate the follower is bound for that gate like its leader: the slot stays.
+                    Some((db, obstacles)) if m.state.solo_target.is_none() && !crate::wormholes::enters_gate_at(&gates, slot_point, u.owner) => {
                         match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
                             Some(point) => point,
                             // Held: no new steering, the target it had stays.

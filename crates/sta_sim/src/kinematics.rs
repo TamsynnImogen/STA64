@@ -68,7 +68,9 @@
 //! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit on
 //!   its path and moves at cruise speed, at rest on the last leg. A unit
 //!   moves on to the next waypoint once within `pathLeadDistance` of the
-//!   current one, so it flies through waypoints without stopping.
+//!   current one, or within its bounding radius and ten units where that is
+//!   more ([`Model::waypoint_radius`]), so it flies through waypoints without
+//!   stopping.
 //! - *Arrival.* Within `tooCloseToTurn` of the final point and below half
 //!   of `combatSpeed`, the unit is told to stop: it brakes to rest where it
 //!   is, without snapping onto the point.
@@ -137,6 +139,28 @@ impl Model {
         }
     }
 
+    /// How near a craft of bounding radius `radius` must come to a waypoint with more legs behind it
+    /// to go on to the next one. Armada II family: `pathLeadDistance`, or the radius and ten units
+    /// where that is more, so that craft which push each other off a shared waypoint still pass it.
+    /// Armada I: `pathLeadDistance` alone. (Both read from the executables, static.)
+    pub(crate) fn waypoint_radius(self, st: &crate::MoveStats, radius: Fixed) -> Fixed {
+        let lead = st.path_lead.max(arrive_distance());
+        match self {
+            Model::Smooth => lead.max(radius + Fixed::from_int(10)),
+            Model::Native | Model::A1 => lead,
+        }
+    }
+
+    /// The speed under which a craft within `tooCloseToTurn` of its last point has arrived there,
+    /// for the models that end an order at that distance.
+    pub(crate) fn arrival_speed(self, st: &crate::MoveStats) -> Option<Fixed> {
+        match self {
+            Model::Native => None,
+            Model::Smooth => Some(smooth::arrive_share() * st.combat_speed),
+            Model::A1 => Some(st.max_speed / Fixed::from_int(2)),
+        }
+    }
+
     /// Whether a unit flies through a waypoint that has another leg queued
     /// behind it, instead of coming to rest on it.
     pub fn flows_through_waypoints(self) -> bool {
@@ -150,6 +174,8 @@ pub struct Leg<'a> {
     /// The legs queued after the current target, in order (empty for
     /// models that stop at every waypoint).
     pub queued: &'a [Vec3],
+    /// [`Model::waypoint_radius`] of this unit (smooth model; the path lead at least).
+    pub waypoint: Fixed,
     /// The Armada I parameters of this unit ([`Model::A1`] only).
     pub a1: Option<&'a a1::A1Params>,
     /// The speed the smooth model's turn limits see when it is not the unit's own: at warp,
@@ -644,8 +670,9 @@ impl Sim {
     /// Step every mobile unit under the content's movement model; units
     /// with an approach plan (ascending id) step under it.
     /// `caps`: SIM-75 nebula speed caps, `(craft, (impulse, warp))` ascending,
-    /// in force for this step only.
-    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], obstacles: &[crate::avoid::Obstacle]) {
+    /// in force for this step only. `detoured`: the craft that fly to a point of
+    /// [`Sim::steer_around`] this tick, ascending.
+    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], detoured: &[(sta_core::EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) {
         let model = match self.content.as_deref() {
             Some(db) => Model::for_content(db),
             None => Model::of(Profile::default()),
@@ -657,9 +684,15 @@ impl Sim {
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
         let combat_band = self.combat_band();
+        let profile = db.map_or(Profile::default(), |db| db.profile());
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| !self.dying.contains(u.id)) {
+            // It keeps its speed, its turn and its place in a warp entry or exit.
+            if self.specials.update_skipped(profile, u.id, self.clock) {
+                self.approach_warp.hold_ramp(u.id);
+                continue;
+            }
             let a1_mover = armada_one && u.kind == crate::world::EntityKind::Craft
                 && u.stats.max_speed > Fixed::ZERO;
             if !a1_mover && !u.mobile() && !drifts(db, u) {
@@ -696,7 +729,7 @@ impl Sim {
                 // `warp_shape`: one that was at warp first leaves it the normal way (measured).
                 let shaped = warp_shape(db, u) && (u.speed > u.stats.max_speed || self.approach_warp.phase(u.id).is_some());
                 let shift = if shaped {
-                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
+                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius());
                     leave_step(&mut self.approach_warp, u, self.clock, radius, true)
                 } else {
                     Fixed::ZERO
@@ -713,10 +746,18 @@ impl Sim {
                 u.omega = Fixed::ZERO;
                 continue;
             }
+            // A detour point is no waypoint of the course: within its lead distance the craft would
+            // already steer at the next leg, through the solid it goes round.
+            let on_detour = detoured.binary_search_by_key(&u.id, |d| d.0).is_ok();
+            // An attacker's legs wait until its attack ends: it flies to its approach point and stops.
+            let legs_wait = on_detour || self.weapons.attack_of(u.id).is_some();
             let queued = match self.movement.course(u.id) {
-                Some(c) if flows => c.waypoints.as_slice(),
+                Some(c) if flows && !legs_wait => c.waypoints.as_slice(),
                 _ => &[],
             };
+            let waypoint = model.waypoint_radius(&u.stats, db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
+            // On a detour the length of the whole course still decides whether Armada I flies it at warp.
+            let end = if on_detour { self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()) } else { None };
             let previous = u.pos;
             let target = u.target;
             let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
@@ -804,16 +845,16 @@ impl Sim {
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.
-                (Some(p), plan) => a1::step(u, p, queued, plan, pace),
+                (Some(p), plan) => a1::step(u, p, queued, end, plan, pace),
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
-                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan, &mut self.approach_warp, self.clock, radius);
+                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius());
+                    step_shaped(model, u, Leg { queued, waypoint, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan, &mut self.approach_warp, self.clock, radius);
                 }
-                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan),
+                (None, Some(plan)) => step_planned(model, u, Leg { queued, waypoint, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan),
                 // Out of warp with no attack left: the warp-out still runs.
-                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, Plan::default()),
-                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }),
+                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, waypoint, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, Plan::default()),
+                (None, None) => step(model, u, Leg { queued, waypoint, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
@@ -842,7 +883,7 @@ pub fn step(model: Model, u: &mut Unit, leg: Leg) {
             None => smooth::step(u, leg),
         },
         Model::A1 => match leg.a1 {
-            Some(p) => a1::step(u, p, leg.queued, None, None),
+            Some(p) => a1::step(u, p, leg.queued, None, None, None),
             None => native::step(u),
         },
     }
@@ -999,7 +1040,7 @@ mod smooth {
 
     /// Share of `combatSpeed` under which a unit near its final point
     /// counts as arrived.
-    fn arrive_share() -> Fixed {
+    pub(super) fn arrive_share() -> Fixed {
         Fixed::ONE / Fixed::from_int(2)
     }
 
@@ -1274,7 +1315,7 @@ mod smooth {
         let near = st.too_close_to_turn.max(arrive_distance());
         let final_point = leg.queued.last().copied().unwrap_or(target);
 
-        // Within the lead distance of a waypoint with legs behind it, aim
+        // Within the waypoint radius of a waypoint with legs behind it, aim
         // at the next leg; the course hands it over at the end of the tick.
         let pos = u.pos;
         let to = |p: Vec3| {
@@ -1282,7 +1323,7 @@ mod smooth {
             (dx, dy, dz, (dx * dx + dy * dy + dz * dz).sqrt())
         };
         let (aim, last_leg) = match leg.queued.first() {
-            Some(&next) if to(target).3 < lead => {
+            Some(&next) if to(target).3 < lead.max(leg.waypoint) => {
                 u.target = None;
                 (next, leg.queued.len() == 1)
             }

@@ -120,7 +120,7 @@ pub struct AmbientPlugin;
 
 impl Plugin for AmbientPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AmbientState>().add_systems(Update, run_ambient.in_set(GameSet::Audio));
+        app.init_resource::<AmbientState>().add_systems(Update, run_ambient.in_set(GameSet::Audio).in_set(crate::app::AudioStep::Ambient));
     }
 }
 
@@ -133,7 +133,7 @@ fn run_ambient(
     resolver: Option<ResMut<Resolver>>,
     mixer: Option<NonSendMut<Mixer>>,
     local: Option<Res<crate::render::units::LocalPlayer>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: super::CameraView,
     mut st: ResMut<AmbientState>,
 ) {
     let (Some(mut resolver), Some(mut mixer)) = (resolver, mixer) else { return };
@@ -155,7 +155,7 @@ fn run_ambient(
     let db = &content.0;
     let profile = db.profile();
     // The Armada II family counts only the objects the player sees (read from the executable and the hook, static).
-    let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), db, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref())));
+    let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), db, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(camera.cine.as_deref())));
     let sources: Vec<AmbientSource> = link
         .curr()
         .units
@@ -169,7 +169,7 @@ fn run_ambient(
         })
         .collect();
     let params = resolver.0.audio_params().unwrap_or_default();
-    let ear = (Fade::for_profile(Some(profile)) == Fade::Square).then(|| listener_height(Some(profile), listener.0[1], cine.is_some_and(|c| c.on)));
+    let ear = (Fade::for_profile(Some(profile)) == Fade::Square).then(|| listener_height(Some(profile), listener.0[1], camera.is_normal()));
     let mixes = ambient_mix(&sources, &params, listener, ear);
     st.loops.retain(|name, l| {
         let keep = mixes.iter().any(|m| m.name.eq_ignore_ascii_case(name));

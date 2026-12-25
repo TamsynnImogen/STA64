@@ -183,6 +183,24 @@ pub struct PlanetBody {
     radius: f32,
 }
 
+#[allow(dead_code)] // Read by `map`'s frame test only.
+impl PlanetBody {
+    /// How many ground hemispheres it has.
+    pub fn hemispheres(&self) -> usize {
+        self.ground.len()
+    }
+
+    /// The name of its ground texture.
+    pub fn ground_name(&self) -> &str {
+        &self.ground_name
+    }
+
+    /// The ground's radius.
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+}
+
 /// Whether the Stock look is the one drawing planets. Apps without the profile resources (the front end's
 /// own frame app) draw the Refit look, as `profile::ProfileEffects::implementation` falls back.
 fn stock_scenery(profile: Option<&RenderProfile>, effects: Option<&ProfileEffects>) -> bool {
@@ -204,10 +222,10 @@ pub(crate) fn add_surface_systems() -> impl bevy::ecs::schedule::IntoScheduleCon
 /// (`distributive_run_if`): a condition on the pair is checked once, before the first, and a mission load can drop the
 /// sim link between the two (other systems' commands flushed at the chain's sync point), which panicked at mission start.
 fn colony_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
-    (update_cities, tint_atmospheres)
+    (update_cities, tint_atmospheres.after_weak(crate::render::profile::ProfileKey))
         .chain()
         .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
-        .distributive_run_if(resource_exists::<crate::viewer::Mounted>)
+        .distributive_run_if(resource_exists::<crate::shared::mounted::Mounted>)
         .distributive_run_if(resource_exists::<crate::clock::AnimClock>)
 }
 
@@ -220,7 +238,7 @@ impl Plugin for PlanetPlugin {
             .init_resource::<crate::render::surfaces::Surfaces>()
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
-            .add_systems(Update, (turn_clouds, wobble_clouds).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
+            .add_systems(Update, (turn_clouds, wobble_clouds).after_weak(crate::render::profile::ProfileKey).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
             .add_systems(Update, colony_systems())
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }
@@ -495,7 +513,7 @@ pub fn spawn(
 /// recipe draws both hemispheres from the cubes and leaves the shell only its limb
 /// glow; an atmosphere recipe (gas giants) draws the shell from the cubes, opaque.
 fn apply_surfaces(
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     mut surfaces: ResMut<crate::render::surfaces::Surfaces>,
     mut planets: Query<&mut PlanetBody>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
@@ -567,7 +585,7 @@ fn place_glows(
 
 #[allow(clippy::too_many_arguments)]
 fn update(
-    lights: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::map::MapLightSource>)>,
+    lights: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
     planets: Query<(&GlobalTransform, &PlanetBody, Option<&ChildOf>)>,
     out_of_sight: Query<(), With<crate::render::fog_objects::OutOfSight>>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
@@ -849,6 +867,12 @@ impl CityRaces {
         Self::from_loader(races, sta_content::Profile::detect(vfs), &mut |name, version| index.load(vfs, name, version))
     }
 
+    /// The ODF stems of the races with cities, in name order.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn stems(&self) -> impl Iterator<Item = &str> {
+        self.by_stem.keys().map(String::as_str)
+    }
+
     pub fn get(&self, race: &str) -> Option<&CityRace> {
         let n = race.trim().to_ascii_lowercase();
         self.by_stem.get(&n).or_else(|| self.by_key.get(&n))
@@ -988,6 +1012,14 @@ pub struct PlanetCities {
     painted: Option<(String, u32)>,
 }
 
+impl PlanetCities {
+    /// The population the lights are drawn at.
+    #[allow(dead_code)] // Read by `map`'s frame test only.
+    pub fn drawn_population(&self) -> f32 {
+        self.drawn.pop
+    }
+}
+
 /// Alloc arrays by texture name (`PD_ECFRalloc1`), `None` for a miss. Cleared when the mount changes.
 #[derive(Default)]
 struct AllocCache(std::collections::HashMap<String, Option<AllocArray>>);
@@ -1021,17 +1053,9 @@ fn alloc_image(a: &AllocArray, data: Vec<u8>) -> Image {
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
-        ..alloc_filter()
+        ..ImageSamplerDescriptor::linear()
     });
     img
-}
-
-fn alloc_filter() -> bevy::image::ImageSamplerDescriptor {
-    #[cfg(test)]
-    if gpu::NEAREST.load(std::sync::atomic::Ordering::Relaxed) {
-        return bevy::image::ImageSamplerDescriptor::nearest();
-    }
-    bevy::image::ImageSamplerDescriptor::linear()
 }
 
 /// Each frame: give a tagged planet its two city layers, step what is drawn toward the colony and paint the layers.
@@ -1041,7 +1065,7 @@ fn update_cities(
     link: Res<crate::sim_link::SimLink>,
     races: Res<CityRaces>,
     content: Option<Res<crate::sim_link::ContentRes>>,
-    vfs: Option<Res<crate::viewer::Mounted>>,
+    vfs: Option<Res<crate::shared::mounted::Mounted>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
     clock: Res<crate::clock::AnimClock>,
     mut cache: ResMut<crate::render::textures::TextureCache>,
@@ -1186,10 +1210,6 @@ fn update_cities(
 }
 
 #[cfg(test)]
-#[path = "planet_gpu.rs"]
-mod gpu;
-
-#[cfg(test)]
 mod tests {
     use bevy::prelude::*;
 
@@ -1330,7 +1350,7 @@ mod tests {
         let b = app.world_mut().spawn(light(1500.0, Color::srgb(0.2, 0.4, 1.0), Vec3::NEG_Y)).id();
         if own {
             for e in [a, b] {
-                app.world_mut().entity_mut(e).insert(crate::map::MapLightSource(true));
+                app.world_mut().entity_mut(e).insert(crate::shared::match_markers::MapLightSource(true));
             }
             app.world_mut().spawn(light(9000.0, Color::WHITE, Vec3::X));
         }
@@ -1338,9 +1358,9 @@ mod tests {
             let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
             app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(content)));
             for direction in [Vec3::Z, Vec3::X, Vec3::NEG_X].into_iter().cycle().take(9) {
-                app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::map::MapLightSource(true)));
+                app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::shared::match_markers::MapLightSource(true)));
             }
-            app.world_mut().spawn((light(0.0, Color::BLACK, Vec3::NEG_Z), crate::map::MapLightSource(true)));
+            app.world_mut().spawn((light(0.0, Color::BLACK, Vec3::NEG_Z), crate::shared::match_markers::MapLightSource(true)));
         }
         app.world_mut().spawn((
             GlobalTransform::IDENTITY,
@@ -1665,7 +1685,7 @@ mod tests {
             .init_asset::<PlanetMaterial>()
             .init_resource::<crate::render::textures::TextureCache>()
             .insert_resource(test_races())
-            .insert_resource(crate::viewer::Mounted(city_mount(tag)))
+            .insert_resource(crate::shared::mounted::Mounted(city_mount(tag)))
             .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 1))
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(first))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, update_cities);
@@ -1695,7 +1715,7 @@ mod tests {
             .init_asset::<PlanetMaterial>()
             .init_resource::<crate::render::textures::TextureCache>()
             .insert_resource(test_races())
-            .insert_resource(crate::viewer::Mounted(city_mount("dropped-link")))
+            .insert_resource(crate::shared::mounted::Mounted(city_mount("dropped-link")))
             .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 1))
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(fx(2500)))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, colony_systems())
@@ -1872,7 +1892,7 @@ mod tests {
         let handle = layer_image(&mut app, 0).unwrap();
         let sentinel = vec![7u8; 16];
         app.world_mut().resource_mut::<Assets<Image>>().get_mut(&handle).unwrap().data = Some(sentinel);
-        app.world_mut().resource_mut::<crate::viewer::Mounted>().set_changed();
+        app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().set_changed();
         frame(&mut app, 0);
         assert_ne!(app.world().resource::<Assets<Image>>().get(&handle).unwrap().data.as_deref(), Some(&[7u8; 16][..]));
     }

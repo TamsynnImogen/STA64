@@ -53,7 +53,7 @@ pub(super) fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation
         return false;
     }
     let decided = condition == Some(Condition::Take);
-    let cannon = w.class.0 != "areamissile";
+    let cannon = !w.is_area_missile();
     if def.planet_role.is_some() {
         // The area cannon takes a planet only with both planet keys, and then no ship (read from the executable, static).
         if decided && cannon {
@@ -204,7 +204,8 @@ pub fn a2_special_target_ok(
                     .unit(t.def)
                     .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation, None))
                 && (rule.effect.is_ram() || closes_in || if db.features().fire_reach_radii {
-                    crate::combat::weapons::within_3d(u.pos, t.pos, w.range + crate::combat::weapons::reach_radii(db, u.def, t.def))
+                    let centre = |v: &crate::view::UnitView| (v.def, crate::avoid::centre_at(db, v.def, v.pos, v.heading));
+                    crate::combat::weapons::in_radii_reach(db, centre(u), centre(t), w.range)
                 } else {
                     a1::in_range(u.pos, t.pos, w.range)
                 })

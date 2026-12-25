@@ -75,7 +75,7 @@ fn rock_planet_and_nebula_pipelines_build() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU shader test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -176,7 +176,7 @@ fn rock_planet_and_nebula_pipelines_build() {
         return;
     };
     eprintln!("GPU adapter: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
-    if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+    if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
         eprintln!("SKIP: only a software adapter is available ({})", info.name);
         return;
     }

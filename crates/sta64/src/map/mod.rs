@@ -38,6 +38,9 @@ pub use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera};
 pub(crate) use crate::shared::camera::SCENE_FAR;
 pub use crate::shared::match_markers::MapLightSource;
 pub(crate) use crate::shared::match_markers::{BackgroundObject, MatchEntity};
+pub use crate::shared::run::DebugOverlay;
+pub(crate) use crate::shared::map_objects::{FIELD_RADIUS, PLANET_FALLBACK_RADIUS, ghost_pick_radius, planet_under_the_layers, resource_pick_radius};
+use crate::shared::camera::FocusBounds;
 
 #[derive(Resource)]
 pub struct MapBrowser {
@@ -219,9 +222,6 @@ impl Placed {
     }
 }
 
-/// The displayed radius of a producer planet without a model, before or after
-/// its map-linked pick ghost is rebuilt from the content definition.
-const PLANET_FALLBACK_RADIUS: f32 = 500.0;
 
 /// Both the map loader and the live editor size the procedural sphere
 /// from the source model, never from its gameplay collision radius.
@@ -231,55 +231,12 @@ pub(crate) fn planet_radius(odf: &sta_odf::Odf, bounds: Option<([f32; 3], [f32; 
         .unwrap_or(PLANET_FALLBACK_RADIUS) * scale
 }
 
-fn producer_pick_radius(def: &sta_content::UnitDef) -> f32 {
-    let radius = def.radius.to_f32();
-    if radius > 0.0 {
-        radius.max(5.0)
-    } else {
-        let scale = def.scale.to_f32();
-        PLANET_FALLBACK_RADIUS * if scale > 0.0 { scale } else { 1.0 }
-    }
-}
 
 fn linked_planet_pick_radius(def: &sta_content::UnitDef, displayed_radius: f32) -> Option<f32> {
     matches!(def.planet_role, Some(sta_content::PlanetRole::Producer))
         .then_some(displayed_radius.max(5.0))
 }
 
-/// The click radius of a sim object the map draws some other way (a planet, a resource node
-/// without a mesh of its own): its definition's `radius`, for a thing a player can mine or colonise (a resource node, a
-/// producer planet). `None` for scenery, background planets included.
-pub(crate) fn ghost_pick_radius(def: &sta_content::UnitDef) -> Option<f32> {
-    let r = def.radius.to_f32();
-    if matches!(def.planet_role, Some(sta_content::PlanetRole::Background)) {
-        return None;
-    }
-    if matches!(def.planet_role, Some(sta_content::PlanetRole::Producer)) {
-        return Some(producer_pick_radius(def));
-    }
-    if def.resource.is_some() {
-        return Some(resource_pick_radius(r));
-    }
-    // A map wormhole (a gate) can be hovered, inspected and selected; a right-click on it is a move
-    // onto its centre (`sta_sim::context`), which the sim takes as a go-through where gates
-    // travel. Content loading fills `radius` from the model, so a gate has this body today; one seen again after leaving sight is drawn by
-    // the units view, which gives it no model radius, so this keeps its body.
-    if def.class.0.eq_ignore_ascii_case("wormhole_obj") && r > 0.0 {
-        return Some(r.max(5.0));
-    }
-    None
-}
-
-/// The radius a latinum nebula (a resource volume) is drawn as gas at, and so the
-/// click radius of a resource node whose model has no extent of its own.
-pub(crate) const FIELD_RADIUS: f32 = 100.0;
-
-/// Click radius of a resource node from its model's bounding radius `r` (zero when the
-/// model has no extent): a node with none (the latinum nebula's SOD has none) is a
-/// volume, picked by the field it is drawn as.
-pub(crate) fn resource_pick_radius(r: f32) -> f32 {
-    if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
-}
 
 pub(crate) fn match_map_path(vfs: &sta_vfs::Vfs, name: &str) -> String {
     let bzn = format!("bzn/{name}.bzn");
@@ -525,8 +482,6 @@ pub(crate) struct MapRoot;
 /// Camera limits for the current map (Bevy space) and settings from RTS_CFG.h.
 #[derive(Resource)]
 pub struct CameraLimits {
-    lo: Vec3,
-    hi: Vec3,
     max_dist: f32,
     /// Pixels from the window edge that scroll the view (`SCROLL_BORDER_WIDTH`).
     border: f32,
@@ -591,8 +546,6 @@ impl StartCamera {
 impl CameraLimits {
     pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>) -> CameraLimits {
         CameraLimits {
-            lo: Vec3::splat(-1e9),
-            hi: Vec3::splat(1e9),
             max_dist: 1e9,
             border: cfg.and_then(|c| c.f32("SCROLL_BORDER_WIDTH")).unwrap_or(8.0),
             min_height: cfg.and_then(|c| c.f32("OVERVIEW_MIN_HEIGHT")).filter(|v| v.is_finite()),
@@ -610,13 +563,6 @@ pub(crate) struct Sky;
 #[derive(Component)]
 pub(crate) struct BackgroundCube(pub(crate) String);
 
-/// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
-/// shroud and the fog laid over them wherever those cover the ground behind (measured on the
-/// original). Drawn by the background camera, they get exactly that from the layers it draws after
-/// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
-pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
-    profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
-}
 
 // The legacy engines choose procedural objects by class. Only Native
 // exposes a separate switch to omit the ordinary model.
@@ -624,9 +570,6 @@ pub(crate) fn suppress_model(profile: sta_content::Profile, odf: &sta_odf::Odf) 
     profile == sta_content::Profile::Native && odf.i64("dont_load_SOD").unwrap_or(0) != 0
 }
 
-/// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DebugOverlay(pub bool);
 
 #[derive(Component)]
 pub(crate) struct MapHud;
@@ -775,7 +718,7 @@ type MapState<'w> = (
     ResMut<'w, Selection>,
     ResMut<'w, CommandQueue>,
     ResMut<'w, AnimClock>,
-    ResMut<'w, CameraLimits>,
+    (ResMut<'w, CameraLimits>, ResMut<'w, FocusBounds>),
     ResMut<'w, Assets<crate::render::planet::PlanetMaterial>>,
     Res<'w, MapSeat>,
     Option<Res<'w, crate::game::SkirmishCfg>>,
@@ -830,6 +773,7 @@ impl Plugin for MapPlugin {
             .add_plugins(crate::render::strategic::StrategicPlugin)
             .init_resource::<crate::render::strategic::Silhouettes>()
             .init_resource::<DebugOverlay>()
+            .init_resource::<FocusBounds>()
             .init_resource::<crate::input::camera_tactical::TacticalView>()
             .add_message::<crate::input::select::CameraFocus>()
             .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
@@ -842,6 +786,7 @@ impl Plugin for MapPlugin {
         } else {
             app.add_systems(Startup, setup);
         }
+        crate::platform::keep_surfaces(app);
         app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
         app.add_systems(Update, follow_map_lights.after(MapRebuild).after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
         app.add_systems(
@@ -866,7 +811,7 @@ impl Plugin for MapPlugin {
                         .run_if(crate::cheats::input::game_input_free),
                     (
                         pan_keys.after(crate::app::GameSet::Input),
-                        crate::viewer::orbit_camera,
+                        crate::viewer::orbit_camera.in_set(crate::shared::camera::OrbitCamera),
                     ).chain()
                         .run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free)
@@ -876,9 +821,11 @@ impl Plugin for MapPlugin {
                     pause_spin,
                     move_rocks.after(pause_spin),
                     (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
-                    (sky::apply_script_background, sky_follows_camera).chain(),
+                    (sky::apply_script_background, sky_follows_camera
+                        // The sky is centred on where a scripted shot puts the camera in this frame.
+                        .after_weak(crate::input::camera_cinematic::hold)).chain(),
                     hud,
-                    hud_toggle,
+                    hud_toggle.before_weak(crate::app::GameSet::Render),
                     fps,
                     model_scene::animate,
                     // Before the systems that hand nodes material copies (the cloak and build fade, the
@@ -1058,7 +1005,7 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
+pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
@@ -1091,7 +1038,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
 /// the map's rectangle (a strip beside a non-square map does nothing).
 fn radar_click(
     mut clicks: MessageReader<crate::ui::radar::RadarClick>,
-    limits: Res<CameraLimits>,
+    bounds: Res<FocusBounds>,
     mut q: Query<&mut Orbit>,
     mode: Option<Res<crate::input::camera_tactical::TacticalView>>,
 ) {
@@ -1099,7 +1046,7 @@ fn radar_click(
     if !crate::input::camera_tactical::overview_active(mode) { return; }
     for mut o in &mut q {
         let at = Vec3::new(at.x, 0.0, -at.y);
-        o.focus = at.clamp(limits.lo, limits.hi);
+        o.focus = bounds.clamp(at);
     }
 }
 
@@ -1131,7 +1078,7 @@ fn radar_camera(
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    limits: Res<CameraLimits>,
+    (limits, bounds): (Res<CameraLimits>, Res<FocusBounds>),
     settings: Option<Res<crate::frontend::screens::Settings>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
@@ -1177,16 +1124,12 @@ fn pan_keys(
             let delta = drag.displacement(tf.translation.y, limits.start.height);
             o.focus += right * delta.x - fwd * delta.y;
         }
-        o.focus = o.focus.clamp(limits.lo, limits.hi);
+        o.focus = bounds.clamp(o.focus);
         o.dist = if scripted { o.dist.clamp(50.0, limits.max_dist) } else { limits.clamp_dist(o.dist, o.pitch, o.focus.y) };
     }
 }
 
 impl CameraLimits {
-    pub(crate) fn clamp_focus(&self, focus: Vec3) -> Vec3 {
-        focus.clamp(self.lo, self.hi)
-    }
-
     /// The orbit distance kept within the map's size and, where the cfg sets them, within
     /// `OVERVIEW_MIN_HEIGHT` .. `OVERVIEW_MAX_HEIGHT` of eye height over the look point's plane
     /// (the original's overview camera, the keys read from data; the parabola it zooms along is
@@ -1273,7 +1216,7 @@ fn rebuild(
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
-    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch, settings) = state;
+    let (mut particles, mut selection, mut queue, mut clock, (mut limits, mut focus_bounds), mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch, settings) = state;
     let gas_volumes = crate::render::stock::nebula::volumetric(profile.as_deref(), profile_effects.as_deref());
     if !browser.dirty {
         return;
@@ -1435,7 +1378,7 @@ fn rebuild(
     let map_def = setup.map.clone();
     // The names this map gives its objects other than craft and stations, joined to the sim's ids by label (host-only; the
     // HUD reads them). A map without names gives an empty table.
-    let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of_map(&map, &sim);
+    let mut instance_names = crate::ui::hud::instance_names::names_of_map(&map, &sim);
     let mut placed = Placed::of(&sim);
     if let Some(bytes) = source_bytes
         && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
@@ -2015,8 +1958,7 @@ fn rebuild(
     // Keep the focus over the map (with a margin) and the zoom within its size.
     let margin = size.x.max(size.z) * 0.25;
     let (a, b) = (Vec3::new(lo.x, lo.y, -(lo.z + size.z)), Vec3::new(lo.x + size.x, lo.y + size.y, -lo.z));
-    limits.lo = a.min(b) - Vec3::splat(margin);
-    limits.hi = a.max(b) + Vec3::splat(margin);
+    *focus_bounds = FocusBounds { lo: a.min(b) - Vec3::splat(margin), hi: a.max(b) + Vec3::splat(margin) };
     limits.max_dist = size.x.max(size.z).max(2000.0) * 2.0;
 
     // Sim entities the renderer draws some other way (planets, nebulae, rocks, things
@@ -2045,10 +1987,7 @@ fn rebuild(
     match net_match {
         // The link steps only through the lockstep peer (the sim's replay is the peer's).
         Some(nm) => match crate::game::net_match::link(nm, &setup, sim, &races, controllers, &net.options()) {
-            Ok((link, game)) => {
-                commands.insert_resource(link);
-                commands.insert_resource(game);
-            }
+            Ok((link, game)) => crate::game::net_match::enter(&mut commands, link, game),
             Err(why) => net_error = Some(why),
         },
         None => {
@@ -2218,6 +2157,12 @@ pub(crate) fn hud_toggle(
 
 #[cfg(test)]
 mod a1_start_tests;
+#[cfg(test)]
+mod planet_lights_frame_tests;
+#[cfg(test)]
+mod schedule_tests;
+#[cfg(test)]
+mod unit_model_install_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2386,6 +2331,25 @@ mod tests {
     }
 
     use super::*;
+
+    /// A match starts without the debug overlay; F11 switches it on and off.
+    #[test]
+    fn f11_switches_the_debug_overlay_of_a_match() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<DebugOverlay>()
+            .insert_resource(crate::game::SkirmishCfg { seat: 0, opponent: crate::app::Opponent::Idle, race: None, opponent_race: None })
+            .add_systems(Update, hud_toggle);
+        app.update();
+        assert!(!app.world().resource::<DebugOverlay>().0);
+        for on in [true, false] {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
+            app.update();
+            assert_eq!(app.world().resource::<DebugOverlay>().0, on);
+        }
+    }
 
     #[test]
     fn the_eye_stays_within_the_cfgs_overview_heights() {
@@ -2669,12 +2633,12 @@ mod tests {
         assert!(matches!(side.skirmish, Some(Ok(_))), "a scene plays like a match");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`, empty for none): the map
+    /// With an install variable (docs/GATED_TESTS.md): the map
     /// view's sim side on real maps. Every BZN object the sim made a unit of finds its
     /// entity again, a ship obeys a move order, and two hostile ships fight.
     #[test]
     fn install_maps_build_a_sim_that_moves_and_fights() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -2780,11 +2744,11 @@ mod tests {
         assert!(hits > 0, "{}: armed ships in range hit each other", a.odf);
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): every mobile builder in the
+    /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
     /// install deploys a structure at a site abeam of it, however wide its turning circle.
     #[test]
     fn install_construction_ships_deploy_at_a_site_abeam() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

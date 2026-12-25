@@ -21,7 +21,7 @@
 //! # Where the facts come from
 //!
 //! The list reads the headers only ([`container::store::list`]); each header is judged by
-//! [`Env::header_refusal`](crate::save), which is what a load checks without reading the rest of the
+//! [`ListEnv::header_refusal`](crate::save), which is what a load checks without reading the rest of the
 //! file (so the list greys out what a load would refuse for those reasons; damage deeper in a file is
 //! found when it is loaded). A map file is read and hashed once per list, however many saves name it.
 //!
@@ -53,12 +53,11 @@ use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 
 use crate::app::{AppState, GameSet};
-use crate::frontend::screens::stock::{Grade, Region, StockBox};
-use crate::frontend::screens::ScreenData;
-use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox};
+use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::ActiveMatch;
 use crate::save::container::{self, Header};
-use crate::save::{Env, LoadMatch, MapCache, LoadOutcome, PendingLoad, SaveAvailability, SaveMatch, SaveOutcome};
+use crate::save::{ListEnv, LoadMatch, MapCache, LoadOutcome, PendingLoad, SaveAvailability, SaveMatch, SaveOutcome};
 use crate::sim_link::SimLink;
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::profile::UiProfile;
@@ -344,7 +343,7 @@ fn detail_text(e: Option<&Entry>, strings: Option<&Strings>) -> String {
 
 /// Reads the saves folder: every file listed, newest first, the ones this build cannot load with their
 /// reasons; and what went wrong with the folder itself, if anything.
-fn read_entries(env: &Env<'_>, screen: Option<&ScreenData>) -> (Vec<Entry>, Option<String>) {
+fn read_entries(env: &ListEnv<'_>) -> (Vec<Entry>, Option<String>) {
     let Some(dir) = env.dir() else { return (Vec::new(), None) };
     let (listed, error) = match container::store::list(&dir, None) {
         Ok(l) => (l, None),
@@ -355,10 +354,7 @@ fn read_entries(env: &Env<'_>, screen: Option<&ScreenData>) -> (Vec<Entry>, Opti
         .into_iter()
         .map(|l| match l.outcome {
             Ok(h) => {
-                let refusal = match screen {
-                    Some(s) => env.header_refusal(s, &h, &mut maps),
-                    None => Some(tr("no game content is loaded")),
-                };
+                let refusal = env.header_refusal(&h, &mut maps);
                 Entry { file_name: l.file_name, path: l.path, header: Some(h), refusal }
             }
             Err(e) => Entry { file_name: l.file_name, path: l.path, header: None, refusal: Some(e.to_string()) },
@@ -691,22 +687,21 @@ fn open_requests(
     mut requests: MessageReader<OpenSaveScreen>,
     mut screen: ResMut<SaveScreen>,
     state: Option<Res<State<AppState>>>,
-    data: Option<Res<ScreenData>>,
-    env: Env<'_>,
+    env: ListEnv<'_>,
     active: Option<Res<ActiveMatch>>,
     link: Option<Res<SimLink>>,
     pending: Option<Res<PendingLoad>>,
 ) {
     let Some(OpenSaveScreen(mode)) = requests.read().last().copied() else { return };
-    let (entries, status) = read_entries(&env, data.as_deref());
+    let (entries, status) = read_entries(&env);
     let name = if mode == SaveMode::Save { default_name(active.as_deref(), link.as_deref()) } else { String::new() };
     *screen = SaveScreen { open: true, mode, origin: state.map(|s| *s.get()), entries, selected: None, ask: None, status, loading: pending.is_some(), name };
 }
 
 /// A refreshed list after a save or a delete; the choice is kept by file name.
-fn refresh(screen: &mut SaveScreen, env: &Env<'_>, data: Option<&ScreenData>) {
+fn refresh(screen: &mut SaveScreen, env: &ListEnv<'_>) {
     let keep = screen.selected.and_then(|i| screen.entries.get(i)).map(|e| e.file_name.clone());
-    let (entries, error) = read_entries(env, data);
+    let (entries, error) = read_entries(env);
     screen.entries = entries;
     if error.is_some() {
         screen.status = error;
@@ -724,8 +719,7 @@ fn clicks(
     list: Query<Entity, With<SaveList>>,
     fields: Query<&crate::ui::theme::TextField, With<SaveNameField>>,
     blocked: Option<Res<SaveAvailability>>,
-    data: Option<Res<ScreenData>>,
-    env: Env<'_>,
+    env: ListEnv<'_>,
     active: Option<Res<ActiveMatch>>,
     link: Option<Res<SimLink>>,
     mut open: MessageWriter<OpenSaveScreen>,
@@ -818,7 +812,7 @@ fn clicks(
                             Err(e) => screen.status = Some(format!("{}: {e}", tr("The save could not be deleted"))),
                         }
                         screen.selected = None;
-                        refresh(&mut screen, &env, data.as_deref());
+                        refresh(&mut screen, &env);
                     }
                     Ask::Overwrite { description, .. } => {
                         save.write(SaveMatch { description, overwrite: Some(entry.file_name.clone()) });
@@ -840,8 +834,7 @@ fn outcomes(
     mut saves: MessageReader<SaveOutcome>,
     mut loads: MessageReader<LoadOutcome>,
     mut screen: ResMut<SaveScreen>,
-    data: Option<Res<ScreenData>>,
-    env: Env<'_>,
+    env: ListEnv<'_>,
     strings: Option<Res<Strings>>,
 ) {
     for o in saves.read() {
@@ -853,7 +846,7 @@ fn outcomes(
             SaveOutcome::NotAllowed(why) => screen.status = Some(format!("{}: {why}", caption(strings.as_deref(), "save_game_disallowed", "Save not allowed"))),
             SaveOutcome::Refused(e) => {
                 screen.status = Some(format!("{}: {e}", caption(strings.as_deref(), "save_game_failure", "The save failed")));
-                refresh(&mut screen, &env, data.as_deref());
+                refresh(&mut screen, &env);
             }
         }
     }
@@ -899,7 +892,7 @@ fn rebuild(
     strings: Option<Res<Strings>>,
     availability: Option<Res<SaveAvailability>>,
     profile: Option<Res<UiProfile>>,
-    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<crate::frontend::screens::ScreensCamera>>),
+    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<ScreensCamera>>),
 ) {
     if !(screen.is_changed() || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || availability.as_ref().is_some_and(|a| a.is_changed()) || profile.as_ref().is_some_and(|p| p.is_changed()) || camera.as_ref().is_some_and(|c| c.is_changed())) {
         return;
@@ -955,7 +948,7 @@ impl Plugin for SaveMenuPlugin {
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
-            .add_systems(Update, (track_pending, clicks, keys, open_requests, outcomes, close_on_leave, rebuild, crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
+            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), rebuild, crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }
 

@@ -476,6 +476,134 @@ fn an_enclosed_goal_stops_at_the_nearest_reachable_point() {
     assert!(u.pos.z < Fixed::from_int(3000));
 }
 
+/// A ring of fields round the goal with one entrance the ship fits through with little to spare:
+/// it is found wherever it lies against the planner's cells. (Where no cell centre lay in it, the
+/// goal counted as walled in and the ship stopped outside.)
+#[test]
+fn a_narrow_entrance_is_found_wherever_it_lies_against_the_cells() {
+    for x in (0..50).step_by(10) {
+        // The ring of [`RING`] without its near field; the two beside the entrance are wider, so
+        // that 186 units stay between them for a body of 75 a side and the planner's room.
+        let ring = RING
+            .iter()
+            .filter(|&&at| at != (0, -900))
+            .map(|&(dx, dz)| sphere(RegionKind::AsteroidField, "fx_asteroids", x + dx, 3000 + dz, if (dx.abs(), dz) == (450, -779) { 357 } else { 300 }))
+            .collect();
+        let mut sim = sim(ring);
+        let ship = put(&mut sim, "fx_cruiser", v(x + 900, 0));
+        go(&mut sim, ship, v(x, 3000));
+        for _ in 0..4000 {
+            sim.step(&[]);
+        }
+        let end = sim.unit(ship).unwrap().pos;
+        assert!(gap(end, v(x, 3000)) < 5.0, "entrance at x = {x}: ended at {:?}", end.to_f32());
+    }
+}
+
+/// The ring with one narrow entrance that [`a_narrow_entrance_is_found_wherever_it_lies_against_the_cells`]
+/// uses, at x = 30, which no cell centre lies in.
+fn ring_with_a_narrow_entrance() -> Vec<Region> {
+    RING.iter()
+        .filter(|&&at| at != (0, -900))
+        .map(|&(dx, dz)| sphere(RegionKind::AsteroidField, "fx_asteroids", 30 + dx, 3000 + dz, if (dx.abs(), dz) == (450, -779) { 357 } else { 300 }))
+        .collect()
+}
+
+/// More craft than the looks of a tick, each of a size of its own and so on a grid of its own, all
+/// get their turn and fly in. The turns are saved: a sim loaded anew every tick does the same.
+#[test]
+fn craft_of_many_sizes_take_turns_to_look_and_all_get_in() {
+    let fake = sta_content::fake::db();
+    let sizes: Vec<UnitDef> = (0..8)
+        .map(|i| {
+            let mut u = fake.units().find(|u| u.odf == "fx_cruiser").unwrap().clone();
+            u.odf = format!("fx_size{i}");
+            u.radius = Fixed::from_int(100 - 2 * i);
+            u
+        })
+        .collect();
+    let db = content_as(fake.profile(), None, sizes);
+    let mut warm = sim_with(ring_with_a_narrow_entrance(), db.clone());
+    let ships: Vec<EntityId> = (0..8).map(|i| put(&mut warm, &format!("fx_size{i}"), v(i * 300 - 1050, -300))).collect();
+    let orders: Vec<Command> = ships
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| Command {
+            player: PlayerId(1),
+            seq: i as u32,
+            kind: CommandKind::Order(Order::Move { units: vec![id], to: v(30 + (i as i32 % 3 - 1) * 220, 3000 + (i as i32 / 3 - 1) * 220), queue: false, mode: None }),
+        })
+        .collect();
+    warm.step(&orders);
+    let mut cold = Sim::from_snapshot(&warm.snapshot(), Some(db.clone())).unwrap();
+    let mut waited = false;
+    for tick in 0..6000 {
+        let before = warm.nav.looks;
+        warm.step(&[]);
+        let looked_at = warm.nav.looked_at.len();
+        assert!(looked_at <= super::LOOKS, "{looked_at} grids looked at in one tick");
+        waited |= warm.nav.looks - before < ships.len() as u64 && looked_at == super::LOOKS;
+        if tick < 600 {
+            cold = Sim::from_snapshot(&cold.snapshot(), Some(db.clone())).unwrap();
+            cold.step(&[]);
+            assert_eq!(warm.digest(), cold.digest(), "tick {tick}");
+            assert_eq!(warm.watchdog.to_rec(), cold.watchdog.to_rec(), "tick {tick}");
+        }
+    }
+    assert!(waited, "the scene should have more craft than turns");
+    for &id in &ships {
+        let end = warm.unit(id).unwrap().pos;
+        assert!(gap(end, v(30, 3000)) < 600.0, "{id:?} ended at {:?}", end.to_f32());
+    }
+}
+
+/// A solid that shuts the entrance for a tick does not end the order of a craft on its way in,
+/// wherever it is just then.
+#[test]
+fn an_entrance_shut_for_a_moment_ends_no_order() {
+    let mut sim = sim(ring_with_a_narrow_entrance());
+    let db = sim.content.clone();
+    let ship = put(&mut sim, "fx_cruiser", v(30, 1000));
+    let moon = put(&mut sim, "fx_moon", v(6000, 6000));
+    go(&mut sim, ship, v(30, 3000));
+    let mut tried = 0;
+    while sim.unit(ship).unwrap().pos.z < Fixed::from_int(2100) {
+        sim.step(&[]);
+        assert!(sim.tick < 2000, "the ship should fly in");
+        let mut shut = Sim::from_snapshot(&sim.snapshot(), db.clone()).unwrap();
+        shut.units.get_mut(moon).unwrap().pos = v(30, 2221);
+        shut.step(&[]);
+        shut.units.get_mut(moon).unwrap().pos = v(6000, 6000);
+        shut.step(&[]);
+        tried += 1;
+        assert!(shut.unit(ship).unwrap().target.is_some(), "the order ended with the ship at {:?}", sim.unit(ship).unwrap().pos.to_f32());
+    }
+    assert!(tried > 20, "{tried}");
+}
+
+/// A craft on its way to a goal with no way in looks for a narrow one every five seconds, not
+/// every tick, also when the goal moves a little each tick (an approach to a moving target).
+#[test]
+fn a_goal_with_no_way_in_is_looked_at_again_only_after_a_while() {
+    for moving in [false, true] {
+        let ring = RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 9000 + z, 300)).collect();
+        let mut sim = sim(ring);
+        let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+        go(&mut sim, ship, v(0, 9000));
+        let ticks = 3 * crate::watchdog::LOOK_AGAIN;
+        let before = sim.nav.looks;
+        for i in 0..ticks {
+            if moving {
+                sim.units.get_mut(ship).unwrap().target = Some(v((i % 40) as i32, 9000));
+            }
+            sim.step(&[]);
+        }
+        assert!(sim.unit(ship).unwrap().target.is_some(), "still on its way");
+        let looks = sim.nav.looks - before;
+        assert!((2..=5).contains(&looks), "{looks} looks in {ticks} ticks (moving goal: {moving})");
+    }
+}
+
 #[test]
 fn a_leg_with_nothing_on_it_is_untouched() {
     // A nebula and a planet well off the course change nothing: the same
@@ -943,6 +1071,33 @@ fn a_solid_drifting_inside_a_fixed_one_does_not_build_every_tick() {
         assert!(g.same_cells(&fresh), "step {step}: a stale grid");
     }
     assert!(cache.builds < 200, "{} builds for 2560 steps", cache.builds);
+}
+
+/// A big match has craft of many radii under way at once, each with its own grid: all of them stay
+/// in the cache, and none is built again on a later tick. On maps so large that they do not fit,
+/// the cache keeps within its budget.
+#[test]
+fn the_grids_of_a_match_with_many_body_sizes_are_built_once() {
+    use super::{Cache, GRID_CELLS};
+    let spec = |body: i32, side: u32| {
+        let mut s = creep_spec(sphere_at(Fixed::from_int(2000), Fixed::from_int(2000)));
+        s.body = Fixed::from_int(body);
+        (s.origin, s.width, s.height) = ((0, 0), side, side);
+        s
+    };
+    let mut cache = Cache::default();
+    for _tick in 0..3 {
+        for size in 0..100 {
+            // Radii a cell width apart, so that no two block the same cells.
+            cache.grid(spec(20 + size * 32, 256));
+        }
+    }
+    assert_eq!(cache.builds, 100);
+
+    for size in 0..40 {
+        cache.grid(spec(20 + size * 32, 512));
+        assert!(cache.grids.iter().map(|(_, g)| g.len()).sum::<usize>() <= GRID_CELLS);
+    }
 }
 
 /// Equal solids are not enough: any other input of the grid that differs builds, and what comes

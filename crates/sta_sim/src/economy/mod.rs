@@ -1109,6 +1109,9 @@ impl Economy {
         // Keep claims for the whole tick, including when an incumbent fills its hold.
         // A later arrival can then never extract from the same node in this tick.
         for id in ids {
+            if world.paused.binary_search(&id).is_ok() {
+                continue;
+            }
             let Some(mut m) = self.miners.get(id).copied() else {
                 continue;
             };
@@ -1332,12 +1335,12 @@ impl Economy {
                             .map(|other| dock::span(db, other.def, berth.authored))
                             .fold(Fixed::ZERO, |sum, width| sum + width);
                         let can_dock = ahead == Fixed::ZERO && !occupied.contains(&ticket.station);
-                        let corridor = berth.corridor(db, def, at);
+                        let corridor = berth.corridor(db, def, station);
                         let target = if can_dock {
                             corridor.as_ref().map_or(berth.pos, |frame| frame.entry)
                         } else {
-                            let extra = corridor.as_ref().map_or(Fixed::ZERO, |_| dist(at, berth.pos) + dock::span(db, def, true));
-                            berth.waiting_point(extra + ahead + dock::span(db, def, berth.authored))
+                            let back = ahead + dock::span(db, def, berth.authored);
+                            corridor.as_ref().map_or_else(|| berth.waiting_point(back), |frame| frame.behind(back).entry)
                         };
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
@@ -1358,7 +1361,11 @@ impl Economy {
                             set_target(units, id, Some(p));
                             break;
                         }
-                        if ticket.motion.is_none() && dist(pos, target) > arrive {
+                        // A place in the line or a guided entry under another station: touching that station
+                        // is having arrived. The guided last leg passes stations.
+                        let covered = || (corridor.is_some() || !can_dock)
+                            && units.get(id).is_some_and(|ship| crate::avoid::stopped_at_station_over(db, units, ship, target, ticket.station, arrive));
+                        if ticket.motion.is_none() && dist(pos, target) > arrive && !covered() {
                             steer(units, id, target);
                             break;
                         }
@@ -1405,7 +1412,7 @@ impl Economy {
                         // berth until the craft clears the output plane.
                         let leaving = self.docks.get(id).is_some_and(|t| t.motion == Some(DockMotion::Leaving));
                         if leaving && let Some(station) = self.docks.get(id).and_then(|t| units.get(t.station))
-                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station.pos)
+                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station)
                             && let Some(ship) = units.get_mut(id)
                             && (!ship.mobile() || !frame.depart(ship))
                         {

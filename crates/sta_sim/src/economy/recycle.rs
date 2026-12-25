@@ -53,6 +53,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use super::rules::{RecycleCost, RecycleRules, RecycleTime};
 use crate::Sim;
+use crate::avoid::has_reached_station;
 use crate::command::TeamOp;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -352,7 +353,7 @@ impl Sim {
                 None => Some(start(job.left)),
                 Some(y) => {
                     let Some(yd) = self.units.get(y) else { continue };
-                    let gap = dist(u.pos, yd.pos) - def.radius - db.unit(yd.def).map_or(Fixed::ZERO, |d| d.radius);
+                    let (docks, waits) = (has_reached_station(&db, u, yd, DOCK_GAP), has_reached_station(&db, u, yd, WAIT_GAP));
                     let ypos = yd.pos;
                     let head = !heads.contains(&y);
                     if head {
@@ -360,17 +361,22 @@ impl Sim {
                     }
                     if job.left.is_some() {
                         job.left
-                    } else if head && gap <= DOCK_GAP {
+                    } else if head && docks {
                         self.set_target(id, None);
                         Some(start(None))
                     } else {
-                        let hold = !head && gap <= WAIT_GAP;
+                        let hold = !head && waits;
                         self.set_target(id, if hold { None } else { Some(ypos) });
                         None
                     }
                 }
             };
-            let next = left.map(|t| t.saturating_sub(1));
+            // The craft counts the time down and the yard starts and ends the work, each in its own update.
+            let skipped = |id| self.specials.update_skipped(db.profile(), id, self.clock);
+            let next = match job.yard.is_some_and(skipped) {
+                true if job.left.is_none() => None,
+                yard => left.map(|t| if skipped(id) { t } else { t.saturating_sub(1).max(Tick::from(yard)) }),
+            };
             if next == Some(0) {
                 done.push(id);
             }

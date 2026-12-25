@@ -69,7 +69,7 @@ fn relief_is_lit_from_the_side_the_light_is_on() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -182,7 +182,7 @@ fn relief_is_lit_from_the_side_the_light_is_on() {
         eprintln!("SKIP: no render adapter available");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

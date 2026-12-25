@@ -1,0 +1,1275 @@
+//! Mod-authored GUI button and static panel pictures. GUI art consults the
+//! selected table then the global table; missing art preserves text fallback.
+//! The table is read through the mounted VFS (D1, D3); no executable content is
+//! loaded (D2).
+//! Animated offsets, tiling, non-interface materials, and blend directives are
+//! not rendered here; button art uses its static rectangle and alpha channel.
+
+use std::collections::HashMap;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
+
+use crate::shared::widgets::{UiButton, WidgetState};
+use crate::shared::mounted::Mounted;
+
+/// A display-space tint's factors as bit patterns (a hashable key).
+type TintKey = Option<[u32; 3]>;
+type PageKey = (String, Option<[u8; 3]>, GuiImageSampling, TintKey);
+type PageImage = (Handle<Image>, UVec2);
+type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
+type ResolvedArt = Option<(Handle<Image>, Rect)>;
+/// Decoded page pixels by lower-case texture name and key colour.
+type CpuPages = HashMap<(String, Option<[u8; 3]>), Option<std::sync::Arc<sta_assets::Rgba>>>;
+
+#[derive(Resource, Default)]
+pub struct GuiSkin {
+    pub table: Option<String>,
+    /// The race ODF's `interfaceSpritesOverrideGlobal` (STA64 extension, not read by the original
+    /// engines): the race table wins over the global file for names it defines.
+    pub override_global: bool,
+}
+
+#[derive(Resource, Default)]
+pub struct GuiSprites {
+    selected_path: Option<String>,
+    selected: Option<SpriteTable>,
+    global: Option<SpriteTable>,
+    /// Race table before the global file (Armada I's order, or the race ODF's override); else
+    /// the global file first, as in the Armada II family (first definition wins; read from the
+    /// executable, static).
+    race_first: bool,
+    pages: HashMap<PageKey, Option<PageImage>>,
+    /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
+    cpu_pages: CpuPages,
+    /// Counts the reloads of the tables, so a recharge composite built from older art is built again.
+    generation: u32,
+    resolved: HashMap<ArtKey, ResolvedArt>,
+    loaded: bool,
+}
+
+/// Ordered authored sprite name candidates for one button.
+#[derive(Component)]
+pub struct GuiButton {
+    pub names: Vec<String>,
+    pub keep_label: bool,
+}
+
+/// Optional tint palette for a GUI button's artwork.
+#[derive(Component)]
+pub struct GuiButtonColors {
+    pub normal: Color,
+    pub hovered: Color,
+    pub pressed: Color,
+    pub disabled: Color,
+    pub active: Color,
+}
+
+impl Default for GuiButtonColors {
+    fn default() -> Self {
+        Self {
+            normal: Color::WHITE,
+            hovered: Color::srgb(0.85, 0.85, 1.0),
+            pressed: Color::srgb(0.7, 0.7, 0.7),
+            disabled: Color::srgb(0.5, 0.5, 0.5),
+            active: Color::WHITE,
+        }
+    }
+}
+
+/// Opt-in per button: the picture is replaced by a copy multiplied per channel in display (sRGB-encoded) values
+/// and clamped at white, drawn with a white tint, instead of the generic tint (which multiplies in linear light).
+/// The factors are the shared button ODF's colours of the five states; the first that applies wins: disabled,
+/// pressed, active (an armed command, a lit special), hovered, normal (read from the executables and the Fleet
+/// Operations hooks, static). Buttons without this component are untouched.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct DisplayTint {
+    pub normal: [f32; 3],
+    pub hovered: [f32; 3],
+    pub pressed: [f32; 3],
+    pub active: [f32; 3],
+    pub disabled: [f32; 3],
+}
+
+impl DisplayTint {
+    /// The factors of a button in `state`, `active` when it is armed or lit.
+    pub fn factors(&self, state: WidgetState, active: bool) -> [f32; 3] {
+        match state {
+            WidgetState::Disabled => self.disabled,
+            WidgetState::Pressed => self.pressed,
+            _ if active => self.active,
+            WidgetState::Hovered => self.hovered,
+            WidgetState::Normal => self.normal,
+        }
+    }
+}
+
+/// Multiply RGBA8 pixels per channel in display values, rounded and clamped to 0..=255; alpha is untouched.
+pub(crate) fn display_multiply(rgba: &mut [u8], k: [f32; 3]) {
+    for px in rgba.chunks_exact_mut(4) {
+        for (c, k) in px[..3].iter_mut().zip(k) {
+            *c = (*c as f32 * k + 0.5).floor().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// A special weapon's recharge fill on its button (the Evolution and Roots hooks, `ui::hud::recharge_fill`): the
+/// fraction of a turn drawn at the full state colour, the rest of the face at half of it; `None` draws the face
+/// whole. Only a button with a [`DisplayTint`] that is not disabled takes it.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct RechargeFill(pub Option<f32>);
+
+/// The recharge composite a button shows, and what it was built from.
+#[derive(Component)]
+pub(crate) struct RechargeArt {
+    handle: Handle<Image>,
+    rect: Rect,
+    key: (Vec<String>, TintKey, u32, u32),
+}
+
+/// Whether the face point at `(u, v)` (0..1 across the face, `v` down) lies in a recharge sweep of fraction `f`:
+/// the sweep starts at the top centre and turns towards the left (counterclockwise on screen) about the face's
+/// centre, its angle taken in the face's own proportions. The hooks draw it as a triangle fan through the centre,
+/// the edge midpoints and the corners, the last point placed on the edge at the exact angle (read from the Roots
+/// hook, static).
+pub(crate) fn in_sweep(u: f32, v: f32, f: f32) -> bool {
+    let (dx, dy) = (u - 0.5, v - 0.5);
+    let mut angle = (-dx).atan2(-dy);
+    if angle < 0.0 {
+        angle += std::f32::consts::TAU;
+    }
+    angle < f * std::f32::consts::TAU
+}
+
+/// A face's RGBA8 pixels (`w` by `h`) multiplied in display values by `k` inside the recharge sweep of fraction
+/// `f` and by half of `k` outside it.
+pub(crate) fn sweep_composite(rgba: &mut [u8], w: u32, h: u32, k: [f32; 3], f: f32) {
+    let half = k.map(|c| c * 0.5);
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % w.max(1)) as f32, (i as u32 / w.max(1)) as f32);
+        let inside = in_sweep((x + 0.5) / w as f32, (y + 0.5) / h.max(1) as f32, f);
+        display_multiply(px, if inside { k } else { half });
+    }
+}
+
+/// The page pixels of a sprite on the CPU, colour key applied (as [`page_tinted`] reads them).
+fn cpu_page(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
+    let key_colour = match sprite.skip {
+        Skip::Colour(c) => Some(c),
+        Skip::Unset | Skip::Off => None,
+    };
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour);
+    if let Some(found) = cache.cpu_pages.get(&key) {
+        return found.clone();
+    }
+    let found = (|| {
+        let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
+        let mut rgba = sta_assets::decode_rgba(vfs, &path, format).ok()?;
+        if let Some(colour) = key_colour {
+            for px in rgba.pixels.chunks_exact_mut(4) {
+                if px[..3] == colour {
+                    px[3] = 0;
+                }
+            }
+        }
+        (rgba.width > 0 && rgba.height > 0).then(|| std::sync::Arc::new(rgba))
+    })();
+    cache.cpu_pages.insert(key, found.clone());
+    found
+}
+
+/// The recharge composite of a button's art at fraction `f` and factors `k`, rebuilt only when one of them or the
+/// art changes. `None` where the art cannot be read on the CPU (the face then draws whole).
+#[allow(clippy::too_many_arguments)]
+fn recharge_art(
+    entity: Entity,
+    names: &[String],
+    k: [f32; 3],
+    f: f32,
+    held: Option<&RechargeArt>,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    commands: &mut Commands,
+) -> Option<(Handle<Image>, Rect)> {
+    let key = (names.to_vec(), tint_key(k), f.to_bits(), cache.generation);
+    if let Some(held) = held.filter(|h| h.key == key) {
+        return Some((held.handle.clone(), held.rect));
+    }
+    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
+    let (page, rect) = candidates.iter().find_map(|sprite| {
+        let page = cpu_page(sprite, vfs, cache)?;
+        let rect = crop(sprite, UVec2::new(page.width, page.height))?;
+        Some((page, rect))
+    })?;
+    let (x0, y0) = (rect.min.x.round() as u32, rect.min.y.round() as u32);
+    let (w, h) = ((rect.width().round() as u32).max(1), (rect.height().round() as u32).max(1));
+    if x0 + w > page.width || y0 + h > page.height {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in y0..y0 + h {
+        let row = ((y * page.width + x0) * 4) as usize;
+        pixels.extend_from_slice(&page.pixels[row..row + (w * 4) as usize]);
+    }
+    sweep_composite(&mut pixels, w, h, k, f);
+    let mut image = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = GuiImageSampling::Nearest.sampler();
+    let handle = images.add(image);
+    let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+    commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
+    Some((handle, rect))
+}
+
+fn tint_key(k: [f32; 3]) -> TintKey {
+    Some(k.map(f32::to_bits))
+}
+
+/// Marks an armed command so its normal artwork can use the active tint.
+#[derive(Component)]
+pub struct GuiActive(pub bool);
+
+/// Mark a direct child label of a [`GuiButton`] for picture/text fallback.
+#[derive(Component)]
+pub struct GuiButtonLabel;
+
+/// A button of the original that draws nothing while no sprite table of the install has an entry for it: no face and no
+/// label. It stays in place and can be clicked (read from the executable, static). An entry whose texture is missing is
+/// not blank: the original fills it plain white (measured), STA64 keeps the button's own face.
+#[derive(Component)]
+pub struct BlankWithoutArt;
+
+/// Which sprite table supplies a static GUI picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
+pub enum GuiImageSource {
+    #[default]
+    Gui,
+    SharedSprites,
+}
+
+/// Texture filtering for one GUI picture. Buttons and ordinary pictures keep
+/// the existing crisp sampling unless a consumer explicitly opts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GuiImageSampling {
+    #[default]
+    Nearest,
+    Linear,
+}
+
+impl GuiImageSampling {
+    fn sampler(self) -> ImageSampler {
+        match self {
+            Self::Nearest => ImageSampler::nearest(),
+            Self::Linear => ImageSampler::linear(),
+        }
+    }
+}
+
+/// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
+/// the native `<prefix>.<frame>` entry when one exists.
+#[derive(Component)]
+pub struct GuiImage {
+    pub names: Vec<String>,
+    pub frame: usize,
+    pub color: Color,
+    pub source: GuiImageSource,
+    pub sampling: GuiImageSampling,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
+impl GuiImage {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { names: vec![name.into()], frame: 0, color: Color::WHITE, source: GuiImageSource::Gui, sampling: GuiImageSampling::Nearest }
+    }
+
+    pub fn with_frame(mut self, frame: usize) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub fn with_source(mut self, source: GuiImageSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    pub fn with_sampling(mut self, sampling: GuiImageSampling) -> Self {
+        self.sampling = sampling;
+        self
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct GuiImageFallbackColor(Color);
+
+/// An authored crop in texture pixels for a single static picture.
+#[derive(Component)]
+pub(crate) struct GuiAtlasCrop(pub [f32; 4]);
+
+fn table_path(name: &str) -> Option<String> {
+    let path = sta_vfs::normalize(name);
+    let path = path.strip_prefix("sprites/").unwrap_or(&path);
+    (!path.is_empty() && path.ends_with(".spr") && !path.contains("..")).then(|| format!("sprites/{path}"))
+}
+
+pub(crate) fn read_table(vfs: &sta_vfs::Vfs, path: &str) -> SpriteTable {
+    SpriteTable::load(path, |name| {
+        let path = table_path(name)?;
+        vfs.read(&path).and_then(Result::ok)
+    })
+}
+
+pub(crate) fn crop(sprite: &Sprite, size: UVec2) -> Option<Rect> {
+    if size.x == 0 || size.y == 0 {
+        return None;
+    }
+    let [x, y, w, h] = sprite.rect;
+    let [rw, rh] = [
+        sprite.reference[0].unwrap_or(size.x as f32),
+        sprite.reference[1].unwrap_or(size.y as f32),
+    ];
+    if ![x, y, w, h, rw, rh].into_iter().all(f32::is_finite)
+        || x < 0.0
+        || y < 0.0
+        || w <= 0.0
+        || h <= 0.0
+        || rw <= 0.0
+        || rh <= 0.0
+        || x + w > rw
+        || y + h > rh
+    {
+        return None;
+    }
+    let sx = size.x as f32 / rw;
+    let sy = size.y as f32 / rh;
+    Some(Rect::new(x * sx, y * sy, (x + w) * sx, (y + h) * sy))
+}
+
+pub(crate) fn page(
+    sprite: &Sprite,
+    sampling: GuiImageSampling,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    formats: CompressedImageFormats,
+) -> Option<(Handle<Image>, UVec2)> {
+    page_tinted(sprite, sampling, vfs, cache, images, formats, None)
+}
+
+/// [`page`], optionally multiplied in display space (decoded pages only: `None` for a format that is not
+/// decoded to CPU pixels here, so the caller keeps the plain picture).
+fn page_tinted(
+    sprite: &Sprite,
+    sampling: GuiImageSampling,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    formats: CompressedImageFormats,
+    tint: Option<[f32; 3]>,
+) -> Option<(Handle<Image>, UVec2)> {
+    let key_colour = match sprite.skip {
+        Skip::Colour(c) => Some(c),
+        Skip::Unset | Skip::Off => None,
+    };
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour, sampling, tint.and_then(tint_key));
+    if let Some(found) = cache.pages.get(&key) {
+        return found.clone();
+    }
+    let result = (|| {
+        let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
+        let mut image = if let Ok(mut rgba) = sta_assets::decode_rgba(vfs, &path, format) {
+            if let Some(colour) = key_colour {
+                for px in rgba.pixels.chunks_exact_mut(4) {
+                    if px[..3] == colour {
+                        px[3] = 0;
+                    }
+                }
+            }
+            if let Some(k) = tint {
+                display_multiply(&mut rgba.pixels, k);
+            }
+            Image::new(
+                Extent3d {
+                    width: rgba.width,
+                    height: rgba.height,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                rgba.pixels,
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::RENDER_WORLD,
+            )
+        } else {
+            // Bevy handles PNG/KTX2. Colour-keyed pages need CPU pixels, so
+            // unsupported keyed formats deliberately fall back to the label.
+            if key_colour.is_some() || tint.is_some() {
+                return None;
+            }
+            let ext = match format {
+                sta_assets::TextureFormat::Png => "png",
+                sta_assets::TextureFormat::Ktx2 => "ktx2",
+                _ => return None,
+            };
+            let bytes = vfs.read(&path)?.ok()?;
+            Image::from_buffer(
+                &bytes,
+                ImageType::Extension(ext),
+                formats,
+                true,
+                sampling.sampler(),
+                RenderAssetUsages::RENDER_WORLD,
+            )
+            .ok()?
+        };
+        image.sampler = sampling.sampler();
+        let size = UVec2::new(
+            image.texture_descriptor.size.width,
+            image.texture_descriptor.size.height,
+        );
+        if size.x == 0 || size.y == 0 {
+            return None;
+        }
+        Some((images.add(image), size))
+    })();
+    cache.pages.insert(key, result.clone());
+    result
+}
+
+fn table_order<'a>(
+    selected: Option<&'a SpriteTable>,
+    global: Option<&'a SpriteTable>,
+    race_first: bool,
+) -> [Option<&'a SpriteTable>; 2] {
+    if race_first { [selected, global] } else { [global, selected] }
+}
+
+fn ordered_sprites(
+    names: &[String],
+    selected: Option<&SpriteTable>,
+    global: Option<&SpriteTable>,
+    race_first: bool,
+) -> Vec<Sprite> {
+    table_order(selected, global, race_first)
+        .into_iter()
+        .flatten()
+        .flat_map(|table| names.iter().filter_map(|name| table.sprite(name)))
+        .cloned()
+        .collect()
+}
+
+fn frame_sprites(
+    names: &[String],
+    frame: usize,
+    selected: Option<&SpriteTable>,
+    global: Option<&SpriteTable>,
+    race_first: bool,
+) -> Vec<Sprite> {
+    table_order(selected, global, race_first)
+        .into_iter()
+        .flatten()
+        .flat_map(|table| {
+            names.iter().filter_map(move |name| {
+                let suffix = format!(".{frame}");
+                let entry = if name.ends_with(&suffix) { name.clone() } else { format!("{name}{suffix}") };
+                table.sprite(&entry).or_else(|| (frame == 0).then(|| table.sprite(name)).flatten())
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn art(
+    names: &[String],
+    frame: usize,
+    source: GuiImageSource,
+    numbered: bool,
+    sampling: GuiImageSampling,
+    shared: Option<&SpriteTable>,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    formats: CompressedImageFormats,
+) -> Option<(Handle<Image>, Rect)> {
+    art_tinted(names, frame, source, numbered, sampling, shared, vfs, cache, images, formats, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn art_tinted(
+    names: &[String],
+    frame: usize,
+    source: GuiImageSource,
+    numbered: bool,
+    sampling: GuiImageSampling,
+    shared: Option<&SpriteTable>,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    formats: CompressedImageFormats,
+    tint: Option<[f32; 3]>,
+) -> Option<(Handle<Image>, Rect)> {
+    let key = (names.to_vec(), frame, source, numbered, sampling, tint.and_then(tint_key));
+    if let Some(found) = cache.resolved.get(&key) {
+        return found.clone();
+    }
+    // Try every candidate in the first table (global file, or the race table when it opts in) before the second.
+    let candidates = match source {
+        GuiImageSource::Gui if !numbered => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
+        GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
+        GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None, false),
+    };
+    let mut found = None;
+    for sprite in candidates {
+        let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint) else {
+            continue;
+        };
+        if let Some(rect) = crop(&sprite, size) {
+            found = Some((handle, rect));
+            break;
+        }
+    }
+    cache.resolved.insert(key, found.clone());
+    found
+}
+
+/// Which of the button names have no picture in the race table `table` and the global one of a mounted install.
+#[cfg(test)]
+pub(crate) fn without_art(vfs: &sta_vfs::Vfs, table: Option<&str>, override_global: bool, buttons: &[Vec<String>]) -> Vec<bool> {
+    let mut cache = GuiSprites {
+        selected: table.and_then(table_path).map(|path| read_table(vfs, &path)),
+        global: Some(read_table(vfs, "sprites/gui_global.spr")),
+        race_first: override_global,
+        ..default()
+    };
+    let mut images = Assets::<Image>::default();
+    buttons.iter().map(|names| art(names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+        vfs, &mut cache, &mut images, CompressedImageFormats::empty()).is_none()).collect()
+}
+
+/// Paint after widget state/background systems. Deferred image insertion is
+/// flushed by Bevy at the end of the chained HUD systems.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn paint(
+    mut commands: Commands,
+    mounted: Option<Res<Mounted>>,
+    skin: Option<Res<GuiSkin>>,
+    sprites: Option<ResMut<GuiSprites>>,
+    images: Option<ResMut<Assets<Image>>>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    shared: Option<Res<crate::render::sprites::SpriteTables>>,
+    mut buttons: Query<
+        (
+            Entity,
+            &GuiButton,
+            &WidgetState,
+            Option<&GuiButtonColors>,
+            Option<&GuiActive>,
+            Option<&mut ImageNode>,
+            Option<&Children>,
+            Option<&mut BackgroundColor>,
+            Option<&DisplayTint>,
+            (Option<&RechargeFill>, Option<&RechargeArt>, Has<BlankWithoutArt>),
+        ),
+        (With<UiButton>, Without<GuiImage>),
+    >,
+    mut panels: Query<
+        (Entity, &GuiImage, Option<&GuiAtlasCrop>, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>),
+        Without<GuiButton>,
+    >,
+    mut labels: Query<&mut Visibility, With<GuiButtonLabel>>,
+) {
+    let (Some(mut sprites), Some(mut images)) = (sprites, images) else {
+        for (entity, _, _, _, _, image, children, _, _, _) in &mut buttons {
+            if image.is_some() {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            if let Some(children) = children {
+                for child in children.iter() {
+                    if let Ok(mut visibility) = labels.get_mut(child) {
+                        *visibility = Visibility::Inherited;
+                    }
+                }
+            }
+        }
+        for (entity, _, _, image, background, fallback) in &mut panels {
+            if image.is_some() {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            if let (Some(mut background), Some(fallback)) = (background, fallback) {
+                background.0 = fallback.0;
+            }
+        }
+        return;
+    };
+    let selected_path = skin.as_ref().and_then(|s| s.table.as_deref()).and_then(table_path);
+    // Every game loads the global sprite file before the race's table and keeps the first
+    // definition of a name, so the global entry wins in Armada I too (read from the executables,
+    // static). Only the STA64 race key `interfaceSpritesOverrideGlobal` puts the race first.
+    let race_first = skin.as_ref().is_some_and(|s| s.override_global);
+    let reload = !sprites.loaded
+        || sprites.race_first != race_first
+        || mounted.as_ref().is_some_and(|m| m.is_changed())
+        || skin.as_ref().is_some_and(|s| s.is_changed())
+        || shared.as_ref().is_some_and(|s| s.is_changed())
+        || sprites.selected_path != selected_path;
+    if reload {
+        sprites.pages.clear();
+        sprites.cpu_pages.clear();
+        sprites.generation = sprites.generation.wrapping_add(1);
+        sprites.resolved.clear();
+        sprites.selected_path = selected_path.clone();
+        sprites.race_first = race_first;
+        sprites.selected = mounted
+            .as_ref()
+            .and_then(|m| selected_path.as_deref().map(|p| read_table(&m.0, p)));
+        sprites.global = mounted.as_ref().map(|m| read_table(&m.0, "sprites/gui_global.spr"));
+        sprites.loaded = true;
+    }
+    let has_sources = mounted.is_some() && skin.is_some();
+    let formats = device
+        .as_ref()
+        .map(|d| CompressedImageFormats::from_features(d.features()))
+        .unwrap_or_else(CompressedImageFormats::empty);
+    if !has_sources {
+        sprites.pages.clear();
+        sprites.cpu_pages.clear();
+        sprites.generation = sprites.generation.wrapping_add(1);
+        sprites.resolved.clear();
+        sprites.selected = None;
+        sprites.global = None;
+        sprites.loaded = false;
+    }
+    for (entity, button, state, colors, active, image, children, background, display_tint, (fill, held, blank)) in &mut buttons {
+        // A display-space tint draws a pre-multiplied copy with a white tint; where that copy cannot be
+        // built, the plain picture keeps the generic tint.
+        let factors = display_tint.map(|t| t.factors(*state, active.is_some_and(|a| a.0)));
+        let fill = fill.and_then(|f| f.0).filter(|_| *state != WidgetState::Disabled);
+        let mut copy = None;
+        if has_sources && let (Some(k), Some(f)) = (factors, fill) {
+            copy = recharge_art(entity, &button.names, k, f, held, &mounted.as_ref().unwrap().0, &mut sprites, &mut images, &mut commands);
+        }
+        if copy.is_none() && has_sources && let Some(k) = factors {
+            copy = art_tinted(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+                &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats, Some(k));
+        }
+        let found = if copy.is_some() {
+            copy.clone()
+        } else if has_sources {
+            art(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+                &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats)
+        } else {
+            None
+        };
+        if let Some((handle, rect)) = &found {
+            let default_colors = GuiButtonColors::default();
+            let colors = colors.unwrap_or(&default_colors);
+            let node = ImageNode {
+                image: handle.clone(),
+                rect: Some(*rect),
+                image_mode: bevy::ui::widget::NodeImageMode::Stretch,
+                color: if copy.is_some() { Color::WHITE } else { match state {
+                    WidgetState::Normal if active.is_some_and(|a| a.0) => colors.active,
+                    WidgetState::Normal => colors.normal,
+                    WidgetState::Hovered => colors.hovered,
+                    WidgetState::Pressed => colors.pressed,
+                    WidgetState::Disabled => colors.disabled,
+                } },
+                ..default()
+            };
+            if let Some(mut image) = image {
+                if image.image != node.image || image.rect != node.rect || image.color != node.color || image.image_mode != node.image_mode {
+                    *image = node;
+                }
+            } else {
+                commands.entity(entity).insert(node);
+            }
+            if let Some(mut background) = background
+                && background.0 != Color::NONE
+            {
+                background.0 = Color::NONE;
+            }
+        } else {
+            if image.is_some() {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            // The widget painter fills the face again every frame.
+            if blank && has_sources && let Some(mut background) = background && background.0 != Color::NONE
+                && ordered_sprites(&button.names, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first).is_empty()
+            {
+                background.0 = Color::NONE;
+            }
+        }
+        if let Some(children) = children {
+            let want = if found.is_some() && !button.keep_label { Visibility::Hidden } else { Visibility::Inherited };
+            for child in children.iter() {
+                if let Ok(mut visibility) = labels.get_mut(child)
+                    && *visibility != want
+                {
+                    *visibility = want;
+                }
+            }
+        }
+    }
+    for (entity, panel, atlas_crop, image, background, fallback) in &mut panels {
+        let source = match panel.source {
+            GuiImageSource::Gui if has_sources => Some((GuiImageSource::Gui, None)),
+            GuiImageSource::SharedSprites if mounted.is_some() =>
+                shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
+            _ => None,
+        };
+        let found = if let Some(atlas_crop) = atlas_crop {
+            mounted.as_ref().and_then(|mounted| {
+                let name = panel.names.first()?;
+                let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first)
+                    .into_iter().next().unwrap_or_else(|| Sprite {
+                        name: name.clone(), texture: name.clone(), rect: atlas_crop.0,
+                        reference: [None; 2], material: String::new(), skip: Skip::Unset, anims: Vec::new(),
+                        origin: None, cursor: false, chromakey: false, snap_to_pixel: false,
+                        tile_u: false, other_flags: Vec::new(),
+                    });
+                sprite.rect = atlas_crop.0;
+                sprite.reference = [None; 2];
+                let (handle, size) = page(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats)?;
+                Some((handle, crop(&sprite, size)?))
+            })
+        } else {
+            source.and_then(|(source, table)| art(
+                &panel.names, panel.frame, source, true, panel.sampling, table,
+                &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats,
+            ))
+        };
+        if let Some((handle, rect)) = found {
+            let node = ImageNode { image: handle, rect: Some(rect), color: panel.color, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
+            if let Some(mut image) = image {
+                if image.image != node.image || image.rect != node.rect || image.color != node.color || image.image_mode != node.image_mode {
+                    *image = node;
+                }
+            } else {
+                commands.entity(entity).insert(node);
+            }
+            if let Some(mut background) = background {
+                if fallback.is_none() {
+                    commands.entity(entity).insert(GuiImageFallbackColor(background.0));
+                }
+                if background.0 != Color::NONE {
+                    background.0 = Color::NONE;
+                }
+            }
+        } else {
+            if image.is_some() {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            if let (Some(mut background), Some(fallback)) = (background, fallback)
+                && background.0 != fallback.0
+            {
+                background.0 = fallback.0;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn display_multiply_scales_each_channel_in_display_values_clamps_at_white_and_keeps_alpha() {
+        let k = [1.5, 0.5, 0.8];
+        // 200 * 1.5 = 300 clamps; 100 * 0.5 = 50; 0 stays 0; alpha untouched.
+        let mut px = [200, 100, 0, 77, 10, 10, 10, 255];
+        display_multiply(&mut px, k);
+        // A dark texel: 15, 5, 8.
+        assert_eq!(px, [255, 50, 0, 77, 15, 5, 8, 255]);
+        let mut unit = [1, 2, 3, 4];
+        display_multiply(&mut unit, [1.0; 3]);
+        assert_eq!(unit, [1, 2, 3, 4]);
+    }
+
+    /// The sweep starts at the top centre and turns counterclockwise on screen: through the left edge at a
+    /// quarter, the bottom at a half, the right edge at three quarters.
+    #[test]
+    fn the_recharge_sweep_turns_from_the_top_towards_the_left() {
+        let (top_left, bottom_left, bottom_right, top_right) = ((0.25, 0.25), (0.25, 0.75), (0.75, 0.75), (0.75, 0.25));
+        let inside = |(u, v): (f32, f32), f| in_sweep(u, v, f);
+        assert!(inside(top_left, 0.25) && !inside(bottom_left, 0.25) && !inside(top_right, 0.25));
+        assert!(inside(bottom_left, 0.5) && !inside(bottom_right, 0.5));
+        assert!(inside(bottom_right, 0.75) && !inside(top_right, 0.75));
+        assert!(inside(top_right, 0.99));
+        assert!(!inside(top_left, 0.0) && !inside(top_right, 0.0));
+        // The angle is the face's own: on a wide face the top-left corner is still an eighth of a turn.
+        assert!(inside((0.01, 0.01), 0.126) && !inside((0.01, 0.01), 0.124));
+    }
+
+    /// Outside the sweep the face is at half its colour, inside at the full colour.
+    #[test]
+    fn the_recharge_composite_draws_half_colour_outside_the_sweep() {
+        // A 2 by 2 white face, alpha kept: at a quarter turn only the top-left texel is in the sweep.
+        let mut px = [200u8, 200, 200, 255].repeat(4);
+        sweep_composite(&mut px, 2, 2, [1.0, 0.5, 1.0], 0.25);
+        assert_eq!(&px[0..4], &[200, 100, 200, 255]);
+        for texel in px[4..].chunks_exact(4) {
+            assert_eq!(texel, &[100, 50, 100, 255]);
+        }
+    }
+
+    #[test]
+    fn a_display_tint_button_draws_a_premultiplied_copy_by_state_in_the_original_order_and_no_other_button_changes() {
+        let root = std::env::temp_dir().join(format!("sta64-display-tint-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"face face 0 0 2 2\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 2;
+        tga[16] = 24;
+        for _ in 0..4 {
+            tga.extend_from_slice(&[40, 100, 150]); // blue, green, red
+        }
+        fs::write(data.join("textures/rgb/face.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(Mounted(vfs))
+            .add_systems(Update, paint);
+        let tint = DisplayTint { normal: [0.5, 0.75, 1.0], hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5], active: [0.2, 1.0, 2.0], disabled: [1.0, 0.5, 0.0] };
+        let spawn = |app: &mut App, with: bool| {
+            let mut e = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false }, Node::default(), BackgroundColor(Color::WHITE)));
+            if with {
+                e.insert(tint);
+            }
+            e.id()
+        };
+        let (tinted, plain) = (spawn(&mut app, true), spawn(&mut app, false));
+        let pixel = |app: &App, e: Entity| {
+            let node = app.world().get::<ImageNode>(e).unwrap();
+            (app.world().resource::<Assets<Image>>().get(&node.image).unwrap().data.as_ref().unwrap()[..3].to_vec(), node.color)
+        };
+        app.update();
+        assert_eq!(pixel(&app, tinted), (vec![75, 75, 40], Color::WHITE), "normal: multiplied by its colour");
+        assert_eq!(pixel(&app, plain).0, vec![150, 100, 40], "normal: a button without the component keeps the picture");
+        for (state, expect) in [(WidgetState::Hovered, [188, 50, 32]), (WidgetState::Pressed, [225, 100, 20])] {
+            *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = state;
+            *app.world_mut().get_mut::<WidgetState>(plain).unwrap() = state;
+            app.update();
+            assert_eq!(pixel(&app, tinted), (expect.to_vec(), Color::WHITE), "{state:?}: multiplied in display values, white tint");
+            let (data, colour) = pixel(&app, plain);
+            assert_eq!(data, vec![150, 100, 40], "{state:?}: a button without the component keeps the picture");
+            assert_ne!(colour, Color::WHITE, "{state:?}: and the generic tint");
+        }
+        // An armed button takes the active colour, hovered or not; pressed and disabled still come first.
+        app.world_mut().entity_mut(tinted).insert(GuiActive(true));
+        for (state, expect) in [(WidgetState::Normal, [30, 100, 80]), (WidgetState::Hovered, [30, 100, 80]), (WidgetState::Pressed, [225, 100, 20]), (WidgetState::Disabled, [150, 50, 0])] {
+            *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = state;
+            app.update();
+            assert_eq!(pixel(&app, tinted), (expect.to_vec(), Color::WHITE), "armed, {state:?}");
+        }
+        app.world_mut().entity_mut(tinted).insert(GuiActive(false));
+        app.update();
+        assert_eq!(pixel(&app, tinted), (vec![150, 50, 0], Color::WHITE), "disabled: multiplied by its colour");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A button with a recharge fill shows the face at half its state colour with the sweep at the full colour; a
+    /// disabled one, or one without a fill, draws the face whole.
+    #[test]
+    fn a_recharge_fill_draws_the_sweep_over_a_half_colour_face() {
+        let root = std::env::temp_dir().join(format!("sta64-recharge-fill-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"face face 0 0 2 2\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 2;
+        tga[16] = 24;
+        // Bottom-up rows of blue, green, red.
+        for _ in 0..4 {
+            tga.extend_from_slice(&[40, 100, 200]);
+        }
+        fs::write(data.join("textures/rgb/face.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(Mounted(vfs))
+            .add_systems(Update, paint);
+        let tint = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [0.5; 3] };
+        let button = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false },
+            Node::default(), BackgroundColor(Color::WHITE), tint, RechargeFill(Some(0.25)))).id();
+        let texels = |app: &App| {
+            let node = app.world().get::<ImageNode>(button).unwrap();
+            let image = app.world().resource::<Assets<Image>>().get(&node.image).unwrap();
+            let data = image.data.as_ref().unwrap();
+            let rect = node.rect.unwrap();
+            let width = image.texture_descriptor.size.width as usize;
+            let at = |x: usize, y: usize| data[(y * width + x) * 4..][..3].to_vec();
+            let (x0, y0) = (rect.min.x as usize, rect.min.y as usize);
+            [at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1)]
+        };
+        app.update();
+        let (full, half) = (vec![200, 100, 40], vec![100, 50, 20]);
+        assert_eq!(texels(&app), [full.clone(), half.clone(), half.clone(), half.clone()], "a quarter turn: the top-left texel");
+        app.world_mut().get_mut::<RechargeFill>(button).unwrap().0 = Some(0.5);
+        app.update();
+        assert_eq!(texels(&app), [full.clone(), half.clone(), full.clone(), half.clone()], "half a turn: the left column");
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Disabled;
+        app.update();
+        assert_eq!(texels(&app), [half.clone(), half.clone(), half.clone(), half.clone()], "disabled: the whole face in its own colour");
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Normal;
+        app.world_mut().get_mut::<RechargeFill>(button).unwrap().0 = None;
+        app.update();
+        assert_eq!(texels(&app), [full.clone(), full.clone(), full.clone(), full], "no fill: the whole face");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn crop_scales_each_axis_and_rejects_invalid_rectangles() {
+        let mut sprite = SpriteTable::parse(b"@referenceWidth=100\n@referenceHeight=50\nbutton tex 10 5 20 10\n")
+            .sprite("button")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            crop(&sprite, UVec2::new(200, 150)),
+            Some(Rect::new(20.0, 15.0, 60.0, 45.0))
+        );
+        sprite.rect[2] = 100.0;
+        assert_eq!(crop(&sprite, UVec2::new(200, 150)), None);
+    }
+
+    #[test]
+    fn global_table_precedes_race_table_by_default() {
+        // A name both define comes from the global file; a name only the race defines from the race.
+        let selected = SpriteTable::parse(b"both chosen 0 0 8 8\nonly_race chosen 0 0 8 8\n");
+        let global = SpriteTable::parse(b"both global 0 0 8 8\nonly_global global 0 0 8 8\n");
+        let both = vec!["both".into()];
+        assert_eq!(ordered_sprites(&both, Some(&selected), Some(&global), false)[0].texture, "global");
+        let race_only = vec!["only_race".into()];
+        assert_eq!(ordered_sprites(&race_only, Some(&selected), Some(&global), false)[0].texture, "chosen");
+        // Candidate names: the global file is tried for every name before the race table.
+        let names = vec!["only_race".into(), "only_global".into()];
+        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global), false)[0].texture, "global");
+        assert_eq!(ordered_sprites(&both, None, Some(&global), false)[0].texture, "global");
+        assert!(ordered_sprites(&both, None, None, false).is_empty());
+    }
+
+    #[test]
+    fn race_table_wins_when_it_opts_in_or_in_armada_one() {
+        let selected = SpriteTable::parse(b"both chosen 0 0 8 8\n");
+        let global = SpriteTable::parse(b"both global 0 0 8 8\nonly_global global 0 0 8 8\n");
+        let both = vec!["both".into()];
+        assert_eq!(ordered_sprites(&both, Some(&selected), Some(&global), true)[0].texture, "chosen");
+        let only_global = vec!["only_global".into()];
+        assert_eq!(ordered_sprites(&only_global, Some(&selected), Some(&global), true)[0].texture, "global");
+    }
+
+    #[test]
+    fn numbered_frames_follow_table_priority_and_are_distinct() {
+        let selected = SpriteTable::parse(b"second.0 chosen 0 0 2 2\nsecond.1 chosen 2 0 2 2\n");
+        let global = SpriteTable::parse(b"first.0 global 0 0 2 2\nfirst.1 global 0 0 2 2\n");
+        let names = vec!["first".into(), "second".into()];
+        let first = frame_sprites(&names, 0, Some(&selected), Some(&global), true);
+        let second = frame_sprites(&names, 1, Some(&selected), Some(&global), true);
+        assert_eq!(first[0].texture, "chosen");
+        assert_eq!(second[0].texture, "chosen");
+        assert_eq!(first[0].rect, [0.0, 0.0, 2.0, 2.0]);
+        assert_eq!(second[0].rect, [2.0, 0.0, 2.0, 2.0]);
+        assert_eq!(frame_sprites(&names, 0, Some(&selected), Some(&global), false)[0].texture, "global");
+        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global), true).len(), 0);
+    }
+
+    #[test]
+    fn shared_sprite_names_are_explicit() {
+        let selected = SpriteTable::parse(b"wire gui 0 0 2 2\n");
+        let shared = SpriteTable::parse(b"wire.0 shared 1 0 2 2\n");
+        let names = vec!["wire".into()];
+        assert_eq!(ordered_sprites(&names, Some(&selected), None, false)[0].texture, "gui");
+        assert_eq!(frame_sprites(&names, 0, Some(&shared), None, false)[0].texture, "shared");
+    }
+
+    #[test]
+    fn table_loader_follows_includes() {
+        let table = SpriteTable::load("sprites/gui_test.spr", |path| match path {
+            "sprites/gui_test.spr" => Some(b"@include gui_parts.spr\n".to_vec()),
+            "gui_parts.spr" => Some(b"included page 0 0 8 8\n".to_vec()),
+            _ => None,
+        });
+        assert!(table.sprite("included").is_some());
+    }
+
+    #[test]
+    fn mounted_art_and_text_fallback_follow_skin_and_mount() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("sta64-gui-sprites-{}-{}", std::process::id(), nonce));
+        fs::create_dir(&root).unwrap();
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
+        fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\n").unwrap();
+        let tga = |red: u8| {
+            let mut bytes = vec![0u8; 18];
+            bytes[2] = 2; // uncompressed true colour
+            bytes[12] = 4;
+            bytes[14] = 2;
+            bytes[16] = 24;
+            for _ in 0..8 {
+                bytes.extend_from_slice(&[0, 0, red]);
+            }
+            bytes
+        };
+        fs::write(data.join("textures/rgb/chosen.tga"), tga(200)).unwrap();
+        fs::write(data.join("textures/rgb/global.tga"), tga(80)).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .insert_resource(GuiSkin {
+                // The race opts in, so its table wins over the global file (the default is the reverse).
+                table: Some("gui_choice.spr".into()), override_global: true,
+            })
+            .insert_resource(Mounted(vfs))
+            .add_systems(Update, paint);
+        let label = app.world_mut().spawn((GuiButtonLabel, Visibility::Inherited)).id();
+        let button = app
+            .world_mut()
+            .spawn((
+                UiButton,
+                WidgetState::Normal,
+                GuiButton {
+                    names: vec!["first".into(), "second".into()],
+                    keep_label: false,
+                },
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+            ))
+            .add_child(label)
+            .id();
+        let bare = |name: &str, blank: bool, app: &mut App| {
+            let button = app.world_mut().spawn((
+                UiButton, WidgetState::Normal, GuiButton { names: vec![name.into()], keep_label: false },
+                Node::default(), BackgroundColor(Color::WHITE),
+            )).id();
+            if blank {
+                app.world_mut().entity_mut(button).insert(BlankWithoutArt);
+            }
+            button
+        };
+        let (blank, faced) = (bare("nowhere", true, &mut app), bare("nowhere", false, &mut app));
+        let lost = bare("lost", true, &mut app);
+        let panel = app.world_mut().spawn((
+            GuiImage::new("panel").with_frame(1).with_color(Color::srgb(0.2, 0.4, 0.6)),
+            Node::default(),
+            BackgroundColor(Color::srgb(0.1, 0.2, 0.3)),
+            Visibility::Hidden,
+        )).id();
+        let smooth_panel = app.world_mut().spawn((
+            GuiImage::new("panel").with_frame(1).with_sampling(GuiImageSampling::Linear),
+            Node::default(),
+        )).id();
+        app.insert_resource(crate::render::sprites::SpriteTables(std::sync::Arc::new(
+            SpriteTable::parse(b"wire.0 chosen 0 0 2 2\n"),
+        )));
+        let wire = app.world_mut().spawn((
+            GuiImage::new("wire").with_source(GuiImageSource::SharedSprites),
+            Node::default(),
+        )).id();
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(wire).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
+        // Without art an opener draws nothing; any other button keeps STA64's face under its text.
+        assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
+        assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);
+        // An entry without its texture is no blank button either.
+        assert_eq!(app.world().get::<BackgroundColor>(lost).unwrap().0, Color::WHITE);
+        assert_eq!(app.world().get::<ImageNode>(panel).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
+        let nearest = app.world().get::<ImageNode>(panel).unwrap().image.clone();
+        let linear = app.world().get::<ImageNode>(smooth_panel).unwrap().image.clone();
+        assert_ne!(nearest, linear);
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().image, nearest);
+        assert_eq!(app.world().get::<ImageNode>(wire).unwrap().image, nearest);
+        assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
+        let images = app.world().resource::<Assets<Image>>();
+        assert_eq!(images.get(&nearest).unwrap().sampler, ImageSampler::nearest());
+        assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
+        assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
+        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 6);
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
+        assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
+        app.world_mut().get_mut::<GuiImage>(panel).unwrap().sampling = GuiImageSampling::Linear;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, linear);
+        app.world_mut().get_mut::<GuiImage>(panel).unwrap().sampling = GuiImageSampling::Nearest;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
+        assert_eq!(app.world().get::<ImageNode>(panel).unwrap().color, Color::srgb(0.2, 0.4, 0.6));
+        assert_eq!(app.world().get::<Visibility>(panel), Some(&Visibility::Hidden));
+        let image = app.world().get::<ImageNode>(button).unwrap();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&image.image)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap()[0],
+            200
+        );
+        assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
+        // Without the opt-in the global file's art wins for the name both tables could supply,
+        // in Armada I as in the Armada II family (both keep the first definition, global first).
+        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada1);
+        app.world_mut().resource_mut::<GuiSkin>().override_global = false;
+        app.update();
+        let image = app.world().get::<ImageNode>(button).unwrap();
+        assert_eq!(
+            app.world().resource::<Assets<Image>>().get(&image.image).unwrap().data.as_ref().unwrap()[0],
+            80
+        );
+        app.world_mut().resource_mut::<GuiSkin>().table = None;
+        app.update();
+        let image = app.world().get::<ImageNode>(button).unwrap();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&image.image)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap()[0],
+            80
+        );
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Disabled;
+        app.update();
+        assert_eq!(
+            app.world().get::<ImageNode>(button).unwrap().color,
+            Color::srgb(0.5, 0.5, 0.5)
+        );
+        let palette = GuiButtonColors {
+            normal: Color::srgb(0.1, 0.1, 0.1),
+            hovered: Color::srgb(0.2, 0.2, 0.2),
+            pressed: Color::srgb(0.3, 0.3, 0.3),
+            disabled: Color::srgb(0.4, 0.4, 0.4),
+            active: Color::srgb(0.6, 0.6, 0.6),
+        };
+        app.world_mut().entity_mut(button).insert((palette, GuiActive(true)));
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().color, Color::srgb(0.4, 0.4, 0.4));
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Pressed;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().color, Color::srgb(0.3, 0.3, 0.3));
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Hovered;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().color, Color::srgb(0.2, 0.2, 0.2));
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Normal;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().color, Color::srgb(0.6, 0.6, 0.6));
+        app.world_mut().get_mut::<GuiActive>(button).unwrap().0 = false;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(button).unwrap().color, Color::srgb(0.1, 0.1, 0.1));
+        app.world_mut().get_mut::<GuiButton>(button).unwrap().names = vec!["absent".into()];
+        app.world_mut().get_mut::<GuiImage>(panel).unwrap().names = vec!["absent".into()];
+        app.update();
+        assert!(app.world().get::<ImageNode>(button).is_none());
+        assert!(app.world().get::<ImageNode>(panel).is_none());
+        assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, Color::srgb(0.1, 0.2, 0.3));
+        assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Inherited));
+        app.world_mut().get_mut::<GuiButton>(button).unwrap().names = vec!["first".into()];
+        app.world_mut().get_mut::<GuiImage>(panel).unwrap().names = vec!["panel".into()];
+        app.update();
+        assert!(app.world().get::<ImageNode>(button).is_some());
+        app.world_mut().remove_resource::<crate::render::sprites::SpriteTables>();
+        app.update();
+        assert!(app.world().get::<ImageNode>(wire).is_none());
+        app.world_mut().remove_resource::<Mounted>();
+        app.update();
+        assert!(app.world().get::<ImageNode>(button).is_none());
+        assert!(app.world().get::<ImageNode>(panel).is_none());
+        assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Inherited));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Explicit local-asset audit. No proprietary fixture or GPU is required in CI.
+    #[test]
+    fn installed_button_atlases() {
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let root = found.root.clone();
+        let active = found.active_mod.clone();
+        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
+        let tables =
+            std::env::var("STA64_TEST_GUI_TABLES").unwrap_or_else(|_| "gui_federation.spr,gui_borg.spr".into());
+        let extra = std::env::var("STA64_TEST_GUI_BUTTONS").unwrap_or_default();
+        let mut names = vec![
+            "b_build",
+            "b_move",
+            "b_attack",
+            "b_stop",
+            "b_rally",
+            "b_cancel",
+            "b_back",
+            "b_harvest",
+            "b_form",
+        ];
+        names.extend(extra.split(',').filter(|n| !n.is_empty()));
+        for table in tables.split(',') {
+            let mut cache = GuiSprites {
+                selected: Some(read_table(&vfs, &table_path(table).unwrap())),
+                global: Some(read_table(&vfs, "sprites/gui_global.spr")),
+                ..default()
+            };
+            let mut images = Assets::<Image>::default();
+            for name in &names {
+                let button = GuiButton {
+                    names: vec![(*name).into()],
+                    keep_label: false,
+                };
+                let (handle, rect) = art(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+                    &vfs, &mut cache, &mut images, CompressedImageFormats::empty())
+                    .unwrap_or_else(|| panic!("{table}: {name} did not resolve to valid artwork"));
+                let image = images.get(&handle).unwrap();
+                assert!(image.data.as_ref().is_some_and(|d| !d.is_empty()));
+                println!(
+                    "{table} {name}: image={}x{} crop={rect:?}",
+                    image.width(),
+                    image.height()
+                );
+            }
+            println!(
+                "{table}: {} buttons resolved; {} lazy pages",
+                names.len(),
+                cache.pages.len()
+            );
+        }
+    }
+}

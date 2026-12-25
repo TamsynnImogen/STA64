@@ -646,3 +646,116 @@ fn a_flight_survives_save_and_load_and_is_deterministic() {
         assert_eq!(back.units.get(result).map(|u| u.owner), Some(OWNER), "wait {wait}");
     }
 }
+
+/// A script gives a result in flight to another side: the flight stops and waits where the craft is,
+/// and the side that called it in still gets it. Before: the save was refused while it flew.
+#[test]
+fn a_result_a_script_gives_away_in_flight_goes_to_its_caller_all_the_same() {
+    use crate::command::Edit;
+    use crate::snapshot::hand_over::Scene;
+    for profile in FLEET_OPS {
+        let mut sim = game(profile, "warpInSpeed = 900\n", false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+        let result = called(&sim)[0];
+        let flying = |s: &Sim| s.warp_ins.contains(result);
+        Scene { what: &format!("called in, {profile:?}"), units: &[result, source], state: &flying, ticks: [1, 4], after: 4 }.hand_over(sim.clone());
+        let mut waiting = sim.clone();
+        run_until(&mut waiting, FLIGHT_TICKS, |s| matches!(phase(s, result), Some(Phase::Holding { .. })));
+        let after = ARRIVAL_HOLD as u32 + 2;
+        Scene { what: &format!("waiting, {profile:?}"), units: &[result], state: &flying, ticks: [1, 3], after }.hand_over(waiting);
+
+        let give = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Team(result, ENEMY)) };
+        sim.step(&[give]);
+        let at = sim.unit(result).unwrap().pos;
+        assert_eq!(sim.unit(result).unwrap().owner, ENEMY, "{profile:?}: the script's side at first");
+        sim.step(&[]);
+        assert!(matches!(phase(&sim, result), Some(Phase::Holding { .. })), "{profile:?}: stopped, so it waits");
+        run_until(&mut sim, ARRIVAL_HOLD as u32 + 2, |s| !flying(s));
+        let unit = sim.unit(result).unwrap();
+        assert_eq!((unit.owner, unit.pos), (OWNER, at), "{profile:?}: back with its caller, where it stopped");
+        assert_eq!(sim.perceived_owner(result), Some(OWNER), "{profile:?}");
+    }
+}
+
+/// A result is given to a side that has a class of its own for it: it is exchanged at once, as any other craft,
+/// and its flight ends with it, so it stays with that side. Without such a class it goes to its caller.
+#[test]
+fn a_result_exchanged_for_its_new_sides_class_stays_with_that_side() {
+    use crate::command::Edit;
+    let given = content(Profile::Fo4, "warpInSpeed = 900\n", false);
+    let mut db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(ship("wi_called_x"));
+    for weapon in given.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for unit in given.units() {
+        db = db.unit(unit.clone());
+    }
+    let db = Arc::new(db.build().unwrap().with_owner_suffixes(&[("other".into(), "_x".into())]));
+    let mut map = MapDef::empty();
+    map.bounds = (Vec3 { x: n(-EDGE), y: n(-500), z: n(-EDGE) }, Vec3 { x: n(EDGE), y: n(500), z: n(EDGE) });
+    for (race, class, side) in [("other", "wi_called_x", ENEMY), ("test", "wi_called", OWNER)] {
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7, content: db.clone(), map: Arc::new(map.clone()),
+            players: vec![
+                PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                PlayerSetup { id: ENEMY, team: TeamId(2), race: race.into(), control: Control::Idle },
+            ],
+            options: GameOptions::default(),
+        });
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+        let result = called(&sim)[0];
+        assert!(sim.warp_ins.contains(result));
+        let mut commands = vec![Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Team(result, ENEMY)) }];
+        for tick in 0..ARRIVAL_HOLD + 5 {
+            let mut back = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap_or_else(|e| panic!("{race}, tick {tick}: {e}"));
+            assert_eq!(back.step(&commands).view.digest, sim.step(&commands).view.digest, "{race}, tick {tick}");
+            commands.clear();
+        }
+        let ship = sim.units.iter().find(|u| u.id != source).expect("still there");
+        assert_eq!((ship.def, ship.owner), (db.key(class).unwrap(), side), "{race}");
+        assert_eq!(sim.perceived_owner(ship.id), Some(side), "{race}");
+        assert_eq!(ship.id == result, side == OWNER, "{race}: exchanged or not");
+        assert!(!sim.warp_ins.contains(ship.id), "{race}: no flight left");
+    }
+}
+
+/// A refused result on its way out changes sides.
+#[test]
+fn a_refused_result_changes_sides_as_it_leaves() {
+    let mut sim = game(Profile::Fo3, "warpInSpeed = 900\n", true);
+    spawn(&mut sim, "wi_called", OWNER, v(-300, -300));
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+    let result = *called(&sim).last().unwrap();
+    let leaving = |s: &Sim| phase(s, result) == Some(Phase::Leaving);
+    crate::snapshot::hand_over::Scene { what: "leaving", units: &[result], state: &leaving, ticks: [FLIGHT_TICKS, 5], after: 5 }.hand_over(sim);
+}
+
+/// A class that others see as neutral flies in, and is seen as neutral once it has its side. Before:
+/// a save during its flight was refused.
+#[test]
+fn a_result_seen_as_neutral_loads_in_flight() {
+    let mut db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+    let given = content(Profile::Fo4, "warpInSpeed = 900\n", false);
+    for weapon in given.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for unit in given.units() {
+        let mut unit = unit.clone();
+        unit.fleet_policy.neutral_appearance = unit.odf == "wi_called";
+        db = db.unit(unit);
+    }
+    let mut sim = game_on(Arc::new(db.build().unwrap()), 7, Control::Human);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+    let result = called(&sim)[0];
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads in flight");
+    for s in [&mut sim, &mut back] {
+        run_until(s, FLIGHT_TICKS, |s| !s.warp_ins.contains(result));
+        assert_eq!((s.unit(result).unwrap().owner, s.perceived_owner(result)), (OWNER, Some(NEUTRAL)));
+    }
+    assert_eq!(back.digest(), sim.digest());
+    Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads after it");
+}

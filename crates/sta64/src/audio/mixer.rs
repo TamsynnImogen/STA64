@@ -184,7 +184,7 @@ pub enum Fade {
 impl Fade {
     pub fn for_profile(profile: Option<sta_content::Profile>) -> Self {
         use sta_content::Profile;
-        if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) { Fade::Square } else { Fade::Inverse }
+        if profile.is_some_and(Profile::is_fleet_ops4_family) { Fade::Square } else { Fade::Inverse }
     }
 }
 
@@ -255,15 +255,15 @@ const FO4_LISTENER_CLAMP: f32 = 5_000.0;
 const DIRECTSOUND_RATE_BOUNDS: (f32, f32) = (0.5, 2.0);
 /// The fastest playback handed to the device, whatever the factors: far past hearing, it only keeps the mixer's work finite.
 const MAX_RATE: f32 = 256.0;
-/// Fleet Operations 4 hands its sound system the listener's height times this outside a preset view (read from the
+/// Fleet Operations 4 hands its sound system the listener's height times this in the normal view (read from the
 /// hooks, static).
 const FO4_LISTENER_HEIGHT: f32 = 0.3;
 
-/// The height of the listener for a camera at height `y`: Fleet Operations 4 (Evolution, Roots) lowers it unless a preset
-/// view runs.
-pub fn listener_height(profile: Option<sta_content::Profile>, y: f32, preset_view: bool) -> f32 {
+/// The height of the listener for a camera at height `y`: Fleet Operations 4 (Evolution, Roots) lowers it in the
+/// normal view, not in the tactical view or a cineractive (read from the hooks, static).
+pub fn listener_height(profile: Option<sta_content::Profile>, y: f32, normal_view: bool) -> f32 {
     use sta_content::Profile;
-    if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) && !preset_view { y * FO4_LISTENER_HEIGHT } else { y }
+    if profile.is_some_and(Profile::is_fleet_ops4_family) && normal_view { y * FO4_LISTENER_HEIGHT } else { y }
 }
 
 /// Doppler shift: the playback rate of a positional sound from the listener's and the source's motion. Every game of
@@ -808,14 +808,14 @@ mod distance_tests {
     }
 
     #[test]
-    fn fleet_operations_four_lowers_the_listener_outside_a_preset_view() {
+    fn fleet_operations_four_lowers_the_listener_in_the_normal_view() {
         use sta_content::Profile;
         for profile in [Profile::FleetOps4, Profile::Fo4] {
-            assert_eq!(listener_height(Some(profile), 1000.0, false), 1000.0 * FO4_LISTENER_HEIGHT);
-            assert_eq!(listener_height(Some(profile), 1000.0, true), 1000.0);
+            assert_eq!(listener_height(Some(profile), 1000.0, true), 1000.0 * FO4_LISTENER_HEIGHT);
+            assert_eq!(listener_height(Some(profile), 1000.0, false), 1000.0);
         }
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
-            assert_eq!(listener_height(Some(profile), 1000.0, false), 1000.0, "{profile:?}");
+            assert_eq!(listener_height(Some(profile), 1000.0, true), 1000.0, "{profile:?}");
         }
     }
 

@@ -433,19 +433,16 @@ const PLASMA_BEAM_BREAK_FACTOR: f64 = 1.5;
 
 /// Whether a stock beam ends on distance this tick. The original checks every tick, in all Armada II
 /// engines alike: the gap between the two bounding spheres (centre distance in three dimensions less
-/// both bounding radii) against a multiple of the launcher's `range` as its class sets it, without
+/// both class radii) against a multiple of the launcher's `range` as its class sets it, without
 /// upgrades. The psionic, clairvoyant and colony beams have no distance break (read from the
 /// executable, static).
 fn beam_out_of_reach(db: &ContentDb, w: &WeaponDef, beam: Beam, source: &Entity, target: &Entity) -> bool {
-    use crate::combat::ordnance_motion::{difference, length};
     let factor = match beam {
         Beam::TechAssimilation { .. } | Beam::ShieldDisruptor | Beam::ResourceExtraction { .. } => BEAM_BREAK_FACTOR,
         Beam::PlasmaCannon { .. } => PLASMA_BEAM_BREAK_FACTOR,
         Beam::PsionicDisruption | Beam::ClairvoyantLink | Beam::Colony { .. } | Beam::BioPulse { .. } => return false,
     };
-    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-    let gap = length(difference(target.pos, source.pos)) - radius(source) - radius(target);
-    gap > w.range * Fixed::from_f64(factor)
+    crate::combat::weapons::sphere_gap(db, source, target) > w.range * Fixed::from_f64(factor)
 }
 
 impl Sim {
@@ -1533,15 +1530,16 @@ impl Sim {
                 else {
                     return false;
                 };
-                // The original Armada I ball does its damage through its own
-                // area cannon. The spawning beam leaves no second damage aura.
+                // In every original game the ultritium ball does its damage through its own area cannon
+                // ([`crate::combat::effect_objects`], Armada I's in `a1_area_cannon`): the spawning beam leaves no
+                // second one. Native has no such object fire and keeps the aura.
                 // A shrinking ion storm does no more harm: the original ends its hold by flagging off what it
                 // affects (read from the executable, static; that the flag ends the damage is inferred).
                 let shrinking = kind == FieldKind::IonStorm && hazard.storm.is_some_and(|storm| {
                     let hold = super::field_time::storm_hold(&storm, started, effect.until);
                     self.clock.saturating_sub(started) > Tick::from(storm.steps).saturating_add(hold)
                 });
-                if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
+                if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && crate::combat::rules::ultritium_ball_fires(db.profile())) {
                     let frac = field_fraction(self.clock, started, effect.until, growth, shrink);
                     let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
                     let damage = if kind == FieldKind::IonStorm {

@@ -54,7 +54,7 @@ use crate::render::textures::{Loader, TextureCache};
 use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::units::{Cloaked, SelectRadius, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink, SimMsg};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Ticks a cloak or decloak takes: Refit's `CloakTime`, 2.5 s.
 pub const CLOAK_TICKS: f32 = 2.5 * TICK_HZ as f32;
@@ -270,7 +270,7 @@ impl Plugin for SpecialsFxPlugin {
                     .chain()
                     .after(ConstructionSet)
                     .after(crate::render::hulls::HullApply)
-                    .before(crate::ui::hud::ghost::tint_ghost)
+                    .before(crate::render::ghost::tint_ghost)
                     .distributive_run_if(resource_exists::<SimLink>),
             );
     }
@@ -820,7 +820,7 @@ fn update_fx(
     edges: Option<Res<crate::render::construction::ConstructionEdges>>,
     ents: Option<Res<SimEntities>>,
     radii: Query<&SelectRadius>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     looks: (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
     mut q: Query<(Entity, &mut SpecialFx, &mut Transform, &mut FxAlpha)>,
 ) {
@@ -1235,7 +1235,7 @@ fn attach_bee_models(
 /// [`crate::render::hulls::fade`]'s. A unit below full opacity is looked at every frame, so a part
 /// that appears later (a model loaded after the fade was set, a capture's rebound material) fades too.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_fade(
+pub fn apply_fade(
     mut cmds: Commands,
     mats: Option<ResMut<Assets<StandardMaterial>>>,
     roots: Query<(Entity, Ref<UnitFade>)>,

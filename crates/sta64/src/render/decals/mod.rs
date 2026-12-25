@@ -10,11 +10,9 @@ use super::{
     },
     textures::{LoaderParams, upload},
 };
-use crate::{
-    app::AppState,
-    sim_link::{ContentRes, SimEntity, SimLink},
-    viewer::Mounted,
-};
+use crate::app::AppState;
+use crate::sim_link::{ContentRes, SimEntity, SimLink};
+use crate::shared::mounted::Mounted;
 use bevy::prelude::*;
 use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
 use projection::{Projector, SurfaceTriangle, project_surface};
@@ -30,7 +28,7 @@ impl Plugin for DecalsPlugin {
                 .after(bevy::transform::TransformSystems::Propagate)
                 .after(super::construction::sync_reveal)
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-                .run_if(crate::game::flow::match_running)
+                .run_if(crate::shared::run::match_running)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<Mounted>)
                 .run_if(resource_exists::<ContentRes>),
@@ -124,8 +122,8 @@ fn sources_with_registry(
     materials: &mut Assets<StandardMaterial>,
 ) -> Vec<Source> {
     let mut result = Vec::new();
-    let identity = crate::ui::hud::model::craft_names::identity(def, assigned);
-    let logo_file = identity.logo.as_ref().filter(|_| crate::ui::hud::model::craft_names::reads_logo_file_names(profile));
+    let identity = crate::shared::craft_names::identity(def, assigned);
+    let logo_file = identity.logo.as_ref().filter(|_| crate::shared::craft_names::reads_logo_file_names(profile));
     for logo in &instance.policy.logos {
         let stem = format!("logoDecal{}", logo.index);
         // Legacy image planes keep their authored U convention. New lettering
@@ -362,7 +360,7 @@ fn update(
     >,
     content: Res<ContentRes>,
     link: Res<SimLink>,
-    names: Option<Res<crate::ui::hud::instance_names::InstanceNames>>,
+    names: Option<Res<crate::shared::instance_names::InstanceNames>>,
     vfs: Res<Mounted>,
     mut textures: LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,

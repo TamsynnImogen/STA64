@@ -940,8 +940,8 @@ pub struct StockShots<'w, 's> {
     content: Option<Res<'w, ContentRes>>,
     ents: Option<Res<'w, SimEntities>>,
     fog: Option<Res<'w, crate::render::fog::FogState>>,
-    teams: Option<Res<'w, crate::viewer::TeamColours>>,
-    map_teams: Option<Res<'w, crate::viewer::MapTeamColours>>,
+    teams: Option<Res<'w, crate::shared::team_colours::TeamColours>>,
+    map_teams: Option<Res<'w, crate::shared::team_colours::MapTeamColours>>,
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
@@ -1264,7 +1264,7 @@ impl StockShots<'_, '_> {
             None
         };
         let colour = if content.0.rules().shots.team_colour() && takes_team_colour(class) {
-            crate::viewer::owner_hull_colour(self.teams.as_deref(), self.map_teams.as_deref(), shooter_view.owner).map_or(Vec3::ONE, |c| {
+            crate::shared::team_colours::owner_hull_colour(self.teams.as_deref(), self.map_teams.as_deref(), shooter_view.owner).map_or(Vec3::ONE, |c| {
                 let l = c.to_linear();
                 Vec3::new(l.red, l.green, l.blue)
             })
@@ -1769,7 +1769,7 @@ pub(super) fn update_shots(
                         }
                     }
                     let spatial_flight = ctx.content.as_ref().is_some_and(|content| {
-                        matches!(content.0.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                        content.0.profile().is_stock_armada()
                     });
                     let pos = if spatial_flight || s.native_mount.is_some() {
                         sim_at
@@ -2148,7 +2148,7 @@ fn draw_shots(
     mut cmds: Commands,
     clock: Res<AnimClock>,
     sprites: Res<ShotSprites>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
     poses: Query<&PoseSprite>,
@@ -2272,7 +2272,7 @@ impl Plugin for StockShotsPlugin {
                 .in_set(GameSet::Interpolate)
                 .distributive_run_if(resource_exists::<Assets<StockShotMaterial>>)
                 .distributive_run_if(resource_exists::<Assets<Mesh>>)
-                .distributive_run_if(resource_exists::<crate::viewer::Mounted>)
+                .distributive_run_if(resource_exists::<crate::shared::mounted::Mounted>)
                 .distributive_run_if(resource_exists::<crate::render::textures::TextureCache>),
         );
     }

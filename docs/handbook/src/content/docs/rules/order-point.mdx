@@ -5,9 +5,9 @@ status: partial
 sources:
   - crates/sta64/src/input/where_point.rs
   - crates/sta64/src/input/orders.rs
-  - crates/sta64/src/input/keys.rs
+  - crates/sta64_shared/src/shared/keys.rs
   - crates/sta64/src/ui/hud/mod.rs
-  - crates/sta64/src/frontend/screens/stock/controls.rs
+  - crates/sta64/src/ui/options/controls.rs
   - crates/sta_content/src/rules.rs
   - docs/data/cfg/
   - crates/sta_sim/src/watchdog.rs
@@ -90,8 +90,11 @@ an obstacle counts as headway all the time.
 
 - After 20 seconds with no headway, the ship plans its route again. The planner
   is asked to keep clear of the spot just ahead of the ship, so it picks the
-  other side of the obstacle or another route.
+  other side of the obstacle or another route. A ship that got on and is held up at another
+  place does this once more, two times per order at most.
 - After a further 40 seconds with no headway, the order ends as blocked.
+- Moving the destination off a parked ship (Armada II family) does not start
+  these times again.
 - A ship in a formation that cannot reach its place once the leader has arrived
   leaves the formation after the 20 seconds and flies on by itself. The same 40
   seconds then apply.

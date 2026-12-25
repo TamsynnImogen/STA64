@@ -5,7 +5,7 @@ use bevy::window::{PresentMode, PrimaryWindow};
 #[cfg(not(target_os = "android"))]
 use bevy::window::{MonitorSelection, WindowMode};
 
-use crate::frontend::screens::Settings;
+use crate::shared::settings::Settings;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DisplayValues {
@@ -90,7 +90,7 @@ mod tests {
     use super::*;
     use bevy::window::WindowResolution;
     #[cfg(not(target_os = "android"))]
-    use crate::frontend::screens::WindowSize;
+    use crate::shared::settings::WindowSize;
 
     fn app() -> App {
         let mut app = App::new();
@@ -134,7 +134,7 @@ mod tests {
         let entity = window(&mut app, 1300, 800);
         let mut settings = Settings::default();
         settings.fullscreen = true;
-        settings.window_size = crate::frontend::screens::WindowSize::R1920x1080;
+        settings.window_size = crate::shared::settings::WindowSize::R1920x1080;
         settings.vsync = false;
         app.insert_resource(settings);
         app.update();

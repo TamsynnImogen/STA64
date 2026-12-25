@@ -4,7 +4,7 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 
 ## Follow-ups
 
-- [ ] `extraWeapon`, `extraWeaponPercent`, `extraWeaponTime`, `hitMode`, `hitCloaked`, `damageMode`, `disableWeaponsPercent`, `disableWeaponsTime`, `fireModifier` (FO 3.x, FO 4 and Roots) and `hitInvalid`, `hitChanceMod` (Roots): the data uses them on effect objects (class `u_ball_obj`) too, whose weapons STA64 never fires (#2250).
+- [ ] `extraWeapon`, `extraWeaponPercent`, `extraWeaponTime`, `hitMode`, `hitCloaked`, `disableWeaponsPercent`, `disableWeaponsTime`, `fireModifier` (FO 3.x, FO 4 and Roots) and `hitInvalid`, `hitChanceMod` (Roots): the data uses them on effect objects (class `u_ball_obj`) too. Those fire now; what is left is ordnance that makes an object or drives a special effect (#2573) and the search of a gained weapon (#2574).
 - [ ] `extraWeapon`: a gained area weapon without `special` does nothing in STA64 even once it is granted (the regeneration is done: `specials::fleet_ops4`, specials/granted-weapons).
 - [x] `hitCondition` of 3 and up: a table each for the area cannon and the area missile (done: `combat::hit_condition`, combat/hit-condition; measured).
 - [x] `hotkeyLabel` in Roots: the build keys come from the input map's `bc_` controls, and a special-weapon button's text ends with the label.

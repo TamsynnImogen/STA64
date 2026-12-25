@@ -9,7 +9,7 @@
 //! back one step). The top-right icon row of UI-20 opens it by writing [`OpenInGameMenu`].
 //!
 //! - **Resume** closes it. **Options** shows the front end's options panel
-//!   ([`options_body`](crate::frontend::screens::stock::options_body)): the same sliders and
+//!   ([`options_body`](crate::ui::options::options_body)): the same sliders and
 //!   toggles, written to the same [`Settings`] resource that UI-29 saves, so a change persists.
 //!   **Diagnostics** previews warnings and gives the disk report path.
 //!   **Exit to main menu** asks, then writes [`LeaveMatch`]; **Quit to desktop** asks, then
@@ -61,9 +61,10 @@ pub const MENU_Z: i32 = 960;
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
 use crate::diagnostics::Diagnostics;
-use crate::frontend::screens::Settings;
-use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox};
-use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::shared::settings::Settings;
+use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
+use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{Strings, tr};
@@ -83,31 +84,9 @@ pub struct NetworkedMatch;
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayerPause(pub bool);
 
-/// The page of the menu that is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MenuPage {
-    #[default]
-    Main,
-    Options,
-    Diagnostics,
-    /// "Leave this match?"
-    ConfirmExit,
-    /// "Quit to the desktop?"
-    ConfirmQuit,
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::run::{InGameMenu, MenuPage, menu_closed};
 
-/// Whether the menu is open and where it is. Always present once the plugin is added; closed
-/// outside a match.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct InGameMenu {
-    pub open: bool,
-    pub page: MenuPage,
-}
-
-/// Run condition for the map's input systems: the menu is not over the match.
-pub fn menu_closed(menu: Option<Res<InGameMenu>>) -> bool {
-    !menu.is_some_and(|m| m.open)
-}
 
 /// Leave the current match for the main menu: single player, a campaign mission (recorded as an
 /// abandon) and, once INT-M5 listens, a networked match. The only place a player-initiated leave
@@ -480,8 +459,8 @@ fn panel(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlaySty
 struct Parts<'a> {
     theme: &'a Theme,
     settings: &'a Settings,
-    controls: &'a stock::controls::ControlsDraft,
-    graphics: Option<&'a stock::GraphicsInfo>,
+    controls: &'a options::controls::ControlsDraft,
+    graphics: Option<&'a options::GraphicsInfo>,
     strings: Option<&'a Strings>,
     tab: usize,
     mission: bool,
@@ -566,7 +545,7 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                 MenuPage::Options => {
                     panel(p, t, MenuSlot::OptionsPanel, b, style, parts.options_bg.clone().filter(|_| style == OverlayStyle::Armada1));
                     title(p, t, MenuSlot::OptionsTitle, b, style, &caption(parts.strings, "options", "Options"));
-                    stock::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
+                    options::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
                     button(p, t, MenuSlot::OptionsBack, b, style, &tr("Back"), MenuAct::Back);
                 }
                 MenuPage::Diagnostics => {
@@ -638,16 +617,16 @@ fn rebuild(
     theme: Res<Theme>,
     stock_box: Res<StockBox>,
     settings: Res<Settings>,
-    graphics: Option<Res<stock::GraphicsInfo>>,
+    graphics: Option<Res<options::GraphicsInfo>>,
     tab: Res<OptionsTab>,
-    controls: Res<stock::controls::ControlsDraft>,
-    controls_render: Res<stock::controls::ControlsRender>,
+    controls: Res<options::controls::ControlsDraft>,
+    controls_render: Res<options::controls::ControlsRender>,
     strings: Option<Res<Strings>>,
     mission: Option<Res<crate::game::mission_host::MissionRun>>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     (availability, net, admirals_log): (Option<Res<crate::save::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
-    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<crate::frontend::screens::ScreensCamera>>),
+    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<ScreensCamera>>),
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
     if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || camera.as_ref().is_some_and(|c| c.is_changed()) || report_changed) {
@@ -857,7 +836,7 @@ fn reset(mut menu: ResMut<InGameMenu>, clock: Option<ResMut<AnimClock>>, mut tab
 
 /// The options panel's volumes reach the mixer: `Settings` (0..=100) to `Volumes` (0..=1).
 /// The front end's sliders wrote to `Settings` and saved it, but nothing read it.
-fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::Volumes>>) {
+pub(crate) fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::Volumes>>) {
     let Some(mut v) = volumes else { return };
     if !settings.is_changed() {
         return;
@@ -880,8 +859,8 @@ impl Plugin for InGameMenuPlugin {
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
         }
-        if !app.is_plugin_added::<crate::frontend::screens::SettingsControlsPlugin>() {
-            app.add_plugins(crate::frontend::screens::SettingsControlsPlugin);
+        if !app.is_plugin_added::<SettingsControlsPlugin>() {
+            app.add_plugins(SettingsControlsPlugin);
         }
         let ingame = in_state(AppState::InGame);
         app.init_resource::<InGameMenu>()
@@ -897,13 +876,13 @@ impl Plugin for InGameMenuPlugin {
             .add_message::<LeaveMatch>()
             .add_systems(OnExit(AppState::InGame), reset)
             // The menu's own logic runs before the sim link: a menu opened this frame holds the next tick.
-            .add_systems(Update, (keys_and_requests, pause_key, buttons, super::pause_box::unpause, pause).chain().run_if(ingame.clone()).in_set(GameSet::Input))
+            .add_systems(Update, (keys_and_requests.in_set(crate::app::InputStep::MenuKey), pause_key, buttons, super::pause_box::unpause, pause).chain().run_if(ingame.clone()).in_set(GameSet::Input))
             .add_systems(Update, super::pause_box::draw.run_if(resource_exists::<Theme>).in_set(GameSet::Ui))
             .add_systems(
                 Update,
                 (
                     // The options panel's widgets, as the front end's screens run them (`on_settings` runs in a match too).
-                    (stock::track_box, stock::track_tab, rebuild.after(stock::controls::update), crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
+                    (track_box, options::track_tab, rebuild.after(options::controls::update), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
                 )
                     .in_set(GameSet::Ui),
             )

@@ -424,7 +424,7 @@ impl crate::Sim {
     /// under [`ArmadaOneVictory`], which has its own test, and in Native, which keeps STA64's rule
     /// that a derelict counts.
     fn seat_standing(&self) -> Option<(Vec<PlayerId>, Vec<PlayerId>)> {
-        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native)?;
+        let db = self.content.as_deref().filter(|db| db.profile().is_original_game())?;
         if self.scripted_mission || self.victory.armada_one.is_some() {
             return None;
         }

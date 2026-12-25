@@ -37,7 +37,7 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use sta_content::ContentDb;
-use sta_sim::view::{Relation, UnitFlags};
+use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, WorldView};
 
 use super::sprite_font::sprite_text;
@@ -50,6 +50,9 @@ use crate::ui::profile::ProfileSync;
 use crate::ui::profile::UiProfile;
 use crate::ui::hud::HudConfig;
 use crate::ui::hud::stock::layout::StockLayout;
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::{Standing, standing};
 
 /// The square's side in theme units (Refit `MinimapSize`, at most 45% of the
 /// 1080-unit screen).
@@ -70,14 +73,6 @@ pub enum Kind {
     Body,
 }
 
-/// How the player stands toward a unit's owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    Own,
-    Ally,
-    Neutral,
-    Enemy,
-}
 
 /// A filter state; ships and stations each have one (Refit: 0 all, 1 allies,
 /// 2 enemies, 3 neutral).
@@ -261,26 +256,6 @@ impl Blip {
     }
 }
 
-pub fn standing(view: &WorldView, player: PlayerId, owner: PlayerId) -> Standing {
-    if owner == player {
-        return Standing::Own;
-    }
-    let Some(me) = view.player(player) else { return Standing::Neutral };
-    if let Some((_, r)) = me.relations.iter().find(|(p, _)| *p == owner) {
-        return match r {
-            Relation::Ally => Standing::Ally,
-            Relation::Enemy => Standing::Enemy,
-            _ => Standing::Neutral,
-        };
-    }
-    // No relation recorded (the bench's scenes): same team allies, another
-    // team's units are enemies, ownerless ones neutral.
-    match view.player(owner) {
-        Some(o) if o.team == me.team => Standing::Ally,
-        Some(_) => Standing::Enemy,
-        None => Standing::Neutral,
-    }
-}
 
 pub(super) fn kind(content: Option<&ContentDb>, def: sta_sim::ContentKey) -> Kind {
     let Some(d) = content.and_then(|c| c.unit(def)) else { return Kind::Ship };
@@ -525,7 +500,7 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
 
 /// Spawn the radar bottom left, in the theme's panel. Does nothing if one exists.
 pub fn spawn_radar(
-    editing: Option<Res<crate::editor::Editing>>,
+    editing: Option<Res<crate::shared::run::EditorOpen>>,
     mut commands: Commands,
     theme: Res<Theme>,
     profile: Option<Res<UiProfile>>,
@@ -838,7 +813,7 @@ pub struct RadarUi;
 // an actual change (measured, trace build: ~0.21 ms/frame before, now runs
 // only on the rare frame something changed).
 fn rebuild_on_theme_change(
-    (editing, mut last_mode): (Option<Res<crate::editor::Editing>>, Local<Option<bool>>),
+    (editing, mut last_mode): (Option<Res<crate::shared::run::EditorOpen>>, Local<Option<bool>>),
     mut commands: Commands,
     theme: Res<Theme>,
     profile: Option<Res<UiProfile>>,
@@ -880,6 +855,7 @@ impl Plugin for RadarPlugin {
         if !app.is_plugin_added::<ThemePlugin>() {
             app.add_plugins(ThemePlugin);
         }
+        super::radar_trace::install(app);
         app.add_plugins(super::radar_fog::RadarFogPlugin)
             .add_plugins(super::radar_layers::RadarLayersPlugin)
             .add_plugins(super::radar_ping::RadarPingPlugin)
@@ -894,7 +870,7 @@ impl Plugin for RadarPlugin {
                 (
                     rebuild_on_theme_change,
                     spawn_radar,
-                    editor_position.run_if(resource_exists::<crate::editor::Editing>),
+                    editor_position.run_if(resource_exists::<crate::shared::run::EditorOpen>),
                     feed_from_link.run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<super::hud::ExternalFeed>)),
                     // Not over a cutscene: the hidden square keeps its last cursor position.
                     drag.run_if(not(crate::ui::presentation::cutscene_running)),
@@ -1187,7 +1163,7 @@ mod tests {
         let old_blips = count::<RadarBlip>(&mut app);
         assert!(old_blips > 0);
 
-        let new_theme = crate::ui::profile::UiProfile::Armada2.theme();
+        let new_theme = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::Armada2);
         app.world_mut().insert_resource(new_theme.clone());
         app.update();
         let new_root = app.world_mut().query_filtered::<Entity, With<RadarRoot>>().single(app.world()).unwrap();

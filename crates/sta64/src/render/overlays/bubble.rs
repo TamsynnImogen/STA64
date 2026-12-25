@@ -59,14 +59,13 @@ use sta_sim::view::Relation;
 
 use super::{ModelBounds, SelectionPalette, armada2_look};
 use crate::app::GameSet;
-use crate::input::hover::HoveredUnit;
+use crate::shared::selection::{HoveredUnit, Standing, standing};
 use crate::render::action_camera::OVERLAY_LAYER;
 use crate::render::fx::impacts::ShieldHull;
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour};
 use crate::sim_link::{Selection, SimEntities, SimLink};
-use crate::ui::profile::UiProfile;
-use crate::ui::radar::{Standing, standing};
-use crate::viewer::Mounted;
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::mounted::Mounted;
 
 /// The shield ellipsoid's smallest semi-axis [S].
 pub const MIN_AXIS: f32 = 15.0;
@@ -410,7 +409,7 @@ fn sync_bubbles(
     profile: Option<Res<UiProfile>>,
     selection: Res<Selection>,
     hovered: Option<Res<HoveredUnit>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     time: Option<Res<Time<Real>>>,
     art: Res<BubbleArt>,
     ents: Res<SimEntities>,
@@ -424,7 +423,7 @@ fn sync_bubbles(
     mut existing: Query<(Entity, &Bubble, &MeshMaterial3d<BubbleMaterial>, &mut Mesh3d, &mut Transform)>,
 ) {
     let mut want: BTreeMap<(EntityId, Pass), (Entity, Transform, Vec3)> = BTreeMap::new();
-    if armada2_look(profile.as_deref()) && !crate::ui::presentation::cutscene_running(cine) && art.mesh.is_some() {
+    if armada2_look(profile.as_deref()) && !crate::shared::run::cutscene_running(cine) && art.mesh.is_some() {
         let dt = time.map_or(0.0, |t| t.delta_secs());
         let hover = hovered.as_ref().and_then(|h| h.0);
         let ids: BTreeSet<EntityId> = selection.0.iter().copied().chain(hover).collect();
@@ -831,7 +830,7 @@ mod tests {
 
         #[test]
         fn the_outer_ring_uses_the_map_mark_colour_of_its_owner() {
-            use crate::viewer::{MapTeamColours, TeamColours};
+            use crate::shared::team_colours::{MapTeamColours, TeamColours};
 
             let (mut app, _) = rig(UiProfile::Armada2);
             app.insert_resource(TeamColours(vec![
@@ -873,10 +872,10 @@ mod tests {
         fn no_bubble_during_a_cineractive() {
             let (mut app, _) = rig(UiProfile::Armada2);
             app.world_mut().resource_mut::<Selection>().0 = vec![EntityId(1)];
-            app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+            app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
             app.update();
             assert!(passes(&mut app).is_empty());
-            app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+            app.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
             app.update();
             assert_eq!(passes(&mut app).len(), 2);
         }

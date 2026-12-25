@@ -1,4 +1,4 @@
-"""Check the resolved Cargo graph for Bevy outside the two client entry points.
+"""Check the resolved Cargo graph for Bevy outside the client crates and the shell.
 
 Read Cargo metadata (format version 1) on stdin. See ADR 0018 for invocation.
 Cargo package IDs distinguish multiple versions and renamed dependencies.
@@ -22,7 +22,7 @@ def audit(metadata):
     errors = []
     for root in metadata["workspace_members"]:
         name = names[root]
-        client = name == "sta64" or (name == "sta_tools" and "shell" in nodes[root]["features"])
+        client = name in ("sta64", "sta64_shared") or (name == "sta_tools" and "shell" in nodes[root]["features"])
         seen = {root}
         pending = deque([(root, [name])])
         found = set()

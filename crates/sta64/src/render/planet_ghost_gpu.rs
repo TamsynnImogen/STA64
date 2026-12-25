@@ -160,7 +160,7 @@ fn fixture(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping
         .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))?;
-    if main_eye.is_none() && crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if main_eye.is_none() && crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return None;
     }
@@ -206,7 +206,7 @@ fn refit_planet_in_the_action_view_uses_that_views_eye() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let render = |eye| {
         frame_with_main_eye(RenderProfile::Refit, false, false, Tonemapping::None, true, Some(eye))
             .expect("an offscreen adapter for the action view")
@@ -224,7 +224,7 @@ fn a_planet_out_of_sight_is_dimmer_than_in_sight_on_gpu() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     for profile in [RenderProfile::Stock, RenderProfile::Refit] {
         let Some(live) = frame(profile, false) else { return };
         let Some(ghost) = frame(profile, true) else { return };
@@ -338,7 +338,7 @@ fn check_ground_maps(app: &mut App, profile: RenderProfile, target: &Handle<Imag
 #[test]
 fn each_optional_ground_map_changes_the_lit_disc() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     for profile in [RenderProfile::Stock, RenderProfile::Refit] {
         let _ = fixture(profile, false, false, Tonemapping::None, true, None, true);
     }

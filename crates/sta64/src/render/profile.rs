@@ -219,17 +219,21 @@ pub struct ProfileChanged {
 
 pub struct ProfilePlugin;
 
+/// The key that switches the look. Systems that draw by the look run after it, so all of them switch in one frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProfileKey;
+
 impl Plugin for ProfilePlugin {
     fn build(&self, app: &mut App) {
         if !app.world().contains_resource::<RenderProfile>() {
             app.insert_resource(RenderProfile::from_env());
         }
-        app.init_resource::<ProfileEffects>().add_message::<ProfileChanged>().add_systems(Update, (toggle_key, announce).chain());
+        app.init_resource::<ProfileEffects>().add_message::<ProfileChanged>().add_systems(Update, (toggle_key.in_set(ProfileKey), announce).chain());
     }
 }
 
 /// F7 flips the profile (a developer key, like post FX's F8).
-fn toggle_key(keys: crate::input::input_map::FunctionKeys, mut profile: ResMut<RenderProfile>) {
+fn toggle_key(keys: crate::shared::keys::FunctionKeys, mut profile: ResMut<RenderProfile>) {
     if keys.just_pressed(KeyCode::F7) {
         *profile = profile.toggled();
     }

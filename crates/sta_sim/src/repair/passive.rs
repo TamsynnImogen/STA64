@@ -75,7 +75,9 @@ impl Sim {
         }
         let tick = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
         for (id, row) in self.subsystems.to_rows() {
-            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id) {
+            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id)
+                || self.specials.update_skipped(profile, id, self.clock)
+            {
                 continue;
             }
             let Some(u) = self.units.get(id).filter(|u| {

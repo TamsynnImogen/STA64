@@ -46,6 +46,9 @@ use crate::ui::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled}
 use crate::ui::stock_font::{HAlign, StockRole, VAlign};
 use crate::ui::theme::{ButtonClicked, Theme, UiButton, button, font_role};
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::run::{CineractiveState, cutscene_running};
+
 /// A1's bridge-scene calls as typed events (the sim raises them as untyped `Presentation::Call`s).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub enum BridgeScene {
@@ -312,26 +315,6 @@ pub const NEW_HOLD_AFTER_SECS: f32 = 5.0;
 /// tick of the view that carried them. Opt in: insert the resource (tests, timeline tools).
 #[derive(Resource, Default, Debug, Clone)]
 pub struct PresentationLog(pub Vec<(u64, Presentation)>);
-
-/// Cineractive mode as the script set it.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CineractiveState {
-    pub on: bool,
-    pub skippable: bool,
-}
-
-/// The one "a cutscene is running" predicate: the announcement and acknowledgement voices
-/// (`audio::voices`), the "construction complete" advisor lines (`audio::sfx`), the event
-/// log's notices (`ui::notices::events_to_notices`) and the player's selection and orders
-/// (`input`, the HUD's buttons) all ask it, so those cannot disagree. The notification
-/// feeds and HUD also respect it in `sync_notification_visibility` and
-/// `game::flow::show_match_ui`. True while a script's cineractive is on.
-/// Fleet Operations Roots' intros declare theirs the same way (`Cineractive.active`), so no
-/// separate input-lock call exists to honour; whether the original also locks selection is
-/// not measured (Cedric's playtest reports ships selectable and speaking in that intro).
-pub fn cutscene_running(cine: Option<Res<CineractiveState>>) -> bool {
-    cine.is_some_and(|c| c.on)
-}
 
 /// Event voice lines (unit acknowledgements and alerts, advisor lines) are dropped, not queued,
 /// while a script's audio plays (any `AudioMessage` or `PlayMusic` stream), the cineractive view
@@ -1609,6 +1592,14 @@ fn reset_presentation(
     queue.0.clear();
 }
 
+/// Takes note of the movies a script waits for, and tells it when one is over.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MovieReplies;
+
+/// Systems by which a click or key shows, closes or scrolls the objectives.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ObjectivesInput;
+
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Titles>()
@@ -1645,7 +1636,7 @@ impl Plugin for PresentationPlugin {
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies.in_set(MovieReplies), (skip_cineractive, apply_replies).chain().in_set(crate::app::UiStep::CutsceneEnd), end_messages_on_skip, toggle_objectives.in_set(ObjectivesInput), queue_messages, ok_pressed.in_set(ObjectivesInput), draw_titles.after_weak(super::profile::ProfileSync).run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
             );
         // The script's overlay messages, `print` lines and team text.
         super::script_text::build(app);

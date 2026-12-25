@@ -179,11 +179,17 @@ impl Sim {
         if !self.confinement.is_active() { return; }
         for unit in self.units.iter_mut() {
             let Some(volume) = self.confinement.active_volume(unit) else { continue };
-            if let Some(target) = unit.target.as_mut() { *target = volume.check(*target, true).position; }
+            if let Some(target) = unit.target.as_mut() {
+                let from = *target;
+                *target = volume.check(from, true).position;
+                // A goal pushed off the map by `avoid::goal` and put back is still the same order.
+                if *target != from { self.watchdog.goal_displaced(unit.id, from, *target); }
+            }
             if let Some(course) = self.movement.courses.get_mut(unit.id) {
                 for target in &mut course.waypoints { *target = volume.check(*target, true).position; }
             }
             for end in self.replacements.orders.queued_mut(unit.id).into_iter().flatten() { *end = volume.check(*end, true).position; }
+            for point in self.groups.file_points_mut(unit.id) { *point = volume.check(*point, true).position; }
         }
     }
 
@@ -281,6 +287,22 @@ impl Sim {
                 self.set_target(id, Some(first));
                 self.movement.set_waypoints(id, pts[1..].to_vec());
             }
+        }
+    }
+
+    /// Plan the way of `ids` (ascending) to `to` again as one ordinary move; the moves queued
+    /// behind `to` stay.
+    pub(crate) fn replan_group(&mut self, ids: &[EntityId], to: Vec3) {
+        for (id, mut pts) in self.plan_group_move(ids, to, false, None) {
+            pts.iter_mut().for_each(|p| *p = self.clamp_move_goal(*p));
+            let first = pts.remove(0);
+            self.set_target(id, Some(first));
+            self.movement.edit(id, |c| {
+                if let Some(old) = c.waypoints.iter().position(|&p| p == to) {
+                    c.waypoints.drain(..=old);
+                }
+                c.waypoints.splice(0..0, pts);
+            });
         }
     }
 

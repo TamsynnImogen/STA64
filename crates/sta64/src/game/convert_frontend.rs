@@ -192,7 +192,12 @@ impl Plugin for ConvertFrontendPlugin {
             .add_message::<Notice>()
             .init_resource::<AutoConvert>()
             .init_resource::<CampaignLoader>()
-            .add_systems(Update, (auto_start, forward, finished).chain());
+            .add_systems(Update, (
+                auto_start.before_weak(super::mission_convert::start),
+                // A request is carried out in one frame: a click's in the frame after it.
+                forward.before_weak(super::mission_convert::start).before_weak(crate::frontend::campaign::on_buttons),
+                finished,
+            ).chain());
     }
 }
 

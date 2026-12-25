@@ -34,6 +34,7 @@ fn each_game_gets_its_yard_rules() {
     assert_eq!(yard(|r| r.extra_reach == Fixed::ZERO), [Native, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     assert_eq!(yard(|r| r.second_order_keeps_place), [Fo4]);
     assert_eq!(yard(|r| r.refills_special_energy), [Fo4]);
+    assert_eq!(yard(|r| r.goal_stays_put), ARMADA_2_FAMILY);
 
     assert_eq!(yard(|r| r.berth == Berth::None), [Native]);
     assert_eq!(yard(|r| r.berth == Berth::Behind), [Sta1Classic]);
@@ -69,6 +70,11 @@ fn each_game_gets_its_retreat() {
     assert_eq!(retreat(|r| r.retreats == Retreats::WhileAttackingOrIdle), ARMADA_2_FAMILY);
     assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::LargerPool), FLEET_OPS_HOOKS);
     assert_eq!(retreat(|r| r.warps_to_base_without_yard), FLEET_OPS_HOOKS);
+}
+
+#[test]
+fn each_game_lets_stop_end_a_priority_repair_or_not() {
+    assert_eq!(games(stop_ends_a_priority_repair), [Fo4]);
 }
 
 #[test]

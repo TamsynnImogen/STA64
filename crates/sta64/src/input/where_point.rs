@@ -26,7 +26,7 @@
 //! No sim, replay or wire format changes: an order already carries its point.
 
 use bevy::prelude::*;
-use sta_sim::{EntityId, Vec3 as SimVec3};
+use sta_sim::EntityId;
 
 use super::keys::{Action, KeyBindings};
 use super::orders::{Aim, GroundAt, OrderTargets};
@@ -115,14 +115,9 @@ pub struct WherePoint {
     selection: Vec<EntityId>,
 }
 
-/// The points of a move path laid while the waypoint key is held: each point and whether it was a warp move.
-#[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct WaypointPath {
-    pub points: Vec<(SimVec3, bool)>,
-    /// A point was laid since the waypoint key last went down: its release does not also cycle the strategic
-    /// icons, which share the key.
-    pub laid: bool,
-}
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::WaypointPath;
 
 /// The height of a lift: where `ray` (render space) meets the vertical plane through `anchor` (sim space) whose
 /// normal is the camera's `forward` (render space) without its vertical part, clamped to `bounds`. `None` when

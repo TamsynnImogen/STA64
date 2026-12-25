@@ -8,6 +8,7 @@ use sta_core::{ContentKey, EntityId, Fixed, Vec3};
 
 use super::rules::BerthApproach;
 use super::{DOCK_ARRIVE, Economy, Phase, dist, mining_range, per_tick, reach};
+use crate::avoid::surface_gap;
 use crate::repair::dock::{DockFrame, DockMotion};
 use crate::view::{ProducerRow, UnitFlags};
 use crate::world::{Entities, Entity, Table};
@@ -32,7 +33,7 @@ pub(super) struct Berth {
 impl Berth {
     pub(super) fn of(db: &ContentDb, station: &Entity) -> Self {
         let def = db.unit(station.def);
-        let extent = def.map_or(Fixed::ZERO, |d| d.radius);
+        let extent = def.map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let approach = BerthApproach::of(db.profile());
         let Some(point) = def
             .and_then(|d| d.dock.as_ref())
@@ -64,22 +65,24 @@ impl Berth {
     }
 
     /// Keep normal steering outside the station. Use the yard's guided motion for the
-    /// last leg. Clearance includes the offset so even a recessed node clears the hull.
+    /// last leg. Clearance includes the offset so even a recessed node clears the hull; a station
+    /// whose shield outline lies off its origin moves the entry and the exit further out (Armada II family).
     /// `None`: the ship steers to the berth itself.
-    pub(super) fn corridor(&self, db: &ContentDb, ship: ContentKey, station: Vec3) -> Option<DockFrame> {
+    pub(super) fn corridor(&self, db: &ContentDb, ship: ContentKey, station: &Entity) -> Option<DockFrame> {
         if !self.authored || self.approach == BerthApproach::SteeredToNode {
             return None;
         }
         let width = span(db, ship, true);
-        let clearance = dist(station, self.pos) + width;
+        let clearance = dist(station.pos, self.pos) + width;
         let craft = db.unit(ship)?;
-        Some(DockFrame {
+        let frame = DockFrame {
             entry: self.waiting_point(clearance),
             exit: self.along(self.extent + clearance),
             a1_limits: (self.approach == BerthApproach::GuidedWithBuffer).then(|| DockFrame::limits(craft)),
             heading: self.heading,
             point: self.pos,
-        })
+        };
+        Some(if self.approach == BerthApproach::GuidedToNode { frame.clear_of_station(db, station, craft) } else { frame })
     }
 
     pub(super) fn waiting_point(&self, waiting_span: Fixed) -> Vec3 {
@@ -108,7 +111,7 @@ pub(super) fn arrival(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed 
 }
 
 pub(super) fn span(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed {
-    let radius = db.unit(def).map_or(Fixed::ZERO, |d| d.radius);
+    let radius = db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
     // Native queue positions accumulate ship diameters. Keep a wider gap
     // when a smooth mover would otherwise stall or enter the next slot.
     (radius + Fixed::from_int(10)).max(arrival(db, def, authored)) * Fixed::from_int(2)
@@ -220,12 +223,10 @@ impl Economy {
             self.docks.remove(id);
         }
         let speed = miner.stats.max_speed.max(Fixed::ONE);
-        let radius = db.unit(miner.def).map_or(Fixed::ZERO, |d| d.radius);
         let station = units
             .iter()
             .filter(|s| rate(db, s, miner, cargo, fallback).is_some())
             .min_by_key(|s| {
-                let radius_station = db.unit(s.def).map_or(Fixed::ZERO, |d| d.radius);
                 let waiting = self
                     .docks
                     .iter()
@@ -240,7 +241,7 @@ impl Economy {
                     .count();
                 // Stock estimates travel between the bounding spheres and
                 // adds five seconds per queued freighter.
-                let cost = (dist(miner.pos, s.pos) - radius_station - radius) / speed
+                let cost = surface_gap(db, miner, s) / speed
                     + Fixed::from_int(5) * Fixed::from_int(waiting.min(32767) as i32);
                 (cost, s.id)
             })?;

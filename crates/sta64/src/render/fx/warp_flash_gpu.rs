@@ -7,7 +7,7 @@ use crate::clock::{AnimClock, ClockMode};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::TextureCache;
 use crate::sim_link::{ContentRes, SimLink};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -117,7 +117,7 @@ fn mounted_warp_sprite_contributes_pixels_then_disappears() {
     } else {
         (path, None)
     };
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let vfs = sta_vfs::Vfs::mount_install(root, active).expect("mount Armada II art");
     let table = sta_assets::load_sprite_table(&vfs);
     let sprite = table.sprite(SPRITE).expect("mounted warp_sprite entry");
@@ -227,7 +227,7 @@ fn mounted_warp_sprite_contributes_pixels_then_disappears() {
         "GPU adapter: {} ({:?}, {:?})",
         adapter.name, adapter.device_type, adapter.backend
     );
-    assert!(!crate::bench::frames::is_software_adapter(
+    assert!(!crate::shared::adapter::is_software_adapter(
         adapter.device_type,
         &adapter.name
     ));

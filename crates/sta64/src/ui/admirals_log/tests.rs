@@ -110,6 +110,46 @@ fn app_with(profile: Profile, prepare: impl FnOnce(&mut App)) -> App {
     app
 }
 
+/// A source whose tick `n` delivers `n` to the local seat: a lost tick, or one counted twice, changes the sum.
+struct Deliveries(Arc<WorldView>);
+
+impl WorldSource for Deliveries {
+    fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+        let mut view = WorldView::clone(&self.0);
+        view.tick += 1;
+        self.0 = Arc::new(view);
+        let amount = Fixed::from_int(self.0.tick as i32);
+        sta_sim::TickOutput { view: self.0.clone(), events: vec![SimEvent::Delivered { player: PlayerId(0), resource: 0, amount }] }
+    }
+
+    fn view(&self) -> Arc<WorldView> {
+        self.0.clone()
+    }
+}
+
+/// The log follows every tick of a frame that runs several, each once and in order.
+#[test]
+fn the_log_counts_every_tick_of_a_frame_once() {
+    let mut app = app_with(Profile::Sta2Classic, |app| {
+        let view = app.world().resource::<SimLink>().real_curr().clone();
+        app.add_plugins(crate::sim_link::SimLinkPlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(4.0 / f64::from(sta_sim::TICK_HZ))))
+            .insert_resource(SimLink::new(Box::new(Deliveries(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+    });
+    let mut most = 0;
+    for _ in 0..5 {
+        let before = app.world().resource::<SimLink>().real_curr().tick;
+        app.update();
+        let tick = app.world().resource::<SimLink>().real_curr().tick;
+        most = most.max(tick - before);
+        let report = app.world().resource::<AdmiralsLog>().current.as_ref().unwrap();
+        assert_eq!(report.tick, tick);
+        let sum = tick * (tick + 1) / 2;
+        assert!(report.text().contains(&format!("{sum} gathered")), "tick {tick}: {}", report.text());
+    }
+    assert!(most > 1, "no frame ran several ticks");
+}
+
 #[test]
 fn local_log_and_text_export_keep_the_replay_map_name() {
     let app = app_with(Profile::Sta2Classic, |_| {});
@@ -225,7 +265,7 @@ fn a_game_left_to_load_another_opens_no_log() {
 #[test]
 fn the_map_editor_has_no_log() {
     let mut app = app();
-    app.world_mut().insert_resource(crate::editor::Editing::default());
+    app.world_mut().insert_resource(crate::shared::run::EditorOpen);
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::FrontEnd);
     app.update();
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::InGame);
@@ -292,6 +332,24 @@ fn the_ratio_has_two_decimals_or_zero() {
     assert!(report.rows(Tab::Military, PlayerId(1))[0].1.contains("ratio 0.50"));
     let none = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
     assert!(none.rows(Tab::Military, PlayerId(0))[0].1.contains("ratio 0.00"));
+}
+
+/// An effect object is no ship of the lists and mostly gone when its victim's end is told: the kill is its team's.
+#[test]
+fn a_gone_effect_objects_kill_counts_for_its_team_and_no_class() {
+    let db = fixture();
+    let ship = |id, owner| UnitView {
+        id: EntityId(id), def: db.key("fx_cruiser").unwrap(), owner: PlayerId(owner), pos: Vec3::ZERO,
+        heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::from_int(100); 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
+    };
+    let before = WorldView { players: vec![seat(0, false), seat(1, false)], units: vec![ship(1, 0), ship(2, 1)],
+        gone_objects: vec![(EntityId(9), PlayerId(0))], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    let after = WorldView { tick: 1, units: vec![ship(1, 0)], gone_objects: Vec::new(), ..before.clone() };
+    report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(9)), cause: Removal::Exploded }], &db);
+    assert!(report.rows(Tab::Military, PlayerId(0))[0].1.contains("1 killed"));
+    assert!(report.tally_rows(PlayerId(0)).iter().all(|row| row.kills == 0));
 }
 
 #[test]
@@ -600,7 +658,7 @@ fn installed_log_window_renders_on_gpu() {
     crate::app::configure_sets(&mut app);
     app.init_state::<AppState>()
         .insert_resource(UiProfile::Armada2)
-        .insert_resource(UiProfile::Armada2.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
         .insert_resource(colours)
         .insert_resource(crate::viewer::Mounted(vfs))
         .init_resource::<ButtonInput<KeyCode>>()
@@ -802,6 +860,94 @@ fn replaced(old: u32, new: u32) -> SimEvent {
 
 fn killed(id: u32, by: u32) -> SimEvent {
     SimEvent::Destroyed { id: EntityId(id), by: Some(EntityId(by)), cause: Removal::Exploded }
+}
+
+/// `world` with cruiser and frigate names as the simulation holds them: drawn rows, then texts.
+fn named(world: WorldView, drawn: &[(u32, u16, u32)], given: &[(u32, &str)]) -> WorldView {
+    let attrs = sta_sim::attrs::AttrsView { names: given.iter().map(|&(id, name)| (EntityId(id), name.to_owned())).collect(), ..default() };
+    let craft_names = drawn.iter().map(|&(id, row, repeat)| (EntityId(id), sta_sim::craft_names::CraftName { row, repeat })).collect();
+    WorldView { attrs, craft_names, ..world }
+}
+
+/// The fixture in Roots, where cruisers and frigates have name lists.
+fn named_fixture() -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        match unit.odf.as_str() {
+            "fx_cruiser" => unit.stats.possible_craft_names = vec!["Alder".into(), "Birch".into()],
+            OTHER => unit.stats.possible_craft_names = vec!["Cedar".into()],
+            _ => {}
+        }
+        builder = builder.unit(unit);
+    }
+    for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+    Arc::new(builder.build().unwrap())
+}
+
+/// The names of the entries of seat 0.
+fn entry_names(report: &Report) -> Vec<String> {
+    report.ships(PlayerId(0), 0).into_iter().map(|s| s.name).collect()
+}
+
+#[test]
+fn an_entry_has_the_ships_own_name_and_follows_a_new_one() {
+    let db = named_fixture();
+    let units = || vec![ship_view(&db, 1, 0), ship_view(&db, 2, 0), ship_view(&db, 3, 0)];
+    let before = named(swap_world(0, units(), &[]), &[(1, 1, 0), (2, 1, 1)], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
+    assert_eq!(entry_names(&report), ["Birch", "Birch-A", ""], "the drawn name with its letter; the third has none");
+    // A script renames one; the entry has the new name in the same tick, and keeps it after the loss.
+    let renamed = named(swap_world(1, units(), &[]), &[(2, 1, 1)], &[(1, "Juniper")]);
+    report.observe(&before, &renamed, &[], &db);
+    assert_eq!(entry_names(&report), ["Juniper", "Birch-A", ""]);
+    let lost = named(swap_world(2, vec![ship_view(&db, 2, 0), ship_view(&db, 3, 0)], &[]), &[(2, 1, 1)], &[]);
+    report.observe(&renamed, &lost, &[killed(1, 2)], &db);
+    assert_eq!(entry_names(&report), ["Juniper", "Birch-A", ""]);
+}
+
+#[test]
+fn a_replacement_shows_whether_it_kept_the_name() {
+    for (keeps, name) in [(true, "Birch"), (false, "Cedar")] {
+        let db = named_fixture();
+        let before = named(swap_world(0, vec![ship_view(&db, 1, 0)], &[]), &[(1, 1, 0)], &[]);
+        for own_entry in [false, true] {
+            let mut report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
+            let rows = [row(&db, 1, 1, 3, if own_entry { 3 } else { 1 }, LogOrigin::Built)];
+            let world = swap_world(1, vec![scout(&db, 3, 0)], &rows);
+            let after = if keeps { named(world, &[], &[(3, "Birch")]) } else { named(world, &[(3, 0, 0)], &[]) };
+            report.observe(&before, &after, &[replaced(1, 3)], &db);
+            let expected = if own_entry { vec!["Birch", name] } else { vec![name] };
+            assert_eq!(entry_names(&report), expected, "keeps {keeps}, own entry {own_entry}");
+        }
+    }
+}
+
+#[test]
+fn an_owner_that_stays_does_not_take_its_shared_entrys_name_back() {
+    let db = named_fixture();
+    let before = named(swap_world(0, vec![ship_view(&db, 4, 0)], &[]), &[(4, 0, 0)], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
+    let rows = [row(&db, 1, 4, 5, 4, LogOrigin::Built)];
+    let both = |tick| named(swap_world(tick, vec![ship_view(&db, 4, 0), scout(&db, 5, 0)], &rows), &[(4, 0, 0), (5, 0, 0)], &[]);
+    report.observe(&before, &both(1), &[replaced(4, 5)], &db);
+    report.observe(&both(1), &both(2), &[], &db);
+    assert_eq!(entry_names(&report), ["Cedar"], "the ship named last counts");
+}
+
+#[test]
+fn the_ships_screen_heads_an_entry_with_the_name_and_the_class() {
+    let db = named_fixture();
+    let world = named(swap_world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 0)], &[]), &[(1, 0, 0)], &[]);
+    let report = Report::new(&world, &db, "Test".into(), PlayerId(0), None, None);
+    let class = report.ships(PlayerId(0), 0)[0].class.clone();
+    let mut app = open_screen(Profile::Fo4, Tab::Ships);
+    app.world_mut().resource_mut::<AdmiralsLog>().current = Some(report);
+    app.update();
+    let heads: Vec<_> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world())
+        .filter_map(|t| t.text.lines().next().map(str::to_owned)).filter(|l| l.contains(&class)).collect();
+    assert_eq!(heads, [format!("Alder ({class})"), format!(" ({class})")]);
 }
 
 /// The class, origin and end of each entry of seat 0.

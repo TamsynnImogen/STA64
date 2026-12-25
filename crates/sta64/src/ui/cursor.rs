@@ -335,7 +335,7 @@ fn place(
         Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::input::right_drag::OverviewDrag>>,
     ),
     race: Option<Res<crate::game::LocalRace>>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
     // INTERIM (not measured): the animation clock is real time, so it also runs while the game is paused.
     mut guard: Local<DragGuard>,
     time: Res<Time<Real>>,
@@ -722,13 +722,13 @@ mod tests {
         assert_eq!(app.world().resource::<WantedCursor>().0, DEFAULT);
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): every cursor the client asks for
+    /// With an install variable (docs/GATED_TESTS.md): every cursor the client asks for
     /// by name is a sprite of the install's own table, its texture decodes, and its frames lie
     /// inside the texture with the hotspot inside the cell. Names are the client's, the values
     /// are whatever the install says.
     #[test]
     fn real_install_if_available() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

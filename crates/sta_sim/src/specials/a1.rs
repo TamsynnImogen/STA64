@@ -6,6 +6,7 @@ use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitD
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
+use super::ordnance_effects::Shooter;
 use crate::Sim;
 use crate::combat::weapons::facing;
 use crate::command::Target;
@@ -616,6 +617,17 @@ impl State {
         }
     }
 
+    /// `id` is a clone that goes at tick `until` (tests).
+    #[cfg(test)]
+    pub(super) fn clone_until_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.clone_until = until);
+    }
+
+    /// Hold `id` in stasis until `until`, or longer where it already is.
+    pub(super) fn pause(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.stasis = h.stasis.max(until));
+    }
+
     fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
         self.ready
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1))
@@ -752,6 +764,25 @@ impl Specials {
 
     pub(crate) fn stasis(&self, id: EntityId, now: Tick) -> bool {
         self.a1.holds.get(id).is_some_and(|h| h.stasis > now)
+    }
+
+    /// Whether the update of `id` is skipped this tick ([`rules::pause_skips_update`]). Every step that is part of a
+    /// craft's own update asks this. Orders and their waits, script timers, the objects around it and shots in flight
+    /// are not part of it and run on.
+    ///
+    /// [`rules::pause_skips_update`]: super::rules::pause_skips_update
+    pub(crate) fn update_skipped(&self, profile: Profile, id: EntityId, now: Tick) -> bool {
+        super::rules::pause_skips_update(profile) && self.stasis(id, now)
+    }
+
+    /// Every craft whose update is skipped this tick, ascending.
+    pub(crate) fn skipped_updates(&self, profile: Profile, now: Tick) -> Vec<EntityId> {
+        self.a1.holds.iter().map(|(id, _)| id).filter(|&id| self.update_skipped(profile, id, now)).collect()
+    }
+
+    /// Every wait of a special weapon or a granted one, by its owner: the tick it ends.
+    pub(super) fn weapon_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
+        self.a1.ready.iter_mut().map(|r| (r.0, &mut r.2)).chain(self.a2.weapon_waits())
     }
 
     pub(crate) fn engines_held(&self, id: EntityId, now: Tick) -> bool {
@@ -997,11 +1028,12 @@ impl Sim {
             (Kind::Stasis, Target::Point(at))
                 if self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z) =>
             {
-                let ids = self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy);
-                for id in ids {
-                    self.specials
-                        .a1
-                        .edit_hold(id, |h| h.stasis = h.stasis.max(until));
+                if super::rules::pause_skips_update(db.profile()) {
+                    self.pause_craft_around(Shooter { id: u.id, owner: u.owner }, at, data.radius, until);
+                } else {
+                    for id in self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy) {
+                        self.specials.a1.pause(id, until);
+                    }
                 }
                 let id = self.specials.a1.allocate_effect();
                 self.specials.a1.fields.push(Field {
@@ -1061,6 +1093,30 @@ impl Sim {
         targets.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// Armada II family: a paused craft's weapons do not count their waits down. Their own update does that, and the
+    /// engine skips it (read from the executables, static). Every wait is kept as the tick it ends, so each tick of the
+    /// pause puts it off by one here, right after the weapons step that skipped the craft. The replacement weapons have
+    /// their steps at the start of the tick and put their waits off there ([`Sim::step_replacement_holds`],
+    /// [`Sim::step_start_effects`]).
+    ///
+    /// The time a weapon was given for stands still as well: the engine counts it in an effect on the craft, and on a
+    /// paused one it runs the pause's own timer only (read from the executables and the hooks, static).
+    pub(crate) fn hold_weapon_waits(&mut self, profile: Profile) {
+        let now = self.clock;
+        let held = self.specials.skipped_updates(profile, now);
+        if held.is_empty() {
+            return;
+        }
+        let put_off = |(id, until): (EntityId, &mut Tick)| {
+            // One that ends on this very tick would have ended in the update that was skipped.
+            if *until >= now && held.binary_search(&id).is_ok() {
+                *until = until.saturating_add(1);
+            }
+        };
+        self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
+        self.specials.a2.gift_times().for_each(put_off);
+    }
+
     pub(crate) fn step_a1_timers(&mut self, db: &ContentDb) {
         if self.specials.a1.is_empty() {
             return;
@@ -1077,6 +1133,10 @@ impl Sim {
                 self.specials.a1.holds.remove(id);
                 continue;
             };
+            // A clone's lifetime is counted by its own update.
+            if self.specials.update_skipped(db.profile(), id, tick) {
+                self.specials.a1.edit_hold(id, |h| if h.clone_until != 0 { h.clone_until = h.clone_until.saturating_add(1); });
+            }
             let hold = *self.specials.a1.holds.get(id).expect("listed hold");
             if hold.clone_until != 0 && hold.clone_until <= tick {
                 self.specials.a1.holds.remove(id);
@@ -1179,7 +1239,7 @@ impl Sim {
         };
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
-        let goal = if data.kind == Kind::Mines && matches!(db.profile(), Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+        let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
             let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {

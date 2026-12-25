@@ -1277,7 +1277,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
 
 #[test]
 fn white_unless_the_team_colour_flag_is_set_and_then_the_owners_for_the_listed_classes() {
-    let palette = || crate::viewer::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
+    let palette = || crate::shared::team_colours::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
     let colours = |flag: Option<bool>| {
         let cfg = ShotCfg { beam_miss_lifetime: None, normal_weapon_team_color: flag, ..ShotCfg::default() };
         let setup = Setup::new(cfg).fire(4, "w_phaser", 0).fire(4, "w_torp", 2).fire(4, "w_art", 4);
@@ -1693,17 +1693,32 @@ fn the_remaster_look_raises_no_flares_and_the_flare_sprites_are_resolved_for_the
 // Against the mounted files
 // ---------------------------------------------------------------------------------------------
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every shot definition with a stock path names a
-/// sprite of the mounted sprite table whose texture exists in the mounted files. Skips without an install.
+/// With an install variable (docs/GATED_TESTS.md): every shot definition with a stock path names a
+/// sprite of the mounted sprite table whose texture exists in the mounted files. The texture is demanded of the
+/// weapons some object mounts or a mounted weapon hands out (`extraWeapon`); an install may keep any other
+/// definition without its art, which is only printed.
+/// Skips without an install.
 #[test]
 fn install_every_stock_shot_resolves_its_sprite_and_texture() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let table = sta_assets::load_sprite_table(&vfs);
+    let mut mounted: std::collections::BTreeSet<_> = db.units().flat_map(|u| &u.hardpoints).map(|h| h.weapon.key).collect();
+    loop {
+        let handed_out: Vec<_> = db.weapons()
+            .filter(|w| mounted.contains(&w.key))
+            .filter_map(|w| db.key(w.uni_ordnance.as_ref()?.extra_weapon.as_deref()?))
+            .filter(|key| !mounted.contains(key))
+            .collect();
+        if handed_out.is_empty() {
+            break;
+        }
+        mounted.extend(handed_out);
+    }
     let (mut with_path, mut drawn, mut bad) = (0, 0, Vec::new());
     let mut fallbacks: BTreeMap<&'static str, usize> = BTreeMap::new();
     for w in db.weapons().filter(|w| class_path(&w.class.0).is_some()) {
@@ -1712,7 +1727,12 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
             && let Some(s) = table.sprite(name)
             && sta_assets::find_texture(&vfs, &s.texture).is_none()
         {
-            bad.push(format!("{}: texture of sprite {name} is not mounted", w.odf));
+            let missing = format!("{}: the texture of sprite {name} is not in the install", w.odf);
+            if mounted.contains(&w.key) {
+                bad.push(missing);
+            } else {
+                eprintln!("no object mounts it or is handed it: {missing}");
+            }
         }
         match shot_spec_or_reason(w, &table) {
             Ok(_) => drawn += 1,
@@ -1726,15 +1746,16 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
         }
     }
     eprintln!("{with_path} shot definitions with a stock path, {drawn} drawn the stock way, fallbacks by reason: {fallbacks:?}");
+    assert!(db.weapons().any(|w| mounted.contains(&w.key) && class_path(&w.class.0).is_some()), "no object mounts a weapon with a stock path");
     assert!(with_path > 0 && drawn > 0, "no shot definition took the stock path ({with_path} with a class path, {drawn} drawn)");
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): every shot definition with a muzzle flare resolves its
+/// With an install variable (docs/GATED_TESTS.md): every shot definition with a muzzle flare resolves its
 /// flare sprite in the mounted sprite table and finds its texture, and so does the impact flare's.
 #[test]
 fn install_every_flare_resolves_its_sprite_and_texture() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
@@ -1785,7 +1806,7 @@ fn gpu_a_shot_adds_to_the_frame_and_the_texture_alpha_does_not_darken_it() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw a stock shot");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1797,7 +1818,7 @@ fn gpu_a_shot_adds_to_the_frame_and_the_texture_alpha_does_not_darken_it() {
             .disable::<bevy::winit::WinitPlugin>(),
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-        && crate::bench::frames::is_software_adapter(info.device_type, &info.name)
+        && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
     {
         eprintln!("SKIP: only a software adapter is available ({})", info.name);
         return;
@@ -1958,7 +1979,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the atlas test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1971,7 +1992,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }

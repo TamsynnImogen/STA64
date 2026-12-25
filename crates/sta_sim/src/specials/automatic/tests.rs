@@ -827,7 +827,9 @@ fn a_cease_fire_holds_automatic_casts_unless_the_weapon_overrides_it() {
 /// A second special, switched on by an order, of weapon class `class`.
 fn with_regeneration(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
     move |user, extra| {
-        let mut regenerate = WeaponDef::new("regenerate", class, WeaponKind::Projectile);
+        let mut regenerate = WeaponDef::new("regenerate", "photontorpedo", WeaponKind::Projectile);
+        // As the parser leaves a launcher with an ordnance: `class` is the ordnance's.
+        regenerate.launcher = sta_content::ClassLabel::new(class);
         regenerate.a2_special = Some(A2SpecialDef {
             target: A2Target::Immediate, effect: A2Effect::Regeneration(Fixed::from_int(100)), duration: 1, flight: 1,
             max_targets: 1, hit_condition: 2, projectile: false,

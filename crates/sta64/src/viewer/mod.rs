@@ -16,8 +16,6 @@ use bevy::render::renderer::RenderDevice;
 pub use crate::shared::camera::Orbit;
 pub use crate::shared::mounted::Mounted;
 pub use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
-#[cfg(test)]
-pub use crate::shared::team_colours::fallback_palette;
 
 #[derive(Resource)]
 pub struct Browser {
@@ -65,7 +63,7 @@ impl Plugin for ViewerPlugin {
                     input,
                     swing_light,
                     rebuild,
-                    orbit_camera,
+                    orbit_camera.in_set(crate::shared::camera::OrbitCamera),
                     hud,
                     model_scene::animate,
                     crate::render::anim::play_idle,

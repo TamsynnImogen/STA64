@@ -3,7 +3,7 @@
 //! are available; these rules describe sim support, not native grid parity.
 
 use sta_content::ContentDb;
-use sta_sim::command::AlertState;
+use sta_sim::command::{AlertState, CommandKind, Order};
 use sta_sim::specials::{SpecialKind, specials_in_view};
 use sta_sim::view::UnitFlags;
 use sta_sim::world::EntityKind;
@@ -76,7 +76,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
     let mobile = can_move(def, u);
     // `canAttack = 0` hides the button in Native only: no original game reads the key for its
     // command palette (read from the executables and hooks, static; #1766).
-    let attack = (db.profile() != sta_content::Profile::Native || def.raw.bool("canAttack").unwrap_or(true))
+    let attack = (db.profile().is_original_game() || def.raw.bool("canAttack").unwrap_or(true))
         && !u.flags.contains(UnitFlags::WEAPONS_OFF)
         && def.hardpoints.iter().any(|h| {
             db.weapon(h.weapon.key)
@@ -397,7 +397,8 @@ pub(crate) fn special_giver_members(feed: &HudFeed, special: &PaletteSpecial) ->
 /// The units a press of `special` orders. Armada II family (read from the executables and the hooks, static): a
 /// press goes to the givers, the selected craft that may use the weapon of the button's mode, ready or not
 /// ([`special_giver_members`]). A plain press while any giver has it on switches it off: STA64 orders only those
-/// that have it on, and the others take no order. With Shift held, or at the pick of an aimed special, the press
+/// that have it on; for the others the press only counts as a command
+/// ([`special_press_orders`]). With Shift held, or at the pick of an aimed special, the press
 /// switches it on: givers that have it on already keep it. Native and Armada I: every member, each toggling on its
 /// own.
 pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(EntityId, u8)> {
@@ -413,6 +414,29 @@ pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: Sp
         SpecialPress::Plain | SpecialPress::Aimed => {}
     }
     givers
+}
+
+/// The orders a press of `special` without a target gives, each with the units it names: `Order::Special` for the
+/// units it switches or fires ([`special_givers`]), then, in the Armada II family, `Order::SpecialPressed` for the
+/// givers whose weapon it leaves as it is. The press is a command to them too (read from the executable, static).
+pub(crate) fn special_press_orders(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(CommandKind, Vec<EntityId>)> {
+    let givers = special_givers(feed, special, press);
+    let rest: Vec<_> = if feed.content.as_deref().is_some_and(|db| sta_sim::specials::a_special_press_is_a_command(db.profile())) {
+        special_giver_members(feed, special).into_iter().filter(|m| !givers.contains(m)).collect()
+    } else {
+        Vec::new()
+    };
+    let left_alone = |order| match order {
+        Order::Special { units, slot, .. } => Order::SpecialPressed { units, slot },
+        order => order,
+    };
+    let none = sta_sim::command::Target::None;
+    super::model::special_orders(&givers, none).into_iter()
+        .chain(super::model::special_orders(&rest, none).into_iter().map(left_alone))
+        .map(|order| {
+            let units = match &order { Order::Special { units, .. } | Order::SpecialPressed { units, .. } => units.clone(), _ => Vec::new() };
+            (CommandKind::Order(order), units)
+        }).collect()
 }
 
 /// The units a palette special's press orders, each with its own `Order::Special` slot (see [`palette_specials`]).
@@ -1007,9 +1031,18 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
 
     /// The `Order::Special`s (units, slot) a press of the button `key` gives.
     fn press(feed: &HudFeed, key: u8) -> Vec<(Vec<EntityId>, u8)> {
-        crate::ui::hud::model::press_commands(feed, &Act::Special(key)).into_iter().map(|(kind, _)| match kind {
-            CommandKind::Order(Order::Special { units, slot, target: Target::None }) => (units, slot),
+        crate::ui::hud::model::press_commands(feed, &Act::Special(key)).into_iter().filter_map(|(kind, _)| match kind {
+            CommandKind::Order(Order::Special { units, slot, target: Target::None }) => Some((units, slot)),
+            CommandKind::Order(Order::SpecialPressed { .. }) => None,
             other => panic!("{other:?}"),
+        }).collect()
+    }
+
+    /// The units a press of the button `key` reaches whose weapon it leaves as it is.
+    fn left_alone(feed: &HudFeed, key: u8, press: SpecialPress) -> Vec<(Vec<EntityId>, u8)> {
+        crate::ui::hud::model::special_press(feed, key, press).into_iter().filter_map(|(kind, _)| match kind {
+            CommandKind::Order(Order::SpecialPressed { units, slot }) => Some((units, slot)),
+            _ => None,
         }).collect()
     }
 
@@ -1076,8 +1109,12 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(2), 0)];
             let expected = if profile.is_armada2() { vec![EntityId(2)] } else { vec![EntityId(1), EntityId(2)] };
             assert_eq!(press(&feed, key), vec![(expected, 0)], "{profile:?}");
+            // The press still counts as a command to the craft it leaves alone.
+            assert_eq!(left_alone(&feed, key, SpecialPress::Plain), if profile.is_armada2() { vec![(vec![EntityId(1)], 0)] } else { vec![] }, "{profile:?}");
+            assert_eq!(left_alone(&feed, key, SpecialPress::SwitchOn), if profile.is_armada2() { vec![(vec![EntityId(2)], 0)] } else { vec![] }, "{profile:?}");
             // With Shift the press switches on: only the craft that has it off takes the order.
-            let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
+            let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter()
+                .filter(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))).map(|(_, units)| units).collect();
             let expected = if profile.is_armada2() { vec![EntityId(1)] } else { vec![EntityId(1), EntityId(2)] };
             assert_eq!(on, vec![expected], "{profile:?}");
         }
@@ -1184,7 +1221,8 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
             // A plain press switches it off on the craft that has it on; Shift switches it on for the recharging one.
             assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
-            let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
+            let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter()
+                .filter(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))).map(|(_, units)| units).collect();
             assert_eq!(on, vec![vec![EntityId(1)]], "{profile:?}");
             // With the weapon off everywhere a plain press goes to both, ready or not.
             Arc::make_mut(&mut feed.view).a1_specials.active.clear();

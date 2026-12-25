@@ -7,7 +7,6 @@
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 #![allow(unused_imports)]
 
-pub mod font;
 mod gallery;
 mod stock;
 mod systems;
@@ -18,6 +17,7 @@ use bevy::prelude::*;
 
 pub use gallery::{GalleryPlugin, GalleryProfileBar, GalleryRoot, spawn_gallery};
 pub use systems::{ButtonClicked, ListSelected, SliderChanged, ToggleChanged, click, row_colour, state_colour};
+pub(crate) use systems::drive_sliders;
 pub use tokens::{Theme, mix, scale};
 pub use stock::*;
 pub use widgets::*;

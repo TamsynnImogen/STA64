@@ -40,7 +40,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError, TextureFormat};
 use bevy::shader::ShaderRef;
 
-use crate::map::{BackgroundCamera, MainCamera};
+use crate::shared::camera::{BackgroundCamera, MainCamera};
 use crate::render::hulls::{HullMaterial, HullPart, HullView};
 use crate::render::profile::RenderProfile;
 
@@ -257,7 +257,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut material
 /// The layers of a hull mesh's proxy, from the mesh's own (none: the scene's): the shadow
 /// camera's, unless the mesh is drawn on the background layer, whose objects cast nothing.
 pub fn proxy_layers(mesh: Option<&RenderLayers>) -> RenderLayers {
-    if mesh.is_some_and(|l| l.intersects(&RenderLayers::layer(crate::map::BACKGROUND_LAYER))) {
+    if mesh.is_some_and(|l| l.intersects(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))) {
         RenderLayers::none()
     } else {
         RenderLayers::layer(SHADOW_LAYER)
@@ -457,7 +457,7 @@ mod tests {
         let scene = app.world_mut().spawn((Mesh3d(Handle::default()), HullPart::default())).id();
         let background = app
             .world_mut()
-            .spawn((Transform::default(), bevy::app::Propagate(RenderLayers::layer(crate::map::BACKGROUND_LAYER))))
+            .spawn((Transform::default(), bevy::app::Propagate(RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))))
             .id();
         let node = app.world_mut().spawn((Transform::default(), ChildOf(background))).id();
         let planet = app.world_mut().spawn((Mesh3d(Handle::default()), HullPart::default(), ChildOf(node))).id();
@@ -477,8 +477,8 @@ mod tests {
     fn a_background_objects_proxies_are_not_on_its_layer_and_cast_nothing() {
         let (scene, planet_proxy, planet) = proxy_layers_after_frames();
         assert_eq!(scene, RenderLayers::layer(SHADOW_LAYER), "a scene hull casts");
-        assert!(planet.intersects(&RenderLayers::layer(crate::map::BACKGROUND_LAYER)), "the hull itself stays on the background layer");
-        assert!(!planet_proxy.intersects(&RenderLayers::layer(crate::map::BACKGROUND_LAYER)), "a proxy on the background camera's layer");
+        assert!(planet.intersects(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER)), "the hull itself stays on the background layer");
+        assert!(!planet_proxy.intersects(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER)), "a proxy on the background camera's layer");
         assert_eq!(planet_proxy, RenderLayers::none(), "a background object casts nothing");
     }
 
@@ -487,8 +487,8 @@ mod tests {
         assert_eq!(proxy_layers(None), RenderLayers::layer(SHADOW_LAYER));
         // A hull the camera does not draw (the GPU tests' ship) still casts.
         assert_eq!(proxy_layers(Some(&RenderLayers::layer(2))), RenderLayers::layer(SHADOW_LAYER));
-        assert_eq!(proxy_layers(Some(&RenderLayers::layer(crate::map::BACKGROUND_LAYER))), RenderLayers::none());
-        assert_eq!(proxy_layers(Some(&RenderLayers::from_layers(&[0, crate::map::BACKGROUND_LAYER]))), RenderLayers::none());
+        assert_eq!(proxy_layers(Some(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), RenderLayers::none());
+        assert_eq!(proxy_layers(Some(&RenderLayers::from_layers(&[0, crate::shared::camera::BACKGROUND_LAYER]))), RenderLayers::none());
     }
 
     /// Regression guard (a pass is skipped when nothing needs it, whatever the machine's speed):

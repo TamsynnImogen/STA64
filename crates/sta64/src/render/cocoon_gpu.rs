@@ -13,7 +13,7 @@ fn mounted_cocoons_change_on_builder_swap_and_clear_on_cancel() {
         return;
     }
     let Some(root) = std::env::var_os("STA64_COCOON_TESTBED") else { return };
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some("STA64Testbed_Cocoon")).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = sta_content::ContentDb::load(&vfs, &index).unwrap();
@@ -32,7 +32,7 @@ fn mounted_cocoons_change_on_builder_swap_and_clear_on_cancel() {
         .add_plugins(crate::render::hulls::HullPlugin)
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 300.0, ..default() })
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(ContentRes(db.clone()))
         .insert_resource(LocalPlayer(None))
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(SpriteTable::default())))

@@ -1607,13 +1607,16 @@ impl GroupCfg {
 /// profile: the header's keys ([`GroupCfg`]) over the profile's defaults, and
 /// the constants the executables carry, which no header sets.
 ///
-/// Evidence of the defaults: the leader slowdown and default move mode per
-/// profile are the values ADR 0011 G4 and G7 name (read from data). The spacing
+/// Evidence of the defaults: the leader slowdown (1.0 in stock Armada II, Fleet
+/// Operations 3.2.7 and Roots, 0.9 in Armada I) and the default move mode per
+/// profile (ADR 0011 G4) are read from data. The spacing
 /// default is needed so that formation files can be scaled when a header sets
 /// no spacing; its number was read from data while building CON-59, not from
 /// the ADR. What the engine does for an absent key was not read, so all key
 /// defaults are INTERIM. Armada I's cluster radius is read from its executable.
-/// The other constants follow ADR 0011.
+/// The other constants are the Armada II executable's (read, static; not
+/// measured); Armada I takes them too, where the stuck-follower rule is STA64's
+/// own (G6) and its dissolve constants are not read (INTERIM).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupRules {
     /// `FORMATION_SPACING`, world units.
@@ -2338,7 +2341,7 @@ impl Rules {
     }
 
     /// The radius of the warp-suppression field of a unit of this definition, world units: its
-    /// bounding radius (`UnitDef::radius`) times the class's multiplier; `None` for a class with no
+    /// class radius ([`UnitDef::class_radius`]) times the class's multiplier; `None` for a class with no
     /// field, an unset multiplier or an unread radius.
     ///
     /// Read from the Armada II executable, static, for planets and black holes. The
@@ -2349,7 +2352,8 @@ impl Rules {
             "blackhole_obj" => self.fields.black_hole_dewarp_radius_multiplier,
             _ => None,
         }?;
-        (def.radius > Fixed::ZERO).then(|| def.radius * multiplier)
+        let radius = def.class_radius();
+        (radius > Fixed::ZERO).then(|| radius * multiplier)
     }
 
     /// [`Rules::warp_suppression_radius`] for a planet only: the fields the warp planner routes
@@ -2878,6 +2882,9 @@ mod field_cfg_tests {
         };
         assert_eq!(rules.warp_suppression_radius(&def("planet", 260)), Some(Fixed::from_int(1040)));
         assert_eq!(rules.warp_suppression_radius(&def("blackhole_obj", 10)), Some(Fixed::from_int(1000)));
+        // The class radius, when the content has one, in place of the hull circle.
+        let sized = UnitDef { build_radius: Fixed::from_int(300), ..def("planet", 260) };
+        assert_eq!(rules.warp_suppression_radius(&sized), Some(Fixed::from_int(1200)));
         assert_eq!(rules.warp_suppression_radius(&def("craft", 10)), None);
         assert_eq!(rules.warp_suppression_radius(&def("planet", 0)), None, "an unread radius");
         assert_eq!(Rules::default().warp_suppression_radius(&def("planet", 260)), None, "an unset key");

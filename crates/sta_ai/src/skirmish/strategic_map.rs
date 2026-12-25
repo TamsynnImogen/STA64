@@ -60,6 +60,7 @@ use sta_sim::world::EntityKind;
 
 use super::SkirmishController;
 use super::plan::MapConfig;
+use super::rules::{Planner, has_the_hooks_planner_changes};
 
 /// Only a threat cell above this spreads, and a neighbour whose merged value stays below it is
 /// written as zero (an engine constant; read from the executable, static).
@@ -560,7 +561,7 @@ impl SkirmishController {
     /// The seat's strategic map: Armada II family profiles on a map with bounds, when every cell
     /// width of the strategic map settings builds a grid.
     pub(super) fn new_strategic_map(cfg: &super::SkirmishConfig) -> Option<StrategicMap> {
-        let map = cfg.map.as_ref().filter(|_| cfg.content.profile().is_armada2())?;
+        let map = cfg.map.as_ref().filter(|_| Planner::of(cfg.content.profile()) == Planner::Strategic)?;
         StrategicMap::new(map.bounds, &MapConfig::from_content(cfg.content.strategic_map()))
     }
 
@@ -638,7 +639,7 @@ impl SkirmishController {
                     .filter_map(|&(id, _)| view.unit(id).map(|u| u.pos))
                     .collect();
                 let plan = self.cfg.params.plan.values();
-                map.update(&units, &resources, db.profile().has_fo_hook(), plan.danger_diminishment);
+                map.update(&units, &resources, has_the_hooks_planner_changes(db.profile()), plan.danger_diminishment);
             }
         }
         self.strategic = Some(map);

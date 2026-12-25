@@ -34,13 +34,13 @@ use bevy::ui::UiScale;
 use sta_sim::EntityId;
 
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry, readout};
-use crate::input::hover::HoverReadout;
-use crate::input::select::ControlGroups;
+use super::hover_readout::HoverReadout;
+use crate::shared::selection::ControlGroups;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text};
-use crate::ui::stock_font::StockRole;
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text};
+use crate::render::stock_font::StockRole;
 
 /// The backing behind the digit: the info panel's own backing, solid (INTERIM; the original's tint is not established).
 pub const BACKING: Color = Color::BLACK;
@@ -136,7 +136,7 @@ pub fn reconcile(commands: &mut Commands, existing: &mut ExtraQuery, want: &BTre
 #[derive(SystemParam)]
 pub(super) struct ExtraConfig<'w> {
     content: Option<Res<'w, ContentRes>>,
-    cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<'w, crate::shared::run::CineractiveState>>,
     ui_scale: Option<Res<'w, UiScale>>,
 }
 
@@ -150,7 +150,7 @@ pub(super) fn sync_extras(
     cfg: ExtraConfig,
     link: Res<SimLink>,
     ents: Res<SimEntities>,
-    cam: Query<(Entity, &Camera, &Projection), crate::map::MainCamera>,
+    cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>)>,
     helper: TransformHelper,
     mut existing: ExtraQuery,
@@ -159,7 +159,7 @@ pub(super) fn sync_extras(
     let mut want: BTreeMap<GroupNumber, Placed> = BTreeMap::new();
     let mut scale = 1.0;
     if armada2_look(profile.as_deref())
-        && !crate::ui::presentation::cutscene_running(cine)
+        && !crate::shared::run::cutscene_running(cine)
         && let Some(groups) = groups.as_deref()
         && let Ok((cam_entity, camera, projection)) = cam.single()
         && let (Some(size), Ok(transform)) = (camera.logical_viewport_size(), helper.compute_global_transform(cam_entity))

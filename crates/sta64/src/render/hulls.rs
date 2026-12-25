@@ -524,7 +524,9 @@ impl Plugin for HullPlugin {
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
-                crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
+                crate::render::stock::nebula_light::apply_script_spins
+                    // Turns by the match as it was before this frame's input and tick.
+                    .before_weak(crate::app::GameSet::Input), crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain())
@@ -576,7 +578,7 @@ fn lights(lights: impl Iterator<Item = (Vec3, Vec3, f32, Vec3)>, limit: usize) -
 /// The directional lights a Stock-look surface (hull or planet) is lit by: when the map aimed its own
 /// lights (`MapLightSource`), only those, else every directional light. Hulls and planets share this, so
 /// a light that is not the map's (a viewer or menu light) cannot light one and not the other while both are Stock.
-pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'a DirectionalLight, Option<&'a crate::map::MapLightSource>)> + Clone) -> Vec<(Vec3, &'a DirectionalLight)> {
+pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'a DirectionalLight, Option<&'a crate::shared::match_markers::MapLightSource>)> + Clone) -> Vec<(Vec3, &'a DirectionalLight)> {
     let own = lights.clone().any(|(_, _, s)| s.is_some_and(|s| s.0));
     lights.filter(|(_, l, s)| !own || (s.is_some_and(|s| s.0) && l.illuminance > 0.0))
         .map(|(t, l, _)| (t.back().as_vec3(), l)).collect()
@@ -585,11 +587,11 @@ pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'
 /// Each frame: the lights, written into the materials when they changed.
 #[allow(clippy::too_many_arguments)]
 fn update_view(
-    sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::map::MapLightSource>)>,
+    sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
     ambient: Option<Res<GlobalAmbientLight>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::frontend::screens::Settings>>),
+    (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::settings::Settings>>),
     standard: Res<Assets<StandardMaterial>>,
     mut view: ResMut<HullView>,
     sources: Query<(&HullSource, &HullPart, Option<&fade::FadedHull>)>,
@@ -959,14 +961,14 @@ mod tests {
         assert_eq!(team_share([("team", 9), ("glass", 0)].into_iter()), (9, 9));
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, optional `STA64_TEST_MOD`; skips when
-    /// absent): per race, the team-coloured share of each start unit's faces. The
+    /// Install-gated (docs/GATED_TESTS.md; skips when no variable is
+    /// set): per race, the team-coloured share of each start unit's faces. The
     /// share is exactly the faces of `team*` groups, and a start unit is fully tinted
     /// only when every group of its model is a team group. The Federation construction
     /// ship keeps untinted faces beside its team ones.
     #[test]
     fn install_start_units_team_share() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -997,15 +999,14 @@ mod tests {
         assert!(seen > 0, "no start unit had a model");
     }
 
-    /// RND-20 data check, install-gated (`STA64_TEST_INSTALL`, optional
-    /// `STA64_TEST_MOD`): the engine multiplies the lit texel by the team colour (the
+    /// RND-20 data check, install-gated (docs/GATED_TESTS.md): the engine multiplies the lit texel by the team colour (the
     /// shader does the same; self-illuminated texels, alpha, stay untinted). For the
     /// Federation construction ship, the mean lit team-group texel times each palette
     /// colour: with the engine's own white/federation/gray colours the hull stays near
     /// grey (saturation low); saturated player colours tint it as in game.
     #[test]
     fn install_fconst_team_tint_stays_grey_for_pale_colours() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -1060,8 +1061,8 @@ mod tests {
         };
         println!("fconst mean lit team texel {mean:.3?} saturation {:.2}", sat(mean));
         // The own palette, plus a white-like entry as an install's file may carry (an invented value).
-        let mut palette = crate::viewer::fallback_palette();
-        palette.extend(crate::viewer::TeamColours::parse("white = 0.8 0.8 0.8"));
+        let mut palette = crate::shared::team_colours::fallback_palette();
+        palette.extend(crate::shared::team_colours::TeamColours::parse("white = 0.8 0.8 0.8"));
         for (name, col) in palette {
             let c = col.to_srgba();
             let tinted = [mean[0] * c.red as f64, mean[1] * c.green as f64, mean[2] * c.blue as f64];
@@ -1410,7 +1411,7 @@ mod gpu {
             eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU shader test");
             return;
         }
-        let _serial = crate::bench::frames::gpu_serial();
+        let _serial = sta_testkit::gpu_serial();
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -1461,7 +1462,7 @@ mod gpu {
         });
         if let Some(info) = info {
             eprintln!("GPU adapter: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
-            if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+            if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
                 eprintln!("SKIP: only a software adapter is available ({})", info.name);
                 return;
             }
@@ -1897,7 +1898,7 @@ mod gpu {
             eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU shader test");
             return;
         }
-        let _serial = crate::bench::frames::gpu_serial();
+        let _serial = sta_testkit::gpu_serial();
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -1952,7 +1953,7 @@ mod gpu {
         match adapter {
             Some(info) => {
                 eprintln!("GPU adapter: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
-                if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+                if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
                     eprintln!("SKIP: only a software adapter is available ({})", info.name);
                     return;
                 }

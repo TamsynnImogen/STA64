@@ -24,13 +24,14 @@ sources:
   - crates/sta_sim/src/wormholes/transit.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/start_effects.rs
+  - crates/sta_sim/src/combat/effect_objects.rs
   - crates/sta_mission/src/api/transwarp.rs
   - crates/sta64/src/ui/hud/stock/selection_readouts.rs
   - crates/sta_sim/src/production/site.rs
   - crates/sta_sim/src/production/rules.rs
   - crates/sta_content/src/def.rs
   - crates/sta64/src/placement.rs
-  - crates/sta64/src/sim_link.rs
+  - crates/sta64_shared/src/sim_link.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta64/src/render/fx/override_visual.rs
 adr:
@@ -85,10 +86,11 @@ Part of [ODF files](../). The key table is on that page.
   point (not a circle), once for each kind of nebula the ship is in: a ship in
   two different kinds of nebula takes `damage` twice, one outside any nebula
   takes nothing.
-- **Nebula reach** (`effectRadius`, every game). A nebula, ion storm or
-  utritium ball acts on craft within its `effectRadius` of its centre, taken
+- **Nebula reach** (`effectRadius`, every game). A nebula or ion
+  storm acts on craft within its `effectRadius` of its centre, taken
   as written with no lower or upper limit; no key anywhere in the ODF's parent
-  chain counts as `0`. An ion storm or ball with `0` reaches no craft. A nebula
+  chain counts as `0`. An ion storm with `0` reaches no craft. A utritium ball
+  acts only through its own weapons. A nebula
   acts on the map's grid cells whose centre lies within its radius, so with `0`
   it covers only a cell whose centre is exactly its own position. STA64 still
   draws such a nebula, at a size of its own.
@@ -147,6 +149,33 @@ Part of [ODF files](../). The key table is on that page.
   permanent. The timers count game time: they stop while the game is paused and
   follow the game speed. No other class reads `lifeTimer`: a pod or ship with
   only a `lifeTimer` stays (a Fleet Operations unit expires by `autoExpireTime`).
+- **Weapons of a utritium ball** (`u_ball_obj`, Armada II family). The ball
+  triggers its weapons by itself on every update, with no target, order, alert or
+  sight; only `shotDelay` and the special energy hold them back. Its energy
+  starts at `maxSpecialEnergy` and never comes back. Armada II and Fleet
+  Operations leave out weapons with `special = 1`; Roots fires those too, but no
+  `replaceweapon`. An `areacannon` or `areamissile` hits the nearest craft and
+  stations in its `range`, up to `maxTargets`, of the sides its `hitCondition`
+  names, the ball's own side included if you do not leave it out. It pays the
+  ordnance's `specialEnergyCost` and starts its `shotDelay` even with nobody in
+  reach. The ball does not fire in the update its `lifeTimer` ends in. A beam
+  (`phaser` ordnance) does its damage at the end of its own `lifeSpan` and ends
+  with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
+  flies on. What the ball destroys counts for its team. Its
+  own `damageValue` and `effectRadius` do nothing.
+- **Cannons of a utritium ball** (Fleet Operations 3.x, 4 and Roots). A
+  `cannonimp` with `usePrimaryTarget = 0` finds its own targets on the ball, by
+  the same keys as on a ship (`hitMode`, `baseTargets`, `hitCloaked`,
+  `hitInvalid`, `autoTargetClosest`, `targetLoop`). `hitMode = 0` takes only what
+  the ball's team sees, 1 to 6 ask no sight. With nobody to hit it pays nothing
+  and searches again on the next update, unless `alwaysDeductValues` is set. With
+  `usePrimaryTarget` at its default of 1 it does not fire on a ball, and neither
+  does a `cannon` or `launcher`: a ball has no primary target. In Roots a `cannonimp` whose ordnance
+  has a negative `specialEnergyCost` also finds moons, wrecks and other objects;
+  the ball gains the energy and the object takes no damage. **Not in STA64 yet:**
+  ordnance that makes an object or drives another special effect does nothing
+  when a ball fires it, and a weapon with `targetLocation` that waits for a
+  primary target does not shoot at a point.
 
 ## Station clearance in Armada II
 
@@ -245,7 +274,9 @@ cell's centre; the ghost, the clearance test and the finished station all use
 that point, for the player's and the computer's orders alike. Under the Roots
 profile the station goes to the cell's corner instead when the class's
 `freighterSize` is `0` (more exactly, when its lowest byte is zero, so `256`
-does the same). Orbital stations keep their orbit slot. Stock Armada II and
+does the same). Orbital stations keep their orbit slot;
+a planet in reach whose slot is free is all they need, whatever else stands
+there. Stock Armada II and
 Fleet Operations 3.x do not read the key.
 
 ```ini
@@ -341,7 +372,9 @@ rotationSpeed = 0.1   // slow tumble
 
 A **mine array** (`classLabel = "minearray"`, Armada II and Fleet Operations
 profiles) waits where it was built. When an enemy craft or station comes
-within `detectRange` of its edge, the mine chases it. Its acceleration is
+near, the mine chases it: when their squared distance is at most the product of
+the two class radii ([Firing reach](../combat/#firing-reach)), each with
+`detectRange` added. Its acceleration is
 `acceleration` divided by the distance left, plus `accelCont`, less `drag`
 times its own speed, so it gets faster as it closes in. On reaching the target
 it is gone, and its `selfDestruct` explosion goes off on the target over
@@ -429,7 +462,10 @@ opens for the entering craft and closes after the last one has left, over
 and stretch it near the centre. A craft in a queue holds its fire and cannot
 be steered until it is out; an order given meanwhile replaces the one it
 carried through and takes over on the far side. Fleet Operations runs the same gate code as
-Armada II, so a gate class behaves the same in both. Temporary transwarp gates
+Armada II, so a gate class behaves the same in both. Several ships sent
+onto a gate each fly there on their own, not in formation; each stops at a free
+spot of its own on the far side. Ships whose goal lies beyond the gate do not
+form up again there; each flies on by itself. Temporary transwarp gates
 still set a craft down beside their far end.
 
 In Armada II and Fleet Operations a gate's sound is heard while the player sees

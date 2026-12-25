@@ -29,6 +29,9 @@ pub(crate) mod random_map;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::local_player::LocalRace;
 use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TeamId};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
@@ -53,22 +56,6 @@ impl SkirmishCfg {
     }
 }
 
-/// The local player's race, once the match is built: what the HUD and the
-/// music are set from.
-#[derive(Resource, Debug, Clone, PartialEq, Eq)]
-pub struct LocalRace {
-    pub name: String,
-    pub interface: Option<String>,
-    pub interface_sprites: Option<String>,
-    /// The race ODF's `interfaceSpritesOverrideGlobal` (STA64 extension): its sprite table wins
-    /// over the global GUI sprite file.
-    pub sprites_override_global: bool,
-    /// The gameplay playlist (calm music), empty when the install names none.
-    pub music: Vec<String>,
-    /// The race ODF's in-game button sounds (`clickSound`, `rolloverSound` or their defaults);
-    /// `None` in Armada I, whose engine has no such keys, and for a race the install does not list.
-    pub button_sounds: Option<sta_content::RaceButtonSounds>,
-}
 
 /// The seats of a skirmish, and what was decided on the way.
 pub struct Seats {
@@ -242,7 +229,7 @@ pub struct GuiCandidates {
     layouts: Vec<(String, sta_content::GuiLayout)>,
 }
 
-fn gui_names(name: &str) -> Vec<String> {
+pub(crate) fn gui_names(name: &str) -> Vec<String> {
     let Some(stem) = name.get(..name.len().saturating_sub(4)).filter(|_| name.to_ascii_lowercase().ends_with(".cfg")) else {
         return vec![name.to_owned()];
     };
@@ -380,7 +367,7 @@ pub struct EndBanner;
 pub(crate) struct MatchOutcome<'w> {
     link: Option<Res<'w, SimLink>>,
     mission: Option<Res<'w, mission_host::MissionRun>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
 }
 
@@ -726,8 +713,12 @@ mod convert_e2e_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod ingame_menu_tests;
+#[cfg(test)]
 mod mission_tests;
 #[cfg(test)]
 mod net_match_tests;
+#[cfg(test)]
+mod save_menu_tests;
 #[cfg(test)]
 mod tests;

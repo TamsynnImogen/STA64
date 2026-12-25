@@ -49,12 +49,12 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use sta_content::Profile;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 use sta_sim::command::{Command, Order};
 use sta_sim::view::{Relation, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
 
+use super::rules::{Planner, Tuning};
 use super::strategic_map::AI_STEP_TICKS;
 use super::{OrderKey, Params, Role, SkirmishController, role_of};
 
@@ -187,7 +187,7 @@ impl SkirmishController {
 
     /// Whether the seat's posture runs: a skirmish seat of the Armada II family.
     fn posture_runs(&self) -> bool {
-        self.instant_action && self.cfg.content.profile().is_armada2()
+        self.instant_action && Planner::of(self.cfg.content.profile()) == Planner::Strategic
     }
 
     /// Load the plan file `name` into the seat, unless it was the last load.
@@ -257,7 +257,7 @@ impl SkirmishController {
         // `mine <= pct% of the mean`, and `mine < pct% of the mean`, exactly.
         let share_at_most = |pct: i128| scaled(mine, 100 * count) <= sum * pct;
         let share_below = |pct: i128| scaled(mine, 100 * count) < sum * pct;
-        let roots = self.cfg.content.profile() == Profile::Fo4;
+        let roots = Tuning::of(self.cfg.content.profile()) == Tuning::Roots;
         let now = view.clock;
         let (any, every) = if roots { (ROOTS_ALL_OUT_ANY, ROOTS_ALL_OUT_EVERY) } else { (ALL_OUT_ANY, ALL_OUT_EVERY) };
         if (now > any || (share_at_most(WEAK) && now > ALL_OUT_WEAK) || (share_at_most(BROKEN) && now > ALL_OUT_BROKEN))
@@ -343,7 +343,7 @@ impl SkirmishController {
         let seat = self.cfg.player;
         let Some(me) = view.player(seat) else { return };
         let db = std::sync::Arc::clone(&self.cfg.content);
-        let roots = db.profile() == Profile::Fo4;
+        let roots = Tuning::of(db.profile()) == Tuning::Roots;
         let own: Vec<EntityId> = view.units.iter().filter(|u| {
             u.owner == seat && !u.flags.contains(UnitFlags::DYING) && super::finished(u)
                 && db.unit(u.def).is_some_and(|def| {

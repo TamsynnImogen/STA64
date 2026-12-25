@@ -48,7 +48,7 @@ fn a_half_scale_scene_is_laid_over_the_output_under_a_full_resolution_ui_on_gpu(
         eprintln!("SKIP: set STA64_GPU_TESTS=1");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -87,7 +87,7 @@ fn a_half_scale_scene_is_laid_over_the_output_under_a_full_resolution_ui_on_gpu(
         eprintln!("SKIP: no render adapter available");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

@@ -232,7 +232,7 @@ A2FOSquadrons,lifeSupportHitPercent,modules/A2FOSquadrons/module.cpp#L155,65 66 
 A2FORefitMenus,LiveScene,modules/A2FORefitMenus/module.cpp#L446,79,No exact literal in non-test paths
 A2FORefitMenus,LoadingAnimation,modules/A2FORefitMenus/module.cpp#L479,79,No exact literal in non-test paths
 A2FORefitMenus,LoadingScreen,modules/A2FORefitMenus/module.cpp#L474,79,No exact literal in non-test paths
-A2FONebulaRenderer,logoFileNames,modules/A2FONebulaRenderer/module.cpp#L2056,24 25 26 27 28,crates/sta64/src/ui/hud/craft_names.rs
+A2FONebulaRenderer,logoFileNames,modules/A2FONebulaRenderer/module.cpp#L2056,24 25 26 27 28,crates/sta64_shared/src/shared/craft_names.rs
 A2FOResources,lotsCollectiveConnections,modules/A2FOResources/module.cpp#L123,51 52,No exact literal in non-test paths
 A2FOResources,lotsCredits,modules/A2FOResources/module.cpp#L122,51 52,No exact literal in non-test paths
 A1Compat,lotsCrew,modules/A1Compat/module.cpp#L552,6 7 8 9 10,"crates/sta_content/src/coverage.rs, crates/sta_content/src/race.rs"
@@ -305,9 +305,9 @@ A2FOCraftIdentity,photonTorpedoValueDisplayMode,modules/A2FOCraftIdentity/module
 A2FOCraftIdentity,photonTorpedoVerboseTooltip,modules/A2FOCraftIdentity/module.cpp#L286,35 39 48 70 71 72,No exact literal in non-test paths
 A2FOCraftIdentity,portShieldPos,modules/A2FOCraftIdentity/module.cpp#L251,35 39 48 70 71 72,No exact literal in non-test paths
 A2FODirectionalShields,portShieldStrength,modules/A2FODirectionalShields/module.cpp#L88,36 37 38 39,crates/sta_content/src/unit.rs
-A2FOCraftIdentity,possibleCaptainNames,modules/A2FOCraftIdentity/module.cpp#L98,35 39 48 70 71 72,crates/sta64/src/ui/hud/craft_names.rs
-A2FOCraftIdentity,possibleCraftNames,modules/A2FOCraftIdentity/module.cpp#L97,35 39 48 70 71 72,"crates/sta64/src/ui/hud/craft_names.rs, crates/sta_content/src/coverage.rs, crates/sta_content/src/unit.rs, crates/sta_odf/src/lib.rs"
-A2FOCraftIdentity,possibleCraftRegistry,modules/A2FOCraftIdentity/module.cpp#L99,35 39 48 70 71 72,crates/sta64/src/ui/hud/craft_names.rs
+A2FOCraftIdentity,possibleCaptainNames,modules/A2FOCraftIdentity/module.cpp#L98,35 39 48 70 71 72,crates/sta64_shared/src/shared/craft_names.rs
+A2FOCraftIdentity,possibleCraftNames,modules/A2FOCraftIdentity/module.cpp#L97,35 39 48 70 71 72,"crates/sta64_shared/src/shared/craft_names.rs, crates/sta_content/src/coverage.rs, crates/sta_content/src/unit.rs, crates/sta_odf/src/lib.rs"
+A2FOCraftIdentity,possibleCraftRegistry,modules/A2FOCraftIdentity/module.cpp#L99,35 39 48 70 71 72,crates/sta64_shared/src/shared/craft_names.rs
 A2FOEnergySystems,quantumTorpedoColor,modules/A2FOEnergySystems/module.cpp#L461,31 32 33 34 35,No exact literal in non-test paths
 A2FOCraftIdentity,quantumTorpedoColor,modules/A2FOCraftIdentity/module.cpp#L2702,35 39 48 70 71 72,No exact literal in non-test paths
 A2FOEnergySystems,quantumTorpedoCost,modules/A2FOEnergySystems/module.cpp#L175,31 32 33 34 35,crates/sta_content/src/coverage.rs
@@ -435,7 +435,7 @@ A2FOTurrets,turretReturnToRest,modules/A2FOTurrets/module.cpp#L636,47,crates/sta
 A2FOTurrets,turretYawMax,modules/A2FOTurrets/module.cpp#L622,47,crates/sta_content/src/odf.rs
 A2FOTurrets,turretYawMin,modules/A2FOTurrets/module.cpp#L620,47,crates/sta_content/src/odf.rs
 A2FOTurrets,turretYawRate,modules/A2FOTurrets/module.cpp#L628,47,crates/sta_content/src/odf.rs
-A2FOFeaturePack,unitName,modules/A2FOFeaturePack/buildyard_pseudo_technology.cpp#L2206,4 5 40 54 55 56,"crates/sta64/src/ui/admirals_log/report.rs, crates/sta64/src/ui/hud/craft_names.rs, crates/sta_content/src/coverage.rs, crates/sta_content/src/odf.rs, crates/sta_content/src/techtree/module_technology.rs, crates/sta_mission/src/api/roots_objects.rs, crates/sta_odf/src/cst/layout.rs, crates/sta_odf/src/lib.rs"
+A2FOFeaturePack,unitName,modules/A2FOFeaturePack/buildyard_pseudo_technology.cpp#L2206,4 5 40 54 55 56,"crates/sta64/src/ui/admirals_log/report.rs, crates/sta64_shared/src/shared/craft_names.rs, crates/sta_content/src/coverage.rs, crates/sta_content/src/odf.rs, crates/sta_content/src/techtree/module_technology.rs, crates/sta_mission/src/api/roots_objects.rs, crates/sta_odf/src/cst/layout.rs, crates/sta_odf/src/lib.rs"
 A1Compat,warpSpeed,modules/A1Compat/module.cpp#L4715,6 7 8 9 10,"crates/sta_content/src/a1_physics.rs, crates/sta_content/src/coverage.rs, crates/sta_content/src/unit.rs"
 A2FOCraftIdentity,weaponIconColor,modules/A2FOCraftIdentity/module.cpp#L310,35 39 48 70 71 72,"crates/sta64/src/game/mod.rs, crates/sta64/src/ui/hud/stock/weapon_icons.rs"
 A2FOCraftIdentity,weaponIconCriticalColor,modules/A2FOCraftIdentity/module.cpp#L312,35 39 48 70 71 72,crates/sta64/src/game/mod.rs

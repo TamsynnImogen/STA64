@@ -1,8 +1,12 @@
 use super::*;
 use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
 
+#[allow(clippy::duplicate_mod)] // Its two users end in two crates.
+#[path = "../layout_app.rs"]
+mod layout_app;
+
 fn layout_rig() -> (App, Entity) {
-    let mut app = crate::testsupport::ui_layout_app();
+    let mut app = layout_app::ui_layout_app();
     crate::app::configure_sets(&mut app);
     app.add_plugins(NoticePlugin);
 

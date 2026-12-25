@@ -14,11 +14,11 @@ use sta_sim::command::{Command, LocalRouter};
 use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, TickOutput, UnitView, WorldSource, WorldView};
 
 use crate::app::configure_sets;
-use crate::input::hover::HoveredUnit;
+use crate::shared::selection::HoveredUnit;
 use crate::render::overlays::{ModelBounds, OverlaysPlugin};
 use crate::render::units::{HullShare, SelectRadius, TeamColour};
 use crate::sim_link::{Selection, SimEntities, SimLink};
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 
 const SIZE: UVec2 = UVec2::new(1280, 720);
 const UNIT: EntityId = EntityId(1);
@@ -133,7 +133,7 @@ fn the_inner_pass_masks_the_ring_and_nothing_is_added_over_the_hull() {
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))
         .expect("a render adapter");
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: the bubble frame test needs a hardware adapter; found {}", adapter.name);
         return;
     }

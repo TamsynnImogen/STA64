@@ -47,12 +47,14 @@ fn aimed(allied: bool) -> impl Fn(&mut WeaponDef) {
     }
 }
 
-/// The (units, slot, target) of each special order of a press; panics on a pick.
+/// The (units, slot, target) of each special order of a press, without the word to the craft it leaves as they are;
+/// panics on a pick.
 fn orders(press: Option<SpecialHotkey>) -> Vec<(Vec<EntityId>, u8, Target)> {
     match press {
         None => Vec::new(),
-        Some(SpecialHotkey::Orders(orders)) => orders.into_iter().map(|(kind, _)| match kind {
-            CommandKind::Order(Order::Special { units, slot, target }) => (units, slot, target),
+        Some(SpecialHotkey::Orders(orders)) => orders.into_iter().filter_map(|(kind, _)| match kind {
+            CommandKind::Order(Order::Special { units, slot, target }) => Some((units, slot, target)),
+            CommandKind::Order(Order::SpecialPressed { .. }) => None,
             other => panic!("{other:?}"),
         }).collect(),
         Some(SpecialHotkey::Pick(mode)) => panic!("a pick of {mode:?}"),
@@ -213,5 +215,41 @@ fn a_specials_tooltip_names_the_technology_it_lacks() {
             let tip = super::model::special_tip(&f, &super::model::Act::Special(key));
             assert_eq!(tip, Some(StockTip::Special { hotkey: None, requirements: lacks }), "{profile:?}");
         }
+    }
+}
+
+/// Two given specials that ask for the same palette place: when the first leaves its craft, the second takes
+/// its place. An armed pick of the first ends, one of the second moves with its weapon. Before: both picks kept
+/// the place, so the first one aimed the other weapon.
+#[test]
+fn an_armed_special_pick_stays_with_its_weapon_when_a_given_one_leaves() {
+    let ships: [&[(&str, Option<&str>, i64)]; 2] =
+        [&[("hk_aimed_a", Some("hk_shot_a"), 2), ("hk_aimed_b", Some("hk_shot_b"), 2)], &[("hk_own", None, 3)]];
+    for profile in armada2() {
+        let with = |given: &[&str]| {
+            let mut f = feed(profile, &ships, &aimed(true));
+            f.selected = vec![EntityId(2)];
+            let db = f.content.clone().unwrap();
+            Arc::make_mut(&mut f.view).a1_specials.assimilated = given.iter().map(|w| (EntityId(2), db.key(w).unwrap())).collect();
+            f
+        };
+        let place = |f: &HudFeed, weapon: &str| {
+            let key = f.content.as_ref().unwrap().key(weapon).unwrap();
+            TargetMode::Special(palette_specials(f).iter().find(|s| s.weapon == key).unwrap().key)
+        };
+        let (both, later) = (with(&["hk_aimed_a", "hk_aimed_b"]), with(&["hk_aimed_b"]));
+        let (first, second) = (place(&both, "hk_aimed_a"), place(&both, "hk_aimed_b"));
+        assert_eq!(place(&later, "hk_aimed_b"), first, "{profile:?}: the second moves up");
+
+        let mut state = super::HudState::default();
+        state.aim(&both, first, false);
+        state.hold_aimed_weapon(&both);
+        assert_eq!(state.targeting, Some(first), "{profile:?}: both there");
+        state.hold_aimed_weapon(&later);
+        assert_eq!(state.targeting, None, "{profile:?}: its weapon is gone");
+
+        state.aim(&both, second, false);
+        state.hold_aimed_weapon(&later);
+        assert_eq!(state.targeting, Some(first), "{profile:?}: moved with its weapon");
     }
 }

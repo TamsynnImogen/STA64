@@ -26,6 +26,7 @@
 
 mod muzzle_flash;
 pub use muzzle_flash::MuzzleFlash;
+pub use ordnance_effect::OrdnanceEffect;
 
 use sta_core::Fixed;
 use sta_odf::Odf;
@@ -34,6 +35,7 @@ use crate::def::{A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, 
 use crate::odf::{numbered, stem, Reader};
 use crate::Warning;
 
+mod ordnance_effect;
 mod specials;
 
 use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher, regeneration_rate};
@@ -577,6 +579,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let class = ord_class.as_deref().filter(|c| !c.is_empty()).unwrap_or(&own).to_owned();
     let mut d = WeaponDef::new(name.trim().trim_end_matches(".odf"), &class, kind);
     d.class = ClassLabel::new(&class);
+    d.launcher = ClassLabel::new(&own);
     d.raw = std::sync::Arc::new(odf.clone());
     // The replacement weapon class exists in the Fleet Operations hooks only: Armada I and stock
     // Armada II have no such class and read none of its `replacement*` keys, so they are ignored on
@@ -605,7 +608,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
-    } else if !numbered_delays || matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+    } else if !numbered_delays || profile.is_fleet_ops4_family() {
         absent_delay
     } else {
         match numbered(odf, "shotdelay").first() {
@@ -795,6 +798,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.ignore_valid_as_target = None;
     }
     d.area_launcher = is_area_launcher(&own);
+    let max_targets = |r: &mut Reader| r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32);
+    if profile.is_armada2() && let (Some(ord), Some(class)) = (ordnance, ord_class.as_deref()) {
+        let ord_file = format!("{}.odf", odf.str("ordName").map(stem).unwrap_or_default());
+        // A special weapon's own reader warns of a bad value.
+        let mut heard = Vec::new();
+        let warnings = if d.base.special == Some(true) { &mut heard } else { &mut *r.warnings };
+        d.ordnance_effect = OrdnanceEffect::read(ord, class, &ord_file, warnings);
+    }
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
     // into its scanner (read from the executables, static).
@@ -812,9 +823,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
-            max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
+            max_targets: max_targets(&mut r),
             hit_condition: hit_condition(&mut r, &own),
         });
+    } else if profile.is_armada2() && d.area_launcher {
+        d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
@@ -886,7 +899,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         // Every engine runs the stock artillery class, the Fleet Operations builds included: their
         // hooks leave it alone (read from the executables and hooks, static). The hooks'
         // terrain-only cannon keeps its own rule; Native has no artillery class of its own yet.
-        let stock_artillery = profile != crate::Profile::Native && !d.fleet_policy.terrain_only
+        let stock_artillery = profile.is_original_game() && !d.fleet_policy.terrain_only
             && d.base.targets.location == Some(true) && d.base.special != Some(true);
         if class == "artillery" && (stock_artillery || d.fleet_policy.terrain_only) {
             // The native ArtilleryClass reads the shockwave name and radius from the ordnance (static).
@@ -2343,6 +2356,21 @@ mod look_tests {
             // A negative value is one the area cannon does not know; for the missile it is 0.
             assert_eq!(rule("areacannon", "hitCondition = -1\n", profile).1, Some((20, u32::MAX)), "{profile:?}");
             assert_eq!(rule("areamissile", "hitCondition = -1\n", profile).1, Some((20, 0)), "{profile:?}");
+        }
+    }
+
+    /// `class` is the ordnance's and `launcher` the weapon's own, so the two area launchers stay apart whatever they fire.
+    #[test]
+    fn a_weapon_keeps_its_launchers_class_beside_its_ordnances() {
+        let ordnance = sta_odf::resolve("bolt", &mut |_| Some("classLabel = \"phaser\"\n".to_owned())).unwrap();
+        for (class, missile) in [("areacannon", false), ("areamissile", true), ("cannon", false)] {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\n"))).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let read = |ordnance| weapon_def_for_profile("fixture", &launcher, ordnance, profile, false, &mut Vec::new()).0;
+                let w = read(Some(&ordnance));
+                assert_eq!((w.class.0.as_str(), w.launcher_in(&["cannon", class]), w.launcher_in(&["phaser"]), w.is_area_missile()), ("phaser", true, false, missile), "{profile:?}");
+                assert_eq!((read(None).class.0.as_str(), read(None).launcher.0.as_str()), (class, class), "{profile:?}: without ordnance");
+            }
         }
     }
 

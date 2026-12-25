@@ -5,7 +5,8 @@
 //! Searches visit cells by `(cost, index)`, so ties always break toward the
 //! lower index and every target computes the same field.
 
-use std::collections::VecDeque;
+mod openings;
+
 use std::sync::Arc;
 
 use sta_core::{Fixed, Vec3};
@@ -107,11 +108,20 @@ pub(crate) struct Spec {
 #[derive(Debug)]
 pub(crate) struct Grid {
     pub spec: Spec,
+    /// What each cell costs before the solids block theirs ([`Spec::open_costs`]): one list for
+    /// all the grids that differ only in the body radius or the solids.
+    open: Arc<[u32]>,
     /// Per cell, row-major (`z * width + x`).
     cost: Vec<u32>,
     component: Vec<u32>,
     /// Cells per component.
     sizes: Vec<u32>,
+    /// The blocked cells opened at a clear point off their centre, ascending; empty on a plain
+    /// grid ([`Grid::opened`]).
+    openings: Vec<openings::Opening>,
+    /// Per cell its place in `openings`, or [`NO_OPENING`](openings::NO_OPENING); empty on a plain
+    /// grid.
+    opening_at: Vec<u32>,
 }
 
 fn sq(v: i128) -> i128 {
@@ -246,14 +256,14 @@ impl Spec {
             .min(n as i64 - 1);
         (a, b)
     }
-}
 
-impl Grid {
-    pub(crate) fn build(spec: Spec) -> Grid {
-        let (w, h) = (spec.width as i64, spec.height as i64);
+    /// What each cell costs before the solids block theirs: open space, off the map and in the
+    /// hazards. The same for every body radius.
+    fn open_costs(&self) -> Arc<[u32]> {
+        let (w, h) = (self.width as i64, self.height as i64);
         let n = (w * h) as usize;
-        let mut base = vec![spec.default_cost; n];
-        if let Some(area) = spec.area {
+        let mut base = vec![self.default_cost; n];
+        if let Some(area) = self.area {
             let (lx, lz, hx, hz) = (
                 area.min.0.to_bits(),
                 area.min.1.to_bits(),
@@ -262,7 +272,7 @@ impl Grid {
             );
             for j in 0..h {
                 for i in 0..w {
-                    let (x, z) = spec.centre_bits(i, j);
+                    let (x, z) = self.centre_bits(i, j);
                     if x < lx || x > hx || z < lz || z > hz {
                         base[(j * w + i) as usize] = area.outside;
                     }
@@ -271,15 +281,15 @@ impl Grid {
         }
         // Hazards: the dearest one covering a cell sets its cost.
         let mut hazard = vec![None::<u32>; n];
-        for hz in spec.hazards.iter() {
+        for hz in self.hazards.iter() {
             let r = Spec::hazard_reach(hz);
             let (x0, z0, x1, z1) = extent(&hz.shape, r);
-            let (i0, i1) = spec.range(x0, x1, spec.origin.0, spec.width);
-            let (j0, j1) = spec.range(z0, z1, spec.origin.1, spec.height);
+            let (i0, i1) = self.range(x0, x1, self.origin.0, self.width);
+            let (j0, j1) = self.range(z0, z1, self.origin.1, self.height);
             let r2 = sq(r.to_bits() as i128);
             for j in j0..=j1 {
                 for i in i0..=i1 {
-                    let (x, z) = spec.centre_bits(i, j);
+                    let (x, z) = self.centre_bits(i, j);
                     let d2 = distance2(x, z, &hz.shape);
                     let inside = match hz.shape {
                         Solid::Sphere { .. } => d2 < r2,
@@ -296,7 +306,7 @@ impl Grid {
                 }
             }
         }
-        let mut cost: Vec<u32> = base
+        base
             .iter()
             .zip(&hazard)
             .map(|(&b, &hz)| match hz {
@@ -304,10 +314,33 @@ impl Grid {
                 Some(BLOCKED) => BLOCKED,
                 Some(_) if b == BLOCKED => BLOCKED,
                 // Off the map and in a nebula: the dearer.
-                Some(c) if b != spec.default_cost => b.max(c),
+                Some(c) if b != self.default_cost => b.max(c),
                 Some(c) => c,
             })
-            .collect();
+            .collect()
+    }
+
+    /// Whether `other` has the same [`Spec::open_costs`]: everything but the body and the solids.
+    fn same_open_costs(&self, other: &Spec) -> bool {
+        // Every field by name: a new one has to be judged here.
+        let Spec { origin, cell, width, height, default_cost, body: _, solids: _, hazards, area } = self;
+        (*origin, *cell, *width, *height, *default_cost) == (other.origin, other.cell, other.width, other.height, other.default_cost)
+            && *area == other.area
+            && *hazards == other.hazards
+    }
+}
+
+impl Grid {
+    #[cfg(test)]
+    pub(crate) fn build(spec: Spec) -> Grid {
+        Grid::build_beside(spec, [])
+    }
+
+    /// The grid of `spec`, taking the open costs from one of `others` that has the same.
+    pub(crate) fn build_beside<'a>(spec: Spec, others: impl IntoIterator<Item = &'a Grid>) -> Grid {
+        let w = spec.width as i64;
+        let open = others.into_iter().find(|o| o.spec.same_open_costs(&spec)).map_or_else(|| spec.open_costs(), |o| o.open.clone());
+        let mut cost = open.to_vec();
         for s in &spec.solids {
             let r = spec.reach(s);
             let (x0, z0, x1, z1) = shape_extent(s, r);
@@ -324,9 +357,12 @@ impl Grid {
         }
         let mut grid = Grid {
             spec,
+            component: vec![NO_COMPONENT; cost.len()],
+            open,
             cost,
-            component: vec![NO_COMPONENT; n],
             sizes: Vec::new(),
+            openings: Vec::new(),
+            opening_at: Vec::new(),
         };
         grid.label();
         grid
@@ -414,10 +450,10 @@ impl Grid {
         }
     }
 
-    /// The cell centre of `k` as a point at height `y`.
+    /// The point that stands for cell `k`, at height `y`: its centre, or an opened cell's point.
     pub(crate) fn centre(&self, k: u32, y: Fixed) -> Vec3 {
         let (i, j) = self.coords(k);
-        let (x, z) = self.spec.centre_bits(i, j);
+        let (x, z) = self.opening(k).map_or_else(|| self.spec.centre_bits(i, j), |o| o.point);
         Vec3 {
             x: Fixed::from_bits(x),
             y,
@@ -429,58 +465,76 @@ impl Grid {
         self.index(self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits()))
     }
 
-    /// The moves out of `k` that land in the grid, with their weights. A
-    /// diagonal move needs both cells beside it passable (no corner cutting).
+    /// The moves out of `k` that land in the grid, with their weights ([`Grid::linked`]).
     fn moves(&self, k: u32) -> impl Iterator<Item = (u32, u64)> + '_ {
         let (i, j) = self.coords(k);
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
-        MOVES.iter().filter_map(move |&(di, dj, diagonal)| {
+        MOVES.iter().enumerate().filter_map(move |(d, &(di, dj, diagonal))| {
             let (a, b) = (i + di, j + dj);
             if a < 0 || b < 0 || a >= w || b >= h {
                 return None;
             }
-            if diagonal && !(self.passable(self.index((a, j))) && self.passable(self.index((i, b))))
-            {
+            let m = self.index((a, b));
+            if !self.linked(k, (i, j), d, m) {
                 return None;
             }
             Some((
-                self.index((a, b)),
+                m,
                 if diagonal { DIAGONAL } else { ORTHOGONAL },
             ))
         })
     }
 
-    /// Connected components of passable cells, numbered in index order.
+    /// Connected components of passable cells, numbered in index order. A diagonal move needs
+    /// both cells beside it passable, so cells are connected through their sides: a run of
+    /// passable cells in a row joins the runs it touches in the row before.
     fn label(&mut self) {
-        let mut queue = VecDeque::new();
-        let mut sizes = Vec::new();
-        for start in 0..self.len() as u32 {
-            if !self.passable(start) || self.component[start as usize] != NO_COMPONENT {
-                continue;
+        /// The first run of the component `r` is in.
+        fn first(of: &mut [u32], mut r: u32) -> u32 {
+            while of[r as usize] != r {
+                of[r as usize] = of[of[r as usize] as usize];
+                r = of[r as usize];
             }
-            let label = sizes.len() as u32;
-            let mut size = 1u32;
-            self.component[start as usize] = label;
-            queue.push_back(start);
-            while let Some(k) = queue.pop_front() {
-                let mut found = [NO_COMPONENT; 8];
-                for (slot, (m, _)) in found.iter_mut().zip(self.moves(k)) {
-                    *slot = m;
-                }
-                for m in found {
-                    if m != NO_COMPONENT
-                        && self.cost[m as usize] != BLOCKED
-                        && self.component[m as usize] == NO_COMPONENT
-                    {
-                        self.component[m as usize] = label;
-                        size += 1;
-                        queue.push_back(m);
-                    }
-                }
-            }
-            sizes.push(size);
+            r
         }
-        self.sizes = sizes;
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut of: Vec<u32> = Vec::new();
+        let mut above = 0..0;
+        for (j, row) in self.cost.chunks(self.spec.width as usize).enumerate() {
+            let at = j * self.spec.width as usize;
+            let begin = runs.len();
+            let mut i = 0;
+            while i < row.len() {
+                let len = row[i..].iter().take_while(|&&c| c != BLOCKED).count();
+                if len > 0 {
+                    of.push(runs.len() as u32);
+                    runs.push(at + i..at + i + len);
+                }
+                i += len + 1;
+            }
+            // Both rows' runs ascend, so one walk along the two finds every pair that touches.
+            let (mut a, mut b) = (above.start, begin);
+            while a < above.end && b < runs.len() {
+                let (up, down) = (&runs[a], &runs[b]);
+                let up = up.start + row.len()..up.end + row.len();
+                if up.start < down.end && down.start < up.end {
+                    let (x, y) = (first(&mut of, a as u32), first(&mut of, b as u32));
+                    of[x.max(y) as usize] = x.min(y);
+                }
+                if up.end <= down.end { a += 1 } else { b += 1 }
+            }
+            above = begin..runs.len();
+        }
+        let mut label = vec![NO_COMPONENT; runs.len()];
+        for (r, run) in runs.iter().enumerate() {
+            let f = first(&mut of, r as u32) as usize;
+            if label[f] == NO_COMPONENT {
+                label[f] = self.sizes.len() as u32;
+                self.sizes.push(0);
+            }
+            self.sizes[label[f] as usize] += run.len() as u32;
+            self.component[run.clone()].fill(label[f]);
+        }
     }
 
     /// The passable cell nearest `p`: its own, else the nearest within three
@@ -588,30 +642,35 @@ impl Grid {
         let w = self.spec.width;
         let h = self.spec.height;
         loop {
-            let Some((d, n)) = heap.pop() else { return false };
-            if d > dist[n as usize] {
+            let Some((cost, n)) = heap.pop() else { return false };
+            if cost > dist[n as usize] {
                 continue;
             }
             let enter = self.enter(n);
             let (i, j) = (n % w, n / w);
             let open = |a: u32, b: u32| self.passable(b * w + a);
+            let plain = self.openings.is_empty();
             // A move m -> n is the reverse of n -> m here: the same cells
             // either way, so the corner rule reads the same.
-            for &(di, dj, diagonal) in &MOVES {
+            for (d, &(di, dj, diagonal)) in MOVES.iter().enumerate() {
                 let (a, b) = (i as i64 + di, j as i64 + dj);
                 if a < 0 || b < 0 || a >= w as i64 || b >= h as i64 {
                     continue;
                 }
                 let (a, b) = (a as u32, b as u32);
-                if diagonal && !(open(a, j) && open(i, b)) {
+                let m = b * w + a;
+                if plain {
+                    if diagonal && !(open(a, j) && open(i, b)) {
+                        continue;
+                    }
+                } else if !self.linked(n, (i64::from(i), i64::from(j)), d, m) {
                     continue;
                 }
-                let m = b * w + a;
                 if !self.passable(m) {
                     continue;
                 }
                 let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
-                let nd = d.saturating_add(step * enter).min(FAR - 1);
+                let nd = cost.saturating_add(step * enter).min(FAR - 1);
                 if nd < dist[m as usize] {
                     dist[m as usize] = nd;
                     heap.push(nd, m);
@@ -1050,7 +1109,7 @@ mod search_tests {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (s >> 33) as u32
         };
-        let cost = (0..w * h)
+        let cost: Vec<u32> = (0..w * h)
             .map(|_| match next() % 10 {
                 0 | 1 => BLOCKED,
                 2 => 1 + next() % 90000,
@@ -1059,7 +1118,7 @@ mod search_tests {
             })
             .collect();
         let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
-        let mut g = Grid { spec, cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new() };
+        let mut g = Grid { spec, open: cost.clone().into(), cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new(), openings: Vec::new(), opening_at: Vec::new() };
         g.label();
         g
     }
@@ -1157,5 +1216,78 @@ mod search_tests {
             let (x, z) = (v, v.wrapping_neg() / 3);
             assert_eq!((column.of(x), row.of(z)), g.spec.cell_of_bits(x, z), "step {step}: {x:#x}, {z:#x}");
         }
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    /// A map of `n` scattered boxes and spheres and a nebula, for a body of `body` units.
+    fn spec(n: u64, body: i32, nebula: u32) -> Spec {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ n;
+        let mut next = move |m: i32| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) % m as u64) as i32
+        };
+        let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+        let solids = (0..n)
+            .map(|k| {
+                let (x, z) = (next(2000), next(1500));
+                if k % 3 == 0 {
+                    Shape::Solid(Solid::Sphere { centre: at(x, z), radius: Fixed::from_int(20 + next(120)) })
+                } else {
+                    Shape::Solid(Solid::Box { min: at(x, z), max: at(x + 10 + next(600), z + 10 + next(40)) })
+                }
+            })
+            .collect();
+        let hazards = Hazards { shared: Arc::from([Hazard { shape: Solid::Sphere { centre: at(900, 700), radius: Fixed::from_int(300) }, cost: nebula }]), own: Vec::new() };
+        let area = Some(Area { min: (Fixed::from_int(60), Fixed::from_int(60)), max: (Fixed::from_int(1900), Fixed::from_int(1400)), outside: BLOCKED });
+        Spec { origin: (0, 0), cell: 50, width: 40, height: 30, default_cost: 100, body: Fixed::from_int(body), solids, hazards, area }
+    }
+
+    /// The components are those the search's own moves connect, numbered by their first cell.
+    #[test]
+    fn components_are_what_the_moves_connect() {
+        let mut several = 0;
+        for n in 0..60 {
+            let grid = Grid::build(spec(n, 5 + n as i32 % 40, 300));
+            let mut component = vec![NO_COMPONENT; grid.len()];
+            let mut sizes = Vec::new();
+            for start in 0..grid.len() as u32 {
+                if !grid.passable(start) || component[start as usize] != NO_COMPONENT {
+                    continue;
+                }
+                let label = sizes.len() as u32;
+                component[start as usize] = label;
+                let (mut open, mut size) = (vec![start], 0);
+                while let Some(k) = open.pop() {
+                    size += 1;
+                    for (m, _) in grid.moves(k) {
+                        if grid.passable(m) && component[m as usize] == NO_COMPONENT {
+                            component[m as usize] = label;
+                            open.push(m);
+                        }
+                    }
+                }
+                sizes.push(size);
+            }
+            assert_eq!((&grid.component, &grid.sizes), (&component, &sizes), "map {n}");
+            several += usize::from(sizes.len() > 3);
+        }
+        assert!(several > 10, "{several} maps in more than three parts");
+    }
+
+    /// A grid built beside others is the one built alone, and shares their open costs only when
+    /// they are its own.
+    #[test]
+    fn a_grid_beside_others_is_the_grid_alone() {
+        let first = Grid::build(spec(12, 10, 300));
+        let other_size = Grid::build_beside(spec(12, 45, 300), [&first]);
+        assert!(Arc::ptr_eq(&first.open, &other_size.open));
+        assert!(other_size.same_cells(&Grid::build(spec(12, 45, 300))) && !other_size.same_cells(&first));
+        let other_nebula = Grid::build_beside(spec(12, 45, 900), [&first, &other_size]);
+        assert!(!Arc::ptr_eq(&first.open, &other_nebula.open));
+        assert!(other_nebula.same_cells(&Grid::build(spec(12, 45, 900))) && !other_nebula.same_cells(&other_size));
     }
 }

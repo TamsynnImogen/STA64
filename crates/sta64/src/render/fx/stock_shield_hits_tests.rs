@@ -844,7 +844,8 @@ fn sector_depletion_stops_old_and_new_plain_hits_and_only_the_paired_collapse() 
         scene.events.push((10, "ShieldsDown: { id: 2, facing: 0 }".into()));
         let mut app = scene.app(Some(look));
         tick_to(&mut app, 11);
-        assert_eq!(down_count(&mut app) + shells(&mut app), 1, "{look:?} standalone down");
+        // The other sectors still hold charge: the lasting effect needs all of them empty.
+        assert_eq!((down_count(&mut app), shells(&mut app)), (0, usize::from(look == RenderProfile::Refit)), "{look:?} standalone down");
     }
 }
 
@@ -921,9 +922,49 @@ fn sector_rule_requires_a_matching_weapon_hit_and_keeps_an_unrelated_down_event(
         scene.sides = Some([[0, 100], [0, 100], [50, 100], [100, 100]]);
         let mut app = scene.app(Some(RenderProfile::Stock));
         tick_to(&mut app, 6);
+        assert_eq!(down_count(&mut app), 0, "two sectors hold charge");
+        scene.sides = Some([[0, 100]; 4]);
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 6);
         assert_eq!(down_count(&mut app), 1);
         assert_eq!(caps(&mut app).len(), usize::from(by == 71));
     }
+}
+
+/// The sectors of unit 2 all empty from tick 0, so its effect runs from the first view.
+fn emptied(authored: bool) -> Scene {
+    let mut scene = sector_scene(authored, false);
+    scene.sides = Some([[0, 100]; 4]);
+    scene
+}
+
+#[test]
+fn a_shot_at_an_empty_authored_sector_ends_the_running_effect_and_starts_none() {
+    // `by` 71 is a shooter that is gone: its hit goes to the whole charge.
+    for (authored, by, want) in [(true, 1, 0), (true, 71, 1), (false, 1, 1)] {
+        let mut scene = emptied(authored).hit(8, "w_torp", 0, 20).hit(12, "w_torp", 0, 20);
+        for (_, ev) in &mut scene.events {
+            *ev = ev.replace("by: 1", &format!("by: {by}"));
+        }
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 5);
+        assert_eq!(down_count(&mut app), 1, "authored {authored}: loaded with every sector empty");
+        for tick in [9, 13] {
+            tick_to(&mut app, tick);
+            assert_eq!(down_count(&mut app), want, "authored {authored}, by {by}, tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn an_effect_on_authored_sectors_ends_when_one_of_them_has_charge_again() {
+    let mut scene = emptied(true);
+    scene.pool_change = Some((10, [30, 100]));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 5);
+    assert_eq!(down_count(&mut app), 1);
+    tick_to(&mut app, 12);
+    assert_eq!(down_count(&mut app), 0);
 }
 
 #[test]
@@ -933,7 +974,7 @@ fn sector_stock_fallback_stops_its_ripple_when_a_full_sector_drains() {
     scene.pool_change = Some((8, [0, 100]));
     scene.events.push((8, "ShieldsDown: { id: 2, facing: 0 }".into()));
     let mut app = scene.app(Some(RenderProfile::Stock));
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<crate::render::textures::TextureCache>()
         .init_resource::<Assets<Image>>();
     tick_to(&mut app, 6);
@@ -1158,11 +1199,11 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
     }
 }
 
-/// Fleet Operations hooks: a torpedo with `damageMode` 1 that meets raised shields draws its cap though its damage goes
-/// to the hull or it does none; with the shields down where it lands, or under `ignoreShield`, none. Every other hit
-/// that the shield absorbed nothing of still draws none. Before: no cap for any of them.
+/// Armada II family: a torpedo that meets raised shields draws its cap though its damage goes to the hull or it does
+/// none, whatever its `damageMode` (Fleet Operations hooks); with the shields down where it lands, or under
+/// `ignoreShield`, none. Every other class whose hit the shield absorbed nothing of still draws none.
 #[test]
-fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
+fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
         let mut shot = weapon("w_hull", class, WeaponKind::Projectile, look("torpspr"));
         shot.base.ignore_shield = Some(ignore);
@@ -1186,7 +1227,9 @@ fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
         assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 30)), 1, "{profile:?}");
         assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: no damage at all");
         assert_eq!(count(scene(profile, "unitorpedo", 1, true).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: ignoreShield");
-        assert_eq!(count(scene(profile, "unitorpedo", 0, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another damage mode");
+        for mode in [0, 2] {
+            assert_eq!(count(scene(profile, "unitorpedo", mode, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: damageMode {mode}, no damage");
+        }
         assert_eq!(count(scene(profile, "somethingnew", 1, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another class");
         let down = |scene: Scene| Scene { pool: [0, 100], ..scene };
         assert_eq!(count(down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: shields down");
@@ -1196,8 +1239,11 @@ fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
         let after = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_torp", 20, 0).hit(10, "w_hull", 0, 30);
         assert_eq!(caps_at_once(&after), 1, "{profile:?}: after the emptying hit");
     }
-    // The key belongs to the hooks.
-    assert_eq!(count(scene(Profile::Sta2Classic, "photontorpedo", 1, false).hit(10, "w_hull", 0, 30)), 0);
+    // The engine's own torpedoes run the same routine; a special one often does no damage.
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(count(scene(profile, "polerontorpedo", 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}");
+        assert_eq!(count(scene(profile, "polerontorpedo", 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?}: ignoreShield");
+    }
 }
 
 /// The most caps `scene` shows at once.
@@ -1277,12 +1323,12 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
     use crate::render::textures::TextureCache;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>()
         .init_resource::<CapLoadState>();
-    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
+    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>));
     app.update();
     let assets = ShieldCapAssets { extras: default(), mesh: default(), texture: default(), flipbook: None, r_db: 4.0, smooth_ripple: false };
     app.insert_resource(assets);
@@ -1290,7 +1336,7 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
     app.update();
     assert!(app.world().get_resource::<ShieldCapAssets>().is_some() && app.world().resource::<CapLoadState>().tried, "nothing changed: kept");
     // Another game or mod is mounted: the old cap goes and the load may be tried again.
-    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().0 = sta_vfs::Vfs::default();
     app.update();
     assert!(app.world().get_resource::<ShieldCapAssets>().is_none());
     assert!(!app.world().resource::<CapLoadState>().tried, "a failed load is tried again after a change");
@@ -1330,7 +1376,7 @@ fn the_remaster_look_still_spawns_its_shield_shell_and_no_stock_cap_and_stock_th
 fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
     let scene = Scene::new(1).fire(4, "w_torp").hit(10, "w_torp", 20, 0);
     let mut app = scene.app(Some(RenderProfile::Stock));
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<crate::render::textures::TextureCache>()
         .init_resource::<Assets<Image>>();
     let mut saw_ripple = false;
@@ -1407,7 +1453,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the shield cap test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -1419,7 +1465,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }
@@ -1595,12 +1641,12 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
 // Install
 // ---------------------------------------------------------------------------------------------
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): the default shield-hit model resolves and loads, the radius of its
+/// With an install variable (docs/GATED_TESTS.md): the default shield-hit model resolves and loads, the radius of its
 /// database is positive and every vertex lies within it of the box centre, its texture is mounted and its
 /// flipbook is an animation of the sprite table. Skips without an install.
 #[test]
 fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_database_radius() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

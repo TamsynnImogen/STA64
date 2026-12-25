@@ -408,7 +408,7 @@ mod tests {
             .build()
             .unwrap();
         data.content = std::sync::Arc::new(db);
-        let theme = UiProfile::from_game(profile).theme();
+        let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
         let draft = SetupDraft::new(&data);
         let browse = Browse::default();
         let settings = Settings::default();
@@ -505,10 +505,10 @@ mod tests {
             let mut app = App::new();
             let mut data = ScreenData::fake();
             data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
-            app.insert_resource(data).init_resource::<graphics::GraphicsInfo>().add_systems(Update, super::super::read_graphics_info);
+            app.insert_resource(data).init_resource::<graphics::GraphicsInfo>().add_systems(Update, (super::super::offer_team_colors, super::super::read_graphics_info).chain());
             app.update();
             let info = app.world().resource::<graphics::GraphicsInfo>().clone();
-            let theme = UiProfile::from_game(profile).theme();
+            let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
             app.world_mut().commands().spawn(Node::default()).with_children(|p| graphics::body(p, &theme, &Settings::default(), &info, 900.0));
             app.world_mut().flush();
             let offered = app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == SettingKey::TeamColors).count();

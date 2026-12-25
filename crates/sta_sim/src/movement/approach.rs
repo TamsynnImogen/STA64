@@ -57,6 +57,7 @@ use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
+use crate::avoid::object_centre;
 use crate::kinematics::Plan;
 use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
@@ -441,6 +442,13 @@ impl Warp {
         }
     }
 
+    /// The ramp of `id` stands still for a tick.
+    pub(crate) fn hold_ramp(&mut self, id: EntityId) {
+        if let Some(ramp) = self.ramps.get_mut(id) {
+            ramp.start += 1;
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.on.remove(id);
         self.ramps.remove(id);
@@ -562,6 +570,17 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
         .max()
 }
 
+/// Whether `t` lies beyond weapons of `range` on `u`: the weapons' own reach under
+/// `fire_reach_radii`, else centre to centre on the map plane.
+pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        !crate::combat::weapons::in_fire_reach(db, u, t, range)
+    } else {
+        let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+        (dx * dx + dz * dz).sqrt() > range
+    }
+}
+
 /// The class key `canAttack` (default 1).
 pub(crate) fn class_may_attack(def: &UnitDef) -> bool {
     def.stats.can_attack.unwrap_or(true)
@@ -586,7 +605,7 @@ fn goal_gap() -> Fixed {
 }
 
 /// The engine's warp lead: drop out of warp when the goal is nearer than
-/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `k` the stretch factor ([`stretch`]; read
+/// `(vw + vi) / 2 + 2 (k - 1) vi / (vw - vi) R` with `R` the class radius and `k` the stretch factor ([`stretch`]; read
 /// from the executable, static).
 pub(crate) fn warp_lead(vw: Fixed, vi: Fixed, r: Fixed) -> Fixed {
     let k = stretch(vw, vi);
@@ -856,9 +875,11 @@ impl Sim {
             let Some(def) = db.unit(u.def) else { continue };
             // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
             let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
-            let r_own = def.radius;
-            let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
-            let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
+            // By the class radii about the objects' centres, as the weapons reach.
+            let r_own = def.class_radius();
+            let r_t = db.unit(t.def).map_or(Fixed::ZERO, UnitDef::class_radius);
+            let (u_at, t_at) = (object_centre(&db, u), object_centre(&db, t));
+            let (dx, dz) = (u_at.x - t_at.x, u_at.z - t_at.z);
             let centre = (dx * dx + dz * dz).sqrt();
             if self.directors_cut && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def) {
                 use crate::combat::ordnance_motion::{difference, length};
@@ -896,13 +917,7 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
-            // centre on the map plane.
-            let out_of_reach = if f.fire_reach_radii {
-                !crate::combat::weapons::within_3d(u.pos, t.pos, range + r_own + r_t)
-            } else {
-                centre > range
-            };
+            let out_of_reach = out_of_reach(&db, u, t, range);
             // Armada II family: a planet across the line from the attacker's centre to the target
             // keeps it closing, whatever the distance (read from the executable, static).
             let blocked = planets.block(u.pos, t.pos, t.id);
@@ -913,6 +928,14 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
+            // The stuck-order watch ends an attack without a target or on an own pick that gets no nearer (`watchdog`),
+            // but none whose guns reach the enemy from where the craft stands.
+            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
+            self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
+            // Nor is a craft stuck that others keep from the last bit of its way, once its guns reach the target.
+            if !(out_of_reach || blocked || missile.is_some()) {
+                self.watchdog.excuse(id, self.clock);
+            }
             let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
@@ -923,7 +946,8 @@ impl Sim {
             } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
-                Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
+                // A place for the craft's origin: less how far its shape's middle lies from there.
+                Some(Vec3 { x: t_at.x + ux * off - (u_at.x - u.pos.x), y: t.pos.y, z: t_at.z + uz * off - (u_at.z - u.pos.z) })
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
@@ -997,10 +1021,10 @@ impl Sim {
                     }
                     Some(match mode {
                         AttackMode::Cloverleaf if a2 => {
-                            cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                            cloverleaf_aim(u, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
                         }
                         AttackMode::Circle if a2 => keep_on_map(
-                            circle_aim(u, t.pos, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
+                            circle_aim(u, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
                             self.bounds,
                         ),
                         AttackMode::FlyBy if a2 => {
@@ -1008,7 +1032,7 @@ impl Sim {
                                 Some(run) if run.target == tid => *run,
                                 _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2) },
                             };
-                            let aim = flyby_aim(&mut run, u.pos, t.pos, flyby_radius(reach, r_t, r_own), reach.regular);
+                            let aim = flyby_aim(&mut run, u.pos, t_at, flyby_radius(reach, r_t, r_own), reach.regular);
                             self.flyby_runs.insert(id, run);
                             keep_on_map(aim, self.bounds)
                         }

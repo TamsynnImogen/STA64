@@ -13,10 +13,10 @@ use bevy::prelude::*;
 use sta_core::EntityId;
 use sta_sim::WorldView;
 
-use crate::game::mission_host::MissionRun;
+use crate::shared::run::MissionRunning;
 use crate::render::units::{FromView, TeamColour, UnitOwner};
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
-use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour};
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour};
 
 /// A root whose [`TeamColour`] is its race's, so it gets its team's back when the rule stops applying.
 #[derive(Component, Debug, Clone, Copy)]
@@ -55,7 +55,7 @@ pub(crate) fn apply(
     mut commands: Commands,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    mission: Option<Res<MissionRun>>,
+    mission: Option<Res<MissionRunning>>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<MapTeamColours>>,
     map: Res<SimEntities>,
@@ -126,10 +126,6 @@ mod tests {
         (ContentRes(Arc::new(db)), key)
     }
 
-    fn mission() -> MissionRun {
-        MissionRun { campaign: "c".into(), mission: 0, began: true, outcome: None, close_at: None, leaving: false, errors_seen: 0, blocked: None }
-    }
-
     fn colour(app: &App, e: Entity) -> Color {
         app.world().get::<TeamColour>(e).expect("a team colour").0
     }
@@ -150,7 +146,7 @@ mod tests {
         app.update();
         assert_eq!(colour(&app, raced), SEAT, "a skirmish keeps the team colour");
 
-        app.insert_resource(mission());
+        app.insert_resource(MissionRunning);
         app.update();
         assert_eq!(colour(&app, raced), Color::srgb(1.0, 0.5, 0.0), "the entry its race is looked up to");
         assert_eq!(colour(&app, plain), SEAT, "an object without a race keeps its team's");
@@ -171,7 +167,7 @@ mod tests {
         app.world_mut().resource_mut::<SimLink>().feed(Arc::new(view));
         app.update();
         assert_eq!(colour(&app, raced), Color::srgb(1.0, 0.5, 0.0));
-        app.world_mut().remove_resource::<MissionRun>();
+        app.world_mut().remove_resource::<MissionRunning>();
         app.update();
         assert_eq!(colour(&app, raced), SEAT, "the mission over, the team colour");
         assert!(app.world().get::<RaceColoured>(raced).is_none());

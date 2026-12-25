@@ -14,6 +14,7 @@
 //!   (1200 in the Armada II family, 800 in 3D in Armada I), else starts a new
 //!   cluster. A split places the groups across the mean bearing at intervals
 //!   of `FORMATION_SPACING * ceil(sqrt(n))`. Armada I starts at the clicked point.
+//!   An order onto a wormhole gate makes no group (`crate::wormholes`).
 //! - **Formations and slot assignment (G3).** When the content ships formation
 //!   files (`!db.formations().is_empty()`), slots are taken in file order from
 //!   the chosen formation (or [`BuiltIn::Sheet`] if no `.frm` matches). The
@@ -29,7 +30,8 @@
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
 //!   explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`) stay
 //!   valid and keep their SIM-02 layout on all content until UI-54 replaces
-//!   the HUD formations page.
+//!   the HUD formations page. Roots takes its scale from another per-class
+//!   value that is not identified; INTERIM: the Armada II rule.
 //! - **Leader (G2).** Armada II family: the member in the lowest-rank slot
 //!   taken (first in file order on a tie; STA64's tie-break).
 //! - **Move mode (G4).** Resolved from `Order::Move`'s `mode` or the content's
@@ -40,7 +42,13 @@
 //!   order, removed, transferred or dying leaves its group; the group's
 //!   minimum cruise and warp speeds are recomputed, and if the leader left,
 //!   the lowest-rank remaining member takes over without recomputing offsets
-//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
+//!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27). That is stock
+//!   Armada II's rule. Fleet Operations 3.2.7 and Roots choose a new leader
+//!   but do not give it the order, so the group probably stops there (static;
+//!   the Roots readme says the followers continue); Armada I's followers
+//!   probably stop (inferred).
+//! - **End of a move (G10).** `Sim::prune_groups`. Roots appears never to
+//!   dissolve a group (inferred); INTERIM: the Armada II rule.
 
 pub mod a1;
 pub mod formation_move;
@@ -56,7 +64,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{MoveMode, Order};
 use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
-use crate::world::{Entities, Fnv};
+use crate::world::{Entities, Fnv, Table};
 use crate::Sim;
 
 /// Minimum formation scale radius, world units (STA64's own interim floor on
@@ -216,6 +224,9 @@ pub struct Group {
     /// are paced by the group's warp minimum alone and leave warp each on its own (B1b), where
     /// a player's group keeps G7's leader-relative pace.
     pub script_fleet: bool,
+    /// The stretches of a group move flown in file past a solid (G5, the solids rule), from the
+    /// order on; empty when nothing stands in the way.
+    pub files: Vec<solids::Stretch>,
 }
 
 impl Group {
@@ -315,6 +326,9 @@ pub(crate) struct GroupsRec {
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
     groups: Vec<Group>,
+    /// The points on each craft's way that lie in a group move's file (ADR 0011 G5): kept by
+    /// craft, because one whose group dissolves still flies them (`Sim::leave_stalled_files`).
+    filed: Table<Vec<Vec3>>,
     warned_relative_to_ship: bool,
 }
 
@@ -467,6 +481,23 @@ impl Groups {
         }
     }
 
+    /// Move the point `from` of a file on the way of `id` to `to`.
+    pub(crate) fn move_file_point(&mut self, id: EntityId, from: Vec3, to: Vec3) {
+        for p in self.filed.get_mut(id).into_iter().flatten().filter(|p| (p.x, p.z) == (from.x, from.z)) {
+            *p = to;
+        }
+    }
+
+    /// The points on the way of `id` that lie in a file, for the map bounds to keep in.
+    pub(crate) fn file_points_mut(&mut self, id: EntityId) -> impl Iterator<Item = &mut Vec3> {
+        self.filed.get_mut(id).into_iter().flatten()
+    }
+
+    /// The points on each craft's way that lie in a file, ascending.
+    pub(crate) fn filed(&self) -> impl Iterator<Item = (EntityId, &[Vec3])> {
+        self.filed.iter().map(|(id, points)| (id, points.as_slice()))
+    }
+
     /// Move the solo point of follower `id` (ADR 0011 G6) to `to`, if it flies one.
     pub(crate) fn move_solo_target(&mut self, id: EntityId, to: Vec3) {
         if let Some(m) = self.groups.iter_mut().flat_map(|g| g.members.iter_mut()).find(|m| m.entity == id)
@@ -476,7 +507,18 @@ impl Groups {
         }
     }
 
+    /// `new` flies on along the waypoints of `old`: those in a file stay marked as such, so that it
+    /// can leave the file too (`Sim::leave_stalled_files`).
+    pub(crate) fn hand_on_file(&mut self, old: EntityId, new: EntityId) {
+        if let Some(points) = self.filed.get(old).cloned() {
+            self.filed.insert(new, points);
+        }
+    }
+
     pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
+        if let Some(points) = self.filed.remove(old) {
+            self.filed.insert(new, points);
+        }
         let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
         let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");
         group.members[index].entity = new;
@@ -500,7 +542,7 @@ impl Groups {
     }
 
     pub(crate) fn to_rec(&self) -> GroupsRec {
-        let Groups { groups: _ /* below */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
+        let Groups { groups: _ /* below */, filed: _ /* a record of its own */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
         GroupsRec {
             version: 2,
             groups: self.groups.clone(),
@@ -573,6 +615,7 @@ impl Groups {
                     min_cruise_speed: g.min_cruise_speed,
                     min_warp_speed: g.min_warp_speed,
                     script_fleet: false,
+                    files: Vec::new(),
                 })
                 .collect(),
         };
@@ -621,6 +664,9 @@ impl Groups {
             if g.min_cruise_speed < Fixed::ZERO || g.min_warp_speed < Fixed::ZERO {
                 return Err("negative group pace speed");
             }
+            if g.files.iter().any(|f| f.gap <= Fixed::ZERO) {
+                return Err("a file without room between its craft");
+            }
             if g.members.windows(2).any(|w| w[0].entity >= w[1].entity) {
                 return Err("group members out of order");
             }
@@ -643,10 +689,27 @@ impl Groups {
                 return Err("group leader is not a member");
             }
         }
-        Ok(Groups { groups: rec.groups, warned_relative_to_ship: false })
+        Ok(Groups { groups: rec.groups, filed: Table::default(), warned_relative_to_ship: false })
+    }
+
+    /// The points in files ([`Groups::filed`]) of a snapshot.
+    pub(crate) fn restore_filed(&mut self, rows: Vec<(EntityId, Vec<Vec3>)>, units: &Entities) -> Option<()> {
+        if rows.iter().any(|(id, points)| points.is_empty() || units.get(*id).is_none()) {
+            return None;
+        }
+        self.filed = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        for (id, points) in self.filed.iter() {
+            h.str("filed");
+            h.u64(u64::from(id.0));
+            h.u64(points.len() as u64);
+            for f in points.iter().flat_map(|p| [p.x, p.y, p.z]) {
+                h.fixed(f);
+            }
+        }
         if self.groups.is_empty() {
             return;
         }
@@ -684,6 +747,15 @@ impl Groups {
             }
             if g.script_fleet {
                 h.str("script-fleet");
+            }
+            if !g.files.is_empty() {
+                h.str("files");
+                h.u64(g.files.len() as u64);
+                for f in &g.files {
+                    for x in [f.from.x, f.from.y, f.from.z, f.to.x, f.to.y, f.to.z, f.gap] {
+                        h.fixed(x);
+                    }
+                }
             }
             h.u64(g.members.len() as u64);
             for m in &g.members {
@@ -1158,6 +1230,16 @@ impl Sim {
             self.leave_groups(&idle);
         }
 
+        // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
+        // owner is an ordinary point.
+        let gates = self.paired_gates();
+        let onto_gate = |sim: &Sim, dest: Vec3| {
+            ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+        };
+        if onto_gate(self, to) {
+            return ids.iter().map(|&id| (id, vec![to])).collect();
+        }
+
         let rules = self.group_rules();
         let resolved_mode = MoveMode::resolve(mode, &rules);
         let has_formations = self.content.as_deref().is_some_and(|db| !db.formations().is_empty());
@@ -1194,7 +1276,7 @@ impl Sim {
             // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
             // unspread move otherwise. Under Armada I (`Sta1Classic`), G3
             // uses a square grid of `ceil(sqrt(n))` cells aligned to map axes.
-            let gate_dest = self.is_gate_destination(cluster_dest);
+            let gate_dest = onto_gate(self, cluster_dest);
             let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
             let (formation_tag, members, leader) = if gate_dest {
                 // A group ordered onto a wormhole gate must target the gate's
@@ -1338,6 +1420,7 @@ impl Sim {
                 .iter()
                 .find(|m| m.entity == leader)
                 .map_or(Vec3::ZERO, |m| m.offset);
+            let mut files = Vec::new();
             if resolved_mode == MoveMode::Group && start_now {
                 let leader_dest = if has_offsets {
                     let rel = Vec3 {
@@ -1354,13 +1437,19 @@ impl Sim {
                 } else {
                     cluster_dest
                 };
-                targets.extend(self.group_move_routes(
+                let planned = self.group_move_routes(
                     &members,
                     leader,
                     leader_dest,
                     cluster_dest,
                     has_offsets,
-                ));
+                );
+                targets.extend(planned.routes);
+                files = planned.files;
+                for (id, points) in planned.filed {
+                    let points = points.into_iter().map(|p| self.clamp_move_goal(p)).collect();
+                    self.groups.filed.insert(id, points);
+                }
             } else {
                 for m in &members {
                     let target = if !has_offsets {
@@ -1394,6 +1483,7 @@ impl Sim {
                     min_cruise_speed: Fixed::ZERO,
                     min_warp_speed: Fixed::ZERO,
                     script_fleet: false,
+                    files,
                 };
                 group.recompute_pace(&self.units);
                 self.groups.groups.push(group);
@@ -1421,6 +1511,7 @@ impl Sim {
             Order::Formation { .. }
             | Order::Cloak { .. }
             | Order::Special { .. }
+            | Order::SpecialPressed { .. }
             | Order::Autonomy { .. }
             | Order::Rally { .. }
             | Order::Recrew { .. }
@@ -1507,6 +1598,10 @@ impl Sim {
     /// from the executable, static, not measured; Roots interim uses the
     /// Armada II rule). Empty or all-idle groups are also dropped.
     pub(crate) fn prune_groups(&mut self) {
+        let gone: Vec<EntityId> = self.groups.filed.iter().map(|(id, _)| id).filter(|&id| self.units.get(id).is_none()).collect();
+        for id in gone {
+            self.groups.filed.remove(id);
+        }
         if self.groups.is_empty() {
             return;
         }

@@ -36,6 +36,7 @@ fn content_with(profile: Profile, mine: MineArray, controller: Option<Controller
     let mut m = UnitDef::new("mine", "minearray");
     m.controller = controller;
     m.hull = f(50.0);
+    m.radius = f(20.0);
     m.mine_array = Some(mine);
     m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None });
     let mut ship = UnitDef::new("ship", "craft");
@@ -79,7 +80,7 @@ fn run(sim: &mut Sim, ticks: u32) {
 fn a_mine_with_nothing_in_range_stays_where_it_was_made() {
     let mut sim = world(Profile::Sta2Classic, keys());
     let mine = spawn(&mut sim, "mine", 0, at(0));
-    // The ship's edge is 101 from the mine: one past the detection range.
+    // Both radii are 20: the reach is 120, one short of the ship.
     spawn(&mut sim, "ship", 1, at(121));
     spawn(&mut sim, "ship", 0, at(30));
     run(&mut sim, 30);
@@ -160,6 +161,31 @@ fn a_mine_blast_kill_names_no_killer() {
     }
 }
 
+/// A mine notices a unit when their squared distance is at most the product of both class radii, each widened by
+/// `detectRange`; the hull circle has no part in it.
+#[test]
+fn a_mine_notices_by_the_product_of_the_widened_class_radii() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for hull in [5.0, 300.0] {
+            // The root of (30 + 100) * (80 + 100) is just under 153.
+            for (away, seen) in [(152, true), (154, false)] {
+                let base = content(profile, keys());
+                let mut b = ContentDb::builder().profile(profile).features(profile.features());
+                for mut u in base.units().cloned() {
+                    (u.radius, u.build_radius) = (f(hull), f(if u.odf == "mine" { 30.0 } else { 80.0 }));
+                    b = b.unit(u);
+                }
+                let mut sim = world_of(b.build().unwrap());
+                let mine = spawn(&mut sim, "mine", 0, at(0));
+                spawn(&mut sim, "ship", 1, at(away));
+                run(&mut sim, 1);
+                assert_eq!(matches!(sim.mine_arrays.rows()[0].1.mode, super::Mode::Chase(_)), seen, "{profile:?}, hull {hull}, {away} away");
+                assert!(sim.units.contains(mine));
+            }
+        }
+    }
+}
+
 /// A target that goes away sends the mine home at `returnSpeed`, slower within `slowdownDist`.
 #[test]
 fn without_a_target_the_mine_goes_home_and_slows_near_it() {
@@ -222,9 +248,13 @@ fn a_save_during_a_mine_blast_loads() {
     let mut sim = world(Profile::Sta2Classic, keys());
     let mine = spawn(&mut sim, "mine", 0, at(0));
     spawn(&mut sim, "ship", 1, at(110));
-    while sim.units.get(mine).is_some() {
+    for _ in 0..10 * TICK_HZ {
+        if sim.units.get(mine).is_none() {
+            break;
+        }
         sim.step(&[]);
     }
+    assert!(sim.units.get(mine).is_none(), "the mine never got there");
     assert!(sim.specials.a2.growing_blasts() > 0, "the blast is still growing");
     let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     for _ in 0..30 {

@@ -60,11 +60,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, FireArc, WeaponDef, WeaponKind};
+use sta_content::{ContentDb, FireArc, Profile, WeaponDef, WeaponKind};
 use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::{damage::Subsystems, pd::{Pd, PdRec}};
+use super::{damage::Subsystems, pd::{Pd, PdRec}, rules::{self, BeamRules, IdleFire, ShotDamage}};
 use crate::Rng;
 use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
@@ -83,7 +83,7 @@ mod reach;
 mod reload;
 mod save;
 
-use super::{a1_area_cannon, a1_beam, casualty, damage, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
+use super::{a1_area_cannon, a1_beam, casualty, damage, effect_objects, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
 use arcs::projectile_facing;
 use beams::beam_holds;
 use reload::{fleet_ops_cycle, scaled};
@@ -91,7 +91,8 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
-pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
+pub(super) use probes::random_point;
+pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
@@ -106,12 +107,15 @@ pub(crate) use reload::crew_delay_factor;
 /// Measured on stock A2 and Roots + STA2 Classic: a freighter and a
 /// construction ship do not take part in an attack order.
 pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
+    w.base.special != Some(true) && !crate::specials::is_special(w) && fires_ordnance(w)
+}
+
+/// [`attacks_units`] without the question whether the weapon is a special.
+pub(crate) fn fires_ordnance(w: &sta_content::WeaponDef) -> bool {
     let tool = matches!(w.class.0.as_str(), "minebm" | "tractor_bm");
     w.kind != WeaponKind::PointDefence
         && w.probe.is_none()
         && w.resupply_filter.is_none()
-        && w.base.special != Some(true)
-        && !crate::specials::is_special(w)
         && !tool
         && w.colonize.is_none()
         && w.colonize_beam.is_none()
@@ -152,7 +156,10 @@ pub fn can_attack(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// stock Armada II accepts the order and closes in (measured, #1766), so a game profile
 /// accepts it.
 pub(crate) fn class_refuses_attack_order(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    db.profile() == sta_content::Profile::Native && !crate::movement::approach::class_may_attack(def)
+    match db.profile() {
+        Profile::Native => !crate::movement::approach::class_may_attack(def),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
 }
 
 /// A hardpoint whose weapon [`attacks_units`].
@@ -169,8 +176,10 @@ pub fn armed(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// measured: Armada I, point defence and specials, which keep their rules).
 pub const START_HOLD_TICKS: u64 = 2 * TICK_HZ as u64;
 
+/// The team upgrade on a shot that lands: the shooter's, while it is in the world. An effect object has no hull and
+/// counts all the same (the engine asks for the object and its team only; read from the executables, static).
 pub(crate) fn ordnance_damage_multiplier(units: &Entities, upgrades: &ShipUpgrades, shooter: EntityId) -> Fixed {
-    units.get(shooter).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
+    units.get(shooter).filter(|u| (u.hull[0] > Fixed::ZERO || u.hull[1] <= Fixed::ZERO) && !u.flags.contains(UnitFlags::DYING))
         .map_or(Fixed::ONE, |u| upgrades.multiplier(u.owner, Effect::WeaponDamage))
 }
 
@@ -242,6 +251,10 @@ pub struct Weapons {
     /// Roots hook fighter whose carrier is at green or scouting, `fleet_ops4`). Ascending id. Set by
     /// the sim before each step; not state of its own.
     quiet: Vec<EntityId>,
+    /// Craft whose attack is one without a target, by the profiles of
+    /// [`super::rules::an_attack_outlives_its_target`]: the enemy they took is no ordered target, and is fired at only
+    /// while opportunity fire is allowed. Ascending id. Set by the sim before each step; not state of its own.
+    unordered: Vec<EntityId>,
     /// Craft that fire one weapon alone this tick, with that weapon (a missile controller whose
     /// detonator is a regular weapon, `orders::missile_detonator`). Ascending id. Set by the sim
     /// before each step; not state of its own.
@@ -387,6 +400,7 @@ impl Weapons {
             // Set anew by every tick before it reads them.
             held: _,
             quiet: _,
+            unordered: _,
             sole: _,
             attack_points: _,
             hidden: _,
@@ -470,6 +484,11 @@ impl Weapons {
         ids.sort_unstable();
         ids.dedup();
         self.quiet = ids;
+    }
+
+    /// The craft that attack without a target this tick, ascending (see the field).
+    pub(crate) fn set_unordered(&mut self, ids: Vec<EntityId>) {
+        self.unordered = ids;
     }
 
     pub(crate) fn fire_only(&mut self, rows: Vec<(EntityId, ContentKey)>) {

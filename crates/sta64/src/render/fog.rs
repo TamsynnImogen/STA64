@@ -61,8 +61,8 @@ use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
 use crate::render::units::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
-use crate::ui::radar_fog::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
-use crate::viewer::Mounted;
+use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
+use crate::shared::mounted::Mounted;
 
 /// World units per grid cell, unless the map is big enough to need [`MAX_CELLS`].
 pub const CELL: f32 = 128.0;
@@ -609,7 +609,7 @@ pub struct FogLayer {
 }
 
 /// The layers' art: `Gfog` and `Gshroud` of the mounted mod (decoded by
-/// `ui::radar_fog::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
+/// `fog_pattern::read_pattern`, the radar's loader), each a 1 x 1 texel of Fleet Ops'
 /// colour where the data has none. `size` is the textures' sides in texels.
 #[derive(Resource, Debug, Clone)]
 pub struct FogPatterns {
@@ -775,15 +775,15 @@ pub(crate) struct Memo {
 }
 
 type CameraFog<'w> = (
-    Option<Res<'w, crate::ui::presentation::CineractiveState>>,
-    Option<Res<'w, crate::input::camera_tactical::TacticalView>>,
+    Option<Res<'w, crate::shared::run::CineractiveState>>,
+    Option<Res<'w, crate::shared::camera::TacticalView>>,
     Option<ResMut<'w, FogMemory>>,
 );
 
 type MatchFog<'w> = (
-    Option<Res<'w, crate::game::net_match::NetGame>>,
-    Option<Res<'w, crate::game::flow::ActiveMatch>>,
-    Option<Res<'w, crate::editor::Editing>>,
+    Option<Res<'w, crate::shared::run::NetGameRunning>>,
+    Option<Res<'w, crate::shared::run::MatchFogLifted>>,
+    Option<Res<'w, crate::shared::run::EditorOpen>>,
 );
 
 /// Recompute the grid when the view, the player or the map changes; spawn the layers
@@ -804,14 +804,14 @@ pub(crate) fn update_fog(
     mut materials: ResMut<Assets<FogMaterial>>,
     mut layers: Query<(Entity, &FogLayer, &mut Visibility)>,
     reveal: Option<Res<crate::render::reveal::Reveal>>,
-    (net, active, editor): MatchFog<'_>,
+    (net, setup, editor): MatchFog<'_>,
     mut memo: Local<Memo>,
 ) {
     let Memo { seen, art_generation, memory, shown_reveal, shown_cutscene } = &mut *memo;
     let cutscene = cine.as_deref().is_some_and(|c| c.on);
     // The tactical camera draws no flat fog (rule: read from the executable, static; not measured).
     // Continue computing sight and explored cells for the map and radar.
-    let draw_fog = settings.fog && crate::input::camera_tactical::overview_active(tactical);
+    let draw_fog = settings.fog && crate::shared::camera::overview_active(tactical);
     let visibility = |layer| {
         let on = !cutscene && match layer {
             Layer::Fog => draw_fog,
@@ -833,7 +833,7 @@ pub(crate) fn update_fog(
     } else if editor.is_some() {
         (true, true)
     } else {
-        let (fog, shroud) = active.as_deref().map_or((false, false), |active| active.fog.lifted());
+        let (fog, shroud) = setup.as_deref().map_or((false, false), |s| (s.fog, s.shroud));
         (fog || reveal.as_deref().is_some_and(|r| r.fog), shroud || reveal.as_deref().is_some_and(|r| r.shroud))
     };
     let fresh = state.is_none() || *shown_reveal != Some(lifted) || *shown_cutscene != Some(cutscene) || *art_generation != Some(patterns.generation) || !seen.as_ref().is_some_and(|(v, p)| Arc::ptr_eq(v, curr) && *p == local.0);
@@ -1246,7 +1246,7 @@ mod tests {
         let Ok(vfs) = sta_vfs::Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else { return };
         let (img, size) = pattern_image(Some(&vfs), "Gshroud", [255, 0, 255]);
         assert_ne!(texel(&img), [255, 0, 255], "the fallback colour is not used when the mod has the texture");
-        let mean = crate::ui::radar_fog::mean_colour(img.data.as_ref().unwrap()).unwrap();
+        let mean = crate::render::fog_pattern::mean_colour(img.data.as_ref().unwrap()).unwrap();
         assert_eq!(mean, [30, 36, 50]);
         assert!(size.x >= 1.0 && size.y >= 1.0);
     }
@@ -1284,10 +1284,10 @@ mod tests {
     }
 
     // The real systems in their real order: the view and the cutscene start arrive in one frame,
-    // `update_fog` (Render) runs before `presentation::consume` (Ui) turns the state on.
+    // `update_fog` (Render) runs before the Ui set, where `ui::presentation` turns the state on (`cutscene` stands in).
     mod system {
         use super::*;
-        use crate::ui::presentation::{CineractiveState, PresentationPlugin};
+        use crate::shared::run::CineractiveState;
         use sta_sim::command::LocalRouter;
         use sta_sim::present::Presentation;
         use sta_sim::source::WorldSource;
@@ -1321,6 +1321,14 @@ mod tests {
             }
         }
 
+        fn cutscene(mut events: MessageReader<SimMsg>, mut cine: ResMut<CineractiveState>) {
+            for SimMsg(event) in events.read() {
+                if let SimEvent::Present(Presentation::Cineractive { on, skippable }) = *event {
+                    *cine = CineractiveState { on, skippable };
+                }
+            }
+        }
+
         struct Rig {
             app: App,
             next: Next,
@@ -1332,7 +1340,7 @@ mod tests {
                 let next: Next = Arc::default();
                 let first = Arc::new(view(vec![]));
                 let mut app = App::new();
-                app.add_plugins(MinimalPlugins).init_resource::<ButtonInput<KeyCode>>().add_plugins(PresentationPlugin);
+                app.add_plugins(MinimalPlugins).init_resource::<CineractiveState>().add_message::<SimMsg>();
                 crate::app::configure_sets(&mut app);
                 app.init_resource::<Assets<Image>>()
                     .init_resource::<Assets<Mesh>>()
@@ -1344,7 +1352,7 @@ mod tests {
                     .insert_resource(LocalPlayer(Some(PlayerId(1))))
                     .insert_resource(Feed(next.clone()))
                     .insert_resource(SimLink::new(Box::new(Scripted(next.clone(), first)), Box::new(LocalRouter::new()), PlayerId(1)))
-                    .add_systems(Update, (drive.in_set(GameSet::SimLink), (clear_shroud, update_fog).chain().in_set(GameSet::Render)));
+                    .add_systems(Update, (drive.in_set(GameSet::SimLink), (clear_shroud, update_fog).chain().in_set(GameSet::Render), cutscene.in_set(GameSet::Ui)));
                 Rig { app, next, tick: 0 }
             }
 
@@ -1405,13 +1413,13 @@ mod tests {
             let at = |x| Some(vec![unit(1, 1, x, 0)]);
             let mut rig = Rig::new();
             rig.frame(at(0), None); // The last play sight is still pending.
-            rig.app.world_mut().insert_resource(crate::editor::Editing::default());
+            rig.app.world_mut().insert_resource(crate::shared::run::EditorOpen);
             rig.frame(at(3000), None);
             let shown = &rig.app.world().resource::<FogState>().grid;
             assert_eq!(shown.counts(), (shown.w * shown.h, shown.w * shown.h), "3D and radar share the clear grid");
             assert!(shown.mask(Layer::Fog).iter().all(|&v| v == 0));
             assert!(shown.mask(Layer::Shroud).iter().all(|&v| v == 0));
-            rig.app.world_mut().remove_resource::<crate::editor::Editing>();
+            rig.app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
             rig.frame(at(-3000), None);
             assert!(rig.explored(0.0), "sight pending when play was paused survives editing");
             assert!(!rig.explored(3000.0) && !rig.seen(3000.0), "editor-only sight is forgotten");
@@ -1421,11 +1429,11 @@ mod tests {
         #[test]
         fn starting_in_editor_does_not_seed_play_exploration() {
             let mut rig = Rig::new();
-            rig.app.world_mut().insert_resource(crate::editor::Editing::default());
+            rig.app.world_mut().insert_resource(crate::shared::run::EditorOpen);
             rig.frame(Some(vec![unit(1, 1, 3000, 0)]), None);
             assert_eq!(rig.app.world().resource::<FogState>().grid.counts().0,
                 rig.app.world().resource::<FogState>().grid.w * rig.app.world().resource::<FogState>().grid.h);
-            rig.app.world_mut().remove_resource::<crate::editor::Editing>();
+            rig.app.world_mut().remove_resource::<crate::shared::run::EditorOpen>();
             rig.frame(Some(vec![unit(1, 1, 0, 0)]), None);
             assert!(!rig.explored(3000.0) && !rig.seen(3000.0));
             assert!(rig.seen(0.0));

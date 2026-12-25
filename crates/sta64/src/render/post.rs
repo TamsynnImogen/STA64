@@ -16,8 +16,7 @@ use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 
-use crate::frontend::loading::StillCamera;
-use crate::map::BackgroundCamera;
+use crate::shared::camera::{BackgroundCamera, StillCamera};
 
 /// Which anti-aliasing to run in place of MSAA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,12 +128,12 @@ impl Plugin for PostFxPlugin {
         if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<AutoExposurePlugin>() {
             app.add_plugins(AutoExposurePlugin);
         }
-        app.insert_resource(self.initial.clone()).add_systems(Update, (cycle_preset, apply).chain());
+        app.insert_resource(self.initial.clone()).add_systems(Update, (cycle_preset, apply.after_weak(crate::render::profile::ProfileKey)).chain());
     }
 }
 
 /// F8: off, bloom, cinematic, off...
-fn cycle_preset(keys: crate::input::input_map::FunctionKeys, mut fx: ResMut<PostFx>) {
+fn cycle_preset(keys: crate::shared::keys::FunctionKeys, mut fx: ResMut<PostFx>) {
     if keys.just_pressed(KeyCode::F8) {
         *fx = fx.next_preset();
         info!("post fx: {:?}", *fx);

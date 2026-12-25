@@ -56,6 +56,7 @@ use super::{Seats, local_race};
 use crate::app::{AppState, GameSet};
 use crate::frontend::lobby::{Multiplayer, NetGameReady, NetLaunch, NetMatch};
 use crate::frontend::screens::{Screen, StartGame};
+use crate::shared::run::NetGameRunning;
 use crate::sim_link::SimLink;
 use crate::ui::notices::{ChatMsg, Notice, Severity};
 
@@ -898,6 +899,14 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     }
 }
 
+/// The match runs over the network from here: its link, its peer, and [`NetGameRunning`], which tells the renderer.
+/// [`clear_net`] takes the last two away.
+pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
+    commands.insert_resource(link);
+    commands.insert_resource(game);
+    commands.insert_resource(NetGameRunning);
+}
+
 /// The match's resources go with it: the peer's connection closes when the last handle drops.
 pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Option<ResMut<NetStart>>) {
     if let Some(g) = game {
@@ -906,6 +915,7 @@ pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Opti
         s.control.leave();
     }
     commands.remove_resource::<NetGame>();
+    commands.remove_resource::<NetGameRunning>();
     if let Some(mut s) = start
         && let Some(nm) = s.0.take()
     {
@@ -927,9 +937,10 @@ impl Plugin for NetMatchPlugin {
             .add_systems(
                 Update,
                 (
-                    on_ready.run_if(in_state(AppState::FrontEnd)),
+                    // As `flow::on_start`.
+                    on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
-                    net_duties.run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
+                    net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

@@ -722,3 +722,60 @@ fn a_repaired_ship_leaves_straight_from_either_approach_and_after_restore() {
         }
     }
 }
+
+/// Armada II family: a ship is repaired at a yard whose outline lies off its origin, its class radius above and below
+/// the hull circle, whichever side it comes from, and the frame is laid out by both class radii.
+#[test]
+fn a_yard_with_an_offset_outline_repairs_a_ship_from_every_side() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for hull in [330, 120] {
+            let db = db_on(Some(profile), |u| match u.odf.as_str() {
+                "fx_yard" => {
+                    (u.radius, u.build_radius) = (Fixed::from_int(hull), Fixed::from_int(200));
+                    u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                        centre: Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::from_int(-60) },
+                        axes: Vec3::from_f32([90.0, 60.0, 200.0]),
+                    });
+                }
+                "fx_cruiser" => (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45)),
+                _ => {}
+            });
+            for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
+                let mut w = world(Arc::clone(&db), 1200);
+                let (ship, yard) = (w.ship, w.yard);
+                w.sim.units.get_mut(ship).unwrap().pos = v(1200 * x, 1200 * z);
+                w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+                assert!(!rejected(&w.order(vec![ship], Some(yard))));
+                let done = (0..120 * TICK_HZ).any(|_| {
+                    w.sim.step(&[]);
+                    w.whole(ship) && w.sim.repairs().yard_of(ship).is_none()
+                });
+                assert!(done, "{profile:?}, hull {hull}, from ({x}, {z}): at {:?}", w.sim.unit(ship).unwrap().pos.to_f32());
+            }
+            let w = world(Arc::clone(&db), 1200);
+            let y = w.sim.units.get(w.yard).unwrap();
+            let (bay, craft) = (db.unit(y.def).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+            // No node: the berth's origin is 1.5 class radii ahead, the exit 1.1 times both beyond it.
+            let frame = super::dock::DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).unwrap();
+            let exit = 200.0 * 1.5 + 245.0 * 1.1;
+            assert!((frame.exit.z.to_f32() - exit).abs() < 0.1 && frame.exit.x.to_f32().abs() < 0.1, "{profile:?}: {:?}", frame.exit.to_f32());
+        }
+    }
+}
+
+/// A ship on its way to a yard or under repair, or the yard, changes sides.
+#[test]
+fn a_ship_under_repair_or_its_yard_changes_sides() {
+    use crate::snapshot::hand_over::Scene;
+    for (what, gap) in [("on the way", 600), ("under repair", 20)] {
+        for profile in [None, Some(sta_content::Profile::Fo4)] {
+            let mut w = world(db_on(profile, |_| {}), gap);
+            let (ship, yard) = (w.ship, w.yard);
+            w.damage(ship);
+            assert!(!rejected(&w.order(vec![ship], Some(yard))));
+            let queued = |s: &Sim| s.repairs().yard_of(ship) == Some(yard);
+            Scene { what: &format!("{what}, {profile:?}"), units: &[ship, yard], state: &queued, ticks: [1, 60], after: 3 }.hand_over(w.sim);
+        }
+    }
+}

@@ -34,7 +34,7 @@ sources:
   - crates/sta_sim/src/repair/rules.rs
   - crates/sta_sim/src/repair/downed_shields.rs
   - crates/sta_sim/src/combat/boarding.rs
-  - crates/sta64/src/sim_link.rs
+  - crates/sta64_shared/src/sim_link.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
@@ -123,7 +123,8 @@ maximum hull and hull share otherwise), or when its crew share falls below
 reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
 `crewRetreatRatio`; not in missions, and not while the craft has a target it may
-fire at. Starbases and special-forces craft are skipped. With the shield
+fire at. The rules for attacking craft hold in missions too, for the mission's
+own computer sides. Starbases and special-forces craft are skipped. With the shield
 generator destroyed the shield or hull share always counts as too low; with the
 generator only switched off, by a weapon or a script, it counts as too low only
 if no shields were left at that moment.
@@ -200,10 +201,13 @@ normal `shieldRate`.
 
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
-sector runs out, its impact effect stops. A hit from a known attacker
-that empties a sector also suppresses the accompanying shields-down effect. An
-explosion ring's hit does neither.
-A separately triggered shield failure can still appear. Special weapon
+sector runs out, its impact effect stops.
+
+The shields-down effect needs every sector to be empty, and it ends when one has
+charge again. A shot from a known attacker that leaves its sector empty never
+starts it, and ends one that is running. So in an ordinary fight a ship with
+directional shields does not show it; it can appear after an explosion, on a
+loaded ship and on one crewed again. Special weapon
 models and an always-visible outline have their own lifetimes.
 
 ## Explosions and shockwaves
@@ -465,8 +469,10 @@ that wait again. A hit that leaves the pool above zero does not delay it.
 ## Firing reach
 
 In Armada II and Fleet Operations a weapon reaches a unit whose centre lies
-within its `range` plus the shooter's and the target's bounding radii, measured
-in 3D. The same reach decides whether an ordered special takes its target, and
+within its `range` plus the shooter's and the target's class radii, measured in
+3D. The class radius is the largest radius of the shield ellipsoid the engine
+fits to the model, `shieldPad` included, and the centre is the middle of that
+ellipsoid, not the model's origin. The same reach decides whether an ordered special takes its target, and
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
 
@@ -538,6 +544,22 @@ Range and arc are tested once for the weapon, from the ship's centre.
   are ready at once in STA64; the original makes them wait too.
   A ship that already has a weapon of the class named by `extraWeapon` does not
   get a second one.
+- A given `cannonimp` with target keys of its own (`usePrimaryTarget = 0`,
+  `baseTargets` and the rest) looks for its targets like a built-in one, and one
+  with numbered `shotDelay#` keys runs through them in Fleet Operations 4.0 and
+  Roots. Crew and upgrades change its reload as they do a built-in weapon's.
+  `targetLoop` does nothing on a given cannon in STA64 yet.
+- A given `areacannon` or `areamissile` without `special` goes off by itself
+  around the ship, by its `hitCondition` and `maxTargets`, each time its reload
+  has run and the ship can pay the shot. It needs no enemy and no order, only
+  the ship's weapons switched on (inferred, not measured).
+- A given `replaceweapon` with `replacementInstantPlayer`, `replacementInstantAI`
+  or `replacementInstantDerelict` starts by itself. `replacementInstantDelay`
+  counts from the hit, so it has to be shorter than `extraWeaponTime`. One with
+  a button can also be used by hand, once its first `shotDelay` wait has run;
+  both ways share its `concurrentChilds`. While a pause holds the ship, the
+  delay and `extraWeaponTime` both stand still. When the gift ends, its button, its timers and its `concurrentChilds` slots are gone; the units it
+  made stay.
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.
@@ -594,13 +616,27 @@ a guard, an automatic special or an attack order without a target:
 - A derelict. An attack order on it still fires, and a craft on search and
   destroy takes it. One race the original names is exempt and shoots derelicts
   too. Under Armada I rules only a computer player's craft picks derelicts.
-  An attack that is under way when its target loses its crew ends if a human
-  owns the attacker, ordered or not; a computer player's craft goes over to a
-  living enemy in reach and stays on the derelict while there is none. An
+  An attack that is under way when its target loses its crew lets go of it if a
+  human owns the attacker, ordered or not; a computer player's craft stays on the
+  derelict while no living enemy is in reach. An
   attack on search and destroy or by the exempt race goes on too. Under Armada I rules
   every such attack ends.
 - A unit inside a nebula with `hideContents` while the craft is outside, even
   when a friend in the nebula sees it.
+
+In every Armada II profile an attack outlives its target. When the target dies,
+loses its crew or changes sides, the craft goes over to the next enemy within
+`rangeScan` or the reach of its longest regular weapon, whichever is larger, and
+closes in on it. With none there, the attack ends. At green alert it always ends;
+at yellow the craft closes in but fires only after it has been hit. A craft with a
+queued move flies on instead. A computer player's craft still retreats to repair
+from such an attack. The attack also ends when the craft gets no nearer to its next
+enemy for a minute (STA64's own limit, so that no ship presses on against something
+it cannot pass); an enemy that gets away starts the minute again, a few times at most.
+The same limit holds for an enemy an idle craft picked itself. The craft then leaves
+that enemy out of its own picks until its guns reach it, the enemy moves away from
+its place or hits the craft, or the craft gets another order. Under Armada I and Native rules the attack ends with
+its target.
 
 The score:
 
@@ -615,7 +651,7 @@ The score:
   or moving craft holds its fire at such a unit. An attack order from a script
   or the AI without a target still takes the nearest such unit when nothing
   scores higher. Nearest counts from surface to surface (the centre distance
-  less both ships' bounding radii, height included), so a large station can be
+  less both ships' class radii, height included), so a large station can be
   nearer than a small ship whose centre is closer.
 
 The value is not clamped. `0` makes a unit the last choice among ordinary
@@ -843,17 +879,17 @@ point it aims at is kept on the map.
 
 - **Fly-by.** The first run starts where the craft is, passing the target on a
   side drawn at random, at the smaller of the craft's longest weapon range and
-  twice the two bounding radii. The craft runs on past the target by most of its
+  twice the two class radii. The craft runs on past the target by most of its
   longest regular (non-special) weapon range. When it comes close to the end of
   the run, the next one starts from there and passes on the other side. A new
   attack starts a new run.
 - **Circle.** The craft orbits the target at `cfgDOGFIGHT_RADIUS_MODIFIER`
-  (`RTS_CFG.h`) times the target's bounding radius, at most its longest weapon
+  (`RTS_CFG.h`) times the target's class radius, at most its longest weapon
   range (special weapons included). A craft whose regular weapons include one
   aimed at a point (`targetLocation`) keeps a minimum radius. It steers at the
   point `ANCHOR_PURSUIT_POINT_ANGLE` radians ahead of itself on the circle, at its
   own height or lower, so that the circle stays within weapon range.
-- **Cloverleaf.** Lobes sized by the target's bounding radius times
+- **Cloverleaf.** Lobes sized by the target's class radius times
   `cfgCLOVERLEAF_RADIUS_MODIFIER`, limited by the weapon range and the craft's
   `scanRange`, turning into a circle round the target near the map edge.
 
@@ -957,9 +993,16 @@ it enters the target's shield ellipsoid, in Armada I and in every Armada II
 game, Fleet Operations and Roots included; in Roots a positive `shieldScale` on
 the target makes that shield larger (see
 [Shields down and shield size](../../../graphics/effects/#shields-down-and-shield-size)).
-In the Fleet Operations profiles a torpedo with `damageMode = 1`, whose damage
-goes past the shields to the hull, still shows the shield hit there, even when it
-does no damage.
+In every Armada II game a torpedo that meets raised shields shows the shield hit
+there, even when it does no damage or its damage goes to the hull.
+
+In the Fleet Operations profiles the ordnance classes `unitorpedo` and `unibeam`
+also read `damageMode`:
+
+- `damageMode = 1`: all damage goes past the shields, which lose nothing.
+- `damageMode = 2`: only the shields take damage. What passes through them, and
+  what is more than they hold, is lost, so hull, systems and crew are never hurt.
+- Any other value, or no key: the shields take the damage first, as usual.
 
 ```ini title="mymod_bolt.odf"
 classLabel = "unitorpedo"

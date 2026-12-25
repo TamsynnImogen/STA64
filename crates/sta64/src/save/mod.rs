@@ -38,13 +38,14 @@ use sta_core::PlayerId;
 use sta_sim::replay::{ControlRec, Replay, SeatRec};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
-use crate::app::{AppState, GameSet};
+use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::screens::{ScreenData, StartGame};
 use crate::game::flow::{ActiveMatch, LeaveMatch};
 use crate::game::mission_host::{MissionHandle, MissionLaunch, MissionRun};
 use crate::map::MainCamera;
 use crate::render::fog::FogMemory;
 use crate::sim_link::{CommandQueue, Restored, Selection, SimLink};
+use crate::ui::i18n::tr;
 use crate::ui::notices::{Notice, Severity};
 use crate::viewer::{Mounted, Orbit};
 use container::{ClientState, GameKind, InFlight, MapId, MapSource, SaveError, SaveInfo};
@@ -201,7 +202,7 @@ pub(crate) struct Env<'w> {
     mission_launch: Option<Res<'w, MissionLaunch>>,
     mission_handle: Option<Res<'w, MissionHandle>>,
     campaigns: Option<Res<'w, crate::frontend::campaign::Campaigns>>,
-    editing: Option<Res<'w, crate::editor::Editing>>,
+    editing: Option<Res<'w, crate::shared::run::EditorOpen>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
     cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
     movies: Option<Res<'w, crate::media::Movies>>,
@@ -212,11 +213,32 @@ pub(crate) struct Env<'w> {
     facts: Option<Res<'w, MatchFacts>>,
 }
 
+/// What the list of saves is judged by: the world, and what the mounted install offers.
+#[derive(SystemParam)]
+pub(crate) struct ListEnv<'w> {
+    env: Env<'w>,
+    screen: Option<Res<'w, ScreenData>>,
+}
+
+impl ListEnv<'_> {
+    /// [`Env::header_refusal`] on the mounted install; without content no save loads.
+    pub(crate) fn header_refusal(&self, header: &container::Header, cache: &mut MapCache) -> Option<String> {
+        match self.screen.as_deref() {
+            Some(screen) => self.env.header_refusal(screen, header, cache),
+            None => Some(tr("no game content is loaded")),
+        }
+    }
+
+    pub(crate) fn dir(&self) -> Option<PathBuf> {
+        self.env.dir()
+    }
+}
+
 impl Env<'_> {
     /// Why this install cannot load a save with this header, judged as a load judges it
     /// ([`header_check`]) without reading the rest of the file (UI-56's list greys these out). `cache`
     /// keeps what was read of each map file, so a list reads and hashes a map once, not once per save.
-    pub(crate) fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
+    fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
         if let Some(e) = header.refusal(None) {
             return Some(e.to_string());
         }
@@ -883,12 +905,12 @@ impl Plugin for SavePlugin {
                 (
                     cache_facts,
                     // After the fog's update (Render): its memory is of the tick being saved.
-                    refresh_availability,
-                    save_match,
-                    request_load,
-                    begin_pending_load.run_if(in_state(AppState::FrontEnd)),
-                    expire_pending,
-                    finish_pending_load,
+                    refresh_availability.in_set(UiStep::SavePath),
+                    save_match.in_set(UiStep::SavePath),
+                    request_load.in_set(UiStep::SavePath),
+                    begin_pending_load.in_set(UiStep::SavePath).run_if(in_state(AppState::FrontEnd)),
+                    expire_pending.in_set(UiStep::SavePath),
+                    finish_pending_load.in_set(UiStep::SavePath),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

@@ -285,11 +285,13 @@ fn entering_the_front_end_stops_panel_movies_and_leaves_fullscreen_ones() {
     let queued = play(&mut app, "3000f", MovieTarget::Panel(h2), false);
     let full = play(&mut app, "3000f", MovieTarget::Fullscreen, true);
     run_until(&mut app, "playing", |a| !a.world().resource::<Movies>().panels.is_empty() && a.world().resource::<Movies>().fullscreen.is_some());
+    assert!(app.world().resource::<PanelMovie>().0, "the action view is told of the panel's movie");
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::FrontEnd);
     run_until(&mut app, "stopped", |a| finished(a).len() >= 2);
     let f = finished(&app);
     assert!(f.iter().all(|x| x.2 == MovieOutcome::Stopped && (x.0 == in_panel || x.0 == queued)), "{f:?}");
     assert!(!app.world().resource::<Movies>().panel_busy());
+    assert!(!app.world().resource::<PanelMovie>().0, "and of its end");
     assert!(app.world().resource::<Movies>().fullscreen.is_some(), "an intro-style fullscreen movie plays on");
     let _ = full;
 }
@@ -497,11 +499,11 @@ fn nointro_and_the_setting_queue_nothing() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, empty for none): the install's own intro
+/// With an install variable (docs/GATED_TESTS.md): the install's own intro
 /// sequence opens and its movies decode and play through the real player, on real Bink files.
 #[test]
 fn install_intro_sequence_plays() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let mod_name = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).expect("mount");

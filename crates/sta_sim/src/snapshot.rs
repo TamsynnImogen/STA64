@@ -198,7 +198,8 @@ pub const FORMAT_VERSION: u16 = DEV_FORMAT;
 /// The snapshot format of every development build until the first alpha (see
 /// [`FORMAT_VERSION`]): snapshots in it are told apart by their build fingerprint, not by number.
 pub const DEV_FORMAT: u16 = 128;
-/// The last numbered format, without the build fingerprint (still loads).
+/// The last numbered format, without the build fingerprint (still loads, but for a snapshot with
+/// stuck-order watch rows: their record has grown since, so it is refused as corrupt).
 pub const PRE_DEV_FORMAT: u16 = 127;
 const PRE_MINE_ARRAY_FORMAT: u16 = 126;
 const PRE_ATTITUDE_FORMAT: u16 = 125;
@@ -506,7 +507,8 @@ struct WarpRec {
     rows: Vec<(EntityId, Fixed)>,
 }
 
-/// Format 19, changed in 20: the stuck-order watch rows (`watchdog`).
+/// Format 19, changed in 20 and in the development format: the stuck-order watch rows
+/// (`watchdog`). Numbered snapshots that hold such rows no longer decode.
 #[derive(Serialize, Deserialize)]
 struct WatchRec {
     version: u8,
@@ -681,6 +683,12 @@ pub(crate) struct NextTickRec {
     miners: Vec<EntityId>,
     /// The craft inside a nebula whose entry voice was said, ascending.
     nebula_latch: Vec<EntityId>,
+    /// The attacks without a target or on an own pick that close in on an enemy (`watchdog`).
+    closing: Vec<(EntityId, crate::watchdog::Closing)>,
+    /// The enemies such attacks were ended on (`watchdog`).
+    given_up: crate::watchdog::GivenUpRec,
+    /// The enemies idle craft picked themselves and attack (`watchdog`).
+    own_picks: Vec<(EntityId, EntityId)>,
 }
 
 impl EntityRec {
@@ -840,7 +848,7 @@ impl Sim {
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
-            script_paused, held_orders, groups, dying, wormhole_links, region_states, wormhole_transit,
+            script_paused, held_orders, groups, dying, gone_objects, wormhole_links, region_states, wormhole_transit,
             belts, mine_arrays, script_objects, craft_systems, script_draw,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
@@ -1063,6 +1071,12 @@ impl Sim {
         out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
         // Appended in the development format: what a tick leaves for the next one.
         out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
+        // Appended in the development format: the teams of effect objects that are gone.
+        out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
+        // Appended in the development format: running shield charges.
+        out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the points of group moves' files on each craft's way.
+        out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1076,6 +1090,9 @@ impl Sim {
             first_waits: self.weapons.first_waits.clone(),
             miners: self.economy.announce.clone(),
             nebula_latch: self.nav.nebula_latch.clone(),
+            closing: self.watchdog.closing_rec(),
+            given_up: self.watchdog.given_up_rec(),
+            own_picks: self.watchdog.own_picks_rec(),
         }
     }
 
@@ -1921,6 +1938,25 @@ impl Sim {
         }
         // The game clock every timed record below is kept on (`Sim::clock`).
         let clock = b.tick.checked_sub(paused_for).ok_or_else(|| SnapshotError::Corrupt("paused longer than the match".into()))?;
+        // Appended in the development format: the teams of effect objects that are gone
+        // (`combat::effect_objects::GoneObjects`).
+        let (gone_objects, rest): (Vec<(EntityId, PlayerId)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        // Appended in the development format: running shield charges.
+        let (ordnance_rows, rest): (crate::specials::ordnance_effects::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        // Appended in the development format: the points of group moves' files on each craft's way.
+        let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -2065,13 +2101,14 @@ impl Sim {
         if format > PRE_GROUPS_FORMAT && !move_mode_rows.is_empty() {
             return Err(SnapshotError::Corrupt("format 60 carries move modes in the groups record".into()));
         }
-        let groups = match groups_rec {
+        let mut groups = match groups_rec {
             LoadedGroups::None => crate::group::Groups::default(),
             LoadedGroups::V1(rec) => crate::group::Groups::from_rec_v1(rec, &units, content.as_deref())
                 .map_err(|why| SnapshotError::Corrupt(why.into()))?,
             LoadedGroups::V2(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
                 .map_err(|why| SnapshotError::Corrupt(why.into()))?,
         };
+        groups.restore_filed(filed_rows, &units).ok_or_else(|| corrupt("points in a file"))?;
         {
             let v = attrs.view();
             // Production also gives research pods their builder's race.
@@ -2130,10 +2167,16 @@ impl Sim {
         }) {
             return Err(corrupt("autonomy entity"));
         }
-        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
+        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock || r.look.asked > clock || r.look.after > clock.saturating_add(crate::watchdog::LOOK_AGAIN)) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows).ok_or_else(|| corrupt("order watch rows"))?;
+        if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("closing watch rows"));
+        }
+        if next_tick.given_up.iter().map(|(id, _)| id).chain(next_tick.own_picks.iter().map(|(id, _)| id)).any(|id| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return Err(corrupt("given-up enemies or own picks"));
+        }
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up, next_tick.own_picks).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }
@@ -2161,12 +2204,12 @@ impl Sim {
             return Err(SnapshotError::Corrupt("attack warp entity is not a craft".into()));
         }
         // A ramp the rules cannot have made is refused: too long, a shift below zero or beyond
-        // what the craft's hull allows, or begun after this snapshot was taken.
-        let hull = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.radius);
-        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
+        // what the craft's class radius allows, or begun after this snapshot was taken.
+        let radius = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.class_radius());
+        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, radius(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
-        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| crate::combat::invalid_target::units_get_marked(db.profile())) {
             return Err(corrupt("invalid-target marks outside the Armada II family"));
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
@@ -2197,6 +2240,8 @@ impl Sim {
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
         specials.restore_probes(probe_rows, content.as_deref()).ok_or_else(|| corrupt("probe torpedoes"))?;
+        specials.ordnance = crate::specials::ordnance_effects::State::from_rows(ordnance_rows, content.as_deref())
+            .ok_or_else(|| corrupt("ordnance effects"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
@@ -2268,9 +2313,9 @@ impl Sim {
         if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
             return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
         }
-        // A craft in flight belongs to the neutral owner; the side it gets back is a seat.
+        // The side a craft in flight gets back is a seat. Its unit has no side, or the one a script gave it.
         let warp_ins = crate::warp_in::WarpIns::from_rows(warp_in_rows, |id, flight| {
-            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft && u.owner == crate::world::NEUTRAL)
+            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -2379,6 +2424,7 @@ impl Sim {
             held_orders,
             groups,
             dying,
+            gone_objects: Default::default(),
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             flyby_runs,
@@ -2412,6 +2458,8 @@ impl Sim {
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
+        sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
+            .ok_or_else(|| corrupt("gone effect objects"))?;
         sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;
@@ -2573,6 +2621,9 @@ mod transport_tests;
 #[cfg(test)]
 #[path = "snapshot/every_tick_tests.rs"]
 mod every_tick_tests;
+#[cfg(test)]
+#[path = "snapshot/hand_over.rs"]
+pub(crate) mod hand_over;
 #[cfg(test)]
 #[path = "snapshot/attrs_tests.rs"]
 mod attrs_tests;

@@ -24,19 +24,31 @@
 //!   definition's features lack `shield_zero_hold`: without the hold the pool is above zero on the next tick and the
 //!   effect would flicker for one frame (the narrowest reading; INTERIM, the original's rule for such profiles is
 //!   not established).
-//! - **Authored directional shields**: a resolved weapon that empties a sector
-//!   suppresses the paired collapse, as in A2FOExtensions. A separate disable
-//!   or a down event without that damage pair keeps the ordinary behaviour.
-//! - **One effect per craft**, started by the first `ShieldsDown` event for the craft and ended when none of its pools
-//!   is at zero (a craft under the hold has one pool in the original; a second simultaneous effect would add brightness
-//!   nobody measured). For a mod with directional pools this is INTERIM: what the original draws per pool is not
-//!   established. The effect is started by the event, never derived from the view alone: a pool can be at zero for
-//!   other reasons than the hold, and what the original draws then is not established.
+//! - **Authored directional shields** (read from A2FOExtensions' source and its installed library, static): the effect
+//!   belongs to the craft's whole charge. It starts only when every sector is empty, and ends as soon as one has
+//!   charge again. A shot that strikes a sector and leaves it empty starts nothing, whether the sector was empty before
+//!   or not, and ends an effect that runs: the extension stops the engine's effect after every such hit
+//!   ([`super::shield_sectors::struck`]). So it is left for blasts and shots whose shooter is gone, a loaded craft and
+//!   one crewed again.
+//! - **Start** (Armada II's rule, read from the executable, static; the Fleet Operations hooks leave it alone, read
+//!   from the hooks, static): the sim's `ShieldsDown` event; any hit that does damage to a craft whose shields are at
+//!   zero while no effect runs, a weapon that ignores shields included; and three states with all pools at zero: a
+//!   craft in the game's first view (a loaded save, a map's stored craft), a craft created with empty shields, a craft
+//!   that stops being derelict. Never for a cloaked or derelict craft ([`may_start`]). A pool a nebula, a cloak or a
+//!   transporter holds at zero starts nothing by itself, except in the first view, so the effect is not derived from
+//!   the pools alone. Shields a special weapon has switched off are not empty: the view shows them at zero, the
+//!   original keeps their charge, and only the event starts an effect then ([`switched_off`]).
+//! - **End**: when no pool is at zero, or when the craft becomes derelict (read from the executable, static).
+//! - **One effect per craft** (a craft under the hold has one pool in the original; a second simultaneous effect
+//!   would add brightness nobody measured). For a mod with directional pools this is INTERIM: what the original draws
+//!   per pool is not established.
 //! - **A Shield Disruptor's disable** (Armada I, `Effect::SpecialWeapons`): the same bands for the whole disable, from
 //!   the view's status row, whatever the features (measured: the original shows this model, untimed, until the shields
 //!   return). The effect then ends when the row is gone and no pool is at zero.
 //! - **Spin**: the model's channels, step-keyed and evenly spaced over their period (read from data); the sense as
 //!   the original draws it (measured); run on the game clock (INTERIM: the clock the original spins on is not stated).
+//!   A band may have a size channel as well, as the Fleet Operations model's do (read from data): it multiplies the
+//!   pose of the other, STA64's rule for every model ([`node_channels`]; INTERIM: not measured on the bands).
 //! - **Flipbook**: the animation the model names for each band with its own time offset (read from data; the
 //!   evaluator the shots use; not measured for these bands: INTERIM).
 //! - **Colour and blend**: unlit, texel times [`GAIN`] times white (a product of stored numbers except in
@@ -55,15 +67,17 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
+use sta_sim::combat::damage::SystemView;
 use sta_sim::specials::StatusKind;
-use sta_sim::{EntityId, Fixed, SimEvent};
-use std::collections::{BTreeSet, HashMap};
+use sta_sim::view::UnitFlags;
+use sta_sim::{EntityId, Fixed, SimEvent, UnitView};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
 use super::stock_shots::{ShotParams, StockShotMaterial, StockShots, shield_tint_style};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use crate::render::model_scene::to_bevy;
+use crate::render::model_scene::{NodeAnim, node_channels, to_bevy};
 use crate::render::profile::ProfileEffects;
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
@@ -87,7 +101,7 @@ const FLEET_OPS_DOWN_KEY: &str = "ShieldDown";
 /// Operations hook, `None` (the default, [`default_model`]) otherwise or without the key.
 pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Option<String> {
     profile.has_fo_hook().then_some(())?;
-    let name = def.raw.str(FLEET_OPS_DOWN_KEY)?.trim();
+    let name = def.raw.quoted(FLEET_OPS_DOWN_KEY)?.trim();
     (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
 }
 
@@ -102,8 +116,8 @@ pub struct BandGeometry {
     /// The node's own transform in render space without its channel, and its parent's.
     pub parent: Transform,
     pub local: Transform,
-    /// The channel: its period in seconds and the keyed transforms (render space), step-keyed.
-    pub keys: Option<(f32, Vec<Transform>)>,
+    /// The node's channels (render space), step-keyed: its movement, its size or both.
+    pub keys: Option<NodeAnim>,
     /// The flipbook: the animation's id and its time offset.
     pub flipbook: Option<(String, f32)>,
 }
@@ -113,9 +127,10 @@ pub struct BandsGeometry {
     pub r_db: f32,
 }
 
-/// The bands of `model`: every mesh node, its channel and its flipbook.
+/// The bands of `model`: every mesh node, its channels and its flipbook.
 pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
     let r_db = database_radius(model).filter(|r| *r > 0.0)?;
+    let channels = node_channels(model);
     let mut bands = Vec::new();
     for n in &model.nodes {
         let NodeKind::Mesh(m) = &n.kind else { continue };
@@ -154,14 +169,7 @@ pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count])
             .with_inserted_indices(Indices::U32(idx));
         let parent = n.parent.map_or(Transform::IDENTITY, |p| to_bevy(&model.model_transform(p)));
-        let keys = model
-            .channels
-            .iter()
-            .find(|c| c.node.eq_ignore_ascii_case(&n.name))
-            .and_then(|c| match &c.keys {
-                sta_assets::model::Keys::Matrix(k) if k.len() > 1 && c.period > 0.0 => Some((c.period, k.iter().map(to_bevy).collect())),
-                _ => None,
-            });
+        let keys = channels.get(&n.name.to_ascii_lowercase()).and_then(|c| c.track(to_bevy(&n.transform), 1.0)).map(|(track, _)| track);
         let flipbook = model.flipbooks.iter().find(|(node, _, _)| node.eq_ignore_ascii_case(&n.name)).map(|(_, a, o)| (a.clone(), *o));
         bands.push(BandGeometry { name: n.name.clone(), mesh, texture, parent, local: to_bevy(&n.transform), keys, flipbook });
     }
@@ -170,14 +178,8 @@ pub fn band_geometry(model: &Model) -> Option<BandsGeometry> {
 
 /// A band's transform at game time `t` seconds: its parent's, then its own, or the channel's key (step-keyed, the keys
 /// evenly spaced over the period, looping).
-pub fn band_transform(parent: &Transform, local: &Transform, keys: Option<&(f32, Vec<Transform>)>, t: f32) -> Transform {
-    let own = match keys {
-        Some((period, k)) => {
-            let phase = (t % period) / period;
-            k[((phase * k.len() as f32) as usize).min(k.len() - 1)]
-        }
-        None => *local,
-    };
+pub fn band_transform(parent: &Transform, local: &Transform, keys: Option<&NodeAnim>, t: f32) -> Transform {
+    let own = keys.map_or(*local, |k| k.loop_at(t));
     Transform::from_matrix(parent.to_matrix() * own.to_matrix())
 }
 
@@ -194,7 +196,7 @@ pub struct BandAsset {
     pub material: Handle<StockShotMaterial>,
     pub parent: Transform,
     pub local: Transform,
-    pub keys: Option<(f32, Vec<Transform>)>,
+    pub keys: Option<NodeAnim>,
     pub flipbook: Option<(String, f32)>,
 }
 
@@ -245,8 +247,83 @@ fn any_pool_down(pools: &[[Fixed; 2]; 4]) -> bool {
     pools.iter().any(|p| p[1] > Fixed::ZERO && p[0] <= Fixed::ZERO)
 }
 
-/// Start the effect of a craft's first `ShieldsDown` event; end it when none of the craft's pools is at zero, the unit is gone,
-/// or the Stock look is off.
+/// Whether the craft's shields are down as the effect understands it: all of them with authored sectors, else any.
+fn down(content: &sta_content::ContentDb, unit: &UnitView) -> bool {
+    match content.unit(unit.def).and_then(|def| super::shield_sectors::sectors(content, def)) {
+        Some(_) => all_pools_down(&unit.shields),
+        None => any_pool_down(&unit.shields),
+    }
+}
+
+/// Whether the craft has shields and every pool is at zero; a side without a pool does not count. A craft without
+/// directional shields shows its one pool four times.
+fn all_pools_down(pools: &[[Fixed; 2]; 4]) -> bool {
+    any_pool_down(pools) && pools.iter().all(|p| p[0] <= Fixed::ZERO)
+}
+
+/// Whether the craft's shield generator is off without being destroyed (a special weapon's disable): the view then
+/// shows charged shields at zero as well. INTERIM: it cannot tell them from shields that are empty too, nor see a disable
+/// on a generator that is destroyed.
+fn switched_off(systems: &[SystemView], id: EntityId) -> bool {
+    const GENERATOR: usize = 2;
+    systems.iter().any(|s| s.entity == id && !s.on[GENERATOR] && s.health[GENERATOR] > Fixed::ZERO)
+}
+
+/// Whether the craft is derelict: its crew is under one.
+fn derelict(unit: &UnitView) -> bool {
+    unit.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO)
+}
+
+/// Whether an effect may start on the craft now. A dying craft shows no shield drawing (the explosion plays on the bare
+/// hull).
+fn may_start(unit: &UnitView) -> bool {
+    !unit.flags.contains(UnitFlags::DYING) && !unit.flags.contains(UnitFlags::CLOAKED) && !derelict(unit)
+}
+
+/// The crafts of the last view looked at, with whether each was derelict: what tells a new craft and the end of a
+/// derelict state.
+#[derive(Default)]
+pub(super) struct Seen {
+    game: Option<u64>,
+    tick: u64,
+    derelict: BTreeMap<EntityId, bool>,
+}
+
+impl Seen {
+    /// Look at a new view: the crafts whose state starts the effect without an event, each with its first pool.
+    fn starts(&mut self, link: &SimLink, content: &sta_content::ContentDb) -> Vec<(EntityId, u8)> {
+        let view = link.curr();
+        let first = self.game != Some(link.game());
+        if !first && self.tick == view.tick {
+            return Vec::new();
+        }
+        let mut starts = Vec::new();
+        let mut now = BTreeMap::new();
+        // A building site is a new craft when it is finished.
+        for u in view.units.iter().filter(|u| !u.flags.contains(UnitFlags::BUILDING)) {
+            let was_derelict = self.derelict.get(&u.id).filter(|_| !first).copied();
+            // The sim switches a re-crewed craft's generator on in its next step: until then it counts as derelict.
+            let is_derelict = derelict(u) || was_derelict == Some(true) && switched_off(link.systems(), u.id);
+            now.insert(u.id, is_derelict);
+            // The first tick may already hold a craft's shields down for another reason, so the view before it counts.
+            let empty = match link.prev().unit(u.id).filter(|_| first) {
+                Some(before) => all_pools_down(&before.shields),
+                None => match was_derelict {
+                    Some(was) => was && !is_derelict,
+                    None => content.unit(u.def).and_then(|d| d.initial_shields).is_some_and(|s| s <= Fixed::ZERO),
+                },
+            };
+            if let Some(pool) = u.shields.iter().position(|p| p[1] > Fixed::ZERO).filter(|_| empty && all_pools_down(&u.shields) && !switched_off(link.systems(), u.id)) {
+                starts.push((u.id, pool as u8));
+            }
+        }
+        *self = Seen { game: Some(link.game()), tick: view.tick, derelict: now };
+        starts
+    }
+}
+
+/// Start and end the effects by the rules of the module's head; end one as well when its unit is gone or the Stock look
+/// is off.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
     mut cmds: Commands,
@@ -254,49 +331,72 @@ pub(super) fn track(
     link: Res<SimLink>,
     content: Res<ContentRes>,
     ctx: StockShots,
-    mut live: Query<(Entity, &mut ShieldsDown)>,
+    mut seen: Local<Seen>,
+    live: Query<(Entity, &ShieldsDown)>,
 ) {
     let stock = ctx.shield_hits_stock();
     // Units whose shields a Shield Disruptor holds off (Armada I).
     let disabled = if ctx.special_weapons_stock() { super::stock_bubbles::units_with(&link.curr().a1_specials.statuses, StatusKind::ShieldsDisabled) } else { BTreeSet::new() };
     let mut have: BTreeSet<EntityId> = BTreeSet::new();
-    for (e, s) in &mut live {
+    for (e, s) in &live {
         match link.curr().unit(s.unit) {
-            Some(u) if stock && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && (any_pool_down(&u.shields) || disabled.contains(&s.unit)) => {
+            Some(u) if stock && !u.flags.contains(UnitFlags::DYING) && (down(&content.0, u) && !derelict(u) || disabled.contains(&s.unit)) => {
                 have.insert(s.unit);
             }
             _ => cmds.entity(e).try_despawn(),
         }
     }
-    let mut last = None;
+    // The crafts to start an effect on, each with the pool that must be at zero.
+    let mut starts: Vec<(EntityId, u8)> = seen.starts(&link, &content.0);
+    let mut struck = None;
+    let mut ended: BTreeSet<EntityId> = BTreeSet::new();
     for SimMsg(ev) in msgs.read() {
-        let previous = last.replace(ev);
-        let SimEvent::ShieldsDown { id, facing } = ev else { continue };
-        if !stock || have.contains(id) || super::shield_sectors::paired_down(previous, &content.0, link.curr(), *id, *facing) {
+        let previous = std::mem::replace(&mut struck, super::shield_sectors::struck(ev, &content.0, link.curr()));
+        if let Some((id, side)) = struck {
+            let empty = link.curr().unit(id).is_some_and(|u| u.shields[usize::from(side).min(3)][0] <= Fixed::ZERO);
+            if empty && !switched_off(link.systems(), id) {
+                starts.retain(|(other, _)| *other != id);
+                have.remove(&id);
+                ended.insert(id);
+            }
             continue;
         }
-        let Some(unit) = link.curr().unit(*id) else { continue };
-        // A craft that is dying shows no shield drawing (the explosion plays on the bare hull).
-        if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
-            continue;
+        match ev {
+            // Damage emits the down event right after its hit.
+            SimEvent::ShieldsDown { id, facing } if previous != Some((*id, *facing)) => starts.push((*id, *facing)),
+            SimEvent::Hit { target, facing, shield, hull, .. }
+                if (*shield > Fixed::ZERO || *hull > Fixed::ZERO)
+                    && !switched_off(link.systems(), *target) => starts.push((*target, *facing)),
+            _ => {}
         }
-        let Some(def) = content.0.unit(unit.def) else { continue };
-        if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
-            continue;
+    }
+    for (e, s) in &live {
+        if ended.contains(&s.unit) {
+            cmds.entity(e).try_despawn();
         }
-        let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        if !wanted(content.0.unit_features(def).shield_zero_hold, now, max) {
-            continue;
-        }
-        have.insert(*id);
-        let model = down_model_name(content.0.profile(), def);
-        cmds.spawn((ShieldsDown { unit: *id, shown: true, model }, Transform::IDENTITY, Visibility::Hidden));
     }
     if !stock {
         return;
     }
+    for (id, facing) in starts {
+        let Some(unit) = link.curr().unit(id).filter(|u| !have.contains(&id) && may_start(u)) else { continue };
+        let Some(def) = content.0.unit(unit.def) else { continue };
+        if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
+            continue;
+        }
+        if !down(&content.0, unit) {
+            continue;
+        }
+        let [now, max] = unit.shields[usize::from(facing).min(3)].map(|v| v.to_f32());
+        if !wanted(content.0.unit_features(def).shield_zero_hold, now, max) {
+            continue;
+        }
+        have.insert(id);
+        let model = down_model_name(content.0.profile(), def);
+        cmds.spawn((ShieldsDown { unit: id, shown: true, model }, Transform::IDENTITY, Visibility::Hidden));
+    }
     for id in disabled {
-        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)) && have.insert(id) {
+        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING)) && have.insert(id) {
             cmds.spawn((ShieldsDown { unit: id, shown: true, model: None }, Transform::IDENTITY, Visibility::Hidden));
         }
     }
@@ -321,7 +421,7 @@ pub(super) fn place(
             cmds.entity(e).try_despawn();
             continue;
         };
-        s.shown = ctx.object_visible(s.unit, &visibility) && !hidden_by_cloak(link.curr().unit(s.unit).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::CLOAKED)));
+        s.shown = ctx.object_visible(s.unit, &visibility) && !hidden_by_cloak(link.curr().unit(s.unit).is_some_and(|u| u.flags.contains(UnitFlags::CLOAKED)));
         let want = if s.shown { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
@@ -407,7 +507,7 @@ pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<DownLoadSta
 /// Load the bands' model and textures from the mounted files, once per mount, when the first effect is wanted.
 pub(super) fn load_assets(
     mut cmds: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -457,7 +557,7 @@ impl Plugin for StockShieldsDownPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.init_resource::<DownLoadState>();
-        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
+        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             (
@@ -466,7 +566,7 @@ impl Plugin for StockShieldsDownPlugin {
                     load_assets
                         .run_if(not(resource_exists::<ShieldsDownAssets>))
                         .run_if(any_with_component::<ShieldsDown>)
-                        .run_if(resource_exists::<crate::viewer::Mounted>)
+                        .run_if(resource_exists::<crate::shared::mounted::Mounted>)
                         .run_if(resource_exists::<crate::render::textures::TextureCache>)
                         .run_if(resource_exists::<Assets<Mesh>>)
                         .run_if(resource_exists::<Assets<Image>>)

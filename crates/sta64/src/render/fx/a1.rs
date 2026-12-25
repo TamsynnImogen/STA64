@@ -71,7 +71,7 @@ pub(super) fn tracked(kind: A1SpecialKind) -> bool {
 }
 
 pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::WeaponDef) -> Option<A1SpecialKind> {
-    if matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+    if profile.is_stock_armada()
         && weapon.class.0 == "gravmine"
         && weapon.a2_special.is_some_and(|s| matches!(s.effect,
             sta_content::A2Effect::Stock(sta_content::stock_special::StockSpecial::GravityMine { .. })))
@@ -230,7 +230,7 @@ type LoadedModels = std::collections::HashMap<String, Option<(String, std::sync:
 fn attach_models(
     mut commands: Commands,
     mut new: Query<(Entity, &OrdnanceModel, &mut Transform), Without<ModelAttached>>,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     tables: Res<SpriteTables>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -342,7 +342,7 @@ fn sync(
     clock: Res<AnimClock>,
     local: Option<Res<LocalPlayer>>,
     fog: Option<Res<FogState>>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<FxQuadMaterial>>>,
     stock: StockLook,

@@ -466,7 +466,7 @@ fn installed_ship_preview_attaches_partial_model_without_selection() {
         );
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs =
@@ -489,7 +489,7 @@ fn installed_ship_preview_attaches_partial_model_without_selection() {
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
         .init_asset::<Image>()
-        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(
             SpriteTable::default(),
@@ -581,10 +581,15 @@ fn leaving_a_match_removes_blueprints_ship_hulls_and_sparks_without_a_link() {
         3
     );
     // This is the real front-end transition: SimLink is removed before the
-    // map's match-entity sweep, so per-tick production systems cannot clean up.
+    // map's match-entity sweep (`map::clear_match`), so per-tick production systems cannot clean up.
     app.world_mut().remove_resource::<SimLink>();
+    type OfTheMatch = Or<(With<crate::shared::match_markers::MatchEntity>, With<crate::render::units::FromView>)>;
     app.world_mut()
-        .run_system_once(crate::map::clear_match)
+        .run_system_once(|mut commands: Commands, match_entities: Query<Entity, OfTheMatch>| {
+            for entity in &match_entities {
+                commands.entity(entity).despawn();
+            }
+        })
         .unwrap();
     app.world_mut().flush();
     assert!(roots(&mut app).is_empty());

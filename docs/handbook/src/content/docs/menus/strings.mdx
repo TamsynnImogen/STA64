@@ -5,7 +5,7 @@ status: works
 sidebar:
   order: 2
 sources:
-  - crates/sta64/src/ui/i18n.rs
+  - crates/sta64_shared/src/shared/i18n.rs
   - crates/sta_content/src/strings.rs
 adr:
   - "0004 D3"
@@ -53,7 +53,7 @@ active language, which defaults to `english`.
 
 :::caution
 Nothing selects a language other than `english` yet: no option, flag or setting
-changes the `Language` resource (`crates/sta64/src/ui/i18n.rs`). The list of keys
+changes the `Language` resource (`crates/sta64_shared/src/shared/i18n.rs`). The list of keys
 STA64 uses is not published; the surest way to find a key is to read the English
 text as it appears in the game.
 :::

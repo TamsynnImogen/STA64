@@ -39,6 +39,9 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::notices::{Notice, Severity};
+
 /// Seconds a notice shows, fade included.
 pub const NOTICE_SECS: f32 = 5.0;
 /// The last seconds of a notice, fading out.
@@ -65,28 +68,6 @@ pub const TIP_VERBOSE_SECS: f32 = 1.5;
 pub fn notice_span(screen_w: f32) -> (f32, f32) {
     let w = screen_w * NOTICE_WIDTH_PCT / 100.0;
     ((screen_w - w) / 2.0, (screen_w + w) / 2.0)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Severity {
-    #[default]
-    Info,
-    Good,
-    Warn,
-    Bad,
-}
-
-/// Ask for a notice.
-#[derive(Message, Debug, Clone, PartialEq)]
-pub struct Notice {
-    pub text: String,
-    pub severity: Severity,
-}
-
-impl Notice {
-    pub fn new(severity: Severity, text: impl Into<String>) -> Notice {
-        Notice { text: text.into(), severity }
-    }
 }
 
 /// A chat line from a player (the net lane sends these).
@@ -855,7 +836,7 @@ fn draw_tip(
         return;
     }
     let delays = delays.map_or_else(TipDelays::default, |d| *d);
-    let stock = super::stock_tooltip::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let stock = super::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
     // The framed mode, where the frame can be drawn: the short text stays at the pointer and the verbose
     // one goes to the frame. Elsewhere it shows at the pointer, as the pointer mode does (interim).
     let framed = mode == TooltipMode::Framed && stock && hud.as_deref().and_then(|h| h.gui.as_ref()).and_then(super::tooltip_frame::FrameKeys::from_layout).is_some();
@@ -1048,7 +1029,7 @@ impl Plugin for NoticePlugin {
             .add_observer(on_over)
             .add_observer(on_out)
             .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
-            .add_systems(Update, (events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect, age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Update, ((events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
@@ -1468,7 +1449,7 @@ mod tests {
             eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
             return;
         }
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let install = found.root_string();
         let active_mod = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
@@ -1513,7 +1494,7 @@ mod tests {
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);
 
-        let new_theme = crate::ui::profile::UiProfile::FleetOps.theme();
+        let new_theme = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
         app.world_mut().insert_resource(new_theme.clone());
         app.update();
         assert_eq!(app.world().resource::<Notices>().active[0].text, "Shields low");

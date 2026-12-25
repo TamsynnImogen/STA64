@@ -37,9 +37,9 @@ use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
 use bevy::prelude::*;
 
-use crate::ui::gui_sprites::{self, GuiImageSampling, GuiSprites};
-use crate::ui::profile::UiProfile;
-use crate::viewer::Mounted;
+use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::mounted::Mounted;
 
 /// Name of the marker sprite in the global GUI sprite table.
 pub const SPRITE: &str = "selectionCircle";
@@ -111,7 +111,7 @@ pub(super) fn load_art(
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (content, race, tables): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::game::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
+    (content, race, tables): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
 ) {
     let on = wanted(profile.as_deref());
     let bracket_for = roots_look(profile.as_deref(), content.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));
@@ -210,7 +210,7 @@ fn material(image: &Handle<Image>, uv: Affine2) -> StandardMaterial {
 /// Keep each reticle axis-aligned in the world, one radius below its unit, and each bracket facing the camera.
 pub(super) fn orient(
     parents: Query<&Transform, Without<Marker>>,
-    camera: Query<&Transform, (crate::map::MainCamera, Without<Marker>)>,
+    camera: Query<&Transform, (crate::shared::camera::MainCamera, Without<Marker>)>,
     mut markers: Query<(&Marker, &ChildOf, &mut Transform)>,
 ) {
     for (m, p, mut tf) in &mut markers {

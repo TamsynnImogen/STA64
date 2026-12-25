@@ -55,6 +55,28 @@ fn square_rings() -> impl Iterator<Item = (i32, i32)> {
     }))
 }
 
+/// What a replacement does with a class the match's tech tree names nowhere ([`sta_content::techtree::TechTree::names`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnknownClass {
+    /// Mode 0 admits it, over a full fleet cap too: the test the hooks make there answers yes before it looks at any
+    /// requirement or capacity. Modes 1 and 2 ask whether the class is available, and there it is not (read from the
+    /// hooks, static).
+    AdmittedInModeZero,
+    /// It goes through the same tests as any other class.
+    Tested,
+}
+
+impl UnknownClass {
+    fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            Profile::FleetOps4 | Profile::Fo4 => Self::AdmittedInModeZero,
+            // The 3.x hook has no tech test, the Armada engines have no such weapon.
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => Self::Tested,
+        }
+    }
+}
+
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
 /// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
@@ -63,7 +85,7 @@ fn square_rings() -> impl Iterator<Item = (i32, i32)> {
 /// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or (4.0 only) for a computer
 /// owner whose current plan skips the tech test (`ai_unchecked`, [`Sim::ai_owner_skips_tech`]) they
 /// admit the slot without their single tech test, which includes the capacity requirements. Native keeps both keys, each
-/// for its own test.
+/// for its own test. What a tree does not name has its own rule ([`Sim::slot_bypass`]).
 fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions, ai_unchecked: bool) -> (bool, bool) {
     use sta_content::Profile;
     match profile {
@@ -80,6 +102,19 @@ fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecy
 /// while it is not available; the 3.x hook has no tech test to reverse (read from the hooks, static).
 fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
     mode == 1 && profile != sta_content::Profile::Fo3
+}
+
+/// The slots of weapons a hit gave for a while (`extraWeapon`), above every hardpoint's: this plus the weapon's key,
+/// since a unit has a given class once and its place in the list moves when another gift ends.
+pub(crate) const GRANTED_SLOTS: usize = 1 << 16;
+
+pub(crate) fn granted_slot(weapon: ContentKey) -> usize {
+    GRANTED_SLOTS + weapon.0 as usize
+}
+
+/// The weapon of a [`granted_slot`].
+fn granted_weapon(slot: usize) -> Option<ContentKey> {
+    slot.checked_sub(GRANTED_SLOTS).and_then(|key| u32::try_from(key).ok()).map(ContentKey)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -156,7 +191,7 @@ impl Replacements {
     /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
     pub(crate) fn restore(record: Record, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         let cap = |id: EntityId, index: usize| db.map(|db| units.get(id).and_then(|unit| db.unit(unit.def))
-            .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key))
+            .and_then(|def| db.weapon(granted_weapon(index).or_else(|| Some(def.hardpoints.get(index)?.weapon.key))?))
             .and_then(|weapon| weapon.replace.as_ref())
             .map_or(0, |rule| rule.options.concurrent_children));
         let bad_mount = |id: EntityId, index: usize, mount: &Mount| {
@@ -275,10 +310,23 @@ impl Replacements {
         self.actors.get(id)?.parent
     }
 
+    /// The tick the replacement weapon at hardpoint `index` of `id` may be used again (tests).
+    #[cfg(test)]
+    pub(crate) fn ready_at(&self, id: EntityId, index: usize) -> Option<Tick> {
+        self.mount(id, index).map(|mount| mount.ready)
+    }
+
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
         let actor = self.actors.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
         Some(&actor.mounts[at].1)
+    }
+
+    /// The given `weapon` of `id` is gone, and what it kept with it.
+    fn forget_granted(&mut self, id: EntityId, weapon: ContentKey) {
+        if let Some(actor) = self.actors.get_mut(id) {
+            actor.mounts.retain(|(index, _)| *index != granted_slot(weapon));
+        }
     }
 
     fn set_mount(&mut self, id: EntityId, index: usize, mount: Mount) {
@@ -316,6 +364,30 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    /// The weapon in `slot` of `id`: a hardpoint's, or one it was given ([`granted_slot`]) and still has.
+    pub(crate) fn replacement_weapon<'a>(&self, db: &'a ContentDb, id: EntityId, slot: usize) -> Option<&'a WeaponDef> {
+        match granted_weapon(slot) {
+            Some(key) => self.specials.fleet_extra_weapons(id, self.clock).any(|given| given == key).then(|| db.weapon(key))?,
+            None => db.weapon(db.unit(self.units.get(id)?.def)?.hardpoints.get(slot)?.weapon.key),
+        }
+    }
+
+    /// A `replaceweapon` that `id` is given for a while starts on its first wait, as a built-in one does.
+    pub(crate) fn seed_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
+        if !crate::specials::rules::weapon_start(db.profile()).specials_wait { return; }
+        let Some(w) = db.weapon(weapon).filter(|w| w.replace.is_some()) else { return };
+        let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
+        if wait > 0 {
+            self.replacements.seed_wait(id, granted_slot(weapon), self.clock.saturating_add(wait));
+        }
+    }
+
+    /// The given `weapon` of `id` ends: its timers and child slots are in the weapon object the engine deletes.
+    pub(crate) fn forget_granted_replacement(&mut self, id: EntityId, weapon: ContentKey) {
+        self.start_effects.drop_slot(id, granted_slot(weapon));
+        self.replacements.forget_granted(id, weapon);
+    }
+
     /// The 4.0 hook also admits a replacement without its tech test when its owner is a computer
     /// player (the team's AI flag, not whether its strategy is switched on) whose current plan sets
     /// `checkTechnologyAvailable` to 0 or leaves it out: the team's plan starts from the base plan
@@ -711,8 +783,7 @@ impl Sim {
         // The hook tests one byte of the integer it loads: a value of 256 holds nothing.
         db.profile() == sta_content::Profile::Fo4
             && self.production.has_queue(id)
-            && self.units.get(id).and_then(|unit| db.unit(unit.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(hardpoint)?.weapon.key))
+            && self.replacement_weapon(db, id, hardpoint)
                 .and_then(|weapon| weapon.replace.as_ref())
                 .is_some_and(|rule| rule.options.required_crew as u8 != 0)
     }
@@ -724,13 +795,20 @@ impl Sim {
     pub(crate) fn step_replacement_holds(&mut self) {
         let Some(db) = self.content.clone() else { return };
         self.record_carried_orders(&db);
+        // The weapons of a paused craft stand still ([`Sim::hold_weapon_waits`]).
+        let paused = self.specials.skipped_updates(db.profile(), self.clock);
+        for (_, actor) in self.replacements.actors.iter_mut().filter(|(id, _)| paused.binary_search(id).is_ok()) {
+            for (_, mount) in actor.mounts.iter_mut().filter(|(_, mount)| mount.ready >= self.clock) {
+                mount.ready = mount.ready.saturating_add(1);
+            }
+        }
         if db.profile() != sta_content::Profile::Fo4 {
             return;
         }
         self.step_pending_replacements(&db);
         let held: Vec<(EntityId, usize)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter(|(_, mount)| mount.ready > self.clock).map(move |(index, _)| (id, *index)))
-            .filter(|&(id, index)| self.queue_holds_replacement(&db, id, index))
+            .filter(|&(id, index)| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, index))
             .collect();
         for (id, index) in held {
             if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
@@ -740,7 +818,7 @@ impl Sim {
         }
         if !self.start_effects.is_empty() {
             let mut start_effects = std::mem::take(&mut self.start_effects);
-            start_effects.hold_cycles(|id, hardpoint| self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
+            start_effects.hold_cycles(|id, slot| paused.binary_search(&id).is_err() && self.queue_holds_replacement(&db, id, slot));
             self.start_effects = start_effects;
         }
     }
@@ -756,7 +834,10 @@ impl Sim {
         for id in ids {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
-            let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            let Some((mount, SpecialKind::Replace, weapon)) = self.ordered_special(db, id, slot) else { continue };
+            // A given one keeps its state under its own slot, which it shares with its timers.
+            let index = if mount < def.hardpoints.len() { mount } else { granted_slot(weapon.key) };
+            if self.replacement_weapon(db, id, index).is_none() { continue; }
             if db.profile().has_fo_hook() && !weapon.fleet_policy.override_subsystem
                 && (source.flags.contains(UnitFlags::WEAPONS_OFF)
                     || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
@@ -779,6 +860,18 @@ impl Sim {
     fn label_or_rank_choice(&self, db: &ContentDb, id: EntityId, source: ContentKey, mode: i64) -> Option<(ContentKey, [Fixed; 3])> {
         let name = if mode == 3 { self.labels.get(id)?.as_str() } else { db.unit(source)?.next_rank_class.as_deref()? };
         db.key(name).filter(|&key| db.unit(key).is_some()).map(|key| (key, [Fixed::ZERO; 3]))
+    }
+
+    /// Which admission tests the slot that chose `key` skips: those its keys skip ([`admission_bypass`]), and both for a
+    /// class the tech tree does not name where [`UnknownClass`] admits it.
+    fn slot_bypass(&self, db: &ContentDb, id: EntityId, rule: &ReplaceDef, key: ContentKey) -> (bool, bool) {
+        let unknown = rule.mode == 0
+            && UnknownClass::of(db.profile()) == UnknownClass::AdmittedInModeZero
+            && db.tech_tree().zip(db.name(key)).is_some_and(|(tree, name)| !tree.names(name));
+        if unknown {
+            return (true, true);
+        }
+        admission_bypass(db.profile(), &rule.options, self.ai_skips_tech(db, id))
     }
 
     fn replacement_choices(
@@ -817,7 +910,7 @@ impl Sim {
             if options.ignore_same_class && key == source {
                 continue;
             }
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, skip_tech, skip_cap, options.keep_owner, reversed,
@@ -896,7 +989,7 @@ impl Sim {
         // A manual activation the team cannot pay says its first lack under the Fleet Operations 4
         // and Roots hooks, and nothing is charged (read from the hooks, static; the 3.x hook is not
         // read). INTERIM: STA64 tests the free children before the costs, the hooks after them.
-        let says_refusal = manual && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
         let costs = self.economy.scaled_cost(source.owner, &options.cost);
@@ -975,7 +1068,7 @@ impl Sim {
         // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
         // stock engine has the weapon or the key (read from the executables, static).
         let keeps_name = options.keep_name
-            && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
+            && !db.profile().is_stock_armada();
         let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
         // The first ship or station that takes the name.
         let mut named = None;
@@ -999,7 +1092,7 @@ impl Sim {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
@@ -1087,6 +1180,7 @@ impl Sim {
                     if let Some(course) = course {
                         self.movement.set_waypoints(new, course.waypoints.clone());
                     }
+                    self.groups.hand_on_file(id, new);
                 }
             }
             spawned.push(new);
@@ -1129,13 +1223,11 @@ impl Sim {
         // captain voice on the newest vessel when the source goes (`replacementKeepOwner` 0), or
         // on the source when it stays; when that object is not a vessel the other one speaks,
         // and when neither is, nobody does. An absent or unknown event is silent.
-        if db.profile().has_fo_hook() && options.event.is_some()
-            && let Some(key) = def.hardpoints.get(index).map(|hp| hp.weapon.key)
-        {
+        if db.profile().has_fo_hook() && options.event.is_some() {
             let vessel = |id: EntityId| self.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
             let (first, second) = if options.keep_owner { (id, last) } else { (last, id) };
             if let Some(speaker) = [first, second].into_iter().find(|&who| vessel(who)) {
-                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: key });
+                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: weapon.key });
             }
         }
         if options.keep_owner {
@@ -1164,7 +1256,7 @@ impl Sim {
             // `ignoreInterface` (4.x and Roots; the 3.x hook's group rule is not traced yet).
             self.events.push(SimEvent::Replaced { old: id, new: spawned[0], select: false });
             if options.select_mode != 2 {
-                let group = first_spawned && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                let group = first_spawned && db.profile().is_fleet_ops4_family()
                     && self.units.get(spawned[0]).and_then(|u| db.unit(u.def)).is_some_and(|def| !def.fleet_policy.ignore_interface);
                 self.events.push(SimEvent::ReplacementSelect { old: id, results: spawned.clone(), always: options.select_mode == 1, group });
             }
@@ -1206,8 +1298,10 @@ impl Sim {
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| mount.pending.map(|target| (id, *index, target))))
             .collect();
         for (id, index, target) in pending {
-            let Some(weapon) = self.units.get(id).and_then(|u| db.unit(u.def))
-                .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key)) else { continue };
+            if self.specials.update_skipped(db.profile(), id, self.clock) {
+                continue;
+            }
+            let Some(weapon) = self.replacement_weapon(db, id, index) else { continue };
             if self.queue_holds_replacement(db, id, index) {
                 if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
                     mount.pending = None;
@@ -1556,6 +1650,42 @@ CrewCost = -30
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             sim.step(&[use_weapon(source, Target::None)]);
             assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {key:?}");
+        }
+    }
+
+    /// A class the tech tree names nowhere is admitted in mode 0 by the 4.x and Roots hooks, over a full fleet cap too,
+    /// whoever owns the source; one the tree lists or only mentions keeps its test, and so does mode 2.
+    #[test]
+    fn a_class_the_tree_does_not_name_replaces_in_mode_zero() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        let named = "replacementMode = 2\nreplacement0Condition = replace_base\n";
+        let mentioned = "<techtree><object ODF=\"replace_base.odf\"/><object ODF=\"other.odf\"><requirement>\
+            <obj>replace_result.odf</obj></requirement></object></techtree>";
+        for (profile, odf, tree, cap_full, fires) in [
+            (FleetOps4, "", "replace_base 0\n", false, true),
+            (Fo4, "", "replace_base 0\n", false, true),
+            (FleetOps4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "replacementKeepOwner = 1\n", "replace_base 0\n", true, true),
+            // Listed: withheld, or its prerequisite is missing.
+            (Fo4, "", "replace_base 0\nreplace_result -1\n", false, false),
+            (Fo4, "", "replace_base 0\nreplace_result 1 missing_prerequisite\n", false, false),
+            // Only mentioned.
+            (FleetOps4, "", mentioned, false, false),
+            (Fo4, "", mentioned, false, false),
+            // Mode 2 asks whether the class is available.
+            (Fo4, named, "replace_base 0\n", false, false),
+            (Fo4, named, "replace_base 0\nreplace_result 0\n", false, true),
+            // The 3.x hook has no tech test; STA64's own profile keeps its rule.
+            (Fo3, "", "replace_base 0\n", false, true),
+            (Native, "", "replace_base 0\n", false, false),
+        ] {
+            for owner in [OWNER, PlayerId(2)] {
+                let (mut sim, _, old, new) = capped_fixture_in(Some(profile), odf, cap_full, tree);
+                let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[Command { player: owner, ..use_weapon(source, Target::None) }]);
+                assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {odf:?} {tree:?} {owner:?}");
+            }
         }
     }
 
@@ -2120,10 +2250,12 @@ CrewCost = -30
         let queued = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
         sim.set_target(source, Some(goal));
         sim.movement.set_waypoints(source, vec![queued]);
+        sim.groups.restore_filed(vec![(source, vec![goal])], &sim.units).unwrap();
         sim.step(&[use_weapon(source, Target::None)]);
         let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
         assert_eq!(sim.units.get(result).unwrap().target, Some(goal));
         assert_eq!(sim.movement.course(result).map(|c| c.waypoints.clone()), Some(vec![queued]), "the queued waypoint");
+        assert_eq!(sim.groups.filed().collect::<Vec<_>>(), [(result, &[goal][..])], "the point in a file, which it can leave");
     }
 
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the

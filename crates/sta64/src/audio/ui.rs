@@ -203,8 +203,8 @@ impl Plugin for UiSoundPlugin {
             .init_resource::<UiContext>()
             .add_observer(hover_sound)
             .add_systems(Update, sync_context.before(theme_clicks).in_set(crate::app::GameSet::Audio))
-            .add_systems(Update, apply_race_button_sounds.before(play_ui_sounds).in_set(crate::app::GameSet::Audio))
-            .add_systems(Update, (theme_clicks, play_ui_sounds).chain().before(super::play_sounds).in_set(crate::app::GameSet::Audio));
+            .add_systems(Update, apply_race_button_sounds.in_set(crate::app::AudioStep::ButtonSounds).before(play_ui_sounds).in_set(crate::app::GameSet::Audio))
+            .add_systems(Update, (theme_clicks, play_ui_sounds).chain().in_set(crate::app::AudioStep::ButtonSounds).before(super::play_sounds).in_set(crate::app::GameSet::Audio));
     }
 }
 
@@ -355,14 +355,14 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): follow the install's own data.
+    /// With an install variable (docs/GATED_TESTS.md): follow the install's own data.
     /// Which names the header gives and which files exist differ per install (Armada I and
     /// Armada II stock have no Beep or Chat files, the STA2 Classic mod names some it lacks), so
     /// the check is on what [`UiSounds::existing`] makes of it: every name it keeps is a file,
     /// and all four button sounds are present everywhere (`cornron` / `cornrclk` are in every install).
     #[test]
     fn real_install_if_available() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.active_mod.clone();
         let vfs = Vfs::mount_install(Path::new(&root), m.as_deref()).unwrap();

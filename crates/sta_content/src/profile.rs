@@ -88,21 +88,70 @@ struct LayerInfo {
     asset_version: Option<u32>,
 }
 
-impl Profile {
-    /// Every profile, for tables and tests.
-    pub const ALL: [Profile; 6] = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic];
+/// [`Profile::ALL`] from the one list below, which the compiler checks: a new profile does not
+/// compile until it is in it.
+macro_rules! every_profile {
+    ($($profile:ident),+ $(,)?) => {
+        impl Profile {
+            /// Every profile, for tables and tests.
+            pub const ALL: [Profile; [$(Profile::$profile),+].len()] = [$(Profile::$profile),+];
+        }
 
+        const _: fn(Profile) = |profile| match profile {
+            $(Profile::$profile => {})+
+        };
+    };
+}
+
+every_profile!(Native, Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic);
+
+/// Groups of games. Each is a full match, so that a new profile is decided here and not by a default.
+/// `tools/profile_guard.py` lists them (`FAMILIES`).
+impl Profile {
+    /// Armada II and every game built on its engine.
     pub fn is_armada2(self) -> bool {
-        matches!(self, Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4)
+        match self {
+            Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Native => false,
+        }
     }
 
     /// The game runs a Fleet Operations hook. Every hook build (3.x, Evolution, Roots) reads the
     /// same Fleet Operations craft and weapon keys: each has its string and a code reference in all
     /// three hooks (read from the hooks, static). Rules a hook build changes stay per profile.
     pub fn has_fo_hook(self) -> bool {
-        matches!(self, Self::Fo3 | Self::FleetOps4 | Self::Fo4)
+        match self {
+            Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Sta2Classic | Self::Native => false,
+        }
     }
 
+    /// Fleet Operations 4 or Roots, which is built on it.
+    pub fn is_fleet_ops4_family(self) -> bool {
+        match self {
+            Self::FleetOps4 | Self::Fo4 => true,
+            Self::Sta1Classic | Self::Sta2Classic | Self::Fo3 | Self::Native => false,
+        }
+    }
+
+    /// One of the two Armada games without a Fleet Operations hook.
+    pub fn is_stock_armada(self) -> bool {
+        match self {
+            Self::Sta1Classic | Self::Sta2Classic => true,
+            Self::Fo3 | Self::FleetOps4 | Self::Fo4 | Self::Native => false,
+        }
+    }
+
+    /// An original game or a build of one, whose rules STA64 follows, as opposed to STA64's own.
+    pub fn is_original_game(self) -> bool {
+        match self {
+            Self::Sta1Classic | Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4 => true,
+            Self::Native => false,
+        }
+    }
+}
+
+impl Profile {
     /// Stable lower-case key used in saves and content hashes.
     pub fn name(self) -> &'static str {
         match self {
@@ -1249,6 +1298,24 @@ mod tests {
         assert!(selected(Some("Child")));
         data.file("Data/Mods/Child/info.ini", "[mod]\nParentMod=Parent\n[modules]\nreject1=A2FONormalWeaponTech\n");
         assert!(!selected(Some("Child")));
+    }
+
+    #[test]
+    fn the_groups_of_games() {
+        let groups = |p: Profile| {
+            [p.is_armada2(), p.has_fo_hook(), p.is_fleet_ops4_family(), p.is_stock_armada(), p.is_original_game()]
+        };
+        assert_eq!(
+            Profile::ALL.map(|p| (p, groups(p))),
+            [
+                (Profile::Native, [false, false, false, false, false]),
+                (Profile::Fo4, [true, true, true, false, true]),
+                (Profile::FleetOps4, [true, true, true, false, true]),
+                (Profile::Fo3, [true, true, false, false, true]),
+                (Profile::Sta2Classic, [true, false, false, true, true]),
+                (Profile::Sta1Classic, [false, false, false, true, true]),
+            ]
+        );
     }
 
     #[test]

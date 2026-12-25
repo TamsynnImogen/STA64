@@ -505,6 +505,7 @@ impl Sim {
             return false;
         };
         let removed_def = removed.def;
+        self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);
         self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);
@@ -576,7 +577,8 @@ impl Sim {
         self.leave_group(id);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         self.wormhole_links.removed(id, a1);
-        self.remove_wormhole_actor(id);
+        let gate = self.is_gate_class(removed.def).then_some(removed.pos);
+        self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
             if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
@@ -712,7 +714,14 @@ impl Sim {
                 true
             }
             Edit::Hull(id, to) => {
-                let unlimited = from == PlayerId::SCRIPT && self.armada2_family();
+                let unlimited = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| match db.profile() {
+                    // The engine's health write has no upper limit (read from the executable, static).
+                    sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4 => true,
+                    // Not established.
+                    sta_content::Profile::Sta1Classic => false,
+                    // Ours.
+                    sta_content::Profile::Native => false,
+                });
                 let rules = self.cannot_die_rules(from);
                 let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
@@ -722,7 +731,6 @@ impl Sim {
                 if invincible {
                     floor = floor.max(u.hull[0]);
                 }
-                // The engine's health write has no upper limit (read from the executable, static).
                 u.hull[0] = if unlimited && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
                     return self.despawn_by_script(id);

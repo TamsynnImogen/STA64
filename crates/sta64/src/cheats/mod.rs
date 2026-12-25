@@ -65,7 +65,7 @@ fn code(profile: Profile, text: &str) -> Option<Code> {
 /// A1/A2: 2,000 dilithium. FO: 10,000 dilithium, 10,000 latinum (usually Tritanium),
 /// 200 biomatter (usually Supply). This is the stock FO handler, not A2FOCheats' optional override.
 fn grants(profile: Profile) -> [(u8, i32); 3] {
-    if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic) {
+    if profile.is_stock_armada() {
         [(0, 2000), (1, 0), (3, 0)]
     } else {
         [(0, 10_000), (1, 10_000), (3, 200)]
@@ -327,7 +327,7 @@ impl Plugin for CheatsPlugin {
             .init_resource::<DebugDisplay>()
             .add_message::<Notice>()
             .add_message::<AppExit>()
-            .add_systems(Update, dispatch.in_set(GameSet::Input))
+            .add_systems(Update, dispatch.in_set(GameSet::Input).in_set(crate::app::InputStep::Cheats))
             .add_systems(Update, fps_overlay.in_set(GameSet::Ui));
     }
 }
