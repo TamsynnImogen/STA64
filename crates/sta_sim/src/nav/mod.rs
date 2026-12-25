@@ -151,8 +151,9 @@ const LIMIT: i64 = 1 << 30;
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
-/// Cache sizes: grid cells in all (about 64 MB: 32 grids of [`MAX_SIDE`] a side, far more on a
-/// usual map), field cells in all (about 64 MB), nearest answers. A match needs one grid per body
+/// Cache sizes: grid cells in all (about 64 MB, and up to 32 MB for the open costs where no grids
+/// share them: 32 grids of [`MAX_SIDE`] a side, far more on a usual map), field cells in all (about
+/// 64 MB), nearest answers. A match needs one grid per body
 /// radius and per stuck-order keep-out at the same time; with room for fewer, each one asked for
 /// pushes out the next, and all of them are built again every tick.
 const GRID_CELLS: usize = 8 << 20;
@@ -264,7 +265,7 @@ impl Cache {
             return e;
         }
         self.builds += 1;
-        let g = Grid::build(spec.clone());
+        let g = Grid::build_beside(spec.clone(), self.grids.iter().map(|(_, g)| &**g));
         // Shapes that moved and came to the same costs (as one cell centre leaves and another
         // enters) are the cached grid too.
         if let Some(i) = self.grids.iter().position(|(_, o)| o.same_cells(&g)) {
