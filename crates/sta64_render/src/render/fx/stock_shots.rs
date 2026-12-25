@@ -2292,3 +2292,5 @@ impl Plugin for StockShotsMaterialPlugin {
 #[cfg(test)]
 #[path = "stock_shots_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod rules_tests;
