@@ -1700,7 +1700,7 @@ fn a_goal_on_a_gate_shut_to_the_owner_is_moved_off_a_craft_standing_there() {
                 sim.despawn(other, None);
             }
             let gate = sim.units.iter().find(|u| u.pos.x == Fixed::ZERO && u.pos.z == Fixed::ZERO).unwrap().id;
-            assert!(sim.wormhole_links.set_owner(gate, Some(team)), "{tag}");
+            assert!(sim.edit_wormhole(crate::command::WormholeEdit::Team(gate, Some(team))), "{tag}");
             let cruiser = db.key("fx_cruiser").unwrap();
             let parked = sim.spawn_def(cruiser, PlayerId(1), v(30, 50), (Fixed::ONE, Fixed::ZERO)).unwrap();
             let ship = sim.spawn_def(cruiser, PlayerId(1), v(-1200, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
