@@ -812,12 +812,15 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
 }
 
 /// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room
-/// there, and the craft is as near to that station as steering brings it, on whichever side. STA64's own rule for
-/// places in a dock line: ships of the original slide over stations and reach such a place, here nobody can.
-pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate::world::Entities, u: &crate::world::Entity, place: Vec3, own: EntityId) -> bool {
+/// there, and the craft is as near to that station as it gets, on whichever side: within `arrive` (how near counts as
+/// arrived at an open place), at least where steering and the flight models end an order beside a solid
+/// ([`crate::production::arrival_reach`]), so no craft stops in between. STA64's own rule for places in a dock line:
+/// ships of the original slide over stations and reach such a place, here nobody can.
+pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate::world::Entities, u: &crate::world::Entity, place: Vec3, own: EntityId, arrive: Fixed) -> bool {
     let Some(craft) = db.unit(u.def) else { return false };
     let room = three_quarters(craft.radius) + Fixed::from_int(MARGIN);
-    let touch = room + Fixed::ONE + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+    // The reach of a craft at rest, however fast this one comes.
+    let touch = room + Fixed::ONE + arrive.max(crate::production::arrival_reach(&u.stats, Model::for_content(db), Fixed::ZERO));
     units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own && s.id != u.id).any(|s| {
         db.unit(s.def).filter(|d| d.radius > Fixed::ZERO).is_some_and(|d| {
             let shape = collision_shape(db, s, d);
