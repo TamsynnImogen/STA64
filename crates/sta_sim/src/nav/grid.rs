@@ -222,7 +222,8 @@ impl Spec {
     }
 
     /// Whether a craft at `a` gets to `b` in a straight line without pressing into a solid:
-    /// the body alone counts, less a slack for one that touches the solid it stands at.
+    /// the body alone counts, less a slack for one that touches the solid it stands at. Out of
+    /// one it overlaps by more, any leg passes that does not lead further in.
     fn leg_passes(&self, a: Vec3, b: Vec3) -> bool {
         use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
         let body = (self.body - Fixed::from_int(2)).max(Fixed::ZERO);
@@ -231,7 +232,14 @@ impl Spec {
         self.solids.iter().all(|s| {
             // The exact test is for the few solids next to the leg.
             let (x0, z0, x1, z1) = shape_extent(s, self.reach(s));
-            hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1 || !keeps_clear(a, s, body) || leg_keeps_clear(a, b, s, body)
+            hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1 || if keeps_clear(a, s, body) {
+                leg_keeps_clear(a, b, s, body)
+            } else {
+                // Off a convex outline: the leg keeps to the far side of the line through its nearest point.
+                let (x, z) = crate::spatial::push_from_shape(a, self.body, s);
+                let wide = |a: Fixed, b: Fixed| i128::from(a.to_bits()) * i128::from(b.to_bits());
+                wide(x, b.x - a.x) + wide(z, b.z - a.z) >= 0
+            }
         })
     }
 
@@ -560,11 +568,28 @@ impl Grid {
     /// cells (distance to `p`, then index), one the craft gets to without pressing
     /// into a solid it stands at before any other. `None`: walled in.
     pub(crate) fn entry(&self, p: Vec3) -> Option<u32> {
-        let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
-        let own = self.index((ci, cj));
+        let own = self.cell_of(p);
         if self.passable(own) {
             return Some(own);
         }
+        let near = self.near(p);
+        self.first_open(p, &near).or(near.first().map(|&(_, k)| k))
+    }
+
+    /// [`Grid::entry`] without its last resort: `None` as well where the craft gets to no free cell.
+    pub(crate) fn open_entry(&self, p: Vec3) -> Option<u32> {
+        let own = self.cell_of(p);
+        if self.passable(own) { Some(own) } else { self.first_open(p, &self.near(p)) }
+    }
+
+    /// The first of `near` the craft gets to without pressing into a solid it stands at.
+    fn first_open(&self, p: Vec3, near: &[(i128, u32)]) -> Option<u32> {
+        near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y))).map(|&(_, k)| k)
+    }
+
+    /// The passable cells within three cells of `p`, nearest first, then by index.
+    fn near(&self, p: Vec3) -> Vec<(i128, u32)> {
+        let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
         let mut near: Vec<(i128, u32)> = Vec::new();
         for j in (cj - 3).max(0)..=(cj + 3).min(h - 1) {
@@ -580,8 +605,7 @@ impl Grid {
             }
         }
         near.sort_unstable();
-        let open = near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y)));
-        open.or(near.first()).map(|&(_, k)| k)
+        near
     }
 
     /// The cell of `component` nearest `t`: distance in half cells, then
