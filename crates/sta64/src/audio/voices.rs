@@ -38,6 +38,8 @@
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
 //!   heard by the speaker's owner only.
+//! - A [`SimEvent::PauseLanded`] plays the computer's warning of it ([`super::pause_warning`]), with the event's text
+//!   and its mark on the minimap.
 //! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
 //!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family, for the local
 //!   player's own units only.
@@ -62,7 +64,7 @@ use sta_sim::event::SimEvent;
 use sta_sim::production::afford::Shortfall;
 use sta_sim::{EntityId, PlayerId};
 
-use super::{Resolver, play_sounds};
+use super::{Resolver, pause_warning, play_sounds};
 use crate::app::GameSet;
 use crate::render::units::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, OrderIssued, OrderKind, PlaySound, Selection, SelectionChanged, SimLink, SimMsg, StopSounds};
@@ -841,6 +843,7 @@ fn run_voices(
     let mut replacement_lines = Vec::new();
     let mut cancels = Vec::new();
     let mut refusals = Vec::new();
+    let mut pauses = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -864,6 +867,7 @@ fn run_voices(
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
             SimEvent::StartRefused { by, shortage } => refusals.push((*by, *shortage)),
+            SimEvent::PauseLanded { owner, weapon, at } => pauses.push((*owner, *weapon, *at)),
             SimEvent::ReplacementSaid { speaker, weapon } => {
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
                     replacement_lines.push((*speaker, name));
@@ -1058,6 +1062,14 @@ fn run_voices(
             out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
         }
     }
+    // The computer's warning of a pause, at the pause's place.
+    for (by, weapon, at) in pauses {
+        let Some(name) = pause_warning::event(profile, db.weapon(weapon)) else { continue };
+        let heard = |info: super::EventInfo| pause_warning::reaches(profile, info.global, &resolver.0.event_show(name), view, me, by);
+        if resolver.0.event(name).is_some_and(heard) {
+            out.write(PlaySound { name: name.to_owned(), at: Some(at), bus: Bus::Voice, source: None });
+        }
+    }
     for (target, by) in alert_hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
@@ -1156,6 +1168,10 @@ mod tests {
             shot.sounds.shot_info = Some(event.into());
             builder = builder.weapon(shot);
         }
+        // A launcher of a pause that names the computer's event 8.
+        let mut pause = sta_content::WeaponDef::new("pause", "areamissile", sta_content::WeaponKind::Projectile);
+        pause.base.hit_chance_mode = 8;
+        builder = builder.weapon(pause);
         // Replacement weapons with a `replacementEvent`: an ordinary one, a `Global` one and one the events table does not have.
         for (name, event) in [("swap_plain", "MadeUpSwap"), ("swap_global", "GlobalSwap"), ("swap_unknown", "UnknownSwap")] {
             let mut swap = sta_content::WeaponDef::new(name, "replaceweapon", sta_content::WeaponKind::Beam);
@@ -1660,6 +1676,32 @@ mod tests {
             assert!(run(1, "swap_plain", profile).is_empty(), "{profile:?}: another player's vessel is not heard");
             assert!(run(1, "swap_global", profile).is_empty(), "{profile:?}: a captain line is the owner's only, Global or not");
             assert!(run(0, "swap_unknown", profile).is_empty(), "{profile:?}: an unknown event is silent");
+        }
+    }
+
+    /// The computer warns the team that launched the pause, and shows the event at the pause's place; another team gets
+    /// the lines of a `Global` event only (`super::pause_warning` tests who else).
+    #[test]
+    fn a_pause_is_announced_with_what_its_event_shows() {
+        for (profile, line) in [
+            (Profile::Sta2Classic, "TemporalDisplacementWarning"), (Profile::Fo3, "TemporalDisplacementWarning"),
+            (Profile::FleetOps4, "TemporalDisplacementWarning"), (Profile::Fo4, "BaseUnderAttack"),
+        ] {
+            for owner in [0, 1] {
+                let weapon = db(profile).key("pause").unwrap().0;
+                let mut r = rig_as(&format!(
+                    r#"{{ units: [{{ id: 2, def: "cruiser", owner: 0, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}],
+                      events: [{{ at: 20, event: {{ PauseLanded: {{ owner: {owner}, weapon: {weapon}, at: {{ x: 5, y: 0, z: 7 }} }} }} }}] }}"#
+                ), profile);
+                let (mut lines, mut places) = (Vec::new(), Vec::new());
+                for _ in 0..30 {
+                    lines.extend(r.frame());
+                    places.extend(r.app.world_mut().resource_mut::<Messages<crate::sim_link::EventShown>>().drain().map(|e| e.at.to_f32()));
+                }
+                let own = usize::from(owner == 0);
+                assert_eq!(lines, vec![line; own], "{profile:?}, launched by {owner}");
+                assert_eq!(places, vec![[5.0, 0.0, 7.0]; own], "{profile:?}, launched by {owner}");
+            }
         }
     }
 

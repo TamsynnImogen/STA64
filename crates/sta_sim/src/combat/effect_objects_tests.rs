@@ -829,6 +829,11 @@ fn an_effect_objects_pause_holds_the_enemies_around_its_target() {
             let events = sim.step(&[]).events;
             assert!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object)), "{profile:?} {class}");
             assert_eq!([ally, enemy, near, away].map(|id| sim.specials.stasis(id, sim.clock)), [false, true, true, false], "{profile:?} {class}");
+            let warnings: Vec<_> = events.iter().filter_map(|e| match e {
+                SimEvent::PauseLanded { owner, weapon, at } => Some((*owner, *weapon, at.x)),
+                _ => None,
+            }).collect();
+            assert_eq!(warnings, [(PlayerId(0), sim.content().unwrap().key("burst").unwrap(), Fixed::from_int(100))], "{profile:?} {class}");
             let hits = (0..20).flat_map(|_| sim.step(&[]).events).chain(events).filter(|e| matches!(e, SimEvent::Hit { .. })).count();
             assert_eq!(hits, 0, "{profile:?} {class}: does damage");
         }

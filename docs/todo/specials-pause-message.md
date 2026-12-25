@@ -1,0 +1,10 @@
+# The computer warns of a pause (specials/pause-message)
+
+## Needs your check
+
+- [?] Armada II, Fleet Operations, Roots: a temporal weapon brings a sound, a line at the top and a ring on the minimap.
+
+## Follow-ups
+
+- [ ] `[A1]` Whether Armada I's temporal weapon warns too was not read; STA64 does not warn there.
+- [ ] `[A2 FO3 FO4 Roots]` The engine's sound comes in the mission's race; STA64 plays the line in the local player's race, as its other event lines.

@@ -370,13 +370,19 @@ fn a_ships_own_temporal_weapon_holds_neutral_and_cloaked_craft_too() {
         edit(&mut sim, hidden, |u| u.flags = u.flags.with(UnitFlags::CLOAKED, true));
         sim.specials.cloak.insert(hidden, CloakState::Cloaked);
         steps(&mut sim, 1);
-        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Point(at(400)) }) }]);
+        let mut events = sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Point(at(400)) }) }]).events;
         for _ in 0..30 {
             if sim.specials.stasis(enemy, sim.clock) {
                 break;
             }
-            sim.step(&[]);
+            events.extend(sim.step(&[]).events);
         }
+        let warnings: Vec<_> = events.iter().filter_map(|e| match e {
+            SimEvent::PauseLanded { owner, at, .. } => Some((*owner, *at)),
+            _ => None,
+        }).collect();
+        // Armada I's own warning is not read.
+        assert_eq!(warnings, vec![(PlayerId(1), at(400)); usize::from(all)], "{profile:?}: the computer warns once");
         let held = [caster, own, enemy, hidden, neutral, away].map(|id| sim.specials.stasis(id, sim.clock));
         assert_eq!(held, [false, false, true, all, all, false], "{profile:?}");
     }

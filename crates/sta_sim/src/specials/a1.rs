@@ -1029,7 +1029,7 @@ impl Sim {
                 if self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z) =>
             {
                 if super::rules::pause_skips_update(db.profile()) {
-                    self.pause_craft_around(Shooter { id: u.id, owner: u.owner }, at, data.radius, until);
+                    self.pause_craft_around(Shooter { id: u.id, owner: u.owner }, w.key, at, data.radius, until);
                 } else {
                     for id in self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy) {
                         self.specials.a1.pause(id, until);
