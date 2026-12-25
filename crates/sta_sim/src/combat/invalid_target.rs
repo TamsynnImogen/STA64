@@ -44,6 +44,32 @@ use crate::Sim;
 /// clear (the Roots hook's window of eight fifths of a second, in ticks; read from the hook, static).
 pub(crate) const ROOTS_KEEP_TICKS: u64 = 8 * TICK_HZ as u64 / 5;
 
+/// What ordnance with `forceInvalidateTarget` leaves on its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InvalidMarks {
+    None,
+    /// A mark that the next update's ordnance phase clears.
+    ForOneUpdate,
+    /// The same, but the marks of a craft or station under enemy fire stay ([`ROOTS_KEEP_TICKS`]), and ordnance of
+    /// a computer seat's unit leaves none on a target with more crew than its `lodShift` ([`roots_gate_skips`]).
+    StayUnderFire,
+}
+
+impl InvalidMarks {
+    fn of(profile: Profile) -> Self {
+        match profile {
+            // Read from the executables and the hooks, static.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => Self::ForOneUpdate,
+            // Read from the engine and the hook, static.
+            Profile::Fo4 => Self::StayUnderFire,
+            // The game has no such key.
+            Profile::Sta1Classic => Self::None,
+            // Ours.
+            Profile::Native => Self::None,
+        }
+    }
+}
+
 /// The marks as the snapshot stores them: `(unit, team bits)`, ascending unit, no zero bits.
 pub(crate) type InvalidTargetRows = Vec<(EntityId, u32)>;
 
@@ -143,11 +169,11 @@ impl Sim {
     /// hidden in a nebula. Under Roots the marks of a craft or station an enemy hit within
     /// [`ROOTS_KEEP_TICKS`] are kept at the clear; every other profile keeps none.
     pub(crate) fn begin_invalid_marks(&mut self, db: &ContentDb, hidden: &[EntityId]) {
-        if !db.profile().is_armada2() {
-            return;
-        }
-        let keep = if db.profile() == Profile::Fo4 {
-            self.invalid_targets
+        let keep = match InvalidMarks::of(db.profile()) {
+            InvalidMarks::None => return,
+            InvalidMarks::ForOneUpdate => Vec::new(),
+            InvalidMarks::StayUnderFire => self
+                .invalid_targets
                 .marks
                 .iter()
                 .map(|(id, _)| id)
@@ -155,9 +181,7 @@ impl Sim {
                     self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
                         && self.alerts.since_hit(id, self.clock).is_some_and(|age| age < ROOTS_KEEP_TICKS)
                 })
-                .collect()
-        } else {
-            Vec::new()
+                .collect(),
         };
         let it = &mut self.invalid_targets;
         it.keep = keep;
@@ -218,7 +242,7 @@ impl Sim {
         if hidden(target) && !hidden(owner) {
             return;
         }
-        if db.profile() == Profile::Fo4
+        if InvalidMarks::of(db.profile()) == InvalidMarks::StayUnderFire
             && self.ai_seats.contains(&o.owner)
             && roots_gate_skips(w.base.lod_shift.unwrap_or(Fixed::ZERO), t.crew.map_or(Fixed::ZERO, |c| c[0]))
         {
@@ -261,7 +285,7 @@ impl Sim {
     /// `forceInvalidateTarget` marks the target for the caster's team at once (seen by the
     /// readers of this update; the clear of the ordnance phase applies to it).
     pub(crate) fn mark_on_commanded_special(&mut self, db: &ContentDb, w: &WeaponDef, caster: EntityId, target: EntityId) {
-        if !db.profile().is_armada2() || w.base.force_invalidate_target != Some(true) {
+        if InvalidMarks::of(db.profile()) == InvalidMarks::None || w.base.force_invalidate_target != Some(true) {
             return;
         }
         let Some(team) = self.units.get(caster).map(|u| u.owner).filter(|&p| self.is_seat_owner(p)) else { return };
@@ -297,8 +321,12 @@ impl Sim {
     /// The view's copy of what the engine's target-validity tests read of each unit; only the Fleet Operations
     /// profiles' combat situation reads it, so it stays empty in the others.
     pub(crate) fn target_tests_view(&self) -> crate::view::TargetTestsView {
-        if !self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
-            return crate::view::TargetTestsView::default();
+        let empty = crate::view::TargetTestsView::default();
+        let Some(db) = self.content.as_deref() else { return empty };
+        match db.profile() {
+            // The combat situation is the hooks' own (read from the hooks, static).
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {}
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => return empty,
         }
         let derelicts = self.units.iter().filter(|u| self.subsystems.get(u.id).is_some_and(|r| r.derelict)).map(|u| u.id).collect();
         let searching = self

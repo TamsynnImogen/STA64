@@ -2,7 +2,7 @@
 //! destroyed class's worth to a credited enemy craft and uses the owner's
 //! race flag and cumulative experience to admit each authored rank (static).
 
-use sta_content::{ContentDb, def::PromotionDef};
+use sta_content::{ContentDb, Profile, def::PromotionDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use crate::{Sim, SimEvent, relations::Diplomacy, view::UnitFlags};
@@ -29,7 +29,7 @@ impl RankProgress {
     }
 
     pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
-        if !rows.is_empty() && (db.is_none_or(|db| !db.profile().has_fo_hook())
+        if !rows.is_empty() && (db.is_none_or(|db| !craft_earn_ranks(db.profile()))
             || rows.iter().any(|&(id, xp)| xp == Fixed::ZERO || units.get(id).is_none_or(|u| !vessel(u.kind))))
         {
             return None;
@@ -48,6 +48,18 @@ impl RankProgress {
     }
 }
 
+/// Whether a kill earns experience, and enough of it a rank.
+fn craft_earn_ranks(profile: Profile) -> bool {
+    match profile {
+        // Read from the hooks, static.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The ranks are the hooks' own.
+        Profile::Sta1Classic | Profile::Sta2Classic => false,
+        // Ours.
+        Profile::Native => false,
+    }
+}
+
 fn vessel(kind: EntityKind) -> bool {
     matches!(kind, EntityKind::Craft | EntityKind::Station)
 }
@@ -63,7 +75,7 @@ impl Sim {
     }
 
     pub(crate) fn credit_rank_kill(&mut self, victim: EntityId, by: EntityId) {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().has_fo_hook()) else { return };
+        let Some(db) = self.content.as_deref().filter(|db| craft_earn_ranks(db.profile())) else { return };
         let (Some(dead), Some(killer)) = (self.units.get(victim), self.units.get(by)) else { return };
         if !vessel(killer.kind) || killer.hull[0] <= Fixed::ZERO || killer.flags.contains(UnitFlags::DYING)
             || !Diplomacy::new(&self.players, &self.relations).is_enemy(killer.owner, dead.owner)
@@ -79,7 +91,7 @@ impl Sim {
     }
 
     pub(crate) fn step_rank_promotions(&mut self, db: &ContentDb) {
-        if self.ranks.0.is_empty() || !db.profile().has_fo_hook() { return; }
+        if self.ranks.0.is_empty() || !craft_earn_ranks(db.profile()) { return; }
         for (mut id, xp) in self.ranks.to_rec() {
             let original = id;
             // Strictly ascending authored levels bound even a malformed class
@@ -125,7 +137,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::Profile;
     use std::sync::Arc;
     use sta_content::{DefRef, MapDef, MoveStats, UnitDef, def::RankDef};
     use sta_core::{TeamId, Vec3};
