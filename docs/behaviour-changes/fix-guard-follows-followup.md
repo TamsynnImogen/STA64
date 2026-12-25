@@ -1,4 +1,4 @@
-# PR #0000: Guards also follow a station that changes class by rank or owner
+# PR #2819: Guards also follow a station that changes class by rank or owner
 
 Completes the record of #2810 (`fix-guard-follows-replacement.md`), which already made this change without naming it.
 
