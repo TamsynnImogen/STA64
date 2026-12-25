@@ -1,4 +1,4 @@
-# PR #0: Building sites, planets in the line of fire and fleeing scouts use the class radius
+# PR #2722: Building sites, planets in the line of fire and fleeing scouts use the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included.
 
