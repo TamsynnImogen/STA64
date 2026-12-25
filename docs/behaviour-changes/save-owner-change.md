@@ -1,4 +1,4 @@
-# PR #0: A craft that changes sides while it warps in no longer spoils the save
+# PR #2731: A craft that changes sides while it warps in no longer spoils the save
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
