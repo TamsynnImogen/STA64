@@ -229,6 +229,25 @@ fn a_mission_script_that_exchanges_the_ward_keeps_its_guards() {
     }
 }
 
+/// A change of class by rank and one by a new owner, of a ship and of a station.
+#[test]
+fn guards_go_on_with_a_ward_that_changes_class_by_rank_or_owner() {
+    for profile in HOOKS {
+        for (class, next) in [("gs_first", "gs_third"), ("gs_base", "gs_base_b")] {
+            for by_owner in [false, true] {
+                let (db, mut sim) = world(profile, "");
+                let ward = spawn(&db, &mut sim, class, at(0, 0));
+                let g = spawn(&db, &mut sim, "gs_guard", at(300, -200));
+                sim.step(&give([guard(g, ward)]));
+                let offset = job(&sim, g).unwrap().1;
+                let key = db.key(next).unwrap();
+                let new = if by_owner { sim.swap_owner_class(&db, ward, key) } else { sim.promote_vessel(&db, ward, key) }.unwrap();
+                assert_eq!(job(&sim, g), Some((new, offset)), "{profile:?} {class} by owner {by_owner}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_guard_that_changed_its_ward_goes_on_the_same_after_a_load() {
     let (db, mut sim) = world(Profile::Fo4, FOLLOWS);
