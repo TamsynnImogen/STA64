@@ -480,10 +480,10 @@ fn an_attack_fleet_counts_only_enemy_hits() {
                 w.place(id, p(4800.0, 0.0));
             }
             assert!(attacks_any(&w.ticks(3)), "{profile:?}: fighting");
-            // A hit late in the quiet period: only one that counts starts it again.
-            w.ticks(15 * HZ);
+            // Without a hit it forms up once its shortest attack is over; one that counts keeps it on longer.
+            assert!(!w.ticks(5 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. })), "{profile:?}: too early");
             w.hit(2, by);
-            let formed = w.ticks(10 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. }));
+            let formed = w.ticks(13 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. }));
             assert_eq!(!formed, counts, "{profile:?}: by {by}");
         }
     }
