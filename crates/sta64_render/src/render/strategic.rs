@@ -820,7 +820,8 @@ mod view_tests {
     use super::*;
     use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
     use crate::app::configure_sets;
-    use crate::render::units::{LocalPlayer, add_view_systems};
+    use crate::render::units::add_view_systems;
+    use crate::shared::local_player::LocalPlayer;
     use crate::sim_link::{SimLink, SimLinkPlugin};
     use crate::shared::team_colours::TeamColours;
     use bevy::time::TimeUpdateStrategy;

@@ -7,8 +7,8 @@ use bevy::prelude::*;
 
 use crate::app::AppState;
 use crate::input::input_map::StopControls;
-use crate::input::keys::{Action, KeyBindings};
-use crate::ui::i18n::{tr, trf};
+use crate::shared::keys::{Action, KeyBindings};
+use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{
     ButtonClicked, TextField, TextFilter, Theme, kit_button, label, text_field,
 };
@@ -159,20 +159,20 @@ pub fn update(
     acts: Query<&ControlsAct>,
     fields: Query<(&BindingField, &TextField)>,
     page: Option<Res<ControlsPageOpen>>,
-    menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
     state: Res<State<AppState>>,
     mut draft: ResMut<ControlsDraft>,
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
     hud_stop: Option<Res<StopControls>>,
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
     let open = match state.get() {
         AppState::FrontEnd => page.is_some(),
         AppState::InGame => menu
             .as_deref()
-            .is_some_and(|m| m.open && m.page == crate::ui::ingame_menu::MenuPage::Options),
+            .is_some_and(|m| m.open && m.page == crate::shared::run::MenuPage::Options),
         _ => false,
     };
     if !open {
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn apply_is_atomic_and_retains_invalid_text() {
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         let before = bindings.clone();
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
@@ -318,100 +318,100 @@ mod tests {
         assert!(draft.error.as_ref().unwrap().contains("NotAKey"));
         draft.text[1] = "KeyJ".into();
         bindings = draft.validate(&bindings).unwrap();
-        assert_eq!(bindings.keys(Action::AddModifier), [KeyCode::KeyL]);
-        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyJ]);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::AddModifier), [KeyCode::KeyL]);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::GroupModifier), [KeyCode::KeyJ]);
         draft.text[1] = ", ,".into();
         assert!(draft.validate(&bindings).is_none());
-        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyJ]);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::GroupModifier), [KeyCode::KeyJ]);
     }
 
     #[test]
     fn stop_shows_the_input_maps_key_and_stays_unbound_until_the_player_changes_it() {
-        let stop = Action::ALL.iter().position(|&action| action == Action::Stop).unwrap();
+        let stop = crate::shared::keys::Action::ALL.iter().position(|&action| action == crate::shared::keys::Action::Stop).unwrap();
         let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").0;
         let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         draft.reload(&bindings);
         assert_eq!(draft.text[stop], "Shift+KeyH");
         bindings = draft.validate(&bindings).unwrap();
-        assert!(!bindings.rebound(Action::Stop), "left as shown: no rebinding is saved");
+        assert!(!bindings.rebound(crate::shared::keys::Action::Stop), "left as shown: no rebinding is saved");
         draft.text[stop] = "KeyJ".into();
         bindings = draft.validate(&bindings).unwrap();
-        assert_eq!(bindings.keys(Action::Stop), [KeyCode::KeyJ]);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::Stop), [KeyCode::KeyJ]);
         draft.reload(&bindings);
         assert_eq!(draft.text[stop], "KeyJ");
         // The map's keys typed back, or a reset, follow the map again.
         draft.text[stop] = "Shift+KeyH".into();
-        assert!(!draft.validate(&bindings).unwrap().rebound(Action::Stop));
+        assert!(!draft.validate(&bindings).unwrap().rebound(crate::shared::keys::Action::Stop));
         // A key given to another action that the map gives stop.
         draft.stop = StopControls(crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n}\n").0.controls().to_vec());
-        draft.reload(&KeyBindings::default());
-        let select = Action::ALL.iter().position(|&action| action == Action::SelectType).unwrap();
+        draft.reload(&crate::shared::keys::KeyBindings::default());
+        let select = crate::shared::keys::Action::ALL.iter().position(|&action| action == crate::shared::keys::Action::SelectType).unwrap();
         draft.text[select] = "KeyH".into();
-        assert!(draft.validate(&KeyBindings::default()).is_none());
+        assert!(draft.validate(&crate::shared::keys::KeyBindings::default()).is_none());
         assert!(draft.error.as_ref().unwrap().contains("KeyH"));
         // Without a map: STA64's own keys.
         draft.stop = StopControls::default();
-        draft.reload(&KeyBindings::default());
+        draft.reload(&crate::shared::keys::KeyBindings::default());
         assert_eq!(draft.text[stop], "KeyS, Space");
     }
 
     #[test]
     fn space_can_go_to_another_action_where_the_map_gives_stop() {
-        let row = |action| Action::ALL.iter().position(|&a| a == action).unwrap();
+        let row = |action| crate::shared::keys::Action::ALL.iter().position(|&a| a == action).unwrap();
         let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard S\n}\n").0;
         let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
         // Stop as shown, never rebound.
-        draft.reload(&KeyBindings::default());
-        draft.text[row(Action::SelectType)] = "Space".into();
-        let bindings = draft.validate(&KeyBindings::default()).expect("no conflict");
-        assert_eq!((bindings.keys(Action::Stop), bindings.keys(Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
+        draft.reload(&crate::shared::keys::KeyBindings::default());
+        draft.text[row(crate::shared::keys::Action::SelectType)] = "Space".into();
+        let bindings = draft.validate(&crate::shared::keys::KeyBindings::default()).expect("no conflict");
+        assert_eq!((bindings.keys(crate::shared::keys::Action::Stop), bindings.keys(crate::shared::keys::Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
         // An older settings file that freed Space the same way: it loads as written and other edits still apply.
         let (old, warnings) = crate::ui::settings::Stored::parse("stop = KeyS\nselect_type = Space\n");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(old.bindings.keys(Action::Stop), [KeyCode::KeyS]);
+        assert_eq!(old.bindings.keys(crate::shared::keys::Action::Stop), [KeyCode::KeyS]);
         draft.reload(&old.bindings);
-        draft.text[row(Action::BuildMenu)] = "KeyL".into();
+        draft.text[row(crate::shared::keys::Action::BuildMenu)] = "KeyL".into();
         let applied = draft.validate(&old.bindings).expect("no conflict");
-        assert_eq!(applied.keys(Action::BuildMenu), [KeyCode::KeyL]);
-        assert_eq!((applied.keys(Action::Stop), applied.keys(Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
+        assert_eq!(applied.keys(crate::shared::keys::Action::BuildMenu), [KeyCode::KeyL]);
+        assert_eq!((applied.keys(crate::shared::keys::Action::Stop), applied.keys(crate::shared::keys::Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
         // Without a map the default keys still conflict.
         draft.stop = StopControls::default();
-        draft.reload(&KeyBindings::default());
-        draft.text[row(Action::SelectType)] = "Space".into();
-        assert!(draft.validate(&KeyBindings::default()).is_none());
+        draft.reload(&crate::shared::keys::KeyBindings::default());
+        draft.text[row(crate::shared::keys::Action::SelectType)] = "Space".into();
+        assert!(draft.validate(&crate::shared::keys::KeyBindings::default()).is_none());
     }
 
     #[test]
     fn all_pages_round_trip_and_reset_keys_only() {
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
-        assert_eq!(draft.text.len(), Action::ALL.len());
+        assert_eq!(draft.text.len(), crate::shared::keys::Action::ALL.len());
         draft.text[0] = "KeyL".into();
         draft.page = 3;
-        let row = Action::ALL.iter().position(|&action| action == Action::RevealShroud).unwrap();
+        let row = crate::shared::keys::Action::ALL.iter().position(|&action| action == crate::shared::keys::Action::RevealShroud).unwrap();
         draft.text[row] = "KeyI".into();
         bindings = draft.validate(&bindings).unwrap();
         let saved = bindings.to_text();
-        assert_eq!(KeyBindings::from_text(&saved), bindings);
-        assert_eq!(bindings.keys(Action::RevealShroud), [KeyCode::KeyI]);
-        bindings = KeyBindings::default();
+        assert_eq!(crate::shared::keys::KeyBindings::from_text(&saved), bindings);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::RevealShroud), [KeyCode::KeyI]);
+        bindings = crate::shared::keys::KeyBindings::default();
         draft.reload(&bindings);
         assert_eq!(draft.page, 0);
-        assert_eq!(bindings.keys(Action::RevealShroud), [KeyCode::KeyV]);
+        assert_eq!(bindings.keys(crate::shared::keys::Action::RevealShroud), [KeyCode::KeyV]);
     }
 
     #[test]
     fn the_shift_choice_is_applied_with_the_keys_and_kept_by_reset() {
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
         assert!(!draft.shift_queues);
         draft.shift_queues = true;
         bindings = draft.validate(&bindings).unwrap();
         assert!(bindings.shift_queues);
-        assert!(KeyBindings::from_text(&bindings.to_text()).shift_queues);
+        assert!(crate::shared::keys::KeyBindings::from_text(&bindings.to_text()).shift_queues);
         draft.reload(&bindings);
         assert!(draft.shift_queues);
     }

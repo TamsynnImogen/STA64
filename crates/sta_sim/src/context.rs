@@ -210,7 +210,8 @@ pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     matches!((view.player(me), view.player(owner)), (Some(a), Some(b)) if a.team == b.team)
 }
 
-fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+/// Whether `me` holds `owner` for an enemy (a stated relation, else another team).
+pub fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me || !owner.is_player() {
         return false;
     }

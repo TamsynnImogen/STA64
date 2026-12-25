@@ -10,12 +10,13 @@ use super::super::model::{self, HudFeed, Info};
 use super::super::panels::GroupTile;
 use super::super::status::node_fraction;
 use super::layout::StockLayout;
-use crate::ui::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
+use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
-use crate::ui::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::ui::stock_font::{HAlign, StockTextCanvas, VAlign};
-use crate::ui::theme::{Theme, UiButton, WidgetState};
+use crate::render::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::render::stock_font::{HAlign, StockTextCanvas, VAlign};
+use crate::ui::theme::Theme;
+use crate::shared::widgets::{UiButton, WidgetState};
 
 #[path = "identity.rs"]
 mod identity;
@@ -37,7 +38,7 @@ pub(in crate::ui::hud) fn magazine_caption(feed: &HudFeed, key: &str, fallback: 
     if let Some(value) = feed.texts.get(key) {
         return value.to_owned();
     }
-    let value = crate::ui::i18n::tr(key);
+    let value = crate::shared::i18n::tr(key);
     if value == key { fallback.to_owned() } else { value }
 }
 
@@ -356,7 +357,7 @@ pub(super) fn clip_to_rect(commands: &mut Commands, text: Entity, vertical: bool
         // The original never clips text to its rectangle: on the stock text path (Armada II
         // family) a long free-text name runs on, as there. The clip stays for every other path.
         if world.get::<SpriteTextStyle>(text).is_some_and(|s| s.place.is_some())
-            && world.get_resource::<crate::ui::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family)
+            && world.get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family)
             && world.get_resource::<StockTextCanvas>().is_some_and(|c| c.0.is_some())
         {
             return;
@@ -942,9 +943,9 @@ fn spawn_single(
             clip_to_rect(commands, row, false);
             if let Some(def) = def {
                 let tip = def.raw.str(&format!("{prefix}Tooltip")).unwrap_or(sta_content::ammunition::LABELS[slot]);
-                let mut tip = Tooltip::new(crate::ui::i18n::tooltip_key(tip));
+                let mut tip = Tooltip::new(crate::shared::i18n::tooltip_key(tip));
                 if let Some(verbose) = def.raw.str(&format!("{prefix}VerboseTooltip")) {
-                    tip = tip.verbose(crate::ui::i18n::tooltip_key(verbose));
+                    tip = tip.verbose(crate::shared::i18n::tooltip_key(verbose));
                 }
                 commands.entity(row).insert(tip);
             }
@@ -1141,7 +1142,7 @@ fn spawn_group(
 fn group_label_style(layout: &StockLayout, width: f32) -> SpriteTextStyle {
     let role = layout.name("InformationFont").and_then(FontRole::from_name).unwrap_or(FontRole::Small);
     // Stock text (declared-material filter); `scaled` keeps its own size, so no role rule.
-    SpriteTextStyle { scaled: true, tint_all: true, stock: Some(crate::ui::stock_font::StockRole::Default), ..SpriteTextStyle::role(role).wrapped(width) }
+    SpriteTextStyle { scaled: true, tint_all: true, stock: Some(crate::render::stock_font::StockRole::Default), ..SpriteTextStyle::role(role).wrapped(width) }
 }
 
 pub(super) fn spawn(
@@ -1185,12 +1186,12 @@ pub(super) fn spawn(
 fn rig_job_title<'a>(
     feed: &'a HudFeed,
     id: EntityId,
-    strings: Option<&'a crate::ui::i18n::Strings>,
+    strings: Option<&'a crate::shared::i18n::Strings>,
 ) -> Option<&'a str> {
     let producer = feed.production.iter().find(|row| row.builder == id)?;
     let job = producer.jobs.first().filter(|head| head.queue_id.is_none() && head.paid && head.started)?;
     let item = feed.content.as_deref()?.unit(job.def)?;
-    let title = model::craft_names::unit_name(item).unwrap_or(&item.odf);
+    let title = crate::shared::craft_names::unit_name(item).unwrap_or(&item.odf);
     Some(strings.map_or(title, |strings| strings.game_text(title)))
 }
 
@@ -1207,7 +1208,7 @@ pub(in crate::ui::hud) fn update(
     mut icons: Query<(&SystemIcon, &mut GuiImage), Without<WireLayer>>,
     mut layers: Query<(&WireLayer, &mut GuiImage), Without<SystemIcon>>,
     state: Option<Res<super::StockState>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
 ) {
     for (w, mut image) in &mut layers {
         let tint = layer_tint(status.as_deref(), *w);
@@ -1359,7 +1360,7 @@ mod tests {
         let label = app.world_mut().spawn((
             tint, SpriteText { text: "Reserve".into(), size: 12., color: Color::WHITE }, BackgroundColor(Color::NONE),
         )).id();
-        let icon = app.world_mut().spawn((tint, GuiImage::new("reserve"), BackgroundColor(Color::NONE))).id();
+        let icon = app.world_mut().spawn((tint, crate::render::gui_sprites::GuiImage::new("reserve"), BackgroundColor(Color::NONE))).id();
         let fill = app.world_mut().spawn((tint, StockBar::Ammunition(id, 0, 80.), BackgroundColor(Color::NONE))).id();
         app.update();
         let healthy = Color::srgb(0.25, 1.0, 0.30);
@@ -1728,7 +1729,7 @@ mod tests {
         assert_eq!(children.len(), 5);
         for (index, entity) in children.iter().enumerate() {
             let image = world.get::<GuiImage>(entity).unwrap();
-            assert_eq!(image.sampling, GuiImageSampling::Linear);
+            assert_eq!(image.sampling, crate::render::gui_sprites::GuiImageSampling::Linear);
             assert_eq!(image.names, wireframe_names("fed_const", index + 1));
             let node = world.get::<Node>(entity).unwrap();
             assert_eq!((node.left, node.top, node.width, node.height),
@@ -1761,7 +1762,7 @@ mod tests {
         assert!(app.world().get::<Tooltip>(entity).is_some());
         assert!(app.world().get::<Node>(entity).is_some());
         assert!(app.world().get::<BackgroundColor>(entity).is_none());
-        for state in [WidgetState::Normal, WidgetState::Hovered, WidgetState::Pressed, WidgetState::Disabled] {
+        for state in [crate::shared::widgets::WidgetState::Normal, crate::shared::widgets::WidgetState::Hovered, crate::shared::widgets::WidgetState::Pressed, crate::shared::widgets::WidgetState::Disabled] {
             *app.world_mut().get_mut::<WidgetState>(entity).unwrap() = state;
             app.update();
             assert!(app.world().get::<BackgroundColor>(entity).is_none(), "painted {state:?} tile");
@@ -1774,7 +1775,7 @@ mod tests {
         assert_eq!(label.0.text, name);
         assert_eq!(label.1.wrap, Some(96.0));
         assert_eq!(label.0.size, theme.micro_size);
-        assert_eq!(label.1.role, Some(FontRole::Small));
+        assert_eq!(label.1.role, Some(crate::render::sprite_font::FontRole::Small));
         assert!(!label.1.native);
         assert!(label.1.scaled);
         assert!(!label.1.min_size);
@@ -1787,14 +1788,14 @@ mod tests {
         cfg.names.insert("InformationFont".into(), "FontMedium".into());
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
         let style = group_label_style(&layout, 76.0);
-        assert_eq!(style.role, Some(FontRole::Medium));
+        assert_eq!(style.role, Some(crate::render::sprite_font::FontRole::Medium));
         assert_eq!(style.wrap, Some(76.0));
         assert!(!style.native);
         assert!(!style.min_size);
 
         cfg.names.insert("InformationFont".into(), "custom_font_alias".into());
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
-        assert_eq!(group_label_style(&layout, 76.0).role, Some(FontRole::Small));
+        assert_eq!(group_label_style(&layout, 76.0).role, Some(crate::render::sprite_font::FontRole::Small));
     }
 
     #[test]
@@ -1923,14 +1924,14 @@ mod tests {
         let cfg = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg_name).unwrap();
         let layout = StockLayout::new(&cfg, Vec2::new(1920.0, 1080.0));
         let origin = layout.info_origin(1);
-        assert!(!crate::ui::sprite_font::read_fonts(&vfs).is_empty(), "{mode}: no parsed sprite fonts");
+        assert!(!crate::render::sprite_font::read_fonts(&vfs).is_empty(), "{mode}: no parsed sprite fonts");
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
-        app.add_plugins(crate::ui::sprite_font::SpriteFontPlugin);
+        app.add_plugins(crate::render::sprite_font::SpriteFontPlugin);
         app.init_resource::<Assets<Image>>();
         app.insert_resource(crate::shared::mounted::Mounted(vfs));
         app.update();
-        assert!(!app.world().resource::<crate::ui::sprite_font::SpriteFonts>().fonts.is_empty(), "{mode}: no supported sprite font sheets");
+        assert!(!app.world().resource::<crate::render::sprite_font::SpriteFonts>().fonts.is_empty(), "{mode}: no supported sprite font sheets");
         for (i, ship) in ["USS Dunlop", "USS Hayduk"].into_iter().enumerate() {
             let name = layout.at(origin, &format!("infoMultiShipName_{i}")).unwrap();
             let hull = layout.at(origin, &format!("infoMultiShipHull_{i}")).unwrap();
@@ -2069,7 +2070,7 @@ mod tests {
             for (node, kids) in world.query::<(&Node, &Children)>().iter(&world) {
                 if node.position_type == PositionType::Absolute && node.left == Val::Px(r.x) {
                     let kid = kids[0];
-                    let centred = world.get::<crate::ui::sprite_font::SpriteTextStyle>(kid).unwrap().in_box;
+                    let centred = world.get::<crate::render::sprite_font::SpriteTextStyle>(kid).unwrap().in_box;
                     found.push((centred, node.align_items, node.justify_content, node.width, node.height));
                 }
             }
@@ -2173,7 +2174,7 @@ mod tests {
             .unwrap();
         assert_eq!(world.get::<SpriteText>(inner).unwrap().size, 18.0);
         // UI-16 / ADR 0007 T1: the mod's sprite font, never the scalable TTF override.
-        assert!(world.get::<crate::ui::sprite_font::ScalableText>(inner).is_none());
+        assert!(world.get::<crate::render::sprite_font::ScalableText>(inner).is_none());
         assert!(world.get::<Node>(inner).is_some());
         let wrapper = world.get::<ChildOf>(inner).unwrap().parent();
         assert_eq!(world.get::<ChildOf>(wrapper).unwrap().parent(), root);

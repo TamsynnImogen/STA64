@@ -201,7 +201,7 @@ pub fn run(mut cfg: LaunchConfig) {
         return;
     }
     let mut browser = viewer::browser(&vfs, cfg.view.as_deref(), summary);
-    let teams = viewer::TeamColours::load(&vfs);
+    let teams = crate::shared::team_colours::TeamColours::load(&vfs);
     browser.team = teams.default_index();
     println!("{} team colours", teams.0.len());
     println!("{} models visible", browser.models.len());
@@ -299,7 +299,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
-            .insert_resource(viewer::Mounted(vfs))
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
         // A normal windowed match built from a bench scene (docs/TESTBENCH.md
@@ -314,13 +314,13 @@ pub fn run(mut cfg: LaunchConfig) {
                     .insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
                     .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
-                    .insert_resource(viewer::Mounted(vfs))
+                    .insert_resource(crate::shared::mounted::Mounted(vfs))
                     .insert_resource(maps)
                     .insert_resource(launch);
             }
             Some(Err(e)) => {
                 eprintln!("--scene: {e}");
-                app.insert_resource(catalogue).insert_resource(viewer::Mounted(vfs)).insert_resource(browser);
+                app.insert_resource(catalogue).insert_resource(crate::shared::mounted::Mounted(vfs)).insert_resource(browser);
             }
             None => unreachable!("windowed_scene() implies cfg.scene.is_some()"),
         }
@@ -337,10 +337,10 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
-            .insert_resource(viewer::Mounted(vfs))
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else {
-        app.insert_resource(viewer::Mounted(vfs)).insert_resource(browser);
+        app.insert_resource(crate::shared::mounted::Mounted(vfs)).insert_resource(browser);
     }
     // Sets, the sim link and the lanes' plugins for the mode.
     plugins::add_plugins(&mut app, &cfg);

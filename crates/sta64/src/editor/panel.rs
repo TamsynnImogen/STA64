@@ -11,8 +11,9 @@ use bevy::ui::RelativeCursorPosition;
 
 use super::{AuthoredIds, Document, Editing};
 use crate::sim_link::{ContentRes, Selection, SimLink};
-use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::{FocusScope, Theme, UiButton, kit_button, kit_text};
+use crate::render::sprite_font::SpriteText;
+use crate::ui::theme::{FocusScope, Theme, kit_button, kit_text};
+use crate::shared::widgets::UiButton;
 
 mod inspector_grid;
 pub(super) use inspector_grid::inspector_grid_update;

@@ -10,9 +10,12 @@
 //! game seconds, tolerance 1.5 s.
 
 use super::*;
-use crate::audio::{AudioPlugin, BankResolver, Mixer, NullAudio, Resolver, SoundStarted};
-use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
-use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog, ScriptSounds};
+use crate::audio::{AudioPlugin, BankResolver, Mixer, NullAudio, Resolver};
+use crate::shared::sound::SoundStarted;
+use crate::input::camera_cinematic::CinematicCameraPlugin;
+use crate::shared::camera::CinematicCamera;
+use crate::ui::presentation::{FadeState, PresentationLog, ScriptSounds};
+use crate::shared::run::CineractiveState;
 use bevy::time::TimeUpdateStrategy;
 use sta_sim::present::Presentation;
 use std::sync::Arc;
@@ -73,7 +76,7 @@ fn drive_mission(seconds: f64, bzn: &str) -> Option<Run> {
     cs.progress.apply_give_all(&open);
     let mut app = base(cs);
     let (null, _calls) = NullAudio::new();
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Started>()
@@ -83,14 +86,14 @@ fn drive_mission(seconds: f64, bzn: &str) -> Option<Run> {
         .insert_resource(Resolver(Box::new(BankResolver::mount(root, None).expect("sound bank"))))
         .add_systems(Update, note_started.after(crate::app::GameSet::Audio))
         .add_systems(Update, build_install.run_if(resource_exists::<ActiveMatch>).run_if(resource_exists::<MissionLaunch>));
-    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.world_mut().spawn((crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
     // Stand-ins for the HUD's and the notices' roots (the real plugins need a window).
     let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
     let notices = app.world_mut().spawn((crate::ui::notices::NoticeRoot, Visibility::Inherited)).id();
     // `STA64_TEST_A1_SOUNDS_AT_ONCE=1` reproduces the old host (every message acknowledged at once): the
     // opening test then fails at the hand-over, which is how the playtest bug was measured.
     if std::env::var_os("STA64_TEST_A1_SOUNDS_AT_ONCE").is_some() {
-        app.world_mut().remove_resource::<crate::audio::ReportsSoundLengths>();
+        app.world_mut().remove_resource::<crate::shared::sound::ReportsSoundLengths>();
     }
     settle(&mut app, 4);
     app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign, mission });
@@ -100,8 +103,8 @@ fn drive_mission(seconds: f64, bzn: &str) -> Option<Run> {
     for _ in 0..20_000 {
         app.update();
         let eye = {
-            let o = app.world_mut().query::<&crate::viewer::Orbit>().single(app.world()).unwrap();
-            crate::input::camera_cinematic::camera_translation(&crate::input::camera_cinematic::Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist })
+            let o = app.world_mut().query::<&crate::shared::camera::Orbit>().single(app.world()).unwrap();
+            crate::shared::camera::camera_translation(&crate::shared::camera::Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist })
         };
         let w = app.world();
         let f = Frame {
@@ -276,7 +279,7 @@ fn install_gated_a1_fed3_transport_through_the_rail_button_flow_and_the_mission_
     use crate::ui::hud::{HudFeed, a1_rail_transport, model::Look};
     use sta_sim::{EntityId, command::{CommandKind, Order}};
     let Some(mut run) = drive_mission(150.0, "fed3.bzn") else { return };
-    let db = run.app.world_mut().resource_scope(|w, mut catalogue: Mut<crate::map::Catalogue>| catalogue.content(&w.resource::<crate::viewer::Mounted>().0).expect("the install's content").db.clone());
+    let db = run.app.world_mut().resource_scope(|w, mut catalogue: Mut<crate::map::Catalogue>| catalogue.content(&w.resource::<crate::shared::mounted::Mounted>().0).expect("the install's content").db.clone());
     let (view, me) = {
         let w = run.app.world();
         (w.resource::<SimLink>().real_curr().clone(), w.resource::<SimLink>().player())

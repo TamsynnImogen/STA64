@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::sim_link::{OrderIssued, OrderKind};
-use crate::ui::profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 use sta_sim::command::{Command, LocalRouter};
 use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, Fixed, TickOutput, WorldSource, WorldView};

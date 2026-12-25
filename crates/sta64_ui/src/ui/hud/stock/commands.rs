@@ -572,7 +572,8 @@ mod tests {
 
     #[test]
     fn the_front_ends_controls_page_reads_the_mounted_maps_stop_key() {
-        use crate::ui::{hud::stock::toggles::installed_stop_controls, profile::UiProfile};
+        use crate::ui::hud::stock::toggles::installed_stop_controls;
+        use crate::shared::ui_profile::UiProfile;
         let install = Install::new("front_stop");
         install.file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_halt.odf\"\ncommandHotkeys = \"stop\" \"zz_halt.odf\"\n")
             .file("Data/odf/commands/zz_halt.odf", "commandName = \"STOP\"\n")

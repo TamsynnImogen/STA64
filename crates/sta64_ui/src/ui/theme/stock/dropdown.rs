@@ -23,7 +23,7 @@ use bevy::window::PrimaryWindow;
 use super::focus::{KitKey, is_within};
 use super::scroll::{ScrollArea, scroll_to_row};
 use super::{Focusable, Theme, WidgetState, kit_text};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{row_colour, state_colour};
 
 /// Space kept between an open list and its field, and the window's edges (logical px).

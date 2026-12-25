@@ -240,11 +240,13 @@ mod tests {
 
     impl TempRoot {
         fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!("sta64_i18n_{}_{stamp}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("sta64_i18n_{}_{stamp}_{n}", std::process::id()));
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -260,6 +262,16 @@ mod tests {
     fn falls_back_to_the_key_and_formats() {
         assert_eq!(tr("Zzz unlikely key"), "Zzz unlikely key");
         assert_eq!(trf("Team {0} of {1}", &[&2, &"x"]), "Team 2 of x");
+    }
+
+    /// The whole process has one table, so no other test of this crate may activate one. That is why this is not
+    /// tested in `sta64_ui`: there every test app with the text plugin does.
+    #[test]
+    fn tr_reads_the_table_activated_last() {
+        Strings::from_pairs("german", &[("Zzz switched key", "Halten")]).activate();
+        assert_eq!(tr("Zzz switched key"), "Halten");
+        Strings::default().activate();
+        assert_eq!(tr("Zzz switched key"), "Zzz switched key");
     }
 
     #[test]

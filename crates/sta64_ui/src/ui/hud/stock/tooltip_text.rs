@@ -543,7 +543,7 @@ mod tests {
         assert!(build_verbose(&parts, &build_table).ends_with("2 bosses |42 seconds ]"));
         let parts = BuildTipParts { build_seconds: Some(1), cost: Vec::new(), ..build_parts() };
         assert!(build_verbose(&parts, &build_table).ends_with("[ 1 second ]"));
-        assert_eq!(crate::ui::sprite_font::windows_1252('\u{160}'), 0x8a);
+        assert_eq!(crate::render::sprite_font::windows_1252('\u{160}'), 0x8a);
     }
 
     #[test]

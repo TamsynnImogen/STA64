@@ -61,17 +61,16 @@ use sta_content::MapDef;
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use super::loading_stock::{self, LogoQuad, StockLoadScreen, StockPlan};
-use crate::ui::i18n::{Strings, tr};
-use crate::ui::gui_sprites::{GuiImage, GuiImageSource};
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::shared::i18n::{Strings, tr};
+use crate::render::gui_sprites::{GuiImage, GuiImageSource};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::render::model_scene::{self, SpawnCtx};
 use crate::render::textures::{Loader, TextureCache};
 use crate::ui::theme::{Fill, ProgressBar, Theme, ThemePlugin, mix};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub(crate) use crate::shared::camera::{LoadingCamera, StillCamera};
+use crate::shared::camera::{LoadingCamera, StillCamera};
 
 // ---------------------------------------------------------------------------
 // The load as stages
@@ -1134,9 +1133,9 @@ pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32))
         .insert_resource(LoadingTarget(Some(target)))
         .insert_resource(info)
         .insert_resource(StockLoadScreen { seed: Some(seed), ..default() })
-        .init_resource::<crate::ui::gui_sprites::GuiSprites>()
+        .init_resource::<crate::render::gui_sprites::GuiSprites>()
         .add_plugins(LoadingPlugin)
-        .add_systems(Update, crate::ui::gui_sprites::paint.in_set(GameSet::Ui).after(LoadingScreen).after(crate::ui::theme::WidgetPaint))
+        .add_systems(Update, crate::render::gui_sprites::paint.in_set(GameSet::Ui).after(LoadingScreen).after(crate::ui::theme::WidgetPaint))
         .add_systems(
             Update,
             (move |mut reports: MessageWriter<LoadReport>, mut sent: Local<bool>| {
@@ -1332,7 +1331,7 @@ mod tests {
         app.update();
         let old_root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();
         let progress = app.world().resource::<LoadProgress>().fraction();
-        let stock = crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps);
+        let stock = crate::ui::theme::Theme::from(crate::shared::ui_profile::UiProfile::FleetOps);
         *app.world_mut().resource_mut::<Theme>() = stock.clone();
         app.update();
         let root = app.world_mut().query_filtered::<Entity, With<LoadingRoot>>().single(app.world()).unwrap();
@@ -1380,7 +1379,7 @@ mod tests {
 
     #[test]
     fn the_stock_look_draws_the_contents_bar_and_tip_and_holds_its_delay() {
-        let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n"), ("Dynamic_Localized_Strings.h", "\"INVENTED_TIP\", \"Invented advice\"")], UiProfile::FleetOps);
+        let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n"), ("Dynamic_Localized_Strings.h", "\"INVENTED_TIP\", \"Invented advice\"")], crate::shared::ui_profile::UiProfile::FleetOps);
         app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
         app.update();
         assert_eq!(count::<StockBarFill>(&mut app), 1);
@@ -1404,7 +1403,7 @@ mod tests {
     #[test]
     fn the_hold_is_real_time_at_any_frame_rate() {
         for fps in [30.0f64, 60.0, 144.0] {
-            let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps);
+            let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], crate::shared::ui_profile::UiProfile::FleetOps);
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / fps)));
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();
@@ -1432,7 +1431,7 @@ mod tests {
     #[test]
     fn an_armada_profile_ignores_a_mounted_loading_screen_file() {
         for info in ["[Mod]\nProfile=sta2\n", "[Mod]\nProfile=sta1\n"] {
-            let (mut app, root) = stock_app_as(&[("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Armada2, info);
+            let (mut app, root) = stock_app_as(&[("odf/system/loadscreen.odf", STOCK_ODF)], crate::shared::ui_profile::UiProfile::Armada2, info);
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();
             assert_eq!(count::<StockBarFill>(&mut app), 0, "{info}");
@@ -1443,7 +1442,7 @@ mod tests {
 
     #[test]
     fn without_the_odf_or_on_the_native_look_the_screen_is_unchanged() {
-        for (files, profile) in [(vec![("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps), (vec![("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Lcars)] {
+        for (files, profile) in [(vec![("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], crate::shared::ui_profile::UiProfile::FleetOps), (vec![("odf/system/loadscreen.odf", STOCK_ODF)], crate::shared::ui_profile::UiProfile::Lcars)] {
             let (mut app, root) = stock_app(&files, profile);
             app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
             app.update();

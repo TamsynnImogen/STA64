@@ -22,9 +22,8 @@ use bevy::prelude::*;
 use sta_vfs::Vfs;
 
 use super::{MovieIds, MovieTarget, PlayMovie, locate};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::movies::IntroSettings;
-use crate::viewer::Mounted;
+use crate::shared::movies::IntroSettings;
+use crate::shared::mounted::Mounted;
 
 /// The logo reels `Armada2.exe` plays before the title movie, in its order.
 pub const LOGO_REELS: [&str; 3] = ["Activision.bik", "Paramount.bik", "MadDocSoftware.bik"];

@@ -51,16 +51,16 @@ use sta_sim::replay::StartRec;
 use sta_sim::setup::{Controller, GameSetup};
 use sta_sim::{Sim, TickOutput, WorldSource, WorldView};
 
-use super::flow::LeaveMatch;
+use crate::shared::run::LeaveMatch;
 use super::{Seats, local_race};
 use crate::app::{AppState, GameSet};
 use crate::frontend::lobby::{Multiplayer, NetGameReady, NetLaunch, NetMatch};
 use crate::frontend::screens::{Screen, StartGame};
 use crate::shared::run::{NetGameRunning, NetSetup};
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::text_entry::ChatTarget;
+use crate::shared::text_entry::ChatTarget;
 use crate::sim_link::SimLink;
-use crate::ui::notices::{ChatMsg, Notice, Severity};
+use crate::ui::notices::ChatMsg;
+use crate::shared::notices::{Notice, Severity};
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -90,7 +90,7 @@ impl Default for NetOptions {
 
 impl NetOptions {
     fn dir(&self) -> PathBuf {
-        self.report_dir.clone().or_else(|| crate::platform::config_dir().map(|d| d.join("net-reports"))).unwrap_or_else(std::env::temp_dir)
+        self.report_dir.clone().or_else(|| crate::shared::user_dirs::config_dir().map(|d| d.join("net-reports"))).unwrap_or_else(std::env::temp_dir)
     }
 }
 
@@ -940,7 +940,7 @@ impl Plugin for NetMatchPlugin {
                     // As `flow::on_start`.
                     on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
-                    net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(super::flow::match_running),
+                    net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

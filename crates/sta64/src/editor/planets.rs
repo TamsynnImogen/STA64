@@ -7,7 +7,7 @@ use crate::render::spin;
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::units::{NeedsModel, SelectRadius, UnitModels};
 use crate::sim_link::{ContentRes, SimEntity};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;

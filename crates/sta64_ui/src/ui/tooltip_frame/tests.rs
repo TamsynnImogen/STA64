@@ -26,10 +26,10 @@ fn the_help_button_steps_pointer_framed_off_and_round() {
 
 #[test]
 fn only_the_armada_ii_engine_looks_follow_the_mode() {
-    for look in [UiProfile::Armada2, UiProfile::FleetOps] {
+    for look in [crate::shared::ui_profile::UiProfile::Armada2, crate::shared::ui_profile::UiProfile::FleetOps] {
         assert_eq!(mode_for(Some(&look), TooltipMode::Off), TooltipMode::Off);
     }
-    for look in [Some(&UiProfile::Armada1), Some(&UiProfile::Lcars), None] {
+    for look in [Some(&crate::shared::ui_profile::UiProfile::Armada1), Some(&crate::shared::ui_profile::UiProfile::Lcars), None] {
         assert_eq!(mode_for(look, TooltipMode::Off), TooltipMode::Pointer, "{look:?}");
     }
 }

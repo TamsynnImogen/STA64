@@ -11,7 +11,7 @@ use sta_sim::{EntityId, Fixed, PlayerId, Sim, TeamId, Vec3, WorldSource, WorldVi
 use super::model::{Act, Page, grid};
 use super::panels::GridCell;
 use super::*;
-use crate::input::keys::{Action, KeyBindings};
+use crate::shared::keys::{Action, KeyBindings};
 
 fn feed() -> HudFeed {
     let fake = sta_content::fake::db();

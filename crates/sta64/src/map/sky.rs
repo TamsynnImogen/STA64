@@ -15,7 +15,7 @@ use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::sim_link::SimMsg;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use sta_assets::model::Model;
 
 /// A named SOD or six numbered textures (the stock Background loader,

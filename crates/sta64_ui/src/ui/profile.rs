@@ -12,8 +12,7 @@ use crate::shared::mounted::Mounted;
 
 use super::theme::{self, Theme};
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::ui_profile::UiProfile;
+use crate::shared::ui_profile::UiProfile;
 
 impl From<UiProfile> for Theme {
     /// A neutral fallback for stock presentation. The mounted CFG/SPR files,

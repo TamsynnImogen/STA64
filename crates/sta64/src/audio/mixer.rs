@@ -10,8 +10,7 @@ use kira::track::{TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, Tween};
 
 use crate::media::PcmStream;
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::sound::{MixBus, Volumes};
+use crate::shared::sound::MixBus;
 use crate::sim_link::Bus;
 
 /// Decoded stereo audio, cheap to clone.

@@ -15,7 +15,7 @@ use sta_sim::view::{RefitRecord, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
 
-use crate::ui::hud::model::craft_names;
+use crate::shared::craft_names;
 
 use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 

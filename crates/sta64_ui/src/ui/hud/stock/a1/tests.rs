@@ -22,7 +22,9 @@ use crate::ui::hud::{
 };
 use super::super::info::StockBar;
 use crate::ui::hud::panels::GroupTile;
-use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, sprite_font::SpriteText, theme::click};
+use crate::ui::theme::click;
+use crate::render::{gui_sprites::{GuiActive, GuiImage}, sprite_font::SpriteText};
+use crate::shared::ui_profile::UiProfile;
 
 /// An authored sheet in Armada I's key family, on the 640 x 480 canvas.
 const CFG: &str = "\
@@ -329,7 +331,7 @@ fn clicking_slots_issues_orders_through_the_shared_path_and_pages() {
 fn stand_down_button_and_shortcut_issue_the_same_order() {
     let mut app = app(4.0 / 3.0);
     app.insert_resource(feed(&a1_db()))
-        .init_resource::<crate::input::keys::KeyBindings>();
+        .init_resource::<crate::shared::keys::KeyBindings>();
     app.update();
     let slot = cell(&mut app, |a| *a == Act::Order(UnitOrder::StandDown));
     press(&mut app, slot);
@@ -388,7 +390,7 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
         v
     };
     let crew_text = |app: &mut App| {
-        app.world_mut().query_filtered::<&crate::ui::sprite_font::SpriteText, With<super::info::CrewText>>().iter(app.world()).map(|t| t.text.clone()).collect::<Vec<_>>()
+        app.world_mut().query_filtered::<&crate::render::sprite_font::SpriteText, With<super::info::CrewText>>().iter(app.world()).map(|t| t.text.clone()).collect::<Vec<_>>()
     };
     let before = buttons(&mut app);
     assert!(!before.is_empty());
@@ -403,8 +405,8 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
 /// #1501: the CREW label is centred both ways in its authored rectangle, not started at its left edge.
 #[test]
 fn the_crew_label_is_centred_in_its_cfg_rectangle() {
-    use crate::ui::sprite_font::SpriteTextStyle;
-    use crate::ui::stock_font::{HAlign, VAlign};
+    use crate::render::sprite_font::SpriteTextStyle;
+    use crate::render::stock_font::{HAlign, VAlign};
     for aspect in [4.0 / 3.0, 16.0 / 9.0] {
         let mut app = app(aspect);
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[0].crew =
@@ -412,7 +414,7 @@ fn the_crew_label_is_centred_in_its_cfg_rectangle() {
         app.update();
         app.update();
         let world = app.world_mut();
-        let mut texts = world.query::<(&crate::ui::sprite_font::SpriteText, &SpriteTextStyle)>();
+        let mut texts = world.query::<(&crate::render::sprite_font::SpriteText, &SpriteTextStyle)>();
         let place = texts.iter(world).find(|(t, _)| t.text == "CREW").expect("the label").1.place.expect("placed");
         assert_eq!((place.h, place.v), (HAlign::Centre, VAlign::Centre), "{aspect}");
         // The rectangle is the sheet's own (30 x 11 units), at the HUD's one scale: not narrowed.
@@ -433,7 +435,7 @@ fn the_crew_label_uses_its_cfg_colour_and_the_amount_is_green() {
     }
     app.update();
     app.update();
-    let texts: Vec<(String, Color)> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| (t.text.clone(), t.color)).collect();
+    let texts: Vec<(String, Color)> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| (t.text.clone(), t.color)).collect();
     let green = Color::srgba(0.0, 1.0, 0.0, 1.0);
     let white = Color::srgb(1.0, 1.0, 1.0);
     assert!(texts.iter().any(|(t, c)| t == "CREW" && *c == white), "{texts:?}");
@@ -454,7 +456,7 @@ fn absent_identity_colours_use_black_and_the_class_has_its_panel_piece() {
     app.update();
 
     let world = app.world_mut();
-    let mut texts = world.query::<&crate::ui::sprite_font::SpriteText>();
+    let mut texts = world.query::<&crate::render::sprite_font::SpriteText>();
     assert!(texts.iter(world).any(|t| t.text == "CREW" && t.color == Color::BLACK));
     assert!(world.query::<&GuiImage>().iter(world).any(|i| i.names == ["single_background"]));
 }
@@ -528,7 +530,7 @@ fn with_view(mut app: App) -> App {
 #[test]
 fn the_window_has_comm_and_menu_at_their_cfg_places_inside_the_panel_on_every_aspect() {
     use crate::ui::hud::stock::buttons::PanelButton;
-    use crate::ui::theme::WidgetState;
+    use crate::shared::widgets::WidgetState;
     for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
         let mut app = app(aspect);
         let layout = app.world().resource::<StockState>().layout.clone().expect("layout");
@@ -568,8 +570,7 @@ fn menu_opens_the_in_game_menu_and_comm_does_nothing() {
 
 #[test]
 fn the_network_comm_button_can_change_diplomacy_and_gift_with_no_ship_selected() {
-    use crate::shared::text_entry::CheatInput;
-    use crate::shared::text_entry::ChatTarget;
+    use crate::shared::text_entry::{CheatInput, ChatTarget};
     use crate::ui::hud::stock::buttons::PanelButton;
     use crate::ui::ingame_menu::NetworkedMatch;
     use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
@@ -933,7 +934,7 @@ fn rail_app(f: HudFeed) -> App {
         .insert_resource(Selection(vec![EntityId(1)]))
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
-        .init_resource::<crate::input::keys::KeyBindings>()
+        .init_resource::<crate::shared::keys::KeyBindings>()
         .add_plugins(HudPlugin);
     app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(HEADER).0);
     app.update();

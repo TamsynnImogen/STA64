@@ -2,11 +2,11 @@
 use super::*;
 use crate::app::configure_sets;
 use crate::ui::hud::HudConfig;
-use crate::ui::hud::stock::layout::HudFit;
+use crate::shared::settings::HudFit;
 use crate::ui::hud::stock::tooltip_text::WorldTipParts;
-use crate::ui::profile::UiProfile;
-use crate::ui::sprite_font::{LoadedFont, SpriteFont, SpriteFonts};
-use crate::ui::stock_font::{StockCanvas, StockTextCanvas};
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{LoadedFont, SpriteFont, SpriteFonts};
+use crate::render::stock_font::{StockCanvas, StockTextCanvas};
 use crate::ui::stock_tooltip::*;
 use bevy::window::PrimaryWindow;
 
@@ -228,10 +228,10 @@ fn the_armada_ii_look_without_the_stock_font_rule_changes_nothing() {
 fn no_stock_tooltip_during_a_cutscene() {
     let size = Vec2::new(800.0, 600.0);
     let mut app = rig(UiProfile::Armada2, canvas(size, size, HudFit::Centred), size, Vec2::new(250.0, 180.0));
-    app.init_resource::<crate::ui::presentation::CineractiveState>();
+    app.init_resource::<crate::shared::run::CineractiveState>();
     show(&mut app, "Hello");
     assert_eq!(node(&mut app).display, Display::Flex);
-    app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+    app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
     app.update();
     assert_eq!(node(&mut app).display, Display::None);
 }
@@ -415,7 +415,7 @@ fn plain_box_keeps_build_composition_and_an_existing_verbose_lock_reason() {
         cost: vec![CostPart { key: "DIL".into(), fallback: "dilithium".into(), amount: 125.0, shown: Shown::AboveZero }],
         ..default()
     };
-    app.insert_resource(crate::ui::i18n::Strings::from_game("english", "\"BUILD_KEY\", \"Native build\""));
+    app.insert_resource(crate::shared::i18n::Strings::from_game("english", "\"BUILD_KEY\", \"Native build\""));
     // The Fleet Operations look takes the game's delays.
     let delays = *app.world().resource::<TipDelays>();
     hover(&mut app, Tooltip::new("BUILD_KEY").verbose("Locked: missing tech").stock_build(parts), delays.short);
@@ -432,16 +432,16 @@ fn the_underline_rules_sit_on_the_marked_glyph_cells_across_wraps_and_alignment(
     let font = &f.fonts["fontfinal4_10"].font;
     let at = |text: &str, marks: &[usize], wrap: Option<f32>, align| font.underline_rects(text, marks, Vec2::ONE, true, wrap, align);
     // Glyphs 10 wide and 14 high: one pixel on the bottom row of each marked cell.
-    assert_eq!(at("Hi there", &[0, 3], None, crate::ui::sprite_font::Align::Left), [[0.0, 13.0, 10.0, 1.0], [30.0, 13.0, 10.0, 1.0]]);
+    assert_eq!(at("Hi there", &[0, 3], None, crate::render::sprite_font::Align::Left), [[0.0, 13.0, 10.0, 1.0], [30.0, 13.0, 10.0, 1.0]]);
     // A wrap drops the space it breaks at: the mark on it gives no rule, the next line's marks count from its start.
-    assert_eq!(at("aaa bbb", &[3, 4, 6], Some(35.0), crate::ui::sprite_font::Align::Left), [[0.0, 27.0, 10.0, 1.0], [20.0, 27.0, 10.0, 1.0]]);
+    assert_eq!(at("aaa bbb", &[3, 4, 6], Some(35.0), crate::render::sprite_font::Align::Left), [[0.0, 27.0, 10.0, 1.0], [20.0, 27.0, 10.0, 1.0]]);
     // An explicit break likewise.
-    assert_eq!(at("a\nb", &[2], None, crate::ui::sprite_font::Align::Left), [[0.0, 27.0, 10.0, 1.0]]);
+    assert_eq!(at("a\nb", &[2], None, crate::render::sprite_font::Align::Left), [[0.0, 27.0, 10.0, 1.0]]);
     // Centred text is aligned inside the wrap width first.
-    assert_eq!(at("ab", &[0], Some(100.0), crate::ui::sprite_font::Align::Center), [[40.0, 13.0, 10.0, 1.0]]);
+    assert_eq!(at("ab", &[0], Some(100.0), crate::render::sprite_font::Align::Center), [[40.0, 13.0, 10.0, 1.0]]);
     // No marks, or marks past the text: none; thicker at a larger scale.
-    assert!(at("ab", &[], None, crate::ui::sprite_font::Align::Left).is_empty() && at("ab", &[9], None, crate::ui::sprite_font::Align::Left).is_empty());
-    assert_eq!(font.underline_rects("a", &[0], Vec2::splat(2.0), true, None, crate::ui::sprite_font::Align::Left), [[0.0, 26.0, 20.0, 2.0]]);
+    assert!(at("ab", &[], None, crate::render::sprite_font::Align::Left).is_empty() && at("ab", &[9], None, crate::render::sprite_font::Align::Left).is_empty());
+    assert_eq!(font.underline_rects("a", &[0], Vec2::splat(2.0), true, None, crate::render::sprite_font::Align::Left), [[0.0, 26.0, 20.0, 2.0]]);
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn under_the_stock_look_a_button_text_drops_the_marker_and_the_marked_glyphs_are
 
 #[test]
 fn a_bound_key_fills_the_slot_and_the_string_keeps_its_letter_where_there_is_no_binding() {
-    use crate::input::keys::{Action, KeyBindings};
+    use crate::shared::keys::{Action, KeyBindings};
     let mut app = stock_rig();
     app.insert_resource(KeyBindings::default());
     // Stop's default is S: the string's letter is replaced by the binding.
@@ -494,7 +494,7 @@ fn a_bound_key_fills_the_slot_and_the_string_keeps_its_letter_where_there_is_no_
 #[test]
 fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
     use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart, Shown};
-    use crate::ui::i18n::Strings;
+    use crate::shared::i18n::Strings;
     let mut app = stock_rig();
     app.insert_resource(Strings::from_pairs(
         "english",
@@ -526,9 +526,9 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
 /// string-table keys, no build composition.
 #[test]
 fn other_looks_keep_the_buttons_text_markers_and_keys_as_they_are() {
-    use crate::input::keys::{Action, KeyBindings};
+    use crate::shared::keys::{Action, KeyBindings};
     use crate::ui::hud::stock::tooltip_text::BuildTipParts;
-    use crate::ui::i18n::Strings;
+    use crate::shared::i18n::Strings;
     let size = Vec2::new(800.0, 600.0);
     let mut cases: Vec<App> = [UiProfile::Lcars, UiProfile::Armada1, UiProfile::FleetOps]
         .into_iter()
@@ -647,7 +647,7 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
     eprintln!("mounted delays: short {} verbose {}", d.short, d.verbose);
     assert!(d.short > 0.0 && d.verbose > 0.0 && d.short < d.verbose, "{d:?}");
 
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let look = |k: &str| strings.tooltip_text(k).to_owned();
     for key in [crate::ui::hud::stock::tooltip_text::CLASS_SEPARATE_KEY, crate::ui::hud::stock::tooltip_text::TOOLTIP_SEPARATE_KEY] {
         assert_ne!(look(key), key, "the table has the separator {key}");
@@ -688,7 +688,7 @@ fn installed_command_and_build_item_pieces_resolve() {
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let look = |k: &str| strings.tooltip_text(k).to_owned();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let load = |stem: &str| sta_odf::resolve_layered(stem, &mut |n, v| index.load(&vfs, n, v)).ok();
@@ -847,7 +847,7 @@ fn frame_drawn(app: &mut App) -> (Display, Vec<String>) {
     use crate::ui::tooltip_frame::TipFrameRoot;
     let (root, display) = app.world_mut().query_filtered::<(Entity, &Node), With<TipFrameRoot>>().single(app.world()).map(|(e, n)| (e, n.display)).unwrap();
     let children: Vec<Entity> = app.world().get::<Children>(root).map(|c| c.to_vec()).unwrap_or_default();
-    let names = children.iter().filter_map(|c| app.world().get::<crate::ui::gui_sprites::GuiImage>(*c)).map(|g| format!("{}.{}", g.names[0], g.frame)).collect();
+    let names = children.iter().filter_map(|c| app.world().get::<crate::render::gui_sprites::GuiImage>(*c)).map(|g| format!("{}.{}", g.names[0], g.frame)).collect();
     (display, names)
 }
 
@@ -949,7 +949,7 @@ fn looks_without_the_frame_keep_the_verbose_text_at_the_pointer_and_others_ignor
 #[test]
 fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
     use crate::app::GameSet;
-    use crate::ui::gui_sprites::{GuiSkin, GuiSprites};
+    use crate::render::gui_sprites::{GuiSkin, GuiSprites};
     use crate::ui::tooltip_frame::{TipFrameRoot, TooltipMode};
     use bevy::asset::RenderAssetUsages;
     use bevy::camera::RenderTarget;
@@ -988,7 +988,7 @@ fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
         .insert_resource(TooltipMode::Framed)
         .init_resource::<GuiSprites>()
         .add_plugins(NoticePlugin)
-        .add_systems(Update, crate::ui::gui_sprites::paint.in_set(GameSet::Ui));
+        .add_systems(Update, crate::render::gui_sprites::paint.in_set(GameSet::Ui));
     let mut w = Window::default();
     w.resolution.set(hud.x, hud.y);
     w.set_cursor_position(Some(Vec2::new(400.0, 150.0)));

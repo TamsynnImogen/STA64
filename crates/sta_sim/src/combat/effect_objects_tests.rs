@@ -829,8 +829,33 @@ fn an_effect_objects_pause_holds_the_enemies_around_its_target() {
             let events = sim.step(&[]).events;
             assert!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object)), "{profile:?} {class}");
             assert_eq!([ally, enemy, near, away].map(|id| sim.specials.stasis(id, sim.clock)), [false, true, true, false], "{profile:?} {class}");
+            // Every shot of the volley warns; the event's own interval keeps the client from saying it three times.
+            let mut warnings: Vec<_> = events.iter().filter_map(|e| match e {
+                SimEvent::PauseLanded { owner, weapon, at } => Some((*owner, *weapon, at.x)),
+                _ => None,
+            }).collect();
+            warnings.sort_unstable();
+            let burst = sim.content().unwrap().key("burst").unwrap();
+            assert_eq!(warnings, [100, 110, 140].map(|x| (PlayerId(0), burst, Fixed::from_int(x))), "{profile:?} {class}");
             let hits = (0..20).flat_map(|_| sim.step(&[]).events).chain(events).filter(|e| matches!(e, SimEvent::Hit { .. })).count();
             assert_eq!(hits, 0, "{profile:?} {class}: does damage");
+        }
+    }
+}
+
+/// The ordnance that acts at once asks the hit roll from a cannon that finds its targets, never from an area launcher.
+#[test]
+fn an_effect_objects_pause_can_miss_from_a_searching_cannon_only() {
+    for profile in HOOKS {
+        for (mut weapon, hits) in [(cannon(1), false), (launcher("areamissile"), true)] {
+            weapon.base.hit_chance = Some(sta_content::Lookup { base: Fixed::ZERO, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+            let class = weapon.launcher.0.clone();
+            let mut sim = effect_sim(profile, with_effect(weapon, OrdnanceEffect::Pause { radius: Fixed::from_int(50), duration: 30 }), |_| {});
+            let object = spawn(&mut sim, "ball", 0, 0);
+            let enemy = spawn(&mut sim, "craft", 1, 100);
+            let fired = sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object));
+            assert!(fired, "{profile:?} {class}: fires");
+            assert_eq!(sim.specials.stasis(enemy, sim.clock), hits, "{profile:?} {class}");
         }
     }
 }

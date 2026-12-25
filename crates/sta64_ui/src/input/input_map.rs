@@ -37,8 +37,7 @@
 
 use bevy::prelude::*;
 
-use super::keys::{Action, KeyBindings};
-use crate::shared::keys::PROFILES;
+use crate::shared::keys::{Action, KeyBindings, PROFILES};
 
 /// The input map's file name, opened from the engine's working directory (fixed path; read from the executable,
 /// static; Armada II family).
@@ -234,8 +233,6 @@ impl Control {
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct SpecialControls(pub Vec<Control>);
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::keys::{BuildKeys, FunctionKeys};
 
 
 /// The input map's controls that press the palette's cancel command (Armada II family; `ui::hud::cancel`), kept by
@@ -606,15 +603,15 @@ mod tests {
     fn a_rebinding_onto_the_input_maps_stop_key_is_a_conflict_and_the_maps_own_overlap_is_not() {
         let map = |text: &str| StopControls(InputMap::parse(text).0.controls().to_vec());
         let on_h = map("stop {\n+ keyboard H\n}\n");
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         assert_eq!(on_h.conflict(&bindings), None);
         assert_eq!(map("stop {\n+ keyboard G\n}\n").conflict(&bindings), None, "guard's default key");
-        bindings.rebind(Action::SelectType, KeyCode::KeyH);
+        bindings.rebind(crate::shared::keys::Action::SelectType, KeyCode::KeyH);
         assert_eq!(bindings.conflict(), None);
         assert!(on_h.conflict(&bindings).unwrap().contains("KeyH"));
         assert_eq!(map("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").conflict(&bindings), None, "another chord");
         assert_eq!(StopControls::default().conflict(&bindings), None);
-        bindings.rebind(Action::Stop, KeyCode::KeyJ);
+        bindings.rebind(crate::shared::keys::Action::Stop, KeyCode::KeyJ);
         assert_eq!(on_h.conflict(&bindings), None, "the map's key stops no more");
     }
 

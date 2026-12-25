@@ -19,18 +19,17 @@ use sta_sim::{EntityId, Fixed, PlayerId, UnitView};
 
 use super::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use super::scene::MenuMap;
-use super::screens::{ScreenData, Settings, preview::PreviewCache};
+use super::screens::{ScreenData, preview::PreviewCache};
+use crate::shared::settings::Settings;
 use crate::app::{AppState, GameSet};
 use crate::game::flow::ActiveMatch;
 use crate::map::{Catalogue, PreparedMatch};
 use crate::shared::settings::DeploymentOptions as Options;
 use crate::sim_link::{SimLink, StepSim};
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::ui::theme::{
-    ButtonClicked, Theme, ToggleChanged, WidgetState, button, disabled_button, font_role, kit_text,
-    toggle,
-};
-use crate::viewer::Mounted;
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::ui::theme::{ButtonClicked, Theme, ToggleChanged, button, disabled_button, font_role, kit_text, toggle};
+use crate::shared::widgets::WidgetState;
+use crate::shared::mounted::Mounted;
 
 const ARRIVAL_SECONDS: f64 = 0.65;
 const TIPS: &[&str] = &[
@@ -345,7 +344,7 @@ fn start(
     settings: Option<Res<Settings>>,
     data: Option<Res<ScreenData>>,
     mounted: Option<Res<Mounted>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mission: Option<Res<crate::game::mission_host::MissionLaunch>>,
     pending_save: Option<Res<crate::save::PendingLoad>>,
     network: Option<Res<crate::game::net_match::NetStart>>,

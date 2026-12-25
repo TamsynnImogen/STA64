@@ -26,15 +26,9 @@ use super::super::{
 use crate::ui::hud::readouts::{self, Readout};
 use super::super::info::{StockBar, bar_colours, node, picture, place, readout, text, wireframe_layers_of};
 use super::super::super::panels::GroupTile;
-use crate::ui::{
-    gui_sprites::{GuiImage, GuiImageSampling},
-    hud::{
-        layout::R,
-        model::{self, HudFeed, Info, Single, Tile},
-    },
-    notices::Tooltip,
-    theme::{Theme, UiButton, WidgetState},
-};
+use crate::ui::{hud::{layout::R, model::{self, HudFeed, Info, Single, Tile}}, notices::Tooltip, theme::Theme};
+use crate::render::gui_sprites::{GuiImage, GuiImageSampling};
+use crate::shared::widgets::{UiButton, WidgetState};
 use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour};
 
 /// What the panel shows besides [`Single`]: values the shared model does not carry.
@@ -202,7 +196,7 @@ fn sprite_bar(
 
 /// The panel's dynamic content: the resource strip, and the selected unit's card or the group's
 /// tiles.
-pub(in crate::ui::hud) fn spawn(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme, style: &InfoStyle, strings: Option<&crate::ui::i18n::Strings>) {
+pub(in crate::ui::hud) fn spawn(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme, style: &InfoStyle, strings: Option<&crate::shared::i18n::Strings>) {
     super::super::info::spawn_resource(commands, root, layout, feed, theme);
     let Some(area) = layout.panel("info") else { return };
     let origin = Vec2::new(area.x, area.y);
@@ -298,7 +292,7 @@ fn single_card(
     origin: Vec2,
     single: &Single,
     extra: &Extra,
-    strings: Option<&crate::ui::i18n::Strings>,
+    strings: Option<&crate::shared::i18n::Strings>,
 ) {
     let pic = |commands: &mut Commands, key: &str, area: &str| {
         if let (Some(name), Some(r)) = (layout.name(key), layout.at(origin, area)) {

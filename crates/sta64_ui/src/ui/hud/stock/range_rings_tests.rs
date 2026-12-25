@@ -250,7 +250,8 @@ fn button_feed() -> HudFeed {
 
 #[test]
 fn a_special_weapons_button_draws_its_ring_greyed_or_not() {
-    use crate::ui::{notices::{NoticePlugin, Tooltip}, theme::WidgetState};
+    use crate::ui::notices::{NoticePlugin, Tooltip};
+    use crate::shared::widgets::WidgetState;
     use bevy::picking::{backend::HitData, events::{Pointer, PointerEnter, PointerLeave}, pointer::{Location, PointerId}};
     let mut app = App::new();
     NoticePlugin.build(&mut app);

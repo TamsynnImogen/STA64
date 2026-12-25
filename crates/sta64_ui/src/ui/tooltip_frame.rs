@@ -37,10 +37,10 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use super::gui_sprites::GuiImage;
-use super::profile::UiProfile;
-use super::sprite_font::{SpriteFonts, SpriteTextStyle, sprite_text_styled, stock_tip};
-use super::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
+use crate::render::gui_sprites::GuiImage;
+use crate::shared::ui_profile::UiProfile;
+use crate::render::sprite_font::{SpriteFonts, SpriteTextStyle, sprite_text_styled, stock_tip};
+use crate::render::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
 use super::stock_tooltip::{TIP_TEXT_SHIFT, measure_wrapped, tooltip_place};
 use super::theme::Theme;
 

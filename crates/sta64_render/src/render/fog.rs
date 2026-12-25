@@ -59,7 +59,7 @@ use sta_sim::{Fixed, PlayerId, WorldView};
 
 use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
 use crate::shared::mounted::Mounted;

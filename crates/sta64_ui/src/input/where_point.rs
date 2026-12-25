@@ -28,8 +28,9 @@
 use bevy::prelude::*;
 use sta_sim::EntityId;
 
-use super::keys::{Action, KeyBindings};
-use super::orders::{Aim, GroundAt, OrderTargets};
+use crate::shared::keys::{Action, KeyBindings};
+use super::orders::{Aim, GroundAt};
+use crate::shared::selection::OrderTargets;
 use super::select::own_selection;
 use crate::sim_link::{ContentRes, Selection, SimLink};
 
@@ -116,8 +117,7 @@ pub struct WherePoint {
 }
 
 
-// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub use crate::shared::selection::WaypointPath;
+use crate::shared::selection::WaypointPath;
 
 /// The height of a lift: where `ray` (render space) meets the vertical plane through `anchor` (sim space) whose
 /// normal is the camera's `forward` (render space) without its vertical part, clamped to `bounds`. `None` when
@@ -240,7 +240,7 @@ pub fn draw(
     selection: Option<Res<Selection>>,
     content: Option<Res<ContentRes>>,
     wanted: Option<Res<crate::ui::cursor::WantedCursor>>,
-    hovered: Option<Res<super::hover::HoveredUnit>>,
+    hovered: Option<Res<crate::shared::selection::HoveredUnit>>,
     drag: Option<Res<super::select::Drag>>,
     mut gizmos: Gizmos,
 ) {
@@ -349,7 +349,7 @@ mod tests {
         let mut keys = ButtonInput::<KeyCode>::default();
         let mut buttons = ButtonInput::<MouseButton>::default();
         keys.press(KeyCode::ShiftLeft);
-        let mut bindings = KeyBindings::default();
+        let mut bindings = crate::shared::keys::KeyBindings::default();
         assert!(a2.lifting(&bindings, &keys, &buttons) && !a2.queue_held(&bindings, &keys));
         assert!(!fo.lifting(&bindings, &keys, &buttons) && fo.queue_held(&bindings, &keys));
         // A left button held (a band drag): no lift.

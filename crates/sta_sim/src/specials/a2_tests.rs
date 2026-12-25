@@ -3763,3 +3763,156 @@ fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
         assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
     }
 }
+
+/// The four Armada II family games and their hit chance keys on a special weapon: a computer override of launcher class
+/// `class` and base chance `chance`, cast at an enemy 50 away. `jammed`: the enemy's sensor scrambler covers it.
+/// Returns whether it took hold, the caster's energy, whether the shot flew past the target and whether a second cast at once was refused,
+/// and the match's next random number after the cast.
+fn rolled_cast(profile: Profile, class: &str, chance: Fixed, jammed: bool) -> (bool, Fixed, [bool; 2], u64) {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut take = special("take", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    take.launcher = sta_content::ClassLabel::new(class);
+    take.refire = 100;
+    take.ignore_shot_delay_effects = true;
+    take.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+    let mut jam = special("jam", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { fraction: Fixed::ONE }, interval: 1 }), A2Target::Immediate, false);
+    (jam.energy_cost, jam.range) = (Fixed::ZERO, fixed(300));
+    let mut caster = ship("caster", &["take"]);
+    caster.special_energy_rate = Fixed::ZERO;
+    let mut wide = ship("target", &["jam"]);
+    wide.radius = fixed(20);
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caster).unit(wide).weapon(take).weapon(jam).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    if jammed {
+        sim.step(&[cast(1, target, 0, Target::None)]);
+    } else {
+        sim.step(&[]);
+    }
+    let db = sim.content().unwrap().clone();
+    assert_eq!(sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::Entity(target)), Some(true), "{profile:?} {class}: accepted");
+    // A hit is told at the target, a miss at the end of the weapon's reach on a line that leaves the target's centre at
+    // its radius: 200 long and 20 to the side for every 50 forward.
+    let fired = sim.events.iter().find_map(|e| match e {
+        SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+        _ => None,
+    });
+    let past = matches!(fired, Some(Target::Point(at)) if (at.x - fixed(185)).abs() < fixed(1));
+    assert!(past || fired == Some(Target::Entity(target)), "{profile:?} {class}: {fired:?}");
+    let next = sim.rng.clone().next_u64();
+    let refused = sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::Entity(target)) == Some(false);
+    let took = (0..5).any(|_| !sim.step(&[]).view.appearance.overrides.is_empty());
+    (took, sim.specials.energy_of(caster).unwrap(), [past, refused], next)
+}
+
+/// A special of the classes that share the weapons' common update can miss: it fires, pays and reloads, and nothing takes
+/// hold. The classes with an update of their own always hit.
+#[test]
+fn an_ordered_special_asks_the_hit_roll_by_its_launcher() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (class, rolls) in [("cannon", true), ("launcher", true), ("cannonimp", profile.has_fo_hook()), ("toggleweapon", false)] {
+            for (chance, jammed) in [(Fixed::ZERO, false), (Fixed::ONE, true), (Fixed::ONE, false)] {
+                let misses = rolls && (chance == Fixed::ZERO || jammed);
+                let (took, energy, seen, _) = rolled_cast(profile, class, chance, jammed);
+                assert_eq!(took, !misses, "{profile:?} {class}, chance {chance:?}, scrambler {jammed}");
+                assert_eq!((energy, seen), (fixed(170), [misses, true]), "{profile:?} {class}: paid and reloading, hit or miss");
+            }
+        }
+    }
+}
+
+/// The repair team and the ship copier come through the first game's specials and roll like the others.
+#[test]
+fn a_repair_team_and_a_ship_copier_can_miss() {
+    use sta_content::{A1SpecialDef, A1SpecialKind as Kind};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for kind in [Kind::EngineeringTeam, Kind::Gemini] {
+            for chance in [Fixed::ZERO, Fixed::ONE] {
+                let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
+                weapon.range = fixed(400);
+                weapon.energy_cost = fixed(30);
+                weapon.refire = 20;
+                weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+                weapon.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+                weapon.a1_special = Some(A1SpecialDef { duration_ticks: 8, flight_ticks: 1, ..A1SpecialDef::new(kind) });
+                let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(ship("caster", &["helper"])).unit(ship("target", &[])).weapon(weapon).build().unwrap());
+                let caster = spawn(&mut sim, "caster", 0, 0);
+                let target = spawn(&mut sim, "target", 0, 150);
+                // Not the engines: a target without them is always hit.
+                sim.edit_subsystem_damage(target, Subsystem::Sensors, fixed(100));
+                let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events.to_vec();
+                for _ in 0..3 {
+                    events.extend(sim.step(&[]).events.iter().cloned());
+                }
+                let hits = chance == Fixed::ONE;
+                let case = format!("{profile:?} {kind:?}, chance {chance:?}");
+                let took = match kind {
+                    Kind::Gemini => sim.units.iter().count() > 2,
+                    _ => sim.subsystem_state(target, Subsystem::Sensors) == Some((true, Fixed::ZERO)),
+                };
+                assert_eq!(took, hits, "{case}");
+                let at = events.iter().find_map(|event| match event {
+                    SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+                    _ => None,
+                });
+                assert_eq!(at == Some(Target::Entity(target)), hits, "{case}: {at:?}");
+                assert!(at.is_some(), "{case}: fired");
+                assert_eq!(sim.specials.energy_of(caster), Some(fixed(170)), "{case}: paid");
+                assert_eq!(sim.order_a1_special(&sim.content.clone().unwrap(), PlayerId(0), caster, 0, Target::Entity(target)), Some(false), "{case}: reloading");
+            }
+        }
+    }
+}
+
+/// A centring black hole whose shot misses has no target and opens at its shooter; the shooter is gone either way.
+#[test]
+fn a_black_hole_that_misses_opens_at_its_shooter() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for chance in [Fixed::ZERO, Fixed::ONE] {
+            let mut hole = scaled_special("centring", false, true);
+            hole.launcher = sta_content::ClassLabel::new("cannon");
+            hole.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+            let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["centring"])).unit(ship("target", &[])).weapon(hole).build().unwrap());
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 150);
+            let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let rows = &out.view.appearance.scaled_shots;
+            assert_eq!(rows.iter().map(|row| row.at.x).collect::<Vec<_>>(), [if chance == Fixed::ZERO { Fixed::ZERO } else { fixed(150) }], "{profile:?} {chance:?}");
+            sim.step(&[]);
+            assert!(!sim.units.contains(caster), "{profile:?} {chance:?}");
+        }
+    }
+}
+
+/// The engines draw on every roll, also at a chance of one; Roots only below it.
+#[test]
+fn an_ordered_special_draws_as_its_game_does() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let next = |class, chance| rolled_cast(profile, class, chance, false).3;
+        let none = next("toggleweapon", Fixed::ONE);
+        assert_eq!(next("cannon", Fixed::ONE) == none, profile == Profile::Fo4, "{profile:?}: a sure hit");
+        assert_ne!(next("cannon", Fixed::from_f64(0.5)), none, "{profile:?}: an even chance");
+    }
+}
+
+/// A special cast at a point asks no roll: the drive with a chance of zero jumps all the same.
+#[test]
+fn a_special_cast_at_a_point_never_misses() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.launcher = sta_content::ClassLabel::new("launcher");
+        drive.base.hit_chance = Some(sta_content::Lookup { base: Fixed::ZERO, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["drive"])).weapon(drive).build().unwrap());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.step(&[cast(0, caster, 0, Target::Point(pos(150)))]);
+        for _ in 0..10 {
+            sim.step(&[]);
+        }
+        assert!(sim.units.get(caster).unwrap().pos.x > fixed(100), "{profile:?}");
+    }
+}
