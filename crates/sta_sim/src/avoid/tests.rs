@@ -344,6 +344,46 @@ fn a_confined_craft_resting_on_a_border_field_leaves_it() {
     assert!(gap(end.pos, v(3799, 2921)) < 60.0, "ended at {:?}", end.pos);
 }
 
+/// A craft with a large field across its leg goes round it from wherever it is, also where the way
+/// to the point past the tangent point would graze the field: it never stands still for that, the
+/// way it is given keeps clear, and it goes round on one side to the end.
+#[test]
+fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
+    let (centre, contact) = (v(2000, 3000), 475.0);
+    let mut sim = confined_sim(vec![field(2000, 3000)]);
+    let id = put(&mut sim, "craft", 1, v(1000, 3000));
+    assert_eq!(sim.force_onto_map(id), Some(true));
+    let obstacles = sim.obstacles();
+    for start in (476..1000).step_by(4) {
+        // Off the middle, so the leg passes the centre on a clear side.
+        let to = v(3000, 3150);
+        let u = sim.units.get_mut(id).unwrap();
+        (u.pos, u.speed, u.omega, u.heading, u.target) = (v(2000 - start, 3000), Fixed::ZERO, Fixed::ZERO, (Fixed::ONE, Fixed::ZERO), Some(to));
+        for tick in 0..3000 {
+            let held = sim.steer_around(&obstacles, &[], &[], &[]);
+            let u = sim.unit(id).unwrap();
+            let Some(aim) = u.target else { panic!("from {start}, tick {tick}: stands at {:?}", u.pos) };
+            // From outside the steering margin the way it is given stays out of the field.
+            if gap(u.pos, centre) >= contact + 12.0 {
+                let field = obstacles.iter().find(|o| gap(o.circle().0, centre) < 1.0).unwrap().shape();
+                assert!(crate::boundary::contact::leg_keeps_clear(u.pos, aim, &field, Fixed::from_int(75)), "from {start}, tick {tick}: sent into the field from {:?} to {aim:?}", u.pos);
+            }
+            sim.step_kinematics(&[], &[], &obstacles);
+            sim.restore_targets(held);
+            sim.push_out_of_fields();
+            let u = sim.unit(id).unwrap();
+            assert!(gap(u.pos, centre) >= contact - 1.0, "from {start}, tick {tick}: in the field at {:?}", u.pos);
+            if u.pos.x.to_f32() > 1700.0 && u.pos.x.to_f32() < 2300.0 {
+                assert!(u.pos.z > centre.z, "from {start}, tick {tick}: changed sides at {:?}", u.pos);
+            }
+            if gap(u.pos, to) < 150.0 {
+                break;
+            }
+        }
+        assert!(gap(sim.unit(id).unwrap().pos, to) < 150.0, "from {start}: ended at {:?}", sim.unit(id).unwrap().pos);
+    }
+}
+
 /// Whatever a player orders across and into a field of obstacles, the order
 /// ends (arrival, or the sim ending it) within a bound: a craft never keeps a
 /// move order it makes no progress on. Own deterministic generator, so the
