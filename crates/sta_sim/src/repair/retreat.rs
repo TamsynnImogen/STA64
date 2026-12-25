@@ -19,7 +19,13 @@
 //!   the attack routine makes this check on every step and asks only for a computer's craft that is not special
 //!   forces. A mission script gives attack orders to special-forces craft alone, so those fight on (read from the
 //!   executable, static).
-//! - Skips starbases, special-forces craft, craft with another live scripted job (interim),
+//! - Whose craft: those of a computer's seat ([`Sim::a2_computer_seat`]), in missions also the mission's own computer
+//!   sides. The Armada II family tests the seat's AI-team flag. Armada I tests nothing, so its computer sides are in
+//!   either way (read from the executables, static). That its human's craft fight on is STA64's interim choice, not
+//!   measured.
+//! - Skips starbases, special-forces craft, craft with another live scripted job (only the attack routine
+//!   and the idle one make the check, so a search and destroy, a guard or a patrol fights on: read from the
+//!   executable, static),
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
 
@@ -79,12 +85,6 @@ fn hull_ratio(u: &Entity) -> Fixed {
 }
 
 impl Sim {
-    /// Whether the craft of `seat` retreat by themselves: a computer player's, unless a mission script wrote the
-    /// seat's AI-team flag, which then decides ([`crate::ai_team`]).
-    pub(super) fn retreat_seat(&self, seat: PlayerId) -> bool {
-        self.script_ai_team(seat).unwrap_or_else(|| self.ai_seats.contains(&seat))
-    }
-
     /// Whether the craft `id` without a yard looks for a spot at its side's current base ([`Sim::computer_base_site`])
     /// on this tick: not without a base, nor once it is there. Each craft looks at most once a second, on a tick of its
     /// own: a search can try every one of its points, and one that a target holds back repeats it. STA64's own; the
@@ -115,7 +115,7 @@ impl Sim {
     pub(crate) fn step_ai_retreat(&mut self) {
         self.step_downed_shields();
         self.step_retreat_spots();
-        if self.ai_seats.is_empty() && self.ai_team.is_empty() {
+        if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;
         }
         let Some(db) = self.content.clone() else { return };
@@ -132,7 +132,7 @@ impl Sim {
                 || u.flags.contains(UnitFlags::DYING)
                 || u.is_unfinished()
                 || !u.mobile()
-                || !self.retreat_seat(u.owner)
+                || !self.a2_computer_seat(u.owner)
                 || self.repairs.yard_of(u.id).is_some()
                 || self.switches.get(u.id).special_forces
                 || self.scripted.job(u.id).is_some() && !self.attacks_without_a_target(u.id)

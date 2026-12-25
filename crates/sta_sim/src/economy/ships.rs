@@ -352,11 +352,7 @@ impl Sim {
         if warp_enable == Some(true) {
             return;
         }
-        if matches!(self.scripted.job(id), Some(crate::orders::Job::Warp)) {
-            self.scripted.remove(id);
-        }
-        let fast = self.units.get(id).is_some_and(|u| u.mobile() && u.speed > u.stats.max_speed);
-        self.approach_warp.stop(id, fast);
+        self.go_on_at_impulse(id);
     }
 
     /// What follows the first shot of a converted Mine attack: the engine ends the attack command

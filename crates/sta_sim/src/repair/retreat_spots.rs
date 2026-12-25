@@ -113,6 +113,14 @@ impl Sim {
         }
     }
 
+    /// The craft on their way to a spot, ascending.
+    pub(crate) fn flying_to_retreat_spots(&self) -> Vec<EntityId> {
+        self.retreat_spots.0.iter()
+            .filter(|&(id, spot)| !spot.parked && self.units.contains(id) && matches!(self.scripted.job(id), Some(Job::Warp)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// The room at the spots other craft than `id` are on their way to.
     pub(super) fn spots_taken(&self, db: &sta_content::ContentDb, id: EntityId) -> Vec<site::Obstacle> {
         self.retreat_spots.0.iter()

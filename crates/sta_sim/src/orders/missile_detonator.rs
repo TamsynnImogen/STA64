@@ -270,7 +270,7 @@ impl Sim {
                 continue;
             }
             let weapon = weapon.clone();
-            self.follow_commanded_weapon(db, (owner, 0), id, &weapon, Some(false), Target::Entity(target), false, true);
+            self.follow_commanded_weapon(db, (owner, 0), id, &weapon, true, Target::Entity(target), false, true);
         }
     }
 

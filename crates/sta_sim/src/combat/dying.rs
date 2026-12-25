@@ -202,6 +202,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | TacticalAttack { units, .. }
         | Formation { units, .. }
         | Special { units, .. }
+        | SpecialPressed { units, .. }
         | Cloak { units, .. }
         | Mine { units, .. }
         | Autonomy { units, .. }
