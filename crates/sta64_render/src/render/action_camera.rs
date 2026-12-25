@@ -639,3 +639,6 @@ mod tests {
 #[cfg(test)]
 #[path = "action_camera_gpu.rs"]
 mod gpu;
+
+#[cfg(test)]
+mod rules_tests;

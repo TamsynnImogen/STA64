@@ -502,3 +502,6 @@ mod tests {
         assert_eq!(*a.last().unwrap(), 1.0, "opaque again after the disengage");
     }
 }
+
+#[cfg(test)]
+mod rules_tests;

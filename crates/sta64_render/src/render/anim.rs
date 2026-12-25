@@ -1514,3 +1514,6 @@ mod tests {
         assert!(!by_gate.is_empty(), "no unit has ambient tracks: the check is vacuous");
     }
 }
+
+#[cfg(test)]
+mod rules_tests;
