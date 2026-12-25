@@ -647,6 +647,8 @@ mod tests {
                 let def = |name: &str, class: &str, clears| {
                     let mut unit = UnitDef::new(name, class);
                     (unit.hull, unit.sensor, unit.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                    // Without a lifetime an effect object is gone on its first update.
+                    unit.life = Some(1000);
                     unit
                 };
                 let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
