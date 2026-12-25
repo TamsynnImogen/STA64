@@ -538,6 +538,15 @@ Range and arc are tested once for the weapon, from the ship's centre.
   are ready at once in STA64; the original makes them wait too.
   A ship that already has a weapon of the class named by `extraWeapon` does not
   get a second one.
+- A given `cannonimp` with target keys of its own (`usePrimaryTarget = 0`,
+  `baseTargets` and the rest) looks for its targets like a built-in one, and one
+  with numbered `shotDelay#` keys runs through them in Fleet Operations 4.0 and
+  Roots. Crew and upgrades change its reload as they do a built-in weapon's.
+  `targetLoop` does nothing on a given cannon in STA64 yet.
+- A given `areacannon` or `areamissile` without `special` goes off by itself
+  around the ship, by its `hitCondition` and `maxTargets`, each time its reload
+  has run and the ship can pay the shot. It needs no enemy and no order, only
+  the ship's weapons switched on (inferred, not measured).
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.
@@ -594,13 +603,27 @@ a guard, an automatic special or an attack order without a target:
 - A derelict. An attack order on it still fires, and a craft on search and
   destroy takes it. One race the original names is exempt and shoots derelicts
   too. Under Armada I rules only a computer player's craft picks derelicts.
-  An attack that is under way when its target loses its crew ends if a human
-  owns the attacker, ordered or not; a computer player's craft goes over to a
-  living enemy in reach and stays on the derelict while there is none. An
+  An attack that is under way when its target loses its crew lets go of it if a
+  human owns the attacker, ordered or not; a computer player's craft stays on the
+  derelict while no living enemy is in reach. An
   attack on search and destroy or by the exempt race goes on too. Under Armada I rules
   every such attack ends.
 - A unit inside a nebula with `hideContents` while the craft is outside, even
   when a friend in the nebula sees it.
+
+In every Armada II profile an attack outlives its target. When the target dies,
+loses its crew or changes sides, the craft goes over to the next enemy within
+`rangeScan` or the reach of its longest regular weapon, whichever is larger, and
+closes in on it. With none there, the attack ends. At green alert it always ends;
+at yellow the craft closes in but fires only after it has been hit. A craft with a
+queued move flies on instead. A computer player's craft still retreats to repair
+from such an attack. The attack also ends when the craft gets no nearer to its next
+enemy for a minute (STA64's own limit, so that no ship presses on against something
+it cannot pass); an enemy that gets away starts the minute again, a few times at most.
+The same limit holds for an enemy an idle craft picked itself. The craft then leaves
+that enemy out of its own picks until its guns reach it, the enemy moves away from
+its place or hits the craft, or the craft gets another order. Under Armada I and Native rules the attack ends with
+its target.
 
 The score:
 

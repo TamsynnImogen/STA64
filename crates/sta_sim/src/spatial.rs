@@ -303,10 +303,19 @@ fn centre_line_contact(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<(i12
     Some((distance, outline + i128::from(radius.to_bits())))
 }
 
+/// Whether a round body of `radius` at `p` lies beyond `ellipse`'s bounding circle along X or Z:
+/// it touches nothing, which spares the square roots of [`centre_line_contact`]. The spare unit
+/// is more than their rounding can add to the contact distance.
+fn beyond_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
+    let reach = i128::from(ellipse.bounding_radius().to_bits()) + i128::from(radius.to_bits()) + i128::from(Fixed::ONE.to_bits());
+    let off = |d: Fixed| i128::from(d.to_bits()).abs() > reach;
+    off(p.x - ellipse.centre.x) || off(p.z - ellipse.centre.z)
+}
+
 /// Whether a round body of `radius` at `p` keeps clear of `ellipse` ([`push_from_ellipse`]'s
 /// contact): touching keeps clear.
 pub fn clear_of_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
-    centre_line_contact(p, radius, ellipse).is_none_or(|(distance, contact)| distance >= contact)
+    beyond_ellipse(p, radius, ellipse) || centre_line_contact(p, radius, ellipse).is_none_or(|(distance, contact)| distance >= contact)
 }
 
 /// How far a disc of `radius` at `p` must move to clear `ellipse`, in XZ; zero when it does not
@@ -315,6 +324,9 @@ pub fn clear_of_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
 /// original's push for ellipsoids, with STA64's round body in place of the craft's own
 /// ellipsoid).
 pub fn push_from_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> (Fixed, Fixed) {
+    if beyond_ellipse(p, radius, ellipse) {
+        return NO_SHIFT;
+    }
     let Some((distance, contact)) = centre_line_contact(p, radius, ellipse) else { return NO_SHIFT };
     if distance >= contact {
         return NO_SHIFT;
@@ -754,6 +766,26 @@ mod tests {
         assert_eq!(push_from_solid(at(9, 0), f(1), &b), (f(2), Fixed::ZERO));
         assert_eq!(push_from_solid(at(0, -9), f(1), &b), (Fixed::ZERO, f(-2)));
         assert_eq!(push_from_solid(at(12, 0), f(1), &b), NO_SHIFT);
+    }
+
+    /// The quick reject never drops a body that touches, and drops one well off the outline.
+    #[test]
+    fn a_body_beyond_an_ellipse_touches_nothing() {
+        let k = Fixed::ONE / f(5);
+        for heading in [(Fixed::ZERO, Fixed::ONE), (k * f(3), k * f(4)), (k * f(-4), k * f(3))] {
+            let e = Ellipse { centre: at(7, -20), radii: (f(40), f(15)), heading };
+            let mut beyond = 0;
+            for x in -60..=60 {
+                for z in -60..=60 {
+                    let p = at(7 + x, z - 20);
+                    if beyond_ellipse(p, f(5), &e) {
+                        beyond += 1;
+                        assert!(centre_line_contact(p, f(5), &e).is_none_or(|(distance, contact)| distance >= contact), "{x} {z}");
+                    }
+                }
+            }
+            assert_eq!(beyond, 121 * 121 - 93 * 93);
+        }
     }
 
     /// A disc leaves an ellipse along the line from its centre, to the outline grown by its

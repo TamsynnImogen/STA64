@@ -1191,6 +1191,7 @@ impl Sim {
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
+            self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });
             let guard_fire = self.guard_fire_targets();
             self.weapons.set_guard_fire(guard_fire);
             let special_fire = self.special_fire_targets(&db);
@@ -1215,6 +1216,9 @@ impl Sim {
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
             for id in self.weapons.take_ended() {
+                if self.attack_goes_on(id) {
+                    self.scripted.attack_on_without_a_target(id);
+                }
                 if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
                     u.target = None;
                 }

@@ -98,6 +98,23 @@ pub(crate) fn a_lost_crew_ends_a_humans_attack(profile: Profile) -> bool {
     }
 }
 
+/// Whether an attack whose target dies, loses its crew or comes to be seen otherwise goes on without a target
+/// ([`crate::orders::Job::AttackAny`]) while the craft finds another enemy, and what the alert level then allows:
+/// at green such an attack ends, at yellow it fires only as opportunity fire does and takes no enemy that scores
+/// nothing.
+pub(crate) fn an_attack_outlives_its_target(profile: Profile) -> bool {
+    match profile {
+        // Measured, on a human's seat at all three alert levels and on a computer's at red.
+        Profile::Fo4 => true,
+        // Read from the executable, static; the Fleet Operations hooks leave the routine alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether every own pick of a target (assist, guard, attack without a target, search and destroy) leaves out a
 /// unit inside a hiding nebula the picker is outside of, not only the idle one.
 pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {
@@ -349,5 +366,15 @@ impl ShieldReturn {
             Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::AfterShieldDelay, // S
             Profile::Native => Self::AfterFixedWait, // interim, from one measurement in Armada II
         }
+    }
+}
+
+/// Does a cannon whose ordnance has a negative `specialEnergyCost`, which gives the shooter energy, find every object
+/// (moons, wrecks, wormholes) and not only craft and stations? Roots (read from the hook, static; the hooks of Fleet
+/// Operations 3.x and 4 have no such branch).
+pub(super) fn negative_cost_finds_any_object(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Native => false,
     }
 }

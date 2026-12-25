@@ -187,6 +187,9 @@ pub(crate) fn keeps_clear(point: Vec3, shape: &Shape, reach: Fixed) -> bool {
 /// Whether the leg from `a`, which keeps clear of `shape` ([`keeps_clear`]), to `b` keeps
 /// `reach` from it all along. Exact; `false` where the arithmetic would overflow.
 pub(crate) fn leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    if reach >= Fixed::ZERO && Leg::new(a, b, reach).is_some_and(|leg| leg.far(shape)) {
+        return true;
+    }
     if !keeps_clear(b, shape, reach) {
         return false;
     }

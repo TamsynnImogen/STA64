@@ -28,27 +28,13 @@ use crate::app::GameSet;
 use crate::game::net_match::NetGame;
 use crate::input::keys::{Action, KeyBindings};
 use crate::sim_link::SimLink;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 
 /// Which layers the player has lifted (`true` = lifted). Local to this client, never saved.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Reveal {
     pub fog: bool,
     pub shroud: bool,
-}
-
-/// A `--reveal` value: a comma separated list of `fog`, `shroud` and `all`, as `(fog, shroud)`.
-pub fn parse_reveal(v: &str) -> Option<(bool, bool)> {
-    let (mut fog, mut shroud) = (false, false);
-    for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        match part {
-            "fog" => fog = true,
-            "shroud" => shroud = true,
-            "all" => (fog, shroud) = (true, true),
-            _ => return None,
-        }
-    }
-    (fog || shroud).then_some((fog, shroud))
 }
 
 /// Apply this frame's chords to `reveal`; in a network game they are refused (with a notice) and
@@ -83,7 +69,7 @@ fn toggle(reveal: &mut Reveal, keys: &ButtonInput<KeyCode>, bindings: &KeyBindin
 
 /// Read the chords and hand the fog to the link. Runs while a match runs only (not in the front end's
 /// menus, where the modifier may be held while typing); a network game is refused even before its link exists.
-fn update_reveal(keys: Option<Res<ButtonInput<KeyCode>>>, bindings: Res<KeyBindings>, net: Option<Res<NetGame>>, editor: Option<Res<crate::editor::Editing>>, mut reveal: ResMut<Reveal>, link: Option<ResMut<SimLink>>, mut notices: MessageWriter<Notice>) {
+fn update_reveal(keys: Option<Res<ButtonInput<KeyCode>>>, bindings: Res<KeyBindings>, net: Option<Res<NetGame>>, editor: Option<Res<crate::shared::run::EditorOpen>>, mut reveal: ResMut<Reveal>, link: Option<ResMut<SimLink>>, mut notices: MessageWriter<Notice>) {
     let said = match keys {
         Some(k) => toggle(&mut reveal, &k, &bindings, net.is_some()),
         None => toggle(&mut reveal, &ButtonInput::default(), &bindings, net.is_some()),
@@ -110,6 +96,7 @@ impl Plugin for RevealPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::launch_options::parse_reveal;
     use crate::render::fog::{FogGrid, Layer};
     use crate::sim_link::all_seen;
     use std::sync::Arc;

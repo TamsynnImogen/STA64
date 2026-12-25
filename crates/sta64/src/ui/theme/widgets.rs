@@ -8,16 +8,8 @@ use bevy::ui::RelativeCursorPosition;
 
 use super::tokens::Theme;
 
-/// Pointer state of an interactive widget. Set by the pointer observers;
-/// tests set it directly. `Disabled` is never overwritten by the pointer.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WidgetState {
-    #[default]
-    Normal,
-    Hovered,
-    Pressed,
-    Disabled,
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::widgets::{UiButton, WidgetState};
 
 /// The label of a button or toggle: black on the pill, `text_off` when disabled.
 #[derive(Component, Debug, Clone, Copy)]
@@ -26,9 +18,6 @@ pub struct ButtonText;
 /// The gold half-pill at the left of a selected list row.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct RowMark;
-
-#[derive(Component, Debug, Clone, Copy)]
-pub struct UiButton;
 
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Toggle {

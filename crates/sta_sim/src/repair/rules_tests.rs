@@ -34,6 +34,7 @@ fn each_game_gets_its_yard_rules() {
     assert_eq!(yard(|r| r.extra_reach == Fixed::ZERO), [Native, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     assert_eq!(yard(|r| r.second_order_keeps_place), [Fo4]);
     assert_eq!(yard(|r| r.refills_special_energy), [Fo4]);
+    assert_eq!(yard(|r| r.goal_stays_put), ARMADA_2_FAMILY);
 
     assert_eq!(yard(|r| r.berth == Berth::None), [Native]);
     assert_eq!(yard(|r| r.berth == Berth::Behind), [Sta1Classic]);

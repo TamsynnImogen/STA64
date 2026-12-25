@@ -120,7 +120,7 @@ fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: 
     );
     configure_sets(&mut app);
     app.insert_resource(profile)
-        .insert_resource(profile.theme())
+        .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
         .insert_resource(HudConfig { gui: Some(gui), aspect: size.x as f32 / size.y as f32, fit_scale: false, ..default() })

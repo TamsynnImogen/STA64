@@ -373,7 +373,7 @@ fn menu_key_after_an_elimination(sessions: &[Session]) {
             Session::Match => {}
             Session::ReboundKey => app.world_mut().resource_mut::<KeyBindings>().rebind(Action::GameMenu, KeyCode::F9),
             Session::TestPlay => app.insert_resource(crate::editor::AuthoringRun).update(),
-            Session::Editing => app.init_resource::<crate::editor::Editing>().update(),
+            Session::Editing => app.init_resource::<crate::shared::run::EditorOpen>().update(),
         }
         if session == Session::ReboundKey {
             key(&mut app, KeyCode::Escape);
@@ -876,7 +876,7 @@ fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
     configure_sets(&mut app);
     app.insert_state(AppState::InGame)
         .insert_resource(UiProfile::FleetOps)
-        .insert_resource(UiProfile::FleetOps.theme())
+        .insert_resource(crate::ui::theme::Theme::from(UiProfile::FleetOps))
         .insert_resource(StockBox(Vec2::new(1920.0, 1080.0)))
         .add_plugins(InGameMenuPlugin);
 

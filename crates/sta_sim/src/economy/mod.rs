@@ -1332,12 +1332,12 @@ impl Economy {
                             .map(|other| dock::span(db, other.def, berth.authored))
                             .fold(Fixed::ZERO, |sum, width| sum + width);
                         let can_dock = ahead == Fixed::ZERO && !occupied.contains(&ticket.station);
-                        let corridor = berth.corridor(db, def, at);
+                        let corridor = berth.corridor(db, def, station);
                         let target = if can_dock {
                             corridor.as_ref().map_or(berth.pos, |frame| frame.entry)
                         } else {
-                            let extra = corridor.as_ref().map_or(Fixed::ZERO, |_| dist(at, berth.pos) + dock::span(db, def, true));
-                            berth.waiting_point(extra + ahead + dock::span(db, def, berth.authored))
+                            let back = ahead + dock::span(db, def, berth.authored);
+                            corridor.as_ref().map_or_else(|| berth.waiting_point(back), |frame| frame.behind(back).entry)
                         };
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
@@ -1405,7 +1405,7 @@ impl Economy {
                         // berth until the craft clears the output plane.
                         let leaving = self.docks.get(id).is_some_and(|t| t.motion == Some(DockMotion::Leaving));
                         if leaving && let Some(station) = self.docks.get(id).and_then(|t| units.get(t.station))
-                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station.pos)
+                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station)
                             && let Some(ship) = units.get_mut(id)
                             && (!ship.mobile() || !frame.depart(ship))
                         {

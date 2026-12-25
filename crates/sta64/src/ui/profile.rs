@@ -12,31 +12,20 @@ use crate::viewer::Mounted;
 
 use super::theme::{self, Theme};
 
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiProfile {
-    #[default]
-    Lcars,
-    /// Armada I's own HUD (UI-19): its panels and fixed control grid.
-    Armada1,
-    Armada2,
-    FleetOps,
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::ui_profile::UiProfile;
 
-impl UiProfile {
-    pub fn is_stock(self) -> bool {
-        self != Self::Lcars
-    }
-
+impl From<UiProfile> for Theme {
     /// A neutral fallback for stock presentation. The mounted CFG/SPR files,
     /// rather than these tokens, supply the original menu and HUD artwork.
-    pub fn theme(self) -> Theme {
+    fn from(profile: UiProfile) -> Theme {
         // Armada I has no stock menus: its front end keeps the default theme (UI-19).
-        if !self.is_stock() || self == Self::Armada1 {
+        if !profile.is_stock() || profile == UiProfile::Armada1 {
             return Theme::default();
         }
         let mut t = Theme::default();
-        match self {
-            Self::Armada2 => {
+        match profile {
+            UiProfile::Armada2 => {
                 let accent = Color::srgb_u8(103, 150, 180);
                 let accent2 = Color::srgb_u8(74, 102, 120);
                 t.panel = Color::srgb_u8(10, 17, 23);
@@ -64,7 +53,7 @@ impl UiProfile {
                 t.row_sel = Color::srgba_u8(103, 150, 180, 88);
                 t.row_alt = Color::srgba_u8(255, 255, 255, 10);
             }
-            Self::FleetOps => {
+            UiProfile::FleetOps => {
                 // Measured on Fleet Operations shell forms and backdrops: royal-blue rounded borders,
                 // crisp white sans-serif labels and dark-blue selection. Shared HUD tokens (`panel`,
                 // `text`, `text_dim`, `text_off`, `text_on`, `button`, `button_hot`) stay unchanged
@@ -95,7 +84,7 @@ impl UiProfile {
                 t.row_alt = Color::srgba_u8(255, 255, 255, 10);
                 t.scalable_text = true;
             }
-            Self::Lcars | Self::Armada1 => unreachable!(),
+            UiProfile::Lcars | UiProfile::Armada1 => unreachable!(),
         }
         t.caps_titles = false;
         t.caps_buttons = false;
@@ -159,18 +148,6 @@ impl UiProfiles {
             return Some(UiProfile::from_game(game));
         }
         self.aliases.get(&name).copied()
-    }
-}
-
-impl UiProfile {
-    pub fn from_game(game: GameProfile) -> Self {
-        match game {
-            GameProfile::Sta2Classic => Self::Armada2,
-            // FO 3.x, FO 4 and Roots share the same VCL shell forms, backdrops and button set (static + data).
-            GameProfile::Fo3 | GameProfile::Fo4 | GameProfile::FleetOps4 => Self::FleetOps,
-            GameProfile::Sta1Classic => Self::Armada1,
-            GameProfile::Native => Self::Lcars,
-        }
     }
 }
 
@@ -277,7 +254,7 @@ fn sync_profile(
     let selected = resolve_profile(mounted.as_ref().map(|mounted| &mounted.0), *preference, &profiles);
     if *effective != selected {
         *effective = selected;
-        *theme = selected.theme();
+        *theme = Theme::from(selected);
     }
 }
 
@@ -328,15 +305,15 @@ mod tests {
         assert_eq!(UiProfile::from_game(GameProfile::Fo4), UiProfile::FleetOps);
         assert_eq!(UiProfile::from_game(GameProfile::Sta1Classic), UiProfile::Armada1);
         assert_eq!(UiProfile::from_game(GameProfile::Native), UiProfile::Lcars);
-        assert!(UiProfile::FleetOps.theme().scalable_text);
-        assert!(!UiProfile::Armada2.theme().scalable_text);
-        assert!(!UiProfile::Armada1.theme().scalable_text);
-        assert!(!UiProfile::Lcars.theme().scalable_text);
+        assert!(Theme::from(UiProfile::FleetOps).scalable_text);
+        assert!(!Theme::from(UiProfile::Armada2).scalable_text);
+        assert!(!Theme::from(UiProfile::Armada1).scalable_text);
+        assert!(!Theme::from(UiProfile::Lcars).scalable_text);
         assert_eq!(profiles.resolve("A1", GameProfile::Native), Some(UiProfile::Armada1));
         assert_eq!(profiles.resolve("armada1", GameProfile::Native), Some(UiProfile::Armada1));
         assert_eq!(profiles.resolve("stock", GameProfile::Sta1Classic), Some(UiProfile::Armada1));
         assert!(UiProfile::Armada1.is_stock());
-        assert_eq!(UiProfile::Armada1.theme().accent, Theme::default().accent, "the front end keeps its look");
+        assert_eq!(Theme::from(UiProfile::Armada1).accent, Theme::default().accent, "the front end keeps its look");
     }
 
     #[test]
@@ -405,7 +382,7 @@ mod tests {
         assert_eq!(*app.world().resource::<UiProfile>(), UiProfile::FleetOps);
         assert_eq!(
             app.world().resource::<Theme>().accent,
-            UiProfile::FleetOps.theme().accent
+            Theme::from(UiProfile::FleetOps).accent
         );
 
         app.world_mut().resource_mut::<UiPreference>().lcars = true;
