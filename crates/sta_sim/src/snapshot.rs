@@ -1877,12 +1877,6 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
-        // Appended in the development format: the points of group moves' files on each craft's way.
-        let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
-            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
-        } else {
-            (Vec::new(), rest)
-        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -1936,6 +1930,12 @@ impl Sim {
         // Appended in the development format: the teams of effect objects that are gone
         // (`combat::effect_objects::GoneObjects`).
         let (gone_objects, rest): (Vec<(EntityId, PlayerId)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        // Appended in the development format: the points of group moves' files on each craft's way.
+        let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
