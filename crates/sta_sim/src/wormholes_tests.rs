@@ -1490,14 +1490,15 @@ fn a_gate_is_entered_and_left_by_the_class_radii_from_every_side() {
                     let (px, pz) = pos(&sim, ship);
                     let out = sim.step(&[]);
                     if joined.is_none() && out.view.transit(ship).is_some() {
-                        joined = Some(px.hypot(pz));
+                        joined = Some((px * px + pz * pz).sqrt());
                     }
                     through |= out.events.iter().any(|e| matches!(e, SimEvent::WormholeTransported { craft, .. } if *craft == ship));
                 }
                 let joined = joined.unwrap_or_else(|| panic!("{tag}: never joined"));
                 assert!(joined < reach + 10.0 && joined > reach - 10.0, "{tag}: joined at {joined}, the reach is {reach}");
                 let (px, pz) = pos(&sim, ship);
-                let (out, want) = ((px - far.0 as f32).hypot(pz - far.1 as f32), 2.0 * (gate.max(50) + own) as f32);
+                let (dx, dz) = (px - far.0 as f32, pz - far.1 as f32);
+                let (out, want) = ((dx * dx + dz * dz).sqrt(), 2.0 * (gate.max(50) + own) as f32);
                 assert!(through && (out - want).abs() < 15.0, "{tag}: out at {out}, the exit is {want} long");
             }
         }
