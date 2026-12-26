@@ -190,8 +190,8 @@ fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
 /// `wpnName`, joined with its `verboseTooltip` (the three Fleet Operations hooks, read from the hooks, static). A
 /// class with neither name shows its file name, so that the icon is never nameless (STA64's own rule).
 pub(super) fn weapon_tooltip(weapon: &sta_content::WeaponDef) -> Tooltip {
-    let text = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
-    icon_tooltip(text("tooltip").or_else(|| text("wpnName")).unwrap_or(&weapon.odf), text("verboseTooltip"))
+    let authored = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
+    icon_tooltip(authored("tooltip").or_else(|| authored("wpnName")).unwrap_or(&weapon.odf), authored("verboseTooltip"))
 }
 
 /// The sprite names and the tooltip of an icon.
