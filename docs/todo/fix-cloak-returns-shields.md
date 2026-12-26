@@ -1,0 +1,3 @@
+# What else sees that the shield generator is off (fix/cloak-returns-shields)
+
+- [ ] Armada II family: while a nebula, a cloak or a crew transfer keeps a craft's shields down, the original's shield generator is off (read from the executables, static). STA64 only holds the shields (`nebula/shields.rs`, `generator_off`): `Sim::subsystem_state` (`combat/damage.rs`), and with it the system icons, the overlay, the glow of the systems and the automatic specials' choice of targets, still says on, and a generator at zero hit points weighs in a hit's location roll (`combat/casualty.rs`, `zero_weighs`). Let both ask `generator_off`, for all causes at once, after checking per game what the panel and the overlay show then.

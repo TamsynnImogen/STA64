@@ -269,7 +269,7 @@ impl Sim {
     /// The craft whose Fleet Operations cloak takes the shields down on this tick, and the device's
     /// `decloakShieldDelay`. The cloak does so while it engages and while it is on, not while it lifts.
     pub(crate) fn fleet_cloaks_without_shields(&self, db: &ContentDb) -> Vec<(EntityId, Tick)> {
-        if !db.profile().has_fo_hook() || self.specials.cloak_is_empty() { return Vec::new(); }
+        if self.specials.cloak_is_empty() { return Vec::new(); }
         self.units.iter().filter_map(|unit| {
             let (super::super::CloakState::Engaging(_) | super::super::CloakState::Cloaked) = self.specials.cloak_state(unit.id)? else { return None };
             let base = db.unit(unit.def)?.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key)).find_map(|w| w.fleet_cloak)?;
