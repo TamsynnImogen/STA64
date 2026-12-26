@@ -1,4 +1,4 @@
-# PR #0: The shield generator is off while something keeps the shields down
+# PR #2868: The shield generator is off while something keeps the shields down
 
 Evidence grade: read from the executables and the Fleet Operations and Roots hooks, static. The causes are a nebula with
 `disableShields`, a stock cloak, a Fleet Operations cloak with `disableShield` and each pulse of a crew transfer.
