@@ -52,6 +52,8 @@ mod valid_targets_tests;
 #[cfg(test)]
 mod crew_delay_tests;
 #[cfg(test)]
+mod weapon_wait_tests;
+#[cfg(test)]
 mod beam_end_tests;
 #[cfg(test)]
 pub(crate) mod flight_tests;

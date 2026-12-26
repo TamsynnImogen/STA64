@@ -133,6 +133,10 @@ pub(crate) fn display_multiply(rgba: &mut [u8], k: [f32; 3]) {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct RechargeFill(pub Option<f32>);
 
+#[path = "picture_fill.rs"]
+pub mod picture_fill;
+use picture_fill::{PictureFill, PictureFillArt};
+
 /// The recharge composite a button shows, and what it was built from.
 #[derive(Component)]
 pub struct RechargeArt {
@@ -659,7 +663,8 @@ pub fn paint(
         (With<UiButton>, Without<GuiImage>),
     >,
     mut panels: Query<
-        (Entity, &GuiImage, Option<&GuiAtlasCrop>, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>),
+        (Entity, &GuiImage, Option<&GuiAtlasCrop>, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>,
+            (Option<&PictureFill>, Option<&PictureFillArt>)),
         Without<GuiButton>,
     >,
     mut labels: Query<&mut Visibility, With<GuiButtonLabel>>,
@@ -677,7 +682,7 @@ pub fn paint(
                 }
             }
         }
-        for (entity, _, _, image, background, fallback) in &mut panels {
+        for (entity, _, _, image, background, fallback, _) in &mut panels {
             if image.is_some() {
                 commands.entity(entity).remove::<ImageNode>();
             }
@@ -796,14 +801,20 @@ pub fn paint(
             }
         }
     }
-    for (entity, panel, atlas_crop, image, background, fallback) in &mut panels {
+    for (entity, panel, atlas_crop, image, background, fallback, (fill, held)) in &mut panels {
+        let filled = fill.and_then(|fill| fill.0).filter(|_| has_sources).and_then(|fill| {
+            picture_fill::art(entity, &panel.names, panel.sampling, fill, held, &mounted.as_ref()?.0, &mut sprites, &mut images, &mut commands)
+        });
+        let color = if filled.is_some() { Color::WHITE } else { panel.color };
         let source = match panel.source {
             GuiImageSource::Gui if has_sources => Some((GuiImageSource::Gui, None)),
             GuiImageSource::SharedSprites if mounted.is_some() =>
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
         };
-        let found = if let Some(atlas_crop) = atlas_crop {
+        let found = if filled.is_some() {
+            filled
+        } else if let Some(atlas_crop) = atlas_crop {
             mounted.as_ref().and_then(|mounted| {
                 let name = panel.names.first()?;
                 let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first)
@@ -831,7 +842,7 @@ pub fn paint(
             let rect = panel.region.map_or(rect, |region| {
                 Rect::from_corners(rect.min + region.min * rect.size(), rect.min + region.max * rect.size())
             });
-            let node = ImageNode { image: handle, rect: Some(rect), color: panel.color, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
+            let node = ImageNode { image: handle, rect: Some(rect), color, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
             if let Some(mut image) = image {
                 if image.image != node.image || image.rect != node.rect || image.color != node.color || image.image_mode != node.image_mode {
                     *image = node;

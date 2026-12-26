@@ -252,6 +252,19 @@ after the longer delay it shows the weapon's `tooltip`, or its `wpnName` where i
 none, and with a `verboseTooltip` the string table's tooltip separator and that text in
 the same box.
 
+A picture also shows how ready its weapon is, on every ship you can see, whoever owns it.
+While the ship's special energy is short of the weapon's cost plus its ordnance's
+(`specialEnergyCost` of each), the bright share is energy over that need and the rest is
+dark yellow. Otherwise the share is how far the `shotDelay` wait has run, over a dark
+picture in a quarter of the ready colour. (A `cannonimp` weapon counts from the numbered
+delay of its last shot instead, slowed crew included.) A regular weapon fills from the left; a special weapon as a sector from the top
+centre towards the left. With a delay under a second the whole picture brightens instead.
+A weapon that is switched on flashes light. A wait longer than `shotDelay`, as with too
+small a crew, flashes yellow in Fleet Operations 3.x and 4 and looks ready in Roots.
+
+In Roots the ready colour is the layout's `weaponIconColor`; a weapon with `buttonSlot = -1`
+takes `systemIconHealthyColor` instead.
+
 ### Range rings
 
 Fleet Operations 3.x and 4 and Roots draw circles on the map while the pointer rests on

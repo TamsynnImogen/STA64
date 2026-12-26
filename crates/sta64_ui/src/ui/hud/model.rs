@@ -60,6 +60,8 @@ pub struct HudFeed {
     pub content: Option<Arc<ContentDb>>,
     /// Queues and production eligibility from the same tick as `view`.
     pub production: Vec<ProductionView>,
+    /// The waiting weapons of the one selected unit, from the same tick as `view`.
+    pub weapon_waits: Vec<sta_sim::combat::weapons::WeaponWait>,
     /// The names the map gave its objects (host-only, see [`super::instance_names`]).
     pub names: crate::shared::instance_names::InstanceNames,
     /// The game's string table in the installed language, for the unit names the HUD shows (empty: names
@@ -69,7 +71,7 @@ pub struct HudFeed {
 
 impl Default for HudFeed {
     fn default() -> Self {
-        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), names: Default::default(), texts: Arc::default() }
+        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), weapon_waits: Vec::new(), names: Default::default(), texts: Arc::default() }
     }
 }
 
