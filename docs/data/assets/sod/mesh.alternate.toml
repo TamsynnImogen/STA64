@@ -4,5 +4,5 @@ code = ["crates/a2fmt/src/sod.rs", "crates/sta_assets/src/lib.rs", "crates/sta64
 
 [support]
 status = "partial"
-note = "The suffix works. A name written in the file is read and not used."
+note = "The suffix works. A name written in the file is read and not used. On a bumped mesh Armada II and Fleet Operations 3 and 4 take the picture for a height map; STA64 draws it normally in every game, as Roots does."
 verified = { A1 = "data", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,7 +1,8 @@
 feature = "sod.node.lights"
-what = "The lights node, remembered per model"
+what = "The lights node and what hangs under it, such as running lights: hidden while the craft is derelict and at the lowest detail setting"
 code = ["crates/a2fmt/src/sod.rs"]
 
 [support]
 status = "no"
-note = "What the original does with it is not known."
+note = "Always drawn, so a derelict keeps its running lights. The rule was not read separately for Armada I."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
