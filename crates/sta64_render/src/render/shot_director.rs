@@ -15,7 +15,7 @@
 //!   executable, static, as the test is written). As read, with live priorities that are never negative, that test
 //!   keeps the current scene only while it is on top (or while both are zero): it protects nothing beyond that.
 //!   The shot shown is taken out of its scene, and a scene left with no shot is dropped (static). INTERIM: the original
-//!   opens a switch with a wide master shot of the scene; that shot is not built.
+//!   opens a switch with a wide master shot of the scene (longer in Fleet Operations 3); that shot is not built.
 //! - **Dwell.** The next choice is due after the shown shot's time left, at least [`MIN_DWELL`] and at most its duration.
 //! - **Fallback.** With no scene, a random craft the viewer's team can see is shown for [`FALLBACK_DURATION`] at
 //!   close-up size, priority zero.

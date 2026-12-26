@@ -1,11 +1,12 @@
 //! The Armada II window's subject choice and framing (#1167): the shot director's rules
 //! ([`crate::render::shot_director`]) fed by the sim's events, in place of the Armada I window's tiers
-//! (`action_camera.rs`, unchanged, and used whenever the picture is not Armada II's).
+//! (`action_camera.rs`, unchanged, and used whenever the picture is not Armada II's). Fleet Operations and Roots run the
+//! same rules: their executables hold the same code, and their hooks change no part of it that is built here.
 //!
 //! Grade: read from the executable, static (see the director's module doc); keys read from data: the class key
 //! `hidden` (a class with it is never shown) and `directorRadiusScale` (the framing radius is the unit's bounding
-//! radius, its class radius, times it; INTERIM: absent, the scale is one, the original takes the parent class's, not
-//! read). Nothing is measured.
+//! radius, its class radius, times it; absent, the scale is one: the original takes the engine's built-in class, which
+//! has one). Nothing is measured.
 //!
 //! - **What qualifies.** Whatever the viewer's team currently sees, whoever owns it (not only the local player's units),
 //!   excluding classes with `hidden` (read from the executable, static; the viewer is the local player, INTERIM: a
@@ -36,9 +37,8 @@ use crate::render::units::{SelectRadius, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
-/// The picture is the Armada II window's: a picture exists and the mounted content is Armada II's. Every other
-/// content keeps the Armada I window's rules (`action_camera.rs`): Armada I's own window, and any other profile's
-/// (its rules are not read: INTERIM).
+/// The picture is the Armada II window's: a picture exists and the mounted content runs on Armada II's engine
+/// (Armada II, Fleet Operations, Roots). Other content keeps the Armada I window's rules (`action_camera.rs`).
 pub fn a2_active(pictures: Query<(), With<super::ActionPicture>>, content: Option<Res<ContentRes>>) -> bool {
     !pictures.is_empty() && content.is_some_and(|c| super::rules::runs_the_shot_director(c.0.profile()))
 }
@@ -380,14 +380,15 @@ mod tests {
         ContentRes(std::sync::Arc::new(sta_content::ContentBuilder::default().profile(profile).build().unwrap()))
     }
 
-    /// Armada I's window, and any content that is not Armada II's, keeps the present rules; no picture, no director.
+    /// The games on Armada II's engine have the director; Armada I's window and STA64's own content keep the other rules.
+    /// No picture, no director.
     #[test]
-    fn the_director_runs_for_armada_twos_picture_only() {
+    fn the_director_runs_for_the_armada_two_familys_picture_only() {
         use sta_content::Profile;
         let mut w = World::new();
         assert!(!w.run_system_once(a2_active).unwrap(), "no picture, no content");
         w.spawn(super::super::ActionPicture);
-        for (profile, want) in [(Profile::Sta2Classic, true), (Profile::Sta1Classic, false), (Profile::Fo4, false), (Profile::Native, false)] {
+        for (profile, want) in [(Profile::Sta2Classic, true), (Profile::Sta1Classic, false), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false)] {
             w.insert_resource(content(profile));
             assert_eq!(w.run_system_once(a2_active).unwrap(), want, "{profile:?}");
         }

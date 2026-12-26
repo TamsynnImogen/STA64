@@ -21,7 +21,8 @@
 //! `(sin a, cos a)` from +Z toward +X, on the circle of radius + [`ALTITUDE`]
 //! at the planet's height; its heading is the outward radial. Read from the
 //! executable, static; only a station on its planet's circle (within 5 units,
-//! as [`owner`] reads it) orbits: one a map or a script put elsewhere, or moved
+//! as [`owner`] reads it) orbits. A station a map places is put on the circle of the planet its map entry
+//! names when the map is read (`sta_content::map`), as in the original; one a script put elsewhere, or moved
 //! off the circle, stays where it is (the original pulls any station of a planet
 //! onto the circle; STA64 keeps SIM-62's rule, a choice, not measured). The constant `2 pi` (one orbit per `orbitTime`, as the
 //! ODF comment says) is inferred, not read. The planet's own turning is not
@@ -50,7 +51,7 @@ use crate::world::Entities;
 /// A cursor within this many units of a planet's surface picks it.
 pub const REACH: i32 = 85;
 /// The orbit's height above the sphere of the planet's class radius, units.
-pub const ALTITUDE: i32 = 75;
+pub const ALTITUDE: i32 = sta_content::orbital_income::ORBIT_ALTITUDE;
 
 /// A planet that can take an orbital station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,11 +148,8 @@ pub fn snap(planets: &[Planet], orbiters: &[Vec3], at: Vec3) -> Result<Slot, Orb
 /// The slot on `p`'s orbit at the bearing of `at`. A cursor on the centre
 /// takes bearing 0 (+z), as the original's `atan2(0, 0)` does.
 pub fn slot(p: &Planet, at: Vec3) -> Slot {
-    let (dx, dz) = (at.x - p.pos.x, at.z - p.pos.z);
-    let d = (dx * dx + dz * dz).sqrt();
-    let heading = if d == Fixed::ZERO { (Fixed::ZERO, Fixed::ONE) } else { (dx / d, dz / d) };
-    let r = p.radius + Fixed::from_int(ALTITUDE);
-    Slot { planet: p.id, at: Vec3 { x: p.pos.x + heading.0 * r, y: p.pos.y, z: p.pos.z + heading.1 * r }, heading }
+    let (at, heading) = sta_content::orbital_income::on_orbit(p.pos, p.radius, at);
+    Slot { planet: p.id, at, heading }
 }
 
 /// Planets with a slot, and orbital stations, among the sim's entities.
@@ -220,7 +218,7 @@ pub fn step_angle(orbit_time: Fixed) -> Fixed {
 
 /// One tick of every finished orbital station's revolution about its planet.
 /// A station still being built stays at its site; one that is not on a
-/// planet's orbit (placed or moved elsewhere by a script or a map) stays put, as does one whose
+/// planet's orbit (placed or moved elsewhere by a script) stays put, as does one whose
 /// `orbitTime` is not positive.
 pub(crate) fn step(db: &ContentDb, units: &mut Entities) {
     let (planets, orbiters) = from_entities(db, units);
