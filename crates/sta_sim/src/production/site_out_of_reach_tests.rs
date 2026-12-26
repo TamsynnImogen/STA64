@@ -107,6 +107,38 @@ fn a_builder_that_cannot_get_to_its_site_is_free_again_and_paid_back() {
     }
 }
 
+/// What closed the way moves on while the builder stands before it: it goes on and builds.
+#[test]
+fn a_builder_goes_on_once_the_way_is_open_again() {
+    for profile in Profile::ALL {
+        let mut sim = game(profile, true, ring(), 12);
+        let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
+        assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
+        run(&mut sim, 30 * TICK_HZ as u64);
+        assert!(sim.production.is_deploying(rig), "{profile:?}: it waits before the ring");
+        for region in &mut sim.regions {
+            region.shape = RegionShape::Sphere { centre: v(9000, 9000), radius: Fixed::from_int(400) };
+        }
+        let events = run(&mut sim, LONG);
+        assert_eq!((ended(&events, rig), yards(&sim)), (0, 1), "{profile:?}");
+    }
+}
+
+/// An order given again counts anew, to the same site as well.
+#[test]
+fn the_same_order_again_has_its_full_time() {
+    for profile in Profile::ALL {
+        let mut sim = game(profile, true, ring(), 12);
+        let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
+        assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
+        run(&mut sim, 30 * TICK_HZ as u64);
+        assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}: again");
+        let row = sim.watchdog.row(rig);
+        assert!(row.is_none_or(|r| r.born + 1 >= sim.tick && r.replans == 0), "{profile:?}: {row:?}");
+        assert!(sim.production.is_deploying(rig), "{profile:?}");
+    }
+}
+
 /// Neither a long way nor a long build counts as no headway.
 #[test]
 fn a_long_way_and_a_long_build_do_not_end_the_order() {

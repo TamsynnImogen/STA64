@@ -680,6 +680,7 @@ impl Sim {
             // the watch on the way there.
             let site = || Some(self.watchdog.row(id).map_or(self.production.pending_site(id)?, |r| r.target));
             let order = u.target.or_else(site).filter(|_| watched);
+            let stopped = u.target.is_none();
             let excused = self.excused_from_watch(id);
             if self.watchdog.closing.get(id).is_some_and(|c| !self.attack_is_watched(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
                 self.watchdog.closing.remove(id);
@@ -711,6 +712,9 @@ impl Sim {
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
+            } else if stopped && idle > 0 && idle.is_multiple_of(LOOK_AGAIN) && let Some(u) = self.units.get_mut(id) {
+                // What closed the way may have passed: the planner looks again.
+                u.target = Some(target);
             }
         }
         for (id, reported) in ended {
