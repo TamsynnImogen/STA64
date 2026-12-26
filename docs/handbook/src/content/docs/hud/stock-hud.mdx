@@ -135,6 +135,10 @@ in the order of the game's resource list) take a rectangle `resource_<id>` unles
 generated in the repository:
 [STOCK_HUD_CFG_AUDIT.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/STOCK_HUD_CFG_AUDIT.md).
 
+A GUI sprite can cross the edge of its texture sheet. The picture keeps its
+declared size and continues from the opposite edge on each axis it crosses.
+Negative origins also repeat the sheet. This was measured in Roots.
+
 ### Window shapes
 
 STA64 picks the layout sheet whose canvas aspect is closest to the window's
