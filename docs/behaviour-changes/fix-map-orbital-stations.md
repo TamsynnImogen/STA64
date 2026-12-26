@@ -1,4 +1,4 @@
-# PR #0: Orbital stations of a map stand on their planet's ring
+# PR #2880: Orbital stations of a map stand on their planet's ring
 
 Evidence grade: read from the executable, static, for stock Armada II (what the map entry of an orbital station holds, and that the station is placed on the ring of that planet from the first tick on); that map files name the planet this way is read from data. Only Armada II's content has orbital stations. Nothing here is measured.
 
