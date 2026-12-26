@@ -3,7 +3,7 @@
 //!
 //! Two callers share it. Under Armada I (`Sta1Classic`) a mission script orders a unit's
 //! special ([`Sim::order_a1_special_attack`], script player only); in the Armada II family a
-//! player's special ordered out of reach is held here ([`Sim::hold_a2_special`]) until the
+//! player's or a mission script's special ordered out of reach is held here ([`Sim::hold_a2_special`]) until the
 //! craft is in range. While a row is held, [`Sim::special_fire_targets`] also decides what
 //! the craft's regular weapons shoot at, which differs between stock Armada II and the
 //! Fleet Operations hooks (see that function).
@@ -193,7 +193,7 @@ impl Sim {
         true
     }
 
-    /// Keep a player's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
+    /// Keep a player's or a script's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
     /// from the next step on.
     pub(crate) fn hold_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) {
         if let Some(weapon) = self.a1_script_special(db, id, slot) {
@@ -439,8 +439,8 @@ impl Sim {
             }
             return;
         }
-        // A target it may no longer take ends the order.
-        if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
+        // A target it may no longer take ends the order, whoever gave it.
+        if commanded && !self.a2_special_hold_valid(db, PlayerId::SCRIPT, id, slot, target) {
             self.finish_a1_special_attack(id);
             return;
         }

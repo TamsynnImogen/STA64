@@ -2405,6 +2405,56 @@ fn a_held_special_fires_when_its_technology_is_lost_on_the_way() {
     }
 }
 
+/// Armada II family: a mission script's special order out of reach closes in and fires like a player's, whoever owns the
+/// craft, also with a weapon the tech tree does not list; a script reads "special attack" until the order is spent
+/// (the engine's script call gives the same command; read from the executables, static).
+#[test]
+fn a_scripts_special_ordered_out_of_reach_closes_in_and_fires() {
+    let run = |profile, owner: PlayerId, computer: bool| {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        if computer {
+            sim.ai_seats.push(owner);
+        }
+        sim.units.get_mut(caster).unwrap().owner = owner;
+        let special = |sim: &Sim| sim.a1_order_modes().contains(&(caster, crate::orders::A1OrderMode::SpecialAttack));
+        let order = Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+        assert!(!jams(&sim.step(&[order]), caster), "{profile:?} {owner:?}: out of reach");
+        if !special(&sim) {
+            return false;
+        }
+        for _ in 0..600 {
+            if jams(&sim.step(&[]), caster) {
+                assert!(!special(&sim), "{profile:?} {owner:?}: the order is spent");
+                return true;
+            }
+            assert!(special(&sim), "{profile:?} {owner:?}: closing in");
+        }
+        false
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(run(profile, PlayerId(0), false), "{profile:?}: a player's craft");
+        assert!(run(profile, PlayerId(0), true), "{profile:?}: a computer player's craft");
+        assert!(run(profile, crate::world::NEUTRAL, false), "{profile:?}: an unowned craft");
+    }
+    assert!(!run(Profile::Native, PlayerId(0), false), "Native");
+}
+
+/// A script's later special order replaces one still closing in, as a player's does.
+#[test]
+fn a_scripts_next_special_order_replaces_the_one_closing_in() {
+    let mut sim = jammer_in_tree(Profile::Sta2Classic, "target.odf 0\n");
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let far = spawn(&mut sim, "target", 1, 700);
+    let near = spawn(&mut sim, "target", 1, 100);
+    let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+    sim.step(&[order(far)]);
+    assert!(sim.scripted.a1_special_pending(caster));
+    assert!(jams(&sim.step(&[order(near)]), caster));
+    assert!(!sim.scripted.a1_special_pending(caster), "the first order is gone");
+}
+
 /// A special ordered to a whole formation ends its move for every caster: none is handed the old
 /// destination as the next leader, so none flies there when the special's target is lost.
 #[test]

@@ -893,9 +893,9 @@ impl Sim {
                         self.economy.end_ship_attacks(&[id]);
                     }
                     // `special_order_approach`: a new special order replaces one still closing in.
-                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
+                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
                         // Without a target it leaves an attack in its place (`orders::special_press`).
-                        if *target == command::Target::None {
+                        if *target == command::Target::None && c.player.is_player() {
                             accepted |= self.drop_waiting_special(c.player, id);
                         }
                         self.scripted.drop_special_attack(id);
