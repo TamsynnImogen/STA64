@@ -226,6 +226,9 @@ pub(crate) struct Cache {
     looked: Option<Looked>,
     /// The craft whose turn it is this tick, ascending ([`Watchdog::look_turns`]).
     turns: Vec<sta_core::EntityId>,
+    /// Builders the planner stopped short of their site this tick. Emptied in the same step
+    /// (`Sim::end_orders_out_of_reach`), so not in the snapshot.
+    pub(crate) short_of_site: Vec<sta_core::EntityId>,
     /// Turns nobody needed when the tick began, for craft that come to need one during it.
     spare_turns: usize,
     /// The specs looked at this tick: another craft with the same one looks along.
@@ -1577,7 +1580,13 @@ impl Sim {
                     u.target = Some(Vec3 { y, ..a });
                     held.push((id, t));
                 }
-                Plan::Stop => u.target = None,
+                // As near as it gets: the planner knows only solids that stand still.
+                Plan::Stop => {
+                    u.target = None;
+                    if !waits && self.production.is_deploying(id) {
+                        self.nav.short_of_site.push(id);
+                    }
+                }
             }
         }
         held

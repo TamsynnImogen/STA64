@@ -70,7 +70,9 @@
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
-//! one was not read). Once the craft builds, or turns into its station, it has no way to go.
+//! one was not read). It ends without that wait once the builder is as near as it gets and the
+//! planner has found only solids that stand still in the way ([`Sim::end_orders_out_of_reach`]).
+//! Once the craft builds, or turns into its station, it has no way to go.
 //!
 //! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
@@ -676,7 +678,7 @@ impl Sim {
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
             let watched = (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.stats.max_speed > crate::speed_override::HELD_SPEED && !self.production.is_welding(id);
-            // The planner takes the target of a craft that is as near as it gets; its building order stands, and with it
+            // Steering takes the target of a craft that is as near as it gets; its building order stands, and with it
             // the watch on the way there.
             let site = || Some(self.watchdog.row(id).map_or(self.production.pending_site(id)?, |r| r.target));
             let order = u.target.or_else(site).filter(|_| watched);
@@ -713,58 +715,74 @@ impl Sim {
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
             } else if stopped && idle > 0 && idle.is_multiple_of(LOOK_AGAIN) && let Some(u) = self.units.get_mut(id) {
-                // What closed the way may have passed: the planner looks again.
+                // What closed the way may have passed: the craft tries again.
                 u.target = Some(target);
             }
         }
         for (id, reported) in ended {
-            // A watched attack that cannot get at its enemy is over.
-            let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
-            let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
-            // Only the way point timed out: the attack goes on, and stays the craft's own.
-            let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
-            if given_up.is_some() {
-                self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
-                self.scripted.remove(id);
-                self.approach_warp.end(id);
-            }
-            self.watchdog.remove(id);
-            if let Some(t) = given_up.and_then(|enemy| self.units.get(enemy)) {
-                before.push(GivenUp { enemy: t.id, at: t.pos });
-            }
-            if !before.is_empty() {
-                self.watchdog.given_up.insert(id, before);
-            }
-            if let Some(enemy) = own_pick {
-                self.watchdog.own_picks.insert(id, enemy);
-            }
-            // A follower on its own way back to its slot (G6) would be given the same point
-            // again next tick.
-            if self.follows_idle_leader(id) {
-                self.leave_group(id);
-            }
-            // A builder that cannot get to its site gives the station up; what was paid comes back.
-            if let Some(db) = self.content.as_deref() {
-                self.production.drop_deploy(db, &self.units, &mut self.economy, id);
-            }
-            self.movement.clear_waypoints(id);
-            // A patrol or warp move whose leg cannot be flown ends (the other
-            // scripted orders pick a new destination).
-            if matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. } | crate::orders::Job::Warp)) {
-                self.scripted.remove(id);
-                self.approach_warp.remove(id);
-            }
-            if let Some(u) = self.units.get_mut(id) {
-                u.target = None;
-            }
-            self.events.push(SimEvent::OrderAbandoned { id });
-            if !reported {
-                self.events.push(SimEvent::OrderBlocked { id });
-            }
+            self.end_order(id, reported);
         }
         self.nav.start_looks(&mut self.watchdog, tick);
         // A row that held a keep-out may have gone (a new target, an ended order).
         self.watchdog.refresh_keep_outs();
+    }
+
+    /// After the production step, which begins the station of a builder in reach of its site: end the building orders
+    /// the planner stopped short of theirs this tick. Only solids that stand still close such a way; ships and moving
+    /// fields are not in the planner's grid, and the watch above sees to those.
+    pub(crate) fn end_orders_out_of_reach(&mut self) {
+        for id in std::mem::take(&mut self.nav.short_of_site) {
+            let (Some(site), Some(u)) = (self.production.pending_site(id), self.units.get(id)) else { continue };
+            self.events.push(SimEvent::SiteOutOfReach { builder: id, site, from: u.pos });
+            self.end_order(id, self.watchdog.row(id).is_some_and(|r| r.reported));
+        }
+    }
+
+    /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
+    fn end_order(&mut self, id: EntityId, reported: bool) {
+        // A watched attack that cannot get at its enemy is over.
+        let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
+        let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
+        // Only the way point timed out: the attack goes on, and stays the craft's own.
+        let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
+        if given_up.is_some() {
+            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+            self.scripted.remove(id);
+            self.approach_warp.end(id);
+        }
+        self.watchdog.remove(id);
+        if let Some(t) = given_up.and_then(|enemy| self.units.get(enemy)) {
+            before.push(GivenUp { enemy: t.id, at: t.pos });
+        }
+        if !before.is_empty() {
+            self.watchdog.given_up.insert(id, before);
+        }
+        if let Some(enemy) = own_pick {
+            self.watchdog.own_picks.insert(id, enemy);
+        }
+        // A follower on its own way back to its slot (G6) would be given the same point
+        // again next tick.
+        if self.follows_idle_leader(id) {
+            self.leave_group(id);
+        }
+        // A builder that cannot get to its site gives the station up; what was paid comes back.
+        if let Some(db) = self.content.as_deref() {
+            self.production.drop_deploy(db, &self.units, &mut self.economy, id);
+        }
+        self.movement.clear_waypoints(id);
+        // A patrol or warp move whose leg cannot be flown ends (the other
+        // scripted orders pick a new destination).
+        if matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. } | crate::orders::Job::Warp)) {
+            self.scripted.remove(id);
+            self.approach_warp.remove(id);
+        }
+        if let Some(u) = self.units.get_mut(id) {
+            u.target = None;
+        }
+        self.events.push(SimEvent::OrderAbandoned { id });
+        if !reported {
+            self.events.push(SimEvent::OrderBlocked { id });
+        }
     }
 
     /// The planner's measure for `id` flying to `target` this tick: `way` left, `aim` the
