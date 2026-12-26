@@ -814,7 +814,10 @@ pub fn paint(
                 sprite.rect = atlas_crop.0;
                 sprite.reference = [None; 2];
                 let (handle, size) = page(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats)?;
-                Some((handle, crop(&sprite, size)?))
+                // This is an explicit pixel crop of a GUI picture, not an SPR entry.
+                let rect = crop(&sprite, size)?;
+                (rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(size.as_vec2()).all())
+                    .then_some((handle, rect))
             })
         } else {
             source.and_then(|(source, table)| art(
@@ -1395,3 +1398,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "gui_atlas_gpu.rs"]
+mod atlas_gpu;
