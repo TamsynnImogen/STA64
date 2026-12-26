@@ -5,7 +5,7 @@
 
 use sta_content::Profile;
 
-/// Whether Armada II's shot director ([`super::a2`]) picks the window's subject and moves its camera. Else both follow
+/// Whether the shot director of Armada II's engine ([`super::a2`]) picks the window's subject and moves its camera. Else both follow
 /// the Armada I window's rules: its choice of subject, seen in a fixed oblique frame.
 pub(super) fn runs_the_shot_director(profile: Profile) -> bool {
     match profile {
@@ -13,7 +13,7 @@ pub(super) fn runs_the_shot_director(profile: Profile) -> bool {
         // ?: the subject as a player of the originals tells it, the camera not measured.
         Profile::Sta1Classic => false,
         Profile::Sta2Classic => true, // S
-        // Interim: the rules of the others have not been read.
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // ?
+        // S: the same code, and no hook changes its choice of subject or its framing.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }

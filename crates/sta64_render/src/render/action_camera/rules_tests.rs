@@ -7,14 +7,16 @@ use sta_content::Profile::{self, *};
 use super::a2::a2_active;
 use crate::sim_link::ContentRes;
 
-/// Armada II's window has a shot director; every other game keeps the Armada I window's fixed frame.
+/// Every game on Armada II's engine has the shot director; Armada I and STA64's own rules keep the fixed frame.
 #[test]
-fn only_armada_two_runs_the_shot_director() {
+fn the_armada_two_family_runs_the_shot_director() {
     let runs = |p: &Profile| {
         let mut w = World::new();
         w.spawn(super::ActionPicture);
         w.insert_resource(ContentRes(std::sync::Arc::new(sta_content::ContentBuilder::default().profile(*p).build().unwrap())));
         w.run_system_once(a2_active).unwrap()
     };
-    assert_eq!(Profile::ALL.into_iter().filter(runs).collect::<Vec<_>>(), [Sta2Classic]);
+    for p in Profile::ALL {
+        assert_eq!(runs(&p), matches!(p, Sta2Classic | Fo3 | FleetOps4 | Fo4), "{p:?}");
+    }
 }
