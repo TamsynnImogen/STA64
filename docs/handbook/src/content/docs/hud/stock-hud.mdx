@@ -142,8 +142,10 @@ generated in the repository:
 STA64 picks the layout sheet whose canvas aspect is closest to the window's
 (the earliest candidate wins a tie), scales it **uniformly** and centres it; the
 3D view fills the whole window and the margins pass clicks through. The player
-can choose a stretched fit in the settings (`hud_layout`: `centred` or
-`stretched`). A mod that wants a wide layout can ship a sheet for that aspect;
+can choose a stretched fit in the graphics settings (`hud_layout = stretched`).
+This reproduces the full-width placement measured in original Roots when a mod
+supplies a 4:3 sheet and the window is widescreen. Choose `centred` to keep
+the sheet's original proportions. A mod that wants a wide layout can ship a sheet for that aspect;
 it is a candidate like any other. This follows ADR 0008, whose status is
 *proposed* (H1 to H3 are in use). A layout file that anchors groups of panels
 (H5) is only proposed and is not read today.
