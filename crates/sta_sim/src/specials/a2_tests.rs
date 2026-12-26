@@ -2314,6 +2314,205 @@ fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
     }
 }
 
+/// A caster with a jammer, a target and a laboratory, in a match with the text tech tree `tree`.
+fn jammer_in_tree(profile: Profile, tree: &str) -> Sim {
+    let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    setup(ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["jammer"])).unit(ship("target", &[])).unit(ship("laboratory", &[]))
+        .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+        .build().unwrap().with_tech_tree(tree))
+}
+
+fn jams(out: &crate::TickOutput, caster: EntityId) -> bool {
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == caster))
+}
+
+/// Armada II family: a mission script's special order does not ask the tech tree, a player's does (read from the
+/// executables, static). Native asks for both.
+#[test]
+fn a_script_orders_a_special_the_tech_tree_does_not_list() {
+    let unlisted = "target.odf 0\n";
+    let fires = |profile, by| {
+        let mut sim = jammer_in_tree(profile, unlisted);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 100);
+        let order = Command { player: by, ..cast(0, caster, 0, Target::Entity(target)) };
+        jams(&sim.step(&[order]), caster) || (0..20).any(|_| jams(&sim.step(&[]), caster))
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(fires(profile, PlayerId::SCRIPT), "{profile:?}: a script");
+        assert!(!fires(profile, PlayerId(0)), "{profile:?}: a player");
+    }
+    assert!(!fires(Profile::Native, PlayerId::SCRIPT), "Native");
+}
+
+/// The same for the kinds that work the same way in Armada I. There a script's order asks too.
+#[test]
+fn a_script_orders_every_kind_of_special_the_tech_tree_does_not_list() {
+    use sta_content::{A1SpecialDef, A1SpecialKind as Kind};
+    let works = |profile: Profile, kind, by, tree: &str| {
+        let mut w = WeaponDef::new("kind", "kind", if kind == Kind::PointDefense { WeaponKind::PointDefence } else { WeaponKind::Projectile });
+        w.range = fixed(400);
+        w.toggle = kind == Kind::PointDefense;
+        w.base.special = Some(true);
+        w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+        w.a1_special = Some(A1SpecialDef { duration_ticks: 8, flight_ticks: 1, radius: fixed(100), limit: 5, ..A1SpecialDef::new(kind) });
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["kind"])).unit(ship("target", &[])).weapon(w).build().unwrap().with_tech_tree(tree));
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let friend = spawn(&mut sim, "target", 0, 100);
+        let target = match kind {
+            Kind::Gemini | Kind::EngineeringTeam => Target::Entity(friend),
+            Kind::Stasis => Target::Point(pos(100)),
+            _ => Target::None,
+        };
+        let out = sim.step(&[Command { player: by, ..cast(0, caster, 0, target) }]);
+        jams(&out, caster) || sim.weapons.pd_is_on(caster, 0)
+    };
+    let (unlisted, listed) = ("target.odf 0\n", "target.odf 0\nkind.odf 0\n");
+    for kind in [
+        Kind::Mines, Kind::ChainPulsar, Kind::EngineOverload, Kind::Reflector, Kind::Gemini, Kind::ShieldDisruptor,
+        Kind::EngineeringTeam, Kind::PointDefense, Kind::Stasis,
+    ] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(works(profile, kind, PlayerId(0), listed), "{profile:?} {kind:?}: a player, listed");
+            assert!(!works(profile, kind, PlayerId(0), unlisted), "{profile:?} {kind:?}: a player, unlisted");
+            assert!(works(profile, kind, PlayerId::SCRIPT, unlisted), "{profile:?} {kind:?}: a script, unlisted");
+        }
+        assert!(!works(Profile::Sta1Classic, kind, PlayerId::SCRIPT, unlisted), "Armada I {kind:?}: a script, unlisted");
+    }
+}
+
+/// Armada II family: a player's order asks for the research when it is given, not when the craft arrives: a
+/// technology lost on the way does not stop the shot, and refuses the next order (read from the executables, static).
+#[test]
+fn a_held_special_fires_when_its_technology_is_lost_on_the_way() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\nlaboratory.odf 0\njammer.odf 1 laboratory.odf\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        let laboratory = spawn(&mut sim, "laboratory", 0, -300);
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(laboratory)));
+        assert!((0..600).any(|_| jams(&sim.step(&[]), caster)), "{profile:?}: fired on arrival");
+        let near = spawn(&mut sim, "target", 1, 800);
+        let out = sim.step(&[cast(0, caster, 0, Target::Entity(near))]);
+        assert!(!jams(&out, caster) && !sim.scripted.a1_special_pending(caster), "{profile:?}: the next order");
+    }
+}
+
+/// Armada II family: a mission script's special order out of reach closes in and fires like a player's, whoever owns the
+/// craft, also with a weapon the tech tree does not list; a script reads "special attack" until the order is spent
+/// (the engine's script call gives the same command; read from the executables, static).
+#[test]
+fn a_scripts_special_ordered_out_of_reach_closes_in_and_fires() {
+    let run = |profile, owner: PlayerId, computer: bool| {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        if computer {
+            sim.ai_seats.push(owner);
+        }
+        sim.units.get_mut(caster).unwrap().owner = owner;
+        let special = |sim: &Sim| sim.a1_order_modes().contains(&(caster, crate::orders::A1OrderMode::SpecialAttack));
+        let order = Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+        assert!(!jams(&sim.step(&[order]), caster), "{profile:?} {owner:?}: out of reach");
+        if !special(&sim) {
+            return false;
+        }
+        for _ in 0..600 {
+            if jams(&sim.step(&[]), caster) {
+                assert!(!special(&sim), "{profile:?} {owner:?}: the order is spent");
+                return true;
+            }
+            assert!(special(&sim), "{profile:?} {owner:?}: closing in");
+        }
+        false
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(run(profile, PlayerId(0), false), "{profile:?}: a player's craft");
+        assert!(run(profile, PlayerId(0), true), "{profile:?}: a computer player's craft");
+    }
+    assert!(!run(Profile::Native, PlayerId(0), false), "Native");
+}
+
+/// Any later special order of a script ends the one closing in and its course: one without a target, and one at a target
+/// the weapon does not take.
+#[test]
+fn a_scripts_next_special_order_ends_the_course_to_the_old_target() {
+    for profile in A2_FAMILY {
+        for refused in [false, true] {
+            let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let far = spawn(&mut sim, "target", 1, 700);
+            let friend = spawn(&mut sim, "target", 0, -100);
+            let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, target) };
+            sim.step(&[order(Target::Entity(far))]);
+            sim.step(&[]);
+            assert!(sim.scripted.a1_special_pending(caster) && sim.units.get(caster).unwrap().target.is_some(), "{profile:?}: closing in");
+            let out = sim.step(&[order(if refused { Target::Entity(friend) } else { Target::None })]);
+            assert!(!jams(&out, caster), "{profile:?}, refused {refused}: no shot");
+            assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}, refused {refused}: dropped");
+            assert_eq!(sim.units.get(caster).unwrap().target, None, "{profile:?}, refused {refused}: the course ends");
+        }
+    }
+}
+
+/// A script's order to a computer player's craft that cannot move waits for the target to come into reach.
+#[test]
+fn a_scripts_special_order_waits_on_a_computer_players_craft_that_cannot_move() {
+    for profile in A2_FAMILY {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        sim.ai_seats.push(PlayerId(0));
+        sim.units.get_mut(caster).unwrap().stats.max_speed = Fixed::ZERO;
+        assert!(!sim.units.get(caster).unwrap().mobile());
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) }]);
+        for _ in 0..20 {
+            assert!(!jams(&sim.step(&[]), caster), "{profile:?}: out of reach");
+        }
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: waits");
+        sim.units.get_mut(target).unwrap().pos = pos(100);
+        assert!((0..5).any(|_| jams(&sim.step(&[]), caster)), "{profile:?}: fires");
+    }
+}
+
+/// The same for an unowned craft, with a special aimed at a point: it sees every owner as neutral, which most specials
+/// do not take as a target.
+#[test]
+fn a_scripts_special_order_moves_an_unowned_craft_into_reach_too() {
+    for profile in A2_FAMILY {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.base.switch_to_attack = Some(false);
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["drive"])).weapon(drive).build().unwrap());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.units.get_mut(caster).unwrap().owner = crate::world::NEUTRAL;
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Point(pos(700))) }]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        assert!((0..900).any(|_| { sim.step(&[]); sim.unit(caster).unwrap().pos == pos(700) }), "{profile:?}: jumped");
+    }
+}
+
+/// A script's later special order replaces one still closing in, as a player's does.
+#[test]
+fn a_scripts_next_special_order_replaces_the_one_closing_in() {
+    let mut sim = jammer_in_tree(Profile::Sta2Classic, "target.odf 0\n");
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let far = spawn(&mut sim, "target", 1, 700);
+    let near = spawn(&mut sim, "target", 1, 100);
+    let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+    sim.step(&[order(far)]);
+    assert!(sim.scripted.a1_special_pending(caster));
+    assert!(jams(&sim.step(&[order(near)]), caster));
+    assert!(!sim.scripted.a1_special_pending(caster), "the first order is gone");
+}
+
 /// A special ordered to a whole formation ends its move for every caster: none is handed the old
 /// destination as the next leader, so none flies there when the special's target is lost.
 #[test]
