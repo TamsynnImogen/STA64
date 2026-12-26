@@ -225,6 +225,10 @@ fn add_text(map: &mut HashMap<String, Vec<String>>, key: String, value: &str) {
 impl LabelMap {
     /// `+ key {text}` lines, each under the section it sits in (`name {` ... `}`); `#` comments are skipped.
     pub fn parse(text: &str) -> LabelMap {
+        Self::parse_labels(text, false)
+    }
+
+    fn parse_labels(text: &str, keep_empty: bool) -> LabelMap {
         let mut map = LabelMap::default();
         let mut section = String::new();
         for line in text.lines() {
@@ -246,7 +250,7 @@ impl LabelMap {
             }
             let key = rest[..open].trim();
             let value = rest[open + 1..close].trim();
-            if !key.is_empty() && !value.is_empty() {
+            if !key.is_empty() && (keep_empty || !value.is_empty()) {
                 let key = key.to_ascii_lowercase();
                 add_text(&mut map.by_section, format!("{section}\n{key}"), value);
                 add_text(&mut map.by_key, key, value);
@@ -261,9 +265,15 @@ impl LabelMap {
 
     /// Every layer's `label.map`; a higher layer's texts for a key come first.
     pub fn load(vfs: &Vfs) -> LabelMap {
+        Self::load_labels(vfs, false)
+    }
+
+    /// The original Armada I side list distinguishes an explicit blank from
+    /// an absent key. Other consumers skip blanks as before.
+    pub(crate) fn load_labels(vfs: &Vfs, keep_empty: bool) -> LabelMap {
         let mut out = LabelMap::default();
         for text in layers_low_to_high(vfs, LABEL_FILE) {
-            let layer = LabelMap::parse(&text);
+            let layer = LabelMap::parse_labels(&text, keep_empty);
             for (map, top) in [(&mut out.by_key, layer.by_key), (&mut out.by_section, layer.by_section)] {
                 for (key, mut texts) in top {
                     let v = map.entry(key).or_default();

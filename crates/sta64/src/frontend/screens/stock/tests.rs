@@ -867,6 +867,50 @@ fn the_default_layout_is_stock_and_plain_keeps_the_old_screens() {
 }
 
 #[test]
+fn original_sides_use_control_order_for_both_seats_and_keep_random_last() {
+    let data = ScreenData::with_original_sides("Third");
+    let names = ["federation", "borg", "romulan", "klingon"];
+    assert_eq!(data.races(), names);
+    assert!(data.races.get_playable("extra").is_some());
+    let mut app = app_with(data.clone(), None, 1.0);
+    go(&mut app, Screen::Setup);
+    for row in 0..2 {
+        let field = dropdown_of(&mut app, row, Col::Race);
+        let control = app.world().get::<Dropdown>(field).unwrap();
+        assert_eq!(control.options, ["First", "Second", "Third", "Third", "Roll"]);
+        assert_eq!(control.value(), Some("Roll"));
+    }
+    for i in 0..4 {
+        let choices = [i, (i + 1) % 4];
+        for (row, &index) in choices.iter().enumerate() {
+            let field = dropdown_of(&mut app, row, Col::Race);
+            pick(&mut app, field, index);
+        }
+        press(&mut app, Act::Launch);
+        let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
+        for (player, index) in setup.players.iter().zip(choices) {
+            assert_eq!(player.race, names[index]);
+        }
+    }
+    for row in 0..2 {
+        let field = dropdown_of(&mut app, row, Col::Race);
+        pick(&mut app, field, 4);
+    }
+    let mut draft = app.world().resource::<SetupDraft>().clone();
+    assert!(draft.seats.iter().all(|s| s.race.is_empty()));
+    for seed in 0..48 {
+        draft.seed = seed;
+        let a = draft.to_setup(&data).unwrap();
+        assert!(a.players.iter().all(|p| names.contains(&p.race.as_str())));
+        assert_eq!(a.players, draft.to_setup(&data).unwrap().players);
+    }
+    for expected in names.into_iter().chain([""]) {
+        draft.cycle_race(&data, 0);
+        assert_eq!(draft.seats[0].race, expected);
+    }
+}
+
+#[test]
 fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
     let mut app = app_with(mixed_races(), None, 1.0);
     go(&mut app, Screen::Setup);
@@ -1546,6 +1590,7 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     assert!(ids.len() >= 2);
     let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let labels: Vec<_> = ids.iter().map(|id| data.race_label(id, Some(&strings))).collect();
+    let offset = usize::from(data.races.original_random_caption().is_none());
     eprintln!("{}: {} sides, {} distinct captions", data.maps[0].def.name, ids.len(), labels.iter().collect::<std::collections::BTreeSet<_>>().len());
     let mut app = app_with(data.clone(), None, 1.0);
     app.insert_resource(strings);
@@ -1554,8 +1599,12 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
         let choices = [i, (i + 1) % ids.len()];
         for (row, &index) in choices.iter().enumerate() {
             let field = dropdown_of(&mut app, row, Col::Race);
-            assert_eq!(app.world().get::<Dropdown>(field).unwrap().options[1..], labels);
-            pick(&mut app, field, index + 1);
+            let menu = app.world().get::<Dropdown>(field).unwrap();
+            assert_eq!(menu.options[offset..offset + ids.len()], labels);
+            if let Some(random) = data.races.original_random_caption() {
+                assert_eq!(menu.options.last().map(String::as_str), Some(random));
+            }
+            pick(&mut app, field, index + offset);
         }
         for (row, &index) in choices.iter().enumerate() {
             let field = dropdown_of(&mut app, row, Col::Race);
@@ -1580,9 +1629,11 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     }
     for row in 0..2 {
         let field = dropdown_of(&mut app, row, Col::Race);
-        pick(&mut app, field, 0);
+        let random_index = if offset == 0 { ids.len() } else { 0 };
+        pick(&mut app, field, random_index);
     }
     let draft = app.world().resource::<SetupDraft>();
+    assert!(draft.seats[..2].iter().all(|seat| seat.race == super::super::data::RANDOM_SIDE));
     let random = draft.to_setup(&data).unwrap();
     assert!(random.players.iter().all(|player| ids.contains(&player.race)));
     assert_eq!(random.players, draft.to_setup(&data).unwrap().players);

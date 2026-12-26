@@ -206,6 +206,22 @@ impl ScreenData {
         races
     }
 
+    /// Display order includes the Random sentinel. Keep actual launch and
+    /// lobby choices free of that sentinel.
+    pub(super) fn side_options(&self) -> Vec<String> {
+        let mut options = self.races();
+        let at = if self.races.original_random_caption().is_some() { options.len() } else { 0 };
+        options.insert(at, RANDOM_SIDE.to_owned());
+        options
+    }
+
+    pub(super) fn setup_side_label(&self, id: &str, strings: Option<&Strings>) -> String {
+        if id == RANDOM_SIDE {
+            return self.races.original_random_caption().map_or_else(|| tr("Random"), str::to_owned);
+        }
+        self.race_label(id, strings)
+    }
+
     /// Only a map-authored start may select a slotted alias outside the picker.
     /// Never add that alias to the other seats or to the Random pool.
     pub(super) fn seat_race<'a>(&'a self, map: usize, row: usize, id: &str, choices: &'a [String]) -> Option<&'a str> {
@@ -222,6 +238,9 @@ impl ScreenData {
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
     pub fn race_label(&self, id: &str, strings: Option<&crate::shared::i18n::Strings>) -> String {
         if id.is_empty() { return crate::shared::i18n::tr("none"); }
+        if let Some(caption) = self.races.original_side_caption(id) {
+            return caption.to_owned();
+        }
         let key = self.races.get_playable(id).or_else(|| self.races.get(id))
             .and_then(|race| race.display_key.as_deref());
         match key {

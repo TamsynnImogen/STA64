@@ -74,7 +74,7 @@ use crate::frontend::screens::{
 };
 use crate::ui::shell_layout::ScreensCamera;
 use crate::shared::settings::Settings;
-use crate::ui::theme::{ButtonClicked, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
+use crate::ui::theme::{ButtonClicked, Dropdown, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
 
 pub mod layout;
 #[cfg(test)]
@@ -713,17 +713,18 @@ impl Session {
         &self.cfg.races
     }
 
+    fn race_map_index(&self) -> Option<usize> {
+        if self.host {
+            return self.cfg.maps.get(self.map).map(|_| self.map);
+        }
+        let lobby = self.lobby.as_ref()?;
+        let row = self.cfg.map_named(&lobby.map.name)?;
+        (self.cfg.maps.get(row)?.digest == lobby.map.digest).then_some(row)
+    }
+
     /// The sides a match on the chosen map may use.
     fn allowed_races(&self) -> &[String] {
-        let map = if self.host {
-            self.cfg.maps.get(self.map)
-        } else {
-            self.lobby.as_ref().and_then(|lobby| {
-                self.cfg.map_named(&lobby.map.name).and_then(|row| self.cfg.maps.get(row))
-                    .filter(|map| map.digest == lobby.map.digest)
-            })
-        };
-        map.and_then(|map| map.races.as_deref()).unwrap_or(&self.cfg.races)
+        self.race_map_index().and_then(|row| self.cfg.maps[row].races.as_deref()).unwrap_or(&self.cfg.races)
     }
 
     /// The side that bars this machine's player from going on: for the host the first one a
@@ -2047,19 +2048,45 @@ pub fn rebuild(
     strings: Option<Res<crate::shared::i18n::Strings>>,
     stock_box: Res<StockBox>,
     camera: Option<Res<ScreensCamera>>,
+    drops: Query<(Entity, &view::LobbyDrop, &Dropdown)>,
+    mut last_room: Local<Option<(RoomCode, usize)>>,
 ) {
     let screen = *screen.get();
     if !covers(screen) {
+        *last_room = None;
         return;
     }
     let changed = mp.is_changed() || theme.is_changed() || stock_box.is_changed() || data.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed());
     if !roots.is_empty() && !changed {
         return;
     }
+    // A remote pick, ready message or chat redraws the whole room. Keep a
+    // local side choice in progress only while it still means the same thing.
+    let room = mp.session.as_ref()
+        .filter(|s| screen == Screen::Lobby && matches!(s.phase, Phase::Open))
+        .and_then(|s| Some((s.code(), s.race_map_index()?)));
+    let keep = room.is_some() && room == *last_room && !data.is_changed();
+    *last_room = room;
     for e in &roots {
         commands.entity(e).despawn();
     }
     view::spawn(&mut commands, screen, &view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), mp: &mp, fields: &fields, b: stock_box.0 }, camera.map(|c| c.0));
+    if keep && let Some((old, &seat, list)) = drops.iter().find(|(_, k, d)| k.col == view::DropCol::Side && d.open) {
+        let list = list.clone();
+        commands.queue(move |world: &mut World| {
+            let mut rows = world.query::<(Entity, &view::LobbyDrop, &mut Dropdown)>();
+            let Some((new, _, mut d)) = rows.iter_mut(world).find(|(_, k, _)| **k == seat) else { return };
+            if d.options != list.options || d.selected != list.selected {
+                return;
+            }
+            d.open = true;
+            d.highlight = list.highlight;
+            let mut focus = world.resource_mut::<KitFocus>();
+            if focus.0 == Some(old) {
+                focus.0 = Some(new);
+            }
+        });
+    }
 }
 
 /// Give a redrawn field the keyboard its predecessor had (a chat line keeps typing while

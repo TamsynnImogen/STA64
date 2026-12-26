@@ -5,7 +5,8 @@
 //!
 //! - `name`: the race key unit definitions carry (`unitedfederation`);
 //! - `displaykey` (or Armada I's `displayname`): the localized key or literal
-//!   caption shown in the race picker, separate from that race key;
+//!   caption, separate from that race key. Original Armada I setup instead
+//!   uses the control captions in the mounted label map;
 //! - `instantactionslot`: its nonnegative place in the skirmish setup, including
 //!   zero; absent or invalid slots do not make a modern race playable;
 //! - `interfaceconfiguration`: its GUI cfg (`gui_federation.cfg`), and its music:
@@ -21,6 +22,8 @@
 //! authored numeric order, including duplicates, and its "normal" stock.
 //! Unresolved entries are skipped; an empty authored start stays empty.
 //! Unknown races use [`default_loadout`], the synthetic bare-content fallback.
+
+mod a1_sides;
 
 use crate::odf::Loader;
 use crate::{ContentDb, ContentKey, Fixed, Profile, Warning};
@@ -363,6 +366,7 @@ const MAX_NUMBERED_RACE_SLOT: usize = 256;
 /// Every race of an install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Races {
+    original_sides: Option<a1_sides::Sides>,
     races: Vec<RaceDef>,
     /// `crewAccumulationRate` / `planetCrewAccumulationModifier` per race
     /// key (SIM-25), filled by the loader only.
@@ -473,12 +477,16 @@ impl Races {
     /// The races of a mounted install.
     pub fn load(vfs: &sta_vfs::Vfs, index: &crate::OdfIndex) -> (Races, Vec<Warning>) {
         let profile = Profile::detect(vfs);
-        let compat = profile != Profile::Sta1Classic && crate::profile::a1_compat(vfs);
+        let bridge = crate::profile::a1_compat(vfs);
+        let compat = profile != Profile::Sta1Classic && bridge;
         let a1_menu = profile == Profile::Sta1Classic || compat;
         let defaults = compat.then(|| compat_start(vfs));
         let (mut races, warnings) = Races::load_internal(profile, a1_menu, defaults, &mut |n, v| index.load(vfs, n, v));
         // An indexed but unreadable catalogue is not an intentionally bare DB.
         races.authoritative |= index.get("races").is_some();
+        if profile == Profile::Sta1Classic && !bridge {
+            races.original_sides = a1_sides::Sides::load(vfs, &mut races.races);
+        }
         (races, warnings)
     }
 
@@ -516,13 +524,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -854,8 +862,9 @@ impl Races {
         }
         if a1_menu {
             // A2FOExtensions config.rs::a2fo_rs_config_race: preserve a fully
-            // valid explicit table; otherwise derive A1's legacy menu from
-            // interfaceConfiguration presence, in race declaration order.
+            // valid explicit table. Otherwise keep all interfaces in declaration
+            // order for the bridge, explicit picks and custom rosters. A mounted
+            // original setup picks its own controls from this catalogue.
             let count = declared.unwrap_or(races.len() as i64);
             let mut occupied = std::collections::BTreeSet::new();
             let valid = races.iter().all(|r| r.slot.is_some_and(|s| s < count && occupied.insert(s)));
@@ -878,7 +887,7 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
+        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
@@ -889,7 +898,7 @@ impl Races {
                 unit_names.push((r.name.clone(), r.stem.clone()));
             }
         }
-        Races { authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -1147,6 +1156,9 @@ impl Races {
     }
 
     fn setup_choices(&self, profile: Profile) -> Vec<&RaceDef> {
+        if profile == Profile::Sta1Classic && let Some(sides) = &self.original_sides {
+            return sides.rows.map(|i| &self.races[i]).into();
+        }
         if !profile.is_armada2() {
             return self.playable();
         }
@@ -1287,8 +1299,8 @@ pub fn default_loadout(db: &ContentDb, race: &str) -> Loadout {
     }
 }
 
-/// The races a skirmish can be played with, in setup order: the playable races
-/// (`instantactionslot`) of the install, independent of start-unit availability.
+/// The named choices offered in setup order. The original Armada I controls
+/// and modern slot lists are independent of start-unit availability.
 /// Only a bare database without a race catalogue may infer races from its units.
 pub fn skirmish_races(races: &Races, db: &ContentDb) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

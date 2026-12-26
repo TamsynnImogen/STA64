@@ -274,7 +274,7 @@ fn setup(ctx: &Ctx) -> impl Bundle {
     let can_launch = draft.to_setup(ctx.data).is_some();
     let barred = barred_side(ctx);
     let load_game = ctx.armada_ii();
-    let race_labels: Vec<_> = draft.seats.iter().map(|seat| if seat.race == super::data::RANDOM_SIDE { tr("Random") } else { ctx.data.race_label(&seat.race, ctx.strings) }).collect();
+    let race_labels: Vec<_> = draft.seats.iter().map(|seat| ctx.data.setup_side_label(&seat.race, ctx.strings)).collect();
     let control_choices = SeatControl::choices(draft.observing);
     let control_labels: Vec<String> = control_choices.iter().map(|control| control.label(ctx.strings)).collect();
     let palette = draft.effective_colours(ctx.data);

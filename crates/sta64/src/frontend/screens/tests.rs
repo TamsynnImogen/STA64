@@ -1102,3 +1102,32 @@ fn mod_no_ai_leaves_local_computer_seats_idle() {
     assert_eq!(started[0].players[0].control, Control::Human);
     assert_eq!(started[0].players[1].control, Control::Idle);
 }
+
+impl ScreenData {
+    /// Two clients can mount different translations of the same roster.
+    pub(crate) fn with_original_sides(fourth: &str) -> ScreenData {
+        use std::fs;
+        let id = std::thread::current().id();
+        let root = std::env::temp_dir().join(format!("sta64-side-{}-{id:?}", std::process::id()));
+        let path = root.join("Data/Mods/Trial");
+        fs::create_dir_all(path.join("odf")).unwrap();
+        fs::write(path.join("info.ini"), "[Mod]\nStandalone=1\nAssetVersion=10000\n").unwrap();
+        fs::write(path.join("label.map"), format!("multiplayer_setup {{\n+ random {{Roll}}\n\
+            + federation {{First}}\n+ borg {{Second}}\n+ romulan {{Third}}\n+ klingon {{{fourth}}}\n}}\n")).unwrap();
+        let mut catalogue = "numberOfRaces=5\n".to_owned();
+        for (index, key) in ["extra", "klingon", "romulan", "federation", "borg"].iter().enumerate() {
+            let name = format!("side{index}");
+            catalogue.push_str(&format!("race{index}={name}\n"));
+            fs::write(path.join(format!("odf/{name}.odf")),
+                format!("name={key}\ndisplayName=Unused\ninterfaceConfiguration=hud.cfg\n")).unwrap();
+        }
+        fs::write(path.join("odf/races.odf"), catalogue).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, Some("Trial")).unwrap();
+        let index = sta_content::OdfIndex::build(&vfs).0;
+        let mut data = ScreenData::fake();
+        data.races = Arc::new(Races::load(&vfs, &index).0);
+        data.content = Arc::new(sta_content::ContentDb::load(&vfs, &index).unwrap().0);
+        fs::remove_dir_all(root).unwrap();
+        data
+    }
+}

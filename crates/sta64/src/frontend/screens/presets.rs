@@ -465,6 +465,22 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
+
+    #[test]
+    fn original_sides_presets_follow_names_across_translations() {
+        let file = path("original-sides");
+        let home = ScreenData::with_original_sides("North");
+        let away = ScreenData::with_original_sides("South");
+        let mut draft = SetupDraft::new(&home);
+        draft.seats[1].race = "klingon".into();
+        save_at(&file, &draft, &home).unwrap();
+        let loaded = load_at(&file, &away).unwrap();
+        assert_eq!(loaded.seats, draft.seats);
+        assert_eq!(away.race_label(&loaded.seats[1].race, None), "South");
+        assert!(loaded.seats[0].race.is_empty());
+        std::fs::remove_file(file).unwrap();
+    }
+
     fn with_race() -> ScreenData {
         let mut data = ScreenData::fake();
         data.races = std::sync::Arc::new(sta_content::Races::from_defs(vec![sta_content::RaceDef {

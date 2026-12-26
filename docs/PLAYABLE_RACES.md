@@ -14,7 +14,7 @@ resolved `numberOfRaces` when present. Lowering that count in a child mod
 excludes inherited trailing references. Without a count, the defined references
 are used; the list is not truncated at 64. Malformed explicit counts are diagnosed.
 
-The setup picker and direct skirmish launch use the same `skirmish_races` result.
+The setup picker and the default direct launch use the same `skirmish_races` result.
 A loaded catalogue remains authoritative even if empty, broken, or without any
 playable entries. Only a bare database without `races.odf` retains the existing
 unit-derived fallback for native/fake content. Launch is disabled without
@@ -24,24 +24,37 @@ Legacy profiles with a missing catalogue report it and offer no inferred races.
 
 ## Original Armada I
 
-Stock A1 faction ODFs omit the modern slot field. STA64's `Sta1Classic` profile
-follows the user's A2FOExtensions policy at source
-`7eaa2c76d3a7cd287a8f36940ad62c273cfabb76`:
+Measured in original Armada I 1.2 (#2459). The human and computer menus
+use four controls in a fixed order. Each control selects a race by its
+`name`. Its caption comes from the same key in the `multiplayer_setup`
+section of `label.map`. The Random choice follows the named choices and
+is initially selected in Instant Action. Two identical captions can select
+different fleets. The game can select an original row even when that race
+does not define `interfaceConfiguration`.
 
-- `modules/A1Compat/race_menu_policy.cpp` adapts resolved Race fields to
-  `rust/a2fo_core/src/config.rs::a2fo_rs_config_race`.
-- A complete explicit table of distinct slots in `0..numberOfRaces` is preserved.
-- Otherwise, records defining `interfaceConfiguration` receive contiguous slots
-  starting at zero, in `race0`, `race1`, … declaration order. Other records remain
-  nonplayable. Field presence, including inherited presence, matches that policy.
-- A fully authored valid slot table overrides this legacy default. The fallback
-  applies only to the A1 profile; A2/FO content does not acquire races from GUI keys.
-  (Proposed: also an A1 compatibility mod on another engine, a mod requiring the
-  `A1Compat` module; see the 2026-11-17 amendment to ADR 0006.)
+STA64 uses these controls on a mounted `Sta1Classic` profile with the
+four matching race keys and setup captions, unless a module requirement
+selects the A1Compat bridge. A translated caption stays local to each
+client. Presets, Random, AI, launches and replays use race keys.
+A missing label keeps the previous caption, a blank remains blank
+and the first occurrence in the highest layer wins. See
+`crates/sta_content/src/race/a1_sides.rs`.
 
-No original ODF is rewritten, no faction names are hardcoded, and no native
-executable is run. This ports the bounded race-menu eligibility policy, not
-A2FO's native memory hooks or its separate display/resource bridges.
+A partial custom roster or a mount without side labels retains the
+interface-based list. The complete list of eligible races remains available
+for explicit launches and map assignments.
+
+## A1Compat
+
+The bridge follows the A2FOExtensions rule at
+`7eaa2c76d3a7cd287a8f36940ad62c273cfabb76`.
+`modules/A1Compat/race_menu_policy.cpp` supplies resolved race fields
+to `rust/a2fo_core/src/config.rs::a2fo_rs_config_race`.
+When the profile reads explicit slots, a valid table of distinct slots
+in `0..numberOfRaces` takes precedence. Otherwise races defining
+`interfaceConfiguration`, including inherited definitions, receive
+consecutive slots in declaration order. A default path does not count
+as a definition. Other Armada II profiles keep their slot policy.
 
 The UI and skirmish APIs continue identifying factions by their existing unit
 race keys. Multiple playable ODFs sharing one such key remain one setup choice,
