@@ -4,11 +4,12 @@
 //!
 //! - **Idle scouts.** Outside missions, a craft whose ODF sets `scout` draws once whether it
 //!   is a scout: one in the AIP's `patrol_one_in_n`, two without a plan. A scout that is idle (a
-//!   new one stands at its yard's rally point by then) is given the scout order and taken out of the planner for good (the engine sets its
-//!   special-forces flag together with the bit that keeps it in the AIP's build totals, so
-//!   it still counts as built). The others play as usual. The seat's scouts on the scout
-//!   order (these and the explore fleets') roam the map at the plan's `scoutRandomlyRatio`
-//!   (`sta_sim::orders::a2_scout`), which the seat sends whenever the plan in force changes it.
+//!   new one stands at its yard's rally point by then) is given the scout order and taken out of
+//!   the planner for good (the engine sets its special-forces flag together with the bit
+//!   that keeps it in the AIP's build totals, so it still counts as built). The others play as
+//!   usual. The seat's scouts on the scout order (these and the explore fleets') roam the map at
+//!   the plan's `scoutRandomlyRatio` (`sta_sim::orders::a2_scout`), which the seat sends whenever
+//!   the plan in force changes it.
 //! - **Resource recycling.** Every simulation step, each finished shipyard or starbase whose
 //!   ODF has the `RECYCLER` command flag and a positive `recycleExchangeRate` changes one lot
 //!   of 100 when the stock is lopsided: metal into dilithium when metal is above 1200 and
@@ -78,19 +79,21 @@ impl SkirmishController {
             if EntityKind::of_def(def) != EntityKind::Craft || def.raw.bool("scout") != Some(true) {
                 continue;
             }
-            let seen = self.scout_draws.get(&unit.id).copied();
-            let scout = seen.unwrap_or_else(|| {
-                let drawn = self.next_u64().is_multiple_of(one_in);
-                self.scout_draws.insert(unit.id, drawn);
-                drawn
-            });
+            let scout = match self.scout_draws.get(&unit.id) {
+                Some(&drawn) => drawn,
+                None => {
+                    let drawn = self.next_u64().is_multiple_of(one_in);
+                    self.scout_draws.insert(unit.id, drawn);
+                    drawn
+                }
+            };
             if scout {
                 scouts.insert(unit.id);
                 // A computer player's scout gets its scouting order only once it is idle, which for a new ship is after it has
                 // left its yard and reached the rally point; its first point is where it then stands (Armada II family; read
-                // from the executables, static). In the step its yard lets it go, a new ship has no speed yet either, so an idle
-                // one stands still at a later plan than the one that first sees it.
-                if seen.is_none() || view.unit(unit.id).is_none_or(|u| u.speed != Fixed::ZERO) {
+                // from the executables, static). Idle is one that stands still, but for the step its yard finishes it: it has no
+                // speed yet then.
+                if self.just_spawned.contains(&unit.id) || view.unit(unit.id).is_none_or(|u| u.speed != Fixed::ZERO) {
                     continue;
                 }
                 self.reserve(view, unit.id, out);

@@ -121,7 +121,6 @@ fn a_drawn_scout_is_reserved_and_keeps_its_job() {
             assert!(plan(&view).0.is_empty());
             continue;
         }
-        assert_eq!(plan(&view), (vec![], 0), "{profile:?}: just seen");
         view.units[1].speed = Fixed::ONE;
         assert_eq!(plan(&view), (vec![], 0), "{profile:?}: on its way to the rally point");
         view.units[1].speed = Fixed::ZERO;
@@ -270,7 +269,11 @@ fn a_new_scout_waits_at_its_rally_point_not_in_its_yard() {
         yard.hull = Fixed::from_int(1000);
         yard.radius = Fixed::from_int(240);
         yard.build.list = vec![DefRef::new("fx_scout")];
-        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(scout).unit(yard).build().unwrap());
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(scout).unit(yard).build().unwrap().with_strategic_map(sta_content::StrategicMap {
+            threat_map_resolution: Some(2000), relaxation_coefficient: Some(Fixed::ZERO), relaxation_cycles: Some(0),
+            death_map_resolution: Some(2000), empire_map_resolution: Some(2000), exploration_map_resolution: Some(2000),
+            goal_map_resolution: Some(2000),
+        }));
         let mut map = MapDef::empty();
         map.bounds = (Vec3::from_f32([-6000.0, -500.0, -6000.0]), Vec3::from_f32([6000.0, 500.0, 6000.0]));
         map.objects = vec![MapObject { odf: "sc_yard".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None }];
@@ -286,6 +289,7 @@ fn a_new_scout_waits_at_its_rally_point_not_in_its_yard() {
         // Every tick a plan: also the one in which the yard lets the ship go.
         let mut ai = SkirmishController::with_period(cfg, 1);
         ai.instant_action = true;
+        assert!(ai.fleets.is_some(), "with the fleets, which draw the scout before the plan sees it");
         let mut sim = Sim::from_setup(&setup);
         let yard = sim.view().units[0].id;
         let what = db.key("fx_scout").unwrap();
