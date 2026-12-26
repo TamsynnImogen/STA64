@@ -1,4 +1,4 @@
-# PR #0000: A computer player's scout starts scouting once it has left its yard
+# PR #2861: A computer player's scout starts scouting once it has left its yard
 
 Evidence grade: read from the executables, static.
 
