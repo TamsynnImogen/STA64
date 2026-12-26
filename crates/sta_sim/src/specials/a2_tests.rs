@@ -1548,10 +1548,10 @@ fn the_sensor_memo_follows_intel_and_jamming() {
     use crate::sensors::{Memo, Passes, compute, compute_memo};
     use sta_content::stock_special::StockSpecial;
     let fresh = |sim: &Sim| -> Passes {
-        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let memoised = |memo: &mut Memo, sim: &Sim| -> Passes {
-        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let check = |sim: &mut Sim, cast: Command, what: &str| {
         let mut memo = Memo::default();

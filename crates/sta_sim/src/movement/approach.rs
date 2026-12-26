@@ -824,7 +824,7 @@ impl Sim {
         // is not established.) Seatless sims (bench, legacy) are omniscient, as
         // their views are.
         let seats = !self.players.is_empty();
-        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
+        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         // Armada II family: planets across the line of fire (`combat::fire_node`); empty elsewhere.
         let planets = if attacks.is_empty() { Default::default() } else { crate::combat::fire_node::Planets::of(&db, &self.units) };

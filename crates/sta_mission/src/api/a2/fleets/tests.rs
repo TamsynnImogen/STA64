@@ -348,6 +348,7 @@ fn with_no_defence_left_the_siege_fleet_moves_to_the_destination_and_stays_in_it
 fn a_defence_the_fleet_cannot_see_gets_a_spotter() {
     let mut w = World::new(Profile::Sta2Classic, &[("t_art", 0, p(3000.0, 0.0)), ("t_scout", 0, p(3100.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);
     w.view.visibility = vec![(PlayerId(0), ids(&[1, 2])), (PlayerId(1), ids(&[3]))];
+    w.view.sight = Some(Default::default());
     w.run("f = A2.CreateNewSiegeFleet(); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(0, 0, 0))");
     w.tick();
     w.place(1, p(1400.0, 0.0));
@@ -358,6 +359,23 @@ fn a_defence_the_fleet_cannot_see_gets_a_spotter() {
     // The scout stops inside its sensor range (1200, less the buffer) of the station.
     assert_eq!(moves(&o), [(ids(&[2]), p(1950.0, 0.0))]);
     assert_eq!(attacks(&o), [(ids(&[1]), EntityId(3))], "the spotter does not attack");
+}
+
+/// A large defence seen by its edge alone still gets one: artillery fires at the ground under its middle.
+#[test]
+fn a_defence_seen_only_by_its_edge_gets_a_spotter() {
+    use sta_sim::sensors::{SightDisc, SightMap};
+    for (range, spots) in [(500, true), (700, false)] {
+        let mut w = World::new(Profile::Sta2Classic, &[("t_art", 0, p(1400.0, 0.0)), ("t_scout", 0, p(1400.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);
+        w.view.visibility = vec![(PlayerId(0), ids(&[1, 2, 3])), (PlayerId(1), ids(&[3]))];
+        w.view.sight = Some(SightMap {
+            own: vec![(PlayerId(0), vec![SightDisc { x: Fixed::from_int(2500), z: Fixed::ZERO, range: Fixed::from_int(range) }])],
+            shares: vec![(PlayerId(0), vec![PlayerId(0)])], ..Default::default()
+        });
+        w.run("f = A2.CreateNewSiegeFleet(); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(0, 0, 0))");
+        let o = w.ticks(3);
+        assert_eq!(moves(&o).iter().any(|(units, _)| *units == ids(&[2])), spots, "sight of {range}: {o:?}");
+    }
 }
 
 #[test]

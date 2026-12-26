@@ -187,6 +187,19 @@ pub(crate) fn generator_off_empties_shields(profile: Profile) -> bool {
     }
 }
 
+/// A large object is seen by its edge, not only by its middle ([`crate::sensors::edge_limit`]); a weapon with
+/// `targetLocation` still asks the middle alone before it fires.
+pub(crate) fn large_objects_are_seen_by_their_edge(profile: Profile) -> bool {
+    match profile {
+        // S (the Fleet Operations hooks and Roots leave it as Armada II has it)
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // S: Armada I asks the middle of every object
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => true,
+    }
+}
+
 /// Where a shot leaves its unit. One enum for the start and the planets, because the engine's node pick asks for
 /// both at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
