@@ -1,0 +1,6 @@
+# The shield points a computer craft's retreat test reads (fix/retreat-shield-record)
+
+- [ ] Armada II family: after a crew transfer the shields of both ends come back full after a fixed wait (`combat/boarding.rs`, `restore_carrier_shields`). The original returns the points recorded at the first pulse, after a second and the craft's `shieldDelay` (read from the executables, static; the bench run that saw full shields may have started with full ones). Use the record and the wait of `nebula/shields.rs`.
+- [ ] Fleet Operations and Roots: when a `cloakingdeviceimp` that drops the shields lifts, the original returns the recorded points in one step after a second and `decloakShieldDelay` (read from the hooks, static); STA64 holds them for `decloakShieldDelay` and then recharges from zero (`specials/fleet_ops4.rs`, `update_fleet_cloak`).
+- [ ] A replacement with `transferStats` made while the source's shields wait for their return starts with its share of the live shields, zero; the original gives it the recorded points on its first step (read from the hooks, static).
+- [ ] Fleet Operations and Roots: while a craft's shield points are on record, the hooks' own test for whether it needs repair leaves out the question whether its shields are full (read from the hooks, static); STA64's `needs_repair` (`repair/service.rs`) always asks it. Not compared further.

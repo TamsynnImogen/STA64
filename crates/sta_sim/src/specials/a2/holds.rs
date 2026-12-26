@@ -43,6 +43,7 @@ impl Specials {
         for effect in copies {
             self.a2.record_effect(effect);
         }
+        self.a1.copy_system_holds(old, new, present, now);
     }
 
     /// `transferStats` under the Fleet Operations hooks: a slowing effect on `old` is copied onto
@@ -161,6 +162,16 @@ impl Specials {
             }
         }
         self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
+    }
+
+    /// Whether a timed effect has `sub` of `id` disabled.
+    pub(crate) fn timed_disable(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
+        self.a2.effects.iter().any(|e| e.target == id && e.until > now && e.status == Status::Disable(sub))
+    }
+
+    /// Whether a Fleet Operations cloak holds the shields of `id` down.
+    pub(crate) fn cloak_shield_held(&self, id: EntityId, now: Tick) -> bool {
+        self.a2.effects.iter().any(|e| e.target == id && e.until > now && e.status == Status::Fleet(fleet_ops4::Status::CloakShield))
     }
 
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {

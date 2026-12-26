@@ -41,7 +41,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
-use super::rules::{ShieldRepair, YardOwner, YardRules};
+use super::rules::{DownedShieldRules, ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
 use crate::avoid::{has_reached_station, surface_gap};
 use crate::view::UnitFlags;
@@ -384,7 +384,10 @@ impl Sim {
             return true;
         }
         let pools = if u.shields.directional { 4 } else { 1 };
-        if u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max) {
+        // Stock Armada II's timed effect empties the pool, which STA64 leaves as it is until the effect ends (S).
+        let rules = DownedShieldRules::of(db.profile());
+        let emptied = rules.keeps_points && !rules.timed_effects_record && self.specials.shields_disabled(id, self.clock);
+        if u.shields.max > Fixed::ZERO && (emptied || u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max)) {
             return true;
         }
         let row = self.subsystems.get(id).unwrap_or_default();

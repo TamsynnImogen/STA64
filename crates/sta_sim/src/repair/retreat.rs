@@ -9,9 +9,10 @@
 //!   Not in missions, and not while the craft's own idle pick holds a target, unless it is at green alert.
 //!   A craft that is turning into its station or ship is at work: the order home would drop its build (STA64's own).
 //! - Measure: the shield or hull ratio ([`RetreatMeasure`]).
-//! - While an effect or a script has the shield generator disabled, where the game keeps the points
-//!   ([`DownedShieldRules`]), the measure is instead the shield points recorded at that moment
-//!   ([`super::downed_shields`]): below the threshold then unless shields were left. A generator lost to damage or
+//! - While something has the shield generator disabled, where the game keeps the points ([`DownedShieldRules`]), the
+//!   measure is instead the shield points recorded for it, or -1 where the cause records none
+//!   ([`super::downed_shields`]): a craft in a nebula, under a cloak or at a transfer stays unless its shields were all
+//!   but gone, one under a script's switch, or in stock Armada II a timed effect, always leaves. A generator lost to damage or
 //!   one the class never had changes nothing. So a class without shield points has a shield ratio of zero
 //!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio.
 //! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
