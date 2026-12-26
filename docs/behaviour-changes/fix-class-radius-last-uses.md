@@ -1,4 +1,4 @@
-# PR #0: The last places that size an object take the class radius
+# PR #2870: The last places that size an object take the class radius
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 used the model's circle or the size of the drawn model instead, which can be larger or smaller.
 
