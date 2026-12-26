@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, Profile, RaceBoarding, RaceRepair, StartPos, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3, TICK_HZ};
 
-use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem};
+use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem, SystemField};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -423,7 +423,7 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
 }
 
 #[test]
-fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_without_shields() {
+fn a_disabled_generator_sends_the_craft_off_only_without_shields_and_one_lost_to_damage_changes_nothing() {
     let switch_off = |sim: &mut Sim, id| {
         assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(id, Subsystem::Shields, false)));
     };
@@ -435,8 +435,21 @@ fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_withou
         });
     };
     let effect = |sim: &mut Sim, id| sim.specials.hold_a2_for_test(id, Subsystem::Shields, sim.clock + 100);
+    // The raw fields a Roots script writes: the online state is not asked, the flag alone is, and records nothing.
+    let offline = |sim: &mut Sim, id| {
+        let n = crate::combat::damage::system(Subsystem::Shields);
+        // Damaged, so that it does not come back by itself.
+        sim.subsystems.edit(id, |row| row.damage[n] = Fixed::from_int(50).to_bits());
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::Active(false))));
+    };
+    let flagged = |sim: &mut Sim, id| {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::PermanentDisable(true))));
+    };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert!(downed(profile, 200, destroy), "{profile:?}: destroyed, although the hull is whole");
+        assert_eq!(downed(profile, 200, offline), profile == Profile::Sta2Classic, "{profile:?}: offline, not disabled");
+        assert!(downed(profile, 200, flagged), "{profile:?}: disabled without a record");
+        // The usual measure: the shields shot away in stock Armada II, the whole hull under the hooks.
+        assert_eq!(downed(profile, 200, destroy), profile == Profile::Sta2Classic, "{profile:?}: destroyed");
         assert!(!downed(profile, 1, switch_off), "{profile:?}: a script, one point left: compared in points");
         assert!(!downed(profile, 1, effect), "{profile:?}: an effect, one point left");
         assert!(downed(profile, 0, effect), "{profile:?}: an effect, no shields left");
@@ -444,7 +457,7 @@ fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_withou
     }
 }
 
-/// A computer craft under Armada I's shield disruptor leaves no record: its game has none, and a snapshot with one is
+/// A computer craft under Armada I's shield disruptor leaves no record in STA64, and a snapshot with one is
 /// refused.
 #[test]
 fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
@@ -1073,8 +1086,43 @@ fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
     }
 }
 
-/// A computer side with a base and a yard far away, and beside neither a craft whose class has no shield system: it
-/// reads as damaged. `turns`: it has begun to turn into a station there.
+/// Whether an idle craft of a computer side leaves `OUT` for its yard or base. Its class has no shield system and
+/// `shields` shield points, and its hull stands at `hull` of 1000.
+fn without_a_generator_leaves(profile: Profile, shields: i32, hull: i32) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" {
+            u.shields.max = Fixed::from_int(shields);
+            u.systems_absent = 1 << crate::combat::damage::system(Subsystem::Shields);
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), v(-3000, 0));
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), OUT, AHEAD).unwrap();
+    assert!(sim.system_switched_off(ship, crate::combat::damage::system(Subsystem::Shields)), "{profile:?}: starts off");
+    sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(hull);
+    for _ in 0..3 * TICK_HZ {
+        sim.step(&[]);
+    }
+    sim.unit(ship).unwrap().pos != OUT
+}
+
+/// A shield system the class never had is not one lost in a fight: the usual measure counts.
+#[test]
+fn a_craft_without_a_shield_system_goes_home_only_when_damaged() {
+    for profile in FAMILY {
+        assert!(!without_a_generator_leaves(profile, 0, 1000), "{profile:?}: no shields, undamaged");
+        assert!(without_a_generator_leaves(profile, 0, 400), "{profile:?}: no shields, hull shot up");
+        assert!(!without_a_generator_leaves(profile, 200, 900), "{profile:?}: shields full, a scratch on the hull");
+        // Stock Armada II measures the shields alone, and there are none.
+        assert_eq!(without_a_generator_leaves(profile, 0, 900), profile == Profile::Sta2Classic, "{profile:?}: no shields, a scratch");
+    }
+}
+
+/// A computer side with a base and a yard far away, and beside neither a badly damaged craft. `turns`: it has begun to turn into a station there.
 fn turning_craft(profile: Profile, turns: bool) -> (Sim, EntityId) {
     let db = make_db(
         profile,
@@ -1084,7 +1132,6 @@ fn turning_craft(profile: Profile, turns: bool) -> (Sim, EntityId) {
             "fx_cruiser" => {
                 u.class = sta_content::ClassLabel::new("evolver");
                 u.shields.max = Fixed::ZERO;
-                u.systems_absent = 1 << crate::combat::damage::system(Subsystem::Shields);
                 u.build.list = vec![sta_content::DefRef::new("fx_station")];
             }
             "fx_station" => {
@@ -1099,10 +1146,7 @@ fn turning_craft(profile: Profile, turns: bool) -> (Sim, EntityId) {
     sim.set_base_site(PlayerId(1), v(-3000, 0));
     sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
     let craft = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), OUT, AHEAD).unwrap();
-    if profile == Profile::Sta2Classic {
-        // Its yard takes a craft with something to repair only.
-        sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(200);
-    }
+    sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(100);
     let mut commands = Vec::new();
     if turns {
         let order = Order::Build { builder: craft, what: db.key("fx_station").unwrap(), at: Some(OUT) };

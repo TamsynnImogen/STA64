@@ -361,17 +361,17 @@ pub(crate) fn stop_ends_a_priority_repair(profile: Profile) -> bool {
     }
 }
 
-// Shields whose generator is off.
+// Shields whose generator is disabled.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DownedShieldRules {
-    /// A craft keeps the shield points it had when its generator was switched off, and the retreat test reads
+    /// A craft keeps the shield points it had when its generator was disabled, and the retreat test reads
     /// them ([`super::downed_shields`]).
     pub keeps_points: bool,
 }
 
 impl DownedShieldRules {
-    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false }; // S
+    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false }; // interim: the original keeps them (S)
     const ARMADA_2: DownedShieldRules = DownedShieldRules { keeps_points: true }; // S
     const NATIVE: DownedShieldRules = DownedShieldRules { keeps_points: false }; // ours
 

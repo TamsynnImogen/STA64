@@ -305,7 +305,7 @@ impl Sim {
     }
 
     /// Whether the class of `id` has no system `n` ([`sta_content::UnitDef::systems_absent`]).
-    fn system_absent(&self, id: EntityId, n: usize) -> bool {
+    pub(crate) fn system_absent(&self, id: EntityId, n: usize) -> bool {
         self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def)).is_some_and(|d| d.systems_absent & (1 << n) != 0)
     }
 
