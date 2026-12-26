@@ -48,6 +48,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
 use crate::combat::system_rules::SystemSwitch;
+use crate::repair::service::CREW_SLACK;
 use crate::command::{Order, Target, TradeAction};
 use crate::repair::rules::{YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
@@ -186,8 +187,9 @@ fn can_dock_for_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool 
     })
 }
 
-/// What the sim asks before it takes a ship to a yard (`Sim::needs_repair`), read from the view, so that no order is
-/// offered that the sim drops. STA64's own: the original offers no repair by a click on a yard.
+/// What the sim asks before it takes a ship to a yard (`Sim::needs_repair`), as far as the view shows it (the cases left
+/// are in `docs/todo/fix-absent-systems-read-as-off.md`). STA64's own: Armada II offers no repair by a click on a yard
+/// (read from the executable, static; Armada I not read).
 fn needs_visible_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     // A system a script disabled for good is never mended where that is a flag of its own.
     let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
@@ -200,7 +202,7 @@ fn needs_visible_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool
             || ship.shields.iter().any(|[now, max]| now < max)
             || damaged
             || ship.crew.is_some_and(|[now, max]| {
-                max - now >= Fixed::ONE && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= Fixed::ONE)
+                max - now >= CREW_SLACK && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= CREW_SLACK)
             })
     })
 }
