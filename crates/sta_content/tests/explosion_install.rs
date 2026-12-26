@@ -66,15 +66,15 @@ fn explosion_definitions_load_and_every_reference_resolves() {
     );
     let mut missing_waves = Vec::new();
     for e in table.explosions() {
-        if let Some(wave) = e
+        let wave = e
             .shockwave
             .as_deref()
             .map(str::trim)
-            .filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("null"))
+            .filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("null"));
+        if let Some(wave) = wave
+            && table.shockwave(wave).is_none()
         {
-            if table.shockwave(wave).is_none() {
-                missing_waves.push(format!("{}: shockwave {wave} does not resolve", e.name));
-            }
+            missing_waves.push(format!("{}: shockwave {wave} does not resolve", e.name));
         }
     }
     let warned = warnings

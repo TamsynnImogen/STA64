@@ -198,8 +198,8 @@ for g in "${selected[@]}"; do
     continue
   fi
   out="$(mktemp "${TMPDIR:-/tmp}/run-gated.XXXXXX")" || exit 2
-  ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1
-  status=$?
+  # 75: the wrapper found another build in its slot (LOCK-BUSY) and keeps this one's place in the queue.
+  while ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1; status=$?; [ $status -eq 75 ]; do sleep 5; done
   # libtest groups captured output by test under "successes:" or "failures:". Count a
   # skip once per successful test, including when multiple tests give the same reason. The program is cargo's
   # "Running" line before the output, without the path and the build's hash.

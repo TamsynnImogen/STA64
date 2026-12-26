@@ -86,6 +86,12 @@ MOCK
 output=$("$tmp/tools/run-gated" --group first-game --group mod-family) && { echo "a failed group was reported as success" >&2; exit 1; }
 [[ "$output" != *"ran in none"* && "$output" != *together* && "$output" == *"groups run: 2, groups with failures: 1" ]] || { echo "a failed test is taken for one that never ran: $output" >&2; exit 1; }
 mv "$tmp/fake-cargo" "$tmp/tools/agent-cargo"
+# A wrapper that finds its slot taken (exit 75) is asked again, and the group is not reported empty.
+cp "$tmp/tools/agent-cargo" "$tmp/fake-cargo"
+printf '#!/usr/bin/env bash\n[ -e "%s/asked" ] || { touch "%s/asked"; echo LOCK-BUSY; exit 75; }\nexec "%s/fake-cargo"\n' "$tmp" "$tmp" "$tmp" > "$tmp/tools/agent-cargo"
+output="$(TMPDIR="$tmp" "$tmp/tools/run-gated" --light --group first-game 2>&1)"
+grep -qE '^first-game +passed [1-9]' <<< "$output" || { echo "a busy slot is not waited for: $output" >&2; exit 1; }
+mv "$tmp/fake-cargo" "$tmp/tools/agent-cargo"
 if output=$(RUN_GATED_FAKE_ERROR=1 "$tmp/tools/run-gated" --group first-game); then
   printf 'A cargo error was reported as success:\n%s\n' "$output" >&2
   exit 1

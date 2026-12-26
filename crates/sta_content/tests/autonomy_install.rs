@@ -1,9 +1,7 @@
-//! Install-gated (STA64_TEST_INSTALL; skipped when unset): the default craft
+//! Install-gated (STA64_TEST_ROOTS_INSTALL; skipped when unset): the default craft
 //! autonomy read from each mod's `RTS_CFG.h` (CON-46). Read from the data:
 //! Fleet Ops 4.0 sets movement 1 and special weapon 2, Classic Enhanced 1
 //! and 1, plain Classic sets neither (the engine defaults 1 and 0 apply).
-
-use std::path::Path;
 
 use sta_content::{ContentDb, OdfIndex};
 use sta_vfs::Vfs;
