@@ -1579,7 +1579,8 @@ impl Sim {
         }).collect();
         let ammunition = self.content.as_deref().map_or_else(view::AmmunitionView::default, |db| self.weapons.ammunition.view(&self.units, db));
         let mut construction_counts = std::collections::BTreeMap::new();
-        if let Some(db) = self.content.as_deref().filter(|db| db.tech_tree().is_some_and(|tree| !tree.is_text())) {
+        // A text tree has no limits of its own, but a unit's `fleetCapFile` counts builds in progress there as well.
+        if let Some(db) = self.content.as_deref().filter(|db| db.tech_tree().is_some()) {
             for key in self.production.constructions(db, &self.units) {
                 *construction_counts.entry(key).or_insert(0) += 1;
             }

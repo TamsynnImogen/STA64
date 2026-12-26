@@ -2073,6 +2073,46 @@ mod tests {
         assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"), "the cap is full");
     }
 
+    /// A craft still being built fills the fleet cap in the menu as it does in the sim, with a text tree too.
+    #[test]
+    fn the_button_locks_while_the_last_craft_of_the_cap_is_being_built() {
+        use sta_content::fake;
+        use sta_sim::command::{Command, Edit};
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::{Sim, WorldSource};
+        let look = |count_constructions: bool| {
+            let db = Arc::new(availability_db(0, 2, AVAILABILITY_TREE, |u| if u.odf == "fx_frigate" {
+                u.fleet_cap = Some(Arc::new(sta_content::CapacityList {
+                    name: "smallcap".into(), max: 1, simple_mode: true, count_constructions, ..Default::default()
+                }));
+            }));
+            let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 1, map: Arc::new(fake::two_bases()), content: db.clone(),
+                players: vec![seat(1, Control::Human), seat(2, Control::Idle)], options: GameOptions::default(),
+            });
+            let at = Vec3::from_f32([5000.0, 0.0, 5000.0]);
+            let yard = sim.spawn_def(db.key("fx_yard").unwrap(), ME, at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let look = |sim: &Sim| {
+                let f = HudFeed { view: Arc::new(sim.view()), player: ME, selected: vec![yard], content: Some(db.clone()), ..Default::default() };
+                build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap().look
+            };
+            assert_ne!(look(&sim), Look::Locked, "the cap has room");
+            let frigate = db.key("fx_frigate").unwrap();
+            let mut kinds: Vec<CommandKind> = (0..4).map(|slot| CommandKind::Edit(Edit::Cargo(ME, slot, Fixed::from_int(5000)))).collect();
+            kinds.push(CommandKind::Order(Order::Build { builder: yard, what: frigate, at: None }));
+            let commands: Vec<Command> = kinds.into_iter().enumerate().map(|(i, kind)| Command {
+                player: if matches!(kind, CommandKind::Edit(_)) { PlayerId::BENCH } else { ME }, seq: i as u32, kind,
+            }).collect();
+            WorldSource::step(&mut sim, &commands);
+            WorldSource::step(&mut sim, &[]);
+            assert!(sim.view().units.iter().all(|u| u.def != frigate || u.owner != ME), "still being built");
+            look(&sim)
+        };
+        assert_eq!(look(true), Look::Locked);
+        assert_ne!(look(false), Look::Locked, "`countConstructions = 0` leaves it out");
+    }
+
     /// `requiredAlliedRace`: an ally of that race with the alliance confirmed both ways, the own seat
     /// included, alive.
     #[test]

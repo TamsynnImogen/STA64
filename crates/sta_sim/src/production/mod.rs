@@ -628,7 +628,7 @@ impl Production {
             .unwrap_or_default()
     }
 
-    /// XML tech capacities use every accepted job at prepaid builders and
+    /// XML tech capacities and fleet caps use every accepted job at prepaid builders and
     /// only the active work at builders that charge on start.
     pub(crate) fn constructions<'a>(
         &'a self, db: &'a ContentDb, units: &'a Entities,
