@@ -230,9 +230,12 @@ pub(crate) fn shot_misses(db: &ContentDb, specials: &Specials, units: &Entities,
     subsystems: &super::damage::Subsystems, tick: Tick, shooter: &Entity, weapon: &WeaponDef, target: &Entity, enhancer: Fixed,
     rng: &mut Rng) -> bool {
     use sta_content::stock_special::Aura;
+    // Of several scramblers one counts, whatever the strength of the others: a craft keeps the effect it has and a
+    // further scrambler only renews its time (Armada II family, read from the executables, static). STA64 takes the one
+    // switched on first; the original the one that reached the craft first, and its value for as long as any reaches it.
     let interference = specials.auras(db, units, tick, target, teams)
-        .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
-        .max().unwrap_or(Fixed::ZERO);
+        .find_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
+        .unwrap_or(Fixed::ZERO);
     let chance = if db.weapon_features(weapon).weapon_hit_roll {
         // `engines_held` also counts Armada I's stasis hold, which the Armada II family
         // gets only from a special whose ordnance has Armada I's stasis class; whether
