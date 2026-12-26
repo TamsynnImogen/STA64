@@ -314,7 +314,7 @@ pub(super) fn sync_icons(
         let (critical, disabled) = if look.sheet_colours { (style.critical, style.disabled) } else { (RED, YELLOW) };
         for (id, systems) in &view.appearance.systems {
             let held = view.attrs.held_systems.binary_search_by_key(id, |r| r.0).map_or(0, |i| view.attrs.held_systems[i].1);
-            let derelict = view.is_derelict(*id);
+            let derelict = view.target_tests.is_derelict(*id);
             let states = ROW.map(|(system, _)| systems[system].and_then(|s| state_of(&s, held & (1 << system) != 0, derelict)));
             if states.iter().all(Option::is_none) || !view.unit(*id).is_some_and(|u| who.shows(u)) {
                 continue;

@@ -71,7 +71,7 @@ fn shown(look: UiProfile, unit: u32, owner: u8, hover: Option<(u32, f32)>) -> bo
     let def = fake.key(if unit == 1 { &ship } else { &station }).unwrap();
     let mut world = World::new();
     world.insert_resource(look);
-    world.insert_resource(ContentRes(fake));
+    world.insert_resource(ContentRes(std::sync::Arc::new(fake)));
     world.insert_resource(LocalPlayer(Some(PlayerId(1))));
     world.insert_resource(hover.map_or(HoverReadout::default(), |(id, fade)| HoverReadout { unit: Some(EntityId(id)), team: Some(PlayerId(owner)), fade }));
     let u = UnitView {
