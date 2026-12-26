@@ -426,6 +426,7 @@ fn attach(
         let Some(sprite) = tables.0.sprite(SPRITE) else {
             return;
         };
+        let blend = spr_anim::sprite_blend(&sprite.material);
         let formats = device
             .as_ref()
             .map_or(CompressedImageFormats::BC, |device| {
