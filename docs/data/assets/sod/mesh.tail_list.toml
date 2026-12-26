@@ -1,0 +1,9 @@
+feature = "sod.mesh.tail_list"
+what = "List of numbers after the culling byte"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "no"
+note = "Used only by the code for meshes of varying detail, which never runs (sod.node.mrm)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

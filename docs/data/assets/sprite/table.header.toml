@@ -1,0 +1,8 @@
+feature = "sprite.table.header"
+what = "A file without the header line is refused"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "no"
+note = "Read all the same."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

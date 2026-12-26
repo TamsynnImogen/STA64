@@ -1,0 +1,8 @@
+feature = "texture.shell.bmp"
+what = "Menu pictures as BMP"
+code = ["crates/sta64_ui/src/ui/shell_art.rs", "crates/sta_assets/src/bmp.rs"]
+
+[support]
+status = "partial"
+note = "Shown, and more kinds are accepted. Where one is missing STA64 draws a panel of its own."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -151,7 +151,7 @@ pub(crate) struct Look {
 /// How a craft's look for a narrow way went this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Looked {
-    /// The plain grid reaches the goal: none was needed.
+    /// The plain grid reaches the goal, or as near to it as will do: none was needed.
     NotNeeded,
     /// The last one failed a short while ago ([`LOOK_AGAIN`]).
     TooSoon,
@@ -389,6 +389,13 @@ impl Watchdog {
         if let Some(r) = self.rows.get_mut(id).filter(|r| r.target == from) {
             r.target = to;
         }
+    }
+
+    /// Whether `target` has been the goal of `id` since before this `tick`: not a point that moves with
+    /// another craft or round an object, as a formation slot, a guard's station or a miner's circle does.
+    /// One set after the last tick's flight has a row by now, but a new one.
+    pub(crate) fn settled(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
+        self.rows.get(id).is_some_and(|r| r.target == target && r.born < tick)
     }
 
     /// For how many ticks the order of `id` to `target` has made no progress.

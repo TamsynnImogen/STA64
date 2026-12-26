@@ -804,6 +804,26 @@ mod tests {
         assert!(build(&mut other, P0, yard, "fx_cruiser"));
     }
 
+    /// The view tells the computer player and the HUD what a fleet cap counts as being built, with a text tree too: else
+    /// they offer a build the sim refuses.
+    #[test]
+    fn the_view_counts_builds_for_a_fleet_cap_under_a_text_tree() {
+        let cap = std::sync::Arc::new(sta_content::CapacityList {
+            name: "cruisercap".into(), max: 1, count_constructions: true, members: vec![("fx_cruiser".into(), 1)], ..Default::default()
+        });
+        let mut sim = game_with(Some(TREE), [0, 1], |u| if u.odf == "fx_cruiser" { u.fleet_cap = Some(cap.clone()) });
+        assert!(sim.content().unwrap().tech_tree().unwrap().is_text());
+        let cruiser = sim.content().unwrap().key("fx_cruiser").unwrap();
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        for slot in 0..4 {
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Cargo(P0, slot, Fixed::from_int(5000))) }]);
+        }
+        assert_eq!(sim.view().construction_count(P0, cruiser), 0);
+        assert!(build(&mut sim, P0, yard, "fx_cruiser"));
+        assert_eq!(sim.view().construction_count(P0, cruiser), 1);
+        assert!(!build(&mut sim, P0, yard, "fx_cruiser"), "the one being built fills the cap");
+    }
+
     #[test]
     fn xml_limits_count_the_prepaid_queue_but_only_active_deferred_jobs() {
         let tree = r#"<techtree>

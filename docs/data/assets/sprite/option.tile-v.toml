@@ -1,0 +1,9 @@
+feature = "sprite.option.tile-v"
+what = "`@tile_v`: repeats the picture across"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "parsed"
+note = "No installed table uses it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

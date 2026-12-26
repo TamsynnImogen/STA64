@@ -1,0 +1,8 @@
+feature = "sod.anim.under_hardpoints"
+what = "Tracks on nodes under the hardpoints node are dropped"
+code = ["crates/sta64_render/src/render/model_scene.rs"]
+
+[support]
+status = "no"
+note = "Still played, so an attachment point can move."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

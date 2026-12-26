@@ -1,0 +1,8 @@
+feature = "texture.alpha.additive-ignores-alpha"
+what = "The alpha of additive art has no effect"
+code = ["crates/sta64_render/src/render/sprites.rs", "crates/sta64_render/src/render/particles.rs", "crates/sta64_render/src/render/sprites/sprite.wesl"]
+
+[support]
+status = "partial"
+note = "Right on models and shots. Sprites on models and particles are dimmed by the alpha of their picture."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

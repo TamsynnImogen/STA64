@@ -1,0 +1,9 @@
+feature = "texture.search.dir-rgb"
+what = "Pictures in the `RGB` folder"
+code = ["crates/sta_assets/src/lib.rs"]
+
+[support]
+status = "partial"
+note = "Found. STA64 searches all texture folders in every game, so a picture in a folder the game never reads is shown too."
+ignored = ["FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

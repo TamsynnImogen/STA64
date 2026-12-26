@@ -1,0 +1,9 @@
+feature = "sod.mesh.texture_flags"
+what = "Flag word of each listed texture"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "parsed"
+note = "The slot and the file type decide what a texture is for; the word is not looked at."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

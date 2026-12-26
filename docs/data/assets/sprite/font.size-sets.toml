@@ -1,0 +1,8 @@
+feature = "sprite.font.size-sets"
+what = "The set of fonts is chosen by the width of the screen"
+code = ["crates/sta64_render/src/render/stock_font.rs", "crates/sta64_render/src/render/sprite_font.rs"]
+
+[support]
+status = { A1 = "partial", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Armada II follows its rule. Roots does too, but no text uses its extra small set yet: which texts do is not known. The rule of Armada I is known and not applied; Fleet Operations 3 and 4 use an earlier rule of STA64."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
