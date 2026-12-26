@@ -775,7 +775,8 @@ impl SkirmishController {
                     self.rig_jobs.remove(builder);
                 }
                 // Drop the pending-job count once deployment starts; the view's
-                // BUILDING flag keeps the rig unavailable while it welds.
+                // BUILDING flag keeps the rig unavailable while it welds, its producer
+                // row a craft that turns into the station.
                 SimEvent::BuildStarted { builder, .. } => {
                     self.rig_jobs.remove(builder);
                 }
@@ -917,7 +918,18 @@ impl SkirmishController {
         let scouts = self.idle_scouts(view, &not_repairing, out);
         let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
+            // A craft that is turning into a station carries no BUILDING flag. For this plan it counts as at its job, so
+            // it gets no further order and the coming station counts.
+            let turning: Vec<_> = own.iter().filter(|o| o.role == Role::Evolver).filter_map(|o| {
+                let row = view.producer(o.id).filter(|row| row.building.is_some())?;
+                let what = *row.queue.first()?;
+                EntityKind::build_requires_site(db.unit(o.def)?, db.unit(what)?).then_some((o.id, (what, view.tick, o.pos)))
+            }).collect();
+            self.rig_jobs.extend(turning.iter().copied());
             self.economy(view, me, &own, &flagged, out);
+            for (id, _) in turning {
+                self.rig_jobs.remove(&id);
+            }
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
@@ -1313,6 +1325,11 @@ impl SkirmishController {
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
             .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD, depth)
                 .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            // A craft that is turning into a station keeps the room of that station.
+            .chain(known().filter_map(|unit| {
+                let row = view.producer(unit.id).filter(|row| row.building.is_some())?;
+                site::evolving_obstacle(db, unit.def, *row.queue.first()?, unit.pos)
+            }))
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
                     .is_ok_and(|row| view.region_rows[row].1.removed);
