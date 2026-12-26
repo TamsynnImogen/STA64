@@ -2080,8 +2080,8 @@ mod tests {
         use sta_sim::command::{Command, Edit};
         use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
         use sta_sim::{Sim, WorldSource};
-        let look = |count_constructions: bool| {
-            let db = Arc::new(availability_db(0, 2, AVAILABILITY_TREE, |u| if u.odf == "fx_frigate" {
+        let look = |count_constructions: bool, flags: i64| {
+            let db = Arc::new(availability_db(flags, 2, AVAILABILITY_TREE, |u| if u.odf == "fx_frigate" {
                 u.fleet_cap = Some(Arc::new(sta_content::CapacityList {
                     name: "smallcap".into(), max: 1, simple_mode: true, count_constructions, ..Default::default()
                 }));
@@ -2095,9 +2095,9 @@ mod tests {
             let yard = sim.spawn_def(db.key("fx_yard").unwrap(), ME, at, (Fixed::ZERO, Fixed::ONE)).unwrap();
             let look = |sim: &Sim| {
                 let f = HudFeed { view: sim.view(), player: ME, selected: vec![yard], content: Some(db.clone()), ..Default::default() };
-                build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap().look
+                build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").map(|i| i.look)
             };
-            assert_ne!(look(&sim), Look::Locked, "the cap has room");
+            assert!(look(&sim).is_some_and(|look| look != Look::Locked), "the cap has room");
             let frigate = db.key("fx_frigate").unwrap();
             let mut kinds: Vec<CommandKind> = (0..4).map(|slot| CommandKind::Edit(Edit::Cargo(ME, slot, Fixed::from_int(5000)))).collect();
             kinds.push(CommandKind::Order(Order::Build { builder: yard, what: frigate, at: None }));
@@ -2109,8 +2109,11 @@ mod tests {
             assert!(sim.view().units.iter().all(|u| u.def != frigate || u.owner != ME), "still being built");
             look(&sim)
         };
-        assert_eq!(look(true), Look::Locked);
-        assert_ne!(look(false), Look::Locked, "`countConstructions = 0` leaves it out");
+        assert_eq!(look(true, 0), Some(Look::Locked));
+        assert!(look(false, 0).is_some_and(|look| look != Look::Locked), "`countConstructions = 0` leaves it out");
+        let room = sta_content::build_availability::flag::CAP_ROOM;
+        assert_eq!(look(true, room), None, "a slot that asks for room is hidden");
+        assert!(look(false, room).is_some());
     }
 
     /// `requiredAlliedRace`: an ally of that race with the alliance confirmed both ways, the own seat
