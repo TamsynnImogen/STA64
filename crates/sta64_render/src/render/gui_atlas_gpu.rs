@@ -114,7 +114,7 @@ fn a_gui_sprite_crossing_both_edges_draws_the_opposite_corners() {
             .save(std::path::Path::new(&dir).join("gui-atlas-corners.png"))
             .unwrap();
     }
-    let corners = |x| {
+    let corners = |x: u32| {
         [(x + 16, 16), (x + 48, 16), (x + 16, 48), (x + 48, 48)]
             .map(|(x, y)| frame.get_pixel(x, y).0.map(|channel| channel > 128))
     };
