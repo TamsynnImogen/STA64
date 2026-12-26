@@ -1754,6 +1754,38 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
 }
 
+/// Of two scramblers over a craft the one switched on first counts, whichever is stronger.
+#[test]
+fn the_first_of_two_scramblers_counts() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let jam = |name: &str, fraction| {
+        let mut w = special(name, A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { fraction }, interval: 1 }), A2Target::Immediate, false);
+        (w.energy_cost, w.range) = (Fixed::ZERO, fixed(300));
+        w
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for strong_first in [false, true] {
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("jammer", &["weak", "strong"])).unit(ship("target", &[])).unit(ship("shooter", &["gun"]))
+                .weapon(jam("weak", Fixed::ZERO)).weapon(jam("strong", Fixed::ONE))
+                .weapon(WeaponDef::new("gun", "phaser", WeaponKind::Beam)).build().unwrap();
+            let gun = db.weapon(db.key("gun").unwrap()).unwrap().clone();
+            let mut sim = setup(db);
+            let (jammer, target) = (spawn(&mut sim, "jammer", 1, 0), spawn(&mut sim, "target", 1, 50));
+            let shooter = spawn(&mut sim, "shooter", 0, 900);
+            for slot in if strong_first { [1, 0] } else { [0, 1] } {
+                sim.step(&[cast(1, jammer, slot, Target::None)]);
+            }
+            let content = sim.content.clone().unwrap();
+            let teams = crate::relations::Diplomacy::new(&sim.players, &sim.relations);
+            let mut rng = sim.rng.clone();
+            let missed = (0..20).filter(|_| crate::combat::hit_roll::shot_misses(&content, &sim.specials, &sim.units, teams, &sim.subsystems, sim.clock,
+                sim.units.get(shooter).unwrap(), &gun, sim.units.get(target).unwrap(), Fixed::ONE, &mut rng)).count();
+            assert_eq!(missed, if strong_first { 20 } else { 0 }, "{profile:?}, strong first {strong_first}");
+        }
+    }
+}
+
 /// Roots: the weapon enhancer skips an allied craft tagged with one of two `avoidanceClass` values, the sensor scrambler
 /// one of two others (one value is shared); the other profiles skip nobody. Invented ODF names; the tags are the rule's.
 #[test]

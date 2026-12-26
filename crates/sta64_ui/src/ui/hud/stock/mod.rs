@@ -28,6 +28,7 @@ pub(in crate::ui) mod tooltip_text;
 pub(crate) mod toggles;
 mod window;
 
+use super::commands::rules::{LitWhen, MergedLists, has_formations_menu};
 use super::layout::R;
 use super::{
     HudConfig, HudFeed, HudState,
@@ -258,7 +259,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     let shared_formation_page = page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_)));
     let native_formation_page = native_formation_menu.is_some()
         && super::commands::shared(feed).move_order
-        && feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic);
+        && feed.profile().is_none_or(has_formations_menu);
     if shared_formation_page || native_formation_page {
         let formations: Vec<_> = native
             .formations()
@@ -465,7 +466,7 @@ fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
 /// the numbered ones.
 fn special_button_slot(feed: &HudFeed, act: &Act) -> Option<i64> {
     let (Act::Special(slot) | Act::Target(TargetMode::Special(slot))) = act else { return None };
-    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    if MergedLists::of_feed(feed).is_some() {
         return Some(i64::from(*slot));
     }
     Some(model::selected_special_weapon(feed, *slot).and_then(|w| w.raw.i64("buttonSlot")).unwrap_or(i64::MAX))
@@ -618,7 +619,8 @@ fn button_colors(native: &NativeCommands) -> GuiButtonColors {
 /// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family only the craft
 /// that may fire the weapon now count ([`super::commands::special_ready_members`]).
 pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
-    let members = if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    let rules = MergedLists::of_feed(feed);
+    let members = if rules.is_some() {
         super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)
             .map(|s| super::commands::special_ready_members(feed, &s)).unwrap_or_default()
     } else {
@@ -631,10 +633,9 @@ pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
     // Stock Armada II draws a button only some of whose givers have the weapon on like an enabled one, and lights
     // it when all of them have; the Fleet Operations hooks light it when any has (read from the executables and the
     // hooks, static).
-    if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {
-        !members.is_empty() && members.iter().all(on)
-    } else {
-        members.iter().any(on)
+    match rules.map(|rules| &rules.lit) {
+        Some(LitWhen::AllOn) => !members.is_empty() && members.iter().all(on),
+        Some(LitWhen::AnyOn) | None => members.iter().any(on),
     }
 }
 

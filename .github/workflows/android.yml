@@ -29,6 +29,12 @@ jobs:
           cargo install cargo-ndk --version 4.1.2 --locked --jobs 2
       - name: Build and verify debug APK
         run: |
+          # As in release.yml: a build of a release tag carries its version.
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            export STA64_RELEASE_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          STA64_GIT_COMMIT="$(git rev-parse --short HEAD)"
+          export STA64_GIT_COMMIT
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           tools/android/build.sh debug

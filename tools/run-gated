@@ -23,7 +23,7 @@
 # captured output counts once as skipped. Other successful tests count as passed. Before each group every
 # exported STA64_TEST_* and STA64_GPU_* variable is
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
-# STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo).
+# STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo; it must know --light).
 # The name filter misses a gated test without "install" in its name, and an #[ignore]d test is not run.
 set -u
 
@@ -144,13 +144,17 @@ for g in "${selected[@]}"; do
   fi
   clean=(env)
   for n in $(compgen -e | grep -E '^STA64_(TEST|GPU)'); do clean+=(-u "$n"); done
-  scope=(--workspace)
+  scope=(--workspace) kind=()
   if [ $light -eq 1 ]; then
+    # The wrapper takes any `--workspace` for a heavy build; without the client's crates it is a light one.
+    kind=(--light)
     scope+=(--exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui)
   elif [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi
-  cmd=("${clean[@]}" "${STA64_AGENT_CARGO:-$here/agent-cargo}" test --locked "${scope[@]}" --no-fail-fast "${config[@]}" -- install --show-output)
+  # The `--config` options stand before `test`: with any after it, cargo ignores every one before it, among them the
+  # build folder (CARGO_TARGET_DIR) the wrapper hands on that way.
+  cmd=("${clean[@]}" "${STA64_AGENT_CARGO:-$here/agent-cargo}" ${kind[@]+"${kind[@]}"} "${config[@]}" test --locked "${scope[@]}" --no-fail-fast -- install --show-output)
   if [ $dry -eq 1 ]; then
     printf '%-14s ' "$g"; printf '%q ' "${cmd[@]}" | sed "s|$path|<path>|g"; echo
     continue

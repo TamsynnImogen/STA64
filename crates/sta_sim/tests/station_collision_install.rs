@@ -23,8 +23,11 @@ fn ships_clear_friendly_stations_in_armada_and_fleet_operations() {
             sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4 => ("fed_outposty", "fed_venture"),
             _ => continue,
         };
-        let station_def = content.key(station).expect("Federation starbase");
-        let ship_def = content.key(ship).expect("Federation scout");
+        // An install without its mod has the profile but not the mod's craft.
+        let (Some(station_def), Some(ship_def)) = (content.key(station), content.key(ship)) else {
+            println!("SKIP: {profile:?} without the station or the ship of this test");
+            continue;
+        };
         let radius = |id| content.unit(id).unwrap().radius;
         let clearance = (radius(station_def) + radius(ship_def)) * Fixed::from_f64(0.75);
         assert!(clearance > Fixed::ZERO, "{profile:?} has model bounds");

@@ -144,6 +144,9 @@ fn manifest_engine_requirement_is_checked_at_mount() {
     t.write("Data/Mods/Now/info.ini", "[mod]\n");
     t.write("Data/Mods/Now/manifest.toml", "[mod]\nid='now'\nengine='>=0.1'\n");
     t.mount("Now").unwrap();
+    // The release number counts, not the crates' own 0.1.0.
+    t.write("Data/Mods/Now/manifest.toml", "[mod]\nid='now'\nengine='1.0.3'\n");
+    t.mount("Now").unwrap();
 }
 
 #[test]

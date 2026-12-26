@@ -15,7 +15,7 @@
 //!   the source ODF the entry applies to, `replacement<i>class<j>randomweight`
 //!   its weight and `replacement<i>Class<j>Position` an `x,y,z` offset.
 
-use sta_core::{Fixed, Tick};
+use sta_core::{Fixed, Tick, Vec3};
 
 /// Which kind of owner an instant replacement fires for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +35,15 @@ pub struct ReplaceClass {
     pub odf: String,
     /// Signed `randomweight`; one when absent.
     pub weight: i32,
-    /// Offset from the source, world axes.
+    /// Offset from the source, in the source's axes ([`ReplaceClass::place`]).
     pub offset: [Fixed; 3],
 }
 
 /// `replacement<i>*`: a condition and the classes it can produce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplaceEntry {
-    /// ODF stem of the source this entry applies to; `None`: any.
+    /// What selects this entry in mode 1 (the owner's race) and mode 2 (ODF stem of the source); mode 0 does not ask it
+    /// (read from the hooks, static).
     pub condition: Option<String>,
     pub classes: Vec<ReplaceClass>,
 }
@@ -103,7 +104,27 @@ pub struct ReplaceOptions {
     pub required: [Fixed; 4],
 }
 
+impl ReplaceClass {
+    /// Where a source at `at` with the heading `(x, z)` puts this class's object with `offset`: the offset turns with the
+    /// source, except for its height.
+    pub fn place(at: Vec3, (hx, hz): (Fixed, Fixed), [x, y, z]: [Fixed; 3]) -> Vec3 {
+        Vec3 { x: at.x + hz * x + hx * z, y: at.y + y, z: at.z - hx * x + hz * z }
+    }
+}
+
 impl ReplaceDef {
+    /// The entries that act for a source of the class `source` (ODF stem) whose owner is of `race`: every one in mode 0,
+    /// the first whose condition names the race in mode 1 or the source in mode 2 (read from the hooks, static).
+    pub fn chosen(&self, race: &str, source: &str) -> Vec<&ReplaceEntry> {
+        let naming = |name: &str| self.entries.iter().find(|entry| entry.condition.as_deref() == Some(name)).into_iter().collect();
+        match self.mode {
+            0 => self.entries.iter().collect(),
+            1 => naming(race),
+            2 => naming(source),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the weapon fires for `owner`.
     pub fn fires_for(&self, owner: Owner) -> bool {
         self.instant[owner as usize]

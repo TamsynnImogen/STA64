@@ -5,6 +5,7 @@ use sta_sim::command::{CommandKind, Order};
 use sta_sim::specials::{SpecialKind, specials_in_view};
 use sta_sim::{EntityId, UnitView};
 
+use super::rules::{MergedLists, TreeGate};
 use super::shared;
 use super::super::model::{HudFeed, finished};
 
@@ -38,13 +39,6 @@ pub(super) fn button_specials(db: &ContentDb, def: &sta_content::UnitDef, view: 
     specials
 }
 
-/// The per-craft list is distinct from the larger, shared selection palette.
-/// The Armada II layout has seven places (static). On the Roots profile,
-/// mounted and authored panels show nine usable places and one hidden (#2432).
-const SPECIAL_LIST_LEN: usize = 7;
-
-const ROOTS_SPECIAL_LIST_LEN: usize = 10;
-
 /// A weapon's `buttonSlot` in the Armada II family: absent inherits the parent class, and the root weapon
 /// template sets 1 (read from the executable, static).
 pub(crate) fn button_slot(weapon: &sta_content::WeaponDef) -> i64 {
@@ -67,20 +61,14 @@ fn place_special(taken: &mut [bool], slot: i64) -> Option<usize> {
     Some(entry)
 }
 
-/// Whether the owner's technology tree lets a special weapon have a button. Stock Armada II and the 3.x hook
-/// (the stock tree): the tree lists the weapon's own ODF name, not withheld, and nothing behind it is marked `-1`
-/// ([`sta_content::TechTree::possible`]); research does not enter, an unresearched special has its button greyed.
-/// Evolution and Roots (the hook's tree): the tree lists the weapon as an entry of its own and not as not buildable
-/// (a weapon it does not list, or names only inside another entry's requirements, has no button), and no
-/// requirement of that entry flagged `buttonHideUnavailable` is unmet for the owning seat. A weapon the craft was
-/// granted at run time (`granted`, an assimilated technology) skips the test. No tree, or Native and Armada I: no
-/// gate (read from the executables and the hooks, static).
+/// Whether the owner's technology tree lets a special weapon have a button ([`TreeGate`]). A weapon the craft was
+/// granted at run time (`granted`, an assimilated technology) skips the test. No tree, or no merged lists: no gate
+/// (read from the executables and the hooks, static).
 fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
-    use sta_content::Profile;
-    let Some(tree) = db.tech_tree().filter(|_| !granted) else { return true };
-    match db.profile() {
-        Profile::Sta2Classic | Profile::Fo3 => tree.possible(&weapon.odf),
-        Profile::FleetOps4 | Profile::Fo4 => {
+    let (Some(rules), Some(tree)) = (MergedLists::of(db.profile()), db.tech_tree().filter(|_| !granted)) else { return true };
+    match rules.tree {
+        TreeGate::Possible => tree.possible(&weapon.odf),
+        TreeGate::ListedAndMet => {
             let Some(entry) = tree.entry(&weapon.odf).filter(|e| !e.withheld) else { return false };
             if !entry.requirements.iter().any(|r| r.hide_unavailable) {
                 return true;
@@ -93,19 +81,16 @@ fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view
                     .and_then(|seat| seat.race.as_deref()).unwrap_or(&def.race);
                 !tree.hidden_by_unmet_requirement(&weapon.odf, &super::super::model::tech_state_in_view(view, db, race, player))
             })
-        },
-        _ => true,
+        }
     }
 }
 
-/// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order), in the Armada
-/// II family; `None` in Native and Armada I, whose palettes follow their own rules. The engine fills the list in
+/// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order); `None` where the
+/// game has no such lists ([`MergedLists`]). The engine fills the list in
 /// weapon (hardpoint) order and skips a weapon whose `special` key is not set (absent reads as off), whatever kind of special it is (read
 /// from the executable and the hooks, static).
 pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Option<Vec<Option<usize>>> {
-    if !db.profile().is_armada2() {
-        return None;
-    }
+    let rules = MergedLists::of(db.profile())?;
     let specials: Vec<(usize, &sta_content::WeaponDef)> = sta_sim::specials::specials_indexed_in_view(db, def, view, id)
         .map(|(index, _, weapon)| (index, weapon))
         .collect();
@@ -113,12 +98,7 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     order.sort_by_key(|&n| specials[n].0);
     // A weapon of the same mode as one already in the list only joins that one's entry (read from the executable
     // and the hooks, static; [`same_mode`]).
-    let mut occupied = [false; ROOTS_SPECIAL_LIST_LEN];
-    let taken = if db.profile() == sta_content::Profile::Fo4 {
-        &mut occupied[..]
-    } else {
-        &mut occupied[..SPECIAL_LIST_LEN]
-    };
+    let mut taken = vec![false; rules.ship_places];
     let mut listed: Vec<&sta_content::WeaponDef> = Vec::new();
     let placed: Vec<Option<usize>> = order.iter().map(|&n| {
         let weapon = specials[n].1;
@@ -127,7 +107,7 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
         {
             return None;
         }
-        let entry = place_special(taken, button_slot(weapon))?;
+        let entry = place_special(&mut taken, button_slot(weapon))?;
         listed.push(weapon);
         Some(entry)
     }).collect();
@@ -137,19 +117,6 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     }
     Some(entries)
 }
-
-/// Places in the palette's own special-weapon list in the Armada II family, into which it merges the individual
-/// list of each selected craft: twelve in the stock engine, fifty-five where a Fleet Operations hook builds the
-/// palette (read from the executables and the hooks, static).
-pub(crate) fn palette_list_len(profile: sta_content::Profile) -> usize {
-    if profile.has_fo_hook() { FO_PALETTE_LIST_LEN } else { STOCK_PALETTE_LIST_LEN }
-}
-
-/// See [`palette_list_len`]: the stock engine's palette list.
-const STOCK_PALETTE_LIST_LEN: usize = 12;
-
-/// See [`palette_list_len`]: the Fleet Operations hooks' palette list.
-const FO_PALETTE_LIST_LEN: usize = 55;
 
 /// The first palette list place that gets a button in the Armada II family: the palette (the stock engine's and
 /// the hooks' alike) walks its list from the second place on, so a weapon merged into the first place has none
@@ -177,7 +144,7 @@ pub(crate) fn same_mode(db: &ContentDb, a: &sta_content::WeaponDef, b: &sta_cont
     let ordnance = |w: &sta_content::WeaponDef| w.ordnance_name.as_deref().map(str::to_ascii_lowercase);
     a.class == b.class
         && ordnance(a) == ordnance(b)
-        && (!db.profile().has_fo_hook() || button_slot(a) == button_slot(b))
+        && (MergedLists::of(db.profile()).is_none_or(|rules| !rules.same_slot) || button_slot(a) == button_slot(b))
 }
 
 /// The special-weapon buttons of the own selection. Native and Armada I: the specials every unit has at the same
@@ -192,15 +159,15 @@ pub(crate) fn palette_specials(feed: &HudFeed) -> Vec<PaletteSpecial> {
     let weapon_at = |u: &UnitView, slot: u8| db.unit(u.def)
         .and_then(|def| specials_in_view(db, def, &feed.view, u.id).nth(usize::from(slot)))
         .map(|(_, weapon)| weapon);
-    if !db.profile().is_armada2() {
+    let Some(rules) = MergedLists::of(db.profile()) else {
         return shared(feed).specials.into_iter().filter_map(|(slot, kind)| Some(PaletteSpecial {
             key: slot,
             kind,
             weapon: weapon_at(own.first()?, slot)?.key,
             members: own.iter().map(|u| (u.id, slot)).collect(),
         })).collect();
-    }
-    let len = palette_list_len(db.profile());
+    };
+    let len = rules.palette_places;
     let mut list: Vec<Option<(SpecialKind, &sta_content::WeaponDef)>> = vec![None; len];
     for u in &own {
         let Some(def) = db.unit(u.def) else { continue };
@@ -265,10 +232,20 @@ pub(crate) fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slo
 /// ready (docs/todo/odf-buttonslot-kept-orders.md).
 pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
     let mut members = special.members.clone();
-    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    if MergedLists::of_feed(feed).is_some() {
         members.retain(|&(id, slot)| special_ready(feed, special.kind, id, slot));
     }
     members
+}
+
+/// Whether a press may count on the ship's weapon of the kind [`SpecialKind::A2`] at `slot`: with merged lists it only
+/// has to take the order, ready or not (read from the executables, static); elsewhere it has to be ready.
+pub(crate) fn a2_usable(feed: &HudFeed, id: EntityId, slot: u8) -> bool {
+    feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() {
+        sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
+    } else {
+        sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
+    })
 }
 
 /// Whether a press of an Armada II family special button orders the craft `id`: its weapon's technology is there and
@@ -276,9 +253,8 @@ pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) ->
 /// (read from the executables, static); what such an order does is the sim's rule
 /// ([`sta_sim::specials::a2_special_takes_order`]).
 fn special_giver(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
-    let Some(db) = feed.content.as_deref() else { return false };
     match kind {
-        SpecialKind::A2(_) => sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot),
+        SpecialKind::A2(_) => a2_usable(feed, id, slot),
         _ => special_ready(feed, kind, id, slot),
     }
 }
@@ -287,7 +263,7 @@ fn special_giver(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> b
 /// every member.
 pub(crate) fn special_giver_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
     let mut members = special.members.clone();
-    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    if MergedLists::of_feed(feed).is_some() {
         members.retain(|&(id, slot)| special_giver(feed, special.kind, id, slot));
     }
     members
@@ -301,8 +277,8 @@ pub(crate) fn special_giver_members(feed: &HudFeed, special: &PaletteSpecial) ->
 /// switches it on: givers that have it on already keep it. Native and Armada I: every member, each toggling on its
 /// own.
 pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(EntityId, u8)> {
-    let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    if !db.profile().is_armada2() {
+    let Some(profile) = feed.profile() else { return Vec::new() };
+    if MergedLists::of(profile).is_none() {
         return special.members.clone();
     }
     let mut givers = special_giver_members(feed, special);
@@ -340,7 +316,7 @@ pub(crate) fn special_press_orders(feed: &HudFeed, special: &PaletteSpecial, pre
 
 /// The units a palette special's press orders, each with its own `Order::Special` slot (see [`palette_specials`]).
 pub(crate) fn special_members(feed: &HudFeed, key: u8) -> Vec<(EntityId, u8)> {
-    if !feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+    if MergedLists::of_feed(feed).is_none() {
         // Native and Armada I: the key is the slot every selected unit shares.
         return feed.own_selection().into_iter().map(|id| (id, key)).collect();
     }
@@ -360,7 +336,7 @@ pub(in crate::ui::hud) mod tests {
 
 /// Places specials with the given `buttonSlot`s, in weapon order, into an empty list ([`place_special`]); each one's entry.
 fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option<usize>> {
-    let mut taken = [false; SPECIAL_LIST_LEN];
+    let mut taken = [false; 7];
     slots.into_iter().map(|slot| place_special(&mut taken, slot)).collect()
 }
 
@@ -746,7 +722,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             let keys: Vec<u8> = shared(&feed).specials.iter().map(|(key, _)| *key).collect();
             if profile.is_armada2() {
                 // The second craft's special finds place 2 taken and takes the palette list's highest free place.
-                let last = palette_list_len(profile) as u8 - 1;
+                let last = if profile == Profile::Sta2Classic { 11 } else { 54 };
                 assert_eq!(keys, vec![2, last], "{profile:?}");
                 assert_eq!(press(&feed, 2), vec![(vec![EntityId(1)], 0)], "{profile:?}");
                 assert_eq!(press(&feed, last), vec![(vec![EntityId(2)], 0)], "{profile:?}");

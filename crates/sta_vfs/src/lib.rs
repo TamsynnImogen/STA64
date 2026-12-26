@@ -31,6 +31,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod build;
 pub mod convert;
 pub mod manifest;
 pub mod mods;
@@ -302,7 +303,7 @@ impl Vfs {
                 return Err(VfsError::Engine {
                     name: m.name.clone(),
                     requirement: manifest.engine.map(|r| r.to_string()).unwrap_or_default(),
-                    have: manifest::engine_version().to_string(),
+                    have: build::version().to_owned(),
                 });
             }
             let app = app_folder.as_deref().and_then(|a| find_child_ci(a, "mods")).and_then(|mods| find_child_ci(&mods, &m.name));

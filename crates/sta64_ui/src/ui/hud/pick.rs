@@ -413,13 +413,8 @@ fn aimed_ready(feed: &HudFeed, kind: sta_sim::specials::SpecialKind, members: &[
         && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
             sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
         || matches!(kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
-            && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
-                // Armada II family: a pick starts with any giver, ready or not ([`commands::special_givers`]).
-                if db.profile().is_armada2() {
-                    sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
-                } else {
-                    sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
-                }))
+            // Armada II family: a pick starts with any giver, ready or not ([`commands::special_givers`]).
+            && members.iter().any(|&(id, slot)| commands::a2_usable(feed, id, slot))
         || (kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, members) == Some(true))
 }
 
@@ -436,7 +431,7 @@ pub(super) fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Rally => c.rally,
         TargetMode::Colonize => c.colonize,
         TargetMode::Transport => commands::transport_can_aim(feed, &c),
-        TargetMode::HeroTransport => feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        TargetMode::HeroTransport => commands::rules::TransportCommand::is_rail(feed)
             && feed.selected_units().into_iter().any(|u| u.owner == feed.player && u.hull[0] > sta_core::Fixed::ZERO
                 && !u.flags.contains(UnitFlags::DYING) && feed.view.a1_hero_flags.can_arm(u.id)),
         TargetMode::TransportAttack => c.transport_attack_ready,
@@ -705,7 +700,7 @@ pub(super) fn special_target_orders(
     // Armada II family: with two or more units selected, a selected unit that is the pick's target does not fire
     // at itself; the others do (read from the executables and the hooks, static).
     if let Target::Entity(picked) = at
-        && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+        && commands::rules::MergedLists::of_feed(feed).is_some()
         && feed.own_selection().len() >= 2
     {
         members.retain(|&(id, _)| id != picked);
@@ -749,7 +744,7 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
         && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
         && def.planet_role.is_none()
         && t.crew.is_some_and(|c| c[1] >= sta_sim::Fixed::ONE)
-        && (db.profile() != sta_content::Profile::Sta1Classic || feed.view.a1_specials.copies.binary_search(&target).is_err())
+        && (!commands::rules::TransportCommand::is_rail(feed) || feed.view.a1_specials.copies.binary_search(&target).is_err())
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live

@@ -202,6 +202,8 @@ pub struct LaunchConfig {
     /// Where to write the private MCP connection descriptor.
     pub mcp_endpoint: Option<PathBuf>,
     pub help: bool,
+    /// `--version`: print the version and commit, and exit.
+    pub version: bool,
     /// `--allow-other-build`: load replays, snapshots and saves another development build made (a
     /// debugging aid; `STA64_ALLOW_OTHER_BUILD=1` does the same). Off, they are refused.
     pub allow_other_build: bool,
@@ -321,6 +323,7 @@ Test bench (docs/TESTBENCH.md):
                            fingerprint) with a warning naming both; the game may diverge. They must still be in this
                            build's format. STA64_ALLOW_OTHER_BUILD=1 does the same; without either they are refused
 
+  --version                print the version and commit, and exit
   --help                   this text
 ";
 
@@ -398,6 +401,7 @@ impl LaunchConfig {
                 // A path never starts with `-`: `--footage-log -nointro` is two flags.
                 "--footage-log" => cfg.footage_log = Some(args.next_if(|a| !a.starts_with('-')).unwrap_or_default()),
                 "--help" | "-h" => cfg.help = true,
+                "--version" | "-V" => cfg.version = true,
                 "--scene" => cfg.scene = value(&mut args).map(PathBuf::from),
                 "--headless" => cfg.headless = true,
                 "--sim-only" => cfg.sim_only = true,
@@ -668,5 +672,6 @@ mod tests {
         assert_eq!(LaunchConfig::parse(["--reveal".to_owned(), "all".to_owned()]).reveal, (true, true));
         assert_eq!(LaunchConfig::parse(["--reveal".to_owned(), "moon".to_owned()]).unknown.len(), 1);
         assert!(parse("--help").help);
+        assert!(parse("--version").version && !parse("--help").version);
     }
 }

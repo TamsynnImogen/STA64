@@ -121,6 +121,60 @@ fn an_effect_object_fires_its_area_launchers_at_everybody_in_reach() {
     }
 }
 
+/// A station under construction is not hit; the finished one is.
+#[test]
+fn an_effect_objects_area_launcher_passes_over_a_construction_site() {
+    for profile in FAMILY {
+        for class in ["areacannon", "areamissile"] {
+            let mut sim = sim(profile, Some(1000), launcher(class));
+            let object = spawn(&mut sim, "ball", 0, 0);
+            let site = spawn(&mut sim, "craft", 1, 100);
+            sim.units.get_mut(site).unwrap().progress = Some(Fixed::ONE / Fixed::from_int(2));
+            let shots = fired(&mut sim, object, 30).concat();
+            assert!(!shots.contains(&Target::Entity(site)), "{profile:?} {class}: {shots:?}");
+            sim.units.get_mut(site).unwrap().progress = None;
+            assert!(fired(&mut sim, object, 30).concat().contains(&Target::Entity(site)), "{profile:?} {class}: finished");
+        }
+    }
+}
+
+/// An area launcher asks no hit roll for ordnance that flies: a scrambler that makes every rolled shot miss does not
+/// help against it. The searching cannon beside it does roll.
+#[test]
+fn an_effect_objects_area_launcher_never_misses_a_scrambled_target() {
+    use sta_content::stock_special::Aura;
+    let hurt = |profile, weapon: WeaponDef| {
+        let mut jam = WeaponDef::new("jam", "", WeaponKind::Beam);
+        (jam.base.special, jam.range) = (Some(true), Fixed::from_int(300));
+        jam.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { fraction: Fixed::ONE }, interval: 30 }),
+            target: A2Target::Immediate, duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let mut craft = UnitDef::new("craft", "craft");
+        craft.hull = Fixed::from_int(100_000);
+        // Only a craft that can move is rolled.
+        craft.movement = sta_content::MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3);
+        craft.hardpoints = vec![Hardpoint { weapon: DefRef::new("jam"), node: "hp01".into(), arc: None }];
+        let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ball(Some(1000), &weapon)).unit(craft).weapon(weapon).weapon(jam).build().unwrap());
+        let craft = spawn(&mut sim, "craft", 1, 100);
+        let order = Order::Special { units: vec![craft], slot: 0, target: Target::None };
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
+        assert_eq!(sim.view().aura_rows.len(), 1, "{profile:?}: the scrambler runs");
+        let object = spawn(&mut sim, "ball", 0, 0);
+        assert!(!fired(&mut sim, object, 40).concat().is_empty(), "{profile:?}");
+        sim.units.get(craft).unwrap().hull[0] < Fixed::from_int(100_000)
+    };
+    for profile in FAMILY {
+        for class in ["areacannon", "areamissile"] {
+            assert!(hurt(profile, launcher(class)), "{profile:?} {class}");
+        }
+    }
+    for profile in HOOKS {
+        assert!(!hurt(profile, cannon(1)), "{profile:?}: the cannon rolls");
+    }
+}
+
 /// `maxTargets` and `hitCondition` choose.
 #[test]
 fn an_effect_objects_launcher_keeps_its_count_and_its_condition() {
@@ -497,6 +551,33 @@ fn only_hit_mode_zero_asks_the_teams_sight() {
                 spawn(&mut sim, "frail", 0, 50);
             }
             assert_eq!(!fired(&mut sim, object, 5).concat().is_empty(), hits, "{profile:?} hitMode {mode}, scout {scout}");
+        }
+    }
+}
+
+/// A `hitMode` that names a relation finds a hidden craft; mode 0 does not.
+#[test]
+fn only_hit_mode_zero_passes_over_a_hidden_craft() {
+    for profile in HOOKS {
+        for mode in 0..=6 {
+            let mut weapon = cannon(1);
+            weapon.cannon_targets.as_mut().unwrap().relation = mode;
+            let mut beacon = UnitDef::new("beacon", "craft");
+            (beacon.hull, beacon.hidden) = (Fixed::from_int(100_000), true);
+            let mut eye = frail();
+            eye.sensor = Fixed::from_int(1000);
+            let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ball(Some(1000), &weapon)).unit(beacon).unit(eye).weapon(weapon).build().unwrap());
+            let object = spawn(&mut sim, "ball", 0, 0);
+            // Modes 3, 5 and 6 want the owner's own side, the others take an enemy.
+            let own = matches!(mode, 3 | 5 | 6);
+            let hidden = spawn(&mut sim, "beacon", u8::from(!own), 100);
+            if !own {
+                // Mode 0 asks the side's sight, so somebody looks.
+                spawn(&mut sim, "frail", 0, 500);
+            }
+            let shots = fired(&mut sim, object, 12).concat();
+            assert_eq!(shots.contains(&Target::Entity(hidden)), mode != 0, "{profile:?} hitMode {mode}: {shots:?}");
         }
     }
 }

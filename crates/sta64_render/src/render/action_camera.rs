@@ -40,6 +40,7 @@
 //!   keeps today's picture (grade: not measured).
 
 pub mod a2;
+mod rules;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
@@ -404,7 +405,7 @@ fn sync_cameras(
     let target = subject.0.and_then(|id| entities.as_ref()?.0.get(&id)).and_then(|&e| bodies.get(e).ok());
     // Armada II content: the shot director's pose (none until it has a shot: the camera keeps its last one);
     // otherwise the Armada I window's fixed oblique frame.
-    let a2_on = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta2Classic);
+    let a2_on = content.is_some_and(|c| rules::runs_the_shot_director(c.0.profile()));
     let mut pose = if a2_on {
         a2_state.and_then(|s| s.pose)
     } else {
@@ -639,3 +640,6 @@ mod tests {
 #[cfg(test)]
 #[path = "action_camera_gpu.rs"]
 mod gpu;
+
+#[cfg(test)]
+mod rules_tests;

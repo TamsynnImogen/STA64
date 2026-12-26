@@ -206,7 +206,7 @@ fn transporting(feed: &HudFeed) -> Vec<EntityId> {
 /// model here.
 pub(in crate::ui::hud) fn transport_active(state: Option<&StockState>, feed: &HudFeed) -> bool {
     palette(state).is_some_and(|state| {
-        feed.content.as_deref().is_some_and(|db| db.profile() != sta_content::Profile::Sta1Classic)
+        feed.content.is_some() && !commands::rules::TransportCommand::is_rail(feed)
             && !transporting(&super::action_feed(Some(state), feed, &Act::Target(TargetMode::Transport))).is_empty()
     })
 }

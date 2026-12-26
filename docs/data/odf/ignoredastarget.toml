@@ -7,5 +7,6 @@ purpose = "Ignored by auto-targeting but attackable by explicit order"
 
 [support]
 status = "yes"
+note = "A cannon that searches its own targets asks it with hitMode 0 only; hitMode 1 to 6 find such a craft as any other (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -149,9 +149,8 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     warnings
 }
 
-/// The engine's class radius of `u` for the build exit, the fallback node and the rally (Armada II
-/// family; read from the executables, static, the same in stock and Roots; Fleet Operations 3.x and
-/// Evolution assumed): the model's class sphere radius ([`crate::model_sphere`], the largest
+/// The engine's class radius of `u` (Armada II family; read from the executables, static, the same routine
+/// in stock, Fleet Operations 3.x, Evolution and Roots): the model's class sphere radius ([`crate::model_sphere`], the largest
 /// shield-ellipsoid radius, sprite nodes included), which `classes` keeps per model, scale and
 /// `shieldPad`. Roots' `collisionRadius` sets only the object radius its AI-agent test reads, which
 /// the exit never reads, and the other engines read no size from it.

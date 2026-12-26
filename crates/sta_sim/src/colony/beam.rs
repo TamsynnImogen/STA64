@@ -112,8 +112,8 @@ impl Sim {
             !db.rules().custom_fire_arcs() || weapon.custom_arc.is_none_or(|arc| arc.allows(heading, from, to))
         };
         let foreign = planet_owner != NEUTRAL && planet_owner != owner;
-        let ship_radius = ship_def.radius;
-        let planet_radius = planet_def.radius;
+        let ship_radius = ship_def.class_radius();
+        let planet_radius = planet_def.class_radius();
         let weapons_available = !ship.flags.contains(UnitFlags::WEAPONS_OFF) && !self.specials.stasis(id, self.clock);
         let cap = rules.cap(planet_def.planet_max_population);
         if !in_colonize_range(flat(ship.pos, planet.pos), BEAM_ORBIT_RANGE, planet_radius, ship_radius) {

@@ -111,7 +111,7 @@ pub(crate) enum SpecialHotkey {
 /// The effect of pressing the hotkey of the weapon `stem` with `hovered` under the cursor and Shift `shift`; `None`
 /// when the press does nothing. See the module notes for the rule.
 pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityId>, shift: bool) -> Option<SpecialHotkey> {
-    let db = feed.content.as_deref().filter(|db| db.profile().is_armada2())?;
+    let db = feed.content.as_deref().filter(|db| commands::rules::MergedLists::of(db.profile()).is_some())?;
     let own = own_selection(feed);
     let first = own.first()?.id;
     let selected: Vec<EntityId> = own.iter().map(|u| u.id).collect();
@@ -177,7 +177,7 @@ fn carriers<'a>(feed: &'a HudFeed, db: &'a ContentDb, matches: impl Fn(&WeaponDe
 /// The special a weapon's own target pick ([`TargetMode::WeaponPick`]) orders: every own selected craft that carries
 /// the weapon `weapon`, each at its first copy (Armada II family).
 pub(super) fn weapon_special(feed: &HudFeed, weapon: ContentKey) -> Option<PaletteSpecial> {
-    let db = feed.content.as_deref().filter(|db| db.profile().is_armada2())?;
+    let db = feed.content.as_deref().filter(|db| commands::rules::MergedLists::of(db.profile()).is_some())?;
     let (kind, weapon, members) = carriers(feed, db, |w| w.key == weapon)?;
     Some(PaletteSpecial { key: 0, kind, weapon: weapon.key, members })
 }

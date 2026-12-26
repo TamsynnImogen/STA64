@@ -782,7 +782,7 @@ mod tests {
         }
         sim.content = Some(Arc::new(content.build().unwrap()));
         let port = sim.units.iter().find(|u| Some(u.def) == db.key("port")).unwrap().id;
-        sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(-540);
+        sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(-700);
         let trader = |sim: &Sim| sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id);
         let mut visited = false;
         for _ in 0..(120 * TICK_HZ) {
