@@ -831,6 +831,11 @@ set `infoSingleDirectionalShieldsGraphicArea` in the GUI layout.
 A producer can use `infoBuildDirectionalShieldsGraphicArea` instead.
 A zero-sized rectangle hides the graphic.
 
+For four separate directional pictures, each SPR frame represents a 128-unit
+canvas. The HUD samples the top strip of `dsb`, the right strip of `dsr`,
+the bottom strip of `dsf` and the left strip of `dsl`. The track and the
+charged part use the same strip even when the frame shares an atlas with other art.
+
 The per-facing GUI area takes priority over the unit's `forwardShieldPos`,
 `aftShieldPos`, `portShieldPos` or `starboardShieldPos`. The latter are
 offsets from the graphic origin in UI units. Omitted rectangles use a

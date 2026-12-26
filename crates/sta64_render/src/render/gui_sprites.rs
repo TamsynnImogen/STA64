@@ -304,6 +304,8 @@ impl GuiImageSampling {
 /// the native `<prefix>.<frame>` entry when one exists.
 #[derive(Component)]
 pub struct GuiImage {
+    /// Optional normalised window within the resolved SPR frame, applied before stretching.
+    pub region: Option<Rect>,
     pub names: Vec<String>,
     pub frame: usize,
     pub color: Color,
@@ -313,7 +315,7 @@ pub struct GuiImage {
 
 impl GuiImage {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { names: vec![name.into()], frame: 0, color: Color::WHITE, source: GuiImageSource::Gui, sampling: GuiImageSampling::Nearest }
+        Self { region: None, names: vec![name.into()], frame: 0, color: Color::WHITE, source: GuiImageSource::Gui, sampling: GuiImageSampling::Nearest }
     }
 
     pub fn with_frame(mut self, frame: usize) -> Self {
@@ -777,6 +779,9 @@ pub fn paint(
             ))
         };
         if let Some((handle, rect)) = found {
+            let rect = panel.region.map_or(rect, |region| {
+                Rect::from_corners(rect.min + region.min * rect.size(), rect.min + region.max * rect.size())
+            });
             let node = ImageNode { image: handle, rect: Some(rect), color: panel.color, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
             if let Some(mut image) = image {
                 if image.image != node.image || image.rect != node.rect || image.color != node.color || image.image_mode != node.image_mode {
