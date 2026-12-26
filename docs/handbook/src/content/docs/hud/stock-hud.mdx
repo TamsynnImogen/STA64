@@ -222,7 +222,10 @@ The other games always use red and yellow, at half the strength.
 
 Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
 Operations profiles and Roots only; stock Armada II and Armada I have no reader,
-and Native content shows none.
+and Native content shows none. Hovering a picture shows nothing at the short delay;
+after the longer delay it shows the weapon's `tooltip`, or its `wpnName` where it has
+none, and with a `verboseTooltip` the string table's tooltip separator and that text in
+the same box.
 
 ### Range rings
 
@@ -296,8 +299,8 @@ than the engine's fixed warning time left blinks at the engine's fixed flash int
 Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
 blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
 icon where there is none. Hovering shows nothing at the short delay; after the longer delay the
-weapon's `tooltip` alone, or the `tooltip`, the string table's tooltip separator and the
-`verboseTooltip` in one box.
+weapon's `tooltip` (its `wpnName` where it has none) alone, or that name, the string table's
+tooltip separator and the `verboseTooltip` in one box.
 
 ```ini title="race layout file (Roots)"
 shipNameColor = 0.9 0.8 0.2
