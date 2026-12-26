@@ -1268,6 +1268,7 @@ mod tests {
     fn planet_shader_validates() {
         let src = include_str!("planet.wesl")
             .replace("constants::MATERIAL_BIND_GROUP", "3")
+            .replace("@if(OPAQUE_LAYER)", "")
             .replace(
                 "import bevy_pbr::render::mesh_view_bindings::view;",
                 "struct ViewStub { world_position: vec3<f32> }\nvar<private> view: ViewStub;",
