@@ -93,7 +93,7 @@ impl Sim {
             // The timed hyper effect divides the modified time in passive repair too (read from
             // the executable, static: one routine serves all three repair paths).
             let hyper = if passive == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
-            for n in 0..5 {
+            for (n, sub) in SYSTEMS.into_iter().enumerate() {
                 let hp = def.system_hit_points[n];
                 let on = match n {
                     0 => !flags.contains(UnitFlags::ENGINES_OFF),
@@ -114,7 +114,7 @@ impl Sim {
                     // original mends right after the timers' count, so this is the next step's repair.
                     PassiveRepair::HeedsEffects => {
                         let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
-                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.system_holds().timed(id, SYSTEMS[n], self.clock + 1)
+                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.system_holds().timed(id, sub, self.clock + 1)
                     }
                 };
                 if held {
