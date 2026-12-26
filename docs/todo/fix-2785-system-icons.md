@@ -7,7 +7,8 @@
 
 ## Follow-ups
 
-- [ ] The Armada II family: a destroyed system that is also switched off, and a system switched off before its ship became derelict, blink yellow over the red (read from the executables, static). STA64 does not: its view marks a destroyed system as held only while a timed effect runs, and cannot tell an older switch from the lost crew.
+- [ ] Repair sparks (`fx/repair_sparks.rs`) take a unit whose class has no crew for a derelict and draw none on it. Find out what the originals do there; the simulation's own check asks for a crew capacity.
+- [ ] The Armada II family: a destroyed system that is also switched off, a system switched off before its ship became derelict and one that a timed effect hits on a derelict blink yellow over the red, and a derelict keeps the icon of a system a script switches on again (read from the executables, static). STA64 does neither: its view marks a destroyed system as held only while a timed effect runs, and does not tell a switch or an effect from the lost crew.
 - [ ] The Armada II family: whether a ship keeps its icons while it explodes is not established. STA64 keeps them until the unit is gone.
 - [ ] Fleet Operations 3.x, 4 and Roots: with the pointer on the sensor or weapon icon under an own unit, the games show the unit's range rings (read from the hooks, static). STA64's icons do not react to the pointer.
 - [ ] The Armada II family: an effect on a unit that belongs to a system makes that system's icon blink too (read from the executables, static). STA64 blinks for the systems that a switch or a timed effect holds off; whether an original effect does so without holding the system off is not established.

@@ -21,13 +21,14 @@ fn only_a_system_that_does_not_work_has_an_icon() {
 }
 
 /// A ship of the sim under `profile` whose five systems have 50 hit points each, after `edits`: its icons' states from
-/// left to right (shields, engines, life support, sensors, weapons).
-fn states_in_the_sim(profile: Profile, edits: &dyn Fn(EntityId) -> Vec<sta_sim::command::Edit>) -> [Option<State>; COUNT] {
+/// left to right (shields, engines, life support, sensors, weapons). `crew`: at the start, and the capacity.
+fn states_in_the_sim(profile: Profile, crew: [i32; 2], edits: &dyn Fn(EntityId) -> Vec<sta_sim::command::Edit>) -> [Option<State>; COUNT] {
     use sta_sim::command::{Command, CommandKind};
     use sta_sim::WorldSource;
     let mut ship = sta_content::UnitDef::new("t_ship", "craft");
     ship.hull = Fixed::from_int(100);
-    ship.crew = Fixed::from_int(100);
+    ship.crew = Fixed::from_int(crew[0]);
+    ship.maximum_crew = Some(Fixed::from_int(crew[1]));
     ship.system_hit_points = [Fixed::from_int(50); 5];
     let db = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).features(profile.features()).unit(ship).build().unwrap());
     let mut sim = sta_sim::Sim::from_setup(&sta_sim::setup::GameSetup {
@@ -46,12 +47,24 @@ fn a_ship_of_the_sim_shows_its_destroyed_systems_and_a_derelict_all_of_them_with
     use sta_sim::command::{Edit, Subsystem};
     let hit = |id, system, points| Edit::SubsystemDamage(id, system, Fixed::from_int(points));
     for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
-        let [shields, engines, life, sensors, weapons] = states_in_the_sim(profile, &|id| vec![hit(id, Subsystem::Weapons, 60), hit(id, Subsystem::Engines, 20)]);
+        let [shields, engines, life, sensors, weapons] = states_in_the_sim(profile, [100, 100], &|id| vec![hit(id, Subsystem::Weapons, 60), hit(id, Subsystem::Engines, 20)]);
         assert_eq!([shields, engines, life, sensors], [None; 4], "{profile:?}: the damaged engines work");
         assert!(weapons.is_some_and(|s| s.to_repair > 0.9 && !s.held), "{profile:?}: {weapons:?}");
-        let states = states_in_the_sim(profile, &|id| vec![hit(id, Subsystem::Engines, 20), Edit::UnitCrew(id, Fixed::ZERO)]);
+        let states = states_in_the_sim(profile, [100, 100], &|id| vec![hit(id, Subsystem::Engines, 20), Edit::UnitCrew(id, Fixed::ZERO)]);
         assert!(states.iter().all(|s| s.is_some_and(|s| !s.held)), "{profile:?}: {states:?}");
         assert!(states[1].is_some_and(|s| s.to_repair > 0.2 && s.to_repair < 0.5) && states[0].is_some_and(|s| s.to_repair == 0.0), "{profile:?}: {states:?}");
+    }
+}
+
+#[test]
+fn a_ship_without_crew_is_no_derelict() {
+    for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+        for crew in [[0, 0], [0, 100]] {
+            assert_eq!(states_in_the_sim(profile, crew, &|_| vec![]), [None; COUNT], "{profile:?}: {crew:?}");
+        }
+        let off = |id| vec![sta_sim::command::Edit::Subsystem(id, sta_sim::command::Subsystem::Sensors, false)];
+        let blinking = Some(State { to_repair: 0.0, held: true });
+        assert_eq!(states_in_the_sim(profile, [0, 0], &off), [None, None, None, blinking, None], "{profile:?}: switched off");
     }
 }
 

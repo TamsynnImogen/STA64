@@ -266,8 +266,8 @@ fn switched_off(systems: &[SystemView], id: EntityId) -> bool {
     systems.iter().any(|s| s.entity == id && !s.on[GENERATOR] && s.health[GENERATOR] > Fixed::ZERO)
 }
 
-/// Whether the craft is derelict: its crew is under one.
-fn derelict(unit: &UnitView) -> bool {
+/// Whether the craft is derelict: its crew is under one. A class without crew has a capacity of zero and is none.
+pub(crate) fn derelict(unit: &UnitView) -> bool {
     unit.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO)
 }
 

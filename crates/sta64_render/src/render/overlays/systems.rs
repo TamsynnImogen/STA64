@@ -3,12 +3,12 @@
 //!
 //! Rules (grades: "measured" is from frames of Roots on the bench; "static" read from the executables and the hooks):
 //! - **Who.** Stock Armada II: every ship that shows its bars ([`readout::shows`]: the hovered one, and with it the
-//!   selected ones of its team), as long as it shows them (static). The Fleet Operations
-//!   games: every unit of the local player, hovered and selected or not, at the same strength; other teams' units never
-//!   (measured in Roots; 3.x and 4 static). No planet in Fleet Operations 4 and Roots ([`plain_planet`]).
+//!   selected ones of its team), as long as it shows them (static). The Fleet Operations games: every unit of the local
+//!   player, hovered and selected or not, at the same strength; other teams' units never (measured in Roots; 3.x and 4
+//!   static). No planet in Fleet Operations 4 and Roots ([`plain_planet`]).
 //! - **Which.** A system the class has and that does not work: destroyed (until it is wholly repaired), switched off or
-//!   disabled for a time. A damaged system that works has no icon (measured). A derelict shows all it has, in grey and red: losing the
-//!   crew switches the systems off, but does not hold them off (static).
+//!   disabled for a time. A damaged system that works has no icon (measured). A derelict shows all it has,
+//!   in grey and red: losing the crew switches the systems off, but does not hold them off (static).
 //! - **Order.** Shields, engines, life support, sensors, weapons; a working system leaves its place empty (measured).
 //! - **Look.** The icon in dark grey; over it the part of the system still to be repaired in red, a sector that shrinks
 //!   clockwise from the top; and the whole icon in yellow, blinking, while the system is held off by a switch or an
@@ -35,7 +35,7 @@ use sta_sim::{EntityId, UnitView};
 use super::hover_readout::HoverReadout;
 use super::readout::{self, bars_look, fleet_ops_look, plain_planet};
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry};
-use crate::render::fx::repair_sparks::derelict;
+use crate::render::fx::stock_shields_down::derelict;
 use crate::render::gui_sprites::{self, Face, GuiImageSampling, GuiSprites};
 use crate::render::units::SelectRadius;
 use crate::shared::local_player::LocalPlayer;
@@ -110,18 +110,17 @@ struct State {
 }
 
 /// The state of a system's icon, `None` without one. `held` is the system's bit in the view's `held_systems`, which is
-/// also set for every system of a derelict.
+/// also set for every system of a derelict: losing the crew switches them all off.
 fn state_of(s: &SystemAppearance, held: bool, derelict: bool) -> Option<State> {
     let [now, max] = s.health.map(|v| v.to_f32());
-    let works = s.enabled;
-    (max > 0.0 && (!works || derelict)).then(|| State { to_repair: if works { 0.0 } else { (1.0 - now / max).clamp(0.0, 1.0) }, held: held && !derelict })
+    (max > 0.0 && !s.enabled).then(|| State { to_repair: (1.0 - now / max).clamp(0.0, 1.0), held: held && !derelict })
 }
 
 /// The states of a unit's icons from left to right, from its `systems` in the view.
 fn states_of(view: &sta_sim::WorldView, unit: &UnitView, systems: &[Option<SystemAppearance>; COUNT]) -> [Option<State>; COUNT] {
     let rows = &view.attrs.held_systems;
     let held = rows.binary_search_by_key(&unit.id, |r| r.0).map_or(0, |i| rows[i].1);
-    ROW.map(|(system, _)| systems[system].and_then(|s| state_of(&s, held & (1 << system) != 0, derelict(unit.crew))))
+    ROW.map(|(system, _)| systems[system].and_then(|s| state_of(&s, held & (1 << system) != 0, derelict(unit))))
 }
 
 /// Whether the held systems' icons are yellow at `seconds` of real time.
@@ -330,7 +329,7 @@ pub(super) fn sync_icons(
         let (critical, disabled) = if look.sheet_colours { (style.critical, style.disabled) } else { (RED, YELLOW) };
         for (id, systems) in &view.appearance.systems {
             let Some(unit) = view.unit(*id) else { continue };
-            let states = states_of(&view, unit, systems);
+            let states = states_of(view, unit, systems);
             if states.iter().all(Option::is_none) || !who.shows(unit) {
                 continue;
             }
