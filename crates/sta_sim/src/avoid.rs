@@ -559,7 +559,7 @@ impl Sim {
                     // does; first a way that no station it touches stops.
                     .or_else(|| unstopped(&[a, b]))
                     // Beside overlapping stations both can press the craft into the one it touches, and it stood there.
-                    // Then straight off the station it goes round.
+                    // Then straight off the solid it goes round.
                     .or_else(|| unstopped(&[off()]).filter(|_| pressed && stopped(t)))
                     .or_else(|| leads().then_some(t))
                     .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))

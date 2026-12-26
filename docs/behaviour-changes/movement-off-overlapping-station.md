@@ -4,4 +4,4 @@ Evidence grade: STA64's own steering; not measured in the originals, whose ships
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| a ship that touches a station while both ways round the station on its leg, and the leg itself, are stopped | Sta2Classic, Fo3, FleetOps4, Fo4 | it kept flying one of the stopped ways and stood there, often until its order ended | it first moves straight off the station it goes round, then flies on | two stations can overlap, and the ways round one then press the ship into the other; error in STA64's own steering |
+| a ship that touches a station while both ways round the solid on its leg, and the leg itself, are stopped | Sta2Classic, Fo3, FleetOps4, Fo4 | it kept flying one of the stopped ways and stood there, often until its order ended | it first moves straight off the solid it goes round, then flies on | two stations can overlap, and the ways round one then press the ship into the other; error in STA64's own steering |
