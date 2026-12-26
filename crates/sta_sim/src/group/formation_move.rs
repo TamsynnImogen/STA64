@@ -264,9 +264,13 @@ impl Sim {
 
                 // INTERIM (STA64's own G6 return rule): rejoin formation
                 // following once back within `stuck_near_distance` of the live
-                // slot point or upon reaching the planned solo point.
+                // slot point or upon reaching the planned solo point, or the edge of a solid over it:
+                // steering ends its move there, and the group would dissolve without it.
                 if let Some(planned) = m.state.solo_target {
-                    if dist <= rules.stuck_near_distance || flat_dist_xz(u.pos, planned) <= arrive {
+                    if dist <= rules.stuck_near_distance
+                        || flat_dist_xz(u.pos, planned) <= arrive
+                        || crate::avoid::stopped_beside_solid_over(content, obstacles, u, self.economy.collision_dock_of(u.id), planned)
+                    {
                         m.state = FollowerState::default();
                     } else if flat_dist_xz(planned, slot_point) > rules.replan_distance {
                         m.state.solo_target = Some(slot_point);

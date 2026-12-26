@@ -368,6 +368,7 @@ pub(super) fn refresh(
         }
         if state.cfg.is_some() {
             commands.insert_resource(crate::render::overlays::GaugeStyle::default());
+            commands.insert_resource(crate::render::overlays::SystemIconStyle::default());
             commands.insert_resource(StockTextCanvas::default());
         }
         state.layout = None;
@@ -451,6 +452,14 @@ pub(super) fn refresh(
         commands.insert_resource(crate::render::overlays::GaugeStyle::from_cfg(
             state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeHeight")),
             state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeGap")),
+        ));
+        let icon_rect = |n: usize| state.layout.as_ref()?.raw_rect(&format!("selectSystem_{n}"))
+            .map(|r| Rect::new(r.x as f32, r.y as f32, (r.x + r.w) as f32, (r.y + r.h) as f32));
+        let icon_colour = |key| state.layout.as_ref()?.colour(key);
+        commands.insert_resource(crate::render::overlays::SystemIconStyle::from_cfg(
+            std::array::from_fn(icon_rect),
+            icon_colour("systemIconCriticalColor"),
+            icon_colour("systemIconDisabledColor"),
         ));
         state.info = None;
         state.grid.clear();

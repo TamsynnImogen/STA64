@@ -736,6 +736,69 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
     }
 }
 
+/// The look along the circle sees a small yard at any angle of it, and one outside the circle where only the point a
+/// freighter that turns wide flies to lies; for a freighter that turns tightly the way past that one is free.
+#[test]
+fn the_look_along_the_circle_misses_no_yard() {
+    let ahead = |pos: Vec3, range: i32, degrees: i32| {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        let fixed = |x: f64| Fixed::from_bits((x * 4_294_967_296.0) as i64);
+        super::point_ahead(pos, v(0, 0), Fixed::from_int(range), (fixed(cos), fixed(sin))).unwrap()
+    };
+    let blocked = |too_close: i32, range: i32, degrees: i32| {
+        let mut yard = sta_content::UnitDef::new("yard", "shipyard");
+        (yard.radius, yard.hull) = (Fixed::from_int(20), Fixed::from_int(500));
+        let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta2Classic), RANGE, Some(too_close)).unit(yard));
+        let from = v(RANGE, 0);
+        spawn(&mut sim, "yard", PlayerId(0), ahead(from, range, degrees));
+        let db = sim.content.clone().unwrap();
+        super::circle_blocked(&db, &sim.units, db.key("fx_orbiter").unwrap(), v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
+    };
+    for degrees in (10..=90).step_by(5) {
+        assert!(blocked(25, RANGE, degrees), "a yard on the circle, {degrees} degrees ahead");
+    }
+    for degrees in (45..=90).step_by(5) {
+        assert!(blocked(140, RANGE + 46, degrees), "a yard outside the circle, {degrees} degrees ahead");
+        assert!(!blocked(25, RANGE + 46, degrees), "a tight turn passes the yard {degrees} degrees ahead");
+    }
+}
+
+/// A yard on the circle a freighter flies round its moon: loaded, it does not stop at the yard for ever, wherever on the
+/// circle the yard stands and in whatever direction the dock lies.
+#[test]
+fn a_freighter_leaves_a_moon_with_a_yard_on_its_circle() {
+    use sta_content::Profile;
+    let sides = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+    let mut stuck = Vec::new();
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut yard = sta_content::UnitDef::new("yard", "shipyard");
+        (yard.radius, yard.hull) = (Fixed::from_int(100), Fixed::from_int(500));
+        let mut port = sta_content::UnitDef::new("refinery", "mining");
+        (port.radius, port.hull) = (Fixed::from_int(110), Fixed::from_int(500));
+        port.dock = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+            dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+        });
+        let builder = orbit_builder(Some(profile), RANGE, Some(25)).unit(yard).unit(port);
+        for (yard, dock) in sides.into_iter().flat_map(|y| [(0, 1), (1, 0), (0, -1), (-1, 0)].map(|d| (y, d))) {
+            let mut sim = orbit_content(builder.clone());
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+            spawn(&mut sim, "refinery", PlayerId(0), v(1200 * dock.0, 1200 * dock.1));
+            let at = if yard.0 * yard.1 == 0 { RANGE } else { RANGE * 7 / 10 };
+            spawn(&mut sim, "yard", PlayerId(0), v(at * yard.0, at * yard.1));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * dock.0 + 300, 1200 * dock.1 + 300));
+            assert!(mine(&mut sim, 0, miner, moon));
+            let mut trips = 0;
+            for _ in 0..12_000 {
+                trips += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::MinerPhase { phase: MinerPhase::Unloading, .. })).count();
+                if trips == 3 { break; }
+            }
+            if trips < 3 { stuck.push((profile, yard, dock, trips)); }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:?}");
+}
+
 /// The Armada II family starts mining at the beam's range from the node's and the freighter's class radius, and puts the
 /// freighter's height layer by the node's; Armada I and Native by the hull circles, whatever the class radius says.
 /// From every side, with a class radius above and below the hull circle, and a nebula without a mesh, the node is mined.

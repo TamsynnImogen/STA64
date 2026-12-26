@@ -1347,7 +1347,7 @@ impl Sim {
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
-                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production, paused: &paused }, &mut self.rng);
+                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, confinement: &self.confinement, production: &self.production, paused: &paused }, &mut self.rng);
             self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();

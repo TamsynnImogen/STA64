@@ -62,7 +62,9 @@
 //! and a margin) on the side the centre is not on, pushed a little further
 //! along the circle so the craft never stalls on it. The real target is put
 //! back right after the step, so orders, queues and arrival logic never see
-//! the detour. Each tick is judged afresh from the craft's position, so no
+//! the detour. In the Armada II family, where a craft gets past a parked one by being
+//! lifted over it or pushed under it ([`separate_3d`]), a point on the way round something has the height the
+//! straight way to the real target has there, as the planner's aim points have. Each tick is judged afresh from the craft's position, so no
 //! state is kept. A target inside a solid is replaced, tick by tick, by the
 //! nearest point just outside its edge, and the order ends once the craft is
 //! within its deploy reach of that point. A planner's aim point is not such a
@@ -278,6 +280,7 @@ impl Sim {
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
+        let lifted = model == crate::kinematics::Model::Smooth;
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
         // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
@@ -291,7 +294,6 @@ impl Sim {
                 continue;
             }
             let Some(real) = u.target else { continue };
-            let mut t = real;
             let far = if flows {
                 u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance())
             } else {
@@ -310,12 +312,11 @@ impl Sim {
             let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
                 && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            for o in bars_goal().filter(|o| !passes && o.near(real, ur + margin)) {
-                let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
-                t.x = t.x + dx;
-                t.z = t.z + dz;
-            }
+            let mut t = if passes { real } else { out_of_solids(bars_goal(), real, ur) };
             let p = u.pos;
+            // A point on the way is near and the real target far: at the target's height the craft would be
+            // back there within the short leg, and lose what separation lifted it over a parked craft.
+            let at_height = |point: Vec3| if lifted { Vec3 { y: crate::kinematics::height_on_the_way(p, real, point), ..point } } else { point };
             if let Some(volume) = volume.filter(|v| v.check(t, false).outside) {
                 // A pushed destination must never be clipped back into its
                 // blocker. Choose a checked contact on the current side.
@@ -373,7 +374,7 @@ impl Sim {
                         let warps = crate::combat::ordnance_motion::length(crate::combat::ordnance_motion::difference(real, p)) >= st.too_close_for_warp;
                         let warp = if warps { st.too_close_for_warp } else { Fixed::ZERO };
                         let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(warp) } else { Fixed::ZERO });
-                        let aim = away_from(p, aim, lead);
+                        let aim = at_height(away_from(p, aim, lead));
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
                             if t == real {
                                 held.push((u.id, real));
@@ -549,7 +550,7 @@ impl Sim {
                     target
                 }
             };
-            u.target = Some(target);
+            u.target = Some(if target == real { target } else { at_height(target) });
             if t == real {
                 held.push((u.id, real));
             }
@@ -867,6 +868,34 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
             + crate::production::deploy_reach(&u.stats, Model::for_content(db));
         matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
     })
+}
+
+/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
+pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
+    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
+            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
+    })
+}
+
+/// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
+/// solids that cover it, else `place` itself.
+fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
+    let room = body + Fixed::from_int(MARGIN);
+    solids.filter(|o| o.near(place, room)).fold(place, |at, o| {
+        let (dx, dz) = push_from_shape(at, room, &o.shape());
+        Vec3 { x: at.x + dx, z: at.z + dz, ..at }
+    })
+}
+
+/// Whether solids cover `place` and `u` is where [`Sim::steer_around`] ends an order to it, beside them. `dock`: the
+/// station `u` may enter.
+pub(crate) fn stopped_beside_solid_over(content: Option<&sta_content::ContentDb>, obstacles: &[Obstacle], u: &crate::Unit, dock: Option<EntityId>, place: Vec3) -> bool {
+    let body = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| three_quarters(d.radius));
+    let edge = out_of_solids(obstacles.iter().filter(|o| o.bars_goals_of(u.id, dock)), place, body);
+    let model = content.map_or(Model::Native, Model::for_content);
+    edge != place && crate::group::formation_move::flat_dist_xz(u.pos, edge) <= crate::production::arrival_reach(&u.stats, model, u.speed)
 }
 
 /// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room

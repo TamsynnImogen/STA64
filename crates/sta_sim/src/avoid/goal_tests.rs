@@ -65,6 +65,8 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     giant.radius = n(GIANT);
     let mut ghost = ship("tq_ghost", "craft", None);
     ghost.skip_craft_separation = true;
+    let mut globe = still("tq_globe", "planet", Some(0));
+    globe.radius = n(200);
     Arc::new(
         ContentDb::builder()
             .profile(profile)
@@ -77,6 +79,7 @@ fn db(profile: Profile) -> Arc<ContentDb> {
             .unit(giant)
             .unit(ghost)
             .unit(UnitDef::new("tq_gate", "wormhole_obj"))
+            .unit(globe)
             .unit(still("tq_depot", "starbase", Some(7)))
             .unit(still("tq_world", "planet", None))
             .unit(still("tq_backdrop", "planet_obj", None))
@@ -398,6 +401,26 @@ fn a_solo_follower_point_inside_a_parked_craft_is_displaced_and_kept() {
         let kept = sim.group_of(follower).and_then(|g| g.member(follower)).and_then(|m| m.state.solo_target);
         let kept = kept.expect("still flying its solo point");
         assert!(dist(kept, solo) > 1.0, "{profile:?}: solo point not displaced: {kept:?}");
+    }
+}
+
+/// A follower whose own point lies inside a solid comes to the solid's edge, takes up its place
+/// again there and flies on to it. Nobody else is under way, so a follower without a goal would end
+/// the group. (The others lie far from the destination: near it the group ends another way.)
+#[test]
+fn a_follower_whose_own_point_is_inside_a_solid_flies_on_to_its_place() {
+    for profile in DISPLACING.into_iter().chain([Profile::Sta1Classic]) {
+        let (mut sim, leader, follower) = formation(profile, p3(6000, 0, 0));
+        let point = p3(-800, 0, 1000);
+        put(&mut sim, "tq_globe", point);
+        sim.unit_mut(follower).unwrap().pos = p3(-1400, 0, 1600);
+        for u in sim.group_of(leader).unwrap().members.iter().map(|m| m.entity).filter(|&id| id != follower).collect::<Vec<_>>() {
+            sim.unit_mut(u).unwrap().target = None;
+        }
+        sim.groups.force_solo_target(follower, point);
+        run(&mut sim, 1500);
+        let off = dist(pos(&sim, follower), pos(&sim, leader));
+        assert!(off < 300.0, "{profile:?}: stopped {off} from its leader at {:?}", pos(&sim, follower));
     }
 }
 
