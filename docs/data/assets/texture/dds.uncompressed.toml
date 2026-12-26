@@ -1,0 +1,8 @@
+feature = "texture.dds.uncompressed"
+what = "DDS with 8, 16, 24 or 32 bits"
+code = ["crates/sta_assets/src/dds.rs"]
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

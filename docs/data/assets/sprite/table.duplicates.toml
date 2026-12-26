@@ -1,0 +1,7 @@
+feature = "sprite.table.duplicates"
+what = "A name that is defined twice"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "partial"
+note = "The last definition wins. The order in the original is not settled for sprites."

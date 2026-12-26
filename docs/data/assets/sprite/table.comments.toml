@@ -1,0 +1,8 @@
+feature = "sprite.table.comments"
+what = "A comment starts only at the start of a line"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "partial"
+note = "STA64 also cuts a comment later in the line; no installed table is known to differ."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

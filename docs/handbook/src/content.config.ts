@@ -66,4 +66,31 @@ const odfKeys = defineCollection({
   }),
 });
 
-export const collections = { docs, odfKeys };
+// One row per feature of the model, material, texture and sprite formats, rendered from docs/data/assets/ by
+// `tools/asset_data.py render` in the same step. ignored and sta64_games mean what they mean in the key table.
+const assetFeatures = defineCollection({
+  loader: file('../data/generated/asset_features.csv', {
+    parser: (text) =>
+      (parse(text, { columns: true, skip_empty_lines: true }) as Record<string, string>[]).map((r) => ({
+        id: r.feature,
+        feature: r.feature,
+        family: r.family,
+        what: r.what,
+        sta64: r.sta64,
+        note: r.sta64_note,
+        ignored: r.ignored,
+        games: r.sta64_games,
+      })),
+  }),
+  schema: z.object({
+    feature: z.string(),
+    family: z.enum(['sod', 'material', 'texture', 'sprite']),
+    what: z.string(),
+    sta64: z.enum(['yes', 'partial', 'parsed', 'no']),
+    note: z.string(),
+    ignored: z.string(),
+    games: z.string(),
+  }),
+});
+
+export const collections = { docs, odfKeys, assetFeatures };

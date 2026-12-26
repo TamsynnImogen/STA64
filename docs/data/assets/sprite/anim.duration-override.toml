@@ -1,0 +1,8 @@
+feature = "sprite.anim.duration-override"
+what = "A weapon can set the length of its animation"
+code = ["crates/sta64_render/src/render/fx/stock_shots.rs"]
+
+[support]
+status = "partial"
+note = "Applied. Where several weapons name one sprite with different lengths STA64 takes the last; which one the original takes is not known. Inferred for Armada I."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

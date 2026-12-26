@@ -1,0 +1,8 @@
+feature = "sod.node.lights"
+what = "The lights node and what hangs under it, such as running lights: hidden while the craft is derelict and at the lowest detail setting"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "no"
+note = "Always drawn, so a derelict keeps its running lights."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

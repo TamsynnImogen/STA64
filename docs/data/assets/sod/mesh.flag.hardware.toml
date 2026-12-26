@@ -1,0 +1,9 @@
+feature = "sod.mesh.flag.hardware"
+what = "Mesh flag for the fixed-function vertex path"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "parsed"
+note = "No visible effect is known and no installed file sets it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

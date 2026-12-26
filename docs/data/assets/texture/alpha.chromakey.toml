@@ -1,0 +1,9 @@
+feature = "texture.alpha.chromakey"
+what = "`@chromakey`: exact black of a 24-bit picture becomes transparent"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "parsed"
+note = "The option is read and not used."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

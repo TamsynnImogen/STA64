@@ -1,0 +1,8 @@
+feature = "material.missing"
+what = "A face group that names no known lighting material"
+code = ["crates/sta64_render/src/render/stock/hulls.rs"]
+
+[support]
+status = "partial"
+note = "Ambient, diffuse and light match the default of the original. The lighting model is taken as the highlight model instead of the plain one, which only changes the light of a nebula."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

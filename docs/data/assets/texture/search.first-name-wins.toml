@@ -1,0 +1,8 @@
+feature = "texture.search.first-name-wins"
+what = "A texture is loaded once per name, with the settings of its first user"
+code = ["crates/sta64_render/src/render/textures.rs"]
+
+[support]
+status = "partial"
+note = "Kept per name and use, so one use never changes another. Differs only for a picture used in two ways."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

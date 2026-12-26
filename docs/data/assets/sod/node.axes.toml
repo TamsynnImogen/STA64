@@ -1,0 +1,8 @@
+feature = "sod.node.axes"
+what = "Axes of a node that are not of length one are set to that length when the model is read"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "no"
+note = "STA64 keeps the size they give. Not known for Armada I."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

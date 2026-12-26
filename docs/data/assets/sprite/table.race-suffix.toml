@@ -1,0 +1,9 @@
+feature = "sprite.table.race-suffix"
+what = "Interface sprites and cursors try their name with the race first"
+code = ["crates/sta64_ui/src/ui/cursor.rs"]
+
+[support]
+status = "partial"
+note = "Cursors and selection marks do; other interface sprites do not."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

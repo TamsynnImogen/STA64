@@ -1,0 +1,8 @@
+feature = "texture.search.subfolder-name"
+what = "A texture name that contains a folder"
+code = ["crates/sta_assets/src/lib.rs"]
+
+[support]
+status = "no"
+note = "The folder is dropped and the picture is looked up by its name alone."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

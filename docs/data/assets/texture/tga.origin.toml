@@ -1,0 +1,8 @@
+feature = "texture.tga.origin"
+what = "Pictures stored top-down or bottom-up"
+code = ["crates/a2fmt/src/tga.rs"]
+
+[support]
+status = "yes"
+note = "STA64 also follows the right-to-left flag, which the original ignores; no installed file sets it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
