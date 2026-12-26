@@ -9,7 +9,7 @@ use sta_mission::campaign::{CampaignBook, MissionHost, VfsHost};
 #[test]
 fn stock_federation_3_has_the_path_its_mission_names() {
     let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
         return;
     };
     let vfs = sta_vfs::Vfs::mount_install(Path::new(&install), None).expect("mount install");

@@ -34,7 +34,9 @@ install (the HUD profile, a model of a class, a map with two starts) and skips w
 
 The client's tests (`sta64`) take these variables only, and fail when an old general one is set, so that a skip
 is not taken for a pass. The tests of other crates that have not moved to `sta_testkit`
-still read the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` themselves.
+still read the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` themselves, and many of them return
+without a word when they are unset. So without `--client` the runner sets both to the group's install too. A test
+that only fits one game must not read them: it names its kind through `sta_testkit`.
 
 ## Running the whole set before a release
 
@@ -54,7 +56,7 @@ so before it starts. It never launches a game either way.
 group, with only that group's variables set
 (cargo's `--config env.NAME=...` form), filtered to the tests whose name contains `install` or that ask for an install under another name
 (`tools/gated_tests.py --files` lists those), and prints per group
-how many tests passed, failed and were skipped, then each skipped test with its reason. After several groups it runs the
+how many tests passed, failed and were skipped (a test that fails counts as one that ran), then each skipped test with its reason. After several groups it runs the
 tests that ran in none of them once more with every install set (some compare games), then lists those that still did
 not run: such a test checks nothing, so give it an install it can run on. The tests write only to temporary folders and never launch a game;
 the installs are read only. `tools/gated.local` holds paths of your machine and is never committed. Before each group
@@ -64,8 +66,7 @@ must not contain a double quote or a backslash; the runner says which line if it
 `CARGO_TARGET_DIR` names, else into this worktree's `target/`. Without the client it takes the wrapper's light slot.
 `tools/run-gated-selftest.sh` checks the runner without building anything.
 
-The filter finds the tests with `install` in their name; a few gated tests lack it and are not run by the runner
-until they are renamed (a follow-up), and an `#[ignore]`d gated test is never run by it. A successful test with a
+An `#[ignore]`d gated test is never run by the runner. A successful test with a
 `SKIP:` line in its captured output counts once as skipped. Cargo errors fail the group even if other test targets passed.
 
 A test that needs an install writes `SKIP: ...` and returns when it cannot run, never `unwrap`s a missing mod or

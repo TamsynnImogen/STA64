@@ -59,7 +59,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
         app.update();
     }
     if app.get_sub_app(bevy::render::RenderApp).is_none() {
-        eprintln!("SKIP {label}: no render app");
+        eprintln!("SKIP: {label}: no render app");
         return;
     }
     if open_dropdown {

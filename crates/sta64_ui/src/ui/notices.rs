@@ -1835,6 +1835,7 @@ mod tests {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         if index.load(&vfs, "stop.odf", 0).is_none() {
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::Sta1Classic, "the installed stop command");
             sta_testkit::skip("no command files in this install (Armada I)");
             return;
         }

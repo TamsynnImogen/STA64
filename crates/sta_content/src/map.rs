@@ -430,6 +430,8 @@ pub type OdfLookup<'a> = dyn FnMut(&str) -> Option<Arc<sta_odf::Odf>> + 'a;
 pub struct Counts {
     /// Became a [`MapObject`].
     pub objects: usize,
+    /// [`MapObject`]s the resource markers make beside their moons: not objects of the BZN, so not in the total.
+    pub companions: usize,
     /// Became a [`Region`].
     pub regions: usize,
     /// Became a [`SceneryPlanet`].
@@ -760,7 +762,7 @@ impl MapDef {
                 _ => skip("not a unit definition; not placed", &mut counts.skipped),
             }
         }
-        counts.objects += companions.len();
+        counts.companions = companions.len();
         map.objects.append(&mut companions);
         for ((odf, why), n) in notes {
             warnings.push(Warning::new(&odf, format!("{}: {n} object(s): {why}", map.name)));
