@@ -345,3 +345,37 @@ fn a_right_click_offers_trade_by_the_units_current_race() {
         assert!(trade(vec![(own, "other"), (market, "other")]), "{profile:?}: another race that trades");
     }
 }
+
+/// The offer follows what the sim takes: a damaged system counts, whole weapons that are only switched off do not, nor
+/// does a system a script disabled for good.
+#[test]
+fn a_yard_is_offered_for_a_damaged_system_but_not_for_one_disabled_for_good() {
+    use crate::command::Subsystem;
+    let fake = sta_content::fake::db();
+    let profile = Profile::Sta2Classic;
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for mut u in fake.units().cloned() {
+        if u.odf == "fx_yard" {
+            u.repair.repair_facility = Some(true);
+        }
+        u.system_hit_points = [Fixed::from_int(100); 5];
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let mut spawn = |odf: &str, x: f32| sim.spawn_def(db.key(odf).unwrap(), PlayerId(0), Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let (ship, yard) = (spawn("fx_cruiser", 2000.0), spawn("fx_yard", 0.0));
+    let offer = |sim: &Sim| context_order(Some(&db), &sim.view(), PlayerId(0), &[ship], yard);
+    let repair = Some(Order::Repair { units: vec![ship], yard: Some(yard) });
+    assert_eq!(offer(&sim), None, "whole");
+    assert!(sim.edit_subsystem_damage(ship, Subsystem::Weapons, Fixed::from_int(5)));
+    assert_eq!(offer(&sim), repair, "damaged");
+    assert!(sim.edit_subsystem_switch(ship, Subsystem::Weapons, false));
+    assert_eq!(offer(&sim), None, "disabled for good");
+    assert!(sim.edit_subsystem_damage(ship, Subsystem::Sensors, Fixed::from_int(5)));
+    assert_eq!(offer(&sim), repair, "another system is damaged");
+}

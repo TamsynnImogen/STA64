@@ -47,6 +47,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
+use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Order, Target, TradeAction};
 use crate::repair::rules::{YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
@@ -149,7 +150,7 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Repair { units, yard: Some(t) } if db.is_some_and(|db| view.unit(*t).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft)) => {
             keep(units, &|db, id| is_repair_ship(db, view, id))
         }
-        Order::Repair { units, yard: Some(_) } => keep(units, &|db, id| can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id)),
+        Order::Repair { units, yard: Some(_) } => keep(units, &|db, id| can_dock_for_repairs(db, view, id) && needs_visible_repairs(db, view, id)),
         Order::Move { units, .. } => units.clone(),
         _ => Vec::new(),
     }
@@ -185,11 +186,19 @@ fn can_dock_for_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool 
     })
 }
 
-fn needs_visible_repairs(view: &WorldView, id: EntityId) -> bool {
+/// What the sim asks before it takes a ship to a yard (`Sim::needs_repair`), read from the view, so that no order is
+/// offered that the sim drops. STA64's own: the original offers no repair by a click on a yard.
+fn needs_visible_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    // A system a script disabled for good is never mended where that is a flag of its own.
+    let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
+    let lost = view.script_reads.systems(id).filter(|_| flagged).map_or(0, |row| row.permanent);
+    let damaged = view.appearance.systems(id).is_some_and(|systems| {
+        systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < s.health[1]) && lost & (1 << n) == 0)
+    });
     view.unit(id).is_some_and(|ship| {
         ship.hull[0] < ship.hull[1]
             || ship.shields.iter().any(|[now, max]| now < max)
-            || ship.flags.contains(UnitFlags::WEAPONS_OFF)
+            || damaged
             || ship.crew.is_some_and(|[now, max]| {
                 max - now >= Fixed::ONE && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= Fixed::ONE)
             })
@@ -366,7 +375,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
                 Some(Vote::Colonize)
             } else if enemy && id != target && is_armed(db, view, id) {
                 Some(Vote::Attack)
-            } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id))
+            } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(db, view, id))
                 || (damaged_friend && id != target && is_repair_ship(db, view, id)) {
                 Some(Vote::Repair)
             } else if trade_station && id != target && is_cargo_ship(db, view, id) {
