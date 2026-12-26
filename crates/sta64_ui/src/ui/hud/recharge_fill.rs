@@ -230,7 +230,7 @@ mod tests {
         });
         let key = db.key("carrier").unwrap();
         let active = sim.spawn_def(key, owner, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let idle = sim.spawn_def(key, owner, Vec3::new(n(50), Fixed::ZERO, Fixed::ZERO), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let idle = sim.spawn_def(key, owner, Vec3 { x: n(50), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.step(&[]);
         let mut feed = HudFeed { view: sim.view(), player: owner, selected: [active].into_iter().collect(), content: Some(db), ..Default::default() };
         assert_eq!([special_fill(&feed, 1), special_fill(&feed, 2)], [None, None]);
