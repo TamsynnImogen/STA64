@@ -60,7 +60,7 @@ fn a_wait_is_measured_against_the_shot_delay_and_may_exceed_it() {
 
 #[test]
 fn the_hooks_cannon_is_measured_against_the_wait_of_its_last_shot() {
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (mut sim, ship, mounts) = cruiser(profile, "cannonimp");
         assert_eq!(wait(&mut sim, ship, mounts, 30), Some((30, 60)), "{profile:?}: before the first shot");
         sim.weapons.set_cannon_progress(ship, 0, 2);
@@ -72,7 +72,4 @@ fn the_hooks_cannon_is_measured_against_the_wait_of_its_last_shot() {
         sim.weapons.set_crew_delay(vec![(ship, Fixed::from_int(3))]);
         assert_eq!(wait(&mut sim, ship, mounts, 30), Some((30, 720)), "{profile:?}: slowed");
     }
-    // The 3.x hook keeps the stock delay getter.
-    let (mut sim, ship, mounts) = cruiser(Profile::Fo3, "cannonimp");
-    assert_eq!(wait(&mut sim, ship, mounts, 30), Some((30, 90)));
 }
