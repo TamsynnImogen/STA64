@@ -766,6 +766,9 @@ impl SkirmishController {
                 // the order, so it is not this. Only this seat's craft have a memo.
                 SimEvent::OrderAbandoned { id } => {
                     self.orders.remove(id);
+                    // A builder's station went with the order. The search for its next site has moved on from the
+                    // point it was sent to.
+                    self.rig_jobs.remove(id);
                 }
                 SimEvent::Rejected { player, seq } if *player == me => {
                     if let Some(s) = self.sent.remove(seq) {

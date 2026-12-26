@@ -814,6 +814,8 @@ impl Sim {
                 let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
+                    // As after a move order: the same site again starts the watch anew.
+                    self.watchdog.remove(*builder);
                 }
                 if ok && self.production.is_deploying(*builder) {
                     // A craft sent to build drops its attack (SIM-36: the
