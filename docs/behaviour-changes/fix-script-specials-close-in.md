@@ -1,4 +1,4 @@
-# PR #0000: A mission script's special weapon order closes in on its target
+# PR #2854: A mission script's special weapon order closes in on its target
 
 Evidence grade: read from the executables, static (the script call is the same in Armada II and Roots, and gives the same command as a player's order). Armada I and Native are unchanged.
 
