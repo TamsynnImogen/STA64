@@ -1,4 +1,4 @@
-# PR #0: Weapon pictures of the selected ship show the weapon's name with its description
+# PR #2886: Weapon pictures of the selected ship show the weapon's name with its description
 
 Fleet Operations 3.x, Fleet Operations 4 and Roots only; the other games have no weapon pictures.
 
