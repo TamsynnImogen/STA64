@@ -1,4 +1,4 @@
-# PR #0: A ship pressed against overlapping stations moves off them
+# PR #2867: A ship pressed against overlapping stations moves off them
 
 Evidence grade: STA64's own steering; not measured in the originals, whose ships slide over stations (read from the executable, static).
 
