@@ -186,6 +186,12 @@ fn a_detonator_craft_is_not_pushed_out_of_the_planet_it_attacks() {
 /// range 100 on `armed`, which also has the controller and the detonator, and a `target`;
 /// every craft has radius 20 and the missile a combat speed below its impulse speed.
 fn missile_sim(profile: Profile, effect: A2Effect, range: i32) -> Sim {
+    missile_sim_in_tree(profile, effect, range, None)
+}
+
+/// [`missile_sim`] in a match with the text tech tree `tree`, with a `carrier` that mounts the detonator weapon as an
+/// ordinary special.
+fn missile_sim_in_tree(profile: Profile, effect: A2Effect, range: i32, tree: Option<&str>) -> Sim {
     let mut det = WeaponDef::new("det", "det", WeaponKind::Beam);
     det.base.special = Some(true);
     det.range = Fixed::from_int(range);
@@ -229,8 +235,16 @@ fn missile_sim(profile: Profile, effect: A2Effect, range: i32) -> Sim {
     world.hull = Fixed::from_int(500);
     let db = ContentDb::builder().profile(profile).features(profile.features())
         .unit(controlled("missile", &["det"])).unit(controlled("armed", &["gun", "det"])).unit(target).unit(world)
-        .unit(braking).unit(controlled("stormer", &["storm", "det"])).unit(field)
+        .unit(braking).unit(controlled("stormer", &["storm", "det"])).unit(field).unit(ship("carrier", &["det"], None))
         .weapon(det).weapon(gun).weapon(storm).build().unwrap();
+    let db = match tree {
+        Some(text) => {
+            let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            db.with_tech_tree(tree)
+        }
+        None => db,
+    };
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
@@ -265,6 +279,31 @@ fn the_missile_controller_fires_when_the_sphere_gap_in_3d_is_below_the_range() {
             assert_eq!(fired_at(&sim.events, missile, target), fires, "{profile:?} height {height}");
             assert_eq!(sim.weapons.attack_of(missile), Some(target), "{profile:?}: the order stays after the shot");
         }
+    }
+}
+
+/// The missile controller does not ask the tech tree for its detonator (read from the executables, static); a
+/// player's order of the same weapon on a craft without the controller does.
+#[test]
+fn the_missile_controller_fires_a_detonator_the_tech_tree_does_not_list() {
+    let fires = |profile, craft: &str, tree| {
+        let mut sim = missile_sim_in_tree(profile, A2Effect::SensorJammer, 100, Some(tree));
+        let caster = spawn(&mut sim, craft, 0, 0);
+        let target = spawn(&mut sim, "target", 1, 60);
+        let order = match craft {
+            "missile" => attack(caster, target),
+            _ => Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+                units: vec![caster], slot: 0, target: Target::Entity(target),
+            }) },
+        };
+        fired_at(&sim.step(&[order]).events, caster, target)
+            || (0..100).any(|_| fired_at(&sim.step(&[]).events, caster, target))
+    };
+    for profile in DETONATING {
+        let (unlisted, listed) = ("target.odf 0\n", "target.odf 0\ndet.odf 0\n");
+        assert!(fires(profile, "missile", unlisted), "{profile:?}: the missile controller");
+        assert!(!fires(profile, "carrier", unlisted), "{profile:?}: a player's order, unlisted");
+        assert!(fires(profile, "carrier", listed), "{profile:?}: a player's order, listed");
     }
 }
 

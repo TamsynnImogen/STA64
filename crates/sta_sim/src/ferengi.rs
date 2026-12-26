@@ -17,7 +17,7 @@
 //!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
-//! - In range it fires its tractor. Whenever it holds a derelict and has no move under way:
+//! - In range it fires its tractor, listed by the tech tree or not ([`Sim::controller_a2_special`]). Whenever it holds a derelict and has no move under way:
 //!   within [`SALVAGE_HOME_REACH`] of home the derelict is gone (stolen), its own hull and crew
 //!   are restored and it stays there; else it sets off home and the computer warns the derelict's
 //!   owner ([`SimEvent::SalvageTowStarted`]). When a way home of the same tow ended elsewhere, it
@@ -508,7 +508,7 @@ impl Sim {
                     continue;
                 };
                 if crate::combat::weapons::flat(pos, at).1 > range
-                    || self.order_a2_special(db, NEUTRAL, id, slot, Target::Entity(wreck)) != Some(true)
+                    || self.controller_a2_special(db, id, slot, Target::Entity(wreck)) != Some(true)
                 {
                     self.set_target(id, Some(at));
                 }
@@ -638,6 +638,11 @@ mod tests {
 
     /// Seat 1 owns the derelict-to-be and a port; the other `seats` own nothing.
     fn scenario_with(profile: Profile, seats: &[u8]) -> (Sim, Arc<ContentDb>, EntityId) {
+        scenario_in_tree(profile, seats, None)
+    }
+
+    /// [`scenario_with`] in a match with the text tech tree `tree`.
+    fn scenario_in_tree(profile: Profile, seats: &[u8], tree: Option<&str>) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut tractor = WeaponDef::new("fixture_tractor", "tractor_bm", WeaponKind::Beam);
         tractor.range = Fixed::from_int(200);
         tractor.a2_special = Some(A2SpecialDef {
@@ -678,18 +683,22 @@ mod tests {
         wreck.crew = Fixed::from_int(20);
         wreck.maximum_crew = Some(wreck.crew);
 
-        let db = Arc::new(
-            ContentDb::builder()
-                .profile(profile)
-                .features(profile.features())
-                .weapon(tractor)
-                .unit(trader)
-                .unit(scavenger)
-                .unit(port)
-                .unit(wreck)
-                .build()
-                .unwrap(),
-        );
+        let mut db = ContentDb::builder()
+            .profile(profile)
+            .features(profile.features())
+            .weapon(tractor)
+            .unit(trader)
+            .unit(scavenger)
+            .unit(port)
+            .unit(wreck)
+            .build()
+            .unwrap();
+        if let Some(text) = tree {
+            let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            db = db.with_tech_tree(tree);
+        }
+        let db = Arc::new(db);
         let mut map = MapDef::empty();
         map.bounds.0.x = Fixed::from_int(-800);
         map.bounds.1.x = Fixed::from_int(800);
@@ -949,6 +958,36 @@ mod tests {
         assert!(crate::combat::weapons::flat(ship.pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH));
         assert_eq!(ship.hull[0], ship.hull[1], "repaired at home");
         assert!(sim.ferengi.actors.get(scav).is_some());
+    }
+
+    /// Whether a scavenger of `owner` beside the derelict has it in tow within ten seconds, in a match with the tech
+    /// tree `tree`. A seat's scavenger is ordered to use its tractor on it, an unowned one acts on its own.
+    fn tows(profile: Profile, owner: PlayerId, tree: &str) -> bool {
+        let (mut sim, db, wreck) = scenario_in_tree(profile, &[1], Some(tree));
+        sim.ferengi.spawn = false;
+        derelict(&mut sim, wreck);
+        assert_eq!(sim.is_derelict(wreck), Some(true));
+        let at = Vec3 { x: Fixed::from_int(150), ..Vec3::ZERO };
+        let scav = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), owner, at, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        if owner.is_player() {
+            let order = crate::command::Order::Special { units: vec![scav], slot: 0, target: Target::Entity(wreck) };
+            sim.step(&[Command { player: owner, seq: 0, kind: CommandKind::Order(order) }]);
+        }
+        (0..10 * TICK_HZ).any(|_| {
+            sim.step(&[]);
+            sim.active_tractor_for(&db, wreck).is_some()
+        })
+    }
+
+    /// The salvage controller does not ask the tech tree for its tractor; a player's order of the same weapon does.
+    #[test]
+    fn an_unowned_scavenger_tows_with_a_tractor_the_tech_tree_does_not_list() {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (unlisted, listed) = ("port.odf 0\n", "port.odf 0\nfixture_tractor.odf 0\n");
+            assert!(tows(profile, NEUTRAL, unlisted), "{profile:?}: unowned");
+            assert!(!tows(profile, PlayerId(1), unlisted), "{profile:?}: a player's order, unlisted");
+            assert!(tows(profile, PlayerId(1), listed), "{profile:?}: a player's order, listed");
+        }
     }
 
     #[test]
