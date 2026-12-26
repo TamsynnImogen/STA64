@@ -69,13 +69,12 @@ impl Sim {
         self.cast_a2_special(db, player, id, slot, target, true)
     }
 
-    /// [`Sim::order_a2_special`] for the order a behaviour controller gives its own craft: it does not ask whether the
-    /// weapon is researched, so a craft uses a weapon the tech tree does not list. The engine asks the tech tree where
-    /// a special is chosen (the buttons, the automatic use, the repair of others), never where a commanded
-    /// special fires, whoever owns the craft (Armada II family; read from the executables and the hooks, static).
-    pub(crate) fn controller_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> Option<bool> {
-        let owner = self.units.get(id)?.owner;
-        self.cast_a2_special(db, owner, id, slot, target, false)
+    /// [`Sim::order_a2_special`] for a special already commanded: a behaviour controller's order to its own craft, a
+    /// mission script's order, or a held order that comes in reach. Whether that asks for the research is the game's
+    /// rule ([`a_commanded_special_asks_research`](crate::specials::rules::a_commanded_special_asks_research)).
+    pub(crate) fn commanded_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let asks = crate::specials::rules::a_commanded_special_asks_research(db.profile());
+        self.cast_a2_special(db, player, id, slot, target, asks)
     }
 
     fn cast_a2_special(

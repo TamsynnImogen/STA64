@@ -291,7 +291,7 @@ impl Sim {
                     continue;
                 };
                 if let Some(slot) = slot && weapon.range > sphere_gap(db, unit, t) {
-                    self.controller_a2_special(db, id, slot, Target::Entity(target));
+                    self.commanded_a2_special(db, owner, id, slot, Target::Entity(target));
                 }
                 continue;
             }

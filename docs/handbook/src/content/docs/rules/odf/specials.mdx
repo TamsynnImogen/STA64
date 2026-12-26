@@ -384,6 +384,12 @@ test, and so does a game with no tech tree. Fleet Operations 3.x also has the
 weapon key `showOnlyIfHasTech`, which hides the button until the technology is
 available.
 
+In the Armada II family the research is asked when a player or a computer player
+chooses the special, not when it fires. A ship that closes in on a target still
+fires when the technology is lost on the way, and a mission script's
+`Special_Attack` fires a mounted weapon that the mission's tech tree does not
+list. Armada I profiles are not checked for this; STA64 asks there each time.
+
 Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
 target keys whether the button shows.

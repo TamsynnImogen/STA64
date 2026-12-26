@@ -102,6 +102,20 @@ pub fn a_special_press_is_a_command(profile: Profile) -> bool {
     }
 }
 
+/// The tech tree is asked where a special is chosen (the buttons, the automatic use, the repair of others), not where a
+/// commanded special fires, whoever owns the craft: the order of a behaviour controller or a mission script, or an
+/// order held until the craft is in reach.
+pub(crate) fn a_commanded_special_asks_research(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => true,
+        // Not compared.
+        Profile::Sta1Classic => true,
+        // Read from the executables and the hooks, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
+}
+
 /// A mission's weapon switch and the hold a cloak has on the weapons are two things: weapons a script
 /// switched off under a cloak stay off when it lifts. Else the end of the cloak switches them on.
 pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {
