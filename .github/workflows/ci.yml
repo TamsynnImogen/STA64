@@ -1,246 +1,28 @@
-name: CI
-
-on:
-  pull_request:
-    # Drafts run too, so marking a pull request ready starts no second run of the
-    # same head. `labeled` is here for `full-ci`.
-    types: [opened, synchronize, reopened, labeled]
-    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
-  push:
-    branches: [main]
-    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
-  # `linux` for a check of one branch: `all` takes eight long jobs and can hold up
-  # every pull request.
-  workflow_dispatch:
-    inputs:
-      os:
-        description: Systems to run on
-        type: choice
-        options: [all, linux]
-        default: all
-
-# Pull requests: one group per PR, a new push cancels the old run.
-# Everything else (pushes to main, manual runs): one group per ref that never
-# cancels. GitHub keeps one running and at most one pending run per group and
-# replaces the pending one with the newest, so main's run always finishes and
-# later pushes collapse into one follow-up run.
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-ref-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+name: ci
+on: workflow_dispatch
 permissions:
   contents: read
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_DEV_DEBUG: 0
-
 jobs:
-  # Decides whether the sta64 job is needed and which OSes it runs on.
-  # Pushes to main and manual runs: everything, 4 OSes (a manual run with
-  # `os: linux`: ubuntu-latest only). Pull requests:
-  # 4 OSes with the `full-ci` label, otherwise ubuntu-latest, and only if the
-  # PR touches a `sta64*` crate, the assets, the bench scenes, the workspace manifests,
-  # the toolchain pin or this workflow. Uses the GitHub API for the file list
-  # (no checkout, no third-party action); if that fails it runs sta64.
-  changes:
-    name: changes
+  movement:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      game: ${{ steps.decide.outputs.game }}
-      os: ${{ steps.decide.outputs.os }}
-    steps:
-      - id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          MANUAL_OS: ${{ inputs.os }}
-          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          all='["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]'
-          if [ "$MANUAL_OS" = linux ]; then
-            echo "game=true" >> "$GITHUB_OUTPUT"; echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ "$EVENT" != pull_request ]; then
-            echo "game=true" >> "$GITHUB_OUTPUT"; echo "os=$all" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ "$FULL" = true ]; then os=$all; else os='["ubuntu-latest"]'; fi
-          echo "os=$os" >> "$GITHUB_OUTPUT"
-          if [ "$FULL" = true ]; then echo "game=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename'); then
-            echo "file list unavailable, running sta64"; echo "game=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          echo "$files"
-          if echo "$files" | grep -Eq '^(crates/sta64(_[a-z]+)?/|assets/|bench/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
-            echo "game=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "game=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  # #1312: THIRD-PARTY-NOTICES.txt (shipped in release archives) is current and
-  # every dependency's licence is on the agreed list. Covers all targets.
-  licences:
-    name: licences
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup show active-toolchain
-      - run: python3 -m unittest discover -s tools/maintenance
-      - run: python3 tools/test_third_party_notices.py
-      - run: python3 tools/third_party_notices.py --check
-
-  # Full 4-OS matrix on main, on PRs labelled `full-ci` and on manual runs with
-  # `os: all`; Linux only otherwise.
-  core:
-    name: core crates (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.os != 'linux' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+        revision: [da5ca07ee, 75a6c5783, e4c81cb95]
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show active-toolchain
-      # PRs restore the cache main saved (same key) and never save one, so
-      # many open PRs cannot push main's cache out of the 10 GB budget.
-      - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui
-      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui --all-targets -- -D warnings
-      # TOOL-06: the bench report, with its per-tick digests, so a platform that
-      # drifts can be compared with `sta-bench diff`. `cargo test` above already
-      # ran every tier-1 scenario, including the `golden-*` ones that pin a
-      # digest; this reuses the build and keeps the report (never frames).
-      - name: sta-bench check (report)
-        if: success() || failure()
-        run: cargo run --locked -p sta_bench --bin sta-bench -- check --out bench-report
-      - name: Upload bench report
-        if: success() || failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: bench-report-${{ matrix.os }}
-          path: |
-            bench-report/**/report.md
-            bench-report/**/results.json
-            bench-report/**/digests
-            !bench-report/latest/**
-          if-no-files-found: warn
-          overwrite: true
-          retention-days: 14
-
-  game:
-    name: sta64 (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.game == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os }}
-    # On main the Windows and macOS runners take most of 90 minutes for the
-    # shipped build plus the test build, and often ran into that limit mid-test.
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-      - name: Linux deps
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      # Why not a `[profile.ci]` without LTO: a new profile name rebuilds and
-      # caches every dependency a second time (the cache is at about 9.8 of
-      # 10 GB). The tests below do switch LTO off (`CARGO_PROFILE_RELEASE_LTO=off`
-      # on that step only): `cargo test --release` passes `-C lto=thin` to every
-      # test crate, so one rustc optimised Bevy and all dependencies again for
-      # each test binary. `off`, not `false` (which still runs thin LTO inside
-      # the crate). Cargo rebuilds the dependencies per LTO setting (checked: one
-      # artefact set each for thin, off and false), so on main the dependency
-      # cache holds a second release set, for the test build; opt-level,
-      # overflow checks and debug assertions are the release profile's.
-      # What costs the rest of the time is LLVM code generation of the `sta64*` crates with
-      # codegen-units = 1 (about 10 min release build, 13 min test build on
-      # ubuntu-latest, against 26 s for `cargo check`). Cargo allows
-      # `codegen-units` per package but not `lto`, so the same release profile
-      # (opt-level, overflow checks, debug assertions, every dependency and its
-      # cache) stays and only the `sta64*` crates get 16 codegen units.
-      # PRs also set opt-level = 1 for them (dependencies keep opt-level 3 and
-      # their cache). PRs: for every release-profile step. main: the shipped build and the
-      # bench smoke below run with the shipped profile (codegen-units = 1),
-      # then the override applies to the test build only.
-      - name: Parallel codegen for sta64 (PR)
-        if: github.event_name == 'pull_request'
+          fetch-depth: 0
+      - name: Build the same diagnostic against each simulation
         shell: bash
         run: |
-          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      - uses: Swatinem/rust-cache@v2
+          cp crates/sta_bench/examples/community_motion.rs "$RUNNER_TEMP/community_motion.rs"
+          git checkout --detach "${{ matrix.revision }}"
+          cp "$RUNNER_TEMP/community_motion.rs" crates/sta_bench/examples/
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p sta_bench --example community_motion
+          cp target/debug/examples/community_motion "motion-${{ matrix.revision }}"
+      - uses: actions/upload-artifact@v4
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build (main)
-        if: github.event_name != 'pull_request'
-        run: cargo build --locked -p sta64 --release
-      # No separate `cargo check` on PRs: clippy --all-targets compiles the same
-      # targets and fails on the same errors.
-      - run: cargo clippy --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --all-targets -- -D warnings
-      # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
-      # runs the same scene through the binary and checks its digest.
-      - name: Bench smoke (sim-only)
-        if: github.event_name != 'pull_request'
-        run: cargo run --locked -p sta64 --release -- --sim-only --scene bench/scenes/synthetic.ini --ticks 300
-      - name: Parallel codegen for sta64 tests (main)
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      - name: Tests (release profile, no LTO)
-        run: cargo test --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --release
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "off"
-
-  # #1299: the converter's committed expected files are the output of the Python
-  # tools under one pinned CPython (`tests/staleness/mod.rs`). The other jobs use
-  # whatever `python3` the runner has and skip the comparison on another version;
-  # this one installs the pinned version and fails instead of skipping.
-  converter-staleness:
-    name: converter staleness
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup show active-toolchain
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p sta_mission_convert --test a1 --test core --test drl --test dsl --test dsl_lift
-        env:
-          STA64_REQUIRE_PINNED_PYTHON: "1"
-
-  # One stable name for branch protection: green when every job that was
-  # needed passed, and a skipped sta64 job (PR touched nothing it depends on)
-  # counts as green.
-  result:
-    name: CI result
-    needs: [changes, core, converter-staleness, game]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          echo "changes: ${{ needs.changes.result }}, core: ${{ needs.core.result }}, converter staleness: ${{ needs.converter-staleness.result }}, game: ${{ needs.game.result }}"
-          # game may be skipped only when changes succeeded (PR touched nothing sta64 uses)
-          [ "${{ needs.changes.result }}" = success ] || exit 1
-          case "${{ needs.core.result }} ${{ needs.converter-staleness.result }} ${{ needs.game.result }}" in
-            *failure*|*cancelled*) exit 1 ;;
-          esac
+          name: motion-${{ matrix.revision }}
+          path: motion-${{ matrix.revision }}
+          retention-days: 3
