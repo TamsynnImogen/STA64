@@ -2454,7 +2454,8 @@ fn a_scripts_next_special_order_ends_the_course_to_the_old_target() {
             sim.step(&[order(Target::Entity(far))]);
             sim.step(&[]);
             assert!(sim.scripted.a1_special_pending(caster) && sim.units.get(caster).unwrap().target.is_some(), "{profile:?}: closing in");
-            sim.step(&[order(if refused { Target::Entity(friend) } else { Target::None })]);
+            let out = sim.step(&[order(if refused { Target::Entity(friend) } else { Target::None })]);
+            assert!(!jams(&out, caster), "{profile:?}, refused {refused}: no shot");
             assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}, refused {refused}: dropped");
             assert_eq!(sim.units.get(caster).unwrap().target, None, "{profile:?}, refused {refused}: the course ends");
         }
