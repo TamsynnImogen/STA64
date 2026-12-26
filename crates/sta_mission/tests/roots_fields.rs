@@ -8,7 +8,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_mission::api::MissionConfig;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::{CommandKind, Edit, WormholeEdit};
-use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{Sim, WorldSource};
 
 struct Scene {
