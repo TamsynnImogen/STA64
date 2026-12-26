@@ -2324,7 +2324,7 @@ fn jammer_in_tree(profile: Profile, tree: &str) -> Sim {
         .build().unwrap().with_tech_tree(tree))
 }
 
-fn jams(out: &crate::StepOutput, caster: EntityId) -> bool {
+fn jams(out: &crate::TickOutput, caster: EntityId) -> bool {
     out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == caster))
 }
 
