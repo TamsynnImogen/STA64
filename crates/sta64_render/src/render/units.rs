@@ -292,6 +292,9 @@ const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
 /// The view-spawned units `sync_units` updates in place.
 type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
 
+/// The damage state of a unit the scene placed itself.
+type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+
 /// Give `e` this state: written only where it differs from what it `has`.
 fn follow<T: Component<Mutability = bevy::ecs::component::Mutable> + PartialEq>(commands: &mut Commands, e: Entity, has: Option<Mut<T>>, now: T) {
     match has {
@@ -316,7 +319,7 @@ pub fn sync_units(
     mut map: ResMut<SimEntities>,
     existing: Query<(Entity, &SimEntity), Without<FromView>>,
     mut live: Query<LiveUnits, With<FromView>>,
-    mut placed: Query<(Option<&mut HullShare>, Option<&mut SystemsOff>, Option<&mut CrewState>), Without<FromView>>,
+    mut placed: Query<PlacedUnits, Without<FromView>>,
     mut seen: Local<Option<SeenKey>>,
     content: Option<Res<ContentRes>>,
     fog: Option<Res<crate::render::fog::FogState>>,
