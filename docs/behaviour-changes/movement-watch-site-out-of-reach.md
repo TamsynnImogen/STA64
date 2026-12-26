@@ -1,4 +1,4 @@
-# PR #0: A builder gives up a site out of reach at once
+# PR #2893: A builder gives up a site out of reach at once
 
 Evidence grade: STA64's own rule; how the originals end a building order that cannot be carried out was not read or measured.
 

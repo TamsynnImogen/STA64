@@ -1,4 +1,4 @@
-# A builder gives up a site out of reach at once (PR #0)
+# A builder gives up a site out of reach at once (PR #2893)
 
 ## To check
 
