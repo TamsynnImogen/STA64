@@ -774,12 +774,30 @@ mod tests {
     fn a_trader_leaves_over_an_edge_with_room_for_it() {
         for edge in (100..=450).step_by(50) {
             for (authored, held) in [(false, false), (true, false), (false, true), (true, true)] {
-                leaves_over_a_free_edge(edge, authored, held);
+                let at = leaves(edge, authored, held, &[]);
+                // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
+                // ship has left 150 before its goal.
+                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
             }
         }
     }
 
-    fn leaves_over_a_free_edge(edge: i32, authored: bool, held: bool) {
+    /// Rocks on the map's edge cover the way out: the trader has left where it stops beside them, with and without a
+    /// dock of the station's own model.
+    #[test]
+    fn a_trader_leaves_beside_the_rocks_that_cover_its_way_out() {
+        let rocks = sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
+            shape: sta_content::RegionShape::Sphere { centre: Vec3 { z: Fixed::from_int(-900), ..Vec3::ZERO }, radius: Fixed::from_int(200) },
+        };
+        for authored in [false, true] {
+            let at = leaves(600, authored, false, std::slice::from_ref(&rocks));
+            assert!(at.z < Fixed::from_int(-500) && at.z > Fixed::from_int(-700), "own dock {authored}: the trader left from {:?}", at.to_f32());
+        }
+    }
+
+    /// Where a visiting trader has left a station `edge` from the map's edge.
+    fn leaves(edge: i32, authored: bool, held: bool, regions: &[sta_content::Region]) -> Vec3 {
         let (mut sim, db, _) = scenario();
         let mut content = ContentDb::builder().profile(db.profile()).features(db.features().clone());
         for weapon in db.weapons() {
@@ -799,6 +817,7 @@ mod tests {
         sim.content = Some(Arc::new(content.build().unwrap()));
         let port = sim.units.iter().find(|u| Some(u.def) == db.key("port")).unwrap().id;
         sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(edge - 800);
+        sim.regions.extend_from_slice(regions);
         let trader = |sim: &Sim| sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id);
         let mut visited = false;
         for _ in 0..(120 * TICK_HZ) {
@@ -808,10 +827,7 @@ mod tests {
             visited |= sim.economy.stock_of(PlayerId(1)).get(1).is_some_and(|&amount| amount > Fixed::ZERO);
             if visited && !sim.economy.trading(id) {
                 let at = sim.units.get(id).unwrap().pos;
-                // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
-                // ship has left 150 before its goal.
-                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
-                return;
+                return at;
             }
         }
         panic!("{edge} from the edge, own dock {authored}, held {held}: visited {visited}, trader at {:?}", trader(&sim).map(|id| sim.units.get(id).unwrap().pos.to_f32()));

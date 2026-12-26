@@ -103,6 +103,8 @@ pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
     pub confinement: &'a crate::boundary::state::Confinement,
+    /// The solids ships were steered round this tick.
+    pub obstacles: &'a [crate::avoid::Obstacle],
     pub tick: u64,
     /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
     pub paused: &'a [EntityId],
@@ -756,7 +758,10 @@ impl Economy {
                 phase: None,
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
-            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
+            // A goal that a solid covers, such as rocks on the map's edge, is reached where steering ends beside it.
+            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored)
+                && !crate::avoid::stopped_beside_solid_over(Some(db), step.obstacles, ship, Some(station.id), goal)
+            {
                 set_target(units, id, Some(goal));
                 return;
             }
