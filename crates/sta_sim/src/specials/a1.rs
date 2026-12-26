@@ -798,6 +798,12 @@ impl Specials {
             || self.a2_held(id, crate::command::Subsystem::Shields, now)
     }
 
+    /// Whether a timed effect has the shield generator disabled ([`Self::shields_held`] without the hold of a Fleet
+    /// Operations cloak, which records the points: [`crate::repair::downed_shields`]).
+    pub(crate) fn shields_disabled(&self, id: EntityId, now: Tick) -> bool {
+        self.a1.holds.get(id).is_some_and(|h| h.shields > now) || self.timed_disable(id, crate::command::Subsystem::Shields, now)
+    }
+
     pub(crate) fn is_gemini(&self, id: EntityId) -> bool {
         self.a1.holds.get(id).is_some_and(|h| h.clone_until != 0)
     }

@@ -91,6 +91,16 @@ impl NebulaShields {
         row.left = None;
     }
 
+    /// The points remembered for the return, over all facings.
+    pub(crate) fn recorded(&self, id: EntityId) -> Option<Fixed> {
+        self.rows.get(&id).map(|r| r.entry.iter().fold(Fixed::ZERO, |sum, p| sum + *p))
+    }
+
+    /// The last tick the generator's off-timer runs, which every tick inside starts again.
+    pub(crate) fn off_until(&self, id: EntityId, now: Tick) -> Option<Tick> {
+        self.rows.get(&id).map(|r| r.left.map_or(now, |left| left.saturating_sub(1)) + OFF_TIME)
+    }
+
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         if self.rows.is_empty() {
             return;
@@ -127,7 +137,7 @@ impl NebulaShields {
 
 /// The generator's short off-time after a craft leaves a shield-disabling kind or its stock cloak's decloak ends
 /// (read from the executable, static: the off-timer is raised to at least one second).
-const OFF_TIME: Tick = TICK_HZ as Tick;
+pub(crate) const OFF_TIME: Tick = TICK_HZ as Tick;
 
 /// The whole wait from leaving to the return, in ticks. After the shield delay: the off-time plus the craft's
 /// `shieldDelay`, none at all for a delay of zero (measured on stock Armada II 1.1, #1775; an absent key is zero
@@ -342,6 +352,11 @@ impl Sim {
                 continue;
             }
             self.nebula_shields.remove_entity(id);
+            // A wait of zero returns the shields while the off-timer still runs: the retreat test reads it.
+            let off_until = left.saturating_sub(1) + off;
+            if after_shield_delay && tick < off_until {
+                self.downed_shields.returned(id, tick, off_until);
+            }
             // The record returns whatever the generator does now, or is dropped.
             if let Some(u) = self.units.get_mut(id).filter(|_| (after_shield_delay || on) && !derelict) {
                 let pools = if u.shields.directional { 4 } else { 1 };

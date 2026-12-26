@@ -411,19 +411,13 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: not hit yet");
     // Shields shot away while the generator is off do not count.
     sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
-    // The record is saved and hashed. (The test's stand-in effect names no weapon, so a snapshot refuses it.)
-    if !sim.specials.a2_held(ship, Subsystem::Shields, sim.clock) {
-        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
-        assert_eq!((loaded.digest(), loaded.downed_shields.rows()), (sim.digest(), sim.downed_shields.rows()));
-        sim = loaded;
-    }
     stamp_hit(&mut sim, ship);
     sim.step(&[]);
     sim.repairs().yard_of(ship).is_some()
 }
 
 #[test]
-fn a_disabled_generator_sends_the_craft_off_only_without_shields_and_one_lost_to_damage_changes_nothing() {
+fn a_generator_disabled_without_a_record_sends_the_craft_off_and_one_lost_to_damage_changes_nothing() {
     let switch_off = |sim: &mut Sim, id| {
         assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(id, Subsystem::Shields, false)));
     };
@@ -450,10 +444,11 @@ fn a_disabled_generator_sends_the_craft_off_only_without_shields_and_one_lost_to
         assert!(downed(profile, 200, flagged), "{profile:?}: disabled without a record");
         // The usual measure: the shields shot away in stock Armada II, the whole hull under the hooks.
         assert_eq!(downed(profile, 200, destroy), profile == Profile::Sta2Classic, "{profile:?}: destroyed");
-        assert!(!downed(profile, 1, switch_off), "{profile:?}: a script, one point left: compared in points");
-        assert!(!downed(profile, 1, effect), "{profile:?}: an effect, one point left");
-        assert!(downed(profile, 0, effect), "{profile:?}: an effect, no shields left");
-        assert!(downed(profile, 0, switch_off), "{profile:?}: a script, no shields left");
+        // Neither records the shield points (the causes that do: `downed_shields_tests`).
+        for shields in [200, 0] {
+            assert!(downed(profile, shields, switch_off), "{profile:?}: a script, {shields} points left");
+            assert!(downed(profile, shields, effect), "{profile:?}: an effect, {shields} points left");
+        }
     }
 }
 
@@ -482,17 +477,18 @@ fn a_malformed_record_of_downed_shields_is_refused() {
         let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
         (sim.snapshot(), db, ids)
     };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
-    let one = Fixed::ONE;
+    let with = |bytes: &[u8], rows: Vec<super::downed_shields::DownedShieldRow>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
+    let row = |id, points| (id, points, u64::MAX, 0);
+    let (one, long) = (Fixed::ONE, 10 * u64::from(TICK_HZ));
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
-        assert!(Sim::from_snapshot(&with(&bytes, vec![(a, one), (b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
-        for bad in [vec![(b, one), (a, one)], vec![(a, one), (a, one)], vec![(a, -one)], vec![(EntityId(999), one)]] {
+        assert!(Sim::from_snapshot(&with(&bytes, vec![row(a, one), row(b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
+        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, one, 0, long)]] {
             assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
         }
     }
     let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
-    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
+    assert_eq!(chain::corrupt(&with(&bytes, vec![row(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
 }
 
 /// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with

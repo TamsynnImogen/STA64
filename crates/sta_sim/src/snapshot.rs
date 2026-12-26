@@ -1867,7 +1867,7 @@ impl Sim {
             (Vec::new(), rest)
         };
         // Appended in the development format: the shield points of craft whose shield generator is off.
-        let (downed_shields, rest): (Vec<(EntityId, Fixed)>, _) = if format > PRE_DEV_FORMAT {
+        let (downed_shields, rest): (Vec<crate::repair::downed_shields::DownedShieldRow>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
@@ -2471,7 +2471,7 @@ impl Sim {
             .ok_or_else(|| corrupt("gone effect objects"))?;
         sim.over_stations = crate::avoid::over_stations::OverStations::from_rows(over_stations, &sim.units)
             .ok_or_else(|| corrupt("craft over stations"))?;
-        sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
+        sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units, sim.clock)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
