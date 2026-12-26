@@ -89,7 +89,7 @@
 //!
 //! Nothing is stored. Each tick, before SIM-21's steering, every moving craft
 //! whose straight leg to its goal passes a solid within its contact distance
-//! (other than one the target lies inside, whose edge SIM-21 flies to), or
+//! (other than one the target lies inside and the craft rests against, whose edge SIM-21 flies to), or
 //! touches a nebula dearer than open space that the goal does not lie in
 //! (whatever the goal's own nebula costs: a goal in one nebula does not open
 //! the others, #1502), is given an aim point: the farthest
@@ -1173,16 +1173,15 @@ impl Sim {
                 .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost }));
         }
         let blocked = solids.iter().any(|s| {
-            // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
-            // flies to its edge. A box never is. A shield outline is only while the craft rests
-            // against it: its contact region is not convex, so a craft clear of it may have no
-            // straight way to the edge point its target is pushed to.
+            // A solid the target lies in (as SIM-21 sees it) is left to SIM-21, which flies to its edge,
+            // while the craft rests against it. A box never is. A craft clear of it plans its way to the
+            // edge point the target is pushed to: SIM-21 goes round one solid at a time, so where others
+            // lean against this one it would fly to and fro before them.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {
                     Shape::Solid(Solid::Box { .. }) => true,
-                    Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
-                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance),
+                    Shape::Ellipse(_) | Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
                 }
         }) || nebulae.blocks(p, goal, body, default_cost, cloaked) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);

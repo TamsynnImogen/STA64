@@ -538,6 +538,30 @@ fn an_enclosed_goal_stops_at_the_nearest_reachable_point() {
     assert!(u.pos.z < Fixed::from_int(3000));
 }
 
+/// A goal inside one field of a closed ring, on its inner side: the edge the craft is sent to lies within
+/// the ring, and no way leads there. The planner takes it to the nearest place outside, where the order
+/// ends. Left to steering, which looks at one field at a time, it flew to and fro before the ring until
+/// the stuck-order watch ended the order.
+#[test]
+fn a_goal_inside_a_field_of_a_closed_ring_ends_at_the_nearest_reachable_point() {
+    let ring = || RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect::<Vec<Region>>();
+    let goal = v(0, 2250);
+    for (name, db) in [("native", content(None)), ("smooth", smooth_content(120))] {
+        for start in [v(0, 0), v(300, 0), v(-1200, 400), v(1600, 2600), v(-1500, 1500)] {
+            let mut sim = sim_with(ring(), db.clone());
+            let ship = put(&mut sim, "fx_cruiser", start);
+            go(&mut sim, ship, goal);
+            let (mut blocked, mut ticks) = (0, 0);
+            while sim.unit(ship).unwrap().target.is_some() && ticks < 6000 {
+                blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+                ticks += 1;
+            }
+            let end = sim.unit(ship).unwrap();
+            assert!(end.target.is_none() && blocked == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as blocked {blocked}", start.to_f32(), end.pos.to_f32());
+        }
+    }
+}
+
 /// A ring of fields round the goal with one entrance the ship fits through with little to spare:
 /// it is found wherever it lies against the planner's cells. (Where no cell centre lay in it, the
 /// goal counted as walled in and the ship stopped outside.)
