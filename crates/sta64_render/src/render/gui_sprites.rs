@@ -146,12 +146,17 @@ pub(crate) fn in_sweep(u: f32, v: f32, f: f32) -> bool {
 
 /// A face's RGBA8 pixels (`w` by `h`) multiplied in display values by `k` inside the recharge sweep of fraction
 /// `f` and by half of `k` outside it.
-pub(crate) fn sweep_composite(rgba: &mut [u8], w: u32, h: u32, k: [f32; 3], f: f32) {
-    let half = k.map(|c| c * 0.5);
+fn sweep_composite(rgba: &mut [u8], w: u32, h: u32, k: [f32; 3], f: f32) {
+    two_colour_sweep(rgba, w, h, k, k.map(|c| c * 0.5), f);
+}
+
+/// A face's pixels multiplied in display values by `inside` within the sweep of fraction `f` ([`in_sweep`]) and by
+/// `outside` elsewhere.
+pub(crate) fn two_colour_sweep(rgba: &mut [u8], w: u32, h: u32, inside: [f32; 3], outside: [f32; 3], f: f32) {
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
         let (x, y) = ((i as u32 % w.max(1)) as f32, (i as u32 / w.max(1)) as f32);
-        let inside = in_sweep((x + 0.5) / w as f32, (y + 0.5) / h.max(1) as f32, f);
-        display_multiply(px, if inside { k } else { half });
+        let within = in_sweep((x + 0.5) / w as f32, (y + 0.5) / h.max(1) as f32, f);
+        display_multiply(px, if within { inside } else { outside });
     }
 }
 
@@ -181,6 +186,44 @@ fn cpu_page(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Opti
     found
 }
 
+/// The pixels of one sprite on the CPU (RGBA8, `w` by `h`), colour key applied.
+#[derive(Clone)]
+pub(crate) struct Face {
+    pub pixels: Vec<u8>,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Face {
+    /// The face of `sprite`, `None` where its picture cannot be read on the CPU.
+    pub(crate) fn of(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
+        let page = cpu_page(sprite, vfs, cache)?;
+        Face::cut(&page, crop(sprite, UVec2::new(page.width, page.height))?)
+    }
+
+    fn cut(page: &sta_assets::Rgba, rect: Rect) -> Option<Face> {
+        let (x0, y0) = (rect.min.x.round() as u32, rect.min.y.round() as u32);
+        let (w, h) = ((rect.width().round() as u32).max(1), (rect.height().round() as u32).max(1));
+        if x0 + w > page.width || y0 + h > page.height {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in y0..y0 + h {
+            let row = ((y * page.width + x0) * 4) as usize;
+            pixels.extend_from_slice(&page.pixels[row..row + (w * 4) as usize]);
+        }
+        Some(Face { pixels, w, h })
+    }
+}
+
+/// A picture of its own from a face's pixels.
+pub(crate) fn face_image(pixels: Vec<u8>, w: u32, h: u32, sampling: GuiImageSampling) -> Image {
+    let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+    let mut image = Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+    image.sampler = sampling.sampler();
+    image
+}
+
 /// The recharge composite of a button's art at fraction `f` and factors `k`, rebuilt only when one of them or the
 /// art changes. `None` where the art cannot be read on the CPU (the face then draws whole).
 #[allow(clippy::too_many_arguments)]
@@ -205,26 +248,9 @@ fn recharge_art(
         let rect = crop(sprite, UVec2::new(page.width, page.height))?;
         Some((page, rect))
     })?;
-    let (x0, y0) = (rect.min.x.round() as u32, rect.min.y.round() as u32);
-    let (w, h) = ((rect.width().round() as u32).max(1), (rect.height().round() as u32).max(1));
-    if x0 + w > page.width || y0 + h > page.height {
-        return None;
-    }
-    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-    for y in y0..y0 + h {
-        let row = ((y * page.width + x0) * 4) as usize;
-        pixels.extend_from_slice(&page.pixels[row..row + (w * 4) as usize]);
-    }
+    let Face { mut pixels, w, h } = Face::cut(&page, rect)?;
     sweep_composite(&mut pixels, w, h, k, f);
-    let mut image = Image::new(
-        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = GuiImageSampling::Nearest.sampler();
-    let handle = images.add(image);
+    let handle = images.add(face_image(pixels, w, h, GuiImageSampling::Nearest));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
     Some((handle, rect))
