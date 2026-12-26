@@ -578,8 +578,9 @@ fn apply_surfaces(
         if let Some(b) = &atmo
             && let Some(mut m) = body.shell.as_ref().and_then(|h| materials.get_mut(h))
         {
+            // Its blend stays as `spawn` chose it: the surface writes alpha 1 itself, and over a ground the Stock look
+            // draws the shell's own texture again, whose clouds must blend.
             set_surface(&mut m, b);
-            m.alpha = AlphaMode::Opaque;
             drift = b.recipe.drift;
         }
         body.applied = Some((ground.is_some(), atmo.is_some(), drift));
@@ -2066,6 +2067,31 @@ mod tests {
         }
         assert!(outward > 0 && inward == 0, "inward {inward}, outward {outward}");
         const { assert!(super::CITY_RADIUS > 1.0) };
+    }
+
+    /// A cloud shell over a ground takes its recipe surface and keeps blending, so that the Stock look, switched to
+    /// later, draws its clouds over the ground; a shell alone stays opaque.
+    #[test]
+    fn a_recipe_surface_leaves_the_shells_blend_alone() {
+        use bevy::ecs::system::RunSystemOnce;
+        use super::PlanetMaterial;
+        for (ground, blend) in [("rock", AlphaMode::Blend), ("", AlphaMode::Opaque)] {
+            let mut w = World::new();
+            w.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
+            let mut surfaces = crate::render::surfaces::Surfaces::default();
+            surfaces.insert_ready("clouds");
+            w.insert_resource(surfaces);
+            w.init_resource::<Assets<PlanetMaterial>>();
+            let shell = w.resource_mut::<Assets<PlanetMaterial>>().add(PlanetMaterial {
+                params: super::base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None,
+                bump: None, light: None, emission: None, specular: None, alpha: blend,
+            });
+            w.spawn(super::PlanetBody { materials: vec![shell.clone()], ground: vec![], shell: Some(shell.clone()), ground_name: ground.into(), atmo_name: "clouds".into(), applied: None, radius: 1.0 });
+            w.run_system_once(super::apply_surfaces).unwrap();
+            let m = w.resource::<Assets<PlanetMaterial>>().get(&shell).unwrap();
+            assert_eq!(m.params.mode.x, 3.0, "the shell took the recipe surface");
+            assert_eq!(m.alpha, blend, "ground {ground:?}");
+        }
     }
 
     // ---- STA64_groundAlphaGlow: which hemispheres may glow ----
