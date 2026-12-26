@@ -808,8 +808,9 @@ mod tests {
             visited |= sim.economy.stock_of(PlayerId(1)).get(1).is_some_and(|&amount| amount > Fixed::ZERO);
             if visited && !sim.economy.trading(id) {
                 let at = sim.units.get(id).unwrap().pos;
-                // The map's edge is at 800; without a dock of the station's own model a ship has left 150 before its goal.
-                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(600), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
+                // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
+                // ship has left 150 before its goal.
+                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
                 return;
             }
         }
