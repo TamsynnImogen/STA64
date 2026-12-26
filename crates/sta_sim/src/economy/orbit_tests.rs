@@ -737,28 +737,34 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
 }
 
 /// A yard on the circle a freighter flies round its moon: loaded, it does not stop at the yard for ever, wherever on the
-/// circle the yard stands and in whatever direction the dock lies.
+/// circle the yard stands and in whatever direction the dock lies. Nor at a small yard between two of its pursuit points, or
+/// at one outside the circle where a freighter that turns wide flies to.
 #[test]
 fn a_freighter_leaves_a_moon_with_a_yard_on_its_circle() {
     use sta_content::Profile;
-    let sides = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+    // Percent of the range.
+    let round = [(0, 100), (71, 71), (100, 0), (71, -71), (0, -100), (-71, -71), (-100, 0), (-71, 71)];
+    let between = [(38, 92), (92, 38), (92, -38), (38, -92), (-38, -92), (-92, -38), (-92, 38), (-38, 92)];
+    let outside = round.map(|(x, z)| (x * 14 / 10, z * 14 / 10));
+    let every = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+    let mut cases = every.map(|profile| (profile, 100, 25, round)).to_vec();
+    cases.extend([(Profile::Sta2Classic, 20, 25, between), (Profile::Sta2Classic, 100, 140, outside)]);
     let mut stuck = Vec::new();
-    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+    for (profile, size, too_close, places) in cases {
         let mut yard = sta_content::UnitDef::new("yard", "shipyard");
-        (yard.radius, yard.hull) = (Fixed::from_int(100), Fixed::from_int(500));
+        (yard.radius, yard.hull) = (Fixed::from_int(size), Fixed::from_int(500));
         let mut port = sta_content::UnitDef::new("refinery", "mining");
         (port.radius, port.hull) = (Fixed::from_int(110), Fixed::from_int(500));
         port.dock = Some(sta_content::def::LaunchPoint {
             offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
             dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
         });
-        let builder = orbit_builder(Some(profile), RANGE, Some(25)).unit(yard).unit(port);
-        for (yard, dock) in sides.into_iter().flat_map(|y| [(0, 1), (1, 0), (0, -1), (-1, 0)].map(|d| (y, d))) {
+        let builder = orbit_builder(Some(profile), RANGE, Some(too_close)).unit(yard).unit(port);
+        for (yard, dock) in places.into_iter().flat_map(|y| [(0, 1), (1, 0), (0, -1), (-1, 0)].map(|d| (y, d))) {
             let mut sim = orbit_content(builder.clone());
             let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
             spawn(&mut sim, "refinery", PlayerId(0), v(1200 * dock.0, 1200 * dock.1));
-            let at = if yard.0 * yard.1 == 0 { RANGE } else { RANGE * 7 / 10 };
-            spawn(&mut sim, "yard", PlayerId(0), v(at * yard.0, at * yard.1));
+            spawn(&mut sim, "yard", PlayerId(0), v(RANGE * yard.0 / 100, RANGE * yard.1 / 100));
             let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * dock.0 + 300, 1200 * dock.1 + 300));
             assert!(mine(&mut sim, 0, miner, moon));
             let mut trips = 0;
@@ -766,7 +772,7 @@ fn a_freighter_leaves_a_moon_with_a_yard_on_its_circle() {
                 trips += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::MinerPhase { phase: MinerPhase::Unloading, .. })).count();
                 if trips == 3 { break; }
             }
-            if trips < 3 { stuck.push((profile, yard, dock, trips)); }
+            if trips < 3 { stuck.push((profile, size, too_close, yard, dock, trips)); }
         }
     }
     assert!(stuck.is_empty(), "{stuck:?}");
