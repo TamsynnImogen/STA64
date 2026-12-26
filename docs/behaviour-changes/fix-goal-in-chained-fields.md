@@ -1,4 +1,4 @@
-# PR #0000: A ship sent into one of several touching asteroid fields finds its way
+# PR #2850: A ship sent into one of several touching asteroid fields finds its way
 
 Evidence grade: STA64's own rule, not measured.
 
