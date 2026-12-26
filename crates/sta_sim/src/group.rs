@@ -1629,9 +1629,12 @@ impl Sim {
             }
             let Some(u) = self.units.get(m.entity) else { continue };
             // One that has moved on to its next, queued order keeps it: its course no longer holds that
-            // order. Its target is by the leader's new one, or far from here though the craft is close.
+            // order. Its target is by the leader's new one, or far from here though the craft is close;
+            // one just past `near` but close to the craft is still a point on its way here.
             let close = |at: Vec3| formation_move::within_xz(at, g.destination, near);
-            let moved_on = u.target.is_some_and(|t| next.is_some_and(|n| formation_move::within_xz(t, n, near)) || close(u.pos) && !close(t));
+            let moved_on = u.target.is_some_and(|t| {
+                next.is_some_and(|n| formation_move::within_xz(t, n, near)) || close(u.pos) && !close(t) && !formation_move::within_xz(t, u.pos, near)
+            });
             if moved_on || u.target.is_none() && close(u.pos) {
                 continue;
             }
