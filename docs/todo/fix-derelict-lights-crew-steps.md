@@ -1,4 +1,4 @@
-# Running lights go out on derelicts; crew damage appears step by step (PR #0000)
+# Running lights go out on derelicts; crew damage appears step by step (PR #2891)
 
 ## Needs your check
 

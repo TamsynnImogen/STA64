@@ -1,4 +1,4 @@
-# PR #0000: Running lights go out on derelicts; crew damage appears step by step
+# PR #2891: Running lights go out on derelicts; crew damage appears step by step
 
 Evidence grade: measured in Armada I and Fleet Operations 4, read from the executable (static) elsewhere; per row below.
 
