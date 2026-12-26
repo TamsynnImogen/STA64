@@ -164,7 +164,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
 /// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
-pub const PROTOCOL_VERSION: u16 = 118;
+/// 119 sends the rules of a refused joiner by section: `RulesOutline` is appended and `RulesRequest`
+/// names the section wanted.
+pub const PROTOCOL_VERSION: u16 = 119;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -188,8 +190,9 @@ pub const MAX_RACE_BYTES: usize = 32;
 pub const MAX_MAP_NAME_BYTES: usize = 128;
 /// Rule entries in one [`RulesPart`].
 pub const MAX_RULE_ENTRIES_PER_PART: usize = 256;
-/// Parts of one peer's rule list. A measured FO selection needs 83 parts.
-/// Keep the diagnostic list bounded to 24,576 entries per pending joiner.
+/// Sections of one peer's rule list ([`rules_outline`]); content has a few dozen.
+pub const MAX_RULE_SECTIONS: usize = 256;
+/// Parts of the one section a peer sends: at most 24,576 entries are held per pending joiner.
 pub const MAX_RULE_PARTS: u16 = 96;
 /// Rule keys (`RTS_CFG.h:cfgPLANET_DEWARP_RADIUS_MULTIPLIER`). Longer keys
 /// are refused by [`wire_entries`]; CON-35 keeps its keys within this.
@@ -287,9 +290,10 @@ pub enum Message {
     Welcome(Welcome),
     /// Host to joiner: not accepted, and why. The connection closes.
     Refuse(Refusal),
-    /// Host to joiner after a rules digest mismatch: send your rule entries.
-    RulesRequest,
-    /// Joiner to host: one part of its rule entries.
+    /// Host to joiner after a rules digest mismatch: send the outline of your rules (`None`), then the
+    /// entries of the first section that differs (`Some`, its name).
+    RulesRequest(Option<String>),
+    /// Joiner to host: one part of the entries of the section asked for.
     Rules(RulesPart),
     /// Host to all, in the lobby: map, options, seats.
     Lobby(LobbyState),
@@ -363,6 +367,8 @@ pub enum Message {
     /// Protocol 4: referee to all: its sim digest for one turn boundary, sent
     /// for every turn. Peers compare it as they compare a seat's.
     Reference(TickDigest),
+    /// Protocol 119: joiner to host, the answer to [`Message::RulesRequest`] without a section.
+    RulesOutline(Vec<RuleSection>),
 }
 
 /// Who may send a message, and to whom (docs/NET.md, section 9).
@@ -484,7 +490,16 @@ pub struct RuleDiff {
     pub joiner: Option<String>,
 }
 
-/// Part `part` of `parts` of a peer's rule entries, as [`wire_entries`]
+/// One section of a rule list: the entries whose keys start with `name`, which is a key up to and
+/// including its first `:` (the whole key when it has none). Sorted keys keep a section together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleSection {
+    pub name: String,
+    /// Over the section's entries as [`wire_entries`] renders them.
+    pub digest: u64,
+}
+
+/// Part `part` of `parts` of one section of a peer's rule entries, as [`wire_entries`]
 /// renders them, sorted by key across all parts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RulesPart {
@@ -1311,7 +1326,18 @@ impl Message {
                 }
                 _ => Ok(()),
             },
-            Message::RulesRequest | Message::CatchUpDone | Message::Leave(_) => Ok(()),
+            Message::CatchUpDone | Message::Leave(_) => Ok(()),
+            Message::RulesRequest(section) => section.as_deref().map_or(Ok(()), |s| short(s, MAX_RULE_KEY_BYTES, "rule section")),
+            Message::RulesOutline(sections) => {
+                few(sections, MAX_RULE_SECTIONS, "too many rule sections")?;
+                for s in sections {
+                    short(&s.name, MAX_RULE_KEY_BYTES, "rule section")?;
+                }
+                if sections.windows(2).any(|w| w[0].name.as_bytes() >= w[1].name.as_bytes()) {
+                    return Err(ProtoError::Invalid("rule sections not ascending"));
+                }
+                Ok(())
+            }
             Message::Rules(p) => rules_part(p),
             Message::Lobby(l) => {
                 if !l.options.valid_start_stock() {
@@ -1401,7 +1427,7 @@ impl Message {
         match self {
             Message::Welcome(_)
             | Message::Refuse(_)
-            | Message::RulesRequest
+            | Message::RulesRequest(_)
             | Message::Lobby(_)
             | Message::Start(_)
             | Message::Resume { .. }
@@ -1418,6 +1444,7 @@ impl Message {
             Message::Hello(_)
             | Message::RefereeHello(_)
             | Message::Rules(_)
+            | Message::RulesOutline(_)
             | Message::SeatChoice(_)
             | Message::Request(_)
             | Message::DropVote(_)
@@ -1638,26 +1665,62 @@ impl RulesIdentity for sta_content::ContentDigest {
     }
 }
 
-/// The host's verdict on a joiner's rules (D10), given the joiner's digest
-/// from its `Hello` and, when that differs, its entry list as the
-/// [`RulesAssembler`] returned it. `None`: the rules agree. Otherwise
-/// [`Refusal::RulesDiffer`] with the first differing key and both values,
-/// or [`Refusal::RulesUnlisted`] when the digests differ but no entry does.
-/// `joiner_entries` is only read when the digests differ.
-pub fn rules_refusal(
-    host: &dyn RulesIdentity,
-    joiner_digest: RulesDigest,
-    joiner_entries: &[RuleEntry],
-) -> Result<Option<Refusal>, ProtoError> {
-    if host.digest() == joiner_digest {
-        return Ok(None);
-    }
-    let ours = wire_entries(&host.entries())?;
-    let theirs = wire_entries(joiner_entries)?;
-    Ok(Some(match first_difference(&ours, &theirs) {
+/// The section of a key: [`RuleSection::name`].
+fn section_of(key: &str) -> &str {
+    key.find(':').map_or(key, |i| &key[..=i])
+}
+
+/// The sections of a peer's rules with their digests, in key order: what [`Message::RulesOutline`]
+/// carries. Sending every entry would take a large mod longer than the relay's byte rate and the
+/// host's patience allow; the outline fits one frame and names the one section worth sending.
+pub fn rules_outline(rules: &dyn RulesIdentity) -> Result<Vec<RuleSection>, ProtoError> {
+    let wire = wire_entries(&rules.entries())?;
+    let sections: Vec<RuleSection> = wire
+        .chunk_by(|a, b| section_of(&a.key) == section_of(&b.key))
+        .map(|entries| {
+            // Lengths first, so that no two lists run together to the same bytes.
+            let mut bytes = Vec::new();
+            for text in entries.iter().flat_map(|e| [&e.key, &e.value]) {
+                bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(text.as_bytes());
+            }
+            RuleSection { name: section_of(&entries[0].key).to_owned(), digest: fnv1a64(&bytes) }
+        })
+        .collect();
+    few(&sections, MAX_RULE_SECTIONS, "too many rule sections")?;
+    Ok(sections)
+}
+
+/// The first section, in key order, on which the host's rules and a joiner's outline differ, or that
+/// one of them lacks. `None`: every section agrees.
+pub fn differing_section(host: &dyn RulesIdentity, joiner: &[RuleSection]) -> Result<Option<String>, ProtoError> {
+    let ours = rules_outline(host)?;
+    let at = ours.iter().zip(joiner).take_while(|(a, b)| a == b).count();
+    let names = [ours.get(at), joiner.get(at)];
+    Ok(names.into_iter().flatten().map(|s| &s.name).min().cloned())
+}
+
+/// The entries of one section, as they travel; empty when the rules lack it.
+fn section_entries(rules: &dyn RulesIdentity, section: &str) -> Result<Vec<RuleEntry>, ProtoError> {
+    let mut entries = rules.entries();
+    entries.retain(|e| section_of(&e.key) == section);
+    wire_entries(&entries)
+}
+
+/// The joiner's answer to a request for `section`.
+pub fn section_parts(rules: &dyn RulesIdentity, section: &str) -> Result<Vec<RulesPart>, ProtoError> {
+    rules_parts(&section_entries(rules, section)?)
+}
+
+/// The host's verdict on a joiner whose rules digest differs (D10), given the joiner's entries of the
+/// first differing section as the [`RulesAssembler`] returned them: [`Refusal::RulesDiffer`] with the
+/// first differing key and both values, or [`Refusal::RulesUnlisted`] when no entry differs.
+pub fn rules_refusal(host: &dyn RulesIdentity, section: &str, joiner_entries: &[RuleEntry]) -> Result<Refusal, ProtoError> {
+    let ours = section_entries(host, section)?;
+    Ok(match first_difference(&ours, joiner_entries) {
         Some(diff) => Refusal::RulesDiffer(diff),
         None => Refusal::RulesUnlisted,
-    }))
+    })
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -1807,6 +1870,7 @@ pub fn map_digest(map: &MapDef) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lockstep::compare_rules;
     use sta_core::{EntityId, Vec3};
     use sta_sim::command::{Edit, Order};
 
@@ -2156,7 +2220,9 @@ mod tests {
                 host: PlayerId(0),
                 rejoin_token: u64::MAX,
             }),
-            Message::RulesRequest,
+            Message::RulesRequest(None),
+            Message::RulesRequest(Some("unit:".into())),
+            Message::RulesOutline(vec![RuleSection { name: "unit:".into(), digest: 7 }]),
             Message::Rules(RulesPart {
                 part: 0,
                 parts: 1,
@@ -2440,7 +2506,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 118);
+        assert_eq!(PROTOCOL_VERSION, 119);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2450,7 +2516,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x364a_7efd_f7a7_dcdb;
+    const GOLDEN: u64 = 0xdab5_f5ff_d576_bfb5;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2473,6 +2539,7 @@ mod tests {
         assert_eq!(tag(find(|m| matches!(m, Message::RefereeHello(_)))), 29);
         assert_eq!(tag(find(|m| matches!(m, Message::RefereeSeated { .. }))), 30);
         assert_eq!(tag(find(|m| matches!(m, Message::Reference(_)))), 31);
+        assert_eq!(tag(find(|m| matches!(m, Message::RulesOutline(_)))), 32);
         for (expected, order) in [
             (18, Order::Transport { units: vec![EntityId(4)], target: EntityId(9), attack: false }),
             (19, Order::Recrew { units: vec![EntityId(4)], on: None }),
@@ -3296,34 +3363,79 @@ mod tests {
         let enhanced = digest_of(&[("RTS_CFG.h:A", "3"), ("unit:x", "hull=1")]);
         assert_eq!(RulesIdentity::digest(&classic).0, classic.sha256());
         assert_ne!(RulesIdentity::digest(&classic), RulesIdentity::digest(&enhanced));
-        assert_eq!(rules_refusal(&classic, RulesIdentity::digest(&classic), &[]).unwrap(), None);
         assert_eq!(
-            rules_refusal(&classic, RulesIdentity::digest(&enhanced), &RulesIdentity::entries(&enhanced)).unwrap(),
-            Some(Refusal::RulesDiffer(RuleDiff {
+            compare_rules(&classic, &enhanced).unwrap(),
+            Refusal::RulesDiffer(RuleDiff {
                 key: "RTS_CFG.h:A".into(),
                 host: Some("1".into()),
                 joiner: Some("3".into())
-            }))
+            })
         );
         // A joiner whose list leaves out what its digest covers.
         assert_eq!(
-            rules_refusal(&classic, RulesIdentity::digest(&enhanced), &RulesIdentity::entries(&classic)).unwrap(),
-            Some(Refusal::RulesUnlisted)
+            compare_rules(&classic, &classic).unwrap(),
+            Refusal::RulesUnlisted
         );
     }
 
+    /// A list of `entries` rules in three sections, the last of them with `last` as its last value.
+    fn large_list(entries: usize, last: &str) -> sta_content::ContentDigest {
+        let sections = ["geometry", "unit", "weapon"];
+        let per = entries / sections.len();
+        let mut v = Vec::new();
+        for s in sections {
+            for i in 0..per {
+                let value = if s == "weapon" && i + 1 == per { last } else { "a value of an ordinary length, some fifty bytes" };
+                v.push(sta_content::digest::DigestEntry::new(format!("{s}:an_ordinary_fixture_name_{i:06}"), value));
+            }
+        }
+        sta_content::ContentDigest::from_entries(v)
+    }
+
     #[test]
-    fn large_rule_lists_still_name_a_difference_in_the_last_frame() {
-        let mut joiner: Vec<_> = (0..21_007)
-            .map(|i| e(&format!("unit:fixture{i:05}"), "101"))
-            .collect();
-        let host = joiner.clone();
-        joiner.last_mut().unwrap().value = "102".into();
-        assert_eq!(rules_parts(&joiner).unwrap().len(), 83);
-        let diff = send_and_compare(&host, &joiner).unwrap();
-        assert_eq!(diff.key, "unit:fixture21006");
-        assert_eq!(diff.host.as_deref(), Some("101"));
-        assert_eq!(diff.joiner.as_deref(), Some("102"));
+    fn a_large_mod_names_a_difference_in_its_last_rule_without_sending_the_rest() {
+        let (host, joiner) = (large_list(60_000, "1"), large_list(60_000, "2"));
+        let entries = RulesIdentity::entries(&joiner);
+        assert!(entries.len() > MAX_RULE_ENTRIES_PER_PART * usize::from(MAX_RULE_PARTS), "more than fits one list");
+        let outline = Message::RulesOutline(rules_outline(&joiner).unwrap());
+        assert!(encode(&outline).unwrap().len() < 100, "three sections");
+        let Message::RulesOutline(outline) = decode(&encode(&outline).unwrap()).unwrap() else { unreachable!() };
+        let section = differing_section(&host, &outline).unwrap().unwrap();
+        assert_eq!(section, "weapon:");
+        let parts = section_parts(&joiner, &section).unwrap();
+        assert_eq!(parts.iter().map(|p| p.entries.len()).sum::<usize>(), 20_000);
+        let Refusal::RulesDiffer(diff) = compare_rules(&host, &joiner).unwrap() else { panic!() };
+        assert_eq!(diff.key, "weapon:an_ordinary_fixture_name_019999");
+        assert_eq!((diff.host.as_deref(), diff.joiner.as_deref()), (Some("1"), Some("2")));
+    }
+
+    #[test]
+    fn a_section_only_one_side_has_is_the_one_asked_for() {
+        let both = digest_of(&[("a", "1"), ("a-b:x", "1"), ("a:x", "1"), ("unit:x", "1")]);
+        let names: Vec<_> = rules_outline(&both).unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["a", "a-b:", "a:", "unit:"], "a key without a colon is a section of its own");
+        let less = digest_of(&[("a", "1"), ("a:x", "1"), ("unit:x", "1")]);
+        for (host, joiner, side) in [(&both, &less, "host"), (&less, &both, "joiner")] {
+            assert_eq!(differing_section(host, &rules_outline(joiner).unwrap()).unwrap().as_deref(), Some("a-b:"), "{side}");
+            let Refusal::RulesDiffer(d) = compare_rules(host, joiner).unwrap() else { panic!() };
+            assert_eq!(d.key, "a-b:x");
+            assert_eq!((d.host.is_some(), d.joiner.is_some()), (side == "host", side == "joiner"));
+        }
+        assert_eq!(differing_section(&both, &rules_outline(&both).unwrap()).unwrap(), None);
+        // The end of a list counts too.
+        assert_eq!(differing_section(&both, &[]).unwrap().as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_rules_outline_is_bounded_and_sorted() {
+        let section = |i: usize| RuleSection { name: format!("{i:04}:"), digest: 0 };
+        let of = |n: usize| Message::RulesOutline((0..n).map(section).collect());
+        assert!(of(MAX_RULE_SECTIONS).validate().is_ok());
+        assert!(of(MAX_RULE_SECTIONS + 1).validate().is_err());
+        assert!(Message::RulesOutline(vec![section(1), section(1)]).validate().is_err());
+        let long = "k".repeat(MAX_RULE_KEY_BYTES + 1);
+        assert!(Message::RulesOutline(vec![RuleSection { name: long.clone(), digest: 0 }]).validate().is_err());
+        assert!(Message::RulesRequest(Some(long)).validate().is_err());
     }
 
     /// The whole D10 flow: the joiner's list split into parts, sent,
