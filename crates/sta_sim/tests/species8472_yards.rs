@@ -1,10 +1,8 @@
 //! Install-gated Species 8472 mobile-yard and Fluidic Gate regressions.
 //!
-//! Set `STA64_TEST_8472_YARDS_INSTALL` to an Armada II install. The active mod
-//! defaults to `STA2 Classic`; the install's tech tree is omitted from this
+//! Runs on the stock second game (`STA64_TEST_A2_STOCK_INSTALL`). The install's tech tree is omitted from this
 //! fixture so the authored yard build lists can be exercised directly.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, MapObject, OdfIndex};
@@ -13,18 +11,14 @@ use sta_sim::command::{Command, CommandKind, Edit, MissionSwitch, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::world::EntityKind;
 use sta_sim::{Sim, SimEvent, WorldSource};
-use sta_vfs::Vfs;
+use sta_testkit::Kind;
 
 fn n(value: i32) -> Fixed {
     Fixed::from_int(value)
 }
 
 fn installed_db() -> Option<Arc<ContentDb>> {
-    let root = std::env::var("STA64_TEST_8472_YARDS_INSTALL").ok()?;
-    let active_mod = std::env::var("STA64_TEST_A2_MOD").unwrap_or_else(|_| "STA2 Classic".into());
-    let active_mod = (!active_mod.is_empty()).then_some(active_mod);
-    let vfs = Vfs::mount_install(Path::new(&root), active_mod.as_deref())
-        .unwrap_or_else(|e| panic!("STA64_TEST_8472_YARDS_INSTALL {root:?}: {e}"));
+    let vfs = sta_testkit::install_with_mod(Kind::StockSecond)?.mount().expect("the install mounts");
     let (index, _) = OdfIndex::build(&vfs);
     let (loaded, _) = ContentDb::load(&vfs, &index).expect("load installed ODF content");
 
@@ -104,10 +98,7 @@ fn fund_biomatter(sim: &mut Sim) {
 
 #[test]
 fn installed_8472_mothership_remains_a_mobile_producing_station() {
-    let Some(db) = installed_db() else {
-        eprintln!("STA64_TEST_8472_YARDS_INSTALL unset: 8472 yard regressions skipped");
-        return;
-    };
+    let Some(db) = installed_db() else { return };
     let mut sim = Sim::from_setup(&setup(
         db.clone(),
         &[(
@@ -189,10 +180,7 @@ fn installed_8472_mothership_remains_a_mobile_producing_station() {
 
 #[test]
 fn installed_fluidic_gate_builds_through_its_3d_aperture() {
-    let Some(db) = installed_db() else {
-        eprintln!("STA64_TEST_8472_YARDS_INSTALL unset: 8472 yard regressions skipped");
-        return;
-    };
+    let Some(db) = installed_db() else { return };
     let gate_at = Vec3 {
         x: n(500),
         y: n(25),
