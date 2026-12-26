@@ -488,8 +488,10 @@ With a longer `TRANSPORTER_DELAY` they can return between two pulses. With a
 `shieldDelay` of zero, also that of a craft whose ODF chain never sets it, the
 points are back at once. With a `shieldRate` of zero and a `shieldDelay` above
 zero they never come back by themselves. The timings and the returned
-points are measured on stock Armada II. Native follows the same rules, with a
-`shieldDelay` of three seconds where none is set.
+points are measured on stock Armada II. Native follows the same rules with a
+`shieldDelay` of three seconds where none is set, but a yard does not shorten
+its countdown, and a hit at zero starts it again only with the
+`shield_zero_hold` [feature](../../native-features/).
 
 Armada I has one health pool instead of shields. Inside a region with
 `disableShields` it reads zero, and on the first tick outside it is back at

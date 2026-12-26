@@ -66,8 +66,8 @@
 //!   holding-beam parties run the stock rule, which gives a craft nothing (S). A derelict
 //!   taken without a fight gets neither.
 //! - The carrier stops when `(crew - max) / maxCrew <= crewRedStatus` after a
-//!   pulse (M); its shields go to 0 at the first pulse and return in full in one
-//!   step a fixed time after the last (M); the target's recharge delay is set to 3.0 s on every
+//!   pulse (M); its shields go to 0 at the first pulse and return as
+//!   [`crate::nebula::shields`] says; the target's recharge delay is set to 3.0 s on every
 //!   pulse (M).
 //!
 //! **Content seam (SIM-69).** The numbers come from content: the header's
@@ -76,8 +76,7 @@
 //! race's `boardingStrength`, `canCommandeer` and `canBeCommandeered` (through
 //! `Rules::race_boarding`). Absent keys take the documented defaults of
 //! `sta_content`. All of them are in the content digest when set. The
-//! executable constants (crew floor 9, the 1.5 defence factor, the carrier's
-//! 3.3 s shield return) and the race `crewRedStatus` stay as before.
+//! executable constants (crew floor 9, the 1.5 defence factor) and the race `crewRedStatus` stay as before.
 
 use std::collections::BTreeMap;
 

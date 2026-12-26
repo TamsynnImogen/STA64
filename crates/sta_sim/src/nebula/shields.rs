@@ -76,7 +76,8 @@ pub struct NebulaShieldsRec {
 }
 
 impl NebulaShields {
-    const VERSION: u8 = 1;
+    /// Version 1 had other rows; without any it is the same record.
+    const VERSION: u8 = 2;
 
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
@@ -113,6 +114,11 @@ impl NebulaShields {
         self.rows.get(&id).is_some_and(|r| r.points.is_some() || r.offline)
     }
 
+    /// Whether the generator of `id` is off since a cause.
+    pub(crate) fn generator_off(&self, id: EntityId) -> bool {
+        self.rows.get(&id).is_some_and(|r| r.offline)
+    }
+
     /// The last tick the generator's disable timer runs.
     pub(crate) fn off_until(&self, id: EntityId) -> Option<Tick> {
         self.rows.get(&id).map(|r| r.off_until)
@@ -145,7 +151,7 @@ impl NebulaShields {
     /// Ascending craft that exist; pools in `0..=1_000_000_000` units; no timer longer than [`OFF_TIME`] after `tick`.
     pub(crate) fn from_rec(rec: NebulaShieldsRec, tick: Tick, exists: impl Fn(EntityId) -> bool) -> Option<NebulaShields> {
         const LIMIT: i64 = 1_000_000_000i64 << 32;
-        if rec.version != Self::VERSION || !rec.rows.windows(2).all(|w| w[0].0 < w[1].0) {
+        if rec.version != Self::VERSION && !(rec.version == 1 && rec.rows.is_empty()) || !rec.rows.windows(2).all(|w| w[0].0 < w[1].0) {
             return None;
         }
         let ok = rec.rows.iter().all(|(id, points, _, off_until, _)| {

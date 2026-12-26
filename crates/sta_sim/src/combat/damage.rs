@@ -155,7 +155,8 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
         let hull_too = Regeneration::of(db.profile()) == Regeneration::HullAndShields;
-        if hull_too && (held.contains(&true) || transports.shields_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
+        if hull_too && (held.contains(&true) || transports.shields_held(u.id))
+            && (returns.generator_off(u.id) || !shield_delay_counts(u, db, switches, subsystems, specials, tick)) {
             // The wait is a countdown that stands still while the shields cannot regenerate: an
             // end tick pushed on by one for every such tick.
             for pool in (0..pools).filter(|&p| held[p]) {

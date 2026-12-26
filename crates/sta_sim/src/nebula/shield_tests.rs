@@ -310,6 +310,24 @@ fn a_hit_at_zero_during_the_return_restarts_the_wait() {
     }
 }
 
+/// With the points back and the generator still off, as a replacement may start, the wait after a hit on empty shields
+/// begins only once the generator is on.
+#[test]
+fn a_hit_while_only_the_generator_is_off_waits_for_the_generator() {
+    let second = u64::from(sta_core::TICK_HZ);
+    for profile in A2_FAMILY {
+        let mut s = sim_with(Vec::new(), super::tests::content_with_delay(false, Some(profile), Some(Fixed::from_int(2))));
+        let id = put(&mut s, "fx_cruiser", 1, v(FAR, 1000));
+        run(&mut s, 1);
+        let off_until = s.clock + second;
+        s.nebula_shields.hand_over(id, None, Some(off_until), s.clock);
+        s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+        hit(&mut s, id, 1);
+        let (wait, _) = until_back(&mut s, id, 4 * second).expect("the shields recharge again");
+        assert!(wait.abs_diff(3 * second) <= 2, "{profile:?}: {wait}");
+    }
+}
+
 /// The countdown stands still while the craft may not repair (read from the executables, static).
 #[test]
 fn the_wait_stands_still_while_the_craft_may_not_repair() {
