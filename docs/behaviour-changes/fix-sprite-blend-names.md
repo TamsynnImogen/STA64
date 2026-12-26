@@ -1,4 +1,4 @@
-# PR #0: Additive sprites and particles show their full colour
+# PR #2895: Additive sprites and particles show their full colour
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
