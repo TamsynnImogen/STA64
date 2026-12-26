@@ -142,21 +142,46 @@ its lighting material, as in the original engine:
   the alpha is ignored and the mesh draws whole. To make holes in a hull, use
   `alphathreshold`; to dim an additive part, darken its texture.
 
-### Light on additive and blended parts
+### Light on a SOD model
 
-In the Stock look an `additive`, `alpha`, `atmosphere` or `translucent` group is
-lit by its lighting material like the rest of the model, as in the original
-engine: it gets darker as it turns away from the map's lights, and a `diffuse`
-colour tints it. A glow that must keep its colour from every side needs a
-lighting material of model 0 (constant): it draws the texture times `diffuse`,
-with no light and no ambient. The Remaster look draws `additive` groups without
+In the Stock look every game profile lights a face group from its lighting
+material, as the original engines do. The colour drawn is the texture times
+
+    map ambient + material ambient + diffuse x the light that falls on the face
+
+cut off at 1 per channel. Three things follow for a modder:
+
+- The two ambient colours are added. A material with an `ambient` of its own
+  stays visible on the side away from every light, also on a map without
+  ambient light; with a bright one the hull looks flat. Leave `ambient` black
+  for a hull that goes dark on its far side.
+- A team group (`team*` material) shown in the team colour uses neither the
+  `ambient` nor the `diffuse` of its material: its far side shows the map's
+  ambient light alone, and the team colour colours the light. With team colours
+  off it is an ordinary group. The `team_Bglow*` materials are an exception
+  STA64 makes: they keep their own colours under the team colour.
+- A lighting material of model 0 (constant) draws the texture times `diffuse`
+  from every side, with no light and no ambient; a team group of model 0 is flat
+  in the team colour.
+
+A hull drawn with a bump map takes no ambient light at all in the Armada II
+family (see [Hull customisation](../hulls/#sod-bump-maps)).
+
+A SOD holds no normals. They are worked out from the faces, over all face groups
+of a mesh, so two groups that share the vertices of an edge are smooth across it.
+Split the vertices for a hard edge.
+
+An `additive`, `alpha`, `atmosphere` or `translucent` group is lit in the same
+way: it gets darker as it turns away from the map's lights. A glow that must keep
+its colour from every side needs a lighting material of model 0. The Remaster look draws `additive` groups without
 light, and there their texture's alpha scales them.
 
 An `.m3d` model's groups are not covered by this rule yet: its `additive` groups
 draw without light and their texture's alpha scales them.
 
-Checked against stock Armada II and Roots; for Armada I and Fleet Operations the
-rule is read from the executables.
+Checked against Armada I, stock Armada II, Fleet Operations 4 and Roots (the
+light on additive and blended groups against stock Armada II and Roots only); the
+rest, Fleet Operations 3 included, is read from the executables.
 
 ### Sprites and particles on a model
 

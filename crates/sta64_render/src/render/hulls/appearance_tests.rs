@@ -494,24 +494,29 @@ fn params_of(app: &App, part: Entity) -> HullParams {
 }
 
 #[test]
-fn armada_one_install_adds_the_scene_ambient_and_others_multiply_it() {
-    for (profile, switch) in [(sta_content::Profile::Sta1Classic, 2.0), (sta_content::Profile::Sta2Classic, 1.0)] {
+fn every_install_carries_the_scenes_and_the_materials_ambient() {
+    for profile in sta_content::Profile::ALL {
         let (mut app, part) = specular_app();
         app.insert_resource(content_of(profile));
+        app.insert_resource(GlobalAmbientLight { color: Color::srgb(0.3, 0.2, 0.1), brightness: 250.0, ..default() });
+        app.world_mut().spawn((DirectionalLight::default(), GlobalTransform::default(), crate::shared::match_markers::MapLightSource(true)));
         app.update();
-        assert_eq!(params_of(&app, part).mamb.w, switch, "{profile:?}");
+        let p = params_of(&app, part);
+        assert!((p.amb.truncate() - Vec3::new(0.3, 0.2, 0.1)).abs().max_element() < 1e-5, "{profile:?}");
+        assert_eq!((p.mamb, p.nmod.z), (Vec4::new(0.5, 0.5, 0.5, 1.0), 0.0), "{profile:?}");
     }
 }
 
-/// A scene with no map sets the ambient light to white for Bevy's renderer: under the Armada I rule
-/// (added to the material's ambient) that is no scene ambient, so it takes none; a map view keeps its
-/// own ambient, and other profiles keep reading the colour as before.
+/// A scene with no map sets the ambient light to white for Bevy's renderer: that is no scene ambient (added to the
+/// material's it would draw every hull flat), so it takes none; a map view keeps its own ambient.
 #[test]
-fn a_scene_without_a_map_takes_no_ambient_under_the_armada_one_rule() {
+fn a_scene_without_a_map_takes_no_ambient() {
     let cases = [
         (sta_content::Profile::Sta1Classic, false, Vec3::ZERO),
         (sta_content::Profile::Sta1Classic, true, Vec3::ONE),
-        (sta_content::Profile::Sta2Classic, false, Vec3::ONE),
+        (sta_content::Profile::Sta2Classic, false, Vec3::ZERO),
+        (sta_content::Profile::Sta2Classic, true, Vec3::ONE),
+        (sta_content::Profile::Fo4, false, Vec3::ZERO),
     ];
     for (profile, map_view, want) in cases {
         let (mut app, part) = specular_app();
@@ -575,17 +580,16 @@ fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
     use crate::shared::settings::Settings;
     use crate::render::stock::hulls::StockLight;
     let own = StockLight { ambient: [0.1, 0.2, 0.3], diffuse: [0.4, 0.5, 0.6], specular: [0.0; 3], power: 1.0, model: 1 };
-    let shown = StockLight { ambient: [0.2; 3], diffuse: [1.0; 3], ..own };
     for (profile, hides) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo3, false), (sta_content::Profile::Sta2Classic, false)] {
         let (mut app, part) = specular_app();
-        app.world_mut().entity_mut(part).insert(HullPart { stock: Some(shown), own: Some(own), team: true, team_face: true, ..default() });
+        app.world_mut().entity_mut(part).insert(HullPart { stock: Some(own), team: true, team_face: true, ..default() });
         app.insert_resource(content_of(profile));
         app.init_resource::<Settings>();
         let look = |app: &App| {
             let p = params_of(app, part);
             (p.mdif.truncate(), p.mamb.truncate(), p.tint.w)
         };
-        let team = (Vec3::ONE, Vec3::splat(0.2), 1.0);
+        let team = (Vec3::ONE, Vec3::ZERO, 1.0);
         app.update();
         assert_eq!(look(&app), if hides { (Vec3::from(own.diffuse), Vec3::from(own.ambient), 0.0) } else { team }, "{profile:?}");
         app.world_mut().resource_mut::<Settings>().team_colors = true;

@@ -182,12 +182,8 @@ pub struct HullPart {
     pub mesh_glow: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,
-    /// A `team*` group's lighting material as authored, lit in place of `stock` while team colours are off
-    /// (`render/team_colour_option.rs`).
-    pub own: Option<crate::render::stock::hulls::StockLight>,
-    /// The group is a team face the original draws with the team colour in place of its material's
-    /// colours (a `team*` material, the Borg glow family left out). Only the Armada I Stock look reads it
-    /// (`render/stock/hulls.rs`).
+    /// The Stock look draws the group in the team colour and in none of its material's own colours
+    /// (`render/stock/hulls.rs`): a `team*` material, the Borg glow family left out.
     pub team_face: bool,
     /// The group takes the owner's team colour (a `team*` material, the self-lit glow family included): out of sight
     /// its team colour is scaled by the ghost team factor ([`HullView::ghost_team`]).
@@ -214,10 +210,7 @@ impl HullPart {
 impl HullPart {
     /// The part with team colours off: its team group is a plain group in its own material.
     fn without_team(self) -> HullPart {
-        if !self.team {
-            return self;
-        }
-        HullPart { stock: self.own.or(self.stock), team_face: false, team: false, ..self }
+        HullPart { team_face: false, team: false, ..self }
     }
 }
 
@@ -250,9 +243,9 @@ pub struct HullParams {
     /// x 1 with a map; y one texel (u, v); z the depth bias; w how much of the Key a shadow takes.
     pub shp: Vec4,
     /// Stock profile (RND-24): the SOD lighting material (`mamb.w` 1 draws the group the
-    /// stock way, 2 the Armada I stock way (scene ambient added to the material's, the sum
-    /// clamped to 1), 0 as Refit's look does).
+    /// stock way, 0 as Refit's look does).
     pub mamb: Vec4,
+    /// Its diffuse colour; w 1 on a team face, whose diffuse colour is the team colour (`tint`).
     pub mdif: Vec4,
     pub mspc: Vec4,
     /// Specular and emissive maps (RND-38, `mapped.rs`): x 1 with a specular map, y 1 with an
@@ -265,7 +258,8 @@ pub struct HullParams {
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
     /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it; y the
-    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha).
+    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha); z 1 on a part with relief that
+    /// takes the lights alone, no ambient.
     pub nmod: Vec4,
     /// A faded unit's part ([`fade`]): its bounding box in its own space, which the cloak's ripple runs over
     /// (`fx/stock_cloak.rs`): xyz the corner with the lowest coordinates, w 1 once the box is known.
@@ -412,10 +406,8 @@ pub struct HullView {
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
     pub(crate) ambient: Vec3,
-    /// An Armada I install (`Sta1Classic`): the Stock look follows the Armada I lighting rules:
-    /// scene ambient added to the material's (`mamb.w` 2), and no specular highlight from the
-    /// SOD lighting material (its values are read and kept). Armada II and Fleet Operations
-    /// are not changed by this.
+    /// An Armada I install (`Sta1Classic`): more map lights, no mesh glow and no bump-map rules (its engine has
+    /// neither).
     pub(crate) armada_one: bool,
     /// The shared nebula light buffer every hull material binds (`stock/nebula_light.rs`).
     pub(crate) nebula_buffer: Handle<ShaderBuffer>,
@@ -619,11 +611,11 @@ fn update_view(
     sdvec[0].w = stock_count as f32;
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
     // A scene with no map (the front-end menu, the viewer, a bench scene) sets the ambient light as a
-    // knob for Bevy's renderer (plain white), which is no scene ambient. Under the Armada I rule the
-    // ambient is added to the material's, so such a scene takes none (stated default: zero, the
-    // material's own ambient and the scene's lights alone). A map view's lights carry `MapLightSource`.
+    // knob for Bevy's renderer (plain white), which is no scene ambient: added to the material's it would draw every
+    // hull flat and full bright. Such a scene takes none, so its hulls show the material's own ambient and the scene's
+    // lights. A map view's lights carry `MapLightSource`.
     let has_map = sun.iter().any(|(_, _, s)| s.is_some());
-    let amb = ambient.filter(|_| !armada_one || has_map).map_or(Vec3::ZERO, |a| {
+    let amb = ambient.filter(|_| has_map).map_or(Vec3::ZERO, |a| {
         let c = a.color.to_srgba();
         Vec3::new(c.red, c.green, c.blue)
     });
@@ -706,7 +698,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         ..default()
     };
     if view.stock {
-        crate::render::stock::hulls::apply_material(&mut params, m, part, view.armada_one);
+        crate::render::stock::hulls::apply_material(&mut params, part, view.armada_one);
         params.nmod.y = part.drawn_blend(m).code();
     }
     let mapped = crate::render::mapped::MapSwitches::startup();
@@ -1990,6 +1982,10 @@ mod gpu {
 #[cfg(test)]
 #[path = "hulls/see_through_gpu.rs"]
 mod see_through_gpu;
+
+#[cfg(test)]
+#[path = "hulls/ambient_gpu.rs"]
+mod ambient_gpu;
 
 #[cfg(test)]
 #[path = "hulls/bump_gpu.rs"]
