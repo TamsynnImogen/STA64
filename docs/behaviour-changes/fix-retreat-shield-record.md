@@ -7,7 +7,7 @@ them for timed effects and scripts and not for the causes below that do.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| `retreatStrength`: a computer craft whose shields a nebula (`disableShields`) or a stock cloak took down | Sta2Classic, FO3, FO4, Roots | measured by its live shields, zero: it went home (under the hooks only where the shields are the larger pool) | measured by the points it had, not as a share: it stays unless almost none were left. For a second after the cause too | the original records the points there |
+| `retreatStrength`: a computer craft whose shields a nebula (`disableShields`) or a stock cloak took down | Sta2Classic, FO3, FO4, Roots | measured by its live shields, zero: it went home (under the hooks only where the shields are the larger pool) | measured by the points it had, not as a share: it stays unless almost none were left. So for a second after the cause too; then the live shields, zero, count until they return | the original records the points there |
 | The same for a crew transfer (`disableShieldsOnTransport`), at both ends | Sta2Classic, FO3, FO4, Roots | as above | as above | as above |
 | The same for a Fleet Operations cloak with `disableShield` | FO3, FO4, Roots | recorded only after the shields were set to zero: it went home | recorded before: it stays unless almost no shields were left | the hook records the points first |
 | `retreatStrength`: a computer craft whose shield generator a weapon effect disabled for a time, or a script switched off | Sta2Classic, FO3, FO4, Roots | stayed if it had a point of shields left | always goes home | these record nothing, which reads as too low |
