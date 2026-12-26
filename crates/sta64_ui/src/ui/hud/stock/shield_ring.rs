@@ -13,7 +13,7 @@ use crate::shared::mounted::Mounted;
 
 const FACES: [&str; 4] = ["Forward", "Aft", "Port", "Starboard"];
 // A2FOCraftIdentity graphic slots in screen order, read from module data.
-const SPRITES: [&str; 4] = ["dsf", "dsr", "dsb", "dsl"];
+const SPRITES: [&str; 4] = ["dsb", "dsr", "dsf", "dsl"];
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::hud) struct Policy {
@@ -176,8 +176,17 @@ pub(super) fn spawn(
     let mapping = destinations(areas);
     for (slot, index) in mapping.unwrap_or([0, 1, 2, 3]).into_iter().enumerate() {
         let Some(area) = areas[index] else { continue };
-        let Some((sprite, _, mirror)) = kind.art(slot) else { continue };
-        let mut track = GuiImage::new(sprite);
+        let Some((sprite, [x, y, w, h], mirror)) = kind.art(slot) else { continue };
+        // Four separate legacy pictures paint their arcs on a common 128-unit canvas.
+        // Triangular and two-facing masks use their complete sprite frames.
+        let picture = || {
+            let mut image = GuiImage::new(sprite);
+            if kind == Layout::Quad {
+                image.region = Some(Rect::from_corners(Vec2::new(x, y) / 128., Vec2::new(x + w, y + h) / 128.));
+            }
+            image
+        };
+        let mut track = picture();
         track.color = Color::srgb(0.17, 0.17, 0.17);
         // Pick the full track. The charge clip can shrink to zero. Do not
         // intercept controls beneath the ring or make the fill a second target.
@@ -187,7 +196,7 @@ pub(super) fn spawn(
         )).id();
         let clip = commands.spawn((ChildOf(root), Node { overflow: Overflow::clip(), ..node(area) }, Pickable::IGNORE)).id();
         let fill = commands.spawn((
-            ChildOf(clip), node(R::new(0., 0., area.w, area.h)), GuiImage::new(sprite), Pickable::IGNORE,
+            ChildOf(clip), node(R::new(0., 0., area.w, area.h)), picture(), Pickable::IGNORE,
         )).id();
         if mirror != Mirror(false, false) {
             commands.entity(track).insert(mirror);
