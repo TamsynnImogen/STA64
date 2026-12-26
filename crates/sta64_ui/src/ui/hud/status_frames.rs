@@ -198,6 +198,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         player: PlayerId(0),
         selected: vec![BUILDER],
         content: Some(db.clone()),
+        weapon_waits: Default::default(),
         production: Vec::new(),
         names: Default::default(),
         texts: Default::default(),

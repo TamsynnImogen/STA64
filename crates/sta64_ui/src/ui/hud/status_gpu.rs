@@ -1944,6 +1944,7 @@ mod tests {
             player: PlayerId(1),
             selected: vec![EntityId(7)],
             content: None,
+            weapon_waits: Default::default(),
             production: Vec::new(),
             names: Default::default(),
             texts: Default::default(),

@@ -272,6 +272,7 @@ mod tests {
             player: PlayerId(1),
             selected,
             content: Some(Arc::new(ContentDb::builder().build().unwrap())),
+            weapon_waits: Default::default(),
             production: Vec::new(),
             names: Default::default(),
             texts: Default::default(),
