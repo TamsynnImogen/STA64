@@ -513,6 +513,8 @@ const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 /// only when its class sets `avoidMe` ([`SiteObjects`]).
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
+///
+/// A field that moves counts where the map puts it, also for the room of a craft that turns into the station.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
     let bounds = region_bounds(region)?;
     if region.kind != sta_content::RegionKind::Nebula || SiteRule::of(db.profile()) == SiteRule::OverlapOnly {

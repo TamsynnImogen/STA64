@@ -8,3 +8,4 @@
 - [ ] Fleet Operations 3, 4 and Roots: whether a ship whose engines are destroyed keeps a site away (INTERIM: it does not, as with whole engines).
 - [ ] Armada II family: the rule that moves a goal off a standing object (`avoid/goal.rs`) searches a fixed distance round the ship; the engine widens that search by the largest object's radius and to whole cells. Take that over.
 - [ ] Armada II family: the stuck-order watch can still end the order of a computer player's idle scout that is back at its start point beside its own yard, and now and then that of a warship. The scouts are not stuck by our reading (they are at their place); the warships are not traced.
+- [ ] A craft that turns into its station is on the way and another builder is then sent to put a station beside its site: that order is not asked for the room the craft needs, so the craft can wait before its site until it gets another order. End its order with the refund, or keep its room free.

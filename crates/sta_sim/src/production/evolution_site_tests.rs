@@ -19,6 +19,10 @@ fn game(profile: Profile, class_radius: Fixed) -> Sim {
 }
 
 fn game_with(profile: Profile, class_radius: Fixed, circle: i32, build_ticks: u64) -> Sim {
+    game_where(profile, class_radius, circle, build_ticks, |_| {})
+}
+
+fn game_where(profile: Profile, class_radius: Fixed, circle: i32, build_ticks: u64, station_has: impl Fn(&mut UnitDef)) -> Sim {
     let mut embryo = UnitDef::new("fx_embryo", "evolver");
     embryo.race = "fx".into();
     embryo.hull = Fixed::from_int(100);
@@ -36,6 +40,7 @@ fn game_with(profile: Profile, class_radius: Fixed, circle: i32, build_ticks: u6
         offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO, dir: (Fixed::ZERO, Fixed::ONE),
         clear: Fixed::from_int(HALF * 4 / 3), node: None,
     });
+    station_has(&mut station);
     let db = ContentDb::builder().profile(profile).features(profile.features()).unit(embryo).unit(station).build().unwrap();
     game_with_content(Arc::new(db))
 }
@@ -70,7 +75,7 @@ fn a_parked_craft_does_not_hold_one_off_the_site_it_turns_into() {
 
 /// Orders `craft` to the nearest place beside the site at the origin that the placement check allows, as a player would.
 fn beside_the_origin(sim: &mut Sim, craft: EntityId) -> Vec3 {
-    let place = (1..80).map(|n| v(n * 5, 0)).find(|&at| build(sim, craft, "fx_evolved_station", Some(at))).expect("a free place");
+    let place = (1..200).map(|n| v(n * 5, 0)).find(|&at| build(sim, craft, "fx_evolved_station", Some(at))).expect("a free place");
     assert!(place.x >= Fixed::from_int(HALF * 2), "the two boxes overlap at {place:?}");
     place
 }
@@ -140,22 +145,44 @@ fn a_craft_that_turns_for_long_does_not_hold_the_next_one_off() {
     }
 }
 
-#[test]
-fn a_site_is_free_only_where_a_station_leaves_the_craft_room_at_its_middle() {
+/// Sends a craft much wider than its station from each of eight sides to the nearest free place beside such a station.
+/// `each` gets the sim and the place.
+fn beside_a_station_from_eight_sides(station_has: impl Fn(&mut UnitDef), each: impl Fn(&Sim, Vec3)) {
     for profile in FAMILY {
         for (x, z) in [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] {
-            // Much wider than the station it turns into.
-            let mut sim = game_with(profile, Fixed::from_f64(0.1), CIRCLE * 2, 12);
+            let mut sim = game_where(profile, Fixed::from_f64(0.1), CIRCLE * 2, 12, &station_has);
             spawn(&mut sim, "fx_evolved_station", v(0, 0));
             let craft = spawn(&mut sim, "fx_embryo", v(x * 900, z * 900));
             let next = beside_the_origin(&mut sim, craft);
             assert!(next.x > Fixed::from_int(CIRCLE * 3 / 2), "{profile:?}: too near at {next:?}");
+            each(&sim, next);
             for _ in 0..1500 {
                 sim.step(&[]);
             }
             assert_eq!(sorted_stations(&sim), [v(0, 0), next], "{profile:?} from {x},{z}");
         }
     }
+}
+
+#[test]
+fn a_site_is_free_only_where_a_station_leaves_the_craft_room_at_its_middle() {
+    beside_a_station_from_eight_sides(|_| {}, |_, _| {});
+}
+
+/// The planner keeps routes out of the footprint box too, which can reach farther than the shape craft are pushed off.
+#[test]
+fn a_craft_gets_to_its_site_beside_a_station_whose_footprint_is_wider_than_its_shape() {
+    beside_a_station_from_eight_sides(|station| {
+        let half = Fixed::from_int(HALF);
+        station.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+            min: Vec3 { x: -half, y: -half, z: -half }, max: Vec3 { x: half, y: half, z: half },
+        });
+    }, |sim, next| {
+        let (db, station) = (sim.content.as_deref().unwrap(), key(sim, "fx_evolved_station"));
+        let footprint = super::site::oriented_station_bounds(db, station, v(0, 0), super::site::FORWARD).unwrap();
+        let room = crate::avoid::goal_room(db.unit(key(sim, "fx_embryo")).unwrap());
+        assert!(next.x - footprint.max.0 < room, "the footprint reaches into the room of the craft at {next:?}");
+    });
 }
 
 #[test]
