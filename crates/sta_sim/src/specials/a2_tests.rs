@@ -2436,9 +2436,25 @@ fn a_scripts_special_ordered_out_of_reach_closes_in_and_fires() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert!(run(profile, PlayerId(0), false), "{profile:?}: a player's craft");
         assert!(run(profile, PlayerId(0), true), "{profile:?}: a computer player's craft");
-        assert!(run(profile, crate::world::NEUTRAL, false), "{profile:?}: an unowned craft");
     }
     assert!(!run(Profile::Native, PlayerId(0), false), "Native");
+}
+
+/// The same for an unowned craft, with a special aimed at a point: it sees every owner as neutral, which most specials
+/// do not take as a target.
+#[test]
+fn a_scripts_special_order_moves_an_unowned_craft_into_reach_too() {
+    for profile in A2_FAMILY {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.base.switch_to_attack = Some(false);
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["drive"])).weapon(drive).build().unwrap());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.units.get_mut(caster).unwrap().owner = crate::world::NEUTRAL;
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Point(pos(700))) }]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        assert!((0..900).any(|_| { sim.step(&[]); sim.unit(caster).unwrap().pos == pos(700) }), "{profile:?}: jumped");
+    }
 }
 
 /// A script's later special order replaces one still closing in, as a player's does.
