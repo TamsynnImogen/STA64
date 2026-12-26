@@ -666,8 +666,7 @@ impl Production {
     pub(crate) fn stationary_evolvers(&self, db: &ContentDb, units: &Entities) -> impl Iterator<Item = EntityId> {
         self.queues.iter().filter_map(|(id, queue)| {
             let head = queue.first().filter(|job| job.started)?;
-            let builder = db.unit(units.get(id)?.def)?;
-            (builder.is_evolver() && db.unit(head.def).is_some_and(|d| d.is_starbase)).then_some(id)
+            site::evolves_in_place(db, units.get(id)?.def, head.def).then_some(id)
         })
     }
 
@@ -687,8 +686,8 @@ impl Production {
                 .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
-            let job = self.queues.get(id)?.first()?;
-            Some(site::Obstacle::from(site::unit_bounds(db, job.def, units.get(id)?.pos)))
+            let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
+            site::evolving_obstacle(db, unit.def, job.def, unit.pos)
         });
         standing
             .chain(reserved)
