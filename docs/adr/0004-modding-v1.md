@@ -62,6 +62,11 @@ The Fleet Ops 4.0 package targeting Roots still selects Jan_B Engine Edits
 through its declared `AssetVersion=50000`. Profile selection sets rule defaults
 and mods can opt into implemented features.*
 
+*2026-12-24 amendment. "Independently targeted" means outside a Roots install: a
+mod inside one runs the Roots rules when it declares a Fleet Operations 3 or 4
+`AssetVersion`, unless it names a `profile`
+([ADR 0006](0006-fo-profile-detection-order.md#amendment-2026-12-24-mods-inside-a-roots-install)).*
+
 *Amended 2026-11-12: Armada I moved into v1 (Cedric; approved by
 Tammy). It read "stock Armada II and Roots only" and listed Armada I with
 FO 3.2.7 and Dominion War as not covered. Already on main for it: the

@@ -1,7 +1,8 @@
 # Behaviour profiles and Fleet Operations detection
 
 Status: implemented in `crates/sta_content/src/profile.rs` (CON-31, CON-43,
-CON-44, the AssetVersion ranges of ADR 0006's 2026-12-03 amendment). The
+CON-44, the AssetVersion ranges of ADR 0006's 2026-12-03 amendment and the
+Roots host rule of its 2026-12-24 amendment). The
 sections after "Behaviour profiles" are the history of the decision and are
 kept as written; the top section is current.
 
@@ -23,6 +24,35 @@ For example, `AssetVersion=30205` selects Fleet Operations 3. The packaged
 Fleet Ops 4.0 mod for Roots declares `50000` and therefore selects Jan_B
 Engine Edits. Existing explicit `Profile=fo4` and `Profile=fo` declarations
 also select Jan_B, as they did before the split.
+
+### Mods inside a Roots install
+
+The original engine never picks rules by `AssetVersion`: the engine of the
+install sets them, and the number only decides whether a start-up warning is
+shown (read from the hooks, static). A mod under a Roots install whose deciding
+declaration is an `AssetVersion` from 30000 to 49999 therefore gets the Roots
+rules:
+
+| Declared by the mod | Roots install | Any other install |
+| --- | --- | --- |
+| `Profile=` or a manifest `profile` | that profile | that profile |
+| 10000–29999 | by the table above | by the table above |
+| 30000–49999 | Jan_B Engine Edits | by the table above |
+| 50000–59999 | Jan_B Engine Edits | Jan_B Engine Edits |
+| 60000 and above | STA64 | STA64 |
+
+The host is Roots when the install's base `Data/info.ini` declares it by an
+`AssetVersion` from 50000 to 59999, or, when a mod replaced that file, when
+`Data/packages.ini` gives a major version of 4; another `Profile` in the base
+wins over both. The files are read whether or not `Data` is mounted
+(`standalone`). A mod that declares nothing follows the base's number too. Its name alone is not enough:
+the name matcher also fits other Fleet Operations installs. A mod folder opened
+as an install of its own has no host and follows the table above.
+
+The `Profile:` line in the log then reads `RootsHost: AssetVersion = 40000, host
+is Roots`, and a `Note:` line tells the modder that the number is lower than the
+install's. An explicit Roots `Profile` beside such a number does not warn there.
+There is no load warning and no message on screen.
 
 The [AssetVersion registry](asset-version-reservations.toml) records reserved
 targets for the historical Fleet Operations releases and the GOG editions of
@@ -50,7 +80,8 @@ Fleet Operations 4 runtime. The Jan_B profile selects the current Roots
 rules for those conflicts, including its separate repair and selection rules.
 
 The remaining sections record the history of detection before the range
-scheme. The precedence above follows the latest [ADR 0006 amendment](adr/0006-fo-profile-detection-order.md#amendment-2026-12-03-behaviour-profile-ranges).
+scheme. The precedence above follows the [ADR 0006 amendments](adr/0006-fo-profile-detection-order.md#amendment-2026-12-03-behaviour-profile-ranges)
+of 2026-12-03 and [2026-12-24](adr/0006-fo-profile-detection-order.md#amendment-2026-12-24-mods-inside-a-roots-install).
 
 ## Pre-implementation contract (CON-31)
 

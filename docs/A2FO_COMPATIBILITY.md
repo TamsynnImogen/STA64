@@ -211,7 +211,8 @@ four-method hybrid producer remain open.
 The [1.6 release listing](https://www.moddb.com/downloads/klingon-academy-ii-anniversary-edition-v16)
 changes ODF organisation and plugin dependencies. Earlier Fleet Operations 3.0
 play reports cannot establish the dependencies of this version. The exact 1.6 package has now been mounted on
-Linux. Its standalone profile is Fleet Operations 4 (AssetVersion 40000).
+Linux. It declares AssetVersion 40000: inside a Roots install it runs the Roots
+rules, opened on its own the Fleet Operations 4 ones (ADR 0006, amendment 2026-12-24).
 Use [#2277](https://github.com/TamsynnImogen/STA64/issues/2277) for the paired
 playtest and [#2278](https://github.com/TamsynnImogen/STA64/issues/2278) for
 the feature interactions. The following targets supersede the earlier

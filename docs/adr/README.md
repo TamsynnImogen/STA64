@@ -10,9 +10,9 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0001](0001-engine-choice.md) | Bevy for the client; simulation, formats and tools independent of it | accepted (foundational) | 2026-11-07 |
 | [0002](0002-deterministic-simulation.md) | Deterministic simulation rules | accepted (foundational) | 2026-11-07 |
 | [0003](0003-clean-room-content-policy.md) | No game content, converted content or research in the repository or a release | accepted | 2026-11-07, extended 2026-11-13; amended 2026-12-24 |
-| [0004](0004-modding-v1.md) | Modding v1, D1 to D13 (formerly `docs/MODDING_DECISIONS.md`) | accepted | 2026-11-11, amended 2026-11-12 |
+| [0004](0004-modding-v1.md) | Modding v1, D1 to D13 (formerly `docs/MODDING_DECISIONS.md`) | accepted | 2026-11-11, amended 2026-11-12 and 2026-12-24 |
 | [0005](0005-network-after-net-01.md) | Network model after NET-01, N1 to N6 (formerly `docs/NET_DECISIONS.md`) | accepted | 2026-11-12 |
-| [0006](0006-fo-profile-detection-order.md) | Profile detection order for Fleet Operations installs | accepted | 2026-11-12 |
+| [0006](0006-fo-profile-detection-order.md) | Profile detection order for Fleet Operations installs | accepted | 2026-11-12, amended 2026-12-03 and 2026-12-24 |
 | [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | accepted | 2026-11-13, accepted 2026-12-24 |
 | [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | accepted | 2026-11-14, accepted 2026-12-24 |
 | [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | accepted | 2026-11-20, S2 and S3 amended 2026-11-23, accepted 2026-12-24 |

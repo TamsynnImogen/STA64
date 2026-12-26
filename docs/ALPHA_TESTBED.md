@@ -200,7 +200,7 @@ Remove the numbered lines and reset fields for the plain-delay control.
 
 For the scalar comparison, install `STA64Testbed_ScalarPD` from the same
 directory beside the numbered child. Mount Scalar Interception with the
-same scene. It uses AssetVersion 40000 and turns energy control back on.
+same scene. It uses the Fleet Operations 4 profile and turns energy control back on.
 Without an order the laser stays off. At the start issue
 `special target tb_pd_cycle`. Watch for three ticks between shots in both
 salvos. For the stock control change `active0` to `reject0` in this loose
@@ -229,7 +229,7 @@ for local testing and does not change the signed bundle.
 
 Copy `tools/testbed/fixtures/cocoon/STA64Testbed_Cocoon` alongside a generated
 `STA64Testbed` under a private test install's `Data/Mods`. This child selects
-AssetVersion 40000 for the rendering check. It reuses the testbed Titan as
+the Fleet Operations 4 profile for the rendering check. It reuses the testbed Titan as
 the custom shell and the Destroyer as the product. The job views are frozen
 so the test can switch builders without advancing the simulation.
 
@@ -247,7 +247,7 @@ must clear the preview in both runs.
 
 Place `tools/testbed/fixtures/submenus/STA64Testbed_Pages` beside
 `STA64Testbed` and mount the child with its sibling `pages.ini`.
-This fixture explicitly selects AssetVersion 40000. The left yard has
+This fixture explicitly selects the Fleet Operations 4 profile. The left yard has
 two sparse children and one ordinary item. The right yard inherits
 that list and tries to reuse the page's name in another slot. Expect a
 duplicate-parent warning. The effective products on each side are scout,

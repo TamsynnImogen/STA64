@@ -214,21 +214,172 @@ fn host_base_info_not_naming_fo_changes_nothing() {
     assert_eq!((d.profile, d.step), (Profile::Sta2Classic, DetectStep::Heuristic));
 }
 
+const FO4_BASE: &str = "[mod]\nName=Some Total Conversion\nAssetVersion=40000\n";
+
+/// Hosts by what their base `Data` declares; the last field is whether the host is Roots.
+const HOSTS: [(&str, &str, &str, bool); 6] = [
+    ("Roots", "Data/info.ini", ROOTS_BASE, true),
+    ("Fleet Operations 4", "Data/info.ini", FO4_BASE, false),
+    ("Fleet Operations 3", "Data/packages.ini", "[FleetOps]\nVersion=3.2.7\n", false),
+    ("Armada II", "Data/info.ini", "[mod]\nAssetVersion=20101\n", false),
+    ("Roots by name only", "Data/info.ini", "[mod]\nName=Fleet Operations: Roots\n", false),
+    ("Roots number, other profile", "Data/info.ini", "[mod]\nAssetVersion=50000\nProfile=fleetops4\n", false),
+];
+
 #[test]
-fn fo3_declared_under_a_roots_host_works_in_standalone_and_layered_mods() {
+fn a_roots_host_runs_fleet_operations_ranges_with_its_own_rules() {
+    // The profile of the range, and whether a Roots host overrides it.
+    let ranges = [
+        ([10_000, 19_999], Profile::Sta1Classic, false),
+        ([20_000, 29_999], Profile::Sta2Classic, false),
+        ([30_000, 39_999], Profile::Fo3, true),
+        ([40_000, 49_999], Profile::FleetOps4, true),
+        ([50_000, 59_999], Profile::Fo4, false),
+        ([60_000, u32::MAX], Profile::Native, false),
+    ];
+    for (host, file, base, roots) in HOSTS {
+        for (versions, declared, hosted) in ranges {
+            for (version, standalone) in versions.into_iter().flat_map(|v| [(v, 0), (v, 1)]) {
+                let case = format!("{host}, AssetVersion {version}, standalone {standalone}");
+                let t = Tmp::new();
+                t.file(file, base);
+                mod_with(&t, "M", &format!("[mod]\nAssetVersion={version}\nstandalone={standalone}\n"));
+                let d = t.detect(Some("M"));
+                assert!(d.file.as_ref().is_some_and(|f| f.ends_with("M/info.ini")), "{case}: {d}");
+                assert!(d.warnings.is_empty(), "{case}: {:?}", d.warnings);
+                if roots && hosted {
+                    assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::RootsHost), "{case}");
+                    assert_eq!(d.detail, format!("AssetVersion = {version}, host is Roots"));
+                    let note = d.note.expect("a hint for the modder");
+                    assert!(note.contains(&version.to_string()) && note.contains("AssetVersion=50000"), "{note}");
+                } else {
+                    assert_eq!((d.profile, d.step, d.note), (declared, DetectStep::AssetVersion, None), "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_explicit_profile_wins_in_a_roots_host() {
+    for (name, expected) in [("fleetops4", Profile::FleetOps4), ("fo3", Profile::Fo3), ("native", Profile::Native)] {
+        for version in [30_207, 40_000] {
+            let t = Tmp::new();
+            t.file("Data/info.ini", ROOTS_BASE);
+            mod_with(&t, "M", &format!("[mod]\nProfile={name}\nAssetVersion={version}\n"));
+            let d = t.detect(Some("M"));
+            assert_eq!((d.profile, d.step, d.note), (expected, DetectStep::Explicit, None), "{name} in info.ini");
+
+            mod_with(&t, "M", &format!("[mod]\nAssetVersion={version}\n"));
+            t.file("Data/Mods/M/manifest.toml", format!("[mod]\nid = \"m\"\nprofile = \"{name}\"\n"));
+            let d = t.detect(Some("M"));
+            assert_eq!((d.profile, d.step, d.note), (expected, DetectStep::Explicit, None), "{name} in manifest.toml");
+        }
+    }
+}
+
+#[test]
+fn a_roots_host_with_a_replaced_base_info_is_known_by_its_packages_version() {
+    for (version, base, roots) in [
+        ("4.0.0", Some(FO4_BASE), true),
+        ("4.0.0", Some("[mod]\nName=Some Total Conversion\n"), true),
+        ("4.0.0", None, true),
+        ("4.0.0", Some("[mod]\nProfile=fleetops4\n"), false),
+        ("3.2.7", Some(FO4_BASE), false),
+        ("3.2.7", None, false),
+    ] {
+        for (number, declared) in [(30_207, Profile::Fo3), (40_000, Profile::FleetOps4)] {
+            let case = format!("packages.ini {version}, base {base:?}, AssetVersion {number}");
+            let t = Tmp::new();
+            t.file("Data/packages.ini", format!("[FleetOps]\nVersion={version}\n"));
+            if let Some(base) = base {
+                t.file("Data/info.ini", base);
+            }
+            mod_with(&t, "M", &format!("[mod]\nstandalone=1\nAssetVersion={number}\n"));
+            let d = t.detect(Some("M"));
+            if roots {
+                assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::RootsHost), "{case}");
+                assert!(d.note.is_some_and(|note| note.contains("AssetVersion=50000")), "{case}");
+            } else {
+                assert_eq!((d.profile, d.step, d.note), (declared, DetectStep::AssetVersion, None), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_standalone_mod_without_a_number_takes_roots_from_the_hosts_number() {
+    for (base, roots) in [
+        ("[mod]\nName=Some Total Conversion\nAssetVersion=50000\n", true),
+        ("[mod]\nAssetVersion=50000\nProfile=fleetops4\n", false),
+        (FO4_BASE, false),
+    ] {
+        let t = Tmp::new();
+        t.file("Data/info.ini", base);
+        t.file("Data/Mods/M/odf/x.odf", "classLabel=\"wingman\"\n");
+        mod_with(&t, "M", "[mod]\nName=Plain\nstandalone=1\n");
+        let vfs = t.mount(Some("M"));
+        assert_eq!(layer_names(&vfs), ["M"]);
+        let d = Profile::detect_with_source(&vfs);
+        assert_eq!((d.profile, d.step) == (Profile::Fo4, DetectStep::HostBaseInfo), roots, "{base:?}: {d}");
+    }
+}
+
+#[test]
+fn an_explicit_roots_profile_with_an_older_number_warns_only_outside_a_roots_host() {
+    for (host, file, base, roots) in HOSTS {
+        for version in [30_207, 40_000] {
+            let t = Tmp::new();
+            t.file(file, base);
+            mod_with(&t, "M", &format!("[mod]\nProfile=roots\nAssetVersion={version}\n"));
+            let d = t.detect(Some("M"));
+            assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::Explicit), "{host}");
+            assert_eq!(d.warnings.len(), usize::from(!roots), "{host}, {version}: {:?}", d.warnings);
+        }
+    }
+    // Any other disagreement still warns there.
     let t = Tmp::new();
     t.file("Data/info.ini", ROOTS_BASE);
-    t.file("Data/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\n");
-    for standalone in [0, 1] {
-        mod_with(&t, "Old", &format!("[mod]\nAssetVersion=30205\nstandalone={standalone}\n"));
-        let vfs = t.mount(Some("Old"));
-        let d = Profile::detect_with_source(&vfs);
-        assert_eq!((d.profile, d.step), (Profile::Fo3, DetectStep::AssetVersion));
-        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
-        let (index, _) = OdfIndex::build(&vfs);
-        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
-        assert_eq!(db.profile(), Profile::Fo3);
+    mod_with(&t, "M", "[mod]\nProfile=roots\nAssetVersion=20101\n");
+    assert_eq!(t.detect(Some("M")).warnings.len(), 1);
+}
+
+#[test]
+fn the_layer_that_decides_in_a_parent_chain_follows_the_roots_host() {
+    let t = Tmp::new();
+    t.file("Data/info.ini", ROOTS_BASE);
+    // The parent's number decides for a child without one, and the child's own before the parent's.
+    mod_with(&t, "Parent", "[mod]\nstandalone=1\nAssetVersion=40000\n");
+    for (child, decides) in [("", "Parent/info.ini"), ("AssetVersion=40100\n", "Child/info.ini")] {
+        mod_with(&t, "Child", &format!("[mod]\nParentMod=Parent\n{child}"));
+        let d = t.detect(Some("Child"));
+        assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::RootsHost), "{child:?}");
+        assert!(d.file.unwrap().ends_with(decides), "{child:?}");
     }
+    // A child over a parent that declares other rules, and the reverse.
+    mod_with(&t, "Parent", "[mod]\nProfile=native\n");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Fo4);
+    mod_with(&t, "Child", "[mod]\nParentMod=Parent\n");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Native);
+}
+
+#[test]
+fn a_mod_in_a_roots_host_loads_the_same_rules_whichever_number_it_states() {
+    let t = Tmp::new();
+    t.file("Data/info.ini", ROOTS_BASE);
+    mod_with(&t, "M", "");
+    t.file("Data/Mods/M/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\n");
+    let load = |declaration: &str| {
+        mod_with(&t, "M", &format!("[mod]\nstandalone=1\n{declaration}\n"));
+        let vfs = t.mount(Some("M"));
+        let (index, _) = OdfIndex::build(&vfs);
+        ContentDb::load(&vfs, &index).unwrap().0
+    };
+    let roots = load("AssetVersion=50000");
+    assert_eq!(roots.profile(), Profile::Fo4);
+    assert_eq!(load("AssetVersion=40000").hash(), roots.hash());
+    // Peers and saves of the other rules differ in the digest and are refused.
+    assert_ne!(load("Profile=fleetops4").hash(), roots.hash());
 }
 
 #[test]
@@ -262,7 +413,7 @@ fn a_packed_mod_selects_its_profile_and_feature_overrides() {
     t.file("Data/Mods/M/packed.sta", archive);
     let vfs = t.mount(Some("M"));
     let d = Profile::detect_with_source(&vfs);
-    assert_eq!((d.profile, d.step), (Profile::FleetOps4, DetectStep::AssetVersion));
+    assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::RootsHost));
     assert!(d.file.unwrap().ends_with("M/packed.sta"));
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
