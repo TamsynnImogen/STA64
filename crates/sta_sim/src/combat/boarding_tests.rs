@@ -479,7 +479,8 @@ fn transport_state_round_trips_through_a_snapshot_and_keeps_stepping_alike() {
 /// The full digest after an authored scripted run: a carrier boards a shot-down enemy of low
 /// crew, the first party arrives, the unit is captured (owner, race, order Stop) and
 /// the carrier goes on. The layout of every transport field is in it. Moved when the fixture authored
-/// `shieldDelay` (in the content digest) and the pulse hold of a target with no `shieldRate` stopped counting down.
+/// `shieldDelay` (in the content digest) and the pulse hold of a target with no `shieldRate` stopped counting down, and when a
+/// pulse began to record the carrier's shield points.
 #[test]
 fn a_scripted_capture_run_is_pinned() {
     let mut w = world(1, 300);
@@ -494,7 +495,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0xaa83_77fe_3fbd_b7bc;
+const CAPTURE_RUN_DIGEST: u64 = 0xc7f4_e894_f38c_e12d;
 
 #[test]
 fn the_sample_state_is_well_formed() {
@@ -754,16 +755,17 @@ fn an_allied_targets_shields_drop_for_the_transfer_and_return_in_full_after_the_
     w.run(2);
     assert_eq!(w.shields(w.target), 90.0, "back in full one step after the hold");
     assert!(!w.sim.transports().shields_held(w.target));
-    // An enemy is not given this hold kind (its recharge delay is set instead), and the carrier's own key rules.
+    // The target's own key rules, not the carrier's.
     let keep = |k: &str, u: &mut UnitDef| {
-        if k == "alpha" {
+        if k == "beta" {
             u.transport.disable_shields_on_transport = false;
         }
     };
     let mut x = world_with(db_with(None, true, &keep, |r| r), PlayerId(2), "beta", 100);
     x.set_crew(x.target, 40.0, CREW);
     assert!(x.order());
-    assert_eq!(x.shields(x.target), 90.0, "disableShieldsOnTransport = 0 on the carrier keeps the ally's too");
+    assert_eq!(x.shields(x.carrier), 0.0, "the carrier's drop by its own key");
+    assert_eq!(x.shields(x.target), 90.0, "disableShieldsOnTransport = 0 on the ally keeps its shields");
 }
 
 /// The full digest after an authored Armada I run: a carrier boards a nearly down enemy of low crew,

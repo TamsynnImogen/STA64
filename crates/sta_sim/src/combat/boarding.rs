@@ -36,7 +36,7 @@
 //! view decides enemy or friend; a friend or ally gains crew up to its maximum
 //! and the overflow is lost; an allied derelict revives and stays its owner's.
 //! A non-enemy target's shields drop for the transfer and return in full after
-//! the hold (`disableShieldsOnTransport` of the carrier).
+//! the hold (its own class's `disableShieldsOnTransport`).
 //!
 //! Rules, evidence **M** = measured on stock Armada II (bench, 2026-11-15),
 //! **S** = read from the executable (static), **D** = read from data:
@@ -353,6 +353,11 @@ impl Transports {
     /// countdown).
     pub(crate) fn target_held(&self, id: EntityId) -> bool {
         self.holds.contains_key(&(id, TARGET_HOLD))
+    }
+
+    /// Whether a transfer's pulse still holds the unit's shields off ([`CARRIER_HOLD`]).
+    pub(crate) fn carrier_held(&self, id: EntityId) -> bool {
+        self.holds.contains_key(&(id, CARRIER_HOLD))
     }
 
     /// A target's pulse hold stands still for one tick, as the craft's shield countdown does
@@ -730,17 +735,23 @@ impl Sim {
         }
         let strength = race_strength(db, self.unit_race(carrier).unwrap_or("")) * if races_only { Fixed::ONE } else { boarding_multiplier(cdef) };
         let race = self.unit_race(carrier).unwrap_or("").to_owned();
-        let drops = !races_only && drops_shields(cdef);
+        // Each end by its own class's key (read from the executables, static).
+        let [drops, target_drops] = [cdef, tdef].map(|def| !races_only && drops_shields(def));
+        let [delay, target_delay] = [cdef, tdef].map(|def| shield_delay(db, def, rules.target_shield_hold));
         let tick = self.clock;
         if enemy {
             self.transports.hold(target, TARGET_HOLD, tick + shield_hold(db, tdef, rules));
-        } else if drops {
+        } else if target_drops {
             // A non-enemy target's shields drop for the transfer too and return in full after the
             // hold, like the carrier's (M on an allied target; an own-team target is assumed equal).
+            self.record_downed_shields(target, target_delay);
             if let Some(t) = self.units.get_mut(target) {
                 t.shields.now = [Fixed::ZERO; 4];
             }
             self.transports.hold(target, CARRIER_HOLD, tick + rules.carrier_shield_return);
+        }
+        if drops {
+            self.record_downed_shields(carrier, delay);
         }
         let Some(c) = self.units.get_mut(carrier) else { return false };
         c.crew = Some([cnow - size, cmax]);

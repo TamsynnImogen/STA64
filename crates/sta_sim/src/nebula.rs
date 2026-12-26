@@ -109,7 +109,7 @@ use crate::world::{Entity, EntityKind, NEUTRAL};
 use crate::Sim;
 use crate::regions::state::RegionStates;
 
-mod shields;
+pub(crate) mod shields;
 pub(crate) use shields::{NebulaShields, NebulaShieldsRec};
 
 /// Width of a containment cell, world units (read from the executable, static).

@@ -263,17 +263,24 @@ impl Sim {
                 }
             }
         }
-        for unit in self.units.iter_mut() {
+        let mut down = Vec::new();
+        for unit in self.units.iter() {
             let Some(super::super::CloakState::Engaging(_) | super::super::CloakState::Cloaked) = self.specials.cloak_state(unit.id) else { continue };
             let Some(def) = db.unit(unit.def) else { continue };
             let Some((w, base)) = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
                 .find_map(|w| w.fleet_cloak.map(|cloak| (w, cloak))) else { continue };
             let disabled = self.specials.fleet_cloak_control(db, unit.id).map_or(base.disable_shields, |cloak| cloak.disable_shields);
             if disabled {
-                unit.shields.now.fill(Fixed::ZERO);
-                self.specials.a2.record_effect(Effect { source: unit.id, target: unit.id, weapon: w.key, status: A2Status::Fleet(Status::CloakShield),
-                    until: self.clock.saturating_add(base.shield_delay.max(1)) });
+                down.push((unit.id, w.key, base.shield_delay));
             }
+        }
+        for (id, weapon, delay) in down {
+            self.record_downed_shields(id, delay);
+            if let Some(unit) = self.units.get_mut(id) {
+                unit.shields.now.fill(Fixed::ZERO);
+            }
+            self.specials.a2.record_effect(Effect { source: id, target: id, weapon, status: A2Status::Fleet(Status::CloakShield),
+                until: self.clock.saturating_add(delay.max(1)) });
         }
     }
 

@@ -524,6 +524,8 @@ pub struct SkirmishController {
     distress: Option<distress::Distress>,
     /// Armada II family idle scouts: whether each own `scout` craft drew the scout job.
     scout_draws: BTreeMap<EntityId, bool>,
+    /// Units that appeared in the last step, from its events; not saved.
+    just_spawned: BTreeSet<EntityId>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
     /// The last scouting plan sent (saved from state version 11).
@@ -638,6 +640,7 @@ impl SkirmishController {
             pd_on: BTreeSet::new(),
             distress: None,
             scout_draws: BTreeMap::new(),
+            just_spawned: BTreeSet::new(),
             plan_sent: None,
             scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
@@ -755,8 +758,12 @@ impl SkirmishController {
     /// Learn from the last tick's events (every call, whatever the period).
     fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
         let me = self.cfg.player;
+        self.just_spawned.clear();
         for e in events {
             match e {
+                SimEvent::Spawned { id } => {
+                    self.just_spawned.insert(*id);
+                }
                 // The sim ended a move order it could not serve (the stuck-order
                 // watch: no nearer for a long while): forget it, so the next plan
                 // sends the order again. `OrderBlocked` alone is a hold that keeps

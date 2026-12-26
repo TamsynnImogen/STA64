@@ -1,0 +1,417 @@
+//! What the computer player's retreat test reads while the shield generator is disabled, one scene per cause.
+
+use std::sync::Arc;
+
+use sta_content::def::{DefRef, FleetSpecial, FleetSpecialKind, Hardpoint, Lookup, UniOrdnanceDef};
+use sta_content::stock_special::{Beam, StockSpecial};
+use sta_content::{A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, ContentDb, MapDef, PathingRules, Profile, RaceBoarding, UnitDef, WeaponDef, WeaponKind};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
+
+use super::downed_shields::{DownedShieldRow, DownedShields};
+use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
+use crate::event::SimEvent;
+use crate::nebula::tests::{neb, nebula, run, v};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::{Sim, WorldSource};
+
+const OWNER: PlayerId = PlayerId(1);
+const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
+const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+/// Inside the scenes' nebula.
+const IN: (i32, i32) = (6000, 6000);
+
+/// What takes the shield generator down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cause {
+    /// A weapon effect that takes the shields down for a time: a stock beam, a stock pulse, a hooks' ordnance row and
+    /// the hooks' ram that fails.
+    DisruptorBeam,
+    DisruptorPulse,
+    UniOrdnance,
+    FailedRam,
+    Script,
+    Nebula,
+    /// A crew transfer, watched on the craft that sends.
+    Sending,
+    /// The same, watched on the craft that takes the crew in.
+    Receiving,
+    StockCloak,
+    FleetCloak,
+}
+use Cause::*;
+
+/// The timed weapon effects, by game.
+fn timed(profile: Profile) -> Vec<Cause> {
+    let mut causes = vec![DisruptorBeam, DisruptorPulse];
+    if profile != Profile::Sta2Classic {
+        causes.extend([UniOrdnance, FailedRam]);
+    }
+    causes
+}
+
+/// The weapon of a timed effect, carried by the class `fx_by_<cause>`.
+fn weapon(cause: Cause) -> WeaponDef {
+    let mut w = WeaponDef::new(&format!("fx_{cause:?}"), "fx_ray", if cause == FailedRam { WeaponKind::Projectile } else { WeaponKind::Beam });
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+    w.base.special = Some(true);
+    w.range = Fixed::from_int(400);
+    w.shot_speed = Fixed::from_int(1000);
+    let special = |effect| A2SpecialDef { effect, target: A2Target::Entity, duration: 10_000, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false };
+    match cause {
+        DisruptorBeam => w.a2_special = Some(special(A2Effect::Stock(StockSpecial::Beam { effect: Beam::ShieldDisruptor, drain: Fixed::ZERO, reach: Fixed::ZERO }))),
+        DisruptorPulse => w.a1_special = Some(A1SpecialDef {
+            duration_ticks: 100, flight_ticks: 90, radius: Fixed::from_int(400), limit: 2, hit_condition: 2, ..A1SpecialDef::new(A1SpecialKind::ShieldDisruptor)
+        }),
+        UniOrdnance => {
+            let one = |value| Lookup { base: Fixed::from_int(value), ..Lookup::default() };
+            let shields = |row| if row == 2 { (one(1), one(4)) } else { Default::default() };
+            w.uni_ordnance = Some(Box::new(UniOrdnanceDef {
+                damage_mode: 0, rolls: 1, effects: std::array::from_fn(shields), drain_rates: [Fixed::ZERO; 4],
+                extra_weapon: None, extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
+            }));
+        }
+        FailedRam => {
+            let kind = FleetSpecialKind::Ram { probability: Fixed::ZERO };
+            w.a2_special = Some(special(A2Effect::FleetOps(FleetSpecial { kind, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO })));
+        }
+        _ => unreachable!("no weapon"),
+    }
+    w
+}
+
+/// The causes that record the shield points, by game.
+fn recording(profile: Profile) -> Vec<Cause> {
+    let mut causes = vec![Nebula, Sending, Receiving, StockCloak];
+    if profile != Profile::Sta2Classic {
+        causes.push(FleetCloak);
+    }
+    causes
+}
+
+/// The shields wait `delay` seconds for their return. A craft goes home below half of its measure.
+fn content(profile: Profile, delay: i32) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let boarding = RaceBoarding { retreat_strength: Fixed::from_f64(0.5), crew_retreat_ratio: Fixed::ZERO, ..RaceBoarding::default() };
+    let pathing = PathingRules { enabled: false, ..Default::default() };
+    let rules = fake.rules().clone().with_race_boarding(vec![("fx".into(), boarding)]).with_pathing(pathing);
+    let (units, weapons) = crate::specials::fixture::stock_defs();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for mut w in fake.weapons().cloned().chain(weapons) {
+        if let Some(cloak) = &mut w.fleet_cloak {
+            (cloak.disable_shields, cloak.shield_delay) = (true, sta_core::seconds_to_ticks(f64::from(delay)));
+        }
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned().chain(units) {
+        if u.odf == "fx_yard" {
+            u.repair.repair_facility = Some(true);
+        }
+        u.transport.shield_delay = Some(Fixed::from_int(delay));
+        u.shields.recharge = Fixed::ZERO;
+        b = b.unit(u);
+    }
+    for cause in [DisruptorBeam, DisruptorPulse, UniOrdnance, FailedRam] {
+        let w = weapon(cause);
+        let mut u = UnitDef::new(&format!("fx_by_{cause:?}"), "craft");
+        u.hull = Fixed::from_int(200);
+        u.crew = Fixed::from_int(40);
+        u.special_energy_max = Fixed::from_int(200);
+        u.hardpoints = vec![Hardpoint { weapon: DefRef::new(&w.odf), node: String::new(), arc: None }];
+        b = b.weapon(w).unit(u);
+    }
+    b = b.unit(nebula("fx_still", "craft_speed_coefficient = 1\ndisableShields = 1\n"));
+    Arc::new(b.build().unwrap().with_rules(rules))
+}
+
+struct Scene {
+    sim: Sim,
+    craft: EntityId,
+    /// The other end of a transfer.
+    other: EntityId,
+}
+
+/// A lightly damaged craft with `points` of shields, and `cause` just begun. Its seat is a computer's only from
+/// [`Scene::goes_home`] on: its low shields would send it off before the cause.
+fn scene(profile: Profile, delay: i32, cause: Cause, points: i32) -> Scene {
+    let db = content(profile, delay);
+    let mut map = MapDef::empty();
+    map.bounds = (Vec3 { y: Fixed::from_int(-500), ..v(0, 0) }, Vec3 { y: Fixed::from_int(500), ..v(8000, 8000) });
+    map.regions = vec![neb("fx_still", v(IN.0, IN.1), 400)];
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let players = vec![seat(1, Control::Ai(String::new())), seat(2, Control::Idle)];
+    let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(map), content: Arc::clone(&db), players, options: GameOptions::default() });
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::AiTeam { seat: OWNER, ai: false, lobby: true }));
+    sim.spawn_def(db.key("fx_yard").unwrap(), OWNER, v(1000, 1000), AHEAD).unwrap();
+    let class = db.key(if cause == FleetCloak { "fx_cloaker_cool" } else { "fx_cloaker_plain" }).unwrap();
+    let [craft, other] = [3000, 3150].map(|x| sim.spawn_def(class, OWNER, v(x, 3000), AHEAD).unwrap());
+    let u = sim.unit_mut(craft).unwrap();
+    u.shields.now[0] = Fixed::from_int(points);
+    u.hull[0] = u.hull[1] - Fixed::from_int(20);
+    let order = |kind| [Command { player: OWNER, seq: 1, kind: CommandKind::Order(kind) }];
+    let transfer = |sim: &mut Sim, from, to| {
+        let crew = sim.unit_mut(to).unwrap().crew.as_mut().unwrap();
+        crew[0] = crew[1] - Fixed::from_int(30);
+        sim.step(&order(Order::Transport { units: vec![from], target: to, attack: false }));
+        assert!(sim.transports().target_of(from).is_some(), "{profile:?}");
+    };
+    match cause {
+        DisruptorBeam | DisruptorPulse | UniOrdnance | FailedRam => {
+            let by = sim.spawn_def(db.key(&format!("fx_by_{cause:?}")).unwrap(), PlayerId(2), v(3000, 3100), AHEAD).unwrap();
+            if cause == UniOrdnance {
+                let from = sim.events.len();
+                let weapon = db.key(&weapon(cause).odf).unwrap();
+                sim.events.push(SimEvent::Hit { target: craft, by, weapon, at: v(3000, 3000), facing: 0, shield: Fixed::ZERO, hull: Fixed::ZERO });
+                sim.apply_uni_ordnance(&db, from);
+            } else {
+                let target = if cause == DisruptorPulse { Target::None } else { Target::Entity(craft) };
+                let cast = Order::Special { units: vec![by], slot: 0, target };
+                sim.step(&[Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(cast) }]);
+            }
+            for _ in 0..300 {
+                if sim.specials.shields_disabled(craft, sim.clock) {
+                    break;
+                }
+                sim.step(&[]);
+            }
+            assert!(sim.specials.shields_disabled(craft, sim.clock), "{profile:?} {cause:?}: hit");
+        }
+        Script => assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(craft, Subsystem::Shields, false))),
+        Nebula => {
+            sim.unit_mut(craft).unwrap().pos = v(IN.0, IN.1);
+            sim.step(&[]);
+        }
+        Sending => transfer(&mut sim, craft, other),
+        Receiving => transfer(&mut sim, other, craft),
+        StockCloak | FleetCloak => {
+            // Once more, for the update after the engage began.
+            sim.step(&order(Order::Cloak { units: vec![craft], on: true }));
+            assert!(sim.specials.cloak_state(craft).is_some(), "{profile:?}");
+            sim.step(&[]);
+        }
+    }
+    if cause != Script && !timed(profile).contains(&cause) {
+        assert_eq!(sim.unit(craft).unwrap().shields.now[0], Fixed::ZERO, "{profile:?} {cause:?}: shields down");
+    }
+    Scene { sim, craft, other }
+}
+
+impl Scene {
+    fn measure(&self) -> Option<Fixed> {
+        self.sim.downed_shield_measure(self.craft)
+    }
+
+    /// Whether the idle craft, now a computer's, is on its way to the yard after a few steps.
+    fn goes_home(&mut self) -> bool {
+        // An enemy at hand would keep it busy; what its weapon did runs on.
+        let casters: Vec<_> = self.sim.units.iter().filter(|u| u.owner == PlayerId(2)).map(|u| u.id).collect();
+        for id in casters {
+            assert!(self.sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(id)));
+        }
+        assert!(self.sim.apply_edit(PlayerId::SCRIPT, &Edit::AiTeam { seat: OWNER, ai: true, lobby: true }));
+        run(&mut self.sim, 3);
+        self.sim.repairs().yard_of(self.craft).is_some()
+    }
+
+    /// The cause is over from the next step on.
+    fn end(&mut self, cause: Cause) {
+        match cause {
+            Nebula => self.sim.unit_mut(self.craft).unwrap().pos = v(3000, 3000),
+            Sending | Receiving => {
+                self.sim.transports.end(self.craft);
+                self.sim.transports.end(self.other);
+            }
+            StockCloak | FleetCloak => {
+                let lift = Order::Cloak { units: vec![self.craft], on: false };
+                run(&mut self.sim, TICK_HZ);
+                self.sim.step(&[Command { player: OWNER, seq: 2, kind: CommandKind::Order(lift) }]);
+                // The stock device holds the shields until the decloak has ended.
+                while cause == StockCloak && self.sim.specials.cloak_state(self.craft).is_some() {
+                    self.sim.step(&[]);
+                }
+            }
+            _ => unreachable!("not used"),
+        }
+    }
+}
+
+#[test]
+fn a_cause_that_records_the_points_keeps_the_craft_out_and_one_that_does_not_sends_it_home() {
+    let one = Fixed::ONE;
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            let mut s = scene(profile, 2, cause, 1);
+            assert_eq!(s.measure(), Some(one), "{profile:?} {cause:?}");
+            assert!(!s.goes_home(), "{profile:?} {cause:?}: one point left, compared in points");
+            assert!(scene(profile, 2, cause, 0).goes_home(), "{profile:?} {cause:?}: no shields left");
+        }
+        let mut s = scene(profile, 2, Script, 150);
+        assert_eq!(s.measure(), Some(-one), "{profile:?}");
+        assert!(s.goes_home(), "{profile:?}: a script records nothing, whatever the shields were");
+    }
+}
+
+/// The hooks record the points again on every tick of a timed effect; stock Armada II does not.
+#[test]
+fn a_timed_weapon_effect_keeps_the_craft_out_only_under_the_hooks() {
+    for profile in FAMILY {
+        let stock = profile == Profile::Sta2Classic;
+        for cause in timed(profile) {
+            let mut s = scene(profile, 2, cause, 40);
+            for _ in 0..10 {
+                assert_eq!(s.measure(), Some(Fixed::from_int(if stock { -1 } else { 40 })), "{profile:?} {cause:?}");
+                s.sim.step(&[]);
+            }
+            assert_eq!(s.goes_home(), stock, "{profile:?} {cause:?}: 40 points left");
+            assert!(scene(profile, 2, cause, 0).goes_home(), "{profile:?} {cause:?}: no shields left");
+        }
+    }
+}
+
+/// With `decloakShieldDelay` 0 or a single tick the hooks' cloak records the points again on every tick.
+#[test]
+fn a_fleet_operations_cloak_without_a_delay_keeps_the_record() {
+    for profile in &FAMILY[1..] {
+        let mut s = scene(*profile, 0, FleetCloak, 40);
+        for _ in 0..2 * TICK_HZ {
+            assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}");
+            s.sim.step(&[]);
+        }
+        assert!(!s.goes_home(), "{profile:?}");
+    }
+}
+
+/// Without a `shieldDelay` the nebula's exit returns the shields at once, and a transfer that starts on that tick
+/// records them, not the rest of the nebula's timer.
+#[test]
+fn a_transfer_on_the_tick_a_nebula_returns_the_shields_records_them() {
+    for profile in FAMILY {
+        let mut s = scene(profile, 0, Nebula, 40);
+        s.end(Nebula);
+        s.sim.unit_mut(s.other).unwrap().crew.as_mut().unwrap()[0] = Fixed::from_int(30);
+        let transfer = Order::Transport { units: vec![s.craft], target: s.other, attack: false };
+        s.sim.step(&[Command { player: OWNER, seq: 9, kind: CommandKind::Order(transfer) }]);
+        assert!(s.sim.transports.carrier_held(s.craft), "{profile:?}: the pulse came on the same tick");
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}");
+    }
+}
+
+/// Between two pulses of a transfer the original's craft has its shields back, which STA64 holds at zero.
+#[test]
+fn a_timed_effect_during_a_transfer_without_a_delay_reads_the_returned_points() {
+    for profile in &FAMILY[1..] {
+        let mut s = scene(*profile, 0, Sending, 40);
+        while s.measure() == Some(Fixed::from_int(40)) {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.transports.carrier_held(s.craft), "{profile:?}: still at it");
+        s.sim.specials.hold_a2_for_test(s.craft, Subsystem::Shields, s.sim.clock + 100);
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}");
+    }
+}
+
+/// The disable timer runs a second beyond the cause. Shields that return at once leave nothing on record for the rest.
+#[test]
+fn the_record_is_read_for_a_second_after_the_cause_and_only_while_the_shields_wait() {
+    let (points, second) = (Some(Fixed::from_int(40)), TICK_HZ as usize);
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            for (delay, read) in [(2, second), (0, 1)] {
+                let mut s = scene(profile, delay, cause, 40);
+                s.end(cause);
+                let mut seen = Vec::new();
+                while let Some(measure) = s.measure() {
+                    seen.push(Some(measure));
+                    s.sim.step(&[]);
+                    assert!(seen.len() < 5 * second, "{profile:?} {cause:?}: the timer never ends");
+                }
+                let kept = seen.iter().take_while(|&&m| m == points).count();
+                if delay == 0 {
+                    // The lift of a Fleet Operations cloak takes the step in which the points are read last.
+                    let late = usize::from(cause == FleetCloak);
+                    assert_eq!([kept, seen.len()], [read - late, second - late], "{profile:?} {cause:?}");
+                }
+                // The last tick of the cause may lie on either side of the scene's end of it.
+                assert!(kept.abs_diff(read) <= 1, "{profile:?} {cause:?} {delay}: read for {kept} ticks");
+                assert!(seen.len().abs_diff(second) <= 1, "{profile:?} {cause:?} {delay}: off for {} ticks", seen.len());
+                assert!(seen[kept..].iter().all(|&m| m == Some(-Fixed::ONE)), "{profile:?} {cause:?} {delay}: {seen:?}");
+                run(&mut s.sim, 4 * TICK_HZ);
+                assert!(s.sim.downed_shields.is_empty(), "{profile:?} {cause:?} {delay}: no record left behind");
+            }
+        }
+    }
+}
+
+/// The second pulse and a nebula entered meanwhile find the shields down: the points from before the first stay.
+#[test]
+fn a_later_cause_keeps_the_first_record() {
+    for profile in FAMILY {
+        let mut s = scene(profile, 2, Sending, 40);
+        run(&mut s.sim, 3 * TICK_HZ);
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}: later pulses");
+        s.sim.unit_mut(s.craft).unwrap().pos = v(IN.0, IN.1);
+        run(&mut s.sim, 5 * TICK_HZ);
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}: a nebula");
+        let mut s = scene(profile, 2, Nebula, 40);
+        s.sim.specials.hold_a2_for_test(s.craft, Subsystem::Shields, s.sim.clock + 100);
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}: a timed effect in a nebula");
+    }
+}
+
+#[test]
+fn each_end_of_a_transfer_loses_its_shields_by_its_own_class() {
+    for [sender, receiver] in [[true, false], [false, true]] {
+        let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+        let base = content(Profile::Sta2Classic, 2);
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for mut u in base.units().cloned() {
+            u.transport.disable_shields_on_transport = if u.odf == "fx_cloaker_plain" { sender } else { receiver };
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap().with_rules(base.rules().clone()));
+        let seat = PlayerSetup { id: OWNER, team: TeamId(1), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: Arc::clone(&db), players: vec![seat], options: GameOptions::default() });
+        let [from, to] = [("fx_cloaker_plain", 0), ("fx_cloaker_phase", 150)].map(|(odf, x)| sim.spawn_def(db.key(odf).unwrap(), OWNER, v(x, 0), AHEAD).unwrap());
+        sim.unit_mut(to).unwrap().crew.as_mut().unwrap()[0] = Fixed::from_int(30);
+        sim.step(&[Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Transport { units: vec![from], target: to, attack: false }) }]);
+        let down = [from, to].map(|id| sim.unit(id).unwrap().shields.now[0] == Fixed::ZERO);
+        assert_eq!(down, [sender, receiver]);
+    }
+}
+
+#[test]
+fn a_record_survives_a_snapshot() {
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            for delay in [0, 2] {
+                let mut s = scene(profile, delay, cause, 40);
+                s.end(cause);
+                run(&mut s.sim, 5);
+                let mut loaded = Sim::from_snapshot(&s.sim.snapshot(), s.sim.content.clone()).unwrap();
+                assert_eq!(loaded.downed_shields.rows(), s.sim.downed_shields.rows(), "{profile:?} {cause:?}");
+                assert_eq!(loaded.downed_shield_measure(s.craft), s.measure(), "{profile:?} {cause:?}");
+                assert!(s.measure().is_some(), "{profile:?} {cause:?}: the timer still runs");
+                run(&mut loaded, 40);
+                run(&mut s.sim, 40);
+                assert_eq!(loaded.digest(), s.sim.digest(), "{profile:?} {cause:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_digest_tells_records_apart() {
+    let s = scene(Profile::Fo4, 2, Sending, 40);
+    let digest = |edit: &dyn Fn(&mut DownedShieldRow)| {
+        let mut sim = Sim::from_snapshot(&s.sim.snapshot(), s.sim.content.clone()).unwrap();
+        let mut rows = sim.downed_shields.rows();
+        rows.iter_mut().for_each(edit);
+        sim.downed_shields = DownedShields::from_rows(rows, &sim.units, sim.clock).unwrap();
+        sim.digest()
+    };
+    let same = digest(&|_| {});
+    assert_eq!(same, s.sim.digest());
+    let changed = [digest(&|r| r.1 = Some(Fixed::ONE)), digest(&|r| r.1 = None), digest(&|r| r.2 = 7), digest(&|r| r.3 -= 1)];
+    assert!(changed.iter().all(|&d| d != same));
+}
