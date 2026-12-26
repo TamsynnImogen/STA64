@@ -870,6 +870,15 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
     })
 }
 
+/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
+pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
+    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
+            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
+    })
+}
+
 /// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
 /// solids that cover it, else `place` itself.
 fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
