@@ -35,7 +35,7 @@ use crate::ui::options::GraphicsInfo;
 #[cfg(test)]
 use crate::ui::shell_layout::StockBox;
 pub(crate) use screens::{CaptionBox, fit_captions};
-pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, race_ids, spawn};
+pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;
 #[cfg(test)]
@@ -86,10 +86,7 @@ pub(super) fn on_dropdowns(mut changes: MessageReader<DropdownChanged>, seats: Q
             }
             Col::Race => {
                 if draft.assault_lock(&data, row).is_some_and(|lock| lock.race.is_some()) { continue; }
-                let race = match c.index.checked_sub(1) {
-                    Some(index) => data.races().get(index).cloned(),
-                    None => Some(super::data::RANDOM_SIDE.to_owned()),
-                };
+                let race = data.side_options().get(c.index).cloned();
                 if let (Some(id), Some(seat)) = (race, draft.seats.get_mut(row)) {
                     seat.race = id;
                 }

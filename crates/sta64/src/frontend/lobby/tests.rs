@@ -1468,3 +1468,50 @@ fn the_status_box_shrinks_only_where_the_map_depth_control_shows() {
     let depth = layout::region(MSlot::MapDepth);
     assert!(depth.y + depth.h <= layout::region(MSlot::BuildTime).y);
 }
+
+#[test]
+fn original_sides_room_update_keeps_the_other_players_open_list() {
+    use crate::ui::theme::Dropdown;
+    let r = relay();
+    let mut host = app_with(ScreenData::with_original_sides("North"), None, 1.0);
+    let mut guest = app_with(ScreenData::with_original_sides("South"), None, 1.0);
+    host_through_screens(&mut host, &r, "Host", "");
+    pump_apps(&mut [&mut host], "host lobby", |a| in_screen(a[0], Screen::Lobby));
+    join_through_screens(&mut guest, &r, "Guest", &session_of(&host).code().to_string(), "");
+    pump_apps(&mut [&mut host, &mut guest], "both seats", |a| {
+        in_screen(a[1], Screen::Lobby) && has_text(a[0], "Guest") && has_text(a[1], "Host (host)")
+    });
+
+    let side = drop_of(&mut guest, 1, DropCol::Side);
+    kit_click(guest.world_mut(), side);
+    settle(&mut guest);
+    assert!(guest.world().get::<Dropdown>(side).unwrap().open);
+    guest.world_mut().resource_mut::<KitFocus>().0 = Some(side);
+    for key in [KeyCode::Home, KeyCode::ArrowDown, KeyCode::ArrowDown] {
+        kit_key(guest.world_mut(), KitKey::code(key));
+    }
+    assert_eq!(guest.world().get::<Dropdown>(side).unwrap().highlight, 2);
+    let field = drop_of(&mut host, 0, DropCol::Side);
+    pick(&mut host, field, 3);
+    pump_apps(&mut [&mut host, &mut guest], "host pick", |a| session_of(a[1]).view().seats[0].race == "klingon");
+    settle(&mut guest);
+
+    let side = drop_of(&mut guest, 1, DropCol::Side);
+    let list = guest.world().get::<Dropdown>(side).unwrap();
+    assert!(list.open, "a different player's choice closed my side list");
+    assert_eq!(list.highlight, 2);
+    assert_eq!(guest.world().resource::<KitFocus>().0, Some(side));
+    kit_key(guest.world_mut(), KitKey::code(KeyCode::Enter));
+    pump_apps(&mut [&mut host, &mut guest], "guest pick", |a| session_of(a[0]).view().seats[1].race == "romulan");
+    settle(&mut guest);
+    let side = drop_of(&mut guest, 1, DropCol::Side);
+    assert!(!guest.world().get::<Dropdown>(side).unwrap().open);
+    kit_click(guest.world_mut(), side);
+    settle(&mut guest);
+    assert!(guest.world().get::<Dropdown>(side).unwrap().open);
+    host.world_mut().resource_mut::<Multiplayer>().session.as_mut().unwrap().set_map(1).unwrap();
+    pump_apps(&mut [&mut host, &mut guest], "new map", |a| session_of(a[1]).view().map_index == Some(1));
+    settle(&mut guest);
+    let side = drop_of(&mut guest, 1, DropCol::Side);
+    assert!(!guest.world().get::<Dropdown>(side).unwrap().open, "choices belong to the old map");
+}

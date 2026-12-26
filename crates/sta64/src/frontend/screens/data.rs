@@ -208,8 +208,8 @@ impl ScreenData {
 
     /// Display order includes the Random sentinel. Keep actual launch and
     /// lobby choices free of that sentinel.
-    pub(super) fn side_options(&self, map: usize) -> Vec<String> {
-        let mut options = self.races_for_map(map);
+    pub(super) fn side_options(&self) -> Vec<String> {
+        let mut options = self.races();
         let at = if self.races.original_random_caption().is_some() { options.len() } else { 0 };
         options.insert(at, RANDOM_SIDE.to_owned());
         options
@@ -238,6 +238,9 @@ impl ScreenData {
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
     pub fn race_label(&self, id: &str, strings: Option<&crate::shared::i18n::Strings>) -> String {
         if id.is_empty() { return crate::shared::i18n::tr("none"); }
+        if let Some(caption) = self.races.original_side_caption(id) {
+            return caption.to_owned();
+        }
         let key = self.races.get_playable(id).or_else(|| self.races.get(id))
             .and_then(|race| race.display_key.as_deref());
         match key {

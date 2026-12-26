@@ -83,12 +83,6 @@ pub struct SeatDrop {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StockBoxNode;
 
-/// The races a seat's side dropdown lists, in the install's skirmish order. A race the
-/// map's game type bars stays listed, as in the original (executable, static).
-pub fn race_ids(ctx: &Ctx) -> Vec<String> {
-    ctx.data.races()
-}
-
 /// A caption: the mounted `label.map`'s text for `key`, else the translated `fallback`.
 pub fn cap(ctx: &Ctx, key: &str, fallback: &str) -> String {
     ctx.strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
@@ -557,7 +551,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     setup_frames(p, ctx, b);
     let t = ctx.theme;
     let draft = ctx.draft;
-    let races = ctx.data.side_options(draft.map);
+    let races = ctx.data.side_options();
     let race_labels: Vec<String> = races.iter().map(|r| ctx.data.setup_side_label(r, ctx.strings)).collect();
     let race_refs: Vec<&str> = race_labels.iter().map(String::as_str).collect();
     let control_choices = SeatControl::choices(draft.observing);

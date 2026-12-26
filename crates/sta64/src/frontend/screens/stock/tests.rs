@@ -1629,9 +1629,11 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     }
     for row in 0..2 {
         let field = dropdown_of(&mut app, row, Col::Race);
-        pick(&mut app, field, 0);
+        let random_index = if offset == 0 { ids.len() } else { 0 };
+        pick(&mut app, field, random_index);
     }
     let draft = app.world().resource::<SetupDraft>();
+    assert!(draft.seats[..2].iter().all(|seat| seat.race == super::super::data::RANDOM_SIDE));
     let random = draft.to_setup(&data).unwrap();
     assert!(random.players.iter().all(|player| ids.contains(&player.race)));
     assert_eq!(random.players, draft.to_setup(&data).unwrap().players);
