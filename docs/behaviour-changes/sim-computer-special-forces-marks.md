@@ -1,4 +1,4 @@
-# PR #0: A computer player marks its special forces as the originals do (Armada II family)
+# PR #2840: A computer player marks its special forces as the originals do (Armada II family)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
