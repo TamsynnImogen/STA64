@@ -406,6 +406,10 @@ impl Cache {
         }
         let seen = self.looked_at.contains(spec);
         match self.turn {
+            Turn::Never => {
+                self.looked = Some(Looked::NotNeeded);
+                return (id, grid, ends);
+            }
             Turn::TooSoon => {
                 self.looked = Some(Looked::TooSoon);
                 return (id, grid, ends);
@@ -532,6 +536,8 @@ enum Turn {
     Later,
     /// Its last look failed a short while ago.
     TooSoon,
+    /// Only solids its goal lies in are in its way: the nearest place on the plain grid will do.
+    Never,
 }
 
 /// The two ends of a craft's way on a grid.
@@ -1116,15 +1122,15 @@ impl Sim {
 
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
-    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `slot`: `t` is a formation
-    /// follower's slot point, not where its order ends. `over_stations`: with no
+    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `settled`: `t`
+    /// is where it was a tick ago ([`Watchdog::settled`]) and no attack's aim. `over_stations`: with no
     /// station in the way ([`crate::avoid::over_stations`]).
     #[allow(clippy::too_many_arguments)]
     fn unit_nav_spec(
         &self,
         u: &crate::world::Entity,
         t: Vec3,
-        slot: bool,
+        settled: bool,
         body: Fixed,
         over_stations: bool,
         wants_warp: bool,
@@ -1178,14 +1184,15 @@ impl Sim {
             // A solid the target lies in (as SIM-21 sees it) is left to SIM-21, which flies to its edge,
             // while the craft rests against it. A box never is. A craft clear of it plans its way to the
             // edge point the target is pushed to: SIM-21 goes round one solid at a time, so where others
-            // lean against this one it would fly to and fro before them. Not a follower's slot point in a
-            // round one: it moves every tick, and each new place costs a pass over the whole grid.
+            // lean against this one it would fly to and fro before them. Only for a goal
+            // that stays put (`settled`), in a round one: a follower's slot point or an attacker's aim moves
+            // every tick, and each new place costs a pass over the whole grid.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {
                     Shape::Solid(Solid::Box { .. }) => true,
                     Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
-                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || !slot && keeps_clear(p, s, clearance),
+                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || settled && keeps_clear(p, s, clearance),
                 }
         }) || nebulae.blocks(p, goal, body, default_cost, cloaked) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
@@ -1252,7 +1259,7 @@ impl Sim {
         let Some((spec, goal)) = self.unit_nav_spec(
             u,
             leader_dest,
-            false,
+            true,
             body,
             self.over_stations.contains(leader_id),
             wants_warp,
@@ -1425,10 +1432,11 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let spec_among = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool| sim.unit_nav_spec(
+            let settled = approach.is_none() && self.watchdog.settled(id, t);
+            let spec_of = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool, settled: bool| sim.unit_nav_spec(
                 u,
                 t,
-                followers.is_some(),
+                settled,
                 body,
                 over,
                 wants_warp,
@@ -1444,11 +1452,16 @@ impl Sim {
                 off_map,
                 resolution,
             );
+            let spec_among = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool| spec_of(sim, obstacles, fields, over, settled);
             // A craft that stations alone wall in flies over them (`avoid::over_stations`), until it
             // is clear of them and no longer walled in. Where only the footprints close the way, it
             // plans without them. Judged without a keep-out, which is no wall, and after the look for a
             // narrow way between the bodies: until that has come, the craft stays as it is.
             let mut round = spec_among(self, &obstacles, &black_holes, false);
+            // In the way are only solids the goal lies in: it is not worth a search for a narrow way.
+            if settled && round.is_some() && spec_of(self, &obstacles, &black_holes, false, false).is_none() {
+                self.nav.turn = Turn::Never;
+            }
             let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal));
             let was_over = self.over_stations.contains(id);
             let mut among = &obstacles;

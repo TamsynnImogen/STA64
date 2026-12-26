@@ -562,6 +562,22 @@ fn a_goal_inside_a_field_of_a_closed_ring_ends_at_the_nearest_reachable_point() 
     }
 }
 
+/// Only a goal that stays put is planned out of the field it lies in: the followers' places of a group
+/// that stops before a closed ring pass through its fields, a new one every tick, and are left to steering.
+#[test]
+fn places_that_move_through_a_field_are_not_searched_for() {
+    let ring = RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect();
+    let mut sim = sim_with(ring, smooth_content(120));
+    let ids: Vec<EntityId> = (0..9).map(|i| put(&mut sim, "fx_cruiser", v((i % 3) * 350 - 350, (i / 3) * -350))).collect();
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.clone(), to: v(0, 3000), queue: false, mode: None }) }]);
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    assert!(ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()), "an order is still open");
+    // Each place out of reach that was planned to is kept here, after a pass over the whole grid.
+    assert!(sim.nav.nearest.len() <= 4 * ids.len(), "{} places planned to", sim.nav.nearest.len());
+}
+
 /// A ring of fields round the goal with one entrance the ship fits through with little to spare:
 /// it is found wherever it lies against the planner's cells. (Where no cell centre lay in it, the
 /// goal counted as walled in and the ship stopped outside.)
