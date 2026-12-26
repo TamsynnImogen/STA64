@@ -262,7 +262,14 @@ fn template(db: &ContentDb, name: &str, role: FerengiRole) -> Option<ContentKey>
 
 /// Keep the flight inside the map so the normal movement and confinement
 /// systems apply. The least distant boundary is chosen in fixed order.
-pub(crate) fn exit_point(at: Vec3, (low, high): (Vec3, Vec3)) -> Vec3 {
+pub(crate) fn exit_point(at: Vec3, bounds: (Vec3, Vec3)) -> Vec3 {
+    free_exit_point(at, bounds, |_| true)
+}
+
+/// [`exit_point`] at the nearest boundary with a `free` point: a station close to one leaves a
+/// large ship no room there (STA64's own rule; ships of the original slide over stations). The
+/// nearest boundary when none is free.
+pub(crate) fn free_exit_point(at: Vec3, (low, high): (Vec3, Vec3), free: impl Fn(Vec3) -> bool) -> Vec3 {
     [
         Vec3 { x: low.x, ..at },
         Vec3 { x: high.x, ..at },
@@ -270,7 +277,7 @@ pub(crate) fn exit_point(at: Vec3, (low, high): (Vec3, Vec3)) -> Vec3 {
         Vec3 { z: high.z, ..at },
     ]
     .into_iter()
-    .min_by_key(|&p| crate::combat::weapons::flat(at, p).1)
+    .min_by_key(|&p| (!free(p), crate::combat::weapons::flat(at, p).1))
     .expect("four map edges")
 }
 
@@ -758,6 +765,39 @@ mod tests {
                 .is_some_and(|&amount| amount > Fixed::ZERO)
         );
         assert!(sim.economy.stock_of(NEUTRAL).is_empty());
+    }
+
+    /// A station close to the map edge leaves a large trader no room there: it leaves over another edge.
+    #[test]
+    fn a_trader_leaves_over_an_edge_with_room_for_it() {
+        let (mut sim, db, _) = scenario();
+        let mut content = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for weapon in db.weapons() {
+            content = content.weapon(weapon.clone());
+        }
+        for unit in db.units() {
+            let mut unit = unit.clone();
+            unit.radius = Fixed::from_int(match unit.odf.as_str() { "port" => 200, TRADER_ODF => 150, _ => 0 });
+            content = content.unit(unit);
+        }
+        sim.content = Some(Arc::new(content.build().unwrap()));
+        let port = sim.units.iter().find(|u| Some(u.def) == db.key("port")).unwrap().id;
+        sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(-540);
+        let trader = |sim: &Sim| sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id);
+        let mut visited = false;
+        for _ in 0..(120 * TICK_HZ) {
+            sim.step(&[]);
+            let Some(id) = trader(&sim) else { continue };
+            visited |= sim.economy.stock_of(PlayerId(1)).get(1).is_some_and(|&amount| amount > Fixed::ZERO);
+            if visited && !sim.economy.trading(id) {
+                let at = sim.units.get(id).unwrap().pos;
+                let edge = at.x.abs().max(at.z.abs());
+                // The map's edge is at 800; it holds a ship of this size about 140 inside.
+                assert!(edge > Fixed::from_int(640), "the trader left from {:?}", at.to_f32());
+                return;
+            }
+        }
+        panic!("visited {visited}, trader at {:?}", trader(&sim).map(|id| sim.units.get(id).unwrap().pos.to_f32()));
     }
 
     #[test]

@@ -810,7 +810,7 @@ impl Economy {
         let station_pos = station.pos;
         let station_id = station.id;
         let owner = station.owner;
-        let ship_owner = ship.owner;
+        let (ship_owner, craft) = (ship.owner, ship.def);
         match dock.phase.expect("docked merchant") {
             Phase::Depart(_) => unreachable!("departure handled above"),
             Phase::Unload => {
@@ -899,7 +899,9 @@ impl Economy {
                 Route::Loading(_) | Route::Shipping(_) => {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
                 }
-                Route::Visiting => step.bounds.map(|bounds| crate::ferengi::exit_point(berth.pos, bounds)),
+                Route::Visiting => step.bounds.map(|bounds| {
+                    crate::ferengi::free_exit_point(berth.pos, bounds, |p| !crate::avoid::station_covers(db, units, craft, p, EntityId::NONE))
+                }),
                 Route::Goods => None,
             };
             dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > dock::arrival(db, ship.def, berth.authored))

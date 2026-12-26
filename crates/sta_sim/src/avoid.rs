@@ -869,6 +869,15 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
     })
 }
 
+/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
+pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
+    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
+            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
+    })
+}
+
 /// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room
 /// there, and the craft is as near to that station as it gets, on whichever side: within `arrive` (how near counts as
 /// arrived at an open place), at least where steering and the flight models end an order beside a solid
