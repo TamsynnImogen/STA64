@@ -1,4 +1,4 @@
-# PR #0: GUI sprites across a texture edge
+# PR #2881: GUI sprites across a texture edge
 
 Evidence grade: measured in Roots with a synthetic texture. Other profiles use the shared GUI reader.
 
