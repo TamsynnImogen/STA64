@@ -411,7 +411,9 @@ fn installed_stock_torpedo_leaves_the_authored_muzzle_and_climbs() {
             let muzzle = if profile.is_armada2() {
                 // The usable node of the weapon nearest the target's centre (`combat::fire_node`); no planet is in the way.
                 let at = out.view.unit(target).unwrap().pos;
-                ship.hit_hardpoints.firing_nodes(mount, ship.hardpoints.len()).iter()
+                let nodes = ship.hit_hardpoints.firing_nodes(mount, ship.hardpoints.len());
+                assert!(nodes.contains(&offset), "the mount's own node, read separately, is one of its firing nodes");
+                nodes.iter()
                     .map(|&node| crate::combat::fire_node::on_unit(sim.units.get(shooter).unwrap(), node))
                     .min_by_key(|&node| crate::combat::fire_node::distance_sq(node, at))
                     .expect("the torpedo has a firing node")

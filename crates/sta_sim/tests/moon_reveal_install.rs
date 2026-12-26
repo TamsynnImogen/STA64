@@ -12,7 +12,8 @@ use sta_testkit::Kind;
 
 #[test]
 fn an_installed_match_starts_with_its_moons_explored() {
-    let Some(vfs) = sta_testkit::install_with_mod(Kind::ModFamily).and_then(|install| install.mount()) else { return };
+    let Some(install) = sta_testkit::install_with_mod(Kind::ModFamily) else { return };
+    let vfs = install.mount().expect("the install mounts");
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     assert_eq!(db.profile(), Profile::Fo4);
@@ -44,6 +45,7 @@ fn an_installed_match_starts_with_its_moons_explored() {
         let reveals = races.get(race).unwrap().standard_units.iter().filter_map(|odf| unit(odf)).flat_map(|u| &u.hardpoints)
             .filter_map(|h| db.weapon(h.weapon.key)?.replace.as_ref()).filter(|r| r.instant[1])
             .any(|r| r.entries.iter().flat_map(|e| &e.classes).any(|c| armed_effect(&c.odf)));
+        assert!(reveals || install.active_mod.is_some(), "map {maps}: without a mod named, the data places craft for a computer seat");
         let players = (0..3).map(|i| PlayerSetup {
             id: PlayerId(i), team: TeamId(i), race: names[usize::from(i) % names.len()].clone(),
             control: [Control::Human, Control::Ai("test".into()), Control::Idle][usize::from(i)].clone(),

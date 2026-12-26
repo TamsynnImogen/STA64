@@ -35,7 +35,11 @@ fn a_mining_beam_keeps_its_kind_and_takes_the_ordnance_life_span() {
 #[test]
 fn install_orbital_stations_with_a_multiplier_have_a_beam_with_a_positive_duration() {
     let roots = "Star Trek Armada II Fleet Operations Roots";
-    for (dir, modname) in [("Star Trek Armada II (Stock)", None), (roots, Some("STA2 Classic Mod")), ("Star Trek Armada II Fleet Operations", None), (roots, None)] {
+    // The last column: whether the game has such stations.
+    for (dir, modname, has) in [
+        ("Star Trek Armada II (Stock)", None, true), (roots, Some("STA2 Classic Mod"), true),
+        ("Star Trek Armada II Fleet Operations", None, false), (roots, None, false),
+    ] {
         let root = sta_testkit::game_root(dir);
         if !root.is_dir() {
             eprintln!("{dir}: skipped, not installed");
@@ -48,10 +52,12 @@ fn install_orbital_stations_with_a_multiplier_have_a_beam_with_a_positive_durati
         let (index, _) = OdfIndex::build(&vfs);
         let Ok((db, _)) = ContentDb::load(&vfs, &index) else { continue };
         // A station without `miningMultiplier` takes the engine's one, so a file that others only include has one too,
-        // without a weapon: the stations somebody can build count.
+        // without a weapon: the stations somebody can build count, and those with another multiplier.
         let built: BTreeSet<_> = db.units().flat_map(|u| u.build.list.iter().map(|item| item.key)).collect();
         let mut checked = 0;
-        for u in db.units().filter(|u| built.contains(&u.key) && u.station_mining.is_some_and(|m| m.multiplier.is_some())) {
+        for u in db.units().filter(|u| {
+            u.station_mining.and_then(|m| m.multiplier).is_some_and(|m| built.contains(&u.key) || m != sta_core::Fixed::ONE)
+        }) {
             let beam = u.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| w.class.0 == "minebm");
             let beam = beam.unwrap_or_else(|| panic!("{dir}: {} has no mining beam", u.odf));
             assert!(beam.duration > 0, "{dir}: {} beam duration", u.odf);
@@ -59,6 +65,6 @@ fn install_orbital_stations_with_a_multiplier_have_a_beam_with_a_positive_durati
             checked += 1;
         }
         println!("{dir}: {checked} orbital stations");
-        assert!(checked > 0 || db.profile() != Profile::Sta2Classic, "{dir}: no orbital station anybody builds");
+        assert!(checked > 0 || !has, "{dir}: no orbital station anybody builds");
     }
 }
