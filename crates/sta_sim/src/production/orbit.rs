@@ -4,7 +4,7 @@
 //! general build-site rule for these stations:
 //!
 //! - The cursor picks a planet when its ground point is within the planet's
-//!   bounding radius plus [`REACH`] of the planet's centre (X and Z).
+//!   class radius ([`UnitDef::class_radius`]) plus [`REACH`] of the planet's centre (X and Z).
 //! - The planet must offer a slot (`canHaveOrbitalStation` of its resource
 //!   node: planets 1, moons and rocks 0) and have no orbital station yet: one
 //!   station per planet.
@@ -49,7 +49,7 @@ use crate::world::Entities;
 
 /// A cursor within this many units of a planet's surface picks it.
 pub const REACH: i32 = 85;
-/// The orbit's height above the planet's bounding sphere, units.
+/// The orbit's height above the sphere of the planet's class radius, units.
 pub const ALTITUDE: i32 = 75;
 
 /// A planet that can take an orbital station.
@@ -57,7 +57,7 @@ pub const ALTITUDE: i32 = 75;
 pub struct Planet {
     pub id: EntityId,
     pub pos: Vec3,
-    /// Bounding radius, units.
+    /// Its class radius ([`UnitDef::class_radius`]), units: the model's own where the game has none.
     pub radius: Fixed,
 }
 
@@ -160,7 +160,7 @@ pub(crate) fn from_entities(db: &ContentDb, units: &Entities) -> (Vec<Planet>, V
     for e in units.iter() {
         let Some(d) = db.unit(e.def) else { continue };
         if hosts(d) {
-            planets.push(Planet { id: e.id, pos: e.pos, radius: d.radius });
+            planets.push(Planet { id: e.id, pos: e.pos, radius: d.class_radius() });
         }
         if is_orbital(d) {
             orbiters.push(e.pos);
@@ -175,7 +175,7 @@ pub fn from_view(db: &ContentDb, view: &crate::WorldView) -> (Vec<Planet>, Vec<V
     for u in &view.units {
         let Some(d) = db.unit(u.def) else { continue };
         if hosts(d) {
-            planets.push(Planet { id: u.id, pos: u.pos, radius: d.radius });
+            planets.push(Planet { id: u.id, pos: u.pos, radius: d.class_radius() });
         }
         if is_orbital(d) {
             orbiters.push(u.pos);

@@ -466,17 +466,18 @@ impl Sim {
         hit_roll::shot_misses(db, &self.specials, &self.units, teams, &self.subsystems, self.clock, caster, w, target, enhancer, &mut self.rng)
     }
 
-    /// Where a shot that misses `target` flies: past it at its bounding radius, in any direction across the line of fire
+    /// Where a shot that misses `target` flies: past its middle at its class radius, in any direction across the line of fire
     /// (read from the executable, static), as far as the weapon reaches.
     pub(in crate::specials) fn past(&mut self, caster: &Entity, w: &WeaponDef, target: EntityId) -> Option<Vec3> {
         let target = self.units.get(target)?;
-        let radius = self.full_radius(target.def);
+        let radius = self.class_radius(target.def);
+        let middle = self.content.as_deref().map_or(target.pos, |db| crate::avoid::object_centre(db, target));
         let line = |to: Vec3| {
             let (x, y, z) = (to.x - caster.pos.x, to.y - caster.pos.y, to.z - caster.pos.z);
             let length = (x * x + y * y + z * z).sqrt();
             (length > Fixed::ZERO).then(|| ((x / length, y / length, z / length), length))
         };
-        let ((x, y, z), _) = line(target.pos)?;
+        let ((x, y, z), _) = line(middle)?;
         // A random vector of the unit ball, crossed with the line of fire.
         let (across, length) = loop {
             let bits = self.rng.next_u64();
@@ -492,7 +493,7 @@ impl Sim {
             }
         };
         let side = radius / length;
-        let aim = Vec3 { x: target.pos.x + across.0 * side, y: target.pos.y + across.1 * side, z: target.pos.z + across.2 * side };
+        let aim = Vec3 { x: middle.x + across.0 * side, y: middle.y + across.1 * side, z: middle.z + across.2 * side };
         let ((x, y, z), distance) = line(aim)?;
         let reach = distance.max(w.range).min(Fixed::from_int(1_000_000));
         Some(Vec3 { x: caster.pos.x + x * reach, y: caster.pos.y + y * reach, z: caster.pos.z + z * reach })

@@ -92,6 +92,20 @@ fn shaped(profile: Profile, name: &str, odfs: &[(&str, &str)], (hull, class): (i
     builder.build().unwrap()
 }
 
+/// An orbital station is in the way of a site as any other object is, by the square of its class radius.
+#[test]
+fn an_orbital_station_blocks_by_the_square_of_its_class_radius() {
+    let bare = yard(0) + "southBuffer = 0\nenginesHitPoints = 0\n";
+    let base = shaped(Profile::Sta2Classic, "old", &[("old", &bare), ("bare", &bare)], (20, 80), v(0, 0));
+    let mut old = base.unit(base.key("old").unwrap()).unwrap().clone();
+    old.orbit_time = Some(Fixed::from_int(120));
+    let bare = base.unit(base.key("bare").unwrap()).unwrap().clone();
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(old).unit(bare).build().unwrap();
+    assert!(crate::production::orbit::is_orbital(db.unit(db.key("old").unwrap()).unwrap()));
+    assert_eq!(place(&db, "bare", v(130, 0), &[("old", v(0, 0))]), Ok(()));
+    assert_eq!(place(&db, "bare", v(129, 0), &[("old", v(0, 0))]), Err(SiteError::Blocked));
+}
+
 /// The object layer keeps a site off an existing station by the square of its class radius round the centre of its
 /// shape, not by its box; the grid still takes the box. Read from the executable, static.
 #[test]

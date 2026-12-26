@@ -260,11 +260,10 @@ impl From<Bounds> for Obstacle {
 /// What the object layer of the Armada II family tests of an existing object: the square whose half side is its class
 /// radius ([`sta_content::UnitDef::class_radius`]) round the centre of its shape, the point the engine keeps as its
 /// position (read from the executable, static). `None`: another game, or a class whose radius is not known.
-///
-/// INTERIM: an orbital station keeps its footprint; how the original tests the sites round a planet is not read.
+/// An orbital station is an object like any other there (read from the executable, static).
 fn object_square(db: &ContentDb, unit: &sta_content::UnitDef, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let radius = unit.class_radius();
-    if radius <= Fixed::ZERO || SiteRule::of(db.profile()) != SiteRule::ThreeLayers || super::orbit::is_orbital(unit) {
+    if radius <= Fixed::ZERO || SiteRule::of(db.profile()) != SiteRule::ThreeLayers {
         return None;
     }
     let centre = unit.shield_geometry.map_or(at, |shape| {

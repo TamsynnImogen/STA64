@@ -240,7 +240,9 @@ host) answer as the original engine does, read from its executable:
 - `GetFirstCraft` / `GetNextCraft` list dying craft too, and a building only
   once it is finished.
 - `GetAttackLocation(a, b)` answers the zero vector when `a` names nothing;
-  a dying object still counts as there.
+  a dying object still counts as there. The point lies at `a`'s class radius
+  (its shield at its widest, `shieldPad` included) toward `b`; in Armada I at
+  its model's radius.
 - `GetRealTeam` answers 0 and `GetOriginalRace` nil for a handle that names
   nothing live; `SetSpecialEnergy` on such a handle does nothing.
 - `GetRealTeam` and `IsCompromised(object, team)` use the true team: while a

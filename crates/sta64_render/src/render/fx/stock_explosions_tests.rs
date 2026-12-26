@@ -702,6 +702,26 @@ fn a_unit_that_removed_itself_while_counting_down_self_destructed_with_its_launc
     assert_eq!(self_destruct_radius(&db, &view, &def, me, None), None);
 }
 
+/// A death explosion takes the class radius in the Armada II family, the drawn size elsewhere and for a class without one.
+#[test]
+fn a_death_explosion_is_sized_by_the_class_radius() {
+    use sta_content::Profile;
+    for (profile, class_radius, expected) in [
+        (Profile::Sta2Classic, 30, 30.0),
+        (Profile::Fo3, 30, 30.0),
+        (Profile::FleetOps4, 30, 30.0),
+        (Profile::Fo4, 30, 30.0),
+        (Profile::Fo4, 0, 44.0),
+        (Profile::Sta1Classic, 30, 44.0),
+        (Profile::Native, 30, 44.0),
+    ] {
+        let mut ship = UnitDef::new("t_ship", "cruiser");
+        ship.build_radius = sta_sim::Fixed::from_int(class_radius);
+        let db = ContentBuilder::default().profile(profile).unit(ship).build().unwrap();
+        assert_eq!(death_radius(&db, db.key("t_ship").unwrap(), 44.0), expected, "{profile:?} {class_radius}");
+    }
+}
+
 #[test]
 fn a_self_destruct_explodes_with_its_own_definition_and_radius_else_the_fireball() {
     let (db, _) = destruct_content(Some("boom_self"));

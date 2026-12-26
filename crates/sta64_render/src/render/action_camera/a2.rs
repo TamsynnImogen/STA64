@@ -4,8 +4,8 @@
 //!
 //! Grade: read from the executable, static (see the director's module doc); keys read from data: the class key
 //! `hidden` (a class with it is never shown) and `directorRadiusScale` (the framing radius is the unit's bounding
-//! radius times it; INTERIM: absent, the scale is one, the original takes the parent class's, not read; and
-//! `SelectRadius` stands for the bounding radius). Nothing is measured.
+//! radius, its class radius, times it; INTERIM: absent, the scale is one, the original takes the parent class's, not
+//! read). Nothing is measured.
 //!
 //! - **What qualifies.** Whatever the viewer's team currently sees, whoever owns it (not only the local player's units),
 //!   excluding classes with `hidden` (read from the executable, static; the viewer is the local player, INTERIM: a
@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use sta_content::UnitDef;
 use sta_sim::command::Target;
 use sta_sim::event::SimEvent;
 use sta_sim::view::UnitFlags;
@@ -49,9 +50,9 @@ const KEEP_FRAMES: u64 = 120;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Seen {
     pub pos: Vec3,
-    /// Its director radius: bounding radius times the class key `directorRadiusScale`.
+    /// Its director radius ([`director_radius`]).
     pub radius: f32,
-    /// The bounding radius (`SelectRadius` stands for it, INTERIM): a weapon-fire shot's flight gap subtracts it.
+    /// The bounding radius ([`bounding_radius`]): a weapon-fire shot's flight gap subtracts it.
     pub bounding: f32,
     pub team: u8,
     pub craft: bool,
@@ -76,6 +77,19 @@ fn default_direction() -> Vec3 {
     Quat::from_rotation_y(super::YAW) * Vec3::Z
 }
 
+/// The bounding radius of a unit: its class radius (read from the executable, static), or the size it was `drawn` at for
+/// a class without one.
+fn bounding_radius(def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
+    def.map(|d| d.class_radius().to_f32()).filter(|r| *r > 0.0).or(drawn).unwrap_or(20.0)
+}
+
+/// The radius a unit is framed by: `bounding` times the class key `directorRadiusScale`. A craft that turns into its
+/// station is framed by `bounding` alone (read from the executable, static).
+fn director_radius(def: Option<&UnitDef>, bounding: f32) -> f32 {
+    let scale = def.filter(|d| !d.is_evolver()).and_then(|d| d.raw.f32("directorRadiusScale")).filter(|s| s.is_finite() && *s > 0.0);
+    bounding * scale.unwrap_or(1.0)
+}
+
 /// Record what the viewer's team sees (classes with `hidden` left out), with each unit's director radius.
 #[allow(clippy::too_many_arguments)]
 pub fn track(
@@ -95,13 +109,13 @@ pub fn track(
         if def.is_some_and(|d| d.raw.bool("hidden").unwrap_or(false)) {
             continue;
         }
-        let bounding = entities.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| radii.get(*e).ok()).map_or(20.0, |r| r.0);
-        let scale = def.and_then(|d| d.raw.f32("directorRadiusScale")).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let drawn = entities.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| radii.get(*e).ok()).map(|r| r.0);
+        let bounding = bounding_radius(def, drawn);
         let kind = def.map(EntityKind::of_def);
         let team = view.player(u.owner).map_or(u.owner.0, |p| p.team.0);
         state.seen.insert(
             u.id,
-            Seen { pos: to_bevy(u.pos.to_f32()), radius: bounding * scale, bounding, team, craft: kind.is_none_or(|k| k == EntityKind::Craft) && !u.flags.contains(UnitFlags::DYING), station: kind == Some(EntityKind::Station), frame },
+            Seen { pos: to_bevy(u.pos.to_f32()), radius: director_radius(def, bounding), bounding, team, craft: kind.is_none_or(|k| k == EntityKind::Craft) && !u.flags.contains(UnitFlags::DYING), station: kind == Some(EntityKind::Station), frame },
         );
     }
     state.seen.retain(|_, s| frame - s.frame <= KEEP_FRAMES);
@@ -138,8 +152,8 @@ pub fn shots(
                 return Some((s.pos, s.bounding));
             }
             let u = link.curr().unit(id)?;
-            let bounding = entities.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| radii.get(*e).ok()).map_or(20.0, |r| r.0);
-            Some((to_bevy(u.pos.to_f32()), bounding))
+            let drawn = entities.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| radii.get(*e).ok()).map(|r| r.0);
+            Some((to_bevy(u.pos.to_f32()), bounding_radius(content.as_ref().and_then(|c| c.0.unit(u.def)), drawn)))
         };
         let made: Option<(ShotKind, Vec<EntityId>, Vec3)> = match ev {
             // The shot is made when the shooter or its target is in the viewer's sight (read from the executable, static).
@@ -263,6 +277,25 @@ mod tests {
         let want = Vec3::new(5000.0, 0.0, 0.0) + director::camera_offset(radius, default_direction(), director::Angle::Above);
         assert!(pose.translation.distance(want) < 1e-3, "{:?} vs {want:?}", pose.translation);
         assert!(pose.forward().as_vec3().dot((Vec3::new(5000.0, 0.0, 0.0) - pose.translation).normalize()) > 0.999, "it looks at the subject");
+    }
+
+    /// Class radius over drawn size, times the class key; a craft that turns into its station takes no scale.
+    #[test]
+    fn a_unit_is_framed_by_its_class_radius() {
+        let fixed = sta_sim::Fixed::from_int;
+        let unit = |class: &str| {
+            let mut d = UnitDef::new("unit", class);
+            (d.radius, d.build_radius) = (fixed(40), fixed(30));
+            d.raw = std::sync::Arc::new(sta_odf::resolve("unit", &mut |_| Some("directorRadiusScale = 2\n".to_owned())).unwrap());
+            d
+        };
+        let (ship, evolver) = (unit("craft"), unit("evolver"));
+        assert_eq!(bounding_radius(Some(&ship), Some(44.0)), 30.0);
+        assert_eq!(director_radius(Some(&ship), 30.0), 60.0);
+        assert_eq!(director_radius(Some(&evolver), 30.0), 30.0);
+        let sizeless = UnitDef::new("gas", "nebula");
+        assert_eq!(bounding_radius(Some(&sizeless), Some(44.0)), 44.0);
+        assert_eq!(bounding_radius(None, None), 20.0);
     }
 
     #[test]

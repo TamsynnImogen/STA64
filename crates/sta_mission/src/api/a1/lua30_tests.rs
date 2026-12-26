@@ -53,7 +53,10 @@ struct Scene {
 }
 
 fn scene() -> Scene {
-    let db = db();
+    scene_on(db())
+}
+
+fn scene_on(db: Arc<ContentDb>) -> Scene {
     let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 3,
@@ -288,6 +291,23 @@ fn attack_location_is_the_armada_ii_geometry() {
     assert_eq!(alone, (10.0, 0.0, 0.0));
     let a2: (f64, f64, f64) = s.rt.eval("local v = A2.GetAttackLocation(a, b); return v.x, v.y, v.z").unwrap();
     assert_eq!(a2, toward);
+}
+
+/// Armada II measures by the class radius, `shieldPad` included; it differs from the model's radius.
+#[test]
+fn attack_location_takes_the_class_radius_in_armada_ii() {
+    let base = db();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for u in base.units() {
+        let mut u = u.clone();
+        u.build_radius = Fixed::from_int(15);
+        b = b.unit(u);
+    }
+    let s = scene_on(Arc::new(b.build().unwrap()));
+    let toward: (f64, f64, f64) = s.rt.eval("local v = A2.GetAttackLocation(a, b); return v.x, v.y, v.z").unwrap();
+    assert_eq!(toward, (0.0, 0.0, 15.0));
+    let alone: (f64, f64, f64) = s.rt.eval("local v = A2.GetAttackLocation(a, 0); return v.x, v.y, v.z").unwrap();
+    assert_eq!(alone, (15.0, 0.0, 0.0));
 }
 
 #[test]
