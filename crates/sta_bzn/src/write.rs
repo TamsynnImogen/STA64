@@ -266,6 +266,8 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         r.rec(11, &t);
         if let Some(partner) = references.and_then(|refs| refs.payload) {
             r.rec(8, &partner.to_le_bytes());
+        } else if let Some(handle) = o.a2_class_handle {
+            r.i32(handle);
         }
     }
     // The path list ends the file (see `crate::paths`); the pointer word is 0.
@@ -584,6 +586,7 @@ mod tests {
                     light_colour: None,
                     a1_state: None,
                     a2_references: None,
+                    a2_class_handle: None,
                 },
                 MapObject {
                     odf: "fcruiser".into(),
@@ -597,6 +600,7 @@ mod tests {
                     light_colour: None,
                     a1_state: None,
                     a2_references: None,
+                    a2_class_handle: None,
                 },
             ],
             paths: vec![
@@ -654,6 +658,18 @@ mod tests {
         assert_eq!(crate::parse(&bytes).unwrap(), m);
         // Writing is deterministic and a fixed point.
         assert_eq!(write(&crate::parse(&bytes).unwrap()).unwrap(), bytes);
+    }
+
+    /// The handle that opens an object's class data (an orbital station's planet) survives; a plain number there is
+    /// no handle.
+    #[test]
+    fn a_class_handle_round_trips() {
+        let mut m = sample(true);
+        m.objects[1].a2_class_handle = Some(i32::MIN + 7);
+        let bytes = write(&m).unwrap();
+        assert_eq!(crate::parse(&bytes).unwrap(), m);
+        m.objects[1].a2_class_handle = Some(7);
+        assert_eq!(crate::parse(&write(&m).unwrap()).unwrap().objects[1].a2_class_handle, None);
     }
 
     #[test]

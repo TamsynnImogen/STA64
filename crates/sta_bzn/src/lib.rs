@@ -78,6 +78,10 @@ pub struct MapObject {
     /// Pointer records in an Armada II binary object. The first pointer
     /// after the transform is class-specific.
     pub a2_references: Option<A2ObjectReferences>,
+    /// Armada II binary maps: the object handle that opens the class data after the transform. For an
+    /// orbital station it is the [`entity_id`](Self::entity_id) of its planet; what it means for another
+    /// class is not established. `None` where the first record there is no handle.
+    pub a2_class_handle: Option<i32>,
 }
 
 /// A player start location (`SLPos`, `SLType`, `SLLkTeam`, `SLLkRace` in text
@@ -375,6 +379,8 @@ fn parse_binary(recs: &[Rec]) -> Map {
                 let payload = recs.get(at + 1).and_then(Rec::pointer);
                 o.a2_references = Some(A2ObjectReferences { object, payload });
             }
+            // The engine takes only a value with the top bit set for a handle (read from the executable, static).
+            o.a2_class_handle = recs.get(at + 1).filter(|r| r.kind == 4).and_then(Rec::i32).filter(|&h| h < 0);
         }
         m.objects.push(o);
         i += 4;
@@ -792,6 +798,7 @@ fn parse_text(text: &str) -> Map {
             },
             a1_state: None,
             a2_references: None,
+            a2_class_handle: None,
         });
     }
     m.paths = paths::from_fields(&fs);
