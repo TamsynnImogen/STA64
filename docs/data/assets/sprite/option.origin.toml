@@ -1,0 +1,7 @@
+feature = "sprite.option.origin"
+what = "`@origin`: the hotspot"
+code = ["crates/sta64_ui/src/ui/cursor.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,8 @@
+feature = "texture.mip.chain-check"
+what = "A level file of the wrong size"
+code = ["crates/sta_assets/src/lib.rs"]
+
+[support]
+status = "partial"
+note = "STA64 ends the chain there and generates the rest. Armada II draws the wrong level; Roots does not refuse the texture, and whether it uses the level was not seen. The refusal read from the executable was not confirmed."
+verified = { A2 = "bench", Roots = "bench" }

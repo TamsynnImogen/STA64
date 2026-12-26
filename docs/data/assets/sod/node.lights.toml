@@ -1,0 +1,7 @@
+feature = "sod.node.lights"
+what = "The lights node, remembered per model"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "no"
+note = "What the original does with it is not known."

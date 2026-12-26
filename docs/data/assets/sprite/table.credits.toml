@@ -1,0 +1,8 @@
+feature = "sprite.table.credits"
+what = "A sprite table of its own for the credits"
+
+[support]
+status = "no"
+note = "Not read."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,7 @@
+feature = "sod.mesh.tail_list"
+what = "List of numbers after the culling byte"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "parsed"
+note = "Its purpose in the original is not known; no reader was found."

@@ -1,0 +1,8 @@
+feature = "sprite.emitter.pixel"
+what = "Colour of particles drawn as points"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "no"
+note = "The original stores it; no use was found."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]

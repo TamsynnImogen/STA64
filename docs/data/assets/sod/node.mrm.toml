@@ -1,0 +1,8 @@
+feature = "sod.node.mrm"
+what = "Switch that builds a mesh of continuously varying detail"
+
+[support]
+status = "no"
+note = "Not implemented. Whether any game turns it on is not known."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

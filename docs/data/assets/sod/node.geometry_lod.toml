@@ -1,0 +1,8 @@
+feature = "sod.node.geometry_lod"
+what = "Levels of detail of a geometry node, picked by the distance to the camera"
+code = ["crates/sta_assets/src/model.rs", "crates/sta64_render/src/render/model_scene.rs"]
+
+[support]
+status = "partial"
+note = "Always the finest level, at any distance."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

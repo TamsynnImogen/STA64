@@ -1,0 +1,8 @@
+feature = "texture.size.power-of-two"
+what = "Sizes are rounded up to a power of two"
+code = ["crates/sta64_render/src/render/textures.rs"]
+
+[support]
+status = "no"
+note = "Drawn at the size of the file, which is sharper. Not known for Armada I."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

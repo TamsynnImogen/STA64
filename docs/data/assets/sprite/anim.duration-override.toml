@@ -1,0 +1,7 @@
+feature = "sprite.anim.duration-override"
+what = "A weapon can set the length of its animation"
+code = ["crates/sta64_render/src/render/fx/stock_shots.rs"]
+
+[support]
+status = "yes"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

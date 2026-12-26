@@ -1,0 +1,7 @@
+feature = "texture.tga.id-field"
+what = "The comment field is skipped"
+code = ["crates/a2fmt/src/tga.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

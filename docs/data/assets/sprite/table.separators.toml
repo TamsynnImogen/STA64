@@ -1,0 +1,8 @@
+feature = "sprite.table.separators"
+what = "Words are split at blanks, tabs and equals signs"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "partial"
+note = "A value has to follow its equals sign at once; with a blank between them it reads as empty."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

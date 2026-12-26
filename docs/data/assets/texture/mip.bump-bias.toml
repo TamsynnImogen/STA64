@@ -1,0 +1,9 @@
+feature = "texture.mip.bump-bias"
+what = "While a bumped mesh is in view, all textures are drawn sharper"
+code = ["crates/sta64_render/src/render/textures.rs"]
+
+[support]
+status = "no"
+note = "Measured in Roots; not measured in Fleet Operations 3 and 4."
+ignored = ["A1", "A2"]
+verified = { A2 = "bench", Roots = "bench" }

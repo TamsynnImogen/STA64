@@ -1,0 +1,9 @@
+feature = "material.bump.team"
+what = "Bumped meshes show the diffuse colour of the material instead of the team colour"
+code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/src/render/hulls.rs"]
+
+[support]
+status = "no"
+note = "STA64 tints them like any other mesh."
+ignored = ["A1"]
+verified = { A2 = "bench", Roots = "bench" }

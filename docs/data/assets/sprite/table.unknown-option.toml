@@ -1,0 +1,7 @@
+feature = "sprite.table.unknown-option"
+what = "Unknown options are ignored without a message"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,7 @@
+feature = "sod.node.oq"
+what = "Officer quarters shown in steps on stations"
+code = ["crates/sta64_render/src/render/units.rs"]
+
+[support]
+status = "partial"
+note = "Drawn in steps by a rule of STA64. The rule of the original was not read again for this record, and is not known outside Armada I."

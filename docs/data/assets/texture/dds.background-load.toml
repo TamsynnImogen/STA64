@@ -1,0 +1,8 @@
+feature = "texture.dds.background-load"
+what = "A DDS can be loaded in the background"
+
+[support]
+status = "no"
+note = "No visible effect is known; whether it is used in Fleet Operations 4 and Roots is not known."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

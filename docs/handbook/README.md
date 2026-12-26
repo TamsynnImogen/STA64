@@ -22,9 +22,11 @@ location, e.g. `HANDBOOK_BASE=/ npm run build` for a root-hosted preview.
   `status`, `sources`, `adr`) and data collections. `odfKeys` reads
   `../data/generated/odf_keys.csv`, which `npm run dev` and `npm run build`
   render first from the per-key files in `../data/odf/` (`npm run data`, which
-  runs `python3 ../../tools/odf_data.py render`; Python 3.11 or newer). The
-  rendered file is not committed.
+  runs `python3 ../../tools/odf_data.py render`; Python 3.11 or newer).
+  `assetFeatures` is made the same way from `../data/assets/` by
+  `tools/asset_data.py`. The rendered files are not committed.
 - `src/components/` `KeyTable` (filterable table of a data collection),
+  `AssetTable` (one family of the asset format features),
   `StatusBadge`, `SubsystemCard`, `Footer` (shows the "Documents:" aside).
 - `src/styles/theme.css` the palette and fonts.
 

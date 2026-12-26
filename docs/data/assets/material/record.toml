@@ -1,0 +1,7 @@
+feature = "material.record"
+what = "Lighting materials by name; the first of a name wins"
+code = ["crates/sta_assets/src/model.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,9 @@
+feature = "sprite.table.line-end"
+what = "The Armada II family needs line ends of two characters"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "no"
+note = "Both kinds are accepted. The effect in the original is inferred."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

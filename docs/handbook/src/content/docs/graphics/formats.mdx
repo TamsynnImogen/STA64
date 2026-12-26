@@ -1,0 +1,50 @@
+---
+title: Format support
+description: Every feature of the model, material, texture and sprite formats, and what STA64 does with it in each game.
+status: partial
+sidebar:
+  order: 8
+sources:
+  - docs/data/assets/
+  - tools/asset_data.py
+---
+
+import AssetTable from '../../../components/AssetTable.astro';
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+The original games read their art in their own way: how a hull is lit, which
+picture wins, when a sprite blinks. This page lists each of those rules and
+says how far STA64 follows it. Look here when a model or a picture does not
+look the way it does in the original.
+
+The games are Armada I (A1), Armada II (A2), Fleet Operations 3.x (FO3),
+Fleet Operations 4.0 (FO4) and Roots.
+
+| Word | Meaning |
+|---|---|
+| yes | STA64 does what the original does |
+| partial | it works, with the difference named in the last column |
+| parsed | the file is read, and the value has no effect yet |
+| no | STA64 does not do it |
+| - | it has no effect in that game |
+
+For working with these files see [Models](../models/), [Textures](../textures/)
+and [Hull customisation](../hulls/).
+
+## Models (SOD)
+
+<AssetTable family="sod" />
+
+## Materials
+
+<AssetTable family="material" />
+
+## Textures
+
+<AssetTable family="texture" />
+
+## Sprite tables
+
+<AssetTable family="sprite" />

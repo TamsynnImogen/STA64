@@ -1,0 +1,8 @@
+feature = "sod.node.tree"
+what = "Nodes linked by the name of their parent"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "partial"
+note = "The original accepts only a parent read earlier and draws the tree of the last node without one; STA64 also accepts later parents and draws every root. No installed file looks different."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

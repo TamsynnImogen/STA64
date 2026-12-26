@@ -1,0 +1,8 @@
+feature = "sod.mesh.alternate"
+what = "Second texture name for an assimilated craft, else the first name with the suffix `_b`"
+code = ["crates/a2fmt/src/sod.rs", "crates/sta_assets/src/lib.rs", "crates/sta64_render/src/render/textures.rs"]
+
+[support]
+status = "partial"
+note = "The suffix works. A name written in the file is read and not used."
+verified = { A1 = "data", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

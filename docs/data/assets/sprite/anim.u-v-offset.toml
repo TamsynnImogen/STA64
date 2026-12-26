@@ -1,0 +1,9 @@
+feature = "sprite.anim.u-v-offset"
+what = "Place in the texture over time, one axis only"
+code = ["crates/sta_assets/src/spr_anim.rs"]
+
+[support]
+status = "partial"
+note = "Played; the automatic form for the vertical axis was not compared."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

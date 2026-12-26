@@ -1,0 +1,8 @@
+feature = "sod.mesh.normals"
+what = "Vertex normals, computed from the faces: area-weighted and shared by all groups of a mesh"
+code = ["crates/sta64_render/src/render/model_scene.rs"]
+
+[support]
+status = "partial"
+note = "Summed per face group, so a seam in the light can show where two groups of a mesh meet."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
