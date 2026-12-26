@@ -1,9 +1,7 @@
 //! Install-gated regression for both Species 8472 evolution paths.
 //!
-//! Set `STA64_TEST_EVOLUTION_INSTALL` to an Armada II install. `STA64_TEST_A2_MOD`
-//! selects a mod under `Data/Mods` (default: `STA2 Classic`).
+//! Runs on the stock second game (`STA64_TEST_A2_STOCK_INSTALL`): the evolution of the species, not the mod of that name.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, MapObject, OdfIndex};
@@ -12,18 +10,14 @@ use sta_sim::command::{Command, CommandKind, Edit, MissionSwitch, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::world::EntityKind;
 use sta_sim::{Sim, SimEvent, WorldSource};
-use sta_vfs::Vfs;
+use sta_testkit::Kind;
 
 fn n(value: i32) -> Fixed {
     Fixed::from_int(value)
 }
 
 fn installed_db() -> Option<Arc<ContentDb>> {
-    let root = std::env::var("STA64_TEST_EVOLUTION_INSTALL").ok()?;
-    let active_mod = std::env::var("STA64_TEST_A2_MOD").unwrap_or_else(|_| "STA2 Classic".into());
-    let active_mod = (!active_mod.is_empty()).then_some(active_mod);
-    let vfs = Vfs::mount_install(Path::new(&root), active_mod.as_deref())
-        .unwrap_or_else(|e| panic!("STA64_TEST_EVOLUTION_INSTALL {root:?}: {e}"));
+    let vfs = sta_testkit::install_with_mod(Kind::StockSecond)?.mount().expect("the install mounts");
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).expect("load installed ODF content");
     Some(Arc::new(db))
@@ -219,10 +213,7 @@ fn run_evolution(
 
 #[test]
 fn installed_species_8472_evolution_uses_authored_builds_and_replaces_embryos() {
-    let Some(db) = installed_db() else {
-        eprintln!("STA64_TEST_EVOLUTION_INSTALL unset: installed evolution regression skipped");
-        return;
-    };
+    let Some(db) = installed_db() else { return };
 
     // ODF evidence: active is 13 s / 40 biomatter; scout is 15 s / 55.
     run_evolution(db.clone(), "8472_active", "8472_scout", None, 55, 15);
