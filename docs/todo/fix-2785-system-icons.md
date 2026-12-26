@@ -12,3 +12,4 @@
 - [ ] The Armada II family: whether a ship keeps its icons while it explodes is not established. STA64 keeps them until the unit is gone.
 - [ ] Fleet Operations 3.x, 4 and Roots: with the pointer on the sensor or weapon icon under an own unit, the games show the unit's range rings (read from the hooks, static). STA64's icons do not react to the pointer.
 - [ ] The Armada II family: an effect on a unit that belongs to a system makes that system's icon blink too (read from the executables, static). STA64 blinks for the systems that a switch or a timed effect holds off; whether an original effect does so without holding the system off is not established.
+- [ ] The Armada II family reads the sprite name of the system icons from the layout key `selectSystem` and falls back to a fixed name (read from the executables, static). STA64 always uses the fixed name (`overlays/systems.rs`); read the key, then say so in the handbook's section on system icons.
