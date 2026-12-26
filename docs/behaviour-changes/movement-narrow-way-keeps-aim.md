@@ -1,4 +1,4 @@
-# PR #NUMBER: A ship in a tight gap between stations flies on
+# PR #2860: A ship in a tight gap between stations flies on instead of turning back and forth
 
 Evidence grade: STA64's own steering; not measured in the originals, whose ships slide over stations (read from the executable, static).
 
