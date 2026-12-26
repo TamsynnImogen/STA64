@@ -1,4 +1,4 @@
-# PR #0: Weapon pictures of the selected ship show the reload
+# PR #2889: Weapon pictures of the selected ship show the reload
 
 Fleet Operations 3.x, Fleet Operations 4 and Roots only; the other games have no weapon pictures.
 
