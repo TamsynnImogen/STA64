@@ -1601,10 +1601,11 @@ impl Sim {
         self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind, by_script });
     }
 
-    /// The formation `g` has dissolved: a follower still farther than `near` from the destination
-    /// flies on to its own place there, beside the leader. Until now it steered at a point that moved
-    /// with the group, or at the solo point of its way back into it (ADR 0011 G6); kept as its order,
-    /// an old one of those would end its move halfway. `constrain_targets` then keeps the place on the map.
+    /// The formation `g` has dissolved: a follower still on its way there, or at rest farther than `near`
+    /// from the destination, flies on to its own place there, beside the leader. Until now it steered at a
+    /// point that moved with the group, at a point of the leader's track, or at the solo point of its way
+    /// back into the formation (ADR 0011 G6); kept as its order, one of those would end its move early.
+    /// `constrain_targets` then keeps the place on the map.
     ///
     /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
     /// follow the leader at their offset, not a point (read from the executable, static, in part,
@@ -1616,12 +1617,22 @@ impl Sim {
             .get(g.leader)
             .map(|l| (l.target.unwrap_or(l.pos), l.heading))
             .filter(|&(anchor, _)| formation_move::within_xz(anchor, g.destination, near));
+        // Where a leader that has moved on flies to; one after an enemy has no such order.
+        let next = self
+            .units
+            .get(g.leader)
+            .and_then(|l| l.target)
+            .filter(|_| leader.is_none() && !self.has_own_job(g.leader));
         for m in g.members.iter().filter(|m| m.entity != g.leader) {
             if self.has_own_job(m.entity) {
                 continue;
             }
             let Some(u) = self.units.get(m.entity) else { continue };
-            if formation_move::within_xz(u.pos, g.destination, near) {
+            // One that has moved on to its next, queued order keeps it: its course no longer holds that
+            // order. Its target is by the leader's new one, or far from here though the craft is close.
+            let close = |at: Vec3| formation_move::within_xz(at, g.destination, near);
+            let moved_on = u.target.is_some_and(|t| next.is_some_and(|n| formation_move::within_xz(t, n, near)) || close(u.pos) && !close(t));
+            if moved_on || u.target.is_none() && close(u.pos) {
                 continue;
             }
             let place = match (leader, g.offset_from_leader(m.entity)) {

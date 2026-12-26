@@ -122,14 +122,14 @@ const GAIN: i32 = 8;
 /// close a gap a craft was pinned in, so the planner takes another.
 const KEEP_OUT: i32 = 400;
 /// Units above the least way left that make a jump of it ([`Closing`]): twice what progress asks at most.
-const JUMP: i32 = 2 * PROGRESS;
+const JUMP: i64 = 2 * PROGRESS as i64;
 /// How often the watch on one enemy starts over at a jump.
 const JUMPS: u32 = 3;
 /// How far the slot of a waiting follower may shift in one tick, in units, and still be the same
 /// place to the watch.
 const SLOT_SHIFT: i32 = 100;
 /// `best` before the way left was first measured.
-const UNSET: Fixed = Fixed::from_bits(i64::MAX);
+const UNSET: i64 = i64::MAX;
 
 /// A craft's looks for a narrow way (`nav`, the opened grid). Saved, because they decide when it
 /// looks. Not in the digest, like the rest of the row: every value follows from digested state, and
@@ -169,8 +169,9 @@ pub(crate) enum Looked {
 pub(crate) struct Row {
     /// The order's target; another one starts a new row.
     pub target: Vec3,
-    /// The least way left so far ([`UNSET`] until measured, and after a replan).
-    pub best: Fixed,
+    /// The least way left so far, in whole units ([`UNSET`] until measured, and after a replan). A way
+    /// through a harmful nebula costs far more units than a [`Fixed`] holds.
+    pub best: i64,
     /// The tick of the last progress (or excuse, or replan).
     pub since: u64,
     /// `OrderBlocked` was already raised for this order.
@@ -219,7 +220,7 @@ pub(crate) type GivenUpRec = Vec<(EntityId, Vec<GivenUp>)>;
 pub(crate) struct Closing {
     enemy: EntityId,
     /// The least way left so far ([`UNSET`] until measured), or since the last counted jump.
-    best: Fixed,
+    best: i64,
     /// The tick of the last progress (or excuse, or counted jump).
     pub since: u64,
     /// The jumps of the way left that started the watch over, up to [`JUMPS`].
@@ -251,15 +252,15 @@ fn same_goal(a: Vec3, b: Vec3) -> bool {
     distance(a, b) <= Fixed::from_int(SAME_GOAL)
 }
 
-/// The way left for a craft whose straight leg is clear.
-pub(crate) fn flat_way(pos: Vec3, target: Vec3) -> Fixed {
-    distance(pos, target)
+/// The way left for a craft whose straight leg is clear, in whole units.
+pub(crate) fn flat_way(pos: Vec3, target: Vec3) -> i64 {
+    crate::nav::floor_units(distance(pos, target))
 }
 
 /// What counts as progress for a craft of top speed `speed` (units per second).
-fn threshold(speed: Fixed) -> Fixed {
+fn threshold(speed: Fixed) -> i64 {
     let quarter = speed * Fixed::from_int((REPLAN / TICK_HZ as u64 / 4) as i32);
-    quarter.clamp(Fixed::from_int(GAIN), Fixed::from_int(PROGRESS))
+    crate::nav::floor_units(quarter.clamp(Fixed::from_int(GAIN), Fixed::from_int(PROGRESS)))
 }
 
 impl Watchdog {
@@ -477,14 +478,14 @@ impl Watchdog {
     /// Note the way left for `id` flying to `target` at top speed `speed`. True when the
     /// craft has made no progress for [`REPLAN`] and may replan: for the first time, or again
     /// after progress since the last replan.
-    fn progress(&mut self, id: EntityId, target: Vec3, way: Fixed, speed: Fixed, tick: u64) -> bool {
+    fn progress(&mut self, id: EntityId, target: Vec3, way: i64, speed: Fixed, tick: u64) -> bool {
         if let Some(c) = self.closing.get_mut(id) {
             if c.best == UNSET {
                 c.best = way;
             } else if way + threshold(speed) <= c.best {
                 c.best = way;
                 c.since = tick;
-            } else if c.jumps < JUMPS && way >= c.best + Fixed::from_int(JUMP) {
+            } else if c.jumps < JUMPS && way >= c.best.saturating_add(JUMP) {
                 c.best = way;
                 c.since = tick;
                 c.jumps += 1;
@@ -748,7 +749,7 @@ impl Sim {
     /// point it flies to (its aim point, or the target), `body` its planning body radius and
     /// `cell` the planner's resolution (`None`: the planner is off, so a replan has nothing
     /// to plan round). Replans the craft when it has made no progress for [`REPLAN`].
-    pub(crate) fn watch_progress(&mut self, id: EntityId, target: Vec3, way: Fixed, aim: Vec3, body: Fixed, cell: Option<Fixed>) {
+    pub(crate) fn watch_progress(&mut self, id: EntityId, target: Vec3, way: i64, aim: Vec3, body: Fixed, cell: Option<Fixed>) {
         let Some(u) = self.units.get(id) else { return };
         let (pos, speed) = (u.pos, self.watch_speed(u));
         // The slot may have shifted since the tick began.
