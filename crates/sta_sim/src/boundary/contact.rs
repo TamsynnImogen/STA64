@@ -93,7 +93,9 @@ fn ellipse_leg_clear(origin: Vec3, target: Vec3, ellipse: &Ellipse, radius: Fixe
     let grown = ellipse.grown(radius);
     let (a, b) = (grown.unit(origin)?, grown.unit(target)?);
     let wide = |(x, z): (i64, i64)| (i128::from(x), i128::from(z));
-    if leg_clear_of_circle(wide(a), wide(b), (0, 0), raw(Fixed::ONE))? {
+    // A body that touches the outline can start inside the grown one: then the leg leads through it, even away from
+    // the centre, and says nothing of the contact region.
+    if !crate::spatial::inside_unit(a) && leg_clear_of_circle(wide(a), wide(b), (0, 0), raw(Fixed::ONE))? {
         return Some(true);
     }
     // The leg crosses the outline grown by the body, which holds the contact region
