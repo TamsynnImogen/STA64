@@ -164,11 +164,6 @@ impl Specials {
         self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
     }
 
-    /// Whether a timed effect has `sub` of `id` disabled.
-    pub(crate) fn timed_disable(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
-        self.a2.effects.iter().any(|e| e.target == id && e.until > now && e.status == Status::Disable(sub))
-    }
-
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
