@@ -1031,6 +1031,6 @@ mod tests {
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(shader.contains("fn nebula_light("), "the stock branch has the nebula light");
         assert!(shader.contains("if model < 1.5 { f = f / d; }"), "model 1 divides by the distance");
-        assert!(shader.contains("sum += nl; sum_diffuse += nl;"), "added with the directional lights");
+        assert!(shader.contains("dif += nebula_light(n, wp, j) * relief;"), "added with the directional lights");
     }
 }

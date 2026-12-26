@@ -215,30 +215,22 @@ fn mirror(p: [f32; 3]) -> [f32; 3] {
     [p[0], p[1], -p[2]]
 }
 
-/// A face group's vertex normals. A mesh's own normals (`authored`, by source position, M3D) win. Otherwise SOD,
-/// which stores none: area-weighted face normals summed per source position index of the file, so corners that
-/// share a position index are smoothed together and a position the exporter split into two indices (a hard edge,
-/// such as a wing's trailing edge) keeps a normal per side. Summing by coordinate value instead welded those
-/// splits back together and rounded every hard edge (alpha feedback batch 001; measured on installed models: most
-/// such splits lie across sharp edges). The engine's own normal generation has not been read (INTERIM); this follows
-/// the file's topology, as `a2fmt::sod::Mesh::smooth_normals` does.
-pub(crate) fn group_normals(positions: &[[f32; 3]], indices: &[u32], source_positions: &[usize], authored: Option<&[[f32; 3]]>, mirror: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<[f32; 3]> {
-    let mut by_source: HashMap<usize, Vec3> = HashMap::new();
-    for t in indices.chunks_exact(3) {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(positions[i as usize]));
+/// The normals a mesh is lit by, by position index of the file. A mesh's own (`authored`, M3D and glTF) win; a SOD
+/// stores none and gets the area-weighted normals of every face that uses the position, summed over all face groups of the mesh, so two groups that share an edge show no seam
+/// there (read from the executables, static, every game). A position the exporter split into two indices (a hard edge,
+/// such as a wing's trailing edge) keeps a normal per side. `mirror` takes the file's axes to Bevy's.
+pub(crate) fn mesh_normals(mesh: &ModelMesh, authored: Option<&[[f32; 3]]>, mirror: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<[f32; 3]> {
+    let mut sums = vec![Vec3::ZERO; mesh.positions.len()];
+    for face in mesh.groups.iter().flat_map(|g| &g.faces) {
+        let corners = face.map(|(p, _)| p as usize);
+        let [Some(a), Some(b), Some(c)] = corners.map(|p| mesh.positions.get(p).map(|v| Vec3::from(mirror(*v)))) else { continue };
         let n = (b - a).cross(c - a);
-        for i in t {
-            *by_source.entry(source_positions[*i as usize]).or_default() += n;
+        for p in corners {
+            sums[p] += n;
         }
     }
-    source_positions
-        .iter()
-        .map(|src| {
-            authored
-                .and_then(|n| n.get(*src)).copied().map(&mirror)
-                .unwrap_or_else(|| by_source.get(src).copied().unwrap_or_default().normalize_or(Vec3::Y).to_array())
-        })
-        .collect()
+    let own = |p: usize| authored.and_then(|n| n.get(p)).copied();
+    sums.into_iter().enumerate().map(|(p, n)| own(p).map_or_else(|| n.normalize_or(Vec3::Y).to_array(), &mirror)).collect()
 }
 
 /// Alpha mode and whether the group is unlit, from its blend mode.
@@ -618,6 +610,8 @@ fn spawn_mesh(
         let c = ctx.team.to_srgba();
         [c.red, c.green, c.blue].map(|v| (v * 255.0) as u8)
     };
+    // Worked out once, for the first group that is not shared from the cache.
+    let mut normals: Option<Vec<[f32; 3]>> = None;
     for (group_index, group) in mesh.groups.iter().enumerate() {
         if group.faces.is_empty() {
             continue;
@@ -724,7 +718,8 @@ fn spawn_mesh(
         if indices.is_empty() {
             continue;
         }
-        let normals = group_normals(&positions, &indices, &source_positions, attributes.and_then(|a| a.normals.as_deref()), mirror);
+        let by_position = normals.get_or_insert_with(|| mesh_normals(mesh, attributes.and_then(|a| a.normals.as_deref()), mirror));
+        let normals: Vec<[f32; 3]> = source_positions.iter().map(|&p| by_position[p]).collect();
 
         let triangles = indices.len() / 3;
 
@@ -845,7 +840,6 @@ fn spawn_mesh(
             mesh_glow: glow_mesh,
             mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
-            own: lm.filter(|_| team).map(crate::render::stock::hulls::StockLight::authored),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
             blend,
@@ -1377,7 +1371,7 @@ mod tests {
                     view.set_armada_one(a1);
                     let params = hull_material(source, hull, &view).params;
                     assert_eq!(params.tint.w > 0.0, painted);
-                    assert_eq!(params.mdif.w > 0.0, painted && a1);
+                    assert_eq!(params.mdif.w > 0.0, painted && stock);
                     // The painted group's material glows, so the whole mesh does (the plain group too).
                     // (Armada I draws no mesh glow: only the painted group's own material glows there.)
                     assert_eq!(params.amb.w > 0.0, painted || !a1);
@@ -1428,7 +1422,7 @@ mod tests {
         }
         queue.apply(&mut world);
         let mut found: Vec<_> = world.query::<(&crate::render::appearance::ModelPart, Option<&PlainLook>, &crate::render::hulls::HullPart)>().iter(&world)
-            .map(|(p, look, hull)| (p.group, look.and_then(|l| l.colour), look.is_some_and(|l| l.texture.is_some()), hull.own.map(|o| o.diffuse)))
+            .map(|(p, look, hull)| (p.group, look.and_then(|l| l.colour), look.is_some_and(|l| l.texture.is_some()), hull.team.then(|| hull.stock.unwrap().diffuse)))
             .collect();
         found.sort_by_key(|f| f.0);
         let own = Some([0.25, 0.5, 0.75]);
