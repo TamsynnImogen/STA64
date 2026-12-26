@@ -81,3 +81,25 @@ fn the_owner_can_still_order_a_flagged_craft_and_a_team_change_clears_the_flag()
     sim.step(&[Command { player: PlayerId::SCRIPT, seq: 6, kind: CommandKind::Edit(Edit::Team(a, PlayerId(1))) }]);
     assert!(!sim.view().is_special_forces(a));
 }
+
+/// A computer player reserves its own craft only, no station.
+#[test]
+fn a_computer_player_reserves_its_own_craft() {
+    use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    let db = std::sync::Arc::new(sta_content::fake::db());
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "fx".into(), control };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: std::sync::Arc::clone(&db),
+        players: vec![seat(0, Control::Human), seat(1, Control::Ai(String::new()))],
+        options: GameOptions::default(),
+    });
+    let mut spawn = |odf, owner, x| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), v(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let [humans, own, station] = [spawn("fx_cruiser", 0, -3000), spawn("fx_cruiser", 1, 3000), spawn("fx_station", 1, 5000)];
+    let reserve = |seat, id| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Reserve(id) };
+    sim.step(&[reserve(0, humans), reserve(0, own), reserve(1, humans), reserve(1, station)]);
+    assert!(sim.view().attrs.special_forces.is_empty());
+    sim.step(&[reserve(1, own)]);
+    assert_eq!(sim.view().attrs.special_forces, [own]);
+}

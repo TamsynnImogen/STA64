@@ -233,11 +233,13 @@ impl SkirmishController {
         if !self.posture_runs() || !view.clock.is_multiple_of(AI_STEP_TICKS) {
             return;
         }
+        // A ship another player takes is no longer out of the planner, should it come back.
+        let seat = self.cfg.player;
+        self.posture.all_out.retain(|&ship| view.unit(ship).is_some_and(|u| u.owner == seat));
         let step = view.clock / AI_STEP_TICKS;
         if step.is_multiple_of(STRENGTH_STEPS) || self.posture.strengths.is_empty() {
             self.posture.strengths = strengths(view, &self.cfg.content);
         }
-        let seat = self.cfg.player;
         let strength_of = |p: PlayerId, list: &[(PlayerId, Fixed)]| {
             list.iter().find(|(q, _)| *q == p).map_or(Fixed::ZERO, |&(_, s)| s)
         };
@@ -366,13 +368,16 @@ impl SkirmishController {
         for ship in own {
             if enemies.is_empty() {
                 let Some(at) = base else { continue };
-                // Out of the planner for good: no goal, fleet, strike force or distress answer.
+                // Out of the planner for good: no goal, fleet, strike force or distress answer, and
+                // no retreat to repair. It leaves the build totals too, so the seat builds
+                // replacements. A later all-out attack takes it again.
                 self.posture.all_out.insert(ship);
+                self.reserve(view, ship, out);
                 if let Some(goals) = self.goals.as_mut() {
                     goals.untag(ship);
                 }
                 if let Some(fleets) = self.fleets.as_mut() {
-                    fleets.drop_ship(ship);
+                    fleets.leave(ship);
                 }
                 let units = vec![ship];
                 self.issue(view.tick, out, units.clone(), Order::AttackPoint { units, at }, None, None);

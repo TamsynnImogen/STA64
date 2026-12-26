@@ -225,6 +225,17 @@ impl Sim {
         true
     }
 
+    /// Whether the craft runs the engines' attack routine: an attack on a unit, at a point, or without a target.
+    /// The enemy a craft on another task has taken does not make it one: that task's own routine goes on.
+    fn runs_attack_routine(&self, id: EntityId) -> bool {
+        match self.scripted.job(id) {
+            None | Some(Job::TacticalAttack) => self.weapons.attack_of(id).is_some(),
+            Some(Job::AttackAny | Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. }) => true,
+            Some(Job::SearchAndDestroy | Job::Guard { .. } | Job::Patrol { .. } | Job::Scout { .. } | Job::A1Scout(_)
+                | Job::Warp | Job::StandDown) => false,
+        }
+    }
+
     fn eligible_automatic_caster(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
         // The Armada II family's computer player chooses specials under a cloak too, through the
         // craft's ability to fire, which lets only `cloakEnable` weapons through in every cloak
@@ -254,7 +265,9 @@ impl Sim {
             return self.computer_seat(unit.owner) && !self.switches.get(unit.id).special_forces
                 && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)));
         }
-        if self.switches.get(unit.id).special_forces
+        // The attack routine casts whether or not the craft is special forces; the move, follow,
+        // guard, hunt and idle routines ask for a craft that is not (read from the executable, static).
+        if self.switches.get(unit.id).special_forces && !self.runs_attack_routine(unit.id)
             || matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)))
         {
             return false;

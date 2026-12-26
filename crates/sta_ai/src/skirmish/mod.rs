@@ -48,12 +48,12 @@
 //! A craft with the special-forces flag (`Edit::SpecialForces`, the mission scripts'
 //! `SetSpecialForcesFlag`) is left alone: it is not in any wave, garrison or build
 //! count, and it gets no automatic point-defence toggle. The engine also gives such a
-//! craft no idle jobs, distress response or auto-repair and sets the flag on craft it
-//! hands a job outside the planner (attack waves, scouting, repair trips, recycling, the
-//! two team-wide attack calls); STA64's sim runs automatic craft retreat-to-repair and
-//! the controller leaves craft queued for repair alone without setting the special-forces
-//! flag, and keeps Armada II family idle scouts and strike-force ships out of planning
-//! (`a2_support`, `fleets`).
+//! craft no idle jobs, distress response or auto-repair. In the Armada II family the
+//! controller has the sim flag the craft it hands a job outside the planner
+//! (`CommandKind::Reserve`): drawn scouts (`a2_support`), strike-force ships (`fleets`)
+//! and the craft of an all-out attack that sees no enemy (`posture`). The first two still
+//! count in the build totals. The engine also flags a craft for its repair trip and
+//! clears the flag at the yard's exit; here a craft on that trip is left alone without it.
 //!
 //! # Determinism
 //!
@@ -844,8 +844,9 @@ impl SkirmishController {
                 // does not use a flagged craft (no goal, wave, defence or build-total role,
                 // so it builds replacements) and gives it no automatic jobs. Only the player
                 // or the script orders it. It still counts for tech-tree prerequisites (the
-                // rule names build totals only).
-                if view.is_special_forces(u.id) {
+                // rule names build totals only). Drawn scouts and strike-force ships stay in the
+                // totals ([`Self::reserved_ship_counts`]).
+                if view.is_special_forces(u.id) && !self.reserved_ship_counts(u.id) {
                     flagged.push((u.def, finished(u)));
                     continue;
                 }
@@ -913,7 +914,7 @@ impl SkirmishController {
 
         // Scouts and craft queued for repair still count toward the build totals; no other job takes them.
         let not_repairing: Vec<Own> = own.iter().filter(|unit| !repairing.contains(&unit.id)).copied().collect();
-        let scouts = self.idle_scouts(view.tick, &not_repairing, out);
+        let scouts = self.idle_scouts(view, &not_repairing, out);
         let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
             self.economy(view, me, &own, &flagged, out);
