@@ -893,10 +893,13 @@ impl Sim {
                         self.economy.end_ship_attacks(&[id]);
                     }
                     // `special_order_approach`: a new special order replaces one still closing in.
-                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
+                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
                         // Without a target it leaves an attack in its place (`orders::special_press`).
                         if *target == command::Target::None {
                             accepted |= self.drop_waiting_special(c.player, id);
+                        } else if !c.player.is_player() && self.scripted.a1_special_pending(id) {
+                            // A script's command replaces the craft's, taken or not: it does not fly on to the old target.
+                            self.set_target(id, None);
                         }
                         self.scripted.drop_special_attack(id);
                     }

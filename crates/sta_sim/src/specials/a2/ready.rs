@@ -171,6 +171,12 @@ impl Sim {
             || a1::researched_in_world(db, &self.units, dip, caster, weapon)
     }
 
+    /// Whether a special ordered by `player` asks for the research: a player's or a computer player's does, a mission
+    /// script's is a commanded special ([`rules::a_commanded_special_asks_research`](super::rules)).
+    pub(super) fn a2_order_asks_research(&self, db: &ContentDb, player: PlayerId) -> bool {
+        player.is_player() || super::rules::a_commanded_special_asks_research(db.profile())
+    }
+
     /// Whether `weapon` may fire now, its research aside.
     pub(super) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
@@ -200,7 +206,7 @@ impl Sim {
     }
 
     /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a
-    /// player's special ordered at a unit or a point beyond its reach is kept, and the craft
+    /// player's or a mission script's special ordered at a unit or a point beyond its reach is kept, and the craft
     /// closes in to fire it. True when the order may be held ([`Sim::a2_special_hold_valid`]),
     /// the cast is ready now and only the distance stands in the way.
     pub(crate) fn a2_special_wants_approach(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
@@ -211,7 +217,8 @@ impl Sim {
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         let cooldown = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        self.ready_a2_cast(db, caster, def, w, cooldown, dip)
+        (!self.a2_order_asks_research(db, player) || self.a2_researched(db, caster, w, dip))
+            && self.a2_weapon_ready(db, caster, def, w, cooldown, dip)
             && self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) > 0
             && !self.a2_special_in_reach(db, id, slot, target)
     }
@@ -280,7 +287,8 @@ impl Sim {
     }
 
     /// Whether a held special order of `id` stands: a mobile craft of `player` (or, for an order
-    /// that is no computer player's, any craft or station already in reach) whose special in
+    /// that is no computer player's, any craft or station already in reach; a mission script orders
+    /// every owner's, as the engine's command does not ask who gave it: static) whose special in
     /// `slot` may close in (not a self-destruct, a regeneration or a running channel), and a target
     /// it may take. A ram, a transwarp drive and a terrain artillery weapon follow the same rule; the
     /// artillery's pick of a unit is the place that unit is at (read from the executables and the
@@ -289,12 +297,12 @@ impl Sim {
     /// ([`Sim::a2_toggle_refire`]) may close in: its switch-off was dropped by the shot timer, and
     /// the order path keeps the order until it is in reach (read from the executable, static).
     pub(crate) fn a2_special_hold_valid(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
-        if !db.features().special_order_approach || !player.is_player() {
+        if !db.features().special_order_approach {
             return false;
         }
         // A craft that cannot close in (a station, engines off) keeps a player's order and waits for the target to
         // come into reach (read from the executable, static).
-        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
+        let Some(caster) = self.units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
             && (u.kind == EntityKind::Craft && u.mobile()
                 || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
@@ -310,7 +318,7 @@ impl Sim {
         let target = match target {
             Target::Entity(t) if terrain_artillery(w, rule) => {
                 let Some(t) = self.units.get(t).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
-                    && (t.owner == player || !t.flags.contains(UnitFlags::CLOAKED))) else { return false };
+                    && (t.owner == caster.owner || !t.flags.contains(UnitFlags::CLOAKED))) else { return false };
                 Target::Point(t.pos)
             }
             target => target,
