@@ -1,4 +1,4 @@
-# PR #0000: Special weapons ordered by a mission script or held on the way fire without research
+# PR #2852: Special weapons ordered by a mission script or held on the way fire without research
 
 Evidence grade: read from the executables and the hooks, static; which trees leave a weapon out is read from data. Armada I and Native are unchanged.
 
