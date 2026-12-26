@@ -81,7 +81,7 @@ pub fn advance(timer: &mut f32, dt: f32, period: f32) -> bool {
 }
 
 /// Whether a unit's crew is under one: the derelict latch, which stops the crew's repair.
-fn derelict(crew: Option<[Fixed; 2]>) -> bool {
+pub(crate) fn derelict(crew: Option<[Fixed; 2]>) -> bool {
     crew.is_some_and(|[now, _]| now < Fixed::ONE)
 }
 

@@ -536,7 +536,7 @@ fn failed_systems_show_under_an_own_ship_on_hardware() {
         let mut view = WorldView { units: vec![unit], ..default() };
         let system = |enabled, now| Some(sta_sim::appearance::SystemAppearance { enabled, health: [Fixed::from_int(now), Fixed::from_int(4)] });
         // Engines, weapons, shields, life support, sensors.
-        view.appearance.systems = vec![(UNIT, [system(true, 4), system(false, 2), system(true, 0), system(true, 1), system(false, 4)])];
+        view.appearance.systems = vec![(UNIT, [system(true, 4), system(false, 2), system(false, 0), system(true, 1), system(false, 4)])];
         view.attrs.held_systems = vec![(UNIT, 1 << 4)];
         let mut app = App::new();
         app.add_plugins(

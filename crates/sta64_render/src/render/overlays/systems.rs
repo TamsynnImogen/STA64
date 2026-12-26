@@ -2,11 +2,13 @@
 //! one routine; who shows them differs between its games.
 //!
 //! Rules (grades: "measured" is from frames of Roots on the bench; "static" read from the executables and the hooks):
-//! - **Who.** Stock Armada II: the hovered craft, while the readout's bars are up (static, measured). The Fleet Operations
+//! - **Who.** Stock Armada II: every ship that shows its bars ([`readout::shows`]: the hovered one, and with it the
+//!   selected ones of its team), as long as it shows them (static). The Fleet Operations
 //!   games: every unit of the local player, hovered and selected or not, at the same strength; other teams' units never
 //!   (measured in Roots; 3.x and 4 static). No planet in Fleet Operations 4 and Roots ([`plain_planet`]).
 //! - **Which.** A system the class has and that does not work: destroyed (until it is wholly repaired), switched off or
-//!   disabled for a time. A damaged system that works has no icon (measured). A derelict shows all it has (static).
+//!   disabled for a time. A damaged system that works has no icon (measured). A derelict shows all it has, in grey and red: losing the
+//!   crew switches the systems off, but does not hold them off (static).
 //! - **Order.** Shields, engines, life support, sensors, weapons; a working system leaves its place empty (measured).
 //! - **Look.** The icon in dark grey; over it the part of the system still to be repaired in red, a sector that shrinks
 //!   clockwise from the top; and the whole icon in yellow, blinking, while the system is held off by a switch or an
@@ -16,6 +18,7 @@
 //! - **Place.** Left edge, spacing and distance below the unit's box are fixed in units of the GUI sheet's canvas; the
 //!   sheet gives each icon's rectangle (`selectSystem_<n>`) (static; the spacing measured).
 //! - **Art.** The install's global GUI sprite table has one numbered entry per system ([`SPRITE`]), read at run time.
+//! - The icons lie under the HUD's panels (our choice).
 //! - Interim: none while a cineractive runs (not established for the originals).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -30,14 +33,15 @@ use sta_sim::world::EntityKind;
 use sta_sim::{EntityId, UnitView};
 
 use super::hover_readout::HoverReadout;
-use super::readout::{bars_look, fleet_ops_look, plain_planet};
+use super::readout::{self, bars_look, fleet_ops_look, plain_planet};
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry};
+use crate::render::fx::repair_sparks::derelict;
 use crate::render::gui_sprites::{self, Face, GuiImageSampling, GuiSprites};
 use crate::render::units::SelectRadius;
 use crate::shared::local_player::LocalPlayer;
 use crate::shared::mounted::Mounted;
 use crate::shared::ui_profile::UiProfile;
-use crate::sim_link::{ContentRes, SimEntities, SimLink};
+use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
 
 /// The sprite key of the system icons in the global GUI sprite table: entry `<key>.<n>` is the icon of the engine's
 /// system `n`.
@@ -105,11 +109,19 @@ struct State {
     held: bool,
 }
 
-/// The state of a system's icon, `None` without one. `held` is the system's bit in the view's `held_systems`.
+/// The state of a system's icon, `None` without one. `held` is the system's bit in the view's `held_systems`, which is
+/// also set for every system of a derelict.
 fn state_of(s: &SystemAppearance, held: bool, derelict: bool) -> Option<State> {
     let [now, max] = s.health.map(|v| v.to_f32());
-    let works = s.enabled && now > 0.0;
-    (max > 0.0 && (!works || derelict)).then(|| State { to_repair: if works { 0.0 } else { (1.0 - now / max).clamp(0.0, 1.0) }, held })
+    let works = s.enabled;
+    (max > 0.0 && (!works || derelict)).then(|| State { to_repair: if works { 0.0 } else { (1.0 - now / max).clamp(0.0, 1.0) }, held: held && !derelict })
+}
+
+/// The states of a unit's icons from left to right, from its `systems` in the view.
+fn states_of(view: &sta_sim::WorldView, unit: &UnitView, systems: &[Option<SystemAppearance>; COUNT]) -> [Option<State>; COUNT] {
+    let rows = &view.attrs.held_systems;
+    let held = rows.binary_search_by_key(&unit.id, |r| r.0).map_or(0, |i| rows[i].1);
+    ROW.map(|(system, _)| systems[system].and_then(|s| state_of(&s, held & (1 << system) != 0, derelict(unit.crew))))
 }
 
 /// Whether the held systems' icons are yellow at `seconds` of real time.
@@ -253,7 +265,7 @@ fn reconcile(commands: &mut Commands, existing: &mut IconQuery, want: &BTreeMap<
         }
     }
     for (icon, (rect, picture)) in want.iter().filter(|(icon, _)| !have.contains(icon)) {
-        commands.spawn((Name::new("system icon"), *icon, node_of(rect), ImageNode::new(picture.clone()), bevy::picking::Pickable::IGNORE));
+        commands.spawn((Name::new("system icon"), *icon, node_of(rect), ImageNode::new(picture.clone()), GlobalZIndex(-1), bevy::picking::Pickable::IGNORE));
     }
 }
 
@@ -265,6 +277,7 @@ pub(super) struct Who<'w> {
     cine: Option<Res<'w, crate::shared::run::CineractiveState>>,
     content: Option<Res<'w, ContentRes>>,
     local: Option<Res<'w, LocalPlayer>>,
+    selection: Res<'w, Selection>,
 }
 
 impl Who<'_> {
@@ -276,7 +289,10 @@ impl Who<'_> {
                 && matches!(kind, EntityKind::Craft | EntityKind::Station)
                 && !plain_planet(self.content.as_deref(), u.def)
         } else {
-            armada2_look(self.profile.as_deref()) && kind == EntityKind::Craft && self.readout.bars_up() && self.readout.unit == Some(u.id)
+            let starbase = readout::is_starbase(self.content.as_deref(), u.def);
+            armada2_look(self.profile.as_deref())
+                && kind == EntityKind::Craft
+                && readout::shows(&self.readout, u.id, u.owner, self.selection.0.contains(&u.id), starbase)
         }
     }
 }
@@ -313,10 +329,9 @@ pub(super) fn sync_icons(
         let look = game_look(profile, fleet_ops_look(who.profile.as_deref()), who.readout.fade);
         let (critical, disabled) = if look.sheet_colours { (style.critical, style.disabled) } else { (RED, YELLOW) };
         for (id, systems) in &view.appearance.systems {
-            let held = view.attrs.held_systems.binary_search_by_key(id, |r| r.0).map_or(0, |i| view.attrs.held_systems[i].1);
-            let derelict = view.target_tests.is_derelict(*id);
-            let states = ROW.map(|(system, _)| systems[system].and_then(|s| state_of(&s, held & (1 << system) != 0, derelict)));
-            if states.iter().all(Option::is_none) || !view.unit(*id).is_some_and(|u| who.shows(u)) {
+            let Some(unit) = view.unit(*id) else { continue };
+            let states = states_of(&view, unit, systems);
+            if states.iter().all(Option::is_none) || !who.shows(unit) {
                 continue;
             }
             let Some(&root) = ents.0.get(id) else { continue };

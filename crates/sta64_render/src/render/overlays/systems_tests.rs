@@ -10,12 +10,49 @@ fn sys(enabled: bool, now: i32) -> SystemAppearance {
 fn only_a_system_that_does_not_work_has_an_icon() {
     assert_eq!(state_of(&sys(true, 100), false, false), None, "whole");
     assert_eq!(state_of(&sys(true, 1), false, false), None, "damaged, but it works");
-    assert_eq!(state_of(&sys(true, 0), false, false), Some(State { to_repair: 1.0, held: false }), "destroyed");
+    assert_eq!(state_of(&sys(false, 0), false, false), Some(State { to_repair: 1.0, held: false }), "destroyed");
     assert_eq!(state_of(&sys(false, 25), false, false), Some(State { to_repair: 0.75, held: false }), "under repair");
     assert_eq!(state_of(&sys(false, 100), true, false), Some(State { to_repair: 0.0, held: true }), "switched off");
-    assert_eq!(state_of(&sys(true, 50), false, true), Some(State { to_repair: 0.0, held: false }), "a derelict shows every system");
+    // The sim switches every system of a derelict off, which sets its held bit too.
+    assert_eq!(state_of(&sys(false, 50), true, true), Some(State { to_repair: 0.5, held: false }), "a derelict's does not blink");
+    assert_eq!(state_of(&sys(false, 100), true, true), Some(State { to_repair: 0.0, held: false }), "nor a whole one's");
     let none = SystemAppearance { enabled: false, health: [Fixed::ZERO; 2] };
     assert_eq!(state_of(&none, true, true), None, "the class has no such system");
+}
+
+/// A ship of the sim under `profile` whose five systems have 50 hit points each, after `edits`: its icons' states from
+/// left to right (shields, engines, life support, sensors, weapons).
+fn states_in_the_sim(profile: Profile, edits: &dyn Fn(EntityId) -> Vec<sta_sim::command::Edit>) -> [Option<State>; COUNT] {
+    use sta_sim::command::{Command, CommandKind};
+    use sta_sim::WorldSource;
+    let mut ship = sta_content::UnitDef::new("t_ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.crew = Fixed::from_int(100);
+    ship.system_hit_points = [Fixed::from_int(50); 5];
+    let db = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).features(profile.features()).unit(ship).build().unwrap());
+    let mut sim = sta_sim::Sim::from_setup(&sta_sim::setup::GameSetup {
+        seed: 1, map: std::sync::Arc::new(sta_content::MapDef::empty()), content: db.clone(), players: Vec::new(), options: Default::default(),
+    });
+    let id = sim.spawn_def(db.key("t_ship").unwrap(), PlayerId(0), sta_sim::Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    for edit in edits(id) {
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }]);
+    }
+    let view = sim.view();
+    states_of(&view, view.unit(id).unwrap(), view.appearance.systems(id).unwrap())
+}
+
+#[test]
+fn a_ship_of_the_sim_shows_its_destroyed_systems_and_a_derelict_all_of_them_without_blinking() {
+    use sta_sim::command::{Edit, Subsystem};
+    let hit = |id, system, points| Edit::SubsystemDamage(id, system, Fixed::from_int(points));
+    for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+        let [shields, engines, life, sensors, weapons] = states_in_the_sim(profile, &|id| vec![hit(id, Subsystem::Weapons, 60), hit(id, Subsystem::Engines, 20)]);
+        assert_eq!([shields, engines, life, sensors], [None; 4], "{profile:?}: the damaged engines work");
+        assert!(weapons.is_some_and(|s| s.to_repair > 0.9 && !s.held), "{profile:?}: {weapons:?}");
+        let states = states_in_the_sim(profile, &|id| vec![hit(id, Subsystem::Engines, 20), Edit::UnitCrew(id, Fixed::ZERO)]);
+        assert!(states.iter().all(|s| s.is_some_and(|s| !s.held)), "{profile:?}: {states:?}");
+        assert!(states[1].is_some_and(|s| s.to_repair > 0.2 && s.to_repair < 0.5) && states[0].is_some_and(|s| s.to_repair == 0.0), "{profile:?}: {states:?}");
+    }
 }
 
 #[test]
@@ -65,6 +102,11 @@ fn the_row_lies_under_the_box_and_scales_with_the_window() {
 
 /// A ship of `owner` under `profile` and `look`: whether it shows a row. Unit 1 is a ship, 2 a station.
 fn shown(look: UiProfile, unit: u32, owner: u8, hover: Option<(u32, f32)>) -> bool {
+    shown_selected(look, unit, owner, hover.map(|(id, fade)| (id, owner, fade)), &[])
+}
+
+/// [`shown`] with these units selected; `hover` is the hovered unit, its team and the fade.
+fn shown_selected(look: UiProfile, unit: u32, owner: u8, hover: Option<(u32, u8, f32)>, selected: &[u32]) -> bool {
     let fake = sta_content::fake::db();
     let ship = fake.units().find(|d| EntityKind::of_def(d) == EntityKind::Craft).unwrap().odf.clone();
     let station = fake.units().find(|d| EntityKind::of_def(d) == EntityKind::Station).unwrap().odf.clone();
@@ -73,7 +115,8 @@ fn shown(look: UiProfile, unit: u32, owner: u8, hover: Option<(u32, f32)>) -> bo
     world.insert_resource(look);
     world.insert_resource(ContentRes(std::sync::Arc::new(fake)));
     world.insert_resource(LocalPlayer(Some(PlayerId(1))));
-    world.insert_resource(hover.map_or(HoverReadout::default(), |(id, fade)| HoverReadout { unit: Some(EntityId(id)), team: Some(PlayerId(owner)), fade }));
+    world.insert_resource(hover.map_or(HoverReadout::default(), |(id, team, fade)| HoverReadout { unit: Some(EntityId(id)), team: Some(PlayerId(team)), fade }));
+    world.insert_resource(Selection(selected.iter().map(|id| EntityId(*id)).collect()));
     let u = UnitView {
         id: EntityId(unit), def, owner: PlayerId(owner),
         pos: sta_sim::Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
@@ -84,7 +127,7 @@ fn shown(look: UiProfile, unit: u32, owner: u8, hover: Option<(u32, f32)>) -> bo
 }
 
 #[test]
-fn fleet_operations_shows_every_own_unit_and_armada_two_the_hovered_ship() {
+fn fleet_operations_shows_every_own_unit_and_armada_two_the_ships_with_bars() {
     use UiProfile::{Armada1, Armada2, FleetOps};
     for unit in [1, 2] {
         assert!(shown(FleetOps, unit, 1, None), "own, neither hovered nor selected");
@@ -96,6 +139,10 @@ fn fleet_operations_shows_every_own_unit_and_armada_two_the_hovered_ship() {
     assert!(shown(Armada2, 1, 1, Some((1, 0.75))));
     assert!(shown(Armada2, 1, 2, Some((1, 0.75))), "whoever owns it");
     assert!(!shown(Armada2, 1, 1, Some((3, 0.75))), "another unit is hovered");
+    assert!(shown_selected(Armada2, 1, 1, Some((3, 1, 0.75)), &[1]), "selected, with a unit of its team hovered");
+    assert!(!shown_selected(Armada2, 1, 1, Some((3, 2, 0.75)), &[1]), "selected, with another team's unit hovered");
+    assert!(!shown_selected(Armada2, 1, 1, None, &[1]), "selected, nothing hovered");
+    assert!(!shown_selected(Armada2, 2, 1, Some((2, 1, 0.75)), &[2]), "no station");
     assert!(!shown(Armada1, 1, 1, Some((1, 1.0))));
 }
 
