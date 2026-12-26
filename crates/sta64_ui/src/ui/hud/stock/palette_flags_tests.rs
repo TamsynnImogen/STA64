@@ -110,6 +110,21 @@ fn the_flag_word_defaults_follow_the_engine() {
     assert!(!flag(6, "show_sw_autonomy") && flag(7, "show_sw_autonomy"));
 }
 
+/// A flag an original ODF leaves out: Native and Armada I take it from the unit's class, the Armada II family has it
+/// off. The name `mobile` is known in the first two only.
+#[test]
+fn a_missing_flag_and_the_mobile_name_per_game() {
+    for profile in Profile::ALL {
+        let class_roles = match profile {
+            Profile::Native | Profile::Sta1Classic => true,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        };
+        let f = feed(profile, vec![legacy("pf_plain", "craft", ""), legacy("pf_still", "craft", "ship = 1\nmobile = 0\n")], &[(1, "pf_plain", ME), (2, "pf_still", ME)], &[1, 2]);
+        assert_eq!(orders::has_flag(&f, unit(&f, 1), "ship"), class_roles, "{profile:?}");
+        assert_eq!(!orders::source_allowed(&f, &record(&["ship", "mobile"], &[], &[], false), unit(&f, 2)), class_roles, "{profile:?}");
+    }
+}
+
 /// Sweep M2: `mobile` is STA64's own source name. The Armada II family drops it like any unknown name, so neither a
 /// `mobile` key in the unit ODF nor the unit's movement decides the command there; Native keeps it.
 #[test]
