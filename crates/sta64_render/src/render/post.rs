@@ -11,7 +11,7 @@
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
-use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
@@ -140,6 +140,11 @@ fn cycle_preset(keys: crate::shared::keys::FunctionKeys, mut fx: ResMut<PostFx>)
     }
 }
 
+/// The sky camera's authored settings before entering the Stock look. Some secondary views
+/// disable dithering themselves, so restore the camera's actual pair when changing looks.
+#[derive(Component)]
+struct BackgroundLook(Tonemapping, DebandDither);
+
 type NotBackground = (With<Camera3d>, Without<BackgroundCamera>, Without<StillCamera>);
 
 /// Put the settings on the cameras: when they change, and on new cameras.
@@ -152,7 +157,8 @@ pub fn apply(
     mut commands: Commands,
     fx: Res<PostFx>,
     cams: Query<(Entity, Has<crate::shared::camera::ActionCamera>), NotBackground>,
-    added: Query<Entity, (Added<Camera3d>, NotBackground)>,
+    added: Query<Entity, (Added<Camera3d>, Without<StillCamera>)>,
+    sky: Query<(Entity, &Tonemapping, &DebandDither, Option<&BackgroundLook>), (With<BackgroundCamera>, Without<StillCamera>)>,
     marked: Query<(), With<PostFxMsaa>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
@@ -163,6 +169,19 @@ pub fn apply(
     let stock_changed = profile.as_ref().is_some_and(|p| p.is_changed()) || effects.as_ref().is_some_and(|e| e.is_changed());
     if !fx.is_changed() && added.is_empty() && !stock_changed {
         return;
+    }
+    for (entity, tone, dither, previous) in &sky {
+        // The sky and additive stars are drawn by their own camera. Dithering a dark
+        // texel on each overlapping star quad lifts the sky even if the main view is unlit.
+        match (stock, previous) {
+            (true, None) => {
+                commands.entity(entity).try_insert((BackgroundLook(*tone, *dither), Tonemapping::None, DebandDither::Disabled));
+            }
+            (false, Some(previous)) => {
+                commands.entity(entity).try_insert((previous.0, previous.1)).try_remove::<BackgroundLook>();
+            }
+            _ => {}
+        }
     }
     for (e, action) in &cams {
         let mut cam = commands.entity(e);
@@ -264,16 +283,42 @@ mod tests {
             if profile == RenderProfile::Stock {
                 assert_eq!(app.world().get::<Tonemapping>(scene), Some(&Tonemapping::None));
             }
-            // The sky camera (a background camera) is not the writer's: it keeps what it was made with.
-            assert_eq!(app.world().get::<Tonemapping>(sky).cloned(), sky_before);
+            // The stock sky has no display transform. The other look keeps the camera's choice.
+            if profile == RenderProfile::Stock {
+                assert_eq!(app.world().get::<Tonemapping>(sky), Some(&Tonemapping::None));
+                assert_eq!(app.world().get::<DebandDither>(sky), Some(&DebandDither::Disabled));
+            } else {
+                assert_eq!(app.world().get::<Tonemapping>(sky).cloned(), sky_before);
+            }
             // A look switched at run time reaches the scene camera too.
             if profile == RenderProfile::Stock {
                 app.insert_resource(RenderProfile::Refit);
                 app.update();
                 assert_eq!(app.world().get::<Tonemapping>(scene), app.world().get::<Tonemapping>(main));
                 assert_ne!(app.world().get::<Tonemapping>(scene), Some(&Tonemapping::None));
+                assert_eq!(app.world().get::<Tonemapping>(sky).cloned(), sky_before);
             }
         }
+    }
+
+    #[test]
+    fn a_background_camera_added_after_the_scene_takes_the_stock_look_and_recovers_its_own_settings() {
+        use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+
+        let (mut app, _, _) = app(PostFx::default());
+        let mut effects = ProfileEffects::default();
+        effects.register_stock(Effect::Post);
+        app.insert_resource(effects).insert_resource(RenderProfile::Stock);
+        app.update();
+        let camera = app.world_mut().spawn((Camera3d::default(), BackgroundCamera,
+            Tonemapping::Reinhard, DebandDither::Enabled)).id();
+        app.update();
+        assert_eq!(app.world().get::<Tonemapping>(camera), Some(&Tonemapping::None));
+        assert_eq!(app.world().get::<DebandDither>(camera), Some(&DebandDither::Disabled));
+        app.insert_resource(RenderProfile::Refit);
+        app.update();
+        assert_eq!(app.world().get::<Tonemapping>(camera), Some(&Tonemapping::Reinhard));
+        assert_eq!(app.world().get::<DebandDither>(camera), Some(&DebandDither::Enabled));
     }
 
     #[test]
