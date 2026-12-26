@@ -1250,3 +1250,20 @@ fn a_craft_leaves_a_base_through_a_tight_gap_away_from_its_goal() {
     }
     assert!(stuck.is_empty(), "{stuck:#?}");
 }
+
+/// Where two stations overlap, the ways round the one on the leg can both press a craft into the other: it stood there
+/// until its order ended.
+#[test]
+fn a_craft_touching_one_of_two_overlapping_stations_gets_off_it() {
+    use sta_content::Profile::*;
+    let mut stuck = Vec::new();
+    for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
+        for (odf, from, to) in [("fx_tower", v(115, 20), v(-771, -136)), ("fx_post", v(-105, -19), v(781, 138))] {
+            let left = flies_among(close_quarters(profile, 37.0), &[(odf, 0, 0), (odf, 0, 16)], from, (0.0, 1.0), to);
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, {odf}: {left:.0} short"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}

@@ -539,6 +539,7 @@ impl Sim {
                     (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin && legal_target(&volume, t, t, ur, &solids)
                 };
                 let clear = |ways: [Vec3; 2]| ways.into_iter().find(|&point| !turns_back(point, ways) && legal_target(&volume, p, point, ur, &solids));
+                let off = || away_from(p, Vec3 { x: p.x + (p.x - c.x), y: t.y, z: p.z + (p.z - c.z) }, far);
                 let at_contact = || contact(&volume, p, t, &solid, ur, margin, &solids);
                 clear([a, b])
                     // The way to a point beyond the tangent point cuts into the ring, near a large
@@ -557,6 +558,9 @@ impl Sim {
                     // Inside the map the craft flies one all the same, as a craft without a map edge
                     // does; first a way that no station it touches stops.
                     .or_else(|| unstopped(&[a, b]))
+                    // Beside overlapping stations both can press the craft into the one it touches, and it stood there.
+                    // Then straight off the station it goes round.
+                    .or_else(|| unstopped(&[off()]).filter(|_| pressed && stopped(t)))
                     .or_else(|| leads().then_some(t))
                     .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))
                     .or_else(at_contact)
