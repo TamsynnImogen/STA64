@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageType};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
@@ -19,7 +19,18 @@ use crate::shared::mounted::Mounted;
 /// A display-space tint's factors as bit patterns (a hashable key).
 type TintKey = Option<[u32; 3]>;
 type PageKey = (String, Option<[u8; 3]>, GuiImageSampling, TintKey);
-type PageImage = (Handle<Image>, UVec2);
+struct AtlasPage {
+    size: UVec2,
+    // An ordinary crop and one crossing an edge can share the same sheet.
+    handles: HashMap<[bool; 2], Handle<Image>>,
+}
+
+fn wrapped_axes(sprite: &Sprite, size: UVec2) -> [bool; 2] {
+    crop(sprite, size).map_or([false; 2], |r| [
+        r.min.x < 0.0 || r.max.x > size.x as f32,
+        r.min.y < 0.0 || r.max.y > size.y as f32,
+    ])
+}
 type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
 type ResolvedArt = Option<(Handle<Image>, Rect)>;
 /// Decoded page pixels by lower-case texture name and key colour.
@@ -42,7 +53,7 @@ pub struct GuiSprites {
     /// the global file first, as in the Armada II family (first definition wins; read from the
     /// executable, static).
     race_first: bool,
-    pages: HashMap<PageKey, Option<PageImage>>,
+    pages: HashMap<PageKey, Option<AtlasPage>>,
     /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
     cpu_pages: CpuPages,
     /// Counts the reloads of the tables, so a recharge composite built from older art is built again.
@@ -206,15 +217,32 @@ impl Face {
     }
 
     fn cut(page: &sta_assets::Rgba, rect: Rect) -> Option<Face> {
-        let (x0, y0) = (rect.min.x.round() as u32, rect.min.y.round() as u32);
-        let (w, h) = ((rect.width().round() as u32).max(1), (rect.height().round() as u32).max(1));
-        if x0 + w > page.width || y0 + h > page.height {
+        if page.width == 0 || page.height == 0 {
             return None;
         }
-        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-        for y in y0..y0 + h {
-            let row = ((y * page.width + x0) * 4) as usize;
-            pixels.extend_from_slice(&page.pixels[row..row + (w * 4) as usize]);
+        let [w, h] = rect.size().round().max(Vec2::ONE).as_uvec2().to_array();
+        let count = u64::from(w) * u64::from(h);
+        if count > sta_assets::a2fmt::dds::MAX_PIXELS {
+            return None;
+        }
+        let stride = (page.width as usize).checked_mul(4)?;
+        if stride.checked_mul(page.height as usize)? != page.pixels.len() {
+            return None;
+        }
+        let x0 = (rect.min.x.round() as i64).rem_euclid(i64::from(page.width)) as usize;
+        let y0 = (rect.min.y.round() as i64).rem_euclid(i64::from(page.height)) as usize;
+        let mut pixels = Vec::with_capacity(count as usize * 4);
+        for offset in 0..h as usize {
+            let y = (y0 + offset) % page.height as usize;
+            let row = &page.pixels[y * stride..(y + 1) * stride];
+            let mut x = x0;
+            let mut left = w as usize;
+            while left > 0 {
+                let copy = left.min(page.width as usize - x);
+                pixels.extend_from_slice(&row[x * 4..(x + copy) * 4]);
+                left -= copy;
+                x = 0;
+            }
         }
         Some(Face { pixels, w, h })
     }
@@ -247,12 +275,7 @@ fn recharge_art(
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
-    let (page, rect) = candidates.iter().find_map(|sprite| {
-        let page = cpu_page(sprite, vfs, cache)?;
-        let rect = crop(sprite, UVec2::new(page.width, page.height))?;
-        Some((page, rect))
-    })?;
-    let Face { mut pixels, w, h } = Face::cut(&page, rect)?;
+    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of(sprite, vfs, cache))?;
     sweep_composite(&mut pixels, w, h, k, f);
     let handle = images.add(face_image(pixels, w, h, GuiImageSampling::Nearest));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
@@ -371,20 +394,24 @@ pub fn crop(sprite: &Sprite, size: UVec2) -> Option<Rect> {
         sprite.reference[1].unwrap_or(size.y as f32),
     ];
     if ![x, y, w, h, rw, rh].into_iter().all(f32::is_finite)
-        || x < 0.0
-        || y < 0.0
-        || w <= 0.0
-        || h <= 0.0
-        || rw <= 0.0
-        || rh <= 0.0
-        || x + w > rw
-        || y + h > rh
+        || w <= 0.0 || h <= 0.0 || rw <= 0.0 || rh <= 0.0
     {
         return None;
     }
-    let sx = size.x as f32 / rw;
-    let sy = size.y as f32 / rh;
-    Some(Rect::new(x * sx, y * sy, (x + w) * sx, (y + h) * sy))
+    // Roots samples through the far edge of a GUI sheet (measured). Keep the
+    // full rectangle. Scale in f64 before converting to Bevy's texture pixels.
+    let sx = f64::from(size.x) / f64::from(rw);
+    let sy = f64::from(size.y) / f64::from(rh);
+    let edges = [
+        f64::from(x) * sx, f64::from(y) * sy,
+        (f64::from(x) + f64::from(w)) * sx, (f64::from(y) + f64::from(h)) * sy,
+    ];
+    // Beyond this magnitude f32 cannot distinguish neighbouring texels.
+    if edges.iter().any(|v| v.abs() > (1_u32 << 24) as f64) {
+        return None;
+    }
+    let [left, top, right, bottom] = edges.map(|v| v as f32);
+    (right > left && bottom > top).then(|| Rect::new(left, top, right, bottom))
 }
 
 pub fn page(
@@ -415,7 +442,10 @@ fn page_tinted(
     };
     let key = (sprite.texture.to_ascii_lowercase(), key_colour, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
-        return found.clone();
+        let page = found.as_ref()?;
+        if let Some(handle) = page.handles.get(&wrapped_axes(sprite, page.size)) {
+            return Some((handle.clone(), page.size));
+        }
     }
     let result = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
@@ -471,10 +501,26 @@ fn page_tinted(
         if size.x == 0 || size.y == 0 {
             return None;
         }
-        Some((images.add(image), size))
+        let wrap = wrapped_axes(sprite, size);
+        let sampler = image.sampler.get_or_init_descriptor();
+        if wrap[0] {
+            sampler.address_mode_u = ImageAddressMode::Repeat;
+        }
+        if wrap[1] {
+            sampler.address_mode_v = ImageAddressMode::Repeat;
+        }
+        Some((images.add(image), size, wrap))
     })();
-    cache.pages.insert(key, result.clone());
-    result
+    let Some((handle, size, wrap)) = result else {
+        cache.pages.entry(key).or_insert(None);
+        return None;
+    };
+    let page = cache.pages.entry(key).or_default().get_or_insert_with(|| AtlasPage {
+        size,
+        handles: HashMap::new(),
+    });
+    page.handles.insert(wrap, handle.clone());
+    Some((handle, size))
 }
 
 fn table_order<'a>(
@@ -779,7 +825,10 @@ pub fn paint(
                 sprite.rect = atlas_crop.0;
                 sprite.reference = [None; 2];
                 let (handle, size) = page(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats)?;
-                Some((handle, crop(&sprite, size)?))
+                // This is an explicit pixel crop of a GUI picture, not an SPR entry.
+                let rect = crop(&sprite, size)?;
+                (rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(size.as_vec2()).all())
+                    .then_some((handle, rect))
             })
         } else {
             source.and_then(|(source, table)| art(
@@ -992,8 +1041,57 @@ mod tests {
             crop(&sprite, UVec2::new(200, 150)),
             Some(Rect::new(20.0, 15.0, 60.0, 45.0))
         );
-        sprite.rect[2] = 100.0;
+        sprite.rect[2] = 0.0;
         assert_eq!(crop(&sprite, UVec2::new(200, 150)), None);
+    }
+
+    #[test]
+    fn crossing_a_gui_sheet_keeps_the_face_size_and_wraps_each_axis_independently() {
+        let page = sta_assets::Rgba {
+            width: 3, height: 2, has_alpha: true,
+            pixels: (0..6).flat_map(|n| [n, 50, 100, 255 - n]).collect(),
+        };
+        let size = UVec2::new(3, 2);
+        let table = SpriteTable::parse(b"face page 0 0 2 2\n");
+        let mut sprite = table.sprite("face").unwrap().clone();
+        for (origin, axes, indices) in [
+            ([0., 0.], [false, false], [0, 1, 3, 4]),
+            ([1., 0.], [false, false], [1, 2, 4, 5]),
+            ([2., 0.], [true, false], [2, 0, 5, 3]),
+            ([0., 1.], [false, true], [3, 4, 0, 1]),
+            ([2., 1.], [true, true], [5, 3, 2, 0]),
+            ([-1., -1.], [true, true], [5, 3, 2, 0]),
+            ([5., 3.], [true, true], [5, 3, 2, 0]),
+        ] {
+            sprite.rect = [origin[0], origin[1], 2., 2.];
+            let rect = crop(&sprite, size).unwrap();
+            assert_eq!(rect.size(), Vec2::splat(2.));
+            assert_eq!(wrapped_axes(&sprite, size), axes);
+            let face = Face::cut(&page, rect).unwrap();
+            assert_eq!((face.w, face.h), (2, 2));
+            let expected: Vec<_> = indices.iter().flat_map(|&n| [n, 50, 100, 255 - n]).collect();
+            assert_eq!(face.pixels, expected, "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_gui_entries_leave_later_entries_usable() {
+        let table = SpriteTable::parse(b"bad page 0 0 0 1\nedge page 1 1 2 2\ngood page 0 0 1 1\n");
+        let size = UVec2::splat(2);
+        assert!(crop(table.sprite("bad").unwrap(), size).is_none());
+        assert_eq!(crop(table.sprite("edge").unwrap(), size).unwrap().max, Vec2::splat(3.));
+        let mut good = table.sprite("good").unwrap().clone();
+        assert_eq!(crop(&good, size).unwrap().size(), Vec2::ONE);
+        for value in [f32::NAN, f32::INFINITY, -1., 0., f32::MAX] {
+            good.rect[2] = value;
+            assert!(crop(&good, size).is_none());
+        }
+        good.rect = [0., 0., 1., 1.];
+        good.reference[0] = Some(f32::MIN_POSITIVE);
+        assert!(crop(&good, size).is_none());
+        assert!(crop(&good, UVec2::ZERO).is_none());
+        let page = sta_assets::Rgba { width: 1, height: 1, has_alpha: false, pixels: vec![0; 4] };
+        assert!(Face::cut(&page, Rect::new(0., 0., 100_000., 100_000.)).is_none());
     }
 
     #[test]
@@ -1311,3 +1409,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "gui_atlas_gpu.rs"]
+mod atlas_gpu;
