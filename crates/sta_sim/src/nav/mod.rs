@@ -1463,7 +1463,7 @@ impl Sim {
                 self.nav.turn = Turn::Never;
             }
             let was_over = self.over_stations.contains(id);
-            // Its order gets it no nearer. One that only touches a solid for a moment gets clear by itself before.
+            // Its order has got it no nearer for a while. One that only touches a solid for a moment gets clear by itself before.
             let stands = was_over || self.watchdog.idle(id, t, self.clock) >= crate::watchdog::LEAVE_FILE;
             let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal, stands));
             let mut among = &obstacles;
@@ -1801,20 +1801,15 @@ fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
 /// `None` while the look for a narrow way is still to come. That look alone decides whether there is a way on the ground:
 /// one it does not find, as a long curve with hardly more room than the craft needs, counts as none, and the craft
 /// flies over. Better that than a craft that never gets out.
-/// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap. One that `stands`
-/// where it gets to no cell is judged by where the narrow ways take it.
+/// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap. So is one that `stands`
+/// where it gets to no cell, even beside a narrow way: its plan would start beyond the solid all the same.
 fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed, stands: bool) -> Option<bool> {
-    if wedged(cache, spec, p, own) {
+    if wedged(cache, spec, p, own) || stands && cache.grid_for(spec).1.open_entry(spec, p).is_none() {
         return Some(true);
     }
     let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);
     let at_large = |grid: &Grid| grid.entry(spec, p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
     let plain = cache.grid_for(spec).1;
-    if stands && plain.open_entry(spec, p).is_none() {
-        let Some((id, open)) = cache.opened_for(spec, &plain) else { return Some(true) };
-        let from = open.open_entry(spec, p).and_then(|start| Some((start, open.component(start)?)));
-        return Some(from.is_none_or(|(start, region)| !open.is_largest(region) && !reaches(cache, id, &open, start, region, t)));
-    }
     if at_large(&plain) || cache.grid_to(spec, p, t).2.is_some_and(|e| e.exact) {
         return Some(false);
     }
