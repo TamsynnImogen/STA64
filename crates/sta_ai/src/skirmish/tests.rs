@@ -818,7 +818,10 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         };
         let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
         cfg.home = Vec3::ZERO;
-        let first = SkirmishController::new(cfg.clone()).site(0);
+        let first = match station_sites::SiteSearch::of(profile) {
+            station_sites::SiteSearch::Grid => cfg.home,
+            station_sites::SiteSearch::Rings => SkirmishController::new(cfg.clone()).site(0),
+        };
         let map = Arc::make_mut(&mut setup.map);
         map.regions.clear();
         // Beside the site, clear of the craft itself but not of the station it becomes.

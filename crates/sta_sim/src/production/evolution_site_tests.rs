@@ -147,16 +147,16 @@ fn a_craft_that_turns_for_long_does_not_hold_the_next_one_off() {
 
 /// Sends a craft much wider than its station from each of eight sides to the nearest free place beside such a station.
 /// `each` gets the sim and the place.
-fn beside_a_station_from_eight_sides(station_has: impl Fn(&mut UnitDef), each: impl Fn(&Sim, Vec3)) {
+fn beside_a_station_from_eight_sides(circle: i32, station_has: impl Fn(&mut UnitDef), each: impl Fn(&Sim, Vec3)) {
     for profile in FAMILY {
         for (x, z) in [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] {
-            let mut sim = game_where(profile, Fixed::from_f64(0.1), CIRCLE * 2, 12, &station_has);
+            let mut sim = game_where(profile, Fixed::from_f64(0.1), circle, 12, &station_has);
             spawn(&mut sim, "fx_evolved_station", v(0, 0));
-            let craft = spawn(&mut sim, "fx_embryo", v(x * 900, z * 900));
+            let craft = spawn(&mut sim, "fx_embryo", v(x * 1200, z * 1200));
             let next = beside_the_origin(&mut sim, craft);
             assert!(next.x > Fixed::from_int(CIRCLE * 3 / 2), "{profile:?}: too near at {next:?}");
             each(&sim, next);
-            for _ in 0..1500 {
+            for _ in 0..2000 {
                 sim.step(&[]);
             }
             assert_eq!(sorted_stations(&sim), [v(0, 0), next], "{profile:?} from {x},{z}");
@@ -166,13 +166,13 @@ fn beside_a_station_from_eight_sides(station_has: impl Fn(&mut UnitDef), each: i
 
 #[test]
 fn a_site_is_free_only_where_a_station_leaves_the_craft_room_at_its_middle() {
-    beside_a_station_from_eight_sides(|_| {}, |_, _| {});
+    beside_a_station_from_eight_sides(CIRCLE * 2, |_| {}, |_, _| {});
 }
 
 /// The planner keeps routes out of the footprint box too, which can reach farther than the shape craft are pushed off.
 #[test]
 fn a_craft_gets_to_its_site_beside_a_station_whose_footprint_is_wider_than_its_shape() {
-    beside_a_station_from_eight_sides(|station| {
+    beside_a_station_from_eight_sides(CIRCLE * 4, |station| {
         let half = Fixed::from_int(HALF);
         station.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
             min: Vec3 { x: -half, y: -half, z: -half }, max: Vec3 { x: half, y: half, z: half },
