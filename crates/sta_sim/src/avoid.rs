@@ -25,7 +25,8 @@
 //!   ([`separate_3d`]). A craft wedged among parked ones, some above it and some below, is lifted by
 //!   none of them and pushed back by all, as far as it flies each tick. So one that has made no real
 //!   headway for [`HELD_WAIT`] counts as standing too, and two standing craft share the push: it
-//!   shoulders the parked ones aside until it gets on again (STA64's own, not measured).
+//!   shoulders the parked ones aside until it gets on again (STA64's own, not measured). Headway starts
+//!   the wait over, so it crosses a deep crowd in steps. A craft that still moves gives way to it.
 //! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes
 //!   (never a latinum field, Armada I aside: it has no latinum class), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
 //!   the key for craft only), and asteroid fields. Craft are
