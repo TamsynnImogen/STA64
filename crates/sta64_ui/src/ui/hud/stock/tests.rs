@@ -2505,7 +2505,7 @@ fn a_layout_that_declares_the_window_off_or_not_at_all_gets_no_window() {
 fn the_rules_switch_the_window_off_under_the_fleet_operations_hooks_only() {
     use sta_content::Profile::{FleetOps4, Fo3, Fo4, Sta2Classic};
     let dir = std::env::temp_dir().join(format!("sta64_cinematic_switch_{}", std::process::id()));
-    let mut shown = |profile, rules: &str| {
+    let shown = |profile, rules: &str| {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Data")).unwrap();
         std::fs::write(dir.join("Data/RTS_CFG.h"), rules).unwrap();

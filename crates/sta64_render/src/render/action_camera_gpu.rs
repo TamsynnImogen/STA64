@@ -224,8 +224,7 @@ fn the_action_picture_survives_a_resize_and_a_hide_and_show_on_gpu() {
 fn the_shot_directors_picture_shows_a_craft_in_sight_in_every_armada_two_game_on_gpu() {
     use sta_content::{ContentDb, Profile};
     use sta_sim::{MoveStats, PlayerId, Sim, Vec3 as SimVec3, command::LocalRouter};
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let _serial = sta_testkit::gpu_serial();

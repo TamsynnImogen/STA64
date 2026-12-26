@@ -19,7 +19,7 @@
 //! window's for Armada I (`render::action_camera`). The double click on the picture swaps the views (`buttons.rs`); the
 //! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface-mode
 //! rule (shown only in one interface mode) is not built: STA64 has no such mode (INTERIM, read from the executable,
-//! static; not measured).
+//! static; not measured). In that other mode the Roots hook lets the same switch hide a second, unidentified window.
 //!
 //! **Fits.** The panel, its frame pieces, the still and the picture are placed through the one
 //! [`StockLayout`] the rest of the HUD uses, so they move as a whole with the sheet: `Centred`
@@ -40,7 +40,8 @@ use crate::shared::widgets::{UiButton, WidgetState};
 const SWITCH: &str = "cfgCINEMATIC_WINDOW_ENABLED";
 
 /// Whether the mounted `RTS_CFG.h` leaves the window on: zero hides all of it, frame and still picture included; any
-/// other value, or no entry, leaves it to the layout. Only the Fleet Operations hooks read the entry (read from the hooks, static).
+/// other value, or no entry, leaves it to the layout. Only the Fleet Operations hooks read the entry (read from the
+/// hooks, static).
 pub(in crate::ui::hud) fn allowed(vfs: &sta_vfs::Vfs) -> bool {
     sta_content::layered::cfg_h(vfs, "RTS_CFG.h").and_then(|cfg| cfg.eval_i64(SWITCH)).is_none_or(|on| on != 0)
 }
