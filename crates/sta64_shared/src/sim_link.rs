@@ -759,7 +759,7 @@ pub struct ContentRes(pub Arc<ContentDb>);
 
 // S8 keeps its public types and queues. Only this adapter needs to know
 // how the client delivers the requests to the mixer.
-pub use crate::engine::audio::{Bus, EventMarker, EventShow, EventShown, FadeScriptSound, PlayScriptSound, PlaySound, SoundSource, StopScriptSound, StopSounds};
+pub use crate::engine::audio::{Bus, EventMarker, EventShow, EventShown, FadeScriptSound, ImpactCue, PlayScriptSound, PlaySound, SoundSource, StopScriptSound, StopSounds};
 
 impl Message for PlaySound {}
 impl Message for EventShown {}
