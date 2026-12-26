@@ -203,7 +203,7 @@ pub fn placement_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fix
 }
 
 /// Whether a craft of `builder` stays where it is while it turns into `into`.
-pub(crate) fn evolves_in_place(db: &ContentDb, builder: ContentKey, into: ContentKey) -> bool {
+pub fn evolves_in_place(db: &ContentDb, builder: ContentKey, into: ContentKey) -> bool {
     db.unit(builder).is_some_and(|d| d.is_evolver()) && db.unit(into).is_some_and(|d| d.is_starbase)
 }
 

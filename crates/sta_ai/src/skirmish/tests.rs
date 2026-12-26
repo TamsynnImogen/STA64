@@ -789,6 +789,10 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         hive.launch = Some(sta_content::def::LaunchPoint {
             offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO, dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(200), node: None,
         });
+        // The standing station's model box is wider than the room the coming one keeps.
+        hive.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+            min: Vec3::from_f32([-700.0, 0.0, -700.0]), max: Vec3::from_f32([700.0, 10.0, 700.0]),
+        });
         hive.build.ticks = 600;
         let mut embryo = sta_content::UnitDef::new("fx_embryo", "evolver");
         (embryo.hull, embryo.radius) = (Fixed::from_int(100), Fixed::from_int(10));
@@ -814,7 +818,7 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         ];
         // The controller must know the same map as the sim.
         cfg.map = Some(Arc::clone(&setup.map));
-        let ai = SkirmishController::new(cfg);
+        let mut ai = SkirmishController::new(cfg);
         let mut sim = Sim::from_setup(&setup);
         let unit = |view: &WorldView, odf| view.units.iter().find(|u| u.def == setup.content.key(odf).unwrap()).unwrap().id;
         let view = sim.view();
@@ -830,6 +834,9 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         assert!(refused(&sim.step(&[build(2, builder, what, Some(first))])), "{profile:?}: the sim refuses the site beside it");
         let (index, at) = ai.construction_site(&view, builder, what).unwrap();
         assert!(index > 0, "{profile:?}: the computer searches past it");
+        // The planner counts the craft as at its job while it orders; that takes no more room.
+        ai.rig_jobs.insert(embryo, (setup.content.key("fx_hive").unwrap(), view.tick, view.unit(embryo).unwrap().pos));
+        assert_eq!(ai.construction_site(&view, builder, what), Some((index, at)), "{profile:?}: the same room during a plan");
         assert!(!refused(&sim.step(&[build(3, builder, what, Some(at))])), "{profile:?}: the sim takes the site the computer chose");
     }
 }
