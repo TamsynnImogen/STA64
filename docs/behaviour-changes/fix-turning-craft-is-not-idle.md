@@ -1,4 +1,4 @@
-# PR #0: A craft that turns into its station is not sent away from it
+# PR #2857: A craft that turns into its station is not sent away from it
 
 STA64's own reading of "idle"; how the original's craft leaves the idle routine when it starts to turn is not read.
 
