@@ -1,4 +1,4 @@
-# PR #0: Computer ships stay in a nebula, a cloak or a crew transfer while they had shields
+# PR #2862: Computer ships stay in a nebula, a cloak or a crew transfer while they had shields
 
 Evidence grade: read from the executables and the Fleet Operations and Roots hooks, static. The retreat test, the
 nebula, transporter and stock cloak routines are the same in stock Armada II and Roots; the Fleet Operations cloak
