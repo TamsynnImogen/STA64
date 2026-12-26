@@ -151,6 +151,7 @@ fn build_feed(
             })
             .cloned()
             .collect(),
+        weapon_waits: Vec::new(),
         names: Default::default(),
         texts: Default::default(),
     }
