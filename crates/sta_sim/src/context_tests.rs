@@ -385,6 +385,9 @@ fn a_yard_is_offered_for_a_damaged_system_but_not_for_one_disabled_for_good() {
         assert_eq!(offer(&sim), None, "{profile:?}: whole again");
         let crew = sim.unit_mut(ship).unwrap().crew.as_mut().unwrap();
         crew[0] = crew[1] - Fixed::from_f64(0.5);
+        sim.economy.set_personnel(PlayerId(0), Some(Fixed::ZERO), None);
+        assert_eq!(offer(&sim), None, "{profile:?}: nobody to send");
+        sim.economy.set_personnel(PlayerId(0), Some(Fixed::from_int(50)), None);
         assert_eq!(offer(&sim), repair, "{profile:?}: half a crew missing");
     }
 }
