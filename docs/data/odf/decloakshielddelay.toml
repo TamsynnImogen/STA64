@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Time before shields come back after decloaking"
 
 [support]
-status = "yes"
+status = "partial"
+note = "How long the shields recorded by a Fleet Operations cloak (cloakingdeviceimp with disableShield) wait for their return. STA64 holds them down for this time after the decloak starts and then recharges them from zero; the original starts the countdown with the cloak, runs it under the cloak and starts it again each time it ends, and returns the recorded points in one step when it ends after the cloak (read from the hooks, static; measured in Roots)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

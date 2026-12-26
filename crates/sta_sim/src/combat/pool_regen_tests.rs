@@ -51,7 +51,7 @@ fn damaged(profile: Profile) -> (Sim, EntityId) {
 /// One recharge pass on its own (no other system moves the hull).
 fn pass(sim: &mut Sim) {
     let db = sim.content.clone().unwrap();
-    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &mut sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials);
+    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &mut sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &sim.nebula_shields);
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn nothing_regenerates_while_derelict_without_repair_or_at_zero() {
 #[test]
 fn nothing_regenerates_during_a_boarding_hold() {
     let (mut sim, id) = damaged(Profile::Sta1Classic);
-    sim.transports.hold(id, super::boarding::TARGET_HOLD, 1000);
+    sim.transports.hold(id, 1000);
     pass(&mut sim);
     assert_eq!(hull(&sim, id), Fixed::from_int(100));
 }

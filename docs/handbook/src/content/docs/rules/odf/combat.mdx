@@ -457,27 +457,39 @@ weapon's `range`, or the beam ends as soon as the target is farther away than
 
 ## Shield recovery and `shieldDelay`
 
-In Armada II and Fleet Operations a craft's `shieldDelay` is one wait that
-several things start, each setting it back to the full delay: a hit that
-leaves the shields at zero (and every further hit at zero), leaving the last
-region with `disableShields`, the end of a stock cloak's decloak, and an enemy
-transporter pulse on the craft. Shields regenerate only once it has run out.
-The wait counts down only while the shields could regenerate: with the shield
+In Armada II, Fleet Operations and Roots a craft has one shield countdown. Its
+shields regenerate only once it has run out. Two things set it to the craft's
+`shieldDelay` whenever they happen: a hit that leaves the shields at zero (and
+every further hit at zero), and an enemy transporter pulse on the craft.
+
+The countdown runs only while the shields could regenerate: with the shield
 generator on and working, the craft not derelict and allowed to repair, its
 `shieldRate` above zero and its shields below their maximum. A switched-off
 generator or a repair ban stops the clock rather than resetting it. Repair at a
-yard, or by a repair ship's beam that repairs shields, runs the wait at the
+yard, or by a repair ship's beam that repairs shields, runs it at the
 repair's much faster pace (times the beam's repair rate) and regenerates only with the time
 left over.
 
-After a nebula or a stock cloak the generator is off for one second first, and
-must be fully repaired before the wait runs; when the wait ends the shields
-come back in one step to the value they had when they went off. A hit at zero
-during that wait starts it again. A derelict keeps that value until it may
-take it back. A `shieldDelay` of zero skips all of it: the value is back on
-the first tick outside. A craft whose ODF chain never sets `shieldDelay` waits
-not at all. The timings are measured on stock Armada II. Native keeps its
-fixed four-second total after a nebula and a three-second hold elsewhere.
+Three things take the shields down for a while: a region with `disableShields`,
+a stock cloak, and a crew transfer (at each end whose class does not set
+`disableShieldsOnTransport = 0`). They work the same way for every ship, a
+player's or a computer's:
+
+1. The first of them remembers the shield points the craft has and sets the
+   countdown to `shieldDelay`. A later one changes neither.
+2. The generator is off until one second after the last of them (a transfer
+   counts with each pulse), and must be fully repaired to come back on.
+3. The countdown runs. When it is over, the remembered points come back in one
+   step. A derelict gets them once it has a crew again.
+
+With pulses one second apart the countdown runs a moment at each pulse, so after
+a long transfer the shields are back sooner than one second plus `shieldDelay`.
+With a longer `TRANSPORTER_DELAY` they can return between two pulses. With a
+`shieldDelay` of zero, also that of a craft whose ODF chain never sets it, the
+points are back at once. With a `shieldRate` of zero and a `shieldDelay` above
+zero they never come back by themselves. The timings and the returned
+points are measured on stock Armada II. Native follows the same rules, with a
+`shieldDelay` of three seconds where none is set.
 
 Armada I has one health pool instead of shields. Inside a region with
 `disableShields` it reads zero, and on the first tick outside it is back at

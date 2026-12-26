@@ -747,7 +747,7 @@ impl Sim {
         let full = mul(SHIELD_REPAIR_PACE, scale);
         let ticks = match YardRules::of(db.profile()).shields {
             ShieldRepair::AtOnce => full,
-            ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(db, id, full),
+            ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(id, full),
             ShieldRepair::AfterShieldDelay => return,
         };
         let Some(u) = self.units.get_mut(id) else { return };

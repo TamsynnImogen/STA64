@@ -7,17 +7,17 @@
 //!
 //! Only some causes record the points; without a record the test reads -1, always too low (read from the executables
 //! and the hooks, static):
-//! - A shield-disabling nebula and a stock cloak: [`crate::nebula::shields`] remembers the points for the return, and
-//!   the test reads them there.
-//! - A transporter's pulse and a Fleet Operations cloak that takes the shields down: recorded here.
+//! - A shield-disabling nebula, a stock cloak and a transporter's pulse: [`crate::nebula::shields`] remembers the
+//!   points for the return, and the test reads them there.
+//! - A Fleet Operations cloak that takes the shields down: recorded here.
 //! - A timed weapon effect that takes the shields down: under the Fleet Operations hooks it records them again on every
 //!   tick it runs, so the test reads the real points; in stock Armada II it records nothing. STA64 leaves the pool as it
 //!   is during such an effect, so nothing is kept here ([`DownedShieldRules::timed_effects_record`]).
 //! - A script's switch records nothing.
 //!
-//! Each of the recording causes runs the disable timer for [`OFF_TIME`] after its last tick. A record stays until the
-//! shields return, so a later cause meanwhile keeps the first points. With a wait of zero (`shieldDelay`,
-//! `decloakShieldDelay`) they return at once, before the timer is over: the rest of it reads -1.
+//! A nebula, a stock cloak and a pulse run the disable timer for a second after their last tick, a Fleet Operations
+//! cloak for a single step (read from the hooks, static; measured in Roots). A record stays until the shields return, so a later cause
+//! meanwhile keeps the first points. Shields that are back before the timer is over read -1 for the rest of it.
 //!
 //! Saved in a record appended in the development format, and in the digest once any exists.
 
@@ -27,22 +27,21 @@ use super::rules::DownedShieldRules;
 use crate::Sim;
 use crate::combat::damage::system;
 use crate::command::Subsystem;
-use crate::nebula::shields::OFF_TIME;
 use crate::world::{Entities, Entity, Fnv, Table};
 
-/// What one craft's generator was left with.
+/// The hooks' cloak runs the disable timer for one step beyond its last.
+const CLOAK_OFF_TIME: Tick = 1;
+
+/// What a Fleet Operations cloak left of one craft's shields.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Record {
-    /// `None`: the timer runs, but the shields are back and nothing is recorded.
-    points: Option<Fixed>,
-    /// The last tick the points are read; the shields have returned after it. `Tick::MAX` while they wait.
-    kept_until: Tick,
+    points: [Fixed; 4],
     /// The last tick the disable timer runs.
     off_until: Tick,
 }
 
-/// The snapshot row: craft, points, last tick they are read, last tick of the disable timer.
-pub(crate) type DownedShieldRow = (EntityId, Option<Fixed>, Tick, Tick);
+/// The snapshot row: craft, points by facing, last tick of the disable timer.
+pub(crate) type DownedShieldRow = (EntityId, [Fixed; 4], Tick);
 
 /// The records, ascending by craft.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,31 +56,23 @@ impl DownedShields {
         self.0.remove(id);
     }
 
-    /// The shields of `id` returned at `now` while the disable timer still runs until `off_until`: nothing is recorded.
-    /// Points another cause still keeps stand.
-    pub(crate) fn returned(&mut self, id: EntityId, now: Tick, off_until: Tick) {
-        if self.kept(id, now + 1).is_some() {
-            return;
-        }
-        self.0.insert(id, Record { points: None, kept_until: now, off_until });
-    }
-
-    /// The points on record at `now`.
-    fn kept(&self, id: EntityId, now: Tick) -> Option<Fixed> {
-        self.0.get(id).filter(|r| now <= r.kept_until).and_then(|r| r.points)
+    /// The points on record.
+    pub(crate) fn recorded(&self, id: EntityId) -> Option<[Fixed; 4]> {
+        self.0.get(id).map(|r| r.points)
     }
 
     /// The snapshot record.
     pub(crate) fn rows(&self) -> Vec<DownedShieldRow> {
         let DownedShields(rows) = self;
-        rows.iter().map(|(id, &Record { points, kept_until, off_until })| (id, points, kept_until, off_until)).collect()
+        rows.iter().map(|(id, &Record { points, off_until })| (id, points, off_until)).collect()
     }
 
-    /// `None` unless ascending, without negative points, with no timer longer than [`OFF_TIME`] and of units that exist.
+    /// `None` unless ascending, without negative points, with no timer longer than [`CLOAK_OFF_TIME`] and of units that
+    /// exist.
     pub(crate) fn from_rows(rows: Vec<DownedShieldRow>, units: &Entities, now: Tick) -> Option<Self> {
-        let good = rows.iter().all(|&(id, points, _, off_until)| points.is_none_or(|p| p >= Fixed::ZERO) && off_until <= now.saturating_add(OFF_TIME) && units.contains(id));
+        let good = rows.iter().all(|&(id, points, off_until)| points.iter().all(|&p| p >= Fixed::ZERO) && off_until <= now.saturating_add(CLOAK_OFF_TIME) && units.contains(id));
         good.then_some(())?;
-        Table::from_rows(rows.into_iter().map(|(id, points, kept_until, off_until)| (id, Record { points, kept_until, off_until })).collect()).map(Self)
+        Table::from_rows(rows.into_iter().map(|(id, points, off_until)| (id, Record { points, off_until })).collect()).map(Self)
     }
 
     /// Hash the records, once any exists.
@@ -89,11 +80,9 @@ impl DownedShields {
         if !self.0.is_empty() {
             h.str("downed-shields");
             h.u64(self.0.len() as u64);
-            for (id, &Record { points, kept_until, off_until }) in self.0.iter() {
+            for (id, &Record { points, off_until }) in self.0.iter() {
                 h.u64(u64::from(id.0));
-                h.u64(u64::from(points.is_some()));
-                h.fixed(points.unwrap_or_default());
-                h.u64(kept_until);
+                points.into_iter().for_each(|p| h.fixed(p));
                 h.u64(off_until);
             }
         }
@@ -106,66 +95,42 @@ fn points(u: &Entity) -> Fixed {
 }
 
 impl Sim {
-    fn keeps_downed_shields(&self) -> bool {
-        self.content.as_deref().is_some_and(|db| DownedShieldRules::of(db.profile()).keeps_points)
-    }
-
-    /// Whether a recording cause still holds the shields of `id` down, so that its first record stands.
-    fn shields_wait(&self, id: EntityId) -> bool {
-        self.transports.carrier_held(id) || self.specials.cloak_shield_held(id, self.clock) || self.nebula_shields.recorded(id).is_some()
-    }
-
-    /// The shield points on record for `id`, here or for the return after a nebula or a stock cloak.
-    fn recorded_shields(&self, id: EntityId) -> Option<Fixed> {
-        self.downed_shields.kept(id, self.clock).or_else(|| self.nebula_shields.recorded(id))
-    }
-
-    /// The points the original's craft has once its shields returned: STA64 holds the pool at zero between the pulses of
-    /// a transfer whose shields return at once.
-    fn returned_shields(&self, id: EntityId) -> Option<Fixed> {
-        let held = self.downed_shields.0.get(id).filter(|_| self.shields_wait(id)).and_then(|r| r.points);
-        held.or_else(|| self.units.get(id).map(points))
+    /// The shield points on record for `id`: a Fleet Operations cloak's, or those that wait for their return.
+    fn recorded_shields(&self, id: EntityId) -> Option<[Fixed; 4]> {
+        self.downed_shields.recorded(id).or_else(|| self.nebula_shields.recorded(id))
     }
 
     /// The last tick the disable timer of a recording cause runs on `id`.
     fn shield_timer(&self, id: EntityId) -> Option<Tick> {
-        self.downed_shields.0.get(id).map(|r| r.off_until).max(self.nebula_shields.off_until(id, self.clock))
+        self.downed_shields.0.get(id).map(|r| r.off_until).max(self.nebula_shields.off_until(id))
     }
 
-    /// A transporter's pulse or a Fleet Operations cloak is about to take the shields of `id` down on this tick; they
-    /// wait `delay` for their return.
-    pub(crate) fn record_downed_shields(&mut self, id: EntityId, delay: Tick) {
-        if !self.keeps_downed_shields() {
-            return;
-        }
-        let points = self.recorded_shields(id).or_else(|| self.returned_shields(id));
-        if points.is_none() {
-            return;
-        }
-        let kept_until = if delay == 0 { self.clock + 1 } else { Tick::MAX };
-        self.downed_shields.0.insert(id, Record { points, kept_until, off_until: self.clock + OFF_TIME });
+    /// A Fleet Operations cloak is about to take the shields of `id` down on this tick.
+    pub(crate) fn record_downed_shields(&mut self, id: EntityId) {
+        let Some(points) = self.recorded_shields(id).or_else(|| self.units.get(id).map(|u| u.shields.now)) else { return };
+        self.downed_shields.0.insert(id, Record { points, off_until: self.clock + CLOAK_OFF_TIME });
     }
 
-    /// Drop the records whose timer is over and whose shields are back.
+    /// Drop the records whose timer is over and whose shields the cloak no longer holds.
     pub(crate) fn step_downed_shields(&mut self) {
-        for (id, _, _, off_until) in self.downed_shields.rows() {
-            if self.clock > off_until && !self.shields_wait(id) {
+        for (id, _, off_until) in self.downed_shields.rows() {
+            if self.clock > off_until && !self.specials.cloak_shield_held(id, self.clock) {
                 self.downed_shields.remove(id);
             }
         }
     }
 
     /// `transferStats` under the Fleet Operations hooks: a replacement takes the source's record, in proportion to the
-    /// two maximums, and what its disable timer has left, but not the wait for the return: its shields come back on its
-    /// first step (read from the hooks, static).
+    /// two maximums, and what its disable timer has left, but not the countdown to the return: its shields come back on
+    /// its first step (read from the hooks, static).
     pub(crate) fn copy_downed_shields(&mut self, source: &Entity, new: EntityId) {
-        let Some(off_until) = self.shield_timer(source.id).filter(|&end| end > self.clock) else { return };
         let Some(max) = self.units.get(new).map(|u| u.shields.max) else { return };
-        let (points, kept_until) = match self.recorded_shields(source.id) {
-            Some(points) if source.shields.max > Fixed::ZERO => (Some(points / source.shields.max * max), self.clock + 1),
-            _ => (None, self.clock),
-        };
-        self.downed_shields.0.insert(new, Record { points, kept_until, off_until });
+        let points = self.recorded_shields(source.id).filter(|_| source.shields.max > Fixed::ZERO)
+            .map(|points| points.map(|p| p / source.shields.max * max));
+        let timer = self.shield_timer(source.id).filter(|&end| end > self.clock);
+        if points.is_some() || timer.is_some() {
+            self.nebula_shields.hand_over(new, points, timer, self.clock);
+        }
     }
 
     /// What the retreat test reads in place of the shield or hull share while the shield generator of
@@ -179,8 +144,9 @@ impl Sim {
             || self.shield_timer(id).is_some_and(|end| self.clock <= end);
         let records = effect && self.content.as_deref().is_some_and(|db| DownedShieldRules::of(db.profile()).timed_effects_record);
         disabled.then(|| {
-            let now = || if records { self.returned_shields(id) } else { None };
-            self.recorded_shields(id).or_else(now).unwrap_or(-Fixed::ONE)
+            let sum = |points: [Fixed; 4]| points.into_iter().fold(Fixed::ZERO, |sum, p| sum + p);
+            let live = || self.units.get(id).filter(|_| records).map(points);
+            self.recorded_shields(id).map(sum).or_else(live).unwrap_or(-Fixed::ONE)
         })
     }
 }

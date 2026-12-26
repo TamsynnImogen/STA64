@@ -7,5 +7,6 @@ purpose = "Whether shields drop while transporters are in use"
 
 [support]
 status = "yes"
+note = "Each end of a crew transfer by its own class, the target only if it is not an enemy. The points it had come back in one step after a second and the class's shieldDelay (see there), in every game with the key (read from the executables, static; measured on stock Armada II)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

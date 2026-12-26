@@ -7,7 +7,7 @@
 - [ ] `BridgeScene::from_call` still runs twice per call (`ui/presentation.rs`); tidy when touching the file.
 - [ ] Clips (#815, #1548): check in a playtest that the wide shot after the first Federation mission's wormhole exit and its clip follow without a pause.
 - [ ] Transport crew onto planets, and assault ships capturing faster; mission scripts cannot give a transport order.
-- [ ] STA64: an allied unit captured by an enemy before the shields-off hold ends gets full shields back; drop the hold on capture. Add an Armada I save test in mid-transfer. Bench: what an Armada I capture does to build queue, officers and unit counts.
+- [ ] Add an Armada I save test in mid-transfer. Bench: what an Armada I capture does to build queue, officers and unit counts.
 - [ ] #1551: With several ships selected, which one decides what the transport button does, and are only the ships in range sent? STA64: Armada I sends those in range (`hud/commands/transport.rs`).
 - [ ] #1700: Read whether the Armada II script call RemoveBillboardEffect empties the object's glow slot as in Armada I (`ui/presentation.rs`).
 - [x] Tooltips (#819): the first frame of a tooltip uses the previous frame's box size, so changed text may sit for the old size for one frame. (accepted: Tooltip one-frame size lag nit)

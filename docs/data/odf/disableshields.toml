@@ -7,5 +7,5 @@ purpose = "Disables shields of units inside"
 
 [support]
 status = "yes"
-note = "In nebulae the Armada II family remembers the entry pools and restores them after leaving all disabling regions, subject to generator repair and shieldDelay (Fleet Operations and Roots derived). Native retains a fixed wait. Armada I holds its single health pool at zero inside and returns the value it had on the first tick outside, with no wait and no recharge (measured); STA64 follows that."
+note = "In nebulae every game but Armada I remembers the entry pools and restores them after leaving all disabling regions, subject to generator repair and shieldDelay (Fleet Operations and Roots derived). Armada I holds its single health pool at zero inside and returns the value it had on the first tick outside, with no wait and no recharge (measured); STA64 follows that."
 verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

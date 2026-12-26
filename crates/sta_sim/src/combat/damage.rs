@@ -141,7 +141,7 @@ fn authored_recharge_shares_the_budget_and_redistributes_surplus() {
 
 /// Recharge every unit's shields by its definition's rate.
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
-pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials) {
+pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials, returns: &crate::nebula::NebulaShields) {
     for u in units.iter_mut() {
         let pools = if u.shields.directional { 4 } else { 1 };
         let mut held = [false; 4];
@@ -155,16 +155,13 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
         let hull_too = Regeneration::of(db.profile()) == Regeneration::HullAndShields;
-        if hull_too && (held.contains(&true) || transports.target_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
+        if hull_too && (held.contains(&true) || transports.shields_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
             // The wait is a countdown that stands still while the shields cannot regenerate: an
             // end tick pushed on by one for every such tick.
             for pool in (0..pools).filter(|&p| held[p]) {
                 holds.hold(u.id, pool, holds.until(u.id, pool).saturating_add(1));
             }
             transports.pause_target_hold(u.id);
-        }
-        if specials.update_skipped(db.profile(), u.id, tick) {
-            transports.pause_carrier_hold(u.id);
         }
         if hull_too && !specials.update_skipped(db.profile(), u.id, tick) {
             regenerate_hull(u, db, switches, subsystems);
@@ -192,7 +189,7 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             continue;
         }
         // `CraftCanRepair(false)` (SIM-58) stops the shields coming back too.
-        if u.hull[0] <= Fixed::ZERO || switches.no_repair(u.id) || subsystems.get(u.id).is_some_and(|r| r.derelict) || transports.shields_held(u.id) {
+        if u.hull[0] <= Fixed::ZERO || switches.no_repair(u.id) || subsystems.get(u.id).is_some_and(|r| r.derelict) || transports.shields_held(u.id) || returns.held(u.id) {
             continue;
         }
         let Some(def) = db.unit(u.def) else { continue };

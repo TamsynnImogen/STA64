@@ -2984,7 +2984,7 @@ CrewCost = -30
     }
 
     /// A craft whose shields a transfer took down hands its replacement the recorded points, in proportion to the two
-    /// maximums, for the first step (its shields are back after it), and the rest of the disable timer; a generator a
+    /// maximums, which it has from its first step on, and the rest of the disable timer; a generator a
     /// script switched off has none on record (`repair::downed_shields`).
     #[test]
     fn a_replacement_takes_the_recorded_shield_points_under_the_hooks() {
@@ -2993,16 +2993,16 @@ CrewCost = -30
             let with_shields = |def: &mut UnitDef| {
                 with_systems(def);
                 def.shields.max = Fixed::from_int(if def.odf == "replace_base" { 120 } else { 400 });
+                def.transport.shield_delay = Some(Fixed::from_int(2));
             };
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_shields);
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let max = sim.unit(source).unwrap().shields.max;
             sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
-            sim.record_downed_shields(source, 60);
+            sim.take_shields_down(&sim.content.clone().unwrap(), source);
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a quarter of the new maximum");
-            sim.step(&[]);
-            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: the shields are back");
+            assert_eq!(sim.unit(made).unwrap().shields.now[0], Fixed::from_int(100), "{profile:?}: a quarter of the new maximum, on its first step");
+            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: the shields are back, the generator is not");
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
             let made = replace_now(&mut sim, source, new).expect("replaced");
