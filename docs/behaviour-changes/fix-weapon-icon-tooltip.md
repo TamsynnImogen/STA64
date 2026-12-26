@@ -1,4 +1,4 @@
-# PR #0: Weapon names in the ship diagram
+# PR #2885: Weapon names in the ship diagram
 
 Evidence grade: observed the same mounted ship and weapon positions in original Roots and 1.0.3-alpha.
 
