@@ -428,6 +428,10 @@ impl WorldSource for PeerSource {
         self.0.lock().peer.sim().node_view()
     }
 
+    fn weapon_waits(&self) -> Vec<sta_sim::combat::weapons::WeaponWait> {
+        self.0.lock().peer.sim().weapon_waits()
+    }
+
     fn impulse_caps(&self) -> Vec<(sta_sim::EntityId, sta_sim::Fixed)> {
         self.0.lock().peer.sim().impulse_caps()
     }

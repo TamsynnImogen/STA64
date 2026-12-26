@@ -189,6 +189,8 @@ fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
 /// The tooltip of a weapon's icon, on the effect bar and on the systems picture: the class's `tooltip`, else its
 /// `wpnName`, joined with its `verboseTooltip` (the three Fleet Operations hooks, read from the hooks, static). A
 /// class with neither name shows its file name, so that the icon is never nameless (STA64's own rule).
+/// STA64 looks both names up in the string table; the hooks take a `wpnName` as authored, which differs only where it
+/// equals a table key.
 pub(super) fn weapon_tooltip(weapon: &sta_content::WeaponDef) -> Tooltip {
     let text = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
     icon_tooltip(text("tooltip").or_else(|| text("wpnName")).unwrap_or(&weapon.odf), text("verboseTooltip"))

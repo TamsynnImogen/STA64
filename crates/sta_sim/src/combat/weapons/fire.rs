@@ -572,14 +572,7 @@ impl Weapons {
         rng: &mut Rng, events: &mut Vec<SimEvent>)
     {
         let &Launch { tick, db, upgrades, u, def, w, i, chant, .. } = volley;
-        let crew = if db.weapon_features(w).crew_weapon_delay
-            && w.base.crew_affects_weapon_delay != Some(false)
-            && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
-        {
-            self.crew_delay[i].1
-        } else {
-            Fixed::ONE
-        };
+        let crew = self.crew_factor(db, w, u.id);
         // `ignoreShotDelayEffects` (Evolution and Roots) drops the team modifier and
         // the hyper factor on every weapon class and keeps the crew factor (read from
         // the hooks, static).

@@ -65,6 +65,8 @@ pub struct SimLink {
     nodes: Vec<sta_sim::economy::view::NodeView>,
     systems: Vec<sta_sim::combat::damage::SystemView>,
     impulse_caps: Vec<(EntityId, sta_sim::Fixed)>,
+    /// Weapons that wait before their next shot, at the same tick as `curr`.
+    weapon_waits: Vec<sta_sim::combat::weapons::WeaponWait>,
     /// Who this client's [`CommandQueue`] speaks for.
     player: PlayerId,
     /// Next sequence number for this client's commands.
@@ -114,7 +116,8 @@ impl SimLink {
         let nodes = source.node_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
-        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        let weapon_waits = source.weapon_waits();
+        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
     }
 
     /// A number for the game this link runs, unique in the process: client state kept per game (the station
@@ -202,6 +205,7 @@ impl SimLink {
         self.nodes = source.node_view();
         self.systems = source.system_view();
         self.impulse_caps = source.impulse_caps();
+        self.weapon_waits = source.weapon_waits();
         self.refresh_lifted();
     }
 
@@ -280,6 +284,11 @@ impl SimLink {
     /// fed view) leaves motion classification to the view's speed.
     pub fn warp_phase(&self, id: EntityId) -> Option<bool> {
         self.curr.warp_of(id).map(|row| row.phase != sta_sim::view::WarpPhase::Leaving)
+    }
+
+    /// The weapons of `id` that wait before their next shot.
+    pub fn weapon_waits(&self, id: EntityId) -> impl Iterator<Item = &sta_sim::combat::weapons::WeaponWait> {
+        self.weapon_waits.iter().filter(move |wait| wait.unit == id)
     }
 
     /// The source's live impulse cap, including ship upgrades and overrides.
@@ -428,6 +437,7 @@ impl SimLink {
         self.production = production;
         self.cargo = cargo;
         self.impulse_caps.clear();
+        self.weapon_waits.clear();
         self.refresh_lifted();
     }
 
@@ -456,6 +466,7 @@ impl SimLink {
         self.nodes = self.source.get().node_view();
         self.systems = self.source.get().system_view();
         self.impulse_caps = self.source.get().impulse_caps();
+        self.weapon_waits = self.source.get().weapon_waits();
         if let Some(log) = &mut self.log {
             let interval = if self.mission_journal { 1 } else { DEFAULT_DIGEST_EVERY };
             log.log_step(before, &batch, out.view.tick, out.view.digest, interval);
