@@ -23,9 +23,9 @@
 //!   keeps its last pose.
 //! - The framing, a fixed oblique angle at a distance that fits the unit's selection radius, is
 //!   **not measured** either, and so is how the original moves the camera.
-//! - **Armada II's window does not use these rules** (they were taken for Armada I's): with Armada II content its
-//!   subject choice and framing are the shot director's ([`a2`], `render::shot_director`, read from the executable,
-//!   static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared.
+//! - **Armada II's window does not use these rules** (they were taken for Armada I's): with content of the Armada II
+//!   family (Armada II, Fleet Operations, Roots) its subject choice and framing are the shot director's ([`a2`],
+//!   `render::shot_director`, read from the executable, static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared.
 //! - Selection rings, hull and shield bars (the [`Overlay`] pieces), the strategic view's height bars (gizmos)
 //!   and the map grid (`render::map_grid`) are on [`OVERLAY_LAYER`], which only the main camera draws: seen in
 //!   one frame that the original's window has none of them.
@@ -403,7 +403,7 @@ fn sync_cameras(
         img.resize(bevy::render::render_resource::Extent3d { width: want.x, height: want.y, depth_or_array_layers: 1 });
     }
     let target = subject.0.and_then(|id| entities.as_ref()?.0.get(&id)).and_then(|&e| bodies.get(e).ok());
-    // Armada II content: the shot director's pose (none until it has a shot: the camera keeps its last one);
+    // Armada II family: the shot director's pose (none until it has a shot: the camera keeps its last one);
     // otherwise the Armada I window's fixed oblique frame.
     let a2_on = content.is_some_and(|c| rules::runs_the_shot_director(c.0.profile()));
     let mut pose = if a2_on {
