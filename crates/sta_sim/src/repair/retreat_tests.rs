@@ -1072,3 +1072,55 @@ fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
         }
     }
 }
+
+/// A computer side with a base and a yard far away and a craft beside neither, whose class has no shield system: it
+/// reads as damaged. `turns`: it turns into a station there. Whether it is still on its place after three seconds.
+fn stays_out(profile: Profile, turns: bool) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.20), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| match u.odf.as_str() {
+            "fx_cruiser" => {
+                u.class = sta_content::ClassLabel::new("evolver");
+                u.shields.max = Fixed::ZERO;
+                u.systems_absent = 1 << crate::combat::damage::system(Subsystem::Shields);
+                u.build.list = vec![sta_content::DefRef::new("fx_station")];
+            }
+            "fx_station" => {
+                u.is_starbase = true;
+                u.build.cost = Vec::new();
+                u.build.ticks = 3000;
+            }
+            _ => {}
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), v(-3000, 0));
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
+    let at = v(0, 600);
+    let craft = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), at, AHEAD).unwrap();
+    if profile == Profile::Sta2Classic {
+        // Its yard takes a craft with something to repair only.
+        sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(200);
+    }
+    let mut commands = Vec::new();
+    if turns {
+        let order = Order::Build { builder: craft, what: db.key("fx_station").unwrap(), at: Some(at) };
+        commands.push(Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) });
+    }
+    sim.step(&commands);
+    assert_eq!(sim.production.is_turning(&db, &sim.units, craft), turns, "{profile:?}");
+    for _ in 0..3 * TICK_HZ {
+        sim.step(&[]);
+    }
+    sim.unit(craft).is_some_and(|u| u.pos == at && u.target.is_none()) && sim.production.is_turning(&db, &sim.units, craft) == turns
+}
+
+#[test]
+fn a_craft_that_turns_into_its_station_is_not_sent_home() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(stays_out(profile, true), "{profile:?}: it keeps its build");
+        assert!(!stays_out(profile, false), "{profile:?}: idle, it leaves");
+    }
+}

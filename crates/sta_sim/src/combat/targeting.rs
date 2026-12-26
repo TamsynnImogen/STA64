@@ -501,6 +501,7 @@ impl Sim {
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
+                && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id)
                 && !u.flags.contains(UnitFlags::WEAPONS_OFF)
                 && !u.flags.contains(UnitFlags::CLOAKED)
