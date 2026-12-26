@@ -1,4 +1,4 @@
-# PR #NNNN: hulls add the ambient light of the map and of their material
+# PR #2897: hulls add the ambient light of the map and of their material
 
 Evidence grade: measured for Armada I, stock Armada II, Fleet Operations 4 and Roots; read from the executable, static,
 for Fleet Operations 3. The shared normals are read from the executables, static, for every game. Rows without an

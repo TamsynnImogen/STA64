@@ -1,4 +1,4 @@
-# Hulls add the ambient light of the map and of their material (PR #NNNN)
+# Hulls add the ambient light of the map and of their material (PR #2897)
 
 ## Needs your check
 
