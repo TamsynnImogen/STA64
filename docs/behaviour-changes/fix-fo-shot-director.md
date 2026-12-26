@@ -1,4 +1,4 @@
-# PR #0: The cinematic window follows Armada II's shot director in Fleet Operations and Roots
+# PR #2879: The cinematic window follows Armada II's shot director in Fleet Operations and Roots
 
 Armada I, Armada II and STA64's own content are unchanged. Evidence for the original's side: read from the executables and the Fleet Operations hooks, static. Not measured in a running game.
 
