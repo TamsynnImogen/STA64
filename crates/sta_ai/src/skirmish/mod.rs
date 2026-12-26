@@ -48,12 +48,12 @@
 //! A craft with the special-forces flag (`Edit::SpecialForces`, the mission scripts'
 //! `SetSpecialForcesFlag`) is left alone: it is not in any wave, garrison or build
 //! count, and it gets no automatic point-defence toggle. The engine also gives such a
-//! craft no idle jobs, distress response or auto-repair and sets the flag on craft it
-//! hands a job outside the planner (attack waves, scouting, repair trips, recycling, the
-//! two team-wide attack calls); STA64's sim runs automatic craft retreat-to-repair and
-//! the controller leaves craft queued for repair alone without setting the special-forces
-//! flag, and keeps Armada II family idle scouts and strike-force ships out of planning
-//! (`a2_support`, `fleets`).
+//! craft no idle jobs, distress response or auto-repair. In the Armada II family the
+//! controller has the sim flag the craft it hands a job outside the planner
+//! (`CommandKind::Reserve`): drawn scouts (`a2_support`), strike-force ships (`fleets`)
+//! and the craft of an all-out attack that sees no enemy (`posture`). The first two still
+//! count in the build totals. The engine also flags a craft for its repair trip and
+//! clears the flag at the yard's exit; here a craft on that trip is left alone without it.
 //!
 //! # Determinism
 //!
@@ -294,6 +294,12 @@ fn roots_no_ai_agent(def: &sta_content::UnitDef) -> bool {
     // `to_f32` converts the fixed-point bits with one correctly rounded IEEE cast: the same on every
     // platform, so the AI's choice (which feeds commands) stays in lockstep.
     def.stats.collision_radius.is_some_and(|r| r > Fixed::ZERO && r.to_f32().to_bits() & 0xff == 0)
+}
+
+/// The station the craft `id` of class `def` is turning into where it stands.
+fn turning_into(db: &ContentDb, view: &WorldView, id: EntityId, def: ContentKey) -> Option<ContentKey> {
+    let what = *view.producer(id).filter(|row| row.building.is_some())?.queue.first()?;
+    sta_sim::production::site::evolves_in_place(db, def, what).then_some(what)
 }
 
 fn is_station(db: &ContentDb, key: ContentKey) -> bool {
@@ -779,7 +785,8 @@ impl SkirmishController {
                     self.rig_jobs.remove(builder);
                 }
                 // Drop the pending-job count once deployment starts; the view's
-                // BUILDING flag keeps the rig unavailable while it welds.
+                // BUILDING flag keeps the rig unavailable while it welds, its producer
+                // row a craft that turns into the station.
                 SimEvent::BuildStarted { builder, .. } => {
                     self.rig_jobs.remove(builder);
                 }
@@ -848,8 +855,9 @@ impl SkirmishController {
                 // does not use a flagged craft (no goal, wave, defence or build-total role,
                 // so it builds replacements) and gives it no automatic jobs. Only the player
                 // or the script orders it. It still counts for tech-tree prerequisites (the
-                // rule names build totals only).
-                if view.is_special_forces(u.id) {
+                // rule names build totals only). Drawn scouts and strike-force ships stay in the
+                // totals ([`Self::reserved_ship_counts`]).
+                if view.is_special_forces(u.id) && !self.reserved_ship_counts(u.id) {
                     flagged.push((u.def, finished(u)));
                     continue;
                 }
@@ -917,10 +925,19 @@ impl SkirmishController {
 
         // Scouts and craft queued for repair still count toward the build totals; no other job takes them.
         let not_repairing: Vec<Own> = own.iter().filter(|unit| !repairing.contains(&unit.id)).copied().collect();
-        let scouts = self.idle_scouts(view.tick, &not_repairing, out);
+        let scouts = self.idle_scouts(view, &not_repairing, out);
         let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
+            // A craft that is turning into a station carries no BUILDING flag. For this plan it counts as at its job, so
+            // it gets no further order and the coming station counts.
+            let turning: Vec<_> = own.iter().filter(|o| o.role == Role::Evolver).filter_map(|o| {
+                Some((o.id, (turning_into(&db, view, o.id, o.def)?, view.tick, o.pos)))
+            }).collect();
+            self.rig_jobs.extend(turning.iter().copied());
             self.economy(view, me, &own, &flagged, out);
+            for (id, _) in turning {
+                self.rig_jobs.remove(&id);
+            }
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
@@ -1327,8 +1344,16 @@ impl SkirmishController {
         // The AI issues plain Build orders, which place the station facing forward.
         let obstacles: Vec<_> = known()
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
-            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD, depth)
+            .chain(self.rig_jobs.iter().filter(|(id, _)| {
+                view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
+            }).map(|(_, &(def, _, at))| site::obstacle(db, def, at, site::FORWARD, depth)
                 .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
+            // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
+            // such a site to everyone, so it is no extra knowledge.
+            .chain(known().filter_map(|unit| {
+                site::evolving_obstacle(db, unit.def, turning_into(db, view, unit.id, unit.def)?, unit.pos)
+            }))
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
                     .is_ok_and(|row| view.region_rows[row].1.removed);

@@ -12,7 +12,8 @@ use sta_testkit::Kind;
 
 #[test]
 fn an_installed_match_starts_with_its_moons_explored() {
-    let Some(vfs) = sta_testkit::install_with_mod(Kind::ModFamily).and_then(|install| install.mount()) else { return };
+    let Some(install) = sta_testkit::install_with_mod(Kind::ModFamily) else { return };
+    let vfs = install.mount().expect("the install mounts");
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     assert_eq!(db.profile(), Profile::Fo4);
@@ -21,6 +22,7 @@ fn an_installed_match_starts_with_its_moons_explored() {
     let names = sta_content::race::skirmish_races(&races, &db);
     let mut paths: Vec<_> = vfs.list("bzn").into_iter().filter(|p| p.ends_with(".bzn")).collect();
     paths.sort();
+    const COMPUTER: u8 = 1;
     let mut maps = 0;
     for path in paths {
         let Some(Ok(bytes)) = vfs.read(&path) else { continue };
@@ -36,6 +38,14 @@ fn an_installed_match_starts_with_its_moons_explored() {
         if map.starts.len() < 3 || marked.len() < 4 {
             continue;
         }
+        // Whether the data places craft around the moons for a computer seat: a ship its race starts with has a
+        // replacement weapon that acts for computer players and makes an armed effect object. Not every mod has one.
+        let race = &names[usize::from(COMPUTER) % names.len()];
+        let armed_effect = |odf: &str| unit(odf).is_some_and(|u| u.hull <= Fixed::ZERO && !u.hardpoints.is_empty());
+        let reveals = races.get(race).unwrap().standard_units.iter().filter_map(|odf| unit(odf)).flat_map(|u| &u.hardpoints)
+            .filter_map(|h| db.weapon(h.weapon.key)?.replace.as_ref()).filter(|r| r.instant[1])
+            .any(|r| r.entries.iter().flat_map(|e| &e.classes).any(|c| armed_effect(&c.odf)));
+        assert!(reveals || install.active_mod.is_some(), "map {maps}: without a mod named, the data places craft for a computer seat");
         let players = (0..3).map(|i| PlayerSetup {
             id: PlayerId(i), team: TeamId(i), race: names[usize::from(i) % names.len()].clone(),
             control: [Control::Human, Control::Ai("test".into()), Control::Idle][usize::from(i)].clone(),
@@ -48,7 +58,6 @@ fn an_installed_match_starts_with_its_moons_explored() {
             let sight = view.sight.as_ref().unwrap();
             marked.iter().map(|m| sight.discs(PlayerId(seat)).chain(sight.exploring_discs(PlayerId(seat))).any(|d| d.covers(m.x, m.z))).collect::<Vec<_>>()
         };
-        const COMPUTER: u8 = 1;
         // How close to its moon a computer seat's craft must stand.
         let near = Fixed::from_int(1000);
         let start = [0, 2].map(|seat| seen(&sim, seat));
@@ -72,7 +81,7 @@ fn an_installed_match_starts_with_its_moons_explored() {
         }
         println!("map {maps}, computer seat: its craft at {} of {} moons within five seconds", count(&visited), marked.len());
         assert!(explored.iter().flatten().all(|&e| e), "map {maps}: the human and the idle seat have seen every marked moon");
-        assert!(visited.iter().all(|&v| v), "map {maps}: the computer seat had craft at every marked moon");
+        assert!(visited.iter().all(|&v| v == reveals), "map {maps}: the computer seat had craft at every marked moon, or at none if the data places none ({reveals})");
         maps += 1;
         if maps == 3 {
             break;

@@ -18,15 +18,16 @@ impl Sim {
     ///   spends the order without a shot, while weapons that are off keep it, tried again every
     ///   tick, until another order, a stop or the target's loss ends it.
     ///
-    /// Computer players fire their specials by their own rule, which asks readiness first, and
-    /// scripts keep theirs: neither gives such an order. A weapon with a multi-ship requirement
+    /// Computer players fire their specials by their own rule, which asks readiness first, and give
+    /// no such order; a mission script does, at a target. A weapon with a multi-ship requirement
     /// stores no order in the original and is left out here; its press without a target still counts
     /// (`orders::special_press`).
     pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
-        if !db.features().special_order_approach || !player.is_player() || self.ai_seats.contains(&player) {
+        // A script's press without a target keeps its own way (`lib.rs`).
+        if !db.features().special_order_approach || self.ai_seats.contains(&player) || !player.is_player() && target == Target::None {
             return false;
         }
-        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
+        let Some(caster) = self.units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         let dip = Diplomacy::new(&self.players, &self.relations);
@@ -34,7 +35,7 @@ impl Sim {
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !tech_beam_full(w, def, self.specials.assimilated(id).count())
-            && (self.specials.assimilated(id).any(|key| key == w.key) || a1::researched_in_world(db, &self.units, dip, &caster, w));
+            && (!self.a2_order_asks_research(db, player) || self.a2_researched(db, &caster, w, dip));
         let unready = self.a2_special_unready(db, id, slot);
         let refused = self.a2_special_refuses(db, id, slot, target);
         if !may_use || !refused && !unready && self.trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
@@ -63,13 +64,28 @@ impl Sim {
         self.hold_regular_weapons(db, &caster, def, w);
     }
 
-    pub(crate) fn order_a2_special(
+    /// Uses `id`'s special in `slot` at `target`, if its weapon is researched and may fire now. `None` when the slot
+    /// holds no Armada II family special.
+    pub(crate) fn order_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        self.cast_a2_special(db, player, id, slot, target, true)
+    }
+
+    /// [`Sim::order_a2_special`] for a special already commanded: a behaviour controller's order to its own craft, a
+    /// mission script's order, or a held order that comes in reach. Whether that asks for the research is the game's
+    /// rule ([`a_commanded_special_asks_research`](crate::specials::rules::a_commanded_special_asks_research)).
+    pub(crate) fn commanded_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let asks = crate::specials::rules::a_commanded_special_asks_research(db.profile());
+        self.cast_a2_special(db, player, id, slot, target, asks)
+    }
+
+    fn cast_a2_special(
         &mut self,
         db: &ContentDb,
         player: PlayerId,
         id: EntityId,
         slot: u8,
         target: Target,
+        asks_research: bool,
     ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
@@ -170,7 +186,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        if !self.ready_a2_cast(db, &caster, def, w, cooldown, dip) {
+        if asks_research && !self.a2_researched(db, &caster, w, dip) || !self.a2_weapon_ready(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {

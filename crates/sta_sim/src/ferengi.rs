@@ -17,7 +17,7 @@
 //!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
-//! - In range it fires its tractor. Whenever it holds a derelict and has no move under way:
+//! - In range it fires its tractor, listed by the tech tree or not ([`Sim::commanded_a2_special`]). Whenever it holds a derelict and has no move under way:
 //!   within [`SALVAGE_HOME_REACH`] of home the derelict is gone (stolen), its own hull and crew
 //!   are restored and it stays there; else it sets off home and the computer warns the derelict's
 //!   owner ([`SimEvent::SalvageTowStarted`]). When a way home of the same tow ended elsewhere, it
@@ -508,7 +508,7 @@ impl Sim {
                     continue;
                 };
                 if crate::combat::weapons::flat(pos, at).1 > range
-                    || self.order_a2_special(db, NEUTRAL, id, slot, Target::Entity(wreck)) != Some(true)
+                    || self.commanded_a2_special(db, NEUTRAL, id, slot, Target::Entity(wreck)) != Some(true)
                 {
                     self.set_target(id, Some(at));
                 }
@@ -638,6 +638,11 @@ mod tests {
 
     /// Seat 1 owns the derelict-to-be and a port; the other `seats` own nothing.
     fn scenario_with(profile: Profile, seats: &[u8]) -> (Sim, Arc<ContentDb>, EntityId) {
+        scenario_in_tree(profile, seats, None)
+    }
+
+    /// [`scenario_with`] in a match with the text tech tree `tree`.
+    fn scenario_in_tree(profile: Profile, seats: &[u8], tree: Option<&str>) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut tractor = WeaponDef::new("fixture_tractor", "tractor_bm", WeaponKind::Beam);
         tractor.range = Fixed::from_int(200);
         tractor.a2_special = Some(A2SpecialDef {
@@ -678,18 +683,22 @@ mod tests {
         wreck.crew = Fixed::from_int(20);
         wreck.maximum_crew = Some(wreck.crew);
 
-        let db = Arc::new(
-            ContentDb::builder()
-                .profile(profile)
-                .features(profile.features())
-                .weapon(tractor)
-                .unit(trader)
-                .unit(scavenger)
-                .unit(port)
-                .unit(wreck)
-                .build()
-                .unwrap(),
-        );
+        let mut db = ContentDb::builder()
+            .profile(profile)
+            .features(profile.features())
+            .weapon(tractor)
+            .unit(trader)
+            .unit(scavenger)
+            .unit(port)
+            .unit(wreck)
+            .build()
+            .unwrap();
+        if let Some(text) = tree {
+            let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            db = db.with_tech_tree(tree);
+        }
+        let db = Arc::new(db);
         let mut map = MapDef::empty();
         map.bounds.0.x = Fixed::from_int(-800);
         map.bounds.1.x = Fixed::from_int(800);
@@ -774,12 +783,42 @@ mod tests {
     fn a_trader_leaves_over_an_edge_with_room_for_it() {
         for edge in (100..=450).step_by(50) {
             for (authored, held) in [(false, false), (true, false), (false, true), (true, true)] {
-                leaves_over_a_free_edge(edge, authored, held);
+                let at = leaves(edge, authored, held, (200, 150), &[]);
+                // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
+                // ship has left 150 before its goal.
+                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
             }
         }
     }
 
-    fn leaves_over_a_free_edge(edge: i32, authored: bool, held: bool) {
+    #[test]
+    fn a_trader_leaves_beside_the_rocks_that_cover_its_way_out() {
+        leaves_by_rocks(false, &[(0, -900, 200)]);
+    }
+
+    /// The nearest way out of the rocks leads off the map, which holds the trader.
+    #[test]
+    fn a_held_trader_leaves_beside_rocks_near_the_edge() {
+        leaves_by_rocks(true, &[(0, -650, 120)]);
+    }
+
+    /// The way out of either rock leads into the other: the flight ends in the notch between them.
+    #[test]
+    fn a_trader_leaves_where_two_rocks_end_its_flight() {
+        leaves_by_rocks(false, &[(100, -800, 200), (-300, -800, 200)]);
+    }
+
+    /// With and without a dock of the station's own model.
+    fn leaves_by_rocks(held: bool, rocks: &[(i32, i32, i32)]) {
+        for authored in [false, true] {
+            let at = leaves(600, authored, held, (100, 40), rocks);
+            assert!(at.z < Fixed::from_int(-400), "own dock {authored}: the trader left from {:?}", at.to_f32());
+        }
+    }
+
+    /// Where a visiting trader has left a station `edge` from the map's edge. The radii are the station's and the
+    /// trader's, the rocks `(x, z, radius)`.
+    fn leaves(edge: i32, authored: bool, held: bool, (port, trader): (i32, i32), rocks: &[(i32, i32, i32)]) -> Vec3 {
         let (mut sim, db, _) = scenario();
         let mut content = ContentDb::builder().profile(db.profile()).features(db.features().clone());
         for weapon in db.weapons() {
@@ -787,7 +826,7 @@ mod tests {
         }
         for unit in db.units() {
             let mut unit = unit.clone();
-            unit.radius = Fixed::from_int(match unit.odf.as_str() { "port" => 200, TRADER_ODF => 150, _ => 0 });
+            unit.radius = Fixed::from_int(match unit.odf.as_str() { "port" => port, TRADER_ODF => trader, _ => 0 });
             if authored && unit.odf == "port" {
                 unit.dock = Some(sta_content::def::LaunchPoint {
                     offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
@@ -799,6 +838,10 @@ mod tests {
         sim.content = Some(Arc::new(content.build().unwrap()));
         let port = sim.units.iter().find(|u| Some(u.def) == db.key("port")).unwrap().id;
         sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(edge - 800);
+        sim.regions.extend(rocks.iter().map(|&(x, z, radius)| sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
+            shape: sta_content::RegionShape::Sphere { centre: Vec3 { x: Fixed::from_int(x), z: Fixed::from_int(z), ..Vec3::ZERO }, radius: Fixed::from_int(radius) },
+        }));
         let trader = |sim: &Sim| sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id);
         let mut visited = false;
         for _ in 0..(120 * TICK_HZ) {
@@ -808,10 +851,7 @@ mod tests {
             visited |= sim.economy.stock_of(PlayerId(1)).get(1).is_some_and(|&amount| amount > Fixed::ZERO);
             if visited && !sim.economy.trading(id) {
                 let at = sim.units.get(id).unwrap().pos;
-                // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
-                // ship has left 150 before its goal.
-                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
-                return;
+                return at;
             }
         }
         panic!("{edge} from the edge, own dock {authored}, held {held}: visited {visited}, trader at {:?}", trader(&sim).map(|id| sim.units.get(id).unwrap().pos.to_f32()));
@@ -918,6 +958,36 @@ mod tests {
         assert!(crate::combat::weapons::flat(ship.pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH));
         assert_eq!(ship.hull[0], ship.hull[1], "repaired at home");
         assert!(sim.ferengi.actors.get(scav).is_some());
+    }
+
+    /// Whether a scavenger of `owner` beside the derelict has it in tow within ten seconds, in a match with the tech
+    /// tree `tree`. A seat's scavenger is ordered to use its tractor on it, an unowned one acts on its own.
+    fn tows(profile: Profile, owner: PlayerId, tree: &str) -> bool {
+        let (mut sim, db, wreck) = scenario_in_tree(profile, &[1], Some(tree));
+        sim.ferengi.spawn = false;
+        derelict(&mut sim, wreck);
+        assert_eq!(sim.is_derelict(wreck), Some(true));
+        let at = Vec3 { x: Fixed::from_int(150), ..Vec3::ZERO };
+        let scav = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), owner, at, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        if owner.is_player() {
+            let order = crate::command::Order::Special { units: vec![scav], slot: 0, target: Target::Entity(wreck) };
+            sim.step(&[Command { player: owner, seq: 0, kind: CommandKind::Order(order) }]);
+        }
+        (0..10 * TICK_HZ).any(|_| {
+            sim.step(&[]);
+            sim.active_tractor_for(&db, wreck).is_some()
+        })
+    }
+
+    /// The salvage controller does not ask the tech tree for its tractor; a player's order of the same weapon does.
+    #[test]
+    fn an_unowned_scavenger_tows_with_a_tractor_the_tech_tree_does_not_list() {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (unlisted, listed) = ("port.odf 0\n", "port.odf 0\nfixture_tractor.odf 0\n");
+            assert!(tows(profile, NEUTRAL, unlisted), "{profile:?}: unowned");
+            assert!(!tows(profile, PlayerId(1), unlisted), "{profile:?}: a player's order, unlisted");
+            assert!(tows(profile, PlayerId(1), listed), "{profile:?}: a player's order, listed");
+        }
     }
 
     #[test]

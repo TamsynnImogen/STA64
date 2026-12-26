@@ -601,6 +601,10 @@ mod tests {
                 sim.spawn_def(db.key(research).unwrap(), PlayerId(1), Vec3::from_f32([0.0, 0.0, -3000.0]), ahead).unwrap();
                 let range = weapon.base.detect_radius.expect("installed mine sensor radius");
                 assert!(range > Fixed::ZERO);
+                // In the Armada II family a new ship's special weapon starts on its first wait, at most one `shotDelay`.
+                for _ in 0..=weapon.refire {
+                    sim.step(&[]);
+                }
                 let target = sim.spawn_def(ship.key, PlayerId(2), Vec3 {
                     z: range / Fixed::from_int(2), ..Vec3::ZERO
                 }, ahead).unwrap();

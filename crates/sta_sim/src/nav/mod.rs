@@ -145,7 +145,8 @@ use crate::movement::gravity::GravityWells;
 use crate::spatial::{Shape, Solid};
 use crate::watchdog::{Looked, Watchdog};
 use crate::world::EntityKind;
-use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
+pub(crate) use grid::floor_units;
+use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units};
 
 /// The most cells a side of the grid has; the cell doubles from the
 /// rules' resolution until the map fits.
@@ -1632,7 +1633,7 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 /// `left` is set to the way left along the path, in units of open space, when the path
 /// is searched (the stuck-order watch's measure).
 #[allow(clippy::too_many_arguments)]
-fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<Fixed>) -> Plan {
+fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<i64>) -> Plan {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
     let (id, grid, ends) = cache.grid_to(&spec, p, t);
     let Some(Ends { start, goal, exact }) = ends else {
@@ -1809,11 +1810,12 @@ fn reaches(cache: &mut Cache, id: u64, grid: &Arc<Grid>, start: u32, region: u32
     cache.nearest(id, grid, region, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
 }
 
-/// A cost to go as units of open space: `cost` over a step's cost per unit.
-fn way_left(cost: u64, cell: i64, default_cost: u32) -> Fixed {
+/// A cost to go as whole units of open space: `cost` over a step's cost per unit. Through a harmful
+/// nebula that is billions of units.
+fn way_left(cost: u64, cell: i64, default_cost: u32) -> i64 {
     let per_cell = grid::ORTHOGONAL as u128 * default_cost.max(1) as u128;
-    let bits = ((cost as u128) << 32).saturating_mul(cell.max(1) as u128) / per_cell;
-    Fixed::from_bits(bits.min(i64::MAX as u128 / 2) as i64)
+    let units = u128::from(cost) * cell.max(1) as u128 / per_cell;
+    units.min(i64::MAX as u128 / 2) as i64
 }
 
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled

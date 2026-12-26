@@ -311,7 +311,8 @@ pub struct Fleets {
     next_id: u32,
     /// The last enemy hit on each unit: when (game clock) and by whom.
     hits: BTreeMap<EntityId, (Tick, EntityId)>,
-    /// Strike force members: special forces to the planner.
+    /// Strike force members: special forces to the planner. They keep counting in the build totals
+    /// (read from the executable, static), also once an all-out attack took them from their force.
     strike_members: BTreeSet<EntityId>,
     /// Own units that appeared as the seat's and have not been finished yet.
     unborn: BTreeSet<EntityId>,
@@ -341,12 +342,6 @@ impl Fleets {
         self.found(FleetKind::Attack, ships, true)
     }
 
-    /// `ship` leaves its fleet and strike force for good (an all-out attack took it).
-    pub(super) fn drop_ship(&mut self, ship: EntityId) {
-        self.leave(ship);
-        self.strike_members.remove(&ship);
-    }
-
     /// Every strike force that has no task heads for `to`: it starts its attack stages there and
     /// counts as sent at the lowest priority, so the next strike-force pass may send it to any
     /// attack goal (a distress call; read from the executable, static).
@@ -359,7 +354,7 @@ impl Fleets {
     }
 
     /// `ship` leaves every fleet.
-    fn leave(&mut self, ship: EntityId) {
+    pub(super) fn leave(&mut self, ship: EntityId) {
         for f in &mut self.fleets {
             f.ships.retain(|&s| s != ship);
         }
@@ -460,9 +455,9 @@ impl Step<'_> {
     }
 
     /// Whether the fleets may order `ship`: not on its way to repair (the repair trip keeps it
-    /// until it is done) and not special forces.
+    /// until it is done). Special forces are in no fleet but a strike force.
     fn orderable(&self, ship: EntityId) -> bool {
-        !self.view.is_retreating(ship) && !self.view.is_special_forces(ship)
+        !self.view.is_retreating(ship)
     }
 
     /// Queue `order` for those of `units` the fleets may order ([`Step::orderable`]).
@@ -1039,7 +1034,12 @@ impl SkirmishController {
             && self.scout_draws.get(&id) != Some(&true)
             && !def.is_starbase
             && super::role_of(&db, u.def) == super::Role::Warship;
-        if joins && let Some(to) = self.join_strike_force(id) {
+        if !joins {
+            return;
+        }
+        let follow = self.join_strike_force(id);
+        self.reserve(view, id, out);
+        if let Some(to) = follow {
             let units = vec![id];
             let key = Some(OrderKey::Move(to.x.to_bits(), to.z.to_bits()));
             self.issue(view.tick, out, units.clone(), Order::MoveWarp { units, to, queue: false }, key, None);
@@ -1148,10 +1148,11 @@ impl SkirmishController {
                 let seat = s.seat;
                 // A ship a mission flags special forces leaves its fleet: the script controls it
                 // (STA64's rule; what the engines do with such a ship in a fleet was not
-                // established, interim).
+                // established, interim). A strike force's ships are special forces themselves, and
+                // its steps do not ask for the flag (read from the executable, static).
                 f.ships.retain(|&ship| {
                     s.view.unit(ship).is_some_and(|u| u.owner == seat && !u.flags.contains(UnitFlags::DYING))
-                        && !s.view.is_special_forces(ship)
+                        && (!s.view.is_special_forces(ship) || fleets.strike_members.contains(&ship))
                 });
                 if let Some(strike) = f.strike.as_mut()
                     && f.stage == Stage::Idle
@@ -1168,7 +1169,7 @@ impl SkirmishController {
             }
             list.append(&mut fleets.fleets);
             fleets.fleets = list;
-            fleets.strike_members.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == s.seat) && !s.view.is_special_forces(ship));
+            fleets.strike_members.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == s.seat));
             acts.append(&mut s.acts);
         }
         self.give(tick, acts, out);

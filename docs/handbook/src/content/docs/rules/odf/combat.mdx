@@ -133,7 +133,9 @@ reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
 `crewRetreatRatio`; not in missions, and not while the craft has a target it may
 fire at. The rules for attacking craft hold in missions too, for the mission's
-own computer sides. Starbases and special-forces craft are skipped. With the shield
+own computer sides. Starbases and special-forces craft are skipped. In
+the Armada II family a computer player's strike-force ships, its idle scouts and
+the ships of an all-out attack that sees no enemy are special forces too. With the shield
 generator destroyed the shield or hull share always counts as too low; with the
 generator only switched off, by a weapon or a script, it counts as too low only
 if no shields were left at that moment.
@@ -344,7 +346,8 @@ attaches:
   bounding spheres, measured in 3D, is below the weapon's range, and the order
   stays after the shot. The order ends when the target is destroyed or dying,
   or under a cease-fire. The ram ignores what the team can see, the alert
-  level and attack patterns, and fires no other weapon.
+  level and attack patterns, and fires no other weapon. The tech tree need not
+  list the weapon.
 - **Any other controller**: the craft runs the ordinary special-weapon order.
   It closes to the weapon's range, at the target's centre (a planet: at its
   edge), fires, and then follows `switchToAttack` and `needTarget` as after any

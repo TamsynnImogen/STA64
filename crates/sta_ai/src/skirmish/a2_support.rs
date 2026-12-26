@@ -20,7 +20,7 @@
 //! differs); the A1 planner's exploration goals stay in `a1_support`.
 
 use sta_content::Profile;
-use sta_core::{EntityId, Fixed, Tick};
+use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Command, CommandKind, Order, ScoutPlan, TradeResource};
 use sta_sim::view::{PlayerView, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
@@ -64,7 +64,7 @@ impl SkirmishController {
 
     /// Draw the scouts among `own` and send the idle ones scouting. Returns the scouts: the
     /// caller keeps them out of every other job but the build totals.
-    pub(super) fn idle_scouts(&mut self, tick: Tick, own: &[Own], out: &mut Vec<Command>) -> BTreeSet<EntityId> {
+    pub(super) fn idle_scouts(&mut self, view: &WorldView, own: &[Own], out: &mut Vec<Command>) -> BTreeSet<EntityId> {
         let mut scouts = BTreeSet::new();
         // Only outside missions (the engine asks the game type), and not in Armada I.
         if !self.instant_action || !self.a2_family() {
@@ -88,9 +88,10 @@ impl SkirmishController {
             };
             if scout {
                 scouts.insert(unit.id);
+                self.reserve(view, unit.id, out);
                 if self.orders.get(&unit.id) != Some(&OrderKey::Scout) {
                     let units = vec![unit.id];
-                    self.issue(tick, out, units.clone(), Order::Scout { units }, Some(OrderKey::Scout), None);
+                    self.issue(view.tick, out, units.clone(), Order::Scout { units }, Some(OrderKey::Scout), None);
                 }
             }
         }

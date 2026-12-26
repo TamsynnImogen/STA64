@@ -276,7 +276,7 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
         ("at a stand", |s, id| s.units.get_mut(id).unwrap().speed = Fixed::from_f64(0.01)),
         ("sent another way by the watch", |s, id| {
             let target = s.units.get(id).unwrap().target.unwrap();
-            let row = crate::watchdog::Row { target, best: fx(9000), since: s.clock, reported: false, keep_out: v(0, 0), replanned: 1, keep_out_radius: Fixed::ZERO, born: 1, replans: 1, own_keep_out: v(0, 0), headway: false, look: Default::default() };
+            let row = crate::watchdog::Row { target, best: 9000, since: s.clock, reported: false, keep_out: v(0, 0), replanned: 1, keep_out_radius: Fixed::ZERO, born: 1, replans: 1, own_keep_out: v(0, 0), headway: false, look: Default::default() };
             s.watchdog = crate::watchdog::Watchdog::from_rec(vec![(id, row)], vec![], vec![], vec![]).unwrap();
         }),
         ("disabled", |s, id| s.units.get_mut(id).unwrap().flags.0 |= crate::view::UnitFlags::ENGINES_OFF.0),
@@ -358,7 +358,7 @@ fn a_stalled_craft_leaves_the_file_before_the_watch_replans() {
     start.movement.set_waypoints(ids[1], vec![file[1], file[2], slot, queued]);
     start.groups.filed.insert(ids[1], file.to_vec());
     let since = 1;
-    let row = crate::watchdog::Row { target: file[0], best: fx(1), since, reported: false, keep_out: v(0, 0), replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: v(0, 0), headway: false, look: Default::default() };
+    let row = crate::watchdog::Row { target: file[0], best: 1, since, reported: false, keep_out: v(0, 0), replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: v(0, 0), headway: false, look: Default::default() };
     start.watchdog = crate::watchdog::Watchdog::from_rec(vec![(ids[1], row)], vec![], vec![], vec![]).unwrap();
 
     type Change = fn(&mut Sim, EntityId);

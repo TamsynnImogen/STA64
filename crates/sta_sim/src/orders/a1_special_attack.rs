@@ -3,7 +3,7 @@
 //!
 //! Two callers share it. Under Armada I (`Sta1Classic`) a mission script orders a unit's
 //! special ([`Sim::order_a1_special_attack`], script player only); in the Armada II family a
-//! player's special ordered out of reach is held here ([`Sim::hold_a2_special`]) until the
+//! player's or a mission script's special ordered out of reach is held here ([`Sim::hold_a2_special`]) until the
 //! craft is in range. While a row is held, [`Sim::special_fire_targets`] also decides what
 //! the craft's regular weapons shoot at, which differs between stock Armada II and the
 //! Fleet Operations hooks (see that function).
@@ -26,7 +26,8 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 /// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
 /// player's special ordered out of reach, or while the craft's weapons are off: the order replaced the craft's orders, so a completed
 /// cast returns to nothing and takes the order flow's follow-up instead
-/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
+/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it. The research was asked when the
+/// order was given, so a technology lost on the way does not stop the shot ([`Sim::commanded_a2_special`]).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct SpecialAttack {
     slot: u8,
@@ -192,7 +193,7 @@ impl Sim {
         true
     }
 
-    /// Keep a player's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
+    /// Keep a player's or a script's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
     /// from the next step on.
     pub(crate) fn hold_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) {
         if let Some(weapon) = self.a1_script_special(db, id, slot) {
@@ -427,7 +428,7 @@ impl Sim {
         let refire = commanded && self.a2_toggle_refire(db, id, slot, target);
         let switch_off = refire && self.a2_special_in_reach(db, id, slot, target);
         if (!refire || switch_off)
-            && self.order_a2_special(db, player, id, slot, target)
+            && self.commanded_a2_special(db, player, id, slot, target)
                 .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
             self.finish_a1_special_attack(id);
@@ -438,8 +439,8 @@ impl Sim {
             }
             return;
         }
-        // A target it may no longer take ends the order.
-        if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
+        // A target it may no longer take ends the order, whoever gave it.
+        if commanded && !self.a2_special_hold_valid(db, PlayerId::SCRIPT, id, slot, target) {
             self.finish_a1_special_attack(id);
             return;
         }
