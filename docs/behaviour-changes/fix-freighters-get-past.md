@@ -1,4 +1,4 @@
-# PR #0: A ship wedged among parked ships shoulders them aside
+# PR #2846: A ship wedged among parked ships shoulders them aside
 
 Evidence grade: STA64's own rule, not measured. That a ship at rest is not moved by one flying past was measured in the original and stays; what the original does with a ship wedged among several is not known.
 
