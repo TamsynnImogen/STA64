@@ -936,12 +936,19 @@ impl Sim {
                     }
                     // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
                     // Out of reach the order is held whether or not the switch-off took or the
-                    // special is ready: the order path asks neither (executable, static).
+                    // special is ready: the order path asks neither (executable, static). Nor is it asked for
+                    // research: the button takes a press on a weapon that is on without asking (static).
                     let refire = self.a2_toggle_refire(&db, id, *slot, *target);
                     let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
-                    match self.order_a2_special(&db, c.player, id, *slot, *target)
-                        .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
-                    {
+                    // A script's order is a commanded special: it is not asked for research.
+                    let cast = if c.player.is_player() {
+                        self.order_a2_special(&db, c.player, id, *slot, *target)
+                            .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
+                    } else {
+                        self.commanded_a2_special(&db, c.player, id, *slot, *target)
+                            .or_else(|| self.commanded_a1_special(&db, c.player, id, *slot, *target))
+                    };
+                    match cast {
                         Some(true) if switch_off => {
                             accepted = true;
                             if let command::Target::Entity(t) = *target {

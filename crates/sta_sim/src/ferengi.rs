@@ -17,7 +17,7 @@
 //!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
-//! - In range it fires its tractor, listed by the tech tree or not ([`Sim::controller_a2_special`]). Whenever it holds a derelict and has no move under way:
+//! - In range it fires its tractor, listed by the tech tree or not ([`Sim::commanded_a2_special`]). Whenever it holds a derelict and has no move under way:
 //!   within [`SALVAGE_HOME_REACH`] of home the derelict is gone (stolen), its own hull and crew
 //!   are restored and it stays there; else it sets off home and the computer warns the derelict's
 //!   owner ([`SimEvent::SalvageTowStarted`]). When a way home of the same tow ended elsewhere, it
@@ -508,7 +508,7 @@ impl Sim {
                     continue;
                 };
                 if crate::combat::weapons::flat(pos, at).1 > range
-                    || self.controller_a2_special(db, id, slot, Target::Entity(wreck)) != Some(true)
+                    || self.commanded_a2_special(db, NEUTRAL, id, slot, Target::Entity(wreck)) != Some(true)
                 {
                     self.set_target(id, Some(at));
                 }

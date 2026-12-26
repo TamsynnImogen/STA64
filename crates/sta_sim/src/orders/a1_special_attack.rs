@@ -26,7 +26,8 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 /// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
 /// player's special ordered out of reach, or while the craft's weapons are off: the order replaced the craft's orders, so a completed
 /// cast returns to nothing and takes the order flow's follow-up instead
-/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
+/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it. The research was asked when the
+/// order was given, so a technology lost on the way does not stop the shot ([`Sim::commanded_a2_special`]).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct SpecialAttack {
     slot: u8,
@@ -427,7 +428,7 @@ impl Sim {
         let refire = commanded && self.a2_toggle_refire(db, id, slot, target);
         let switch_off = refire && self.a2_special_in_reach(db, id, slot, target);
         if (!refire || switch_off)
-            && self.order_a2_special(db, player, id, slot, target)
+            && self.commanded_a2_special(db, player, id, slot, target)
                 .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
             self.finish_a1_special_attack(id);
