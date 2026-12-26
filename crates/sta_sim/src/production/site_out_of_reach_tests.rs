@@ -51,11 +51,9 @@ fn game_on(profile: Profile, pay_on_queue: bool, map: MapDef, build_ticks: u64, 
     sim
 }
 
-/// Asteroid fields that overlap in a ring round the origin.
+/// Asteroid fields that overlap in a square round the origin.
 fn ring() -> Vec<Region> {
-    (0..24).map(|i| {
-        let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 24.0).sin_cos();
-        let centre = v((cos * 1200.0) as i32, (sin * 1200.0) as i32);
+    (-3..=3).flat_map(|i| [v(i * 400, 1200), v(i * 400, -1200), v(1200, i * 400), v(-1200, i * 400)]).map(|centre| {
         Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre, radius: Fixed::from_int(400) } }
     }).collect()
 }
