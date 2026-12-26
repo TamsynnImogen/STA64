@@ -1587,6 +1587,25 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     assert!(ai.rig_jobs.is_empty());
 }
 
+/// A site that solids standing still shut in takes the points round it out of the search; another player's does not.
+#[test]
+fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let grid = station_sites::SiteSearch::of(s.content.profile()) == station_sites::SiteSearch::Grid;
+    let home = ai.cfg.home;
+    let (site, from) = (station_sites::point(home, (4, 0)), station_sites::point(home, (6, 0)));
+    let next_to_it = station_sites::cells().position(|cell| cell == (4, 1)).unwrap();
+    let rig = EntityId(7);
+    let event = SimEvent::SiteOutOfReach { builder: rig, site, from };
+    ai.absorb(1, std::slice::from_ref(&event));
+    assert!(!ai.station_sites.rests(next_to_it), "not its builder");
+    ai.deploy_station(2, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), site);
+    ai.absorb(3, &[event, SimEvent::OrderAbandoned { id: rig }]);
+    assert_eq!(ai.station_sites.rests(next_to_it), grid);
+    assert!(ai.rig_jobs.is_empty(), "the builder is free");
+}
+
 #[test]
 fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
     let fake = sta_content::fake::db();

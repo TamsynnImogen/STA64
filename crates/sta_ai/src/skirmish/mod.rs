@@ -774,6 +774,10 @@ impl SkirmishController {
                     // point it was sent to.
                     self.rig_jobs.remove(id);
                 }
+                SimEvent::SiteOutOfReach { builder, site, from } if self.rig_jobs.contains_key(builder)
+                    && station_sites::SiteSearch::of(self.cfg.content.profile()) == station_sites::SiteSearch::Grid => {
+                    self.station_sites.shut_in(self.cfg.home, *site, *from);
+                }
                 SimEvent::Rejected { player, seq } if *player == me => {
                     if let Some(s) = self.sent.remove(seq) {
                         for u in &s.units {
@@ -1374,10 +1378,7 @@ impl SkirmishController {
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
         let grid = (search == station_sites::SiteSearch::Grid).then(station_sites::cells).into_iter().flatten().enumerate()
             .filter(|&(n, _)| !self.station_sites.rests(n))
-            .map(|(n, (x, z))| (n, Vec3 {
-                x: self.cfg.home.x + Fixed::from_int(x * station_sites::STEP), y: self.cfg.home.y,
-                z: self.cfg.home.z + Fixed::from_int(z * station_sites::STEP),
-            }));
+            .map(|(n, cell)| (n, station_sites::point(self.cfg.home, cell)));
         let rings = (self.sites_used..self.sites_used.saturating_add(60)).map(|n| (n, self.site(n)));
         let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
         let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);

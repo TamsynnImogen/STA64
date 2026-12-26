@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, DefRef, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, UnitDef};
+use sta_content::{AsteroidBelt, BeltPath, ContentDb, DefRef, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use super::tests::{build, key, spawn, v};
@@ -78,6 +78,9 @@ fn ended(events: &[SimEvent], rig: EntityId) -> usize {
 #[test]
 fn a_builder_that_cannot_get_to_its_site_is_free_again_and_paid_back() {
     for profile in Profile::ALL {
+        // Armada I plans round squares of a set width, smaller than these fields, and so takes the ring for open:
+        // the watch ends the order.
+        let at_once = profile != Profile::Sta1Classic;
         for paid_first in [false, true] {
             for (x, z) in [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] {
                 let case = format!("{profile:?}, paid first {paid_first}, from {x},{z}");
@@ -85,11 +88,16 @@ fn a_builder_that_cannot_get_to_its_site_is_free_again_and_paid_back() {
                 let rig = spawn(&mut sim, "fx_rig", v(x * 2000, z * 2000));
                 assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{case}: the site itself is free");
                 assert_eq!(stock(&sim), Fixed::from_int(if paid_first { FUNDS - COST } else { FUNDS }), "{case}");
-                // Each replan may take it a long way round the ring first.
                 let mut events = Vec::new();
-                while sim.production.is_deploying(rig) && sim.tick < 4 * LONG {
+                // The flight is over within 30 s. The order ends there without the watch's minute, but one the planner
+                // stopped while still flying has it look again first, up to 5 s later.
+                // Each replan of the watch may take the builder a long way round the ring first.
+                let limit = if at_once { 40 * u64::from(TICK_HZ) } else { 4 * LONG };
+                while sim.production.is_deploying(rig) && sim.tick < limit {
                     events.extend(run(&mut sim, 1));
                 }
+                let out_of_reach = events.iter().filter(|e| matches!(e, SimEvent::SiteOutOfReach { builder, site, .. } if *builder == rig && *site == Vec3::ZERO)).count();
+                assert_eq!(out_of_reach, usize::from(at_once), "{case}");
                 assert_eq!(yards(&sim), 0, "{case}: the setting tests nothing");
                 assert_eq!(ended(&events, rig), 1, "{case}");
                 assert!(!sim.production.is_deploying(rig) && sim.unit(rig).unwrap().target.is_none(), "{case}");
@@ -105,11 +113,13 @@ fn a_builder_that_cannot_get_to_its_site_is_free_again_and_paid_back() {
     }
 }
 
-/// What closed the way moves on while the builder stands before it: it goes on and builds.
+/// What closed the way moves on while the builder stands before it: it goes on and builds. Without the planner nobody
+/// can say that the way is closed for good, so the order stands until the watch ends it.
 #[test]
 fn a_builder_goes_on_once_the_way_is_open_again() {
     for profile in Profile::ALL {
         let mut sim = game(profile, true, ring(), 12);
+        sim.mission_switches.path_planning = Some(false);
         let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
         assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
         run(&mut sim, 30 * TICK_HZ as u64);
@@ -122,11 +132,72 @@ fn a_builder_goes_on_once_the_way_is_open_again() {
     }
 }
 
+/// Ships that stand side by side in the only gap in the ring do not close the way for good: the builder gets past them
+/// and builds.
+#[test]
+fn ships_in_the_gap_do_not_end_the_order() {
+    // Three fields left out: a gap of twice 400.
+    let near = |centre: Vec3| centre.x == Fixed::from_int(1200) && centre.z.abs() <= Fixed::from_int(400);
+    let gap: Vec<Region> = ring().into_iter().filter(|r| !matches!(r.shape, RegionShape::Sphere { centre, .. } if near(centre))).collect();
+    for profile in Profile::ALL {
+        let mut sim = game(profile, true, gap.clone(), 12);
+        for z in -7..=7 {
+            spawn(&mut sim, "fx_rig", v(1200, z * 55));
+        }
+        let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
+        assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
+        let events = run(&mut sim, LONG);
+        assert_eq!((ended(&events, rig), yards(&sim)), (0, 1), "{profile:?}");
+    }
+}
+
+/// The planner stops a fast builder while it still flies; braking, it coasts into reach of the site and builds.
+/// (Armada I's craft coast farthest: for the other models no such site was found.)
+#[test]
+fn a_builder_that_coasts_into_reach_builds() {
+    // A thin ring, so that sites just inside it lie at the edge of the builder's reach.
+    let sides = |i: i32| [v(i * 60, 300), v(i * 60, -300), v(300, i * 60), v(-300, i * 60)];
+    let ring: Vec<Region> = (-5..=5).flat_map(sides).map(|centre| Region {
+        kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre, radius: Fixed::from_int(50) },
+    }).collect();
+    for x in [206, 212] {
+        let mut sim = game_at_speed(Profile::Sta1Classic, false, ring.clone(), 12, 300.0);
+        let rig = spawn(&mut sim, "fx_rig", v(2500, 0));
+        assert!(build(&mut sim, rig, "fx_yard", Some(v(x, 0))), "{x}");
+        let events = run(&mut sim, LONG);
+        assert_eq!((ended(&events, rig), yards(&sim)), (0, 1), "{x}");
+    }
+}
+
+/// Fields that move close the way for now, however they lie at the moment: the builder waits, and goes on once they are
+/// gone.
+#[test]
+fn a_builder_goes_on_once_moving_fields_are_gone() {
+    for profile in Profile::ALL {
+        let mut sim = game(profile, true, ring(), 12);
+        let belts: Vec<AsteroidBelt> = (0..).zip(&sim.regions).map(|(region, r)| {
+            let RegionShape::Sphere { centre, .. } = r.shape else { unreachable!() };
+            AsteroidBelt { region, path: 0, offset: centre, t: Fixed::ZERO }
+        }).collect();
+        sim.belts = crate::belts::Belts::of_map(&[BeltPath::new(vec![v(0, 0), v(0, 1)], Fixed::from_bits(1))], &belts, &sim.regions);
+        assert!((0..belts.len()).all(|i| sim.belts.moving(i)));
+        let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
+        assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
+        run(&mut sim, 30 * TICK_HZ as u64);
+        assert!(sim.production.is_deploying(rig), "{profile:?}: it waits before the ring");
+        sim.belts = Default::default();
+        sim.regions.clear();
+        let events = run(&mut sim, LONG);
+        assert_eq!((ended(&events, rig), yards(&sim)), (0, 1), "{profile:?}");
+    }
+}
+
 /// An order given again counts anew, to the same site as well.
 #[test]
 fn the_same_order_again_has_its_full_time() {
     for profile in Profile::ALL {
         let mut sim = game(profile, true, ring(), 12);
+        sim.mission_switches.path_planning = Some(false);
         let rig = spawn(&mut sim, "fx_rig", v(2000, 0));
         assert!(build(&mut sim, rig, "fx_yard", Some(Vec3::ZERO)), "{profile:?}");
         run(&mut sim, 30 * TICK_HZ as u64);

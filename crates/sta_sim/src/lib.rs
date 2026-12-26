@@ -1427,6 +1427,7 @@ impl Sim {
                 self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
             }
         }
+        self.end_orders_out_of_reach();
         self.hold_welding_builders();
         self.advance_courses();
         self.prune_groups();
