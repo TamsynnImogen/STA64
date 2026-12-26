@@ -1291,7 +1291,16 @@ impl Economy {
                             let wait_range = range.map(|r| r + gap);
                             if dist(pos, np) <= wait_range.map_or(work, |r| work.max(r) + gap) {
                                 let target = wait_range.and_then(|r| orbit_point(db, id, def, pos, node_def, np, r));
-                                set_target(units, id, target);
+                                // A station over that point ends the flight beside it, where the others on the circle
+                                // would always be nearer to the node than this one: it waits where it can start to
+                                // work (STA64's own rule; ships of the original slide over stations).
+                                if !target.is_some_and(|p| crate::avoid::station_covers(db, units, def, p, EntityId::NONE)) {
+                                    set_target(units, id, target);
+                                } else if dist(pos, np) > work {
+                                    steer(units, id, np);
+                                } else {
+                                    set_target(units, id, None);
+                                }
                             } else {
                                 steer(units, id, np);
                             }
