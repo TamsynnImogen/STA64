@@ -273,6 +273,7 @@ impl Generator<'_> {
             light_colour: None,
             a1_state: None,
             a2_references: None,
+            a2_class_handle: None,
         });
     }
 
@@ -520,6 +521,7 @@ fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects:
             light_colour: None,
             a1_state: None,
             a2_references: None,
+            a2_class_handle: None,
         });
     }
     Map {

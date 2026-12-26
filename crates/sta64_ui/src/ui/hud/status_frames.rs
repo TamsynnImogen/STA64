@@ -201,6 +201,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         production: Vec::new(),
         names: Default::default(),
         texts: Default::default(),
+        weapon_waits: Vec::new(),
     };
     let source = StatusFeed {
         production: vec![ProductionView {

@@ -647,6 +647,8 @@ impl MapDef {
         let mut belt_paths: Vec<(usize, BeltPath)> = Vec::new();
         // The `map.objects` index of each BZN object placed as a wormhole.
         let mut gates: Vec<Option<u32>> = vec![None; m.objects.len()];
+        // The `map.objects` index of each BZN object placed as a unit.
+        let mut placed: Vec<Option<usize>> = vec![None; m.objects.len()];
         // What the markers make beside their moons: after every object of the file, whose places the links and names count.
         let mut companions: Vec<MapObject> = Vec::new();
         for (index, o) in m.objects.iter().enumerate() {
@@ -734,6 +736,7 @@ impl MapDef {
                     } else if let (false, Ok(object)) = (o.instance_name.is_empty(), u32::try_from(map.objects.len())) {
                         map.object_names.push(ObjectName { object, name: object_name(o) });
                     }
+                    placed[index] = Some(map.objects.len());
                     map.objects.push(MapObject {
                         odf: placed_odf,
                         // A wormhole is never a seat's (its BZN team is not an owner; a few stock ones carry 1 or 4).
@@ -754,6 +757,7 @@ impl MapDef {
             warnings.push(Warning::new(&odf, format!("{}: {n} object(s): {why}", map.name)));
         }
         map.wormhole_links = wormhole_links(m, &gates, &mut warnings, &map.name);
+        put_stations_in_orbit(m, db, &placed, &mut map.objects);
         map.belt_paths = belt_paths.into_iter().map(|(_, p)| p).collect();
 
         // Start locations: entry 0 is the neutral slot, entry n is seat n - 1.
@@ -875,6 +879,31 @@ fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Wa
         links.push(WormholeLink { gate, partner });
     }
     links
+}
+
+/// The newest map version without the planet of an orbital station (read from the executable, static).
+const NO_STATION_PLANET_VERSION: u32 = 2064;
+
+/// Puts each orbital station on the ring of the planet its map entry names, at its bearing from the planet,
+/// from however far away (`placed`: the `objects` index of each BZN object). Rule (Armada II; read from the
+/// executable, static): the station keeps that planet and stands on its ring from the first tick on. A station that
+/// names no planet that takes one stays where the map has it; no such map can be loaded in the original.
+fn put_stations_in_orbit(m: &sta_bzn::Map, db: &ContentDb, placed: &[Option<usize>], objects: &mut [MapObject]) {
+    if m.version <= NO_STATION_PLANET_VERSION {
+        return;
+    }
+    let def = |o: &MapObject| db.key(&o.odf).and_then(|k| db.unit(k));
+    for (i, handle) in m.objects.iter().enumerate().filter_map(|(i, o)| Some((i, o.a2_class_handle?))) {
+        let Some(station) = placed[i].filter(|&at| def(&objects[at]).is_some_and(|d| d.orbit_time.is_some())) else { continue };
+        let planet = m.objects.iter().zip(placed).filter(|(o, _)| o.entity_id == handle).find_map(|(_, &at)| {
+            let planet = &objects[at?];
+            let d = def(planet).filter(|d| d.can_have_orbital_station)?;
+            Some((planet.pos, d.class_radius()))
+        });
+        let Some((centre, radius)) = planet else { continue };
+        let (pos, heading) = crate::orbital_income::on_orbit(centre, radius, objects[station].pos);
+        (objects[station].pos, objects[station].heading) = (pos, heading);
+    }
 }
 
 /// Class label of the weapon that swaps a marker for another object.
@@ -1227,6 +1256,50 @@ mod tests {
         assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links,
             [WormholeLink { gate: 0, partner: Some(3) }, WormholeLink { gate: 2, partner: None },
                 WormholeLink { gate: 3, partner: Some(0) }, WormholeLink { gate: 4, partner: None }]);
+    }
+
+    /// An orbital station stands on the ring of the planet its map entry names, however far off the map has it and
+    /// though another planet is nearer.
+    #[test]
+    fn a_map_puts_an_orbital_station_on_the_ring_of_its_planet() {
+        let mut planet = crate::UnitDef::new("fx_world", "planet");
+        (planet.radius, planet.build_radius, planet.can_have_orbital_station) = (Fixed::from_int(90), Fixed::from_int(125), true);
+        let mut station = crate::UnitDef::new("fx_orbital", "p_mining");
+        station.orbit_time = Some(Fixed::from_int(100));
+        let rock = crate::UnitDef::new("fx_rock", "planet");
+        let db = ContentDb::builder().profile(crate::Profile::Sta2Classic).unit(planet).unit(station).unit(rock).build().unwrap();
+        let handle = |n: i32| i32::MIN + n;
+        let thing = |odf: &str, id: i32, names: Option<i32>, at: [f32; 3]| sta_bzn::MapObject {
+            entity_id: handle(id), a2_class_handle: names.map(handle), ..obj(odf, 1, "", at, [1.0, 0.0, 0.0])
+        };
+        let mut m = sta_bzn::Map {
+            version: NO_STATION_PLANET_VERSION + 1,
+            min_extent: [0.0, -500.0, 0.0],
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![
+                // Two planets, then stations: far from the one it names and near the other, one that names a rock,
+                // one that names nothing.
+                thing("fx_world", 1, None, [1000.0, 40.0, 1000.0]),
+                thing("fx_world", 2, None, [2000.0, 0.0, 1000.0]),
+                thing("fx_orbital", 3, Some(1), [1000.0, 0.0, 1900.0]),
+                thing("fx_rock", 4, None, [5000.0, 0.0, 5000.0]),
+                thing("fx_orbital", 5, Some(4), [5000.0, 0.0, 5300.0]),
+                thing("fx_orbital", 6, None, [2000.0, 0.0, 1700.0]),
+            ],
+            ..Default::default()
+        };
+        let place = |m: &sta_bzn::Map, i: usize| {
+            let map = MapDef::convert_bzn(m, &db, &mut lookup(&[])).map;
+            (map.objects[i].pos.to_f32(), map.objects[i].heading)
+        };
+        // Class radius 125 and 75 above it, at the planet's height, facing outward.
+        assert_eq!(place(&m, 2), ([1000.0, 40.0, 1200.0], (Fixed::ZERO, Fixed::ONE)));
+        let east = (Fixed::ONE, Fixed::ZERO);
+        assert_eq!(place(&m, 4), ([5000.0, 0.0, 5300.0], east), "a rock takes no station");
+        assert_eq!(place(&m, 5), ([2000.0, 0.0, 1700.0], east), "no planet named");
+        // An older map has no such entry.
+        m.version = NO_STATION_PLANET_VERSION;
+        assert_eq!(place(&m, 2), ([1000.0, 0.0, 1900.0], east));
     }
 
     #[test]

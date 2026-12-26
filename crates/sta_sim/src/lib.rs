@@ -1493,6 +1493,11 @@ impl Sim {
         self.content.as_deref().map_or_else(Vec::new, |db| self.economy.node_view(db, &self.units))
     }
 
+    /// The weapons that wait before their next shot, for the pictures on a selected ship's card.
+    pub fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
+        self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.wait_rows(self.clock, db, &self.units))
+    }
+
     /// Read-only cargo and hold capacity for live mining craft.
     pub fn cargo_view(&self) -> Vec<economy::view::CargoView> {
         self.content.as_deref().map_or_else(Vec::new, |db| self.economy.cargo_view(db, &self.units))
@@ -1976,6 +1981,10 @@ impl WorldSource for Sim {
 
     fn system_view(&self) -> Vec<combat::damage::SystemView> {
         Sim::system_view(self)
+    }
+
+    fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
+        Sim::weapon_waits(self)
     }
 
     fn path_debug(&self, ids: &[EntityId], map: bool) -> Option<path_debug::PathDebug> {

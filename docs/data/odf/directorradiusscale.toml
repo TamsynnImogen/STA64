@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Camera radius scale for the director view"
 
 [support]
-status = "partial"
-note = "Read for Armada II's action camera only (the window of Fleet Operations and Roots does not use the shot director yet), where it scales the class radius (the largest shield radius, `shieldPad` included); a craft that turns into its station takes no scale (read from the executable, static); a parent class's value is not inherited yet. Armada I has no reader."
+status = "yes"
+note = "Scales the class radius (the largest shield radius, `shieldPad` included) by which the cinematic window of the Armada II family frames a unit; absent: 1. STA64 also takes 1 for a value of zero or below, where the original keeps the value. A craft that turns into its station takes no scale (read from the executable, static). Armada I has no reader."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
