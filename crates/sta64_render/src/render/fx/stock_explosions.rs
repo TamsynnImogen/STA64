@@ -47,8 +47,8 @@
 //!   factor not separated (INTERIM: one). Whether scene light touches the ring is not measured (INTERIM: it
 //!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). A key the shockwave ODF leaves out takes the engine's default (read from the
-//!   executable, static: `ShockwaveDef`'s accessors). The radius used is the unit's `SelectRadius` (INTERIM: the original's
-//!   radius is its bounding sphere, and the measurements differ from the model's own).
+//!   executable, static: `ShockwaveDef`'s accessors). The radius used is [`death_radius`]; the measurements differ
+//!   from the model's own.
 //! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces of
 //!   an explosion the local player sees are `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
 //!   cinematic shot. A weapon impact's hull spark stays Refit's in both looks (INTERIM, `impacts.rs`): the
@@ -143,6 +143,18 @@ pub fn followed_at(follow: &Follow, frame: &Transform) -> Vec3 {
 #[allow(clippy::too_many_arguments)]
 pub fn request(db: &ContentDb, def: ContentKey, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
     with_definition(db, db.explosion_of(db.unit(def)?)?, unit, at, heading, radius, born)
+}
+
+/// The radius a unit's death explosion and its ring are sized by. Armada II family: its class radius (read from the
+/// executables, static). `drawn`, the size it was drawn at, for Armada I, STA64's own content and a class without a size.
+pub fn death_radius(db: &ContentDb, def: ContentKey, drawn: f32) -> f32 {
+    use sta_content::Profile;
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            db.unit(def).map(|d| d.class_radius().to_f32()).filter(|r| *r > 0.0).unwrap_or(drawn)
+        }
+        Profile::Native | Profile::Sta1Classic => drawn,
+    }
 }
 
 /// The request for a unit of definition `def` that self-destructed with radius `radius` (`self_destruct_radius`): its

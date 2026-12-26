@@ -231,7 +231,8 @@ models and an always-visible outline have their own lifetimes.
 ## Explosions and shockwaves
 
 A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
-follows. A ship, station or other craft whose ODF (with its `#include`s) leaves
+follows. In Armada II and Fleet Operations both are sized by the object's class radius
+(see [Firing reach](#firing-reach)), so `shieldPad` changes them too. A ship, station or other craft whose ODF (with its `#include`s) leaves
 `fireball` out dies with the game's own default explosion, as in every original
 game; set `fireball = "null"` for none. A key the explosion or shockwave ODF
 (with its `#include`s) leaves out

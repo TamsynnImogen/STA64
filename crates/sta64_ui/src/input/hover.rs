@@ -93,7 +93,14 @@ fn eligible(link: &SimLink, feed: &HudFeed, id: EntityId) -> bool {
         && target_seen(&feed.view, Some(link.player()), id)
 }
 
-/// The eligible objects with their projected centre, bounding-sphere radius and container rectangle.
+/// The radius the original picks an object by: its class radius (read from the executable, static). `None` for an object
+/// whose class has no size of its own (a gas field), which keeps the size it is drawn at.
+fn class_radius(link: &SimLink, feed: &HudFeed, id: EntityId) -> Option<f32> {
+    let def = feed.content.as_deref()?.unit(link.curr().unit(id)?.def)?;
+    Some(def.class_radius().to_f32()).filter(|r| *r > 0.0)
+}
+
+/// The eligible objects with their projected centre, class radius and container rectangle.
 fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits) -> Vec<Candidate> {
     // The world direction of screen x, to turn a world radius into pixels at the object's depth.
     let right = aim.clip_from_world.row(0).truncate().normalize_or_zero();
@@ -114,11 +121,11 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         }
         let centre_world = gt.transform_point(strategic.map_or(Vec3::ZERO, |s| s.centre));
         let Some(centre) = aim.project(centre_world) else { continue };
-        // The bounding sphere and the model's box follow a strategic-view growth, as the drawn model does
+        // The class radius and the model's box follow a strategic-view growth, as the drawn model does
         // (INTERIM: whether the original's pick sees that growth is not traced).
         // The box is in the unit's frame, which carries the growth already.
         let model = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.0));
-        let radius = radius.0 * crate::render::units::drawn_scale(drawn);
+        let radius = class_radius(link, feed, id).unwrap_or(radius.0) * crate::render::units::drawn_scale(drawn);
         let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);

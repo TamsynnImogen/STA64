@@ -1,0 +1,6 @@
+# The last uses of the class radius (fix/class-radius-last-uses)
+
+- [ ] Armada II family: an ambient loop counts an object up to the largest class radius among the objects that share the sound beyond its maximum distance, in whole cells of a search grid (read from the executable, static). STA64 stops at the maximum distance (accepted, `docs/DIFFERENCES.md`); adding the radius to the distance would bring it within a grid cell.
+- [ ] Armada II family: `GetAttackLocation` starts from the middle of the object's shape, STA64's from the model's origin like its other script positions (read from the executable, static; the two differ only for a model whose shape is off its origin). Not checked: whether the original's other position calls read the same point.
+- [ ] Armada II shot director: while a craft builds itself up into its station the original frames it by a radius of the building effect. STA64 has no such radius and takes the class radius (read from the executable, static; how that radius is set is not read).
+- [?] In stock Armada II, build an orbital station and compare the gap between planet and station with STA64; and point at the edge of a very large and a very small ship to see where each game picks it.

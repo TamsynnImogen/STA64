@@ -20,7 +20,8 @@
 //! - **Hull impact** (`Hit.hull > 0`): `HitSparks` (6) streaks from `Hit.at`. Under the Stock look one node
 //!   particle instead (`stock_hull_hits.rs`, [`Effect::HullHits`]).
 //! - **Explosion** (`Destroyed`): the fireball and shock ring sized by the unit's
-//!   `SelectRadius` (last seen, the unit is gone from the view): the radius
+//!   `SelectRadius` (last seen, the unit is gone from the view; the stock explosion takes
+//!   `stock_explosions::death_radius`): the radius
 //!   at least `MinRadius` (25), growing over `Growth` of its 2.5 s, `BlastSparks` (14)
 //!   streaks, and chunks of `Lifetime` 4 s +- 2 flying at up to `MaxVelocity` 90.
 //! - **Damage smoke**: a [`SmokeEmitter`] is kept for each unit root whose
@@ -516,7 +517,7 @@ pub(super) fn spawn_impacts(
                     && let (Some(queue), Some(content), Some(def)) = (explosions.as_mut(), content.as_ref(), s.def)
                     && let Some(req) = match self_destruct(&content.0, def) {
                         Some(radius) => super::stock_explosions::self_destruct_request(&content.0, def, *id, p, s.heading, radius, born),
-                        None => super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, born),
+                        None => super::stock_explosions::request(&content.0, def, *id, p, s.heading, super::stock_explosions::death_radius(&content.0, def, s.radius), born),
                     }
                 {
                     queue.0.push(req);

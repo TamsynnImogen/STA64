@@ -4098,6 +4098,25 @@ fn a_repair_team_and_a_ship_copier_can_miss() {
     }
 }
 
+/// A shot that misses flies past the middle of its target at the class radius, not at the model's.
+#[test]
+fn a_missed_special_flies_past_at_the_class_radius() {
+    let mut target = ship("target", &[]);
+    (target.radius, target.build_radius) = (fixed(90), fixed(30));
+    let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
+    weapon.range = fixed(400);
+    let mut sim = setup(ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &["helper"])).unit(target).weapon(weapon.clone()).build().unwrap());
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 150);
+    let caster = sim.units.get(caster).unwrap().clone();
+    for _ in 0..20 {
+        let end = sim.past(&caster, &weapon, target).unwrap().to_f32();
+        // Seen from the shooter at the origin the flight leaves the line to the target by 30 in 150.
+        let side = (end[1] * end[1] + end[2] * end[2]) / (end[0] * end[0]);
+        assert!((side - 0.04).abs() < 1e-3, "{end:?}");
+    }
+}
+
 /// A centring black hole whose shot misses has no target and opens at its shooter; the shooter is gone either way.
 #[test]
 fn a_black_hole_that_misses_opens_at_its_shooter() {

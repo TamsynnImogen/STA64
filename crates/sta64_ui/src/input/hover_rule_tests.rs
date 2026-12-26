@@ -137,6 +137,29 @@ fn the_fixed_radius_follows_the_window_through_the_real_derivation() {
     }
 }
 
+/// An object is picked by its class radius, not by the size it is drawn at; one without a class radius keeps the latter.
+#[test]
+fn an_object_is_picked_by_its_class_radius() {
+    for (class_radius, expected) in [(10, false), (25, true), (0, true)] {
+        let mut def = sta_content::UnitDef::new("ship", "craft");
+        def.build_radius = Fixed::from_int(class_radius);
+        let db = Arc::new(sta_content::ContentDb::builder().profile(Profile::Sta2Classic).unit(def).build().unwrap());
+        let mut app = app(Some(Profile::Sta2Classic), 0.0);
+        let view = Arc::new(WorldView {
+            units: vec![UnitView { def: db.key("ship").unwrap(), ..unit(0.0) }],
+            visibility: vec![(PlayerId(0), vec![EntityId(1)])],
+            ..Default::default()
+        });
+        app.insert_resource(SimLink::new(Box::new(Frozen(view.clone())), Box::new(LocalRouter::new()), PlayerId(0)))
+            .insert_resource(HudFeed { view, player: PlayerId(0), selected: vec![], content: Some(db), ..Default::default() });
+        let mut drawn = app.world_mut().query::<&mut SelectRadius>();
+        drawn.single_mut(app.world_mut()).unwrap().0 = 30.0;
+        // About 18 units beside the centre: inside the drawn size.
+        point_at(&mut app, CENTRE + Vec2::new(100.0, 0.0));
+        assert_eq!(hovered(&mut app).is_some(), expected, "class radius {class_radius}");
+    }
+}
+
 /// A fast mover stays hovered when the pointer leaves it over empty space, for a moment; a still ship does not.
 #[test]
 fn a_fast_mover_stays_hovered_over_empty_space_and_a_still_ship_does_not() {

@@ -626,7 +626,7 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
 - `GetNearestEnemy(unit, r)`: nearest enemy craft (`queries::engine_craft`: the Craft class tree,
   stations, `planet`-class planets and mine arrays included) by XZ distance
   inside the square of half side `r` that can see the unit; 0 if none. `GetAttackLocation(a, b)`:
-  the point of `a`'s bounding sphere (`UnitDef::radius`) toward `b`, or one
+  the point of `a`'s bounding sphere (`UnitDef::class_radius`; Armada I: the model's) toward `b`, or one
   radius along +x without `b`; raises when the radius is not in the content.
 - `SetCommandWhat...VO` (bound here, not in `native_text.rs`): `WhatWhoVO` maps
   GO, ATTACK, MINE and GUARD (23, LUA-39) toward an object to orders;
