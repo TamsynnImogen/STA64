@@ -646,6 +646,11 @@ impl Production {
         queues.chain(welds)
     }
 
+    /// The site of the station `rig` is to begin.
+    pub(crate) fn pending_site(&self, rig: EntityId) -> Option<Vec3> {
+        self.deploys.get(rig).map(|d| d.at)
+    }
+
     /// Whether `rig` has a deploy pending.
     pub fn is_deploying(&self, rig: EntityId) -> bool {
         self.deploys.get(rig).is_some()
@@ -866,7 +871,8 @@ impl Production {
         }
     }
 
-    fn drop_deploy(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, rig: EntityId) {
+    /// Drop the station `rig` has not begun, refunding what was paid.
+    pub(crate) fn drop_deploy(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, rig: EntityId) {
         if let Some(d) = self.deploys.remove(rig)
             && d.paid
         {
@@ -1481,3 +1487,5 @@ mod officer_tests;
 mod orbit_tests;
 #[cfg(test)]
 mod evolution_site_tests;
+#[cfg(test)]
+mod site_out_of_reach_tests;

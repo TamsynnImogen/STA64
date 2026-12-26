@@ -68,7 +68,11 @@
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
 //! An attack on an ordered target goes on.
 //!
-//! Welding builders, deploying rigs and held craft are not watched. Systems
+//! **A building order** whose site the craft does not get to ends the same way: the station is given
+//! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
+//! one was not read). Once the craft builds, or turns into its station, it has no way to go.
+//!
+//! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
 //! cleared like any other and may raise the event again after another
 //! interval.
@@ -671,8 +675,12 @@ impl Sim {
         let ids: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
-            let watched = (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.stats.max_speed > crate::speed_override::HELD_SPEED && !self.production.is_welding(id) && !self.production.is_deploying(id);
-            let order = u.target.filter(|_| watched);
+            let watched = (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.stats.max_speed > crate::speed_override::HELD_SPEED && !self.production.is_welding(id);
+            // The planner takes the target of a craft that is as near as it gets; its building order stands, and with it
+            // the watch on the way there.
+            let site = || Some(self.watchdog.row(id).map_or(self.production.pending_site(id)?, |r| r.target));
+            let order = u.target.or_else(site).filter(|_| watched);
+            let stopped = u.target.is_none();
             let excused = self.excused_from_watch(id);
             if self.watchdog.closing.get(id).is_some_and(|c| !self.attack_is_watched(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
                 self.watchdog.closing.remove(id);
@@ -704,6 +712,9 @@ impl Sim {
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
+            } else if stopped && idle > 0 && idle.is_multiple_of(LOOK_AGAIN) && let Some(u) = self.units.get_mut(id) {
+                // What closed the way may have passed: the planner looks again.
+                u.target = Some(target);
             }
         }
         for (id, reported) in ended {
@@ -731,6 +742,10 @@ impl Sim {
             // again next tick.
             if self.follows_idle_leader(id) {
                 self.leave_group(id);
+            }
+            // A builder that cannot get to its site gives the station up; what was paid comes back.
+            if let Some(db) = self.content.as_deref() {
+                self.production.drop_deploy(db, &self.units, &mut self.economy, id);
             }
             self.movement.clear_waypoints(id);
             // A patrol or warp move whose leg cannot be flown ends (the other
