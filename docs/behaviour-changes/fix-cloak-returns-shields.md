@@ -1,4 +1,4 @@
-# PR #0: A Fleet Operations cloak gives back the shields it took
+# PR #2866: A Fleet Operations cloak gives back the shields it took
 
 Evidence grade: read from the Fleet Operations and Roots hooks, static; the countdown under the cloak, its new start and
 the return of the recorded points in one step are also measured in Roots.
@@ -10,4 +10,4 @@ the return of the recorded points in one step are also measured in Roots.
 | The same with 0, the default | FO3, FO4, Roots | recharge from zero after the cloak | the recorded points recharge under the cloak and are back when it starts to lift | the points are back for a moment on every step |
 | A hit on the empty shields under the cloak | FO3, FO4, Roots | no effect on the wait | sets the wait to the class's `shieldDelay` | it is the craft's one shield countdown |
 | The wait while the shields could not regenerate (generator damaged or off, derelict, no repair, `shieldRate` 0) or in a region with `disableShields` | FO3, FO4, Roots | ran on | stands still | as above |
-| The view of a craft while its shields wait | FO3, FO4, Roots | shield generator shown and reported as disabled by a weapon effect | shields at zero, the generator as it is | as for a stock cloak |
+| The shield generator's state while the shields wait | FO3, FO4, Roots | the shield generator counted as disabled by a weapon effect | the shields are at zero, the generator counts as on | as for a stock cloak |
