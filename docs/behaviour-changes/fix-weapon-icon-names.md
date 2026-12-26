@@ -2,7 +2,7 @@
 
 Fleet Operations 3.x, Fleet Operations 4 and Roots only; the other games have no weapon pictures.
 
-| rule | profiles | before (STA64) | after | why |
+| key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | tooltip of a weapon picture, short delay | FO3, FO4, Roots | the weapon's `tooltip` | nothing | the pictures set no short text (read from the hooks, static) |
 | tooltip of a weapon picture, verbose delay | FO3, FO4, Roots | the `verboseTooltip` alone: the name was gone | the name, the string table's separator and the `verboseTooltip` in one box | the hooks join the two (read from the hooks, static; Roots measured) |
