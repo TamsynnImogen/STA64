@@ -405,7 +405,7 @@ impl Sim {
                 continue;
             }
             let (ux, uz) = (lx / len, lz / len);
-            let mut hit: Option<(Fixed, Vec3, Fixed, Shape)> = None;
+            let mut hit: Option<(Fixed, Vec3, Fixed, Shape, bool)> = None;
             let grow = ur + clearance_margin();
             for o in mine() {
                 let (c, r) = o.circle;
@@ -424,7 +424,7 @@ impl Sim {
                 // wide gap may have overlapping circles (#1865).
                 if let Solid::Box { min, max } = o.solid {
                     if leg_hits_box(p, t, (ux, uz), min, max, grow) {
-                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.shape())));
+                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.shape(), o.station)));
                     }
                     continue;
                 }
@@ -459,7 +459,7 @@ impl Sim {
                     }
                 };
                 if on_leg && hit.is_none_or(|h| s < h.0) {
-                    hit = Some((s, c, r + ur + margin, o.shape()));
+                    hit = Some((s, c, r + ur + margin, o.shape(), o.station));
                 }
             }
             // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
@@ -478,7 +478,7 @@ impl Sim {
             let halts = pressed || arrival.is_some_and(|slow| u.speed < slow);
             // A point it flies to though no straight way there is clear: any on the map.
             let may_fly = |point: Vec3| !led && volume.is_none_or(|v| !v.check(point, false).outside);
-            let Some((_, c, ring, solid)) = hit else {
+            let Some((_, c, ring, solid, station)) = hit else {
                 // A point of the planner is only on the way. In a narrow way it can lie within `far`: a craft at
                 // rest would count it as reached and stand there, so it aims further on along the same bearing.
                 let on = away_from(p, t, far);
@@ -497,20 +497,34 @@ impl Sim {
                     .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far, aim)),
             };
             let unstopped = |points: &[Vec3]| points.iter().copied().find(|&point| may_fly(point) && !stopped(point));
+            // Whether the craft stands in a tight gap: two stations are nearer than the room the planner keeps.
+            let in_gap = || mine().filter(|o| o.station && !crate::boundary::contact::keeps_clear(p, &o.shape(), grow)).nth(1).is_some();
             // The two ways round. A craft pressed between two stations takes first the one its bow points to more:
             // the side the leg asks for can change from tick to tick there, and it would turn to and fro. At a
             // single station it takes the leg's side, however it lies: the other can be a long way round.
-            let between = pressed && mine().filter(|o| o.station && !crate::boundary::contact::keeps_clear(p, &o.shape(), grow)).nth(1).is_some();
+            let between = pressed && in_gap();
             let (hx, hz) = u.heading;
             let ahead = |point: Vec3| {
                 let (x, z) = (point.x - p.x, point.z - p.z);
                 let len = (x * x + z * z).sqrt();
                 if len == Fixed::ZERO { Fixed::ZERO } else { (x * hx + z * hz) / len }
             };
+            // For a craft on its way to a point of the planner, the way round a station that leads on comes before the
+            // one that leads back from that point: the planner led it here because it fits. Not in the gap itself: it
+            // may count as closed to the craft, and the planner then leads it out at whichever end is nearer. And not at
+            // a footprint box: there a corner behind the craft can be the only one it reaches in a straight line.
+            let boxed = matches!(solid, Shape::Solid(Solid::Box { .. }));
+            let on_leg = station && !boxed && !led && t == real && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real);
+            let planned = on_leg && !in_gap();
+            let leads_back = |point: Vec3| planned && (point.x - p.x) * ux + (point.z - p.z) * uz < Fixed::ZERO;
             let ways = |aim: Aim| {
                 let [a, b] = round((ux, uz), aim);
-                if between && ahead(b) > ahead(a) { [b, a] } else { [a, b] }
+                let other_first = if leads_back(a) != leads_back(b) { leads_back(a) } else { between && ahead(b) > ahead(a) };
+                if other_first { [b, a] } else { [a, b] }
             };
+            // Before a tight gap the way on can miss the full distance by a hair. Back is no way then: the craft flew
+            // back out, found the way on clear there, and so to and fro for good.
+            let turns_back = |point: Vec3, [first, _]: [Vec3; 2]| leads_back(point) && !leads_back(first);
             let preferred = ways(Aim::Beyond)[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
@@ -524,13 +538,15 @@ impl Sim {
                     let (qx, qz) = (cx - ux * s, cz - uz * s);
                     (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin && legal_target(&volume, t, t, ur, &solids)
                 };
-                [a, b].into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids))
+                let clear = |ways: [Vec3; 2]| ways.into_iter().find(|&point| !turns_back(point, ways) && legal_target(&volume, p, point, ur, &solids));
+                let at_contact = || contact(&volume, p, t, &solid, ur, margin, &solids);
+                clear([a, b])
                     // The way to a point beyond the tangent point cuts into the ring, near a large
                     // solid by more than the margin. The way to the tangent point itself keeps the
                     // whole margin, so a craft just outside the ring flies there. Before the
                     // contact point, which lies ahead of a craft near the solid and counts as reached.
-                    .or_else(|| ways(Aim::Tangent).into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids)))
-                    .or_else(|| contact(&volume, p, t, &solid, ur, margin, &solids))
+                    .or_else(|| clear(ways(Aim::Tangent)))
+                    .or_else(|| at_contact().filter(|&point| !leads_back(point)))
                     // No legal detour: fly the leg itself when it is legal, or
                     // when it leads away from the blocker to a clear point (a
                     // craft resting against the field: its chord to a point
@@ -543,6 +559,7 @@ impl Sim {
                     .or_else(|| unstopped(&[a, b]))
                     .or_else(|| leads().then_some(t))
                     .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))
+                    .or_else(at_contact)
             } else { Some(preferred) };
             // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
