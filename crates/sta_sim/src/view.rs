@@ -65,7 +65,7 @@ pub struct WorldView {
     /// Labels of authored map lights disabled by an Armada I mission.
     #[serde(default)]
     pub disabled_map_lights: Vec<String>,
-    /// Construction counts for XML technology limits, sorted by player and definition.
+    /// Builds in progress for capacity lists and fleet caps, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,
     /// Per player, the ids it sees (ascending), ascending player. Empty when
