@@ -77,6 +77,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     && !self.production.is_deploying(u.id)
                     && !self.production.is_welding(u.id)
+                    && !self.production.is_turning(&db, &self.units, u.id)
                     && !self.economy.is_mining(u.id)
                     && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                     && !self.specials.a2.federation.fusing(u.id)

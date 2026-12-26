@@ -7,6 +7,7 @@
 //! - While idle ([`Retreats::WhileAttackingOrIdle`]): the same check without the
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
 //!   Not in missions, and not while the craft's own idle pick holds a target, unless it is at green alert.
+//!   A craft that is turning into its station or ship is at work: the order home would drop its build (STA64's own).
 //! - Measure: the shield or hull ratio ([`RetreatMeasure`]).
 //! - While the shield generator is off, where the game keeps the points ([`DownedShieldRules`]), the measure is
 //!   instead the shield points recorded when an effect or a script switched it off, or -1 when it was lost to
@@ -151,6 +152,7 @@ impl Sim {
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
+                && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id);
             if !attacking && !(idle && rules.retreats == Retreats::WhileAttackingOrIdle && !self.scripted_mission) {
                 continue;
