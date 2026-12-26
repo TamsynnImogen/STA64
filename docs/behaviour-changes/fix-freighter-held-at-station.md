@@ -1,4 +1,4 @@
-# PR #0: A ship no longer stays pressed against a station with a free way beside it
+# PR #2837: A ship no longer stays pressed against a station with a free way beside it
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
