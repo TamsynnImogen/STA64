@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, MoveStats, Profile, UnitDef};
+use sta_content::{BorgFlight, BorgLinear, ContentDb, FlightControl, MoveStats, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::goal::displaced;
@@ -31,6 +31,9 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 /// Full radius of every test object: two make a displacement radius of 40.
 const RADIUS: i32 = 20;
 
+/// The full radius of one more than five times that.
+const GIANT: i32 = 150;
+
 fn ship(name: &str, class: &str, avoidance: Option<i32>) -> UnitDef {
     let mut d = UnitDef::new(name, class);
     d.race = "tq".into();
@@ -51,6 +54,17 @@ fn still(name: &str, class: &str, avoidance: Option<i32>) -> UnitDef {
 fn db(profile: Profile) -> Arc<ContentDb> {
     let mut starbase = ship("tq_mobile_base", "craft", None);
     starbase.is_starbase = true;
+    // Borg flight control measures its arrival in height too, so lifted over a parked craft it has
+    // not arrived.
+    let mut cube = ship("tq_cube", "craft", None);
+    let linear = BorgLinear { braccel_control_stiffness: n(4), front_back_inertia: n(5), too_slow_to_turn: n(4) };
+    cube.movement.control = FlightControl::Borg;
+    cube.movement.borg = Some(BorgFlight { sets: [linear; 2], max_rotation_speed: n(1), rotation_acceleration: n(2), rotation_stiffness: n(2) });
+    cube.movement.too_close_to_turn = n(RADIUS);
+    let mut giant = ship("tq_giant", "craft", None);
+    giant.radius = n(GIANT);
+    let mut ghost = ship("tq_ghost", "craft", None);
+    ghost.skip_craft_separation = true;
     Arc::new(
         ContentDb::builder()
             .profile(profile)
@@ -59,6 +73,10 @@ fn db(profile: Profile) -> Arc<ContentDb> {
             .unit(ship("tq_tag_one", "craft", Some(1)))
             .unit(ship("tq_opt_out", "craft", Some(0)))
             .unit(starbase)
+            .unit(cube)
+            .unit(giant)
+            .unit(ghost)
+            .unit(UnitDef::new("tq_gate", "wormhole_obj"))
             .unit(still("tq_depot", "starbase", Some(7)))
             .unit(still("tq_world", "planet", None))
             .unit(still("tq_backdrop", "planet_obj", None))
@@ -70,10 +88,14 @@ fn db(profile: Profile) -> Arc<ContentDb> {
 }
 
 fn sim(profile: Profile) -> Sim {
+    sim_on(profile, sta_content::MapDef::empty())
+}
+
+fn sim_on(profile: Profile, map: sta_content::MapDef) -> Sim {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(1), race: "tq".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3,
-        map: Arc::new(sta_content::MapDef::empty()),
+        map: Arc::new(map),
         content: db(profile),
         players: vec![seat(1), seat(2)],
         options: GameOptions::default(),
@@ -380,33 +402,42 @@ fn a_solo_follower_point_inside_a_parked_craft_is_displaced_and_kept() {
 }
 
 /// A goal on a parked craft's very middle is not displaced: the craft comes to rest touching the
-/// parked one, well before the stuck-order watch would end its order. The same for a crowd.
+/// parked one, well before the stuck-order watch would end its order. The same for a crowd, and for a
+/// parked craft so large that its middle is far away.
 #[test]
 fn a_craft_sent_onto_a_parked_one_has_arrived_when_it_touches_it() {
     for profile in DISPLACING {
-        for count in [1, 4] {
+        for (parked, count, near) in [("tq_cutter", 1, 6 * RADIUS), ("tq_cutter", 4, 6 * RADIUS), ("tq_giant", 1, GIANT + 2 * RADIUS)] {
             let mut sim = sim(profile);
-            put(&mut sim, "tq_cutter", p3(600, 0, 0));
-            let movers: Vec<EntityId> = (0..count).map(|i| put(&mut sim, "tq_cutter", p3(0, 0, i * 60))).collect();
+            put(&mut sim, parked, p3(600, 0, 0));
+            let movers: Vec<EntityId> = (0..count).map(|i| put(&mut sim, "tq_cube", p3(0, 0, i * 60))).collect();
             for &m in &movers {
                 go(&mut sim, &[m], p3(600, 0, 0));
             }
             run(&mut sim, 1200);
             for &m in &movers {
-                assert_eq!(target(&sim, m), None, "{profile:?} {count}: at {:?}", pos(&sim, m));
-                assert!(dist(pos(&sim, m), p3(600, 0, 0)) <= 6.0 * RADIUS as f64, "{profile:?} {count}: {:?}", pos(&sim, m));
+                assert_eq!(target(&sim, m), None, "{profile:?} {parked} {count}: at {:?}", pos(&sim, m));
+                assert!(dist(pos(&sim, m), p3(600, 0, 0)) <= near as f64, "{profile:?} {parked} {count}: {:?}", pos(&sim, m));
             }
         }
     }
 }
 
-/// Only a taken goal, near, beside a parked craft, after a wait: a free one, one farther off, an
+/// Whether the craft `m` rests by the rule after `idle` ticks without headway.
+fn rests(sim: &mut Sim, m: EntityId, idle: u64) -> bool {
+    sim.watch_orders();
+    sim.clock += idle;
+    sim.rest_at_taken_goals();
+    target(sim, m).is_none()
+}
+
+/// Only a taken goal, beside a parked craft, after a wait: a free one, one farther off, an
 /// untouched parked craft and a craft that has only just come to a stop leave the order as it is.
 #[test]
 fn a_craft_rests_early_only_against_a_parked_craft_and_near_a_taken_goal() {
     // The mover at the origin; the parked craft it touches; the goal; another parked craft; the
     // ticks without progress.
-    for (touched, goal, other, idle, rests) in [
+    for (touched, goal, other, idle, stops) in [
         (p3(41, 0, 0), p3(80, 0, 0), p3(85, 0, 0), 150, true),
         (p3(41, 0, 0), p3(80, 0, 0), p3(85, 0, 0), 149, false),
         (p3(41, 0, 0), p3(110, 0, 0), p3(300, 0, 0), 150, false),
@@ -418,9 +449,56 @@ fn a_craft_rests_early_only_against_a_parked_craft_and_near_a_taken_goal() {
         put(&mut sim, "tq_cutter", touched);
         put(&mut sim, "tq_cutter", other);
         sim.unit_mut(m).unwrap().target = Some(goal);
-        sim.watch_orders();
-        sim.clock += idle;
-        sim.rest_at_taken_goals();
-        assert_eq!(target(&sim, m).is_none(), rests, "touching {touched:?}, goal {goal:?}, {idle} ticks");
+        assert_eq!(rests(&mut sim, m, idle), stops, "touching {touched:?}, goal {goal:?}, {idle} ticks");
+    }
+}
+
+/// More legs to fly, a job of its own, a wormhole on the goal, or a parked craft that holds nobody
+/// off: the order goes on.
+#[test]
+fn a_craft_with_more_to_do_does_not_rest_at_a_taken_goal() {
+    let goal = p3(45, 0, 0);
+    let on = |map, parked: &str, change: &dyn Fn(&mut Sim, EntityId)| {
+        let mut sim = sim_on(Profile::Sta2Classic, map);
+        let m = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+        put(&mut sim, parked, p3(41, 0, 0));
+        sim.unit_mut(m).unwrap().target = Some(goal);
+        change(&mut sim, m);
+        rests(&mut sim, m, 150)
+    };
+    let scene = |parked: &str, change: &dyn Fn(&mut Sim, EntityId)| on(sta_content::MapDef::empty(), parked, change);
+    assert!(scene("tq_cutter", &|_, _| {}), "a plain move");
+    assert!(!scene("tq_ghost", &|_, _| {}), "a craft that holds nobody off");
+    assert!(!scene("tq_cutter", &|sim, m| sim.movement.push_waypoint(m, p3(900, 0, 0))), "more legs");
+    let job = |sim: &mut Sim, m| sim.scripted = crate::orders::Scripted::from_rows(vec![(m, crate::orders::Job::Guard { ward: m, offset: Vec3::ZERO })]).unwrap();
+    assert!(!scene("tq_cutter", &job), "a job of its own");
+    let gate = |(i, pos)| sta_content::MapObject { odf: "tq_gate".into(), owner: None, pos, heading: (n(1), n(0)), label: Some(format!("G{i}")), initial: None };
+    let mut map = sta_content::MapDef::empty();
+    map.objects = [goal, p3(5000, 0, 0)].into_iter().enumerate().map(gate).collect();
+    assert!(!on(map, "tq_cutter", &|sim, _| assert!(sim.is_gate_destination(goal), "the gates are a pair")), "a wormhole");
+}
+
+/// The group sends a formation follower on again every tick, to its place or on a way of its own
+/// there: the rule leaves its order to the stuck-order watch, whose clock runs on.
+#[test]
+fn a_follower_at_a_taken_place_is_left_to_the_watch() {
+    for profile in DISPLACING {
+        for solo in [false, true] {
+            let (mut sim, leader, follower) = formation(profile, p3(3000, 0, 0));
+            sim.unit_mut(leader).unwrap().target = None;
+            let at = p3(-1500, 0, 80);
+            let goal = Vec3 { x: at.x + n(45), ..at };
+            put(&mut sim, "tq_cutter", Vec3 { x: at.x + n(41), ..at });
+            if solo {
+                sim.groups.force_solo_target(follower, goal);
+            }
+            let u = sim.unit_mut(follower).unwrap();
+            (u.pos, u.target) = (at, Some(goal));
+            assert!(!rests(&mut sim, follower, 150), "{profile:?}: solo {solo}");
+            assert_eq!(sim.watchdog.idle(follower, goal, sim.clock), 150, "{profile:?}: solo {solo}");
+            sim.leave_group(follower);
+            sim.rest_at_taken_goals();
+            assert_eq!(target(&sim, follower), None, "{profile:?}: on its own, solo {solo}");
+        }
     }
 }

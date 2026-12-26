@@ -51,7 +51,7 @@ fn app() -> App {
         .insert_resource(crate::audio::AudioTestTones(true));
     configure_sets(&mut app);
     let data = ScreenData::fake();
-    let scene = MenuSceneConfig::new(data.content.clone(), MenuMap::builtin(), sta_content::fake::two_bases());
+    let scene = MenuSceneConfig::new(data.content.clone(), MenuMap::builtin_on_fake_content(), sta_content::fake::two_bases());
     app.insert_resource(data)
         .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, ..default() })
         .insert_resource(MenuSceneSource(scene))

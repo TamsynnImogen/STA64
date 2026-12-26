@@ -232,7 +232,8 @@ fn flat(a: Vec3, b: Vec3) -> Fixed {
 }
 
 /// The ship is close enough to start: centre distance at most
-/// `orbitRange + 2 x planet radius + ship radius - 15`.
+/// `orbitRange + 2 x planet radius + ship radius - 15`, both class radii
+/// ([`sta_content::UnitDef::class_radius`]; read from the executable, static).
 pub(crate) fn in_colonize_range(dist: Fixed, orbit_range: Fixed, planet_radius: Fixed, ship_radius: Fixed) -> bool {
     dist <= orbit_range + planet_radius + planet_radius + ship_radius - Fixed::from_int(15)
 }
@@ -708,7 +709,7 @@ impl Sim {
             let seen = (|| {
                 let (ship, planet) = (self.units.get(id).filter(|u| alive(u))?, self.units.get(proc.planet).filter(|u| alive(u))?);
                 let (sdef, pdef) = (db.unit(ship.def)?, db.unit(planet.def)?);
-                Some((ship.pos, ship.heading, ship.owner, ship.target.is_some(), planet.pos, planet.owner, sdef.radius, pdef.radius, pdef.planet_max_population, pod_of(db, sdef)?, sdef.movement.too_close_to_turn))
+                Some((ship.pos, ship.heading, ship.owner, ship.target.is_some(), planet.pos, planet.owner, sdef.class_radius(), pdef.class_radius(), pdef.planet_max_population, pod_of(db, sdef)?, sdef.movement.too_close_to_turn))
             })();
             let Some((spos, heading, owner, has_target, ppos, powner, sr, pr, level, pod, turn)) = seen else {
                 self.colonies.end_process(id, false);

@@ -11,7 +11,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId};
 
-use crate::relations::Diplomacy;
+use crate::relations::{Diplomacy, Side};
 use crate::switches::SwitchTable;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entities, Entity, Table};
@@ -58,10 +58,10 @@ impl<'a> TargetLists<'a> {
         let key = if named { (owner, mode, false) } else { (owner, 0, seen.is_some()) };
         let i = self.cannon.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
             let list = if named {
-                self.units.iter().filter(|t| findable(self.db, t, false) && self.has_relation(owner, t, mode)).collect()
+                self.units.iter().filter(|t| findable(self.db, t, mode, false) && self.owner_may_name(owner, t, mode)).collect()
             } else {
                 let db = self.db;
-                self.enemies(owner, seen).iter().copied().filter(|t| findable(db, t, false)).collect()
+                self.enemies(owner, seen).iter().copied().filter(|t| findable(db, t, 0, false)).collect()
             };
             self.cannon.push((key, list));
             self.cannon.len() - 1
@@ -69,18 +69,32 @@ impl<'a> TargetLists<'a> {
         &self.cannon[i].1
     }
 
-    /// Does `target` have the relation to `owner` that `hitMode` 1 to 6 names? Any other mode names none.
-    pub fn has_relation(&self, owner: PlayerId, target: &Entity, mode: u8) -> bool {
-        let perceived = self.perception.get(target.id).copied().unwrap_or(target.owner);
-        let relation = self.teams.view(owner, perceived);
-        match mode {
-            1 => true,
-            2 => relation != Relation::Ally,
-            3 => relation != Relation::Enemy,
-            5 => relation == Relation::Ally,
-            6 => target.owner == owner && relation == Relation::Ally,
-            _ => relation == Relation::Enemy,
-        }
+    /// May `target` have the relation that `hitMode` 1 to 6 names to a unit of `owner`, as far as the owners decide it?
+    /// While any unit carries the enemy-of-all-unlike flag they decide nothing, and [`has_relation`] does.
+    pub fn owner_may_name(&self, owner: PlayerId, target: &Entity, mode: u8) -> bool {
+        let relation = self.teams.view(owner, self.perception.get(target.id).copied().unwrap_or(target.owner));
+        !self.teams.owners_decide_enemies()
+            || names(mode, relation == Relation::Enemy, relation == Relation::Ally, target.owner == owner)
+    }
+}
+
+/// Does `target` have the relation to the unit `from` that `hitMode` 1 to 6 names? The hooks ask the engine's test
+/// between the two objects, so the enemy-of-all-unlike flag counts (read from the hooks and the executable, static).
+pub(super) fn has_relation(teams: Diplomacy<'_>, perception: &Table<PlayerId>, from: &Entity, target: &Entity, mode: u8) -> bool {
+    let perceived = perception.get(target.id).copied().unwrap_or(target.owner);
+    let (enemy, ally) = teams.units_view(Side::of(from, from.owner), Side::of(target, perceived));
+    names(mode, enemy, ally, target.owner == from.owner)
+}
+
+/// The relation each `hitMode` from 1 to 6 names.
+fn names(mode: u8, enemy: bool, ally: bool, own: bool) -> bool {
+    match mode {
+        1 => true,
+        2 => !ally,
+        3 => !enemy,
+        5 => ally,
+        6 => own && ally,
+        _ => enemy,
     }
 }
 
@@ -89,11 +103,13 @@ pub(super) fn names_a_relation(mode: u8) -> bool {
     matches!(mode, 1..=6)
 }
 
-/// May a cannon's search find `target` at all, whoever fires? `any_object`: it takes what is no craft or station too.
-pub(super) fn findable(db: &ContentDb, target: &Entity, any_object: bool) -> bool {
+/// May a cannon's search with this `hitMode` find `target` at all, whoever fires? `any_object`: it takes what is no
+/// craft or station too. A `hitMode` that names a relation finds a `hidden = 1` or `ignoredAsTarget = 1` object
+/// as any other (read from the Fleet Operations hooks, static).
+pub(super) fn findable(db: &ContentDb, target: &Entity, mode: u8, any_object: bool) -> bool {
     let unit = super::cannon_targets::is_unit(target);
     (unit && target.hull[0] > Fixed::ZERO || any_object && !unit && target.kind != crate::world::EntityKind::Projectile)
         && !target.flags.contains(UnitFlags::DYING)
         && !target.is_unfinished()
-        && db.unit(target.def).is_some_and(|def| !def.hidden && !def.fleet_policy.ignored_target)
+        && db.unit(target.def).is_some_and(|def| names_a_relation(mode) || !(def.hidden || def.fleet_policy.ignored_target))
 }

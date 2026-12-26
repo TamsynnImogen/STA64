@@ -57,9 +57,15 @@ fn text(s: impl ToString) -> Val {
 
 type Burst = (Tick, Tick, String, Tick);
 
+/// When a burst's last shot ends. A beam that is held without a time limit has the longest duration there is
+/// (`Tick::MAX`), so its burst never ends by the clock, and a later shot of the same hardpoint belongs to it.
+fn end_of(burst: &Burst) -> Tick {
+    burst.1.saturating_add(burst.3)
+}
+
 fn close(key: (u32, u8), burst: Burst, ended: &mut Vec<Mark>) {
     ended.push(Mark {
-        tick: burst.1 + burst.3,
+        tick: end_of(&burst),
         kind: "fire.end",
         fields: vec![
             ("obj", obj(EntityId(key.0))),
@@ -105,7 +111,7 @@ pub fn derive_from(
             let key = (shooter.0, *hardpoint);
             if bursts
                 .get(&key)
-                .is_some_and(|cur| tick > cur.1 + cur.3 + fire_gap)
+                .is_some_and(|cur| tick > end_of(cur).saturating_add(fire_gap))
             {
                 let cur = bursts.remove(&key).expect("present");
                 close(key, cur, &mut ended);
@@ -219,7 +225,7 @@ pub fn derive_from(
     }
     // Bursts the clock has closed by now.
     for (key, cur) in bursts {
-        if now > cur.1 + cur.3 + fire_gap {
+        if now > end_of(&cur).saturating_add(fire_gap) {
             close(key, cur, &mut ended);
         }
     }
@@ -264,6 +270,24 @@ mod tests {
         ];
         let s = render_with(&m, |id| if id.0 == 3 { "target".into() } else { format!("#{}", id.0) });
         assert_eq!(s, "     7 hit obj=target facing=fore\n  1234 spawn obj=#9\n");
+    }
+
+    /// A beam held without a time limit (`duration` is `Tick::MAX`) starts and never ends by the clock; one of a set
+    /// duration ends when it has run.
+    #[test]
+    fn a_beam_without_a_time_limit_starts_and_does_not_end() {
+        let marks = |duration| {
+            let mut beam = sta_content::WeaponDef::new("t_beam", "phaser", sta_content::WeaponKind::Beam);
+            beam.duration = duration;
+            let db = sta_content::ContentBuilder::default().weapon(beam).build().unwrap();
+            let fired = SimEvent::Fired {
+                shooter: EntityId(1), weapon: db.key("t_beam").unwrap(), hardpoint: 0, target: sta_sim::command::Target::Entity(EntityId(2)),
+            };
+            let marks = derive_from(&[(5, fired.clone()), (50, fired)], &db, 3, 200);
+            marks.into_iter().map(|m| (m.tick, m.kind)).collect::<Vec<_>>()
+        };
+        assert_eq!(marks(Tick::MAX), [(5, "fire.start")]);
+        assert_eq!(marks(10), [(5, "fire.start"), (15, "fire.end"), (50, "fire.start"), (60, "fire.end")]);
     }
 
     #[test]

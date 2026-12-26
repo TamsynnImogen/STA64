@@ -67,7 +67,8 @@ impl Weapons {
 
     /// Every craft and station but `u` itself that `u`'s non-special area launcher `w` may hit, ascending by id: past its
     /// `hitCondition` and `validTargets`, and in reach at `range`. The area cannon has the engine's own reach ([`probe_reach`]),
-    /// the area missile the reach of every weapon.
+    /// the area missile the reach of every weapon. A station under construction is no craft to the engine's search (read
+    /// from the executables, static).
     #[allow(clippy::too_many_arguments)]
     pub(in crate::combat) fn area_candidates<'a>(&'a self, db: &'a ContentDb, units: &'a Entities, u: &'a Entity,
         w: &'a sta_content::WeaponDef, range: Fixed, condition: u32, teams: crate::relations::Diplomacy<'a>, specials: &'a Specials) -> impl Iterator<Item = &'a Entity> + 'a
@@ -76,7 +77,7 @@ impl Weapons {
         let from = object_centre(db, u);
         units.iter().filter(move |t| {
             if t.id == u.id || !matches!(t.kind, EntityKind::Craft | EntityKind::Station) || t.hull[0] <= Fixed::ZERO
-                || t.flags.contains(UnitFlags::DYING)
+                || t.flags.contains(UnitFlags::DYING) || t.is_unfinished()
             {
                 return false;
             }

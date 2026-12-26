@@ -7,7 +7,7 @@
 //!   pick. It asks the owner's sight, the mission's target ban and the "not a target" mark
 //!   (`super::invalid_target`; not when the weapon sets `ignoreValidAsTarget`), and passes over a
 //!   target a hiding nebula screens. `hitInvalid` and `hitCloaked` are not asked.
-//! - `hitMode` 1 to 6: the relation the mode names, then the mark by `hitInvalid` (1 any unit, 2 only
+//! - `hitMode` 1 to 6: the relation the mode names between the two units ([`has_relation`]), then the mark by `hitInvalid` (1 any unit, 2 only
 //!   marked ones, else only unmarked ones) and the cloak by `hitCloaked`. The mission's ban,
 //!   the owner's sight and a hiding nebula are not asked. Here the hooks count a mark for the owner's team or for any higher-numbered one
 //!   ([`Weapons::area_marked`]).
@@ -19,7 +19,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Tick};
 
 use crate::{Rng, view::UnitFlags, world::{Entities, Entity, EntityKind}};
 
-use super::target_lists::{TargetLists, findable, names_a_relation};
+use super::target_lists::{TargetLists, findable, has_relation, names_a_relation};
 use super::weapons::{ArcGate, Weapons, in_fire_reach, squared_3d};
 
 pub(crate) type Record = Vec<((EntityId, u8), Vec<EntityId>)>;
@@ -67,12 +67,13 @@ impl Weapons {
         let changing_counts = super::rules::cannon_counts_a_changing_cloak(db.profile());
         let any_object = finds_any_object(db, weapon);
         let (units, teams, perception) = (lists.units, lists.teams, lists.perception);
+        let owners_decide = teams.owners_decide_enemies();
         // What the owner decides about each unit is asked in the lists, the rest here: every test is a pure read, so
         // the order only sets the cost.
         let everything: Vec<&'a Entity>;
         let found: &[&'a Entity] = if any_object {
-            everything = units.iter().filter(|candidate| findable(db, candidate, true) && if names_a_relation(rule.relation) {
-                lists.has_relation(owner.owner, candidate, rule.relation)
+            everything = units.iter().filter(|candidate| findable(db, candidate, rule.relation, true) && if names_a_relation(rule.relation) {
+                lists.owner_may_name(owner.owner, candidate, rule.relation)
             } else {
                 super::targeting::owner_may_pick(db, owner.owner, candidate, teams, perception, seen, Some(lists.switches))
             }).collect();
@@ -90,7 +91,8 @@ impl Weapons {
                 let invalid_ok = match rule.invalid { 1 => true, 2 => marked, _ => !marked };
                 let cloaked = candidate.flags.contains(UnitFlags::CLOAKED) && !crate::specials::fires_from_full_cloak(db, def)
                     || changing_counts && cloak_changes(candidate.id);
-                invalid_ok && match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked }
+                (owners_decide || has_relation(teams, perception, owner, candidate, rule.relation))
+                    && invalid_ok && match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked }
             } else {
                 super::targeting::unit_may_pick(db, owner, candidate, teams, perception, derelicts)
                     && !self.screened(owner.id, candidate.id)
@@ -193,8 +195,16 @@ mod tests {
         class: Option<i32>,
         /// The target's class sets `invalidAsTarget`.
         invalid_class: bool,
-        /// The target is seat 0's own instead, and everyone's enemy (the enemy-of-all-unlike flag).
+        /// The target's class sets `hidden`.
+        hidden_class: bool,
+        /// The target's class sets `ignoredAsTarget`.
+        ignored_class: bool,
+        /// The target is everyone's enemy (the enemy-of-all-unlike flag), and seat 0's own unless it is `alike`.
         everyones_enemy: bool,
+        /// The same for the shooter instead of the target.
+        shooter_everyones_enemy: bool,
+        /// The target is of the shooter's class.
+        alike: bool,
     }
 
     fn takes(profile: Profile, meets: &Meets) -> bool {
@@ -208,15 +218,22 @@ mod tests {
         let mut victim = UnitDef::new("victim_fixture", "craft");
         victim.hull = Fixed::from_int(40);
         victim.invalid_as_target = meets.invalid_class;
+        victim.hidden = meets.hidden_class;
+        victim.fleet_policy.ignored_target = meets.ignored_class;
         victim.stats.avoidance_class = meets.class;
         let db = ContentDb::builder().profile(profile).features(profile.features()).weapon(armament).unit(shooter).unit(victim).build().unwrap();
         let mut units = Entities::default();
         let mut spawn = |odf: &str, player, z| units.spawn(Entity::from_def(db.unit(db.key(odf).unwrap()).unwrap(), db.features(), PlayerId(player),
             Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
-        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn("victim_fixture", u8::from(!meets.everyones_enemy), 10));
+        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn(
+            if meets.alike { "fighter_fixture" } else { "victim_fixture" },
+            u8::from(meets.alike || !(meets.everyones_enemy || meets.shooter_everyones_enemy)), 10));
         let mut unlike = crate::relations::EnemyOfAll::default();
         if meets.everyones_enemy {
             unlike.insert(target);
+        }
+        if meets.shooter_everyones_enemy {
+            unlike.insert(source);
         }
         if meets.hidden {
             let unit = units.get_mut(target).unwrap();
@@ -266,13 +283,25 @@ mod tests {
         }
     }
 
-    /// `hitMode` 0 asks the two units whether they are enemies, so one that is everyone's enemy counts
-    /// although its owner is no enemy; `hitMode` 4 asks the owners.
+    /// Every `hitMode` asks the two units, so the owner's own unit that is everyone's enemy counts as an enemy (0, 4) and no
+    /// longer as "not an enemy" (3). It stays an ally (2, 5, 6): the engine asks that of the shooter's flag alone.
     #[test]
-    fn hit_mode_zero_takes_a_unit_that_is_everyones_enemy() {
+    fn a_unit_that_is_everyones_enemy_counts_as_an_enemy() {
         for profile in HOOKS {
-            assert!(takes(profile, &Meets { everyones_enemy: true, ..Meets::default() }), "{profile:?}");
-            assert!(!takes(profile, &Meets { mode: 4, everyones_enemy: true, ..Meets::default() }), "{profile:?}: hitMode 4");
+            for (mode, taken) in [(0, true), (1, true), (2, false), (3, false), (4, true), (5, true), (6, true)] {
+                assert_eq!(takes(profile, &Meets { mode, everyones_enemy: true, ..Meets::default() }), taken, "{profile:?} hitMode {mode}");
+            }
+            // Seat 0's own target of another class is no ally of a shooter that carries the flag.
+            for (mode, taken) in [(2, true), (3, false), (4, true), (5, false), (6, false)] {
+                let meets = Meets { mode, shooter_everyones_enemy: true, ..Meets::default() };
+                assert_eq!(takes(profile, &meets), taken, "{profile:?} hitMode {mode}, flagged shooter");
+            }
+            // The other seat's unit of the shooter's class is no enemy, and the ally of a flagged shooter.
+            for (mode, target_flagged, shooter_flagged) in [(2, true, false), (3, true, true), (4, false, false), (5, false, true), (6, false, false)] {
+                let alike = |target, shooter| Meets { mode, alike: true, everyones_enemy: target, shooter_everyones_enemy: shooter, ..Meets::default() };
+                assert_eq!(takes(profile, &alike(true, false)), target_flagged, "{profile:?} hitMode {mode}, alike");
+                assert_eq!(takes(profile, &alike(false, true)), shooter_flagged, "{profile:?} hitMode {mode}, alike, flagged shooter");
+            }
         }
     }
 
@@ -307,6 +336,20 @@ mod tests {
                 let base = || Meets { mode: 4, invalid, marked, ..Meets::default() };
                 assert!(takes(profile, &Meets { unseen: true, ..base() }), "{profile:?} hitInvalid {invalid}: out of sight");
                 assert!(takes(profile, &Meets { screened: true, ..base() }), "{profile:?} hitInvalid {invalid}: in a hiding nebula");
+            }
+        }
+    }
+
+    /// `hitMode` 0 passes over a class that is `hidden` or `ignoredAsTarget`, 1 to 6 ask neither; a ship's cannon searches as
+    /// an object's does.
+    #[test]
+    fn only_a_named_hit_mode_finds_a_hidden_or_ignored_class() {
+        for profile in HOOKS {
+            for mode in [0, 1, 2, 4] {
+                for (hidden_class, ignored_class) in [(true, false), (false, true)] {
+                    let meets = Meets { mode, hidden_class, ignored_class, ..Meets::default() };
+                    assert_eq!(takes(profile, &meets), mode != 0, "{profile:?} hitMode {mode} hidden {hidden_class}");
+                }
             }
         }
     }

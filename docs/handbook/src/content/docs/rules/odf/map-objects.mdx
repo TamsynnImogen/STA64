@@ -164,6 +164,12 @@ Part of [ODF files](../). The key table is on that page.
   with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
   flies on. What the ball destroys counts for its team. Its
   own `damageValue` and `effectRadius` do nothing.
+- **Markers that become a moon** (Fleet Operations 3.x, 4 and Roots). A map object
+  with a `replaceweapon` (`weapon1` to `weapon8`) that makes a resource object is placed
+  as that moon. In mode 0 the classes of the further groups (`replacement1class0` and
+  on, with their `replacement1class0position`, turned with the marker) are placed with it,
+  whatever `replacement1condition` says, without an owner,
+  for example a `hidden` helper craft that a searching cannon can find.
 - **Cannons of a utritium ball** (Fleet Operations 3.x, 4 and Roots). A
   `cannonimp` with `usePrimaryTarget = 0` finds its own targets on the ball, by
   the same keys as on a ship (`hitMode`, `baseTargets`, `hitCloaked`,

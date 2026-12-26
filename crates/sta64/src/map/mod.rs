@@ -2117,7 +2117,7 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move\n\
              {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this\n\
              Shift+F11 selected craft's paths  Ctrl+F11 planner map",
-            env!("CARGO_PKG_VERSION"),
+            sta_vfs::build::version(),
             browser.mount_summary,
             browser.info
         );
@@ -2656,21 +2656,25 @@ mod tests {
             let name = path.trim_start_matches("bzn/").trim_end_matches(".bzn");
             let SimSide { setup, mut sim, warnings, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
             let mut placed = Placed::of(&sim);
-            let (mut wanted, mut found) = (0, 0);
+            let (mut wanted, mut found, mut companions) = (0, 0, 0);
             for o in &bzn.objects {
                 if let Some(k) = db.key(&o.odf).filter(|&k| db.unit(k).is_some()) {
                     wanted += 1;
                     // A resource marker is placed as its moon (`MapDef::convert_bzn`).
-                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut |n| {
+                    let mut odfs = |n: &str| {
                         sta_content::odf::resolve_exact_for_profile(n, db.profile(), &mut |n, v| index.load(&vfs, n, v)).ok().map(Arc::new)
-                    });
+                    };
+                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut odfs);
+                    if !moons.is_empty() {
+                        companions += sta_content::map::marker_companions(&db, db.unit(k).unwrap(), o.entity_id as u64, &mut odfs).len();
+                    }
                     let k = moons.get(o.entity_id as u64 as usize % moons.len().max(1)).copied().unwrap_or(k);
                     found += usize::from(placed.take(k, o).is_some());
                 }
             }
             let units = sim.view().units.len();
             println!("{path}: {units} sim units, {found}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", placed.rest().len(), setup.players.len(), warnings.len());
-            assert_eq!(found, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
+            assert_eq!(found + companions, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
             maps += 1;
 
             // A ship moves when told to (the bench speaks for any seat).

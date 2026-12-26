@@ -220,7 +220,7 @@ pub(super) fn draw(
             ui.spawn(kit_text(&theme, name, theme.small_size, theme.text));
         }
         ui.spawn((
-            kit_button(&button_theme, "Play  ·  Ctrl+E", width),
+            kit_button(&button_theme, "Play  -  Ctrl+E", width),
             Act::Play,
         ));
         if let Some(doc) = &document {
@@ -228,7 +228,7 @@ pub(super) fn draw(
                 ui.spawn(kit_text(&theme, "Edited copies can omit unknown BZN records. Originals stay intact.", theme.small_size, theme.text));
             }
             ui.spawn((
-                kit_button(&button_theme, "Save copy  ·  Ctrl+S", width),
+                kit_button(&button_theme, "Save copy  -  Ctrl+S", width),
                 Act::Save,
             ));
         }
@@ -254,7 +254,7 @@ pub(super) fn draw(
                     ui.spawn((text_field(&button_theme, "", label, width, 12, TextFilter::Any), InspectorField(key)));
                 }
                 ui.spawn((kit_button(&button_theme, "Apply to selection", width), Act::ApplyGroup));
-                ui.spawn((kit_button(&button_theme, "Rotate all  ·  [ / ]", width), Act::Rotate));
+                ui.spawn((kit_button(&button_theme, "Rotate all  -  [ / ]", width), Act::Rotate));
             }
         } else if let Some(unit) = selected
             && let Some(content) = &content
@@ -264,7 +264,7 @@ pub(super) fn draw(
             }
             if super::editable(&content.0, unit.def) {
                 ui.spawn((
-                    kit_button(&button_theme, "Rotate  ·  [ / ]", width),
+                    kit_button(&button_theme, "Rotate  -  [ / ]", width),
                     Act::Rotate,
                 ));
                 if can_change_objects {
@@ -275,7 +275,7 @@ pub(super) fn draw(
         let hint = if can_change_objects {
             let team = editing.placement_team;
             let owner = if team == 0 { "Neutral".into() } else { format!("Team {team}") };
-            format!("{owner}  ·  Shift+Up / Down")
+            format!("{owner}  -  Shift+Up / Down")
         } else {
             "Move or rotate existing ships".into()
         };
@@ -298,7 +298,7 @@ pub(super) fn draw(
             return;
         }
         if !editing.directory.is_empty() {
-            ui.spawn((palette_row(&button_theme, "Back  ·  Tab", width), Act::Back));
+            ui.spawn((palette_row(&button_theme, "Back  -  Tab", width), Act::Back));
         }
         for (i, entry) in entries.iter().enumerate() {
             let label = match &entry.kind {
