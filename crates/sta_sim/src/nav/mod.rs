@@ -378,7 +378,7 @@ impl Cache {
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
     /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
     fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
-        let (start, gets_there) = grid.way_in(spec, p)?;
+        let start = grid.entry(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -386,13 +386,13 @@ impl Cache {
         }
         let g = grid.cell_of(t);
         if grid.component(g) == Some(component) {
-            return Some(Ends { start, goal: g, exact: gets_there });
+            return Some(Ends { start, goal: g, exact: true });
         }
         let goal = self.nearest(id, grid, component, t, start)?;
         // A goal just inside a solid's edge is reached by SIM-21's final
         // approach; only a goal two cells beyond is out of reach.
         let cell = Fixed::from_int(grid.spec.cell as i32);
-        Some(Ends { start, goal, exact: gets_there && within(grid.centre(goal, t.y), t, cell + cell) })
+        Some(Ends { start, goal, exact: within(grid.centre(goal, t.y), t, cell + cell) })
     }
 
     /// The grid a craft at `p` plans its way to `t` on: the plain one, or, where that one cannot
@@ -1462,8 +1462,10 @@ impl Sim {
             if settled && round.is_some() && spec_of(self, &obstacles, &black_holes, false, false).is_none() {
                 self.nav.turn = Turn::Never;
             }
-            let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal));
             let was_over = self.over_stations.contains(id);
+            // Its order gets it no nearer. One that only touches a solid for a moment gets clear by itself before.
+            let stands = was_over || self.watchdog.idle(id, t, self.clock) >= crate::watchdog::LEAVE_FILE;
+            let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal, stands));
             let mut among = &obstacles;
             let mut over = false;
             // How that look went, for a craft that then plans on another grid.
@@ -1478,7 +1480,7 @@ impl Sim {
                 if (on_grid != Some(false) || hung) && !over {
                     self.nav.looked = None;
                     let alone = spec_among(self, bodies, &black_holes, false);
-                    let walled = alone.as_ref().map_or(Some(false), |(spec, goal)| walled_in(&mut self.nav, spec, p, *goal, own));
+                    let walled = alone.as_ref().map_or(Some(false), |(spec, goal)| walled_in(&mut self.nav, spec, p, *goal, own, stands));
                     over = match walled {
                         Some(false) => false,
                         None => was_over,
@@ -1743,11 +1745,16 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
 }
 
 /// Whether a craft at `p` is shut in on the grid `spec` builds: `t` is out of reach of its region,
-/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell it gets to
-/// ([`Grid::way_in`]) or sits in a pocket, as a ship in the footprint of the yard that built it does: the grid does not tell whether it can leave.
-fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
+/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell or sits in a pocket, as a
+/// ship in the footprint of the yard that built it does: the grid does not tell whether it can leave. Nor does it for a
+/// craft that `stands` where it gets to no cell: the one it plans from lies behind a solid, as beyond a row of stations.
+fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, stands: bool) -> Option<bool> {
     let (id, grid) = cache.grid_for(spec);
-    let (start, region) = grid.region_of(spec, p)?;
+    if stands && grid.open_entry(spec, p).is_none() {
+        return None;
+    }
+    let start = grid.entry(spec, p)?;
+    let region = grid.component(start)?;
     (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
 }
 
@@ -1794,14 +1801,20 @@ fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
 /// `None` while the look for a narrow way is still to come. That look alone decides whether there is a way on the ground:
 /// one it does not find, as a long curve with hardly more room than the craft needs, counts as none, and the craft
 /// flies over. Better that than a craft that never gets out.
-/// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap.
-fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed) -> Option<bool> {
+/// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap. One that `stands`
+/// where it gets to no cell is judged by where the narrow ways take it.
+fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed, stands: bool) -> Option<bool> {
     if wedged(cache, spec, p, own) {
         return Some(true);
     }
     let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);
-    let at_large = |grid: &Grid| grid.region_of(spec, p).is_some_and(|(_, region)| grid.is_largest(region));
+    let at_large = |grid: &Grid| grid.entry(spec, p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
     let plain = cache.grid_for(spec).1;
+    if stands && plain.open_entry(spec, p).is_none() {
+        let Some((id, open)) = cache.opened_for(spec, &plain) else { return Some(true) };
+        let from = open.open_entry(spec, p).and_then(|start| Some((start, open.component(start)?)));
+        return Some(from.is_none_or(|(start, region)| !open.is_largest(region) && !reaches(cache, id, &open, start, region, t)));
+    }
     if at_large(&plain) || cache.grid_to(spec, p, t).2.is_some_and(|e| e.exact) {
         return Some(false);
     }

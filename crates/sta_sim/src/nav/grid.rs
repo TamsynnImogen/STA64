@@ -685,26 +685,13 @@ impl Grid {
     /// into a solid it stands at before any other. `None`: walled in. `spec` is the spec
     /// asked for: a cached grid may hold where creeping solids were.
     pub(crate) fn entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
-        self.way_in(spec, p).map(|(k, _)| k)
-    }
-
-    /// [`Grid::entry`], and whether the craft gets there. `false`: its last resort, a cell that lies behind a solid
-    /// for the craft, as one beyond a row of stations. A plan may start there; where the craft is, it does not tell.
-    pub(crate) fn way_in(&self, spec: &Spec, p: Vec3) -> Option<(u32, bool)> {
         let own = self.cell_of(p);
         if self.passable(own) {
-            return Some((own, true));
+            return Some(own);
         }
         let near = self.near(p);
         let open = near.iter().find(|&&(_, k)| spec.leg_passes(p, self.centre(k, p.y)));
-        open.or(near.first()).map(|&(_, k)| (k, open.is_some()))
-    }
-
-    /// The region the craft at `p` stands in: that of the cell it gets to ([`Grid::way_in`]).
-    pub(crate) fn region_of(&self, spec: &Spec, p: Vec3) -> Option<(u32, u32)> {
-        let (start, gets_there) = self.way_in(spec, p)?;
-        let region = self.component(start)?;
-        gets_there.then_some((start, region))
+        open.or(near.first()).map(|&(_, k)| k)
     }
 
     /// The free cell a craft at `p` gets out to, `None` when it hangs between solids: [`Grid::entry`] without its last
