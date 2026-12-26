@@ -522,7 +522,7 @@ fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_out() {
     const EDGE: i32 = 3000;
     for profile in PROFILES {
         for quarters in 0..4 {
-            let at = |x, z| { let (x, z) = (0..quarters).fold((x, z), |(x, z), _| (-z, x)); v(x, z) };
+            let at = |x: i32, z: i32| { let (x, z) = (0..quarters).fold((x, z), |(x, z), _| (-z, x)); v(x, z) };
             for (x, goal) in [80, 100].into_iter().flat_map(|x| [(320, EDGE - 58), (-190, EDGE - 58), (-2000, 2000), (0, 1000)].map(|goal| (x, goal))) {
                 let mut map = MapDef::empty();
                 // Craft are held a hundred inside the bounds.
