@@ -1,6 +1,6 @@
 # Where the class radius is still not used (fix/shield-pad-below-the-radius)
 
-The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. All lines: Armada II family, the original read from the executable, static, unless a line says otherwise.
+The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. All lines: Armada II family, the original read from the executable, static, unless a line says otherwise. Open uses recorded elsewhere: the death explosion and its ring (`later-save-screens-conversion-front-end-and-explosion-wave.md`), the shot director's framing and fire gap (`later-shot-director-cursor-table-menu-button-and-warp-switch.md`) and the craft's side of a contact with a station (`fix-path-station-shapes.md`).
 
 - [ ] The goal of a move onto a stopped object is taken off it by the model circles from the model origins (`avoid/goal.rs`); the original uses both class radii. Switch it together with the push between craft (`docs-craft-push-accepted-difference.md`), then delete the row in `docs/DIFFERENCES.md`.
 - [ ] A ship counts a point of its route as reached within its model circle plus a margin (`waypoint_radius`, `kinematics.rs` and `nav/mod.rs`); the original takes the class radius plus the same margin. `pathLeadDistance` hides most of it.
