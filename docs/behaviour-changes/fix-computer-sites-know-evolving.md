@@ -1,4 +1,4 @@
-# PR #0: Computer players leave a craft that is turning into a station at it
+# PR #2853: Computer players leave a craft that is turning into a station at it
 
 Evidence grade: not measured. The placement check is unchanged; the computer player now knows what it knows.
 
