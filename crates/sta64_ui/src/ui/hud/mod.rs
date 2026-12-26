@@ -361,6 +361,10 @@ pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Op
     feed.selected.clone_from(&selection.0);
     feed.content = content.map(|c| c.0.clone());
     feed.production = link.production().to_vec();
+    feed.weapon_waits.clear();
+    if let [unit] = selection.0[..] {
+        feed.weapon_waits.extend(link.weapon_waits(unit));
+    }
     if let Some(strings) = strings
         && (strings.is_changed() || feed.is_added())
     {
