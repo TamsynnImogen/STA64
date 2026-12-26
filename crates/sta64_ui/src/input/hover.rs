@@ -49,6 +49,7 @@ pub fn track(
     pointer: Option<Res<HudPointer>>,
     link: Option<Res<SimLink>>,
     menu_scene: Option<Res<MenuSceneOpen>>,
+    state: Option<Res<State<crate::app::AppState>>>,
     feed: Option<Res<HudFeed>>,
     time: Option<Res<Time<Real>>>,
     units: Targetable,
@@ -58,9 +59,11 @@ pub fn track(
 ) {
     let aim = aim.and_then(|a| a.0);
     let over_hud = pointer.is_some_and(|p| p.0);
+    // Behind the briefing the match is there already, but the pointer is on the loading screen.
+    let covered = menu_scene.is_some() || state.is_some_and(|s| *s.get() == crate::app::AppState::Loading);
     let rule = feed.as_deref().is_some_and(|f| follows_original_pick(f.content.as_deref()));
     let next = if rule {
-        match (can_track(aim, over_hud, menu_scene.is_some(), link.as_deref(), feed.as_deref()), aim, link.as_deref(), feed.as_deref()) {
+        match (can_track(aim, over_hud, covered, link.as_deref(), feed.as_deref()), aim, link.as_deref(), feed.as_deref()) {
             (true, Some(aim), Some(link), Some(feed)) => {
                 let unit_px = canvas_unit(aim.size);
                 let picked = pick(&candidates(&aim, link, feed, &rule_units), aim.cursor, unit_px);
@@ -74,7 +77,7 @@ pub fn track(
         }
     } else {
         *sticky = Sticky::default();
-        resolve(aim, over_hud, menu_scene.is_some(), link.as_deref(), feed.as_deref(), &units)
+        resolve(aim, over_hud, covered, link.as_deref(), feed.as_deref(), &units)
     };
     if hovered.0 != next {
         hovered.0 = next;
@@ -261,6 +264,18 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<HoveredUnit>().0, Some(EntityId(1)));
         assert_eq!(app.world().resource::<Selection>().0, [EntityId(99)]);
+    }
+
+    #[test]
+    fn nothing_is_hovered_behind_the_loading_screen() {
+        use crate::app::AppState;
+        for (state, hovered) in [(AppState::Loading, None), (AppState::InGame, Some(EntityId(1)))] {
+            let mut app = fixture_app(visible_world(UnitFlags::SELECTABLE));
+            root(&mut app, 1, Vec3::new(0.0, 0.0, -100.0));
+            app.insert_resource(State::new(state)).insert_resource(aim(Vec2::ZERO, Vec3::ZERO, Dir3::NEG_Z));
+            app.update();
+            assert_eq!(app.world().resource::<HoveredUnit>().0, hovered, "{state:?}");
+        }
     }
 
     #[test]

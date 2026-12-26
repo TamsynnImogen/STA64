@@ -69,8 +69,9 @@ fn report_counts_combat_and_production_and_exports_real_results() {
     let text = report.text();
     assert!(text.contains("45 gathered"));
     assert!(text.contains("Test sector"));
-    assert!(text.contains("2 active · 1 built · 0 lost"));
+    assert!(text.contains("2 active  -  1 built  -  0 lost"));
     for tab in Tab::ALL { assert!(text.contains(tab.title())); }
+    assert!(!text.contains('·'), "a picture in some sprite fonts: {text}");
 
     let before_load = WorldView { tick: 300, players: before.players.clone(), ..default() };
     let after_load = WorldView { tick: 301, players: before.players.clone(), ..default() };
@@ -417,6 +418,9 @@ fn the_classic_looks_place_tabs_and_player_buttons_from_the_layout() {
 #[test]
 fn native_and_the_remaster_look_keep_the_themed_dialog() {
     let mut app = open_with_look(Profile::Sta2Classic, crate::shared::ui_profile::UiProfile::Lcars);
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains(crate::ui::SEPARATOR)), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains('·')), "a picture in some sprite fonts: {texts:?}");
     let tab = node_of(&mut app, |a| matches!(a, Action::Tab(Tab::Economy)));
     assert_ne!(tab.position_type, PositionType::Absolute);
     // A profile without a log reads no layout at all.
