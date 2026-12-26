@@ -7,7 +7,6 @@ use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
 use super::super::{HudFeed, model::{HudTechState, tech_state}};
 use super::{StockLayout, node};
-use crate::ui::notices::Tooltip;
 use crate::render::gui_sprites::GuiImage;
 
 /// Consecutive weapon entries retain their one-based ODF labels, including after
@@ -170,16 +169,10 @@ pub(super) fn spawn(
         let mut image = GuiImage::new(format!("i_{stem}")).with_color(Color::srgb(0.0, 1.0, 0.0));
         // The native icon names this ordered fallback (read from the executable, static).
         image.names.push("systemicon_default".to_owned());
-        let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-        let mut tooltip = Tooltip::new(crate::shared::i18n::tooltip_key(tip));
-        // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
-        if let Some(verbose) = weapon.raw.str("verboseTooltip") {
-            tooltip = tooltip.verbose(crate::shared::i18n::tooltip_key(verbose));
-        }
         commands.spawn((
             node(icon_rect(display, size, position)),
             image,
-            tooltip,
+            super::effect_bar::weapon_tooltip(weapon),
             WeaponIcon {
                 slot,
                 backdrop,
@@ -256,6 +249,7 @@ pub(in crate::ui::hud) fn update_visibility(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::notices::{TipDelays, Tooltip};
     use crate::ui::hud::layout::R;
 
     #[test]
@@ -343,14 +337,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_weapon_icon_reads_only_the_weapon_classes_verbose_key() {
-        let db = cruiser_content(sta_content::Profile::Fo3, "weapon1 = fx_beam\nweapon1IconPos = 40 60\n");
+    /// The one weapon picture of a cruiser under `profile` whose beam weapon is the definition `odf`.
+    fn beam_icon_tooltip(profile: sta_content::Profile, odf: &str) -> Tooltip {
+        let db = cruiser_content(profile, "weapon1 = fx_beam\nweapon1IconPos = 40 60\n");
         let mut weapons = ContentDb::builder().profile(db.profile()).features(db.features().clone());
         for weapon in db.weapons() {
             let mut weapon = weapon.clone();
             if weapon.odf == "fx_beam" {
-                weapon.raw = std::sync::Arc::new(sta_odf::resolve("fx_beam", &mut |_| Some("tooltip = \"Lance\"\nverbose = \"Command text\"\n".to_owned())).unwrap());
+                weapon.raw = std::sync::Arc::new(sta_odf::resolve("fx_beam", &mut |_| Some(odf.to_owned())).unwrap());
             }
             weapons = weapons.weapon(weapon);
         }
@@ -359,7 +353,24 @@ mod tests {
         }
         let tips = spawned_icons(&weapons.build().unwrap());
         assert_eq!(tips.len(), 1);
-        assert_eq!(tips[0].verbose, None, "`verbose` belongs to command definitions; a weapon has no verbose text without `verboseTooltip`");
+        tips[0].clone()
+    }
+
+    #[test]
+    fn a_weapon_picture_shows_its_name_with_the_description_after_the_long_delay() {
+        let delays = TipDelays { short: 0.5, verbose: 3.0 };
+        let look = |key: &str| if key == "GUI_CP_TOOLTIP_SEPARATE" { "!".to_owned() } else { key.to_owned() };
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let tip = beam_icon_tooltip(profile, "tooltip = \"Lance\"\nverboseTooltip = \"A long beam\"\n");
+            assert_eq!(tip.stock_text_at(0.6, &delays, &look), None, "{profile:?}");
+            assert_eq!(tip.stock_text_at(3.1, &delays, &look).as_deref(), Some("Lance!\nA long beam"), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_weapon_icon_reads_only_the_weapon_classes_verbose_key() {
+        let tip = beam_icon_tooltip(sta_content::Profile::Fo3, "tooltip = \"Lance\"\nverbose = \"Command text\"\n");
+        assert_eq!(tip.verbose, None, "`verbose` belongs to command definitions; a weapon has no verbose text without `verboseTooltip`");
     }
 
     #[test]
