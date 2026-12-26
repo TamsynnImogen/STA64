@@ -4,4 +4,5 @@ code = ["crates/sta64_render/src/render/model_scene.rs"]
 
 [support]
 status = "yes"
+note = "Inferred for Armada I."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,4 +6,4 @@ code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/sr
 status = "no"
 note = "STA64 tints them like any other mesh."
 ignored = ["A1"]
-verified = { A2 = "bench", Roots = "bench" }
+verified = { A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

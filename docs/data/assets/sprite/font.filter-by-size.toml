@@ -1,5 +1,5 @@
 feature = "sprite.font.filter-by-size"
-what = "A font in its exact size is not filtered, a scaled one is"
+what = "A font in its exact size is not filtered and a scaled one is; in Roots the other way round"
 code = ["crates/sta64_render/src/render/stock_font.rs", "crates/sta64_render/src/render/sprite_font.rs"]
 
 [support]

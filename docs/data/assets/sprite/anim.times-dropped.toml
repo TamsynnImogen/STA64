@@ -4,5 +4,5 @@ code = ["crates/a2fmt/src/spr.rs", "crates/sta_assets/src/spr_anim.rs"]
 
 [support]
 status = "yes"
-note = "STA64 keeps long gaps also for offsets, where the original drops them; no installed animation differs."
+note = "STA64 keeps long gaps also for offsets, where the original drops them; no installed animation differs. Inferred for Armada I."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

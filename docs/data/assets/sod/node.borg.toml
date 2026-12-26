@@ -1,7 +1,8 @@
 feature = "sod.node.borg"
 what = "Parts shown only on an assimilated craft"
-code = ["crates/sta64_render/src/render/model_scene.rs"]
+code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/units.rs"]
 
 [support]
-status = "yes"
+status = "no"
+note = "Never drawn in a match, which has no assimilated look yet; only the model viewer can show them."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
