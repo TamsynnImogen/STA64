@@ -4,6 +4,6 @@ code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
 status = "partial"
-note = "Within one mod or game folder. Across them STA64 takes the nearer one, where a DDS of the base game wins over a TGA of the mod (measured in Roots). STA64 also reads DDS in Armada I and II, which do not. The order in Fleet Operations 3 was not followed to the end."
+note = "Within one mod or game folder. Across them STA64 takes the nearer one, where a DDS of the base game wins over a TGA of the mod (measured in Roots). STA64 also reads DDS in Armada I and II, which do not. The order across folders is not known for Fleet Operations 3 and 4, nor within one for Fleet Operations 3."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO4 = "exe", Roots = "bench" }

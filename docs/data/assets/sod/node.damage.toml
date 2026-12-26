@@ -1,7 +1,8 @@
 feature = "sod.node.damage"
-what = "What hangs directly under the damage node is always shown on a craft and left out on other objects"
+what = "What hangs directly under the damage node is always shown on a craft and left out where the model stands for something else, such as a disguise"
 code = ["crates/sta64_render/src/render/units.rs", "crates/sta64_render/src/render/model_scene.rs"]
 
 [support]
-status = "yes"
+status = "partial"
+note = "Right on ships and stations. A disguise shows it too."
 verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

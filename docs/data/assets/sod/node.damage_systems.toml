@@ -1,5 +1,5 @@
 feature = "sod.node.damage_systems"
-what = "Damage pictures of each ship system, shown while the system is off"
+what = "Damage pictures of each ship system, shown while the system is off; on a derelict all systems are off"
 code = ["crates/sta64_render/src/render/units.rs"]
 
 [support]
