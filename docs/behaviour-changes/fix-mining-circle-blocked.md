@@ -1,4 +1,4 @@
-# PR #0: Freighters and visiting traders do not stop for ever at a station in their way
+# PR #2831: Freighters and visiting traders do not stop for ever at a station in their way
 
 A loaded freighter circles its moon until its dock lies on the outer side (Armada II family; read from the executable, static). The routine does not look at stations; ships of the original slide over them. Flying straight to the dock when a station stands in the way is STA64's own rule. Not measured.
 
