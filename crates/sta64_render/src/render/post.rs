@@ -128,7 +128,10 @@ impl Plugin for PostFxPlugin {
         if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<AutoExposurePlugin>() {
             app.add_plugins(AutoExposurePlugin);
         }
-        app.insert_resource(self.initial.clone()).add_systems(Update, (cycle_preset, apply.after_weak(crate::render::profile::ProfileKey)).chain());
+        app.insert_resource(self.initial.clone()).add_systems(
+            Update,
+            (cycle_preset, (apply, apply_background_look).after_weak(crate::render::profile::ProfileKey)).chain(),
+        );
     }
 }
 
@@ -145,6 +148,33 @@ fn cycle_preset(keys: crate::shared::keys::FunctionKeys, mut fx: ResMut<PostFx>)
 #[derive(Component)]
 struct BackgroundLook(Tonemapping, DebandDither);
 
+fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: Option<&crate::render::profile::ProfileEffects>) -> bool {
+    use crate::render::profile::{Effect, RenderProfile};
+    matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, Effect::Post) == RenderProfile::Stock)
+}
+
+fn apply_background_look(
+    mut commands: Commands,
+    profile: Option<Res<crate::render::profile::RenderProfile>>,
+    effects: Option<Res<crate::render::profile::ProfileEffects>>,
+    sky: Query<(Entity, &Tonemapping, &DebandDither, Option<&BackgroundLook>), (With<BackgroundCamera>, Without<StillCamera>)>,
+) {
+    let stock = stock_post(profile.as_deref(), effects.as_deref());
+    for (entity, tone, dither, previous) in &sky {
+        // The sky and additive stars are drawn by their own camera. Use the same Stock colour transform
+        // on this pass so unlit background texels keep their authored display colour.
+        match (stock, previous) {
+            (true, None) => {
+                commands.entity(entity).try_insert((BackgroundLook(*tone, *dither), Tonemapping::None, DebandDither::Disabled));
+            }
+            (false, Some(previous)) => {
+                commands.entity(entity).try_insert((previous.0, previous.1)).try_remove::<BackgroundLook>();
+            }
+            _ => {}
+        }
+    }
+}
+
 type NotBackground = (With<Camera3d>, Without<BackgroundCamera>, Without<StillCamera>);
 
 /// Put the settings on the cameras: when they change, and on new cameras.
@@ -157,31 +187,17 @@ pub fn apply(
     mut commands: Commands,
     fx: Res<PostFx>,
     cams: Query<(Entity, Has<crate::shared::camera::ActionCamera>), NotBackground>,
-    added: Query<Entity, (Added<Camera3d>, Without<StillCamera>)>,
-    sky: Query<(Entity, &Tonemapping, &DebandDither, Option<&BackgroundLook>), (With<BackgroundCamera>, Without<StillCamera>)>,
+    added: Query<Entity, (Added<Camera3d>, NotBackground)>,
     marked: Query<(), With<PostFxMsaa>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     quality: Option<Res<crate::render::quality::RenderQuality>>,
 ) {
     // Stock (RND-24): the original draws with no tonemapper unless one is asked for.
-    let stock = matches!((profile.as_deref(), effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Post) == crate::render::profile::RenderProfile::Stock);
+    let stock = stock_post(profile.as_deref(), effects.as_deref());
     let stock_changed = profile.as_ref().is_some_and(|p| p.is_changed()) || effects.as_ref().is_some_and(|e| e.is_changed());
     if !fx.is_changed() && added.is_empty() && !stock_changed {
         return;
-    }
-    for (entity, tone, dither, previous) in &sky {
-        // The sky and additive stars are drawn by their own camera. Dithering a dark
-        // texel on each overlapping star quad lifts the sky even if the main view is unlit.
-        match (stock, previous) {
-            (true, None) => {
-                commands.entity(entity).try_insert((BackgroundLook(*tone, *dither), Tonemapping::None, DebandDither::Disabled));
-            }
-            (false, Some(previous)) => {
-                commands.entity(entity).try_insert((previous.0, previous.1)).try_remove::<BackgroundLook>();
-            }
-            _ => {}
-        }
     }
     for (e, action) in &cams {
         let mut cam = commands.entity(e);
@@ -269,7 +285,7 @@ mod tests {
                 .add_plugins(PostFxPlugin { initial: PostFx::default() });
             let main = app.world_mut().spawn(Camera3d::default()).id();
             let scene = app.world_mut().spawn((Camera3d::default(), Msaa::Off, crate::shared::camera::ActionCamera)).id();
-            let sky = app.world_mut().spawn((Camera3d::default(), Msaa::Off, BackgroundCamera, crate::render::action_camera::ActionSky)).id();
+            let sky = app.world_mut().spawn((Camera3d::default(), Msaa::Off, Tonemapping::default(), DebandDither::Disabled, BackgroundCamera, crate::render::action_camera::ActionSky)).id();
             let sky_before = app.world().get::<Tonemapping>(sky).cloned();
             app.update();
             app.world_mut().insert_resource(PostFx { bloom: true, auto_exposure: true, aa: Aa::Smaa, vignette: true, ..default() });
