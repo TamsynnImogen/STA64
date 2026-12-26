@@ -85,6 +85,15 @@ impl CannonProgress {
             && self.reset_at.is_some() == (cycle.ready_idle_reset > 0))
     }
 
+    /// The numbered delay the last shot took (a cannon that has not fired has no progress). Where the cycle repeats
+    /// from a later delay, its first pass up to there is taken for a later one: the place alone does not tell them
+    /// apart.
+    fn last_delay(&self, cycle: &sta_content::def::CannonCycleDef) -> u64 {
+        let next = self.next as usize;
+        let last = if next == cycle.repeat_at { cycle.delays.len() } else { next }.saturating_sub(1);
+        cycle.delays[last]
+    }
+
     pub(super) fn shot(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
         reload_delay(self.next_delay(tick, cycle), jitter, factor, rng)
     }
@@ -101,6 +110,23 @@ impl CannonProgress {
         delay
     }
 }
+
+/// One mounted weapon that waits before its next shot ([`crate::Sim::weapon_waits`]). Worked out from the weapon
+/// timers for the picture on screen; nothing in the sim reads it and nothing of it is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponWait {
+    pub unit: EntityId,
+    /// The weapon's hardpoint.
+    pub mount: u8,
+    /// Ticks until it may fire again.
+    pub left: Tick,
+    /// The ticks the Fleet Operations hooks measure `left` against: the class's `shotDelay`, which a slowed reload can
+    /// exceed; for their own cannon class the wait its last shot set, never less than `left` (read from the hooks, static).
+    pub whole: Tick,
+}
+
+/// The hooks' own cannon class, which keeps the wait its last shot set (lookup name; read from the hooks, static).
+const WAIT_KEEPING_CLASS: &str = "cannonimp";
 
 #[cfg(test)]
 #[test]
@@ -164,6 +190,39 @@ impl Weapons {
         let reloads = self.mounts.iter_mut().flat_map(|(id, mounts)| mounts.iter_mut().map(move |m| (id, &mut m.ready)));
         let cycles = self.cannon_cycles.iter_mut().filter_map(|(&(id, _), cycle)| Some((id, cycle.reset_at.as_mut()?)));
         reloads.chain(cycles).chain(self.pd.waits())
+    }
+
+    /// The weapons that wait before their next shot, by unit and hardpoint ([`WeaponWait`]).
+    pub(crate) fn wait_rows(&self, tick: u64, db: &ContentDb, units: &Entities) -> Vec<WeaponWait> {
+        let mut rows = Vec::new();
+        for (id, mounts) in self.mounts.iter() {
+            let Some(def) = units.get(id).and_then(|unit| db.unit(unit.def)) else { continue };
+            for (i, (mount, hardpoint)) in mounts.iter().zip(&def.hardpoints).enumerate() {
+                let left = mount.ready.saturating_sub(tick);
+                let (Ok(index), Some(w)) = (u8::try_from(i), db.weapon(hardpoint.weapon.key)) else { continue };
+                if left == 0 {
+                    continue;
+                }
+                let whole = if w.launcher_in(&[WAIT_KEEPING_CLASS]) {
+                    let delay = fleet_ops_cycle(db, w).map_or(w.refire, |cycle| {
+                        self.cannon_cycles.get(&(id, index)).map_or(cycle.delays[0], |progress| progress.last_delay(cycle))
+                    });
+                    scaled(delay, self.crew_factor(db, w, id)).max(left)
+                } else {
+                    w.refire
+                };
+                rows.push(WeaponWait { unit: id, mount: index, left, whole });
+            }
+        }
+        rows
+    }
+
+    /// How many times as long the weapon `w` of `id` reloads for the state of its crew.
+    pub(super) fn crew_factor(&self, db: &ContentDb, w: &sta_content::WeaponDef, id: EntityId) -> Fixed {
+        if !db.weapon_features(w).crew_weapon_delay || w.base.crew_affects_weapon_delay == Some(false) {
+            return Fixed::ONE;
+        }
+        self.crew_delay.binary_search_by_key(&id, |r| r.0).map_or(Fixed::ONE, |i| self.crew_delay[i].1)
     }
 
     /// Is a projectile `id` fired still in flight?

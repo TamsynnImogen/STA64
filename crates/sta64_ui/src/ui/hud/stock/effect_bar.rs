@@ -186,6 +186,16 @@ fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
     }
 }
 
+/// The tooltip of a weapon's icon, on the effect bar and on the systems picture: the class's `tooltip`, else its
+/// `wpnName`, joined with its `verboseTooltip` (the three Fleet Operations hooks, read from the hooks, static). A
+/// class with neither name shows its file name, so that the icon is never nameless (STA64's own rule).
+/// STA64 looks both names up in the string table; the hooks take a `wpnName` as authored, which differs only where it
+/// equals a table key.
+pub(super) fn weapon_tooltip(weapon: &sta_content::WeaponDef) -> Tooltip {
+    let authored = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
+    icon_tooltip(authored("tooltip").or_else(|| authored("wpnName")).unwrap_or(&weapon.odf), authored("verboseTooltip"))
+}
+
 /// The sprite names and the tooltip of an icon.
 fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
     match icon.kind {
@@ -194,9 +204,7 @@ fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
         BarKind::Weapon(key) => {
             let Some(weapon) = db.weapon(key) else { return (vec![WEAPON_SPRITE_FALLBACK.to_owned()], Tooltip::new(String::new())) };
             let stem = super::weapon_icons::weapon_stem(&weapon.odf);
-            let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-            let tooltip = icon_tooltip(tip, weapon.raw.str("verboseTooltip"));
-            (vec![format!("{WEAPON_SPRITE_PREFIX}{stem}"), WEAPON_SPRITE_FALLBACK.to_owned()], tooltip)
+            (vec![format!("{WEAPON_SPRITE_PREFIX}{stem}"), WEAPON_SPRITE_FALLBACK.to_owned()], weapon_tooltip(weapon))
         }
     }
 }
@@ -410,6 +418,22 @@ mod tests {
         let plain = icon_tooltip("TITLE", None);
         assert_eq!(plain.stock_text_at(0.6, &delays, &look), None, "no short tooltip");
         assert_eq!(plain.stock_text_at(3.1, &delays, &look).as_deref(), Some("Title"));
+    }
+
+    #[test]
+    fn a_weapon_without_a_tooltip_is_named_by_its_wpn_name() {
+        let named = |odf: &str| {
+            let fake = sta_content::fake::db();
+            let mut weapon = fake.weapons().find(|w| w.odf == "fx_beam").unwrap().clone();
+            weapon.raw = Arc::new(sta_odf::resolve("fx_beam", &mut |_| Some(odf.to_owned())).unwrap());
+            let tip = weapon_tooltip(&weapon);
+            (tip.short, tip.verbose)
+        };
+        let bare = |key: &str| crate::shared::i18n::tooltip_key(key).to_string();
+        assert_eq!(named("tooltip = \"Lance\"\nwpnName = \"Beam\"\nverboseTooltip = \"Long\"\n"), (bare("Lance"), Some(bare("Long"))));
+        assert_eq!(named("wpnName = \"Beam\"\nverboseTooltip = \"Long\"\n"), (bare("Beam"), Some(bare("Long"))));
+        assert_eq!(named("tooltip = \"\"\nwpnName = \"Beam\"\n"), (bare("Beam"), None));
+        assert_eq!(named("classLabel = \"cannon\"\n"), (bare("fx_beam"), None));
     }
 
     #[test]

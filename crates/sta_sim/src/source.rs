@@ -120,6 +120,11 @@ pub trait WorldSource: Send {
     fn system_view(&self) -> Vec<crate::combat::damage::SystemView> {
         Vec::new()
     }
+    /// The weapons that wait before their next shot, ascending by unit and hardpoint
+    /// ([`Sim::weapon_waits`](crate::Sim::weapon_waits)). Stateless sources return no rows.
+    fn weapon_waits(&self) -> Vec<crate::combat::weapons::WeaponWait> {
+        Vec::new()
+    }
     /// Current impulse speed limit for each craft, ascending entity ID.
     /// Live sources include ship upgrades; view-only sources can omit it.
     fn impulse_caps(&self) -> Vec<(crate::EntityId, crate::Fixed)> {
