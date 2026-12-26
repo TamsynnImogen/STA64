@@ -365,6 +365,10 @@ fn text_object(out: &mut String, o: &MapObject) {
     for (name, v) in TRANSFORM.iter().zip(o.transform) {
         out.push_str(&format!("  {name} [1] =\r\n{v}\r\n"));
     }
+    // This crate does not know classes: another class's handle gets the name too, and nothing reads it.
+    if let Some(handle) = o.a2_class_handle {
+        out.push_str(&format!("{} [1] =\r\n{handle}\r\n", crate::PLANET_HANDLE));
+    }
 }
 
 fn text(map: &Map) -> Result<String, WriteError> {
@@ -664,12 +668,15 @@ mod tests {
     /// no handle.
     #[test]
     fn a_class_handle_round_trips() {
-        let mut m = sample(true);
-        m.objects[1].a2_class_handle = Some(i32::MIN + 7);
-        let bytes = write(&m).unwrap();
-        assert_eq!(crate::parse(&bytes).unwrap(), m);
-        m.objects[1].a2_class_handle = Some(7);
-        assert_eq!(crate::parse(&write(&m).unwrap()).unwrap().objects[1].a2_class_handle, None);
+        for binary in [true, false] {
+            let mut m = sample(binary);
+            // On the first object: a text field must not run into the next one.
+            m.objects[0].a2_class_handle = Some(i32::MIN + 7);
+            let bytes = write(&m).unwrap();
+            assert_eq!(crate::parse(&bytes).unwrap(), m, "binary {binary}");
+            m.objects[0].a2_class_handle = Some(7);
+            assert_eq!(crate::parse(&write(&m).unwrap()).unwrap().objects[0].a2_class_handle, None, "binary {binary}");
+        }
     }
 
     #[test]

@@ -78,9 +78,10 @@ pub struct MapObject {
     /// Pointer records in an Armada II binary object. The first pointer
     /// after the transform is class-specific.
     pub a2_references: Option<A2ObjectReferences>,
-    /// Armada II binary maps: the object handle that opens the class data after the transform. For an
-    /// orbital station it is the [`entity_id`](Self::entity_id) of its planet; what it means for another
-    /// class is not established. `None` where the first record there is no handle.
+    /// Armada II: the object handle that opens the class data after the transform. For an orbital station
+    /// it is the [`entity_id`](Self::entity_id) of its planet; what it means for another class is not
+    /// established. `None` where the first record there is no handle. A text map names the field, so only
+    /// a station's planet is read from one.
     pub a2_class_handle: Option<i32>,
 }
 
@@ -679,6 +680,10 @@ fn vec3_at(lines: &[&str], i: usize) -> Option<[f32; 3]> {
     Some([v.next()?, v.next()?, v.next()?])
 }
 
+/// The field of a text map that holds [`MapObject::a2_class_handle`], for an orbital station only (read from the
+/// executable, static).
+const PLANET_HANDLE: &str = "planetHandle";
+
 fn parse_text(text: &str) -> Map {
     let fs = fields(text);
     let mut m = Map::default();
@@ -798,7 +803,7 @@ fn parse_text(text: &str) -> Map {
             },
             a1_state: None,
             a2_references: None,
-            a2_class_handle: None,
+            a2_class_handle: get(PLANET_HANDLE).and_then(|v| v.parse().ok()).filter(|&h| h < 0),
         });
     }
     m.paths = paths::from_fields(&fs);
