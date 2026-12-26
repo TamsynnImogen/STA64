@@ -114,11 +114,10 @@ fn a_picture_is_painted_once_per_look() {
     assert_eq!((pixel(0, 1), pixel(3, 1)), ([255, 0, 0, 255], [51, 51, 51, 255]), "red on the left, repaired on the right");
 }
 
-/// The art loads through the real path from an authored numbered table: icon `i` takes entry `i`, five distinct pictures.
-#[test]
-fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
+/// An install with a numbered table of five 8 by 8 icons, icon `i` in the grey `grey(i)`. The caller removes the folder.
+pub(in super::super) fn authored_icons(name: &str, grey: impl Fn(usize) -> u8) -> (std::path::PathBuf, sta_vfs::Vfs) {
     use std::fs;
-    let root = std::env::temp_dir().join(format!("sta64-system-art-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("sta64-system-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let data = root.join("Data");
     fs::create_dir_all(data.join("sprites")).unwrap();
@@ -133,12 +132,18 @@ fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
     tga[12] = 40;
     tga[14] = 8;
     tga[16] = 24;
-    // Each icon in a grey of its own.
     for i in 0..(40 * 8) {
-        tga.extend_from_slice(&[(i % 40 / 8 * 40) as u8; 3]);
+        tga.extend_from_slice(&[grey(i % 40 / 8); 3]);
     }
     fs::write(data.join("textures/rgb/icons.tga"), tga).unwrap();
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+    (root, vfs)
+}
+
+/// The art loads through the real path from an authored numbered table: icon `i` takes entry `i`, five distinct pictures.
+#[test]
+fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
+    let (root, vfs) = authored_icons("art", |i| i as u8 * 40);
     let mut app = App::new();
     app.add_plugins(MinimalPlugins).init_resource::<SystemArt>().insert_resource(UiProfile::Armada2).insert_resource(Mounted(vfs)).add_systems(Update, load_art);
     for look in [UiProfile::Armada2, UiProfile::FleetOps] {
@@ -153,7 +158,7 @@ fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
     app.insert_resource(UiProfile::Armada1);
     app.update();
     assert!(app.world().resource::<SystemArt>().faces.iter().all(Option::is_none));
-    let _ = fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Install-gated (`STA64_TEST_A2_STOCK_INSTALL`, read at run time): the install's global sprite table has an entry for

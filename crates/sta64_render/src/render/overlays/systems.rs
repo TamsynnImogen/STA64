@@ -339,4 +339,4 @@ pub(super) fn sync_icons(
 
 #[cfg(test)]
 #[path = "systems_tests.rs"]
-mod tests;
+pub(super) mod tests;
