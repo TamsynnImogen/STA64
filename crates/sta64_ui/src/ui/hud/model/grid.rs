@@ -120,7 +120,7 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     }
     if caps.move_order {
         out.push(button(2, &tr("Move"), Act::Target(TargetMode::Move), &tooltip_key("Move")));
-        if !feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+        if feed.profile().is_none_or(commands::rules::has_formations_menu) {
             out.push(button(7, &tr("Formations"), Act::OpenFormations, &tooltip_key("Choose formation")));
         }
     }
@@ -181,7 +181,7 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
 
 /// The formations page: the formations the content defines, else the three built-in ones.
 fn formations_page(feed: &HudFeed, capacity: usize) -> Vec<Button> {
-    if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+    if feed.profile().is_some_and(|profile| !commands::rules::has_formations_menu(profile)) {
         return vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back"))];
     }
     if let Some(db) = feed.content.as_deref().filter(|db| !db.formations().is_empty()) {

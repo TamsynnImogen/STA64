@@ -66,6 +66,42 @@ impl MergedLists {
     }
 }
 
+/// How the transport command is offered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TransportCommand {
+    /// Armada I's rail. A target out of range is refused at the pick, and pressing the button again stops the
+    /// transports (measured on the original). A hero has a transport of its own (read from the executable, static).
+    /// Any crew aboard may aim, and copies made by Gemini neither send nor receive (evidence not recorded).
+    Rail,
+    /// A button of the command palette, for ships whose definition sets `transporter`. `without_flag`: whether an
+    /// original file that leaves the key out offers it too (the engine's default is off; read from the executable,
+    /// static).
+    Palette { without_flag: bool },
+}
+
+impl TransportCommand {
+    pub(crate) fn of(profile: Profile) -> &'static TransportCommand {
+        match profile {
+            Sta1Classic => &TransportCommand::Rail,
+            Native => &TransportCommand::Palette { without_flag: true },
+            Sta2Classic | Fo3 | FleetOps4 | Fo4 => &TransportCommand::Palette { without_flag: false },
+        }
+    }
+
+    /// Whether the game `feed` shows has the rail button; not without content.
+    pub(crate) fn is_rail(feed: &HudFeed) -> bool {
+        feed.profile().is_some_and(|profile| *TransportCommand::of(profile) == TransportCommand::Rail)
+    }
+}
+
+/// Whether the game has a formations menu. Armada I's commands have none; Native's is our own choice.
+pub(crate) fn has_formations_menu(profile: Profile) -> bool {
+    match profile {
+        Sta1Classic => false,
+        Native | Sta2Classic | Fo3 | FleetOps4 | Fo4 => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +118,18 @@ mod tests {
         for profile in Profile::ALL {
             let lists = expected(profile).map(|(ship_places, palette_places, same_slot, tree, lit)| MergedLists { ship_places, palette_places, same_slot, tree, lit });
             assert_eq!(MergedLists::of(profile), lists.as_ref(), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn each_game_gets_its_transport_command_and_formations_menu() {
+        for profile in Profile::ALL {
+            let expected = match profile {
+                Native => (TransportCommand::Palette { without_flag: true }, true),
+                Sta1Classic => (TransportCommand::Rail, false),
+                Sta2Classic | Fo3 | FleetOps4 | Fo4 => (TransportCommand::Palette { without_flag: false }, true),
+            };
+            assert_eq!((TransportCommand::of(profile), has_formations_menu(profile)), (&expected.0, expected.1), "{profile:?}");
         }
     }
 }
