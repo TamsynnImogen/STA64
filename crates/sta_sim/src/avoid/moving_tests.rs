@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
+use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Profile, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::{Craft, MovingField, Way, judge};
@@ -129,6 +129,30 @@ fn a_craft_crossing_a_dense_moving_belt_passes_behind_it_and_arrives() {
     assert!(x < tail, "crossed at {x:?}, not behind the last field at {tail:?}");
     let end = s.unit(ship).unwrap().pos;
     assert!(gap(end, goal) < 1.0, "ended at {end:?}");
+}
+
+/// Armada II family: a craft lifted over another keeps the height of the straight way while it passes
+/// behind a moving field, instead of dropping to the far goal's height at the near point it aims for.
+#[test]
+fn a_lifted_craft_passes_behind_a_moving_field_on_the_straight_way_in_height() {
+    let xs = [-1150, -850, -550, -250];
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let map = Arc::new(belt_map(0, 60, 220, &xs, Vec::new()));
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map, content: content_in(Profile::Sta2Classic), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut s, Vec3 { y: Fixed::from_int(100), ..v(0, -1500) });
+    go(&mut s, &[ship], v(0, 8500));
+    let mut aside = 0.0f64;
+    for _ in 0..2400 {
+        s.step(&[]);
+        let at = s.unit(ship).unwrap().pos.to_f32().map(f64::from);
+        if at[2] > 200.0 {
+            break;
+        }
+        aside = aside.max(at[0].abs());
+        let line = 100.0 * (1.0 - (at[2] + 1500.0) / 10_000.0);
+        assert!((at[1] - line).abs() < 10.0, "at {at:?}, the straight way is at {line}");
+    }
+    assert!(s.unit(ship).unwrap().pos.z > Fixed::ZERO && aside > 100.0, "it passes behind the belt: {aside}");
 }
 
 #[test]
@@ -269,10 +293,10 @@ fn a_craft_crosses_two_belts_moving_opposite_ways() {
     assert!(worst < TOUCH, "touched a field ({worst})");
 }
 
-/// [`content`] in the Armada I profile.
-fn armada_one() -> Arc<ContentDb> {
+/// [`content`] in another profile.
+fn content_in(profile: Profile) -> Arc<ContentDb> {
     let base = content();
-    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(sta_content::Profile::Sta1Classic.features());
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for w in base.weapons() {
         b = b.weapon(w.clone());
     }
@@ -285,7 +309,7 @@ fn armada_one() -> Arc<ContentDb> {
 /// Two cruisers sent across in formation on `map` under Armada I rules.
 fn formation(map: MapDef, from: [Vec3; 2], to: Vec3) -> (Sim, [EntityId; 2]) {
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
-    let db = armada_one();
+    let db = content_in(Profile::Sta1Classic);
     let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: db.clone(), players: vec![seat], options: GameOptions::default() });
     let key = db.key("fx_cruiser").unwrap();
     let ids = from.map(|at| s.spawn_def(key, PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap());
@@ -528,7 +552,7 @@ fn a_real_meeting_passes_behind_where_the_field_will_be() {
 fn a1_flight(map: MapDef, from: Vec3, to: Vec3, clear: f64, n: usize, radius: i32) -> (f64, Option<u32>, f64, bool) {
     let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
-    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one(), players: vec![seat], options: GameOptions::default() });
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: content_in(Profile::Sta1Classic), players: vec![seat], options: GameOptions::default() });
     let ship = put(&mut s, from);
     go(&mut s, &[ship], to);
     let (dx, dz) = ((to.x - from.x).to_f32() as f64, (to.z - from.z).to_f32() as f64);
@@ -649,7 +673,7 @@ fn an_armada_one_craft_crossing_ahead_of_a_belts_head_keeps_to_that_side() {
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
     let xs = [-1150, -850, -550, -250];
     let map = belt_map(0, 60, 220, &xs, Vec::new());
-    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one(), players: vec![seat], options: GameOptions::default() });
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: content_in(Profile::Sta1Classic), players: vec![seat], options: GameOptions::default() });
     let (from, to) = (v(650, -1500), v(650, 1500));
     let ship = put(&mut s, from);
     go(&mut s, &[ship], to);
@@ -790,7 +814,7 @@ fn a_way_round_wraps_only_the_fields_it_crosses() {
 
 /// Armada I content whose cruiser flies impulse 20 and warp 100, warping on legs over `nearest`.
 fn armada_one_warp(nearest: i32) -> Arc<ContentDb> {
-    let base = armada_one();
+    let base = content_in(Profile::Sta1Classic);
     let mut b = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(sta_content::Profile::Sta1Classic.features());
     for w in base.weapons() {
         b = b.weapon(w.clone());
