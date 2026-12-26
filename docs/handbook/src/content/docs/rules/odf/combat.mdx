@@ -537,9 +537,15 @@ and a craft without `rangeScan`, takes the class's built-in value, as the
 originals do; Native reads an absent key as zero. Write the keys out to be sure
 of the value.
 
-In Fleet Operations 4.0 and Roots only a `cannonimp` cannon and a point defence
-weapon reload by numbered delays (`shotDelay0` and on). Any other weapon that has
-them but no plain `shotDelay` reloads every second.
+In Fleet Operations 3.x, 4.0 and Roots only a `cannonimp` cannon and a point
+defence weapon reload by numbered delays (`shotDelay0` and on). Any other weapon
+that has them but no plain `shotDelay` reloads every second. A cannon waits
+`shotDelay0` after its first volley, `shotDelay1` after the second and so on; the
+list ends at the first missing number. After the last delay it goes on at the
+number `saveFireCyclePoint` gives (0 when left out), and once it has been ready
+for `shotCycleResetTime` seconds without firing it begins again at `shotDelay0`
+(left out: never). The first volley of a new ship comes after a random share of
+the plain `shotDelay`, one second when that is left out.
 
 ## Shots that cost special energy
 
@@ -598,8 +604,7 @@ Range and arc are tested once for the weapon, from the ship's centre.
   get a second one.
 - A given `cannonimp` with target keys of its own (`usePrimaryTarget = 0`,
   `baseTargets` and the rest) looks for its targets like a built-in one, and one
-  with numbered `shotDelay#` keys runs through them in Fleet Operations 4.0 and
-  Roots. Crew and upgrades change its reload as they do a built-in weapon's.
+  with numbered `shotDelay#` keys runs through them. Crew and upgrades change its reload as they do a built-in weapon's.
   `targetLoop` does nothing on a given cannon in STA64 yet.
 - A given `areacannon` or `areamissile` without `special` goes off by itself
   around the ship, by its `hitCondition` and `maxTargets`, each time its reload

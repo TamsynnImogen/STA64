@@ -1314,7 +1314,7 @@ mod tests {
     /// A longer grant keeps the weapon's place in its delay cycle, and a new one begins at the first delay.
     #[test]
     fn a_granted_cannons_cycle_lasts_as_long_as_its_grant() {
-        for profile in [Profile::FleetOps4, Profile::Fo4] {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let mut uni = rule(1, &[(9, 1.0, 2.0)]);
             uni.extra_weapon = Some("fixture_extra".into());
             uni.extra_timer_reset = false;

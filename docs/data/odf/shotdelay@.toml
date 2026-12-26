@@ -7,6 +7,6 @@ purpose = "Indexed reload delays forming a repeating shot cycle; plain shotDelay
 
 [support]
 status = { A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Fleet Operations hooks read numbered cannon delays. Evolution and Roots cycle, 3.x uses the first delay. In Evolution and Roots a weapon of another class ignores them. The native point defence extension also supports contiguous shotDelay0 through shotDelay63 on Armada II family data. Invalid cycles revert to the plain delay. In Evolution and Roots the first shot never comes from a numbered delay (initialShotDelayModifier). The cannon timer of the Roots hook was read (static) and matches; no bench comparison."
+note = "The cannon class (cannonimp) of every Fleet Operations hook runs through its numbered delays. A weapon of another class ignores them there. The native point defence extension also supports contiguous shotDelay0 through shotDelay63 on Armada II family data. Invalid cycles revert to the plain delay. The first shot never comes from a numbered delay but from shotDelay (Evolution and Roots: times initialShotDelayModifier). The cannon timer of all three hooks was read (static) and matches; measured in Roots alone."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -144,11 +144,11 @@ fn a_reorder_takes_effect_at_the_next_shot_without_resetting_the_timer() {
 }
 
 /// A cannon with numbered delays takes its first wait from `shotDelay`, never from the first numbered one, in the
-/// two hooks that run the cycle; Native starts the cycle at once.
+/// hooks; Native starts the cycle at once.
 #[test]
 fn a_numbered_cannons_first_wait_comes_from_shot_delay() {
     use sta_content::{DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
-    for (profile, want) in [(Profile::FleetOps4, 5), (Profile::Fo4, 5), (Profile::Native, 7)] {
+    for (profile, want) in [(Profile::Fo3, 5), (Profile::FleetOps4, 5), (Profile::Fo4, 5), (Profile::Native, 7)] {
         let mut features = profile.features();
         features.weapon_shot_timing = true;
         let mut gun = WeaponDef::new("fx_numbered", "cannonimp", WeaponKind::Projectile);
