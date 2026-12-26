@@ -153,11 +153,14 @@ fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: 
     matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, Effect::Post) == RenderProfile::Stock)
 }
 
+type BackgroundSettings = (Entity, &'static Tonemapping, &'static DebandDither, Option<&'static BackgroundLook>);
+type SkyCamera = (With<BackgroundCamera>, Without<StillCamera>);
+
 fn apply_background_look(
     mut commands: Commands,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    sky: Query<(Entity, &Tonemapping, &DebandDither, Option<&BackgroundLook>), (With<BackgroundCamera>, Without<StillCamera>)>,
+    sky: Query<BackgroundSettings, SkyCamera>,
 ) {
     let stock = stock_post(profile.as_deref(), effects.as_deref());
     for (entity, tone, dither, previous) in &sky {
