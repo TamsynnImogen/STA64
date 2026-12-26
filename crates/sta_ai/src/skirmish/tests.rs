@@ -1566,6 +1566,12 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     ai.absorb(4, &[SimEvent::OrderAbandoned { id: unit }]);
     ai.go(5, &mut out, unit, to);
     assert_eq!(out.len(), 2, "after OrderAbandoned the AI sends it again");
+    // A builder that could not get to its site is free for the next station.
+    ai.deploy_station(6, &mut out, unit, s.content.key("fx_station").unwrap(), to);
+    ai.absorb(7, &[SimEvent::OrderBlocked { id: unit }]);
+    assert!(ai.rig_jobs.contains_key(&unit));
+    ai.absorb(8, &[SimEvent::OrderAbandoned { id: unit }]);
+    assert!(ai.rig_jobs.is_empty());
 }
 
 #[test]
