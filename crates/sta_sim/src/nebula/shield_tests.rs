@@ -286,7 +286,7 @@ fn damaged_generator_waits_for_full_repair_before_the_authored_delay_even_across
 const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
 /// One hit of `damage` on `id`, through the damage pass, at the sim's tick.
-fn hit(s: &mut Sim, id: EntityId, damage: i32) {
+pub(crate) fn hit(s: &mut Sim, id: EntityId, damage: i32) {
     let db = s.content().cloned().unwrap();
     let mut events = vec![crate::event::SimEvent::Hit {
         target: id, by: id, weapon: sta_content::ContentKey::NONE, facing: 0,

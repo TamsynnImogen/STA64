@@ -482,6 +482,10 @@ player's or a computer's:
 3. The countdown runs. When it is over, the remembered points come back in one
    step. A derelict gets them once it has a crew again.
 
+The Fleet Operations cloak (`cloakingdeviceimp`) uses the same countdown with its
+own `decloakShieldDelay`, which already runs under the cloak: see
+[specials](../specials/).
+
 With pulses one second apart the countdown runs a moment at each pulse, so after
 a long transfer the shields are back sooner than one second plus `shieldDelay`.
 With a longer `TRANSPORTER_DELAY` they can return between two pulses. With a

@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header and the fingerprint trailer.
-pub(crate) const LEN: usize = 143;
+pub(crate) const LEN: usize = 142;
 pub(super) const GROUPS: usize = 41;
 pub(crate) const HOMEBOUND: usize = 128;
 pub(super) const IDLE_SEATS: usize = 45;
@@ -80,10 +80,9 @@ pub(crate) const MINE_ARRAYS: usize = 92;
 /// The first record of the development format; the numbered formats end before it.
 pub(crate) const DEV_RECORDS: usize = 93;
 pub(crate) const LAST_BENEFICIAL: usize = 113;
-pub(crate) const DOWNED_SHIELDS: usize = 134;
-pub(crate) const RETREAT_SPOTS: usize = 136;
-pub(crate) const FILED: usize = 140;
-pub(crate) const OVER_STATIONS: usize = 141;
+pub(crate) const RETREAT_SPOTS: usize = 135;
+pub(crate) const FILED: usize = 139;
+pub(crate) const OVER_STATIONS: usize = 140;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -228,7 +227,6 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<PlayerId>>(&mut rest, &mut out);
     cut::<Vec<crate::specials::ArtilleryRound>>(&mut rest, &mut out);
     cut::<Vec<EntityId>>(&mut rest, &mut out);
-    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
     cut::<crate::replacement::orders::SavedOrders>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>>(&mut rest, &mut out);
     cut::<NextTickRec>(&mut rest, &mut out);

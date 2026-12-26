@@ -297,9 +297,6 @@ pub struct Sim {
     /// Each team's peak threat, for the temporal location score (`threat_peak`). Saved; in the
     /// digest once any exists.
     threat_peaks: threat_peak::Peaks,
-    /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
-    /// the digest once any exists.
-    downed_shields: repair::downed_shields::DownedShields,
     /// The spots at their base computer craft without a yard retreat to (`repair::retreat_spots`). Saved; in the digest
     /// once any exists.
     retreat_spots: repair::retreat_spots::RetreatSpots,
@@ -467,7 +464,6 @@ impl Sim {
             specials: Default::default(),
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
-            downed_shields: Default::default(),
             retreat_spots: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
@@ -1188,7 +1184,7 @@ impl Sim {
             self.step_shield_returns(&db);
             self.transports.expire(self.clock);
             let shields_off = if nebulae.is_empty() { Vec::new() } else { self.nebula_shields_enter(&db, &nebulae) };
-            self.update_fleet_cloak(&db);
+            self.start_initial_cloaks(&db);
             combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials, &self.nebula_shields);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             let mut shields_off = shields_off;
@@ -1197,6 +1193,7 @@ impl Sim {
             shields_off.dedup();
             self.a1_shield_returns(&db, &shields_off);
             self.a2_cloak_shields(&db);
+            self.fleet_cloak_shields(&db);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
@@ -1720,7 +1717,6 @@ impl Sim {
         }
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
-        self.downed_shields.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
         self.over_stations.hash_into(&mut h);
         self.confinement.hash_into(&mut h);

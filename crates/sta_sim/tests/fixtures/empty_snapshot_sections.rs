@@ -94,7 +94,6 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the seats out once the match is decided
     0, // the flights of Roots' artillery rounds
     0, // the craft whose weapons went down (`overrideSubSystem`)
-    0, // the shield points of craft whose shield generator is off
     0, 0, // the orders `replacementMaintainOrders` hands on and the ends of queued moves
     0, // the open spots damaged craft without a yard fly to
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (twelve empty lists)
