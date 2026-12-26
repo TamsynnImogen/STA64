@@ -1,4 +1,4 @@
-# PR #NNNN: Fleet Operations 3.x cannons run through their numbered delays
+# PR #2892: Fleet Operations 3.x cannons run through their numbered delays
 
 Evidence grade: read from the hook, static (the whole timer, the key loading and its caller; the same routines as in Evolution and Roots, where Roots was also measured).
 

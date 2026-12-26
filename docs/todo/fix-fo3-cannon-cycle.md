@@ -1,4 +1,4 @@
-# Fleet Operations 3.x cannons run through their numbered delays (PR #NNNN)
+# Fleet Operations 3.x cannons run through their numbered delays (PR #2892)
 
 ## Needs your check
 
