@@ -1,4 +1,4 @@
-# PR #0: Source regions for four shield-facing pictures
+# PR #2890: Source regions for four shield-facing pictures
 
 Evidence grade: read from the A2FOCraftIdentity version pinned in the compatibility ledger. Checked the four mask positions in an installed mod and the thin segments on its 1.0.3-alpha ship card.
 
