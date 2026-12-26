@@ -80,7 +80,7 @@ pub enum CommandKind {
     /// A computer player takes one of its craft out of its planner, as the engines do with a craft
     /// of an all-out attack that sees no enemy, one that joins a strike force and one drawn to
     /// scout: the craft gets the special-forces flag ([`Edit::SpecialForces`]) until its owner
-    /// changes. Armada II family (read from the executable, static). Only a computer player's own
+    /// changes. Its planner sends it in the Armada II family (read from the executable, static). Only a computer player's own
     /// craft; in a network game only the host may send it (`sta_net` authorizes). Appended tag 11.
     Reserve(EntityId),
 }

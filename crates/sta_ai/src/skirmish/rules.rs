@@ -48,6 +48,16 @@ pub(super) fn has_the_hooks_planner_changes(profile: Profile) -> bool {
     }
 }
 
+/// Whether the computer player has the simulation flag the craft it takes out of its planner as special forces.
+pub(super) fn flags_its_special_forces(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // ?
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whose times and choices the strategic planner's fleets and posture follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tuning {

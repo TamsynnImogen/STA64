@@ -343,6 +343,20 @@ fn a_later_all_out_attack_takes_the_reserved_ships_again() {
     assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
 }
 
+/// A ship that changes hands and comes back is the planner's again.
+#[test]
+fn a_ship_taken_from_an_all_out_attack_returns_to_the_planner() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    let mut units = armies(500, 500);
+    step(&mut ai, &db, posture_secs(1801), &units, false);
+    units[1].1 = FOE;
+    step(&mut ai, &db, posture_secs(1802), &units, false);
+    units[1].1 = ME;
+    step(&mut ai, &db, posture_secs(1803), &units, false);
+    assert_eq!([2, 3].map(|id| ai.posture().sent_all_out(EntityId(id))), [false, true]);
+}
+
 #[test]
 fn mission_seats_never_switch_plans_or_attack_all_out() {
     let db = content(Profile::Sta2Classic);

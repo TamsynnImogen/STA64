@@ -225,11 +225,15 @@ impl Sim {
         true
     }
 
-    /// Whether the craft runs the engines' attack routine: an attack on a unit, at a point, or
-    /// without a target.
+    /// Whether the craft runs the engines' attack routine: an attack on a unit, at a point, or without a target.
+    /// The enemy a craft on another task has taken does not make it one: that task's own routine goes on.
     fn runs_attack_routine(&self, id: EntityId) -> bool {
-        self.weapons.attack_of(id).is_some()
-            || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. } | Job::AttackAny))
+        match self.scripted.job(id) {
+            None | Some(Job::TacticalAttack) => self.weapons.attack_of(id).is_some(),
+            Some(Job::AttackAny | Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. }) => true,
+            Some(Job::SearchAndDestroy | Job::Guard { .. } | Job::Patrol { .. } | Job::Scout { .. } | Job::A1Scout(_)
+                | Job::Warp | Job::StandDown) => false,
+        }
     }
 
     fn eligible_automatic_caster(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {

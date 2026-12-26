@@ -185,20 +185,24 @@ fn a_cloaking_craft_needs_the_key_for_a_damage_special() {
 }
 
 /// Special forces cast on their own only while they attack: the engines' attack routine does not ask for the flag,
-/// the others do.
+/// the others do, also with an enemy taken on a search and destroy.
 #[test]
 fn a_special_forces_craft_casts_only_while_it_attacks() {
     use crate::command::{Command, CommandKind, Order};
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Task { Idle, Search, Attack }
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for attacks in [false, true] {
+        for task in [Task::Idle, Task::Search, Task::Attack] {
             let (mut sim, db, casters, foe) = scene_with(
                 profile, Control::Ai("skirmish".into()), true, A2Effect::Damage, A2Target::Entity,
                 |w| (w.damage, w.energy_cost) = (n(50), n(20)),
                 |user, extra| {
                     // Only a craft with a regular weapon attacks, and an idle one would pick its enemy itself.
-                    if !attacks {
+                    if task == Task::Idle {
                         return;
                     }
+                    // Only one that can move takes the search order.
+                    user.movement = sta_content::MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3);
                     let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
                     gun.range = n(360);
                     extra.push(gun);
@@ -208,15 +212,26 @@ fn a_special_forces_craft_casts_only_while_it_attacks() {
             for id in casters {
                 sim.switches.edit(id, |s| s.special_forces = true);
             }
-            let order = CommandKind::Order(Order::Attack { units: casters.to_vec(), target: foe });
-            let order = [Command { player: PlayerId(0), seq: 1, kind: order }];
+            let units = casters.to_vec();
+            let order = match task {
+                Task::Idle => Order::Stop { units },
+                Task::Search => Order::SearchAndDestroy { units },
+                Task::Attack => Order::Attack { units, target: foe },
+            };
+            let mut commands = vec![Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(order) }];
             let special = db.key("automatic").unwrap();
-            let out = sim.step(if attacks { &order } else { &[] });
-            let cast: Vec<EntityId> = out.events.iter().filter_map(|event| match event {
-                SimEvent::Fired { shooter, weapon, .. } if *weapon == special => Some(*shooter),
-                _ => None,
-            }).collect();
-            assert_eq!(cast, if attacks { casters.to_vec() } else { Vec::new() }, "{profile:?}, attacks: {attacks}");
+            let mut cast = std::collections::BTreeSet::new();
+            for _ in 0..10 {
+                cast.extend(sim.step(&std::mem::take(&mut commands)).events.iter().filter_map(|event| match event {
+                    SimEvent::Fired { shooter, weapon, .. } if *weapon == special => Some(*shooter),
+                    _ => None,
+                }));
+            }
+            assert_eq!(casters.iter().all(|&id| sim.weapons.attack_of(id) == Some(foe)), task != Task::Idle, "{profile:?} {task:?}");
+            let searches = casters.iter().all(|&id| matches!(sim.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy)));
+            assert_eq!(searches, task == Task::Search, "{profile:?} {task:?}");
+            let expected = if task == Task::Attack { casters.to_vec() } else { Vec::new() };
+            assert_eq!(cast.into_iter().collect::<Vec<_>>(), expected, "{profile:?} {task:?}");
         }
     }
 }

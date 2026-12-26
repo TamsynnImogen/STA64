@@ -258,7 +258,6 @@ impl Sim {
     /// A computer player takes its craft `id` out of its planner ([`crate::command::CommandKind::Reserve`]).
     pub(crate) fn reserve_craft(&mut self, seat: sta_core::PlayerId, id: EntityId) -> bool {
         self.ai_seats.contains(&seat)
-            && self.content.as_deref().is_some_and(|db| db.profile().is_armada2())
             && self.units.get(id).is_some_and(|u| u.owner == seat)
             && self.craft_switch(id, |_| false, |s| s.special_forces = true)
     }

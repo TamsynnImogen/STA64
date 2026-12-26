@@ -33,7 +33,7 @@
 use super::{BTreeMap, Fixed, Order, OrderKey, Role, SimEvent, SkirmishController, Tick, Vec3, WorldView, role_of};
 use super::plan::GoalKind;
 use super::posture::Difficulty;
-use super::rules::{Planner, has_the_hooks_planner_changes};
+use super::rules::{Planner, flags_its_special_forces, has_the_hooks_planner_changes};
 use super::strategic_map::AI_STEP_TICKS;
 use sta_core::{EntityId, TICK_HZ};
 use sta_sim::command::{Command, CommandKind};
@@ -164,7 +164,7 @@ impl SkirmishController {
     /// Have the simulation flag `ship` special forces, as the engines do with a ship the seat takes
     /// out of its planner (Armada II family; read from the executable, static).
     pub(super) fn reserve(&mut self, view: &WorldView, ship: EntityId, out: &mut Vec<Command>) {
-        if !self.cfg.content.profile().is_armada2() || view.is_special_forces(ship) {
+        if !flags_its_special_forces(self.cfg.content.profile()) || view.is_special_forces(ship) {
             return;
         }
         let seq = self.seq;
