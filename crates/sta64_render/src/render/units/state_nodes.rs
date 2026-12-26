@@ -10,6 +10,7 @@ use sta_sim::{EntityId, Fixed, UnitView, WorldView};
 
 use super::SystemsOff;
 use crate::render::construction::ConstructionDecor;
+use crate::render::model_scene::SpawnStats;
 
 /// What a node of a craft's model shows by. A node with a hidden node above it is hidden with it.
 ///
@@ -103,12 +104,11 @@ fn crew_parts(profile: Profile, model: &Model) -> Vec<(usize, u8)> {
     }
 }
 
-/// Leave a [`StateNode`] on each node of a craft's new model that has one (`nodes`: the spawned entity per model node,
-/// [`crate::render::model_scene::SpawnStats::nodes`]). For a model spawned with
-/// [`crate::render::model_scene::DamageNodes::Live`] only. The parts of `crew` start hidden and take no part in a
+/// Leave a [`StateNode`] on each node of a craft's new model that has one (`spawned`: what spawning it returned).
+/// For a model spawned with [`crate::render::model_scene::DamageNodes::Live`] only. The parts of `crew` start hidden and take no part in a
 /// building's reveal; `lights` starts shown and does.
-pub fn mark(commands: &mut Commands, profile: Profile, model: &Model, nodes: &[Option<Entity>]) {
-    let entity = |node: usize| nodes.get(node).copied().flatten();
+pub fn mark(commands: &mut Commands, profile: Profile, model: &Model, spawned: &SpawnStats) {
+    let entity = |node: usize| spawned.nodes.get(node).copied().flatten();
     for (e, bit) in model.state_nodes().into_iter().filter_map(|n| Some((entity(n)?, node_system(&model.nodes[n].name)?))) {
         commands.entity(e).insert(StateNode::System(bit));
     }

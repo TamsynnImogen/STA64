@@ -1812,7 +1812,7 @@ fn rebuild(
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
         let stats = model_scene::spawn(&mut ctx, &model, under);
         if damage == model_scene::DamageNodes::Live {
-            crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats.nodes);
+            crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);
         }
         // An Armada I planet's nimbus (`planets.spr`), looked up by the planet's model name.
         if class == "planet_obj" {

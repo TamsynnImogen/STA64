@@ -271,7 +271,7 @@ fn gltf_nodes_stay_shown(name: &str) {
     {
         use crate::render::units::{CrewState, SystemsOff, state_nodes};
         let mut commands = world.commands();
-        state_nodes::mark(&mut commands, sta_content::Profile::Native, &model, &stats.nodes);
+        state_nodes::mark(&mut commands, sta_content::Profile::Native, &model, &stats);
         commands.entity(root).insert((SystemsOff(0), CrewState { share: 0.0, derelict: true, ..CrewState::default() }));
         world.flush();
     }

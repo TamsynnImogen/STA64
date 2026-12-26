@@ -866,7 +866,7 @@ pub fn attach_models(
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
         if damage == model_scene::DamageNodes::Live {
-            state_nodes::mark(ctx.commands, content.0.profile(), &model, &stats.nodes);
+            state_nodes::mark(ctx.commands, content.0.profile(), &model, &stats);
         }
         if override_model.is_some() {
             if stats.triangles > 0 {
