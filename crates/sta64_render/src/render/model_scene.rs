@@ -515,14 +515,15 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Handle
         stats.unknown_sprite_nodes.push(format!("{id} (sprite {})", def.sprite));
         return None;
     };
-    let texture = ctx.textures.colour(&sprite.texture, false);
+    let blend = spr_anim::sprite_blend(&sprite.material);
+    let texture = ctx.textures.sprite(&sprite.texture, blend);
     if texture.is_none() {
         stats.missing_textures.push(sprite.texture.clone());
     }
     let material = ctx.materials.add(StandardMaterial {
         base_color: Color::srgb(def.colour[0], def.colour[1], def.colour[2]),
         base_color_texture: texture,
-        alpha_mode: sprites::alpha_mode(spr_anim::sprite_blend(&sprite.material)),
+        alpha_mode: sprites::alpha_mode(blend),
         unlit: true,
         double_sided: true,
         cull_mode: None,

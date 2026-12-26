@@ -1022,12 +1022,12 @@ pub fn additive_state(d: &mut RenderPipelineDescriptor) {
     }
 }
 
-/// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 alpha blended, 2 cut
-/// out at half alpha.
+/// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 blended by its picture's
+/// alpha (a fixed half is in the picture, `Loader::sprite`), 2 cut out at half alpha.
 pub fn blend_code(blend: SpriteBlend) -> f32 {
     match blend {
         SpriteBlend::Add => 0.0,
-        SpriteBlend::Alpha => 1.0,
+        SpriteBlend::Alpha | SpriteBlend::Half => 1.0,
         SpriteBlend::Cut => 2.0,
     }
 }
@@ -1127,6 +1127,7 @@ fn blend_key(sprite: &str, blend: SpriteBlend) -> String {
         SpriteBlend::Add => sprite.to_owned(),
         SpriteBlend::Alpha => format!("{sprite}{BLENDED}"),
         SpriteBlend::Cut => format!("{sprite}{CUT_OUT}"),
+        SpriteBlend::Half => format!("{sprite}{HALF}"),
     }
 }
 
@@ -1136,6 +1137,8 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
         (name, SpriteBlend::Alpha)
     } else if let Some(name) = key.strip_suffix(CUT_OUT) {
         (name, SpriteBlend::Cut)
+    } else if let Some(name) = key.strip_suffix(HALF) {
+        (name, SpriteBlend::Half)
     } else {
         (key, SpriteBlend::Add)
     }
@@ -1143,6 +1146,7 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
 
 const BLENDED: char = '\u{2}';
 const CUT_OUT: char = '\u{3}';
+const HALF: char = '\u{4}';
 
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
@@ -1250,7 +1254,7 @@ fn draw_shots(
             if g.idx.is_empty() {
                 continue;
             }
-            let Some(texture) = loader.loader().colour(&sprite.texture, false) else {
+            let Some(texture) = loader.loader().sprite(&sprite.texture, blend) else {
                 if missing.insert(key.clone()) {
                     warn!("stock shot sprite {key}: its texture is not in the mounted files");
                 }

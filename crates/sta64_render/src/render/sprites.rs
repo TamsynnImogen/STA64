@@ -6,7 +6,9 @@
 //!   sprite node is a quad of the full size in the node's own x-y plane;
 //! - the node's `@animation` (`draw` blink, `colour` cycle) and the sprite's own
 //!   flipbook play on one shared clock, so every ship's strobes blink in phase;
-//! - `additive` sprites add, `alphathreshold` ones cut out at 0.5, others blend.
+//! - `additive` sprites add their whole colour, `alphathreshold` ones cut out at 0.5, `translucent` ones blend at a
+//!   fixed half, others by their picture's alpha. Where the picture's alpha does not count, the picture itself is
+//!   loaded with the blend's fixed alpha (`Loader::sprite`), so every material and shader draws it right.
 //!
 //! Behaviour follows Armada II Refit's reading of the engine
 //! (`render3d/src/mods/hulls/sprites.rs`, MIT).
@@ -80,7 +82,7 @@ pub fn alpha_mode(blend: SpriteBlend) -> AlphaMode {
     match blend {
         SpriteBlend::Add => AlphaMode::Add,
         SpriteBlend::Cut => AlphaMode::Mask(0.5),
-        SpriteBlend::Alpha => AlphaMode::Blend,
+        SpriteBlend::Alpha | SpriteBlend::Half => AlphaMode::Blend,
     }
 }
 
@@ -532,3 +534,5 @@ pub mod material;
 mod tests;
 #[cfg(test)]
 mod gpu_tests;
+#[cfg(test)]
+mod blend_gpu;

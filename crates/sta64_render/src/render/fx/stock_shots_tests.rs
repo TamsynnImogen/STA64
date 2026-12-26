@@ -429,8 +429,9 @@ fn a_hook_torpedo_sprite_is_drawn_with_its_own_blend_and_nothing_else_is() {
     assert_eq!(geo.len(), 3);
     assert_eq!(split_blend_key(&blended), ("alphaspr", SpriteBlend::Alpha));
     assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Cut)), ("x", SpriteBlend::Cut));
+    assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Half)), ("x", SpriteBlend::Half));
     assert_eq!(split_blend_key("x"), ("x", SpriteBlend::Add));
-    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut].map(blend_code), [0.0, 1.0, 2.0]);
+    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut, SpriteBlend::Half].map(blend_code), [0.0, 1.0, 2.0, 1.0]);
 }
 
 // ---------------------------------------------------------------------------------------------

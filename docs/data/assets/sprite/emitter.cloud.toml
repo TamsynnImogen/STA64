@@ -3,6 +3,5 @@ what = "Cloud of a fixed number of particles"
 code = ["crates/sta64_render/src/render/particles.rs"]
 
 [support]
-status = "partial"
-note = "Running, with the same differences as sprite.emitter.spray."
+status = "yes"
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

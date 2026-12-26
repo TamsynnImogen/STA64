@@ -216,6 +216,20 @@ fn the_invented_table_has_nodes_of_every_blend_mode() {
     assert_eq!((mode("cutA"), mode("cutB")), (AlphaMode::Mask(0.5), AlphaMode::Mask(0.5)));
 }
 
+/// A cloaking unit's additive sprite stays additive and adds less light; one of another blend is blended.
+#[test]
+fn a_fading_units_additive_sprite_stays_additive() {
+    let mut app = game_app(true);
+    let unit = app.world_mut().spawn((UnitFade { cloak: 0.5, build: 1.0 }, Visibility::default())).id();
+    let nodes = ["adA", "blA", "cutA"].map(|n| spawn_node(&mut app, n, Some(unit)));
+    app.update();
+    let drawn = nodes.map(|e| {
+        let m = own_material(&app, e);
+        (m.alpha_mode, m.base_color.alpha())
+    });
+    assert_eq!(drawn, [(AlphaMode::Add, 0.5), (AlphaMode::Blend, 0.5), (AlphaMode::Blend, 0.5)]);
+}
+
 /// An app with the game's animation, cloak and build fade and ghost tint, without rendering. With
 /// `adopting`, sprite nodes are adopted as in the game (the assets, the slots, the observers) and
 /// animated by [`animate`]; without, they keep their own materials, animated by [`animate_reference`].

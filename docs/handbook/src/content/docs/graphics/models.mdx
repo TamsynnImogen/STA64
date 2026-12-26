@@ -5,6 +5,9 @@ status: works
 sidebar:
   order: 2
 sources:
+  - crates/sta64_render/src/render/textures.rs
+  - crates/sta64_render/src/render/particles.rs
+  - crates/sta64_render/src/render/sprites.rs
   - crates/sta_assets/src/lib.rs
   - crates/sta_assets/src/gltf.rs
   - crates/sta_assets/src/m3d.rs
@@ -153,6 +156,21 @@ draw without light and their texture's alpha scales them.
 
 Checked against stock Armada II and Roots; for Armada I and Fleet Operations the
 rule is read from the executables.
+
+### Sprites and particles on a model
+
+A sprite node or particle emitter blends by the `@tmaterial` its sprite has in the
+sprite table, the same way in every game and look:
+
+- `additive`, or no name: adds the picture's whole colour. The picture's alpha
+  changes nothing; to dim a glow, darken its picture or the `@sprite_node` colour.
+- `alpha`, `wormhole`, `atmosphere`: laid over what is behind by the picture's alpha.
+- `translucent`: laid over at a fixed half, whatever the picture's alpha.
+- `alphathreshold`: cut out at half alpha.
+
+While a ship cloaks, its additive sprites fade out as light. A picture in a
+block-compressed KTX2 file (BC7, for example) keeps its alpha in the additive
+and translucent cases; give such a picture full alpha.
 
 ### M3D
 
