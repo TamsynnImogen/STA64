@@ -64,6 +64,15 @@ pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
     (DOCK_REACH + extra, WAIT_REACH + extra)
 }
 
+/// How far a computer's ship must have come from where it gave a yard up to try it again (ours): as wide as the
+/// obstacle a second route is planned round ([`crate::watchdog`]).
+const ELSEWHERE: Fixed = Fixed::from_bits(400 << 32);
+
+/// How near a ship comes to a point of the dock approach to have reached it.
+fn entry_reach(u: &Entity) -> Fixed {
+    crate::kinematics::arrive_distance().max(u.stats.too_close_to_turn) + Fixed::from_int(5)
+}
+
 /// 0.1 crew: less missing than this does not count (S).
 pub(crate) const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 
@@ -78,7 +87,13 @@ pub struct Repairs {
     pub(super) beams: Vec<(EntityId, EntityId, bool)>,
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
+    /// The yards a computer's ship did not get to, and where it stood then, ascending by ship and yard
+    /// ([`Sim::end_repair_trip`]).
+    unreached: Vec<Unreached>,
 }
+
+/// A row of [`Repairs::unreached`]: the ship, the yard and the ship's place.
+pub(crate) type Unreached = (EntityId, EntityId, crate::Vec3);
 
 /// Snapshot rows for guided approaches, service and departures, sorted by ship.
 pub(crate) type DockMotionsRec = Vec<(EntityId, EntityId, DockMotion)>;
@@ -245,7 +260,23 @@ impl Repairs {
         }
         self.queues.retain(|(y, _)| *y != id);
         self.motions.retain(|(_, y, _)| *y != id);
+        self.unreached.retain(|&(ship, yard, _)| ship != id && yard != id);
         self.end(id);
+    }
+
+    pub(crate) fn unreached_rows(&self) -> &[Unreached] {
+        &self.unreached
+    }
+
+    pub(crate) fn restore_unreached(&mut self, rows: Vec<Unreached>, units: &crate::world::Entities) -> bool {
+        let key = |r: &Unreached| (r.0, r.1);
+        if !rows.windows(2).all(|w| key(&w[0]) < key(&w[1])) || rows.iter().any(|&(ship, yard, _)| {
+            units.get(ship).is_none_or(|u| u.kind != EntityKind::Craft) || !units.contains(yard)
+        }) {
+            return false;
+        }
+        self.unreached = rows;
+        true
     }
 
     fn push(&mut self, yard: EntityId, ship: EntityId) {
@@ -306,7 +337,7 @@ impl Repairs {
     }
 
     pub(crate) fn to_rec(&self) -> RepairsRec {
-        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */ } = self;
+        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */, unreached: _ /* `unreached_rows` */ } = self;
         RepairsRec { version: 2, queues: queues.clone(), beams: beams.clone() }
     }
 
@@ -329,7 +360,7 @@ impl Repairs {
         let n = seen.len();
         seen.sort();
         seen.dedup();
-        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new() })
+        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new(), unreached: Vec::new() })
     }
 }
 
@@ -400,12 +431,12 @@ impl Sim {
         })
     }
 
-    /// The yard a craft with no named one goes to.
-    fn choose_yard(&self, db: &ContentDb, u: &Entity) -> Option<EntityId> {
+    /// The yard a craft with no named one goes to, of those `open` to it.
+    fn choose_yard(&self, db: &ContentDb, u: &Entity, open: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
-            .filter(|y| self.repair_yard_ok(db, y.id, u.owner))
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && open(y.id))
             .map(|y| YardCandidate {
                 id: y.id,
                 surface_distance: surface_gap(db, u, y),
@@ -415,11 +446,66 @@ impl Sim {
         YardRules::of(db.profile()).choice.pick(&candidates, u.stats.max_speed)
     }
 
-    /// Whether [`Sim::apply_repair`] without a named yard would send the craft `id` to one.
-    pub(super) fn finds_yard(&self, db: &ContentDb, id: EntityId) -> bool {
-        self.units.get(id).and_then(|u| Some((u, db.unit(u.def)?))).is_some_and(|(u, def)| {
-            def.repair.can_shipyard_repair != Some(false) && self.needs_repair(db, id) && self.choose_yard(db, u).is_some()
-        })
+    /// The yard the computer's craft `id` retreats to: the one [`Sim::apply_repair`] would choose, but for those it
+    /// did not get to from here ([`Sim::end_repair_trip`]).
+    pub(super) fn retreat_yard(&self, db: &ContentDb, id: EntityId) -> Option<EntityId> {
+        let u = self.units.get(id)?;
+        if db.unit(u.def)?.repair.can_shipyard_repair == Some(false) || !self.needs_repair(db, id) {
+            return None;
+        }
+        self.choose_yard(db, u, |yard| !self.repairs.unreached.iter().any(|&(s, y, _)| s == id && y == yard))
+    }
+
+    /// Whether `ship`, in a yard's line, has nowhere to go for now: it is on the dock motion, or it is not the first
+    /// and has come to its place behind those ahead, or as near to it as they let it (it touches one that waits too).
+    /// The first in line, and every ship still on its way, is on a move like any other: the stuck-order watch
+    /// ([`crate::watchdog`]) sees to it.
+    pub(crate) fn waits_at_yard(&self, ship: EntityId) -> bool {
+        if self.repairs.guided(ship) {
+            return true;
+        }
+        let Some(yard) = self.repairs.yard_of(ship) else { return false };
+        let within = |a: crate::Vec3, b: crate::Vec3, reach: Fixed| {
+            crate::group::dist_sq_xz(a, b) <= u128::from(reach.to_bits().unsigned_abs()).pow(2)
+        };
+        let mut waiting: Vec<(crate::Vec3, Fixed)> = Vec::new();
+        for (n, &id) in self.repairs.queue(yard).iter().enumerate() {
+            let Some(u) = self.units.get(id) else { continue };
+            let radius = self.full_radius(u.def);
+            // A tenth over the radii: craft held apart rest a little off each other.
+            let touches = |&(at, r): &(crate::Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
+            let waits = self.repairs.guided(id)
+                || n > 0 && (u.target.is_none_or(|place| within(u.pos, place, entry_reach(u))) || waiting.iter().any(touches));
+            if id == ship {
+                return waits;
+            }
+            if waits {
+                waiting.push((u.pos, radius));
+            }
+        }
+        false
+    }
+
+    /// The stuck-order watch ended the order of `ship`: a repair trip leaves the yard's line, which would set its goal
+    /// again. A computer's ship would come back at once, being as damaged as before, so it leaves this yard out until
+    /// it is somewhere else ([`Sim::forget_unreached_yards`]). An order that names the ship is tried again.
+    pub(crate) fn end_repair_trip(&mut self, ship: EntityId) {
+        let Some(yard) = self.repairs.yard_of(ship) else { return };
+        self.repairs.end(ship);
+        let Some(u) = self.units.get(ship).filter(|u| self.a2_computer_seat(u.owner)) else { return };
+        let row = (ship, yard, u.pos);
+        match self.repairs.unreached.binary_search_by_key(&(ship, yard), |r| (r.0, r.1)) {
+            Ok(i) => self.repairs.unreached[i] = row,
+            Err(i) => self.repairs.unreached.insert(i, row),
+        }
+    }
+
+    /// Yards a ship did not get to are open to it again once it is [`ELSEWHERE`] from where it stood.
+    pub(super) fn forget_unreached_yards(&mut self) {
+        let units = &self.units;
+        self.repairs.unreached.retain(|&(ship, _, at)| {
+            units.get(ship).is_some_and(|u| crate::group::dist_sq_xz(u.pos, at) <= u128::from(ELSEWHERE.to_bits().unsigned_abs()).pow(2))
+        });
     }
 
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
@@ -460,7 +546,7 @@ impl Sim {
             }
             let chosen = match yard {
                 Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
-                None => self.choose_yard(&db, u),
+                None => self.choose_yard(&db, u, |_| true),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
@@ -663,7 +749,7 @@ impl Sim {
                 self.repairs.set_motion(ship, yard, next);
             }
             _ => {
-                let reach = crate::kinematics::arrive_distance().max(u.stats.too_close_to_turn) + Fixed::from_int(5);
+                let reach = entry_reach(u);
                 if crate::group::dist_sq_xz(u.pos, entry) <= u128::from(reach.to_bits().unsigned_abs()).pow(2) {
                     u.target = None;
                     self.repairs.set_motion(ship, yard, DockMotion::Aligning { start: u.pos, heading: u.heading, t: Fixed::ZERO });

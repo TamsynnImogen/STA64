@@ -23,6 +23,8 @@
 //!   the attack routine makes this check on every step and asks only for a computer's craft that is not special
 //!   forces. A mission script gives attack orders to special-forces craft alone, so those fight on (read from the
 //!   executable, static).
+//! - A craft the stuck-order watch took out of a yard's line, since it did not get there ([`Sim::end_repair_trip`]),
+//!   leaves that yard out until it has moved elsewhere: it takes another, or the fallback, or none. STA64's own.
 //! - Whose craft: those of a computer's seat ([`Sim::a2_computer_seat`]), in missions also the mission's own computer
 //!   sides. The Armada II family tests the seat's AI-team flag. Armada I tests nothing, so its computer sides are in
 //!   either way (read from the executables, static). That its human's craft fight on is STA64's interim choice, not
@@ -122,6 +124,7 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
+        self.forget_unreached_yards();
         let rules = RetreatRules::of(db.profile());
         if rules.retreats == Retreats::Never {
             return;
@@ -199,7 +202,7 @@ impl Sim {
         // Who goes to a yard (`None`) or to the base at a site, before the costlier idle picks: a craft parked at its
         // base with no yard to go to is done here.
         let mut leaving: Vec<(PlayerId, EntityId, bool, Option<Vec3>)> = retreaters.into_iter().filter_map(|(owner, id, idle)| {
-            if self.finds_yard(&db, id) {
+            if self.retreat_yard(&db, id).is_some() {
                 Some((owner, id, idle, None))
             } else {
                 rules.warps_to_base_without_yard.then(|| self.looks_for_spot(id)).flatten().map(|site| (owner, id, idle, Some(site)))
@@ -216,7 +219,10 @@ impl Sim {
 
         for (owner, id, _, site) in leaving {
             match site {
-                None => { self.apply_repair(owner, &[id], None, false); }
+                // Chosen now: each ship sent makes a yard's line longer for the next.
+                None => if let Some(yard) = self.retreat_yard(&db, id) {
+                    self.apply_repair(owner, &[id], Some(yard), false);
+                },
                 Some(site) => self.retreat_to_spot(&db, owner, id, site),
             }
         }

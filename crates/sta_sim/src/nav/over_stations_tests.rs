@@ -552,3 +552,54 @@ fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_out() {
         }
     }
 }
+
+/// The same craft on its way to a repair yard: it stands beside the row like one on a move, so it is watched like one,
+/// gets out and is repaired.
+#[test]
+fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_to_its_yard() {
+    const EDGE: i32 = 3000;
+    let half = Fixed::from_int(400);
+    for profile in PROFILES {
+        let base = sized(profile, 25, (47, 47));
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_yard" {
+                u.repair.repair_facility = Some(true);
+                u.radius = Fixed::from_int(100);
+            }
+            b = b.unit(u);
+        }
+        let content = Arc::new(b.build().unwrap());
+        for quarters in 0..4 {
+            let at = |x: i32, z: i32| { let (x, z) = (0..quarters).fold((x, z), |(x, z), _| (-z, x)); v(x, z) };
+            for (wider, x) in [0, 20].into_iter().flat_map(|wider| [80, 100, -180, -160].map(|x| (wider, x))) {
+                let mut map = MapDef::empty();
+                let corner = |side: i32| Vec3 { y: Fixed::from_int(side * 500), ..v(side * (EDGE + 100), side * (EDGE + 100)) };
+                map.bounds = (corner(-1), corner(1));
+                let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(&content), players: vec![seat(1), seat(2)], options: GameOptions::default() });
+                let key = content.key("fx_station").unwrap();
+                for i in -3..=3 {
+                    sim.spawn_def(key, PlayerId(1), at(i * 130 + if i > 0 { wider } else { 0 }, EDGE - 80), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                }
+                let yard = put(&mut sim, "fx_yard", at(0, 1000));
+                let ship = put(&mut sim, "fx_cruiser", at(x, EDGE - 19));
+                sim.units.get_mut(ship).unwrap().hull[0] = half;
+                sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard) }) }]);
+                assert_eq!(sim.repairs().yard_of(ship), Some(yard));
+                for _ in 0..4000 {
+                    sim.step(&[]);
+                    if sim.repairs().yard_of(ship).is_none() {
+                        break;
+                    }
+                }
+                let u = sim.unit(ship).unwrap();
+                assert!(u.hull[0] == u.hull[1], "{profile:?}, side {quarters}, a gap {wider} wider, {x}: not repaired, at {:?}, still in line: {}", u.pos.to_f32(), sim.repairs().yard_of(ship).is_some());
+            }
+        }
+    }
+}

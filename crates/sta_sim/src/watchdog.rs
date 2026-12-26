@@ -74,6 +74,10 @@
 //! planner finds no way in ([`Sim::end_orders_out_of_reach`]).
 //! Once the craft builds, or turns into its station, it has no way to go.
 //!
+//! **A repair trip** is watched on the way to the yard like any move, and when it ends the ship leaves
+//! the yard's line. Only a ship that has come to its place in the line, or is on the dock motion,
+//! waits ([`Sim::waits_at_yard`]).
+//!
 //! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
 //! cleared like any other and may raise the event again after another
@@ -580,9 +584,8 @@ impl Sim {
             // A group leader paced by a held member waits with it (its followers are watched
             // on their own, or follow it).
             || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
-            // A ship in a repair yard's line waits its turn; one on the dock motion is guided.
-            || self.repairs.yard_of(id).is_some()
-            || self.repairs.guided(id)
+            // A ship waits its turn at a repair yard, or is on the dock motion.
+            || self.waits_at_yard(id)
             // Engines held by a special, or in stasis.
             || self.specials.engines_held(id, self.clock)
     }
@@ -770,6 +773,7 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.production.drop_deploy(db, &self.units, &mut self.economy, id);
         }
+        self.end_repair_trip(id);
         self.movement.clear_waypoints(id);
         // A patrol or warp move whose leg cannot be flown ends (the other
         // scripted orders pick a new destination).
