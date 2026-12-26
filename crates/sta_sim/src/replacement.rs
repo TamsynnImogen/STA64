@@ -3000,14 +3000,34 @@ CrewCost = -30
             sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
             sim.record_downed_shields(source, 60);
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            sim.clock += 1;
             assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a quarter of the new maximum");
-            sim.clock += 1;
+            sim.step(&[]);
             assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: the shields are back");
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
             let made = replace_now(&mut sim, source, new).expect("replaced");
             assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: a script records nothing");
+            // A weapon's timed disable runs on, on both kinds of record, and so does what it reads.
+            for armada_one in [false, true] {
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
+                let until = sim.clock + 600;
+                if armada_one {
+                    sim.specials.hold_a1_shields_for_test(source, until);
+                } else {
+                    sim.specials.hold_a2_for_test(source, Subsystem::Shields, until);
+                }
+                let known: Vec<_> = sim.units.iter().map(|u| u.id).collect();
+                sim.step(&[use_weapon(source, Target::None)]);
+                while sim.units.iter().all(|u| known.contains(&u.id)) {
+                    assert!(sim.clock < until, "{profile:?}: replaced");
+                    sim.step(&[]);
+                }
+                let made = sim.units.iter().map(|u| u.id).find(|id| !known.contains(id)).unwrap();
+                sim.step(&[]);
+                assert!(sim.specials.shields_held(made, until - 1) && !sim.specials.shields_held(made, until), "{profile:?}: the time left");
+                assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a timed effect");
+            }
         }
     }
 

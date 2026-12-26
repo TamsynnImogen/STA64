@@ -495,7 +495,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0x4720_76dc_d519_52a6;
+const CAPTURE_RUN_DIGEST: u64 = 0xc7f4_e894_f38c_e12d;
 
 #[test]
 fn the_sample_state_is_well_formed() {

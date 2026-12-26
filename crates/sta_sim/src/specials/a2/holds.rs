@@ -43,6 +43,7 @@ impl Specials {
         for effect in copies {
             self.a2.record_effect(effect);
         }
+        self.a1.copy_system_holds(old, new, present, now);
     }
 
     /// `transferStats` under the Fleet Operations hooks: a slowing effect on `old` is copied onto

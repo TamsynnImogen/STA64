@@ -576,6 +576,17 @@ impl State {
         }
     }
 
+    /// The engine and shield holds of `old` run on `new`, each for a system in `present` ([`Specials::copy_timed_disables`]).
+    pub(super) fn copy_system_holds(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
+        use crate::{combat::damage::system, command::Subsystem};
+        let Some(&Hold { engines, shields, .. }) = self.holds.get(old) else { return };
+        let left = |sub, until: Tick| if until > now && present & (1 << system(sub)) != 0 { until } else { 0 };
+        self.edit_hold(new, |h| {
+            h.engines = h.engines.max(left(Subsystem::Engines, engines));
+            h.shields = h.shields.max(left(Subsystem::Shields, shields));
+        });
+    }
+
     /// A stasis hold on `id` until `until` (tests).
     #[cfg(test)]
     pub(super) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {

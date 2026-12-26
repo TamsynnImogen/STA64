@@ -12,7 +12,7 @@
 //! - While something has the shield generator disabled, where the game keeps the points ([`DownedShieldRules`]), the
 //!   measure is instead the shield points recorded for it, or -1 where the cause records none
 //!   ([`super::downed_shields`]): a craft in a nebula, under a cloak or at a transfer stays unless its shields were all
-//!   but gone, one under a timed effect or a script's switch always leaves. A generator lost to damage or
+//!   but gone, one under a script's switch, or in stock Armada II a timed effect, always leaves. A generator lost to damage or
 //!   one the class never had changes nothing. So a class without shield points has a shield ratio of zero
 //!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio.
 //! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or

@@ -368,17 +368,21 @@ pub(crate) struct DownedShieldRules {
     /// A craft keeps the shield points it had when its generator was disabled, and the retreat test reads
     /// them ([`super::downed_shields`]).
     pub keeps_points: bool,
+    /// A timed weapon effect that takes the shields down records the points too, again on every tick it runs.
+    pub timed_effects_record: bool,
 }
 
 impl DownedShieldRules {
-    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false }; // interim: the original keeps them (S)
-    const ARMADA_2: DownedShieldRules = DownedShieldRules { keeps_points: true }; // S
-    const NATIVE: DownedShieldRules = DownedShieldRules { keeps_points: false }; // ours
+    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false, timed_effects_record: false }; // interim: the original keeps them (S)
+    const ARMADA_2: DownedShieldRules = DownedShieldRules { keeps_points: true, timed_effects_record: false }; // S
+    const HOOKS: DownedShieldRules = DownedShieldRules { keeps_points: true, timed_effects_record: true }; // S, from the hooks
+    const NATIVE: DownedShieldRules = DownedShieldRules { keeps_points: false, timed_effects_record: false }; // ours
 
     pub fn of(profile: Profile) -> &'static DownedShieldRules {
         match profile {
             Profile::Sta1Classic => &Self::ARMADA_1,
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::ARMADA_2,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::HOOKS,
             Profile::Native => &Self::NATIVE,
         }
     }

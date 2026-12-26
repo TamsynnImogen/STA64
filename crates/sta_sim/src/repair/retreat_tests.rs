@@ -409,8 +409,10 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     shields_off(&mut sim, ship);
     sim.step(&[]);
     assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: not hit yet");
-    // Shields shot away while the generator is off do not count.
-    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    // Shields shot away while the generator is off do not count. Under a timed effect hits go past the pool.
+    if !sim.specials.shields_disabled(ship, sim.clock) {
+        sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    }
     stamp_hit(&mut sim, ship);
     sim.step(&[]);
     sim.repairs().yard_of(ship).is_some()
@@ -444,10 +446,11 @@ fn a_generator_disabled_without_a_record_sends_the_craft_off_and_one_lost_to_dam
         assert!(downed(profile, 200, flagged), "{profile:?}: disabled without a record");
         // The usual measure: the shields shot away in stock Armada II, the whole hull under the hooks.
         assert_eq!(downed(profile, 200, destroy), profile == Profile::Sta2Classic, "{profile:?}: destroyed");
-        // Neither records the shield points (the causes that do: `downed_shields_tests`).
+        // A script records no shield points; an effect does under the hooks (the other causes: `downed_shields_tests`).
         for shields in [200, 0] {
             assert!(downed(profile, shields, switch_off), "{profile:?}: a script, {shields} points left");
-            assert!(downed(profile, shields, effect), "{profile:?}: an effect, {shields} points left");
+            let goes = profile == Profile::Sta2Classic || shields == 0;
+            assert_eq!(downed(profile, shields, effect), goes, "{profile:?}: an effect, {shields} points left");
         }
     }
 }
@@ -478,12 +481,12 @@ fn a_malformed_record_of_downed_shields_is_refused() {
         (sim.snapshot(), db, ids)
     };
     let with = |bytes: &[u8], rows: Vec<super::downed_shields::DownedShieldRow>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
-    let row = |id, points| (id, points, u64::MAX, 0);
+    let row = |id, points| (id, Some(points), u64::MAX, 0);
     let (one, long) = (Fixed::ONE, 10 * u64::from(TICK_HZ));
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
         assert!(Sim::from_snapshot(&with(&bytes, vec![row(a, one), row(b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
-        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, one, 0, long)]] {
+        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, None, 0, long)]] {
             assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
         }
     }
