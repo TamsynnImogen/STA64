@@ -20,9 +20,10 @@ use crate::render::space;
 use crate::render::textures::Loader;
 use bevy::asset::{embedded_asset, AssetPath};
 use bevy::camera::primitives::MeshAabb;
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::{MeshVertexBufferLayoutRef, VertexAttributeValues};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 
 const SUN: f32 = 1.2;
@@ -172,6 +173,20 @@ impl Material for PlanetMaterial {
             z if z > 1.5 => 2.0,
             _ => 0.0,
         }
+    }
+    /// Tells the shader which layers are opaque: those write alpha 1, not their texture's (see `planet.wesl`).
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_OPAQUE
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("OPAQUE_LAYER".into());
+        }
+        Ok(())
     }
 }
 
@@ -563,8 +578,9 @@ fn apply_surfaces(
         if let Some(b) = &atmo
             && let Some(mut m) = body.shell.as_ref().and_then(|h| materials.get_mut(h))
         {
+            // Its blend stays as `spawn` chose it: the surface writes alpha 1 itself, and over a ground the Stock look
+            // draws the shell's own texture again, whose clouds must blend.
             set_surface(&mut m, b);
-            m.alpha = AlphaMode::Opaque;
             drift = b.recipe.drift;
         }
         body.applied = Some((ground.is_some(), atmo.is_some(), drift));
@@ -1248,11 +1264,13 @@ mod tests {
         assert_eq!(registered.to_string_lossy().replace('\\', "/"), "sta64_render/render/planet.wesl");
     }
 
-    /// Validate the standalone shader with Bevy's material group and view supplied.
+    /// Validate the standalone shader with Bevy's material group and view supplied, as an opaque layer has it (a
+    /// blended one is the same without the `OPAQUE_LAYER` block).
     #[test]
     fn planet_shader_validates() {
         let src = include_str!("planet.wesl")
             .replace("constants::MATERIAL_BIND_GROUP", "3")
+            .replace("@if(OPAQUE_LAYER)", "")
             .replace(
                 "import bevy_pbr::render::mesh_view_bindings::view;",
                 "struct ViewStub { world_position: vec3<f32> }\nvar<private> view: ViewStub;",
@@ -2049,6 +2067,31 @@ mod tests {
         }
         assert!(outward > 0 && inward == 0, "inward {inward}, outward {outward}");
         const { assert!(super::CITY_RADIUS > 1.0) };
+    }
+
+    /// A cloud shell over a ground takes its recipe surface and keeps blending, so that the Stock look, switched to
+    /// later, draws its clouds over the ground; a shell alone stays opaque.
+    #[test]
+    fn a_recipe_surface_leaves_the_shells_blend_alone() {
+        use bevy::ecs::system::RunSystemOnce;
+        use super::PlanetMaterial;
+        for (ground, blend) in [("rock", AlphaMode::Blend), ("", AlphaMode::Opaque)] {
+            let mut w = World::new();
+            w.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
+            let mut surfaces = crate::render::surfaces::Surfaces::default();
+            surfaces.insert_ready("clouds");
+            w.insert_resource(surfaces);
+            w.init_resource::<Assets<PlanetMaterial>>();
+            let shell = w.resource_mut::<Assets<PlanetMaterial>>().add(PlanetMaterial {
+                params: super::base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None,
+                bump: None, light: None, emission: None, specular: None, alpha: blend,
+            });
+            w.spawn(super::PlanetBody { materials: vec![shell.clone()], ground: vec![], shell: Some(shell.clone()), ground_name: ground.into(), atmo_name: "clouds".into(), applied: None, radius: 1.0 });
+            w.run_system_once(super::apply_surfaces).unwrap();
+            let m = w.resource::<Assets<PlanetMaterial>>().get(&shell).unwrap();
+            assert_eq!(m.params.mode.x, 3.0, "the shell took the recipe surface");
+            assert_eq!(m.alpha, blend, "ground {ground:?}");
+        }
     }
 
     // ---- STA64_groundAlphaGlow: which hemispheres may glow ----
