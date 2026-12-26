@@ -1,4 +1,4 @@
-# PR #0: Visiting traders do not wait for ever for a way out that rocks cover
+# PR #2844: Visiting traders do not wait for ever for a way out that rocks cover
 
 A trader's departure ends within a short distance of its goal. Steering ends a flight to a covered goal beside the solid (STA64's own rule), so the two never met. Which way the original's traders leave was not read.
 
