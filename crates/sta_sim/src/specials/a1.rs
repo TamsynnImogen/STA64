@@ -576,6 +576,17 @@ impl State {
         }
     }
 
+    /// The engine and shield holds of `old` run on `new`, each for a system in `present` ([`Specials::copy_timed_disables`]).
+    pub(super) fn copy_system_holds(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
+        use crate::{combat::damage::system, command::Subsystem};
+        let Some(&Hold { engines, shields, .. }) = self.holds.get(old) else { return };
+        let left = |sub, until: Tick| if until > now && present & (1 << system(sub)) != 0 { until } else { 0 };
+        self.edit_hold(new, |h| {
+            h.engines = h.engines.max(left(Subsystem::Engines, engines));
+            h.shields = h.shields.max(left(Subsystem::Shields, shields));
+        });
+    }
+
     /// A stasis hold on `id` until `until` (tests).
     #[cfg(test)]
     pub(super) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
@@ -796,6 +807,12 @@ impl Specials {
     pub(crate) fn shields_held(&self, id: EntityId, now: Tick) -> bool {
         self.a1.holds.get(id).is_some_and(|h| h.shields > now)
             || self.a2_held(id, crate::command::Subsystem::Shields, now)
+    }
+
+    /// Whether a timed effect has the shield generator disabled ([`Self::shields_held`] without the hold of a Fleet
+    /// Operations cloak, which records the points: [`crate::repair::downed_shields`]).
+    pub(crate) fn shields_disabled(&self, id: EntityId, now: Tick) -> bool {
+        self.a1.holds.get(id).is_some_and(|h| h.shields > now) || self.timed_disable(id, crate::command::Subsystem::Shields, now)
     }
 
     pub(crate) fn is_gemini(&self, id: EntityId) -> bool {

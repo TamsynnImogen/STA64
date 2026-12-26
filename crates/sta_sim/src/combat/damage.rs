@@ -838,9 +838,6 @@ impl Sim {
                 if on && self.a2_enable_clears_flag(id, sub) {
                     return true;
                 }
-                if sub == Subsystem::Shields && !on {
-                    self.record_downed_shields(id);
-                }
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
@@ -1050,7 +1047,9 @@ impl Sim {
                     // script's raw `active = false`) is not disabled (read from the executable,
                     // static).
                     let returning = self.systems_have_two_flags() && self.craft_systems.get(id).returning & (1 << n) != 0;
-                    if (switched && !destroyed && !returning) || timed {
+                    // Nor is one that is off because the class has none, unless the flag is set.
+                    let absent = self.system_absent(id, n) && !self.permanently_disabled(id, n);
+                    if (switched && !destroyed && !returning && !absent) || timed {
                         bits |= 1 << n;
                     }
                 }

@@ -360,6 +360,18 @@ fn a_system_the_class_gives_no_hit_points_starts_offline_and_an_enable_call_leav
     }
 }
 
+/// `<System>Disabled` asks for a switch or a timed effect. A system the class never had is off, not disabled, until a
+/// script disables it.
+#[test]
+fn a_system_the_class_gives_no_hit_points_is_not_reported_as_disabled() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship) = sim_absent(profile);
+        assert_eq!(sim.held_system_rows(), Vec::new(), "{profile:?}");
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, false))]);
+        assert_eq!(sim.held_system_rows(), vec![(ship, 1 << 4)], "{profile:?}: a script disabled it");
+    }
+}
+
 /// The view tells the client which systems without hit points are off (their model nodes are drawn), not
 /// while a station is still being built.
 #[test]

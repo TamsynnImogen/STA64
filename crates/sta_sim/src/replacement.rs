@@ -574,7 +574,7 @@ impl Sim {
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
         if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
-            self.copy_downed_shields(source.id, new);
+            self.copy_downed_shields(source, new);
         }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
@@ -2983,20 +2983,66 @@ CrewCost = -30
         }
     }
 
-    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
-    /// computer player's retreat test reads them (`repair::downed_shields`).
+    /// A craft whose shields a transfer took down hands its replacement the recorded points, in proportion to the two
+    /// maximums, for the first step (its shields are back after it), and the rest of the disable timer; a generator a
+    /// script switched off has none on record (`repair::downed_shields`).
     #[test]
-    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+    fn a_replacement_takes_the_recorded_shield_points_under_the_hooks() {
         use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let with_shields = |def: &mut UnitDef| {
+                with_systems(def);
+                def.shields.max = Fixed::from_int(if def.odf == "replace_base" { 120 } else { 400 });
+            };
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_shields);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let max = sim.unit(source).unwrap().shields.max;
+            sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
+            sim.record_downed_shields(source, 60);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a quarter of the new maximum");
+            sim.step(&[]);
+            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: the shields are back");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: a script records nothing");
+            // A weapon's timed disable runs on, on both kinds of record, and so does what it reads.
+            for armada_one in [false, true] {
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
+                let until = sim.clock + 600;
+                if armada_one {
+                    sim.specials.hold_a1_shields_for_test(source, until);
+                } else {
+                    sim.specials.hold_a2_for_test(source, Subsystem::Shields, until);
+                }
+                let known: Vec<_> = sim.units.iter().map(|u| u.id).collect();
+                sim.step(&[use_weapon(source, Target::None)]);
+                while sim.units.iter().all(|u| known.contains(&u.id)) {
+                    assert!(sim.clock < until, "{profile:?}: replaced");
+                    sim.step(&[]);
+                }
+                let made = sim.units.iter().map(|u| u.id).find(|id| !known.contains(id)).unwrap();
+                sim.step(&[]);
+                assert!(sim.specials.shields_held(made, until - 1) && !sim.specials.shields_held(made, until), "{profile:?}: the time left");
+                assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a timed effect");
+            }
+        }
+    }
+
+    /// A shield generator lost to damage is not disabled, on the source or on its replacement: the retreat test keeps
+    /// the usual measure.
+    #[test]
+    fn a_destroyed_shield_generator_leaves_the_replacement_its_usual_retreat_measure() {
         for profile in HOOKS {
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
-            let left = Fixed::from_int(30);
-            sim.unit_mut(source).unwrap().shields.now[0] = left;
-            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
-            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            sim.subsystems.edit(source, |r| { r.damage[2] = Fixed::from_int(50).to_bits(); r.set_destroyed(2, true); });
+            sim.set_system_switch(source, 2, true);
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
+            assert!(sim.system_switched_off(made, 2), "{profile:?}: carried over");
+            assert_eq!([source, made].map(|id| sim.downed_shield_measure(id)), [None; 2], "{profile:?}");
         }
     }
 
