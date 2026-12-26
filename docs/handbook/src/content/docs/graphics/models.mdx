@@ -12,6 +12,7 @@ sources:
   - crates/sta64_render/src/render/model_scene.rs
   - crates/sta64_render/src/render/hulls.rs
   - crates/sta64_render/src/render/units.rs
+  - crates/sta64_render/src/render/units/state_nodes.rs
   - crates/sta64_ui/src/input/select.rs
   - crates/sta_content/src/rules.rs
   - docs/ARCHITECTURE.md
@@ -162,7 +163,7 @@ always draws the finest LOD branch: distance-based LOD switching and light
 playback are not implemented (`docs/M3D_NODE_SUPPORT.md`). Other `.m3d` files of the same family
 (chunk-material or database files) are not whole models and are not read as one.
 
-### Damage, crew and hardpoint nodes
+### Damage, crew, light and hardpoint nodes
 
 In a SOD or M3D model of a ship or station some node names decide when the parts
 below them are drawn. Names are not case sensitive.
@@ -171,7 +172,8 @@ below them are drawn. Names are not case sensitive.
 |---|---|
 | `damage`, directly | always, at any hull value and with every system on or off |
 | `engines`, `target` (weapons), `shields`, `life` (life support), `sensors` | only while that system is off: destroyed, disabled or held off |
-| `crew` | not drawn yet. In the original the steps inside it appear one by one as crew is lost. In Armada I STA64 shows the node below half the hull points (a stand-in) |
+| `crew` | one part after the other as crew is lost, see below |
+| `lights`, or `light` in a file without `lights` | always, but not on a derelict |
 | `borg` | not drawn: STA64 has no assimilated look in a match yet |
 | `hardpoints`, at any depth | never: these nodes only give positions |
 
@@ -182,12 +184,39 @@ root
     pylons          always drawn: part of the ship
     engines
       e_breach      drawn while the engines are off
+    crew
+      fire1         the last part to appear
+      fire2
+      fire3         the first part to appear
+  lights
+    lamp            goes out when the crew is gone
   hardpoints
     hp01            a position; a mesh under it is not drawn
 ```
 
 So use `damage` only as the group for the system nodes, and do not expect a part
 placed directly under it to wait for damage: put it under a system node for that.
+
+The parts under `crew` (usually sprite nodes: fire, vented plasma) follow the crew,
+not the hull. They count against the `crewYellowStatus` of the ship's own race
+(0.5 when the race does not set it): the first part appears when the crew falls
+below that share, and one more with each further fifth of it. With 0.5 that is
+below 50, 40, 30, 20 and 10 % crew. A sixth part never appears. They go
+again as crew comes back. The order depends on how the parts hang in the model:
+
+- Side by side under `crew`: the **last** one in the file appears first.
+- In a chain, each below the one before: from the top down.
+- Both mixed: first all parts side by side, from the last to the first, then
+  what hangs below them.
+
+Armada I counts the `crew` node itself as the first part. There everything appears
+one step later (below 40, 30, 20 and 10 %) and a fifth part never does. With
+`crewYellowStatus = 0` no part appears until the crew is gone, then all do.
+
+A ship is derelict when it has crew places and less than one crew member left.
+Everything under `lights` is then hidden, sprites and meshes, until it has crew
+again. Night-side glow in the hull texture is no part of this and stays on. A
+class without crew is never derelict and shows no crew part.
 
 In Armada II, Fleet Operations and Roots a class that gives a system no hit points
 (`enginesHitPoints = 0`, `weaponsHitPoints = 0`, ...) has that system off from the
@@ -196,14 +225,19 @@ Leave such a node out of the model, or give the system hit points, if you do not
 want that. In Armada I and STA64's own profile such a system does not count as off.
 
 While a ship or station is being built, parts directly under `damage` appear with
-the rest of the hull and the system nodes stay hidden. A placement ghost and a
+the rest of the hull, and so do meshes under `lights`; its sprites come with the
+finished building. The system nodes and crew parts stay hidden. A placement ghost and a
 holographic disguise leave the whole `damage` group out.
 
 How sure this is: the `damage` and `hardpoints` rows and a station without engine
 and weapon hit points were measured in Armada II, Fleet Operations 4 and Roots. The
 system nodes were measured on a ship for all five systems in Armada II, for engines
-and weapons in Fleet Operations 4 and for engines in Roots. The rest, and Fleet
-Operations 3, is inferred from the shared engine; Armada I was not run.
+and weapons in Fleet Operations 4 and for engines in Roots, and for all five on a
+derelict in Armada I and Fleet Operations 4. `lights` and the crew parts, side by
+side and in a chain, were measured in Fleet Operations 4, a chain also in Armada I;
+the mixed order and a `crewYellowStatus` of 0 are read from the Armada II
+executable. The rest, and Fleet Operations 3, is read from the executables or
+inferred from the shared engine.
 
 glTF models have none of these rules: every node is drawn.
 

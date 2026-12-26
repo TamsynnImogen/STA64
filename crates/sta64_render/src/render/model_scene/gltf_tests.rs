@@ -235,13 +235,19 @@ fn glb_spawns_textured_pbr_with_authored_channels_and_distinct_cache_modes() {
 
 #[test]
 fn gltf_names_do_not_trigger_legacy_damage_or_borg_visibility() {
+    for name in ["borg", "lights", "crew"] {
+        gltf_nodes_stay_shown(name);
+    }
+}
+
+fn gltf_nodes_stay_shown(name: &str) {
     use bevy::ecs::system::RunSystemOnce;
     let fixture = Fixture::new();
     let vfs = fixture.vfs();
     let mut model = load(&vfs);
     assert_eq!(model.nodes.len(), 2);
     model.nodes[0].name = "engines".into();
-    model.nodes[1].name = "borg".into();
+    model.nodes[1].name = name.into();
     let mut world = World::new();
     let (mut meshes, mut materials, mut images) = (
         Assets::<Mesh>::default(),
@@ -262,9 +268,13 @@ fn gltf_names_do_not_trigger_legacy_damage_or_borg_visibility() {
         false,
     );
     assert_eq!((stats.meshes, stats.triangles), (1, 12));
-    world
-        .entity_mut(root)
-        .insert(crate::render::units::HullShare(1.0));
+    {
+        use crate::render::units::{CrewState, SystemsOff, state_nodes};
+        let mut commands = world.commands();
+        state_nodes::mark(&mut commands, sta_content::Profile::Native, &model, &stats.nodes);
+        commands.entity(root).insert((SystemsOff(0), CrewState { share: 0.0, derelict: true, ..CrewState::default() }));
+        world.flush();
+    }
     world
         .run_system_once(crate::render::units::show_damage)
         .unwrap();
@@ -273,7 +283,7 @@ fn gltf_names_do_not_trigger_legacy_damage_or_borg_visibility() {
         .iter(&world)
         .map(|(name, visibility, _)| (name.as_str().to_owned(), *visibility))
         .collect();
-    for expected in ["engines", "borg"] {
+    for expected in ["engines", name] {
         assert!(
             named
                 .iter()
