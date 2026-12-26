@@ -9,7 +9,7 @@
 //!   [`DEFAULT_SPARK_TIME`] when the unit's ODF leaves the key out. The timer is kept while the system is whole again
 //!   and resumes where it stopped.
 //! - **Which systems.** A system switched off or held off for a while (a special weapon's timed disable) does not
-//!   spark; a destroyed one does, as the crew keeps repairing it. A unit whose crew has fallen under one (STA64's
+//!   spark; a destroyed one does until it is whole, as the crew keeps repairing it. A unit whose crew has fallen under one (STA64's
 //!   derelict latch) does not: the original runs no crew repair then (the flag it tests is read as the derelict
 //!   one, inferred).
 //! - **Where.** At one of the system's own `<system>TargetHardpoints`, picked at random among those the model has; the
@@ -27,6 +27,8 @@
 //! - The sparks end when the passive crew repair (`sta_sim` `repair/passive.rs`, Armada I and the Armada II family)
 //!   has mended the system; no separate rule. Native has no passive repair, so there a damaged system sparks until a
 //!   yard or a repair ship mends it.
+//! - INTERIM: under a Fleet Operations cloak the crew mends the shield generator between two steps of its disable
+//!   timer, and the original sparks; the view says "disabled" all the while, so STA64 draws none.
 //! - INTERIM: a script's `CraftCanRepair(false)` stops the original's sparks with the crew repair; the view does not
 //!   carry that switch, so they go on. A yard's or a repair ship's repair advances the original's timer by its own
 //!   step (faster or slower than game time) and sparks also under that switch; STA64 runs the timer on game time.

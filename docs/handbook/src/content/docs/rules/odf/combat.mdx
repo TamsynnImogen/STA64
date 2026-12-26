@@ -487,8 +487,9 @@ player's or a computer's:
 
 The Fleet Operations cloak (`cloakingdeviceimp`) uses the same countdown with its
 own `decloakShieldDelay`, which already runs under the cloak: see
-[specials](../specials/). The generator is off only until the cloak lifts, and
-under the cloak the ship itself still repairs it.
+[specials](../specials/). The generator's off-time ends with the cloak (a
+damaged one stays off until it is whole), and under the cloak the ship itself
+still repairs it.
 
 With pulses one second apart the countdown runs a moment at each pulse, so after
 a long transfer the shields are back sooner than one second plus `shieldDelay`.
@@ -498,7 +499,7 @@ points are back at once. With a `shieldRate` of zero and a `shieldDelay` above
 zero they never come back by themselves. The timings and the returned
 points are measured on stock Armada II. Native follows the same rules with a
 `shieldDelay` of three seconds where none is set, but a yard does not shorten
-its countdown, and a hit at zero starts it again only with the
+its countdown, yards, repair ships and nebulae repair a generator that is off, and a hit at zero starts it again only with the
 `shield_zero_hold` [feature](../../native-features/).
 
 Armada I has one health pool instead of shields. Inside a region with

@@ -57,6 +57,11 @@ pub struct SystemRow {
 }
 
 impl CraftSystems {
+    /// The craft with a row, ascending.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.0.keys().copied()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -234,6 +239,13 @@ impl Sim {
         if self.system_switched_off(id, n) {
             self.craft_systems.edit(id, |r| r.returning |= 1 << n);
         }
+    }
+
+    /// Whether a yard or a repair ship has system `n` of `id` to mend: `damage` is above zero and the system does not
+    /// carry the permanent-disable flag. A running disable timer only makes them wait (read from the executable,
+    /// static).
+    pub(crate) fn system_needs_repair(&self, id: EntityId, n: usize, damage: i64) -> bool {
+        damage > 0 && !self.permanently_disabled(id, n)
     }
 
     /// Whether system `n` of `id` carries the permanent-disable flag. Every repair of the Armada

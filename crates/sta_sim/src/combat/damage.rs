@@ -1014,6 +1014,7 @@ impl Sim {
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
         ids.extend(self.nebula_shields.generators_off());
+        ids.extend(self.craft_systems.ids());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1041,8 +1042,7 @@ impl Sim {
                     // static).
                     let returning = self.systems_have_two_flags() && self.craft_systems.get(id).returning & (1 << n) != 0;
                     // Nor is one that is off because the class has none, unless the flag is set.
-                    let absent = self.system_absent(id, n) && !self.permanently_disabled(id, n);
-                    if (switched && !destroyed && !returning && !absent) || timed {
+                    if (switched && !destroyed && !returning && !self.system_absent(id, n)) || timed || self.permanently_disabled(id, n) {
                         bits |= 1 << n;
                     }
                 }
