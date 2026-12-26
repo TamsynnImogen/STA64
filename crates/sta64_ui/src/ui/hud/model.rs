@@ -148,7 +148,7 @@ impl HudFeed {
     pub(crate) fn unit_label(&self, u: &UnitView) -> String {
         let Some(d) = self.def(u) else { return format!("#{}", u.id.0) };
         let caption = || craft_names::localized(d, &self.texts, &d.class.0).to_owned();
-        if self.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if self.profile().is_some_and(sta_content::Profile::is_armada2) {
             if d.stats.is_hero != Some(true) {
                 return caption();
             }
@@ -157,6 +157,11 @@ impl HudFeed {
                 .unwrap_or_default();
         }
         self.given_name(u).map_or_else(caption, str::to_owned)
+    }
+
+    /// The game whose content the feed shows.
+    pub(crate) fn profile(&self) -> Option<sta_content::Profile> {
+        self.content.as_deref().map(sta_content::ContentDb::profile)
     }
 
     /// The selected units the player may order.

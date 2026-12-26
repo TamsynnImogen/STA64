@@ -9,7 +9,7 @@ use sta_sim::{EntityId, Fixed, PlayerId, UnitView, Vec3, WorldView};
 
 use super::specials::tests::mixed_feed_with;
 use super::{SpecialPress, in_transport_range, one, palette_specials, rail_transport, shared, special_givers, special_press_orders, transport_can_aim, transporters};
-use crate::ui::hud::model::{Act, HudFeed, Page, grid};
+use crate::ui::hud::model::{Act, HudFeed, Page, grid, special_press};
 
 /// The six games, in the order of the tables below.
 const GAMES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
@@ -66,6 +66,12 @@ fn whom_a_special_press_orders_per_game() {
         let feed = feed(game);
         special_press_orders(&feed, &palette_specials(&feed)[0], SpecialPress::Plain).iter().map(|(_, units)| ids(units)).collect::<Vec<_>>().join(", ")
     }, ["1 2", "1 2", "2, 1", "2, 1", "2, 1", "2, 1"]);
+    row("orders of a ship whose weapon recharges", |game| {
+        let mut feed = mixed_feed_with(game, &[&[("a", None, 2)]], &|_| {}, &|_| {});
+        let key = palette_specials(&feed)[0].key;
+        Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
+        special_press(&feed, key, SpecialPress::Plain).iter().map(|(_, units)| ids(units)).collect::<Vec<_>>().join(", ")
+    }, ["", "", "1", "1", "1", "1"]);
 }
 
 /// Own ships 1 (crew 40 of 50) and 2 (6 of 50, too few to beam any away), 3 (40 of 50, its definition an original

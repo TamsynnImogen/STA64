@@ -358,8 +358,7 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
             // executables, static); Fleet Operations 4 and Roots fill a recharging one (`recharge_fill`).
             b.look = if feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
                 sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
-                sta_sim::specials::SpecialKind::A2(_) if db.profile().is_armada2() => sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot),
-                sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
+                sta_sim::specials::SpecialKind::A2(_) => commands::a2_usable(feed, id, slot),
                 _ => false,
             })) || super::super::recharge_fill::special_fill(feed, *slot).is_some()
                 && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
@@ -408,7 +407,7 @@ pub(in crate::ui::hud) fn special_weapon<'a>(feed: &'a HudFeed, special: &comman
         let (_, weapon) = sta_sim::specials::specials_in_view(db, feed.def(u)?, &feed.view, id).nth(usize::from(slot))?;
         Some(weapon)
     });
-    if db.profile().is_armada2() {
+    if commands::rules::MergedLists::of(db.profile()).is_some() {
         return db.weapon(special.weapon);
     }
     let weapon = weapons.next()??;

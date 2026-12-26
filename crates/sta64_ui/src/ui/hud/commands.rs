@@ -2,6 +2,7 @@
 //! Cell positions in `model` are a fallback until mod GUI command layouts
 //! are available; these rules describe sim support, not native grid parity.
 
+pub(super) mod rules;
 pub(super) mod specials;
 mod transport;
 #[cfg(test)]
@@ -17,7 +18,7 @@ use sta_sim::{EntityId, Fixed, UnitView};
 use specials::button_specials;
 use transport::transport_state;
 pub use transport::{in_transport_range, rail_transport, transport_can_aim, transporters};
-pub(crate) use specials::{PaletteSpecial, SpecialPress, palette_specials, same_mode, special_giver_members, special_givers, special_list, special_members, special_on, special_press_orders, special_ready_members};
+pub(crate) use specials::{PaletteSpecial, SpecialPress, a2_usable, palette_specials, same_mode, special_giver_members, special_givers, special_list, special_members, special_on, special_press_orders, special_ready_members};
 
 use super::model::{HudFeed, finished};
 
