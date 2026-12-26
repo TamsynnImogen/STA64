@@ -1346,8 +1346,7 @@ impl SkirmishController {
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
             .chain(self.rig_jobs.iter().filter(|(id, _)| {
                 view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
-            }).map(|(_, &(def, _, at))| site::obstacle(db, def, at, site::FORWARD, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            }).map(|(_, &(def, _, at))| site::reserved(db, def, at, site::FORWARD, depth)))
             // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
             // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
             // such a site to everyone, so it is no extra knowledge.
@@ -1370,10 +1369,12 @@ impl SkirmishController {
                 z: self.cfg.home.z + Fixed::from_int(z * station_sites::STEP),
             }));
         let rings = (self.sites_used..self.sites_used.saturating_add(60)).map(|n| (n, self.site(n)));
+        let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
+        let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
         let mut candidates = grid.chain(rings.map(|(n, at)| (n + past, at))).filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
             let at = site::aligned(db, what, at);
-            site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD, depth), obstacles.iter().copied())
+            site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;

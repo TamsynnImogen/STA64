@@ -235,17 +235,7 @@ impl Sim {
             if radius <= Fixed::ZERO {
                 continue;
             }
-            let solid = match e.kind {
-                _ if EntityKind::never_blocks(db.profile(), d) => false,
-                // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
-                EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
-                EntityKind::Station => true,
-                // The Armada II family reads `avoidMe` for craft only: no prop is made solid by it
-                // (read from the executable, static). Armada I's consumer is not traced; Native keeps it.
-                EntityKind::Prop => d.avoid_me() && !db.profile().is_armada2(),
-                _ => false,
-            };
-            if solid {
+            if is_solid(db, e.kind, d) {
                 let collision = collision_shape(db, e, d);
                 // The planner also blocks the station's footprint (its model box and side
                 // buffers, without `footprintBuffer`, which only blocks the station grid; read
@@ -966,24 +956,53 @@ pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate
     })
 }
 
+/// Whether craft steer round a unit of definition `d`, and are pushed off it.
+fn is_solid(db: &sta_content::ContentDb, kind: EntityKind, d: &sta_content::UnitDef) -> bool {
+    match kind {
+        _ if EntityKind::never_blocks(db.profile(), d) => false,
+        // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
+        EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
+        EntityKind::Station => true,
+        // The Armada II family reads `avoidMe` for craft only: no prop is made solid by it
+        // (read from the executable, static). Armada I's consumer is not traced; Native keeps it.
+        EntityKind::Prop => d.avoid_me() && !db.profile().is_armada2(),
+        _ => false,
+    }
+}
+
+/// The room a craft of `d` needs round its goal: [`Sim::steer_around`] moves a goal nearer to a solid away from it.
+pub(crate) fn goal_room(d: &sta_content::UnitDef) -> Fixed {
+    three_quarters(d.radius) + Fixed::from_int(MARGIN)
+}
+
+/// The shape craft steer round for a unit of definition `d` at `pos`. `None`: they pass over it.
+pub(crate) fn solid_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Option<Shape> {
+    let kind = EntityKind::of_def(d);
+    (d.radius > Fixed::ZERO && is_solid(db, kind, d)).then(|| shape_at(db, kind, pos, heading, d))
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
 /// circle, three quarters of the model radius. The planner blocks the same shape
 /// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
+    shape_at(db, e.kind, e.pos, e.heading, d)
+}
+
+fn shape_at(db: &sta_content::ContentDb, kind: EntityKind, pos: Vec3, heading: (Fixed, Fixed), d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
-    let outline = (e.kind == EntityKind::Station)
+    let outline = (kind == EntityKind::Station)
         .then(|| shield_shape(db, d))
         .flatten()
-        .and_then(|shield| station_outline(shield, e.pos, e.heading));
+        .and_then(|shield| station_outline(shield, pos, heading));
     if let Some(ellipse) = outline {
         return Shape::Ellipse(ellipse);
     }
     let rotated = db.rules().a2fo_station_rotation()
-        .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
+        .then(|| crate::production::site::oriented_station_bounds(db, d.key, pos, heading))
         .flatten();
-    Shape::Solid(rotated.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
+    Shape::Solid(rotated.map_or(Solid::Sphere { centre: pos, radius }, |site| footprint_box(site, pos, radius)))
 }
 
 /// A station's footprint as a solid box, `radius` deep above and below its position.

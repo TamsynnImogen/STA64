@@ -39,6 +39,7 @@ use sta_content::{ContentDb, MapDepth};
 use sta_core::{ContentKey, Fixed, Vec3};
 
 use super::rules::{SiteObjects, SiteRule};
+use crate::spatial::{Shape, push_from_shape};
 
 /// Shared XZ bounds for build admission and the displayed footprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -212,7 +213,8 @@ pub fn evolves_in_place(db: &ContentDb, builder: ContentKey, into: ContentKey) -
 
 /// The room a craft of `builder` at `at` keeps while it turns into `into`. `None`: it keeps none.
 pub fn evolving_obstacle(db: &ContentDb, builder: ContentKey, into: ContentKey, at: Vec3) -> Option<Obstacle> {
-    evolves_in_place(db, builder, into).then(|| unit_bounds(db, into, at).into())
+    let solid = db.unit(into).and_then(|unit| crate::avoid::solid_shape(db, unit, at, FORWARD));
+    evolves_in_place(db, builder, into).then(|| Obstacle { solid, ..unit_bounds(db, into, at).into() })
 }
 
 pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
@@ -234,7 +236,7 @@ pub fn oriented_obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headi
 }
 
 /// What an existing object (or a reserved site) holds against a new site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Obstacle {
     /// Tested against the new footprint without its `footprintBuffer`.
     /// `None`: the object layer skips it.
@@ -245,11 +247,13 @@ pub struct Obstacle {
     /// The object's height and bounding-sphere radius, for the vertical band of the deep map depth
     /// ([`Candidate::band`]). `None`: no height is known, so the band does not narrow its block.
     pub height: Option<(Fixed, Fixed)>,
+    /// What craft steer round, tested against the room of a craft that turns into the station ([`Candidate::room`]).
+    pub solid: Option<Shape>,
 }
 
 impl From<Bounds> for Obstacle {
     fn from(body: Bounds) -> Self {
-        Self { body: Some(body), grid: None, height: None }
+        Self { body: Some(body), grid: None, height: None, solid: None }
     }
 }
 
@@ -298,6 +302,16 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     obstacle_among(db, def, at, heading, depth, SiteObjects::of(db.profile()))
 }
 
+/// The room `def` keeps from the order on where it is going to be built, also without a footprint of its own.
+pub fn reserved(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Obstacle {
+    let plain = || Obstacle::from(placement_bounds(db, def, at, heading));
+    match obstacle(db, def, at, heading, depth) {
+        Some(held) if oriented_obstacle_bounds(db, def, at, heading).is_some() => held,
+        Some(held) => Obstacle { solid: held.solid, ..plain() },
+        None => plain(),
+    }
+}
+
 /// [`obstacle`] where `objects` count, whatever the game's sites pass over.
 pub(crate) fn obstacle_among(
     db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth, objects: SiteObjects,
@@ -306,7 +320,10 @@ pub(crate) fn obstacle_among(
     if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
     }
-    let footprint = oriented_obstacle_bounds(db, def, at, heading)?;
+    let solid = crate::avoid::solid_shape(db, unit, at, heading);
+    let Some(footprint) = oriented_obstacle_bounds(db, def, at, heading) else {
+        return solid.is_some().then_some(Obstacle { body: None, grid: None, height: None, solid });
+    };
     let body = object_square(db, unit, at, heading).unwrap_or(footprint);
     let buffer = footprint_buffer(db, def);
     // Only a station the planners register blocks the grid, and only with a positive buffer.
@@ -318,7 +335,7 @@ pub(crate) fn obstacle_among(
     let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
     let skipped = skipped || objects.passes_over(unit);
     let radius = if rule == SiteRule::ThreeLayers && unit.class_radius() > Fixed::ZERO { unit.class_radius() } else { obstacle_radius(db, def) };
-    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)) })
+    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)), solid })
 }
 
 /// Where a station of `what` ordered at `at` is built: a `footprintAligned` class (Fleet Operations 4 and Roots)
@@ -349,12 +366,22 @@ pub struct Candidate {
     /// are the model box's lowest and highest points grown by `downBuffer` and `upBuffer`. `None`: every
     /// object above or below the footprint blocks.
     pub band: Option<(Fixed, Fixed)>,
+    /// `Some`: a craft that turns into the station comes to this point and needs this room round it
+    /// ([`Candidate::for_builder`]).
+    pub room: Option<(Vec3, Fixed)>,
 }
 
 impl Candidate {
     /// A plain footprint under STA64's own edge rule.
     pub fn plain(body: Bounds) -> Self {
-        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None }
+        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None, room: None }
+    }
+
+    /// The site at `at` where `builder` builds it. STA64's own: a craft that turns into the station has to come to its
+    /// middle, so a place steering keeps it out of is not free. Any other builder stops beside its site.
+    pub fn for_builder(self, db: &ContentDb, builder: ContentKey, at: Vec3) -> Self {
+        let room = db.unit(builder).filter(|d| d.is_evolver()).map(|d| (at, crate::avoid::goal_room(d)));
+        Self { room, ..self }
     }
 }
 
@@ -424,6 +451,7 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
                 .filter(|cell| *cell > Fixed::ZERO)
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
         }),
+        room: None,
     }
 }
 
@@ -488,7 +516,8 @@ const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
     let bounds = region_bounds(region)?;
     if region.kind != sta_content::RegionKind::Nebula || SiteRule::of(db.profile()) == SiteRule::OverlapOnly {
-        return Some(bounds.into());
+        let solid = crate::regions::solids(std::slice::from_ref(region)).pop().map(Shape::Solid);
+        return Some(Obstacle { solid, ..bounds.into() });
     }
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
     let def = db.key(&region.odf).and_then(|key| db.unit(key));
@@ -509,7 +538,7 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     if body.is_none() && grid.is_none() {
         return None;
     }
-    Some(Obstacle { body, grid, height: None })
+    Some(Obstacle { body, grid, height: None, solid: None })
 }
 
 /// A straight deployment leg intersects a station's navigation body. A rig
@@ -565,8 +594,10 @@ pub fn check_candidate(
         (Some((y0, y1)), Some((y, r))) => subtract(y0, r) < y && y < add(y1, r),
         _ => true,
     };
+    let keeps_off = |shape: Shape| candidate.room.is_some_and(|(at, room)| push_from_shape(at, room, &shape) != (Fixed::ZERO, Fixed::ZERO));
     if others.into_iter().any(|other| {
         other.body.is_some_and(|b| candidate.body.overlaps(b) && in_band(&other)) || other.grid.is_some_and(grid_blocks)
+            || other.solid.is_some_and(keeps_off)
     }) {
         return Err(SiteError::Blocked);
     }

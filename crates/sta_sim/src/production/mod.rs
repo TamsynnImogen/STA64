@@ -688,8 +688,7 @@ impl Production {
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
         let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::obstacle(db, d.def, d.at, heading, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
+            site::reserved(db, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
             let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
@@ -814,7 +813,7 @@ impl Production {
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
-                        site::candidate(db, what, at, site::cardinal_heading(turns), depth),
+                        site::candidate(db, what, at, site::cardinal_heading(turns), depth).for_builder(db, bdef, at),
                         self.site_obstacles(db, units, |id| id == builder, regions.iter(), retained, depth),
                     )
                     .is_err()

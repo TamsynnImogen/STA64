@@ -15,17 +15,21 @@ const HALF: i32 = 60;
 
 /// `class_radius` is the craft's: `shieldPad` can leave next to nothing of it.
 fn game(profile: Profile, class_radius: Fixed) -> Sim {
+    game_with(profile, class_radius, CIRCLE, 12)
+}
+
+fn game_with(profile: Profile, class_radius: Fixed, circle: i32, build_ticks: u64) -> Sim {
     let mut embryo = UnitDef::new("fx_embryo", "evolver");
     embryo.race = "fx".into();
     embryo.hull = Fixed::from_int(100);
     embryo.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
-    embryo.radius = Fixed::from_int(CIRCLE);
+    embryo.radius = Fixed::from_int(circle);
     embryo.build_radius = class_radius;
     embryo.build.list = vec![sta_content::DefRef::new("fx_evolved_station")];
     let mut station = UnitDef::new("fx_evolved_station", "research");
     station.hull = Fixed::from_int(100);
     station.is_starbase = true; // an evolver places a site for such a product only
-    station.build.ticks = 12;
+    station.build.ticks = build_ticks;
     station.radius = Fixed::from_int(HALF);
     station.build_radius = Fixed::from_int(HALF);
     station.launch = Some(sta_content::LaunchPoint {
@@ -109,5 +113,71 @@ fn two_craft_sent_to_neighbouring_sites_at_once_both_get_there() {
             sim.step(&[]);
         }
         assert_eq!(sorted_stations(&sim), [v(0, 0), next], "{profile:?}");
+    }
+}
+
+#[test]
+fn a_craft_that_turns_for_long_does_not_hold_the_next_one_off() {
+    for profile in FAMILY {
+        let mut sim = game_with(profile, Fixed::from_f64(0.1), CIRCLE, 3000);
+        let turning = spawn(&mut sim, "fx_embryo", v(0, 5));
+        assert!(build(&mut sim, turning, "fx_evolved_station", Some(v(0, 0))), "{profile:?}");
+        for _ in 0..100 {
+            sim.step(&[]);
+        }
+        // From the far side: the one that stands fast lies exactly on the way.
+        let craft = spawn(&mut sim, "fx_embryo", v(-700, 0));
+        let next = beside_the_origin(&mut sim, craft);
+        while sim.production.is_deploying(craft) {
+            assert!(sim.clock < 2000, "{profile:?}: held off while the first one turns");
+            assert_eq!(sim.unit(turning).map_or(v(0, 0), |u| u.pos), v(0, 0), "{profile:?}: it stands fast");
+            sim.step(&[]);
+        }
+        for _ in 0..3100 {
+            sim.step(&[]);
+        }
+        assert_eq!(sorted_stations(&sim), [v(0, 0), next], "{profile:?}");
+    }
+}
+
+#[test]
+fn a_site_is_free_only_where_a_station_leaves_the_craft_room_at_its_middle() {
+    for profile in FAMILY {
+        for (x, z) in [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] {
+            // Much wider than the station it turns into.
+            let mut sim = game_with(profile, Fixed::from_f64(0.1), CIRCLE * 2, 12);
+            spawn(&mut sim, "fx_evolved_station", v(0, 0));
+            let craft = spawn(&mut sim, "fx_embryo", v(x * 900, z * 900));
+            let next = beside_the_origin(&mut sim, craft);
+            assert!(next.x > Fixed::from_int(CIRCLE * 3 / 2), "{profile:?}: too near at {next:?}");
+            for _ in 0..1500 {
+                sim.step(&[]);
+            }
+            assert_eq!(sorted_stations(&sim), [v(0, 0), next], "{profile:?} from {x},{z}");
+        }
+    }
+}
+
+#[test]
+fn an_asteroid_field_keeps_only_a_craft_that_turns_into_the_station_farther_off() {
+    use super::site::{self, SiteError};
+    use sta_content::{MapDepth, Region, RegionKind, RegionShape};
+    for profile in FAMILY {
+        let sim = game_with(profile, Fixed::from_f64(0.1), CIRCLE * 2, 12);
+        let db = sim.content.as_deref().unwrap();
+        let field = Region {
+            kind: RegionKind::AsteroidField, odf: String::new(),
+            shape: RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(50) },
+        };
+        let stands = |x: i32, builder: Option<&str>| {
+            let mut candidate = site::candidate(db, key(&sim, "fx_evolved_station"), v(x, 0), site::FORWARD, MapDepth::Normal);
+            if let Some(builder) = builder {
+                candidate = candidate.for_builder(db, key(&sim, builder), v(x, 0));
+            }
+            site::check_candidate(None, candidate, site::region_obstacle(db, &field))
+        };
+        assert_eq!(stands(120, None), Ok(()), "{profile:?}");
+        assert_eq!(stands(120, Some("fx_embryo")), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(stands(220, Some("fx_embryo")), Ok(()), "{profile:?}");
     }
 }

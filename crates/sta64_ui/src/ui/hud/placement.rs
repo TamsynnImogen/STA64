@@ -107,12 +107,11 @@ pub fn ghost_site_with_context(
         })
         .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth));
     let reserved = pending.iter().map(|pending| {
-        site::obstacle(db, pending.def, pending.pos, pending.heading, depth)
-            .unwrap_or_else(|| site::placement_bounds(db, pending.def, pending.pos, pending.heading).into())
+        site::reserved(db, pending.def, pending.pos, pending.heading, depth)
     });
     let status = site::check_candidate(
         bounds,
-        site::candidate(db, what, at, heading, depth),
+        site::candidate(db, what, at, heading, depth).for_builder(db, view.unit(builder).map_or(ContentKey::NONE, |unit| unit.def), at),
         others
             .chain(reserved)
             .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
