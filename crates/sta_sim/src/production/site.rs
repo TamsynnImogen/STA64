@@ -202,6 +202,16 @@ pub fn placement_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fix
     oriented_station_bounds(db, def, at, heading).unwrap_or_else(|| unit_bounds(db, def, at))
 }
 
+/// Whether a craft of `builder` stays where it is while it turns into `into`.
+pub fn evolves_in_place(db: &ContentDb, builder: ContentKey, into: ContentKey) -> bool {
+    db.unit(builder).is_some_and(|d| d.is_evolver()) && db.unit(into).is_some_and(|d| d.is_starbase)
+}
+
+/// The room a craft of `builder` at `at` keeps while it turns into `into`. `None`: it keeps none.
+pub fn evolving_obstacle(db: &ContentDb, builder: ContentKey, into: ContentKey, at: Vec3) -> Option<Obstacle> {
+    evolves_in_place(db, builder, into).then(|| unit_bounds(db, into, at).into())
+}
+
 pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
     let r = obstacle_radius(db, def);
     Bounds::centered(at, r, r)

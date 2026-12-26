@@ -295,6 +295,12 @@ fn roots_no_ai_agent(def: &sta_content::UnitDef) -> bool {
     def.stats.collision_radius.is_some_and(|r| r > Fixed::ZERO && r.to_f32().to_bits() & 0xff == 0)
 }
 
+/// The station the craft `id` of class `def` is turning into where it stands.
+fn turning_into(db: &ContentDb, view: &WorldView, id: EntityId, def: ContentKey) -> Option<ContentKey> {
+    let what = *view.producer(id).filter(|row| row.building.is_some())?.queue.first()?;
+    sta_sim::production::site::evolves_in_place(db, def, what).then_some(what)
+}
+
 fn is_station(db: &ContentDb, key: ContentKey) -> bool {
     db.unit(key).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station)
 }
@@ -775,7 +781,8 @@ impl SkirmishController {
                     self.rig_jobs.remove(builder);
                 }
                 // Drop the pending-job count once deployment starts; the view's
-                // BUILDING flag keeps the rig unavailable while it welds.
+                // BUILDING flag keeps the rig unavailable while it welds, its producer
+                // row a craft that turns into the station.
                 SimEvent::BuildStarted { builder, .. } => {
                     self.rig_jobs.remove(builder);
                 }
@@ -917,7 +924,16 @@ impl SkirmishController {
         let scouts = self.idle_scouts(view, &not_repairing, out);
         let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
+            // A craft that is turning into a station carries no BUILDING flag. For this plan it counts as at its job, so
+            // it gets no further order and the coming station counts.
+            let turning: Vec<_> = own.iter().filter(|o| o.role == Role::Evolver).filter_map(|o| {
+                Some((o.id, (turning_into(&db, view, o.id, o.def)?, view.tick, o.pos)))
+            }).collect();
+            self.rig_jobs.extend(turning.iter().copied());
             self.economy(view, me, &own, &flagged, out);
+            for (id, _) in turning {
+                self.rig_jobs.remove(&id);
+            }
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
@@ -1311,8 +1327,16 @@ impl SkirmishController {
         // The AI issues plain Build orders, which place the station facing forward.
         let obstacles: Vec<_> = known()
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
-            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD, depth)
+            .chain(self.rig_jobs.iter().filter(|(id, _)| {
+                view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
+            }).map(|(_, &(def, _, at))| site::obstacle(db, def, at, site::FORWARD, depth)
                 .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
+            // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
+            // such a site to everyone, so it is no extra knowledge.
+            .chain(known().filter_map(|unit| {
+                site::evolving_obstacle(db, unit.def, turning_into(db, view, unit.id, unit.def)?, unit.pos)
+            }))
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
                     .is_ok_and(|row| view.region_rows[row].1.removed);
