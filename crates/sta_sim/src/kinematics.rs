@@ -925,6 +925,12 @@ fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
     (dx * dx + dz * dz).sqrt()
 }
 
+/// The height the straight way from `from` to `goal` has as far out as `via`, the goal's own from there on.
+pub(crate) fn height_on_the_way(from: Vec3, goal: Vec3, via: Vec3) -> Fixed {
+    let (part, whole) = (flat_distance(from, via), flat_distance(from, goal));
+    if part < whole { from.y + (goal.y - from.y) * (part / whole) } else { goal.y }
+}
+
 /// Height under the Armada II family model (SIM-67; evidence: measured on
 /// the original bench): a straight line to the goal, vertical speed = speed
 /// x height difference / remaining horizontal distance, so the craft is at

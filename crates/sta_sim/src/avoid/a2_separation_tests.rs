@@ -7,6 +7,7 @@ use sta_content::{ContentDb, MoveStats, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Order};
+use crate::kinematics::Model;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -48,10 +49,14 @@ fn sim_r(profile: Profile, radius: i32) -> Sim {
 }
 
 fn with_content(content: Arc<ContentDb>) -> Sim {
+    on_map(content, sta_content::MapDef::empty())
+}
+
+fn on_map(content: Arc<ContentDb>, map: sta_content::MapDef) -> Sim {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(1), race: "st".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 9,
-        map: Arc::new(sta_content::MapDef::empty()),
+        map: Arc::new(map),
         content,
         players: vec![seat(1), seat(2)],
         options: GameOptions::default(),
@@ -499,5 +504,90 @@ fn a_formation_move_of_large_craft_ends_close_to_rotated_slots_and_the_plane() {
         let slot = Vec3 { x: leader_pos.x + rot.x, y: Fixed::ZERO, z: leader_pos.z + rot.z };
         assert!(gap_xz(at, slot) < 60.0, "craft {i} ended {} from its rotated slot", gap_xz(at, slot));
         assert!(fl(at.y).abs() < 15.0, "craft {i} ended at height {}", fl(at.y));
+    }
+}
+
+/// The way of a craft that starts 100 high round a field, to a goal `far` off at height 0.
+fn round_a_field(content: Arc<ContentDb>, planning: bool, far: i32) -> Vec<Vec3> {
+    let mut map = sta_content::MapDef::empty();
+    map.regions.push(field(p3(600, 0, 20), 300));
+    let mut sim = on_map(content, map);
+    sim.mission_switches.path_planning = Some(planning);
+    let ship = put(&mut sim, p3(0, 100, 0), (1, 0));
+    go(&mut sim, &[ship], p3(far, 0, 0));
+    let mut way = Vec::new();
+    while sim.unit(ship).unwrap().target.is_some() && way.len() < 6000 {
+        sim.step(&[]);
+        way.push(sim.unit(ship).unwrap().pos);
+    }
+    let widest = way.iter().map(|p| fl(p.z).abs()).fold(0.0, f64::max);
+    assert!(widest > 250.0, "planning {planning}: it goes round the field: {widest}");
+    way
+}
+
+fn field(centre: Vec3, radius: i32) -> sta_content::Region {
+    let shape = sta_content::RegionShape::Sphere { centre, radius: n(radius) };
+    sta_content::Region { kind: sta_content::RegionKind::AsteroidField, odf: "st_rocks".into(), shape }
+}
+
+/// A craft lifted over another keeps the height while it goes round a solid: the point it flies to on
+/// the way, the planner's or without it the steering's, lies on the straight way down to the goal, not
+/// at the goal's own height close by.
+#[test]
+fn the_way_round_a_field_follows_the_straight_way_in_height() {
+    for planning in [true, false] {
+        let way = round_a_field(db(Profile::Sta2Classic, RADIUS), planning, 5000);
+        for at in way.iter().filter(|p| p.x < n(1000)) {
+            let line = 100.0 * (1.0 - fl(at.x) / 5000.0);
+            assert!((fl(at.y) - line).abs() < 8.0, "planning {planning}: at {:?}, the straight way is at {line}", at.to_f32());
+        }
+        let end = *way.last().unwrap();
+        assert!(gap_xz(end, p3(5000, 0, 0)) < 10.0 && fl(end.y).abs() < 5.0, "planning {planning}: it arrives: {:?}", end.to_f32());
+    }
+}
+
+/// Armada I lifts no craft over another: on the way round a field it goes to its goal's height at once.
+#[test]
+fn an_armada_one_craft_goes_to_its_goals_height_at_once_on_the_way_round() {
+    let mut ship = UnitDef::new("st_ship", "craft");
+    ship.race = "st".into();
+    ship.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
+    (ship.radius, ship.hull) = (n(RADIUS), n(100_000));
+    let profile = Profile::Sta1Classic;
+    let content = ContentDb::builder().profile(profile).features(profile.features()).a1_play_physics(Some(crate::kinematics::a1_tests::play())).unit(ship).build().expect("consistent");
+    let content = Arc::new(content);
+    assert_eq!(Model::for_content(&content), Model::A1);
+    for planning in [true, false] {
+        // One second on it is down, though most of the way still lies ahead.
+        let at = round_a_field(content.clone(), planning, 30_000)[30];
+        assert!(fl(at.y).abs() < 1.0 && at.x < n(600), "planning {planning}: {:?}", at.to_f32());
+    }
+}
+
+/// A wide craft whose way leads through a gap little wider than itself, with craft of its class parked
+/// before, in and behind it, gets over them and arrives. Without the rule above it lost its lift beside
+/// the field, pushed on at full speed and its order ended.
+#[test]
+fn a_wide_craft_gets_past_craft_parked_in_a_narrow_gap() {
+    let (radius, goal) = (120, p3(0, 0, 5000));
+    for start in [7, 20, 60, 150] {
+        let mut map = sta_content::MapDef::empty();
+        // Two rows of overlapping fields, their edges 110 to each side of the middle; the craft's body is 90.
+        map.regions = (0..8).flat_map(|i| [-1, 1].map(|side| field(p3(side * (360 + i * 400), 0, 2200), 250))).collect();
+        let mut sim = on_map(db(Profile::Sta2Classic, radius), map);
+        let ship = put(&mut sim, p3(start, 0, 0), (0, 1));
+        for (x, z) in [(0, 2200), (0, 2800), (160, 1700), (-160, 1700), (0, 1500)] {
+            put(&mut sim, p3(x, 0, z), (0, 1));
+        }
+        go(&mut sim, &[ship], goal);
+        for _ in 0..3000 {
+            sim.step(&[]);
+            if sim.unit(ship).unwrap().target.is_none() {
+                break;
+            }
+        }
+        let end = sim.unit(ship).unwrap();
+        // Within the reach at which the flight model ends an order.
+        assert!(end.target.is_none() && gap_xz(end.pos, goal) < 50.0, "from {start}: at {:?}, target {:?}", end.pos.to_f32(), end.target);
     }
 }
