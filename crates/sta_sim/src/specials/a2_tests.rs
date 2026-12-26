@@ -2440,6 +2440,47 @@ fn a_scripts_special_ordered_out_of_reach_closes_in_and_fires() {
     assert!(!run(Profile::Native, PlayerId(0), false), "Native");
 }
 
+/// Any later special order of a script ends the one closing in and its course: one without a target, and one at a target
+/// the weapon does not take.
+#[test]
+fn a_scripts_next_special_order_ends_the_course_to_the_old_target() {
+    for profile in A2_FAMILY {
+        for refused in [false, true] {
+            let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let far = spawn(&mut sim, "target", 1, 700);
+            let friend = spawn(&mut sim, "target", 0, -100);
+            let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, target) };
+            sim.step(&[order(Target::Entity(far))]);
+            sim.step(&[]);
+            assert!(sim.scripted.a1_special_pending(caster) && sim.units.get(caster).unwrap().target.is_some(), "{profile:?}: closing in");
+            sim.step(&[order(if refused { Target::Entity(friend) } else { Target::None })]);
+            assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}, refused {refused}: dropped");
+            assert_eq!(sim.units.get(caster).unwrap().target, None, "{profile:?}, refused {refused}: the course ends");
+        }
+    }
+}
+
+/// A script's order to a computer player's craft that cannot move waits for the target to come into reach.
+#[test]
+fn a_scripts_special_order_waits_on_a_computer_players_craft_that_cannot_move() {
+    for profile in A2_FAMILY {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        sim.ai_seats.push(PlayerId(0));
+        sim.units.get_mut(caster).unwrap().stats.max_speed = Fixed::ZERO;
+        assert!(!sim.units.get(caster).unwrap().mobile());
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) }]);
+        for _ in 0..20 {
+            assert!(!jams(&sim.step(&[]), caster), "{profile:?}: out of reach");
+        }
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: waits");
+        sim.units.get_mut(target).unwrap().pos = pos(100);
+        assert!((0..5).any(|_| jams(&sim.step(&[]), caster)), "{profile:?}: fires");
+    }
+}
+
 /// The same for an unowned craft, with a special aimed at a point: it sees every owner as neutral, which most specials
 /// do not take as a target.
 #[test]
