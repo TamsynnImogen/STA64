@@ -1,4 +1,4 @@
-# PR #0: A freighter waiting beside a station gets its turn at the moon
+# PR #2847: A freighter waiting beside a station gets its turn at the moon
 
 Armada II family: a freighter whose moon is being worked circles a little outside the working circle until its turn comes (read from the executable, static). The original does not look at stations there; its ships slide over them. Waiting nearer to the moon beside a station is STA64's own rule. Not measured.
 
