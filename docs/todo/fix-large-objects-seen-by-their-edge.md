@@ -1,4 +1,4 @@
-# Large objects are seen by their edge (PR #0000)
+# Large objects are seen by their edge (PR #2878)
 
 ## Follow-ups
 

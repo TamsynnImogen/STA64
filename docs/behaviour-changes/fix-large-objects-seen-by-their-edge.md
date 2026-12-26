@@ -1,4 +1,4 @@
-# PR #0000: Large objects are seen by their edge
+# PR #2878: Large objects are seen by their edge
 
 Evidence grade: read from the executable, static; the engines of the Fleet Operations games and Roots, and their hooks,
 leave the rule as Armada II has it. Large: a class radius (the largest shield half axis plus `shieldPad`) of more than a
