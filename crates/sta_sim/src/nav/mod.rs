@@ -378,7 +378,7 @@ impl Cache {
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
     /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
     fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
-        let start = grid.entry(spec, p)?;
+        let (start, gets_there) = grid.way_in(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -386,13 +386,13 @@ impl Cache {
         }
         let g = grid.cell_of(t);
         if grid.component(g) == Some(component) {
-            return Some(Ends { start, goal: g, exact: true });
+            return Some(Ends { start, goal: g, exact: gets_there });
         }
         let goal = self.nearest(id, grid, component, t, start)?;
         // A goal just inside a solid's edge is reached by SIM-21's final
         // approach; only a goal two cells beyond is out of reach.
         let cell = Fixed::from_int(grid.spec.cell as i32);
-        Some(Ends { start, goal, exact: within(grid.centre(goal, t.y), t, cell + cell) })
+        Some(Ends { start, goal, exact: gets_there && within(grid.centre(goal, t.y), t, cell + cell) })
     }
 
     /// The grid a craft at `p` plans its way to `t` on: the plain one, or, where that one cannot
@@ -1743,12 +1743,11 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
 }
 
 /// Whether a craft at `p` is shut in on the grid `spec` builds: `t` is out of reach of its region,
-/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell or sits in a pocket, as a
-/// ship in the footprint of the yard that built it does: the grid does not tell whether it can leave.
+/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell it gets to
+/// ([`Grid::way_in`]) or sits in a pocket, as a ship in the footprint of the yard that built it does: the grid does not tell whether it can leave.
 fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> Option<bool> {
     let (id, grid) = cache.grid_for(spec);
-    let start = grid.entry(spec, p)?;
-    let region = grid.component(start)?;
+    let (start, region) = grid.region_of(spec, p)?;
     (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
 }
 
@@ -1801,7 +1800,7 @@ fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed) -> Op
         return Some(true);
     }
     let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);
-    let at_large = |grid: &Grid| grid.entry(spec, p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
+    let at_large = |grid: &Grid| grid.region_of(spec, p).is_some_and(|(_, region)| grid.is_largest(region));
     let plain = cache.grid_for(spec).1;
     if at_large(&plain) || cache.grid_to(spec, p, t).2.is_some_and(|e| e.exact) {
         return Some(false);

@@ -75,14 +75,16 @@ fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
     assert!(grid.passable(grid.cell_of(v(325, 375))));
     let from = grid.centre(grid.entry(&grid.spec, craft).unwrap(), Fixed::ZERO);
     assert_eq!(from, v(475, 225));
+    assert!(grid.way_in(&grid.spec, craft).unwrap().1, "it gets there");
 
     let free = v(75, 75);
     assert!(grid.passable(grid.cell_of(free)));
     assert_eq!(grid.entry(&grid.spec, free), Some(grid.cell_of(free)));
 
-    // Shut in by walls on every side: the nearest cell, as good as any.
+    // Shut in by walls on every side: the nearest cell, as good as any, but not where the craft is.
     let shut = build(vec![wall(240, 240, 360, 250), wall(240, 350, 360, 360), wall(240, 240, 250, 360), wall(350, 240, 360, 360)]);
-    assert!(shut.entry(&shut.spec, v(300, 300)).is_some());
+    assert!(!shut.way_in(&shut.spec, v(300, 300)).unwrap().1);
+    assert_eq!(shut.region_of(&shut.spec, v(300, 300)), None);
 }
 
 /// A cached grid stands for one whose solids crept without changing a cell; where a craft beside them enters it still
