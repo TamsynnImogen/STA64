@@ -1,4 +1,4 @@
-# PR #0: Ships keep flying their attack pattern
+# PR #2896: Ships keep flying their attack pattern
 
 Evidence grade: the first row read from the executables, static; the others are STA64's own rules, not measured.
 
