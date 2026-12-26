@@ -1,4 +1,4 @@
-# PR #2844: Visiting traders do not wait for ever for a way out that rocks cover
+# PR #2844: Visiting traders do not wait for ever where their way out is blocked
 
 A trader's departure ended only close to its goal. Its flight can end short of that: steering stops beside a solid that covers the goal, and the planner stops at the nearest place it can reach (both STA64's own rules). Which way the original's traders leave was not read.
 
