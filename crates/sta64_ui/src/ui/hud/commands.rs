@@ -2,6 +2,7 @@
 //! Cell positions in `model` are a fallback until mod GUI command layouts
 //! are available; these rules describe sim support, not native grid parity.
 
+pub(super) mod rules;
 pub(super) mod specials;
 mod transport;
 #[cfg(test)]
@@ -17,7 +18,7 @@ use sta_sim::{EntityId, Fixed, UnitView};
 use specials::button_specials;
 use transport::transport_state;
 pub use transport::{in_transport_range, rail_transport, transport_can_aim, transporters};
-pub(crate) use specials::{PaletteSpecial, SpecialPress, palette_specials, same_mode, special_giver_members, special_givers, special_list, special_members, special_on, special_press_orders, special_ready_members};
+pub(crate) use specials::{PaletteSpecial, SpecialPress, a2_usable, palette_specials, same_mode, special_giver_members, special_givers, special_list, special_members, special_on, special_press_orders, special_ready_members};
 
 use super::model::{HudFeed, finished};
 
@@ -97,7 +98,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
     let specials = button_specials(db, def, view, u).into_iter().map(|(slot, kind, _)| (slot, kind)).collect();
     let t = transport_state(db, def, kind, u);
     let transport_has_crew = t.shown && u.crew.is_some_and(|crew| crew[0] > Fixed::ZERO)
-        && (db.profile() != sta_content::Profile::Sta1Classic || view.a1_specials.copies.binary_search(&u.id).is_err());
+        && (*rules::TransportCommand::of(db.profile()) != rules::TransportCommand::Rail || view.a1_specials.copies.binary_search(&u.id).is_err());
     let recrew = sta_sim::recrew::recrews(db, def, kind) && u.crew.is_some_and(|crew| crew[1] > Fixed::ZERO);
     let recrew_ready = recrew && u.crew.is_some_and(|crew| crew[0] < crew[1]);
     Capabilities {

@@ -84,11 +84,26 @@ fn save_is_not_allowed_in_a_networked_match_and_in_a_replay_and_load_is_off_in_a
 
 #[test]
 fn dates_and_times_read_as_a_person_reads_them() {
-    assert_eq!(date(0), "1970-01-01 00:00");
-    assert_eq!(date(951_827_640), "2000-02-29 12:34");
-    assert_eq!(date(1_795_900_000), "2026-11-28 21:06");
+    assert_eq!(date_in(0, &chrono::Utc), "1970-01-01 00:00");
+    assert_eq!(date_in(951_827_640, &chrono::Utc), "2000-02-29 12:34");
+    assert_eq!(date_in(1_795_900_000, &chrono::Utc), "2026-11-28 21:06");
+    // The player's zone: the same moment, also across midnight and in half hours.
+    let east = |minutes: i32| chrono::FixedOffset::east_opt(minutes * 60).unwrap();
+    assert_eq!(date_in(1_795_900_000, &east(3 * 60)), "2026-11-29 00:06");
+    assert_eq!(date_in(1_795_900_000, &east(-3 * 60 - 30)), "2026-11-28 17:36");
+    assert_eq!(date(1_795_900_000), date_in(1_795_900_000, &chrono::Local), "the list uses the system's zone");
     assert_eq!(clock(59), "0:59");
     assert_eq!(clock(3725), "1:02:05");
+}
+
+#[test]
+fn a_reason_follows_its_caption_without_stray_punctuation() {
+    let why = "it was made by another version; open it with that version";
+    assert_eq!(led("Cannot be loaded", why), format!("Cannot be loaded: {why}"));
+    assert_eq!(led("Not allowed:", "A reason"), "Not allowed: A reason");
+    // An install's caption may be a sentence of its own.
+    assert_eq!(led("This game cannot be loaded. ", why), "This game cannot be loaded. It was made by another version; open it with that version.");
+    assert_eq!(led("This game cannot be loaded.", "The map is gone."), "This game cannot be loaded. The map is gone.");
 }
 
 // ---------------------------------------------------------------------------

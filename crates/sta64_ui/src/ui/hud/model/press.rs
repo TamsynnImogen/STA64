@@ -130,11 +130,7 @@ pub(in crate::ui::hud) fn special_press(feed: &HudFeed, key: u8, press: commands
             || any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)
                 && sta_sim::specials::a1_special_researched(&feed.view, db, id, slot)))
         // Armada II family: a button with any giver is pressable, ready or not ([`commands::special_givers`]).
-        && (!matches!(kind, SpecialKind::A2(_)) || any(&|id, slot| if db.profile().is_armada2() {
-            sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
-        } else {
-            sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
-        }))
+        && (!matches!(kind, SpecialKind::A2(_)) || any(&|id, slot| commands::a2_usable(feed, id, slot)))
         && !matches!(kind, SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
         && (!matches!(kind, SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
             || any(&|id, slot| sta_sim::specials::a1_special_active(&feed.view, id, slot)))

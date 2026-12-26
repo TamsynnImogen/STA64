@@ -27,6 +27,7 @@ use crate::map::{Catalogue, PreparedMatch};
 use crate::shared::settings::DeploymentOptions as Options;
 use crate::sim_link::{SimLink, StepSim};
 use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, ToggleChanged, button, disabled_button, font_role, kit_text, toggle};
 use crate::shared::widgets::WidgetState;
 use crate::shared::mounted::Mounted;
@@ -392,27 +393,27 @@ fn start(
             None => format!("{:?} resources", setup.options.starting_resources),
         };
         let mut configuration = format!(
-            "{} seats  ·  {}  ·  {}  ·  {}",
+            "{} seats{SEPARATOR}{}{SEPARATOR}{}{SEPARATOR}{}",
             setup.players.len(),
             active.speed.label(),
             resources,
             active.fog.label()
         );
         if setup.content.profile() == Profile::Sta1Classic && setup.options.directors_cut {
-            configuration.push_str("  ·  Director’s Cut");
+            configuration.push_str(&format!("{SEPARATOR}Director's Cut"));
         }
         if sta_sim::setup::GameOptions::warp_offered(&setup.content) && !setup.options.allow_warp {
-            configuration.push_str("  ·  Warp disabled");
+            configuration.push_str(&format!("{SEPARATOR}Warp disabled"));
         }
         match setup.options.map_depth_counted(&setup.content) {
-            sta_content::MapDepth::Skinny => configuration.push_str("  ·  Skinny map"),
-            sta_content::MapDepth::Deep => configuration.push_str("  ·  Deep map"),
+            sta_content::MapDepth::Skinny => configuration.push_str(&format!("{SEPARATOR}Skinny map")),
+            sta_content::MapDepth::Deep => configuration.push_str(&format!("{SEPARATOR}Deep map")),
             sta_content::MapDepth::Normal => {}
         }
         for slider in sta_content::setup_sliders::Slider::ALL {
             let percent = setup.options.slider_counted(&setup.content, slider);
             if percent != sta_content::setup_sliders::DEFAULT_PERCENT {
-                configuration.push_str("  ·  ");
+                configuration.push_str(SEPARATOR);
                 configuration.push_str(&super::build_time::slider_caption(setup.content.profile(), slider, percent));
             }
         }
@@ -421,7 +422,7 @@ fn start(
             .rules()
             .officer_limit(setup.options.officer_limit as usize)
         {
-            configuration.push_str(&format!("  ·  {limit} officers"));
+            configuration.push_str(&format!("{SEPARATOR}{limit} officers"));
         }
         configuration
     };

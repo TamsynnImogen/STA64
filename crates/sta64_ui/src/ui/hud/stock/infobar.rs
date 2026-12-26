@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 
 use bevy::{picking::Pickable, prelude::*};
-use sta_assets::a2fmt::odf::Odf;
 use sta_content::{OdfIndex, Profile, Races, UnitDef};
 use sta_sim::{Fixed, UnitView, view::UnitFlags};
 use sta_sim::world::EntityKind;
 use sta_vfs::Vfs;
 
-use super::{StockState, layout::StockLayout};
+use super::{StockState, commands::resolve_odf, layout::StockLayout};
 use crate::shared::selection::HoveredUnit;
 use crate::render::gui_sprites::GuiImage;
 use crate::ui::hud::model::HudFeed;
@@ -91,12 +90,10 @@ impl InfoStyle {
     pub(crate) fn load(vfs: &Vfs) -> Self {
         let (index, _) = OdfIndex::build(vfs);
         let (races, _) = Races::load(vfs, &index);
-        let a2_first = Profile::detect(vfs) == Profile::Sta2Classic;
+        let profile = Profile::detect(vfs);
         let mut thresholds = BTreeMap::new();
         for race in races.iter() {
-            let name = format!("{}.odf", race.stem);
-            let fetch = |n: &str, version| index.load(vfs, n, version).map(String::into_bytes);
-            let odf = if a2_first { Odf::load_layered_first(&name, fetch) } else { Odf::load_layered(&name, fetch) };
+            let odf = resolve_odf(vfs, &index, profile, &format!("{}.odf", race.stem));
             let (yellow, red) = odf.map_or((0.5, 0.25), |odf| {
                 (
                     odf.get_f32("crewYellowStatus")
@@ -109,7 +106,7 @@ impl InfoStyle {
             });
             thresholds.insert(race.stem.clone(), (yellow, red));
         }
-        Self { races, thresholds, healthy: Some(healthy_colour()), race_tiers: race_tiers(Profile::detect(vfs)) }
+        Self { races, thresholds, healthy: Some(healthy_colour()), race_tiers: race_tiers(profile) }
     }
 
     pub(super) fn race_tiers(&self) -> bool {

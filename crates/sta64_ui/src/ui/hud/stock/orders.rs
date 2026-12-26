@@ -26,7 +26,13 @@ const MOBILE: &str = "mobile";
 
 /// A name a source or dest list keeps (see [`TYPE_BITS`]; [`MOBILE`] outside the Armada II family only).
 fn known(feed: &HudFeed, name: &str) -> bool {
-    TYPE_BITS.contains(&name) || name == MOBILE && !feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+    TYPE_BITS.contains(&name) || name == MOBILE && !engine_seeds_flags(feed)
+}
+
+/// Whether the game's flags are the engine's own, as in the Armada II family: a flag an original ODF leaves out takes
+/// the engine's default, and [`MOBILE`] is no flag (read from the executable, static).
+fn engine_seeds_flags(feed: &HudFeed) -> bool {
+    feed.profile().is_some_and(sta_content::Profile::is_armada2)
 }
 
 /// Whether `unit` carries the flag `key` (a lower-case name of [`TYPE_BITS`] or [`MOBILE`]).
@@ -42,8 +48,7 @@ pub(super) fn has_flag(feed: &HudFeed, unit: &UnitView, key: &str) -> bool {
         return value;
     }
     let kind = EntityKind::of_def(def);
-    let legacy_odf = def.raw.class_label().is_some()
-        && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2());
+    let legacy_odf = def.raw.class_label().is_some() && engine_seeds_flags(feed);
     match key {
         // The producer classes default alert to on.
         "alert" => matches!(def.class.0.as_str(), "producer" | "constructionrig" | "evolver" | "shipyard"
