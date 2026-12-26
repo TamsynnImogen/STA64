@@ -472,8 +472,18 @@ impl Sim {
                     hit = Some((s, c, r + ur + margin, o.shape()));
                 }
             }
-            // A craft slow enough for the flight model to end its order within `far` of its target.
-            let halts = !led && model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
+            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
+            let stopped = |point: Vec3| {
+                // A small share of the way, at least a unit: the point may be far away.
+                let small = Fixed::from_int(1024);
+                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
+                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
+            };
+            // A craft that a point within `far` leaves standing: one slow enough for the flight model to end its
+            // order there, or one a station stops on its heading, whatever its speed. The flight model does not
+            // turn it toward a point that near, so it would press on into the station.
+            let nose = Vec3 { x: p.x + u.heading.0, y: p.y, z: p.z + u.heading.1 };
+            let halts = !led && model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow || stopped(nose));
             // A point it flies to though no straight way there is clear: any on the map.
             let may_fly = |point: Vec3| !led && volume.is_none_or(|v| !v.check(point, false).outside);
             let Some((_, c, ring, solid)) = hit else {
@@ -487,13 +497,6 @@ impl Sim {
                     u.target = Some(on);
                 }
                 continue;
-            };
-            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
-            let stopped = |point: Vec3| {
-                // A small share of the way, at least a unit: the point may be far away.
-                let small = Fixed::from_int(1024);
-                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
-                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
             };
             let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
@@ -554,8 +557,10 @@ impl Sim {
                 if pushed == target || legal(pushed) {
                     pushed
                 } else if halts {
+                    // Between stations every way round can be stopped at once: then the leg itself, as far as
+                    // it goes, leads off the station the craft touches.
                     let [a, b] = round((ux, uz), Aim::Beyond);
-                    unstopped(&[pushed, a, b]).unwrap_or(if may_fly(pushed) { pushed } else { target })
+                    unstopped(&[pushed, a, b, away_from(p, t, far)]).unwrap_or(if may_fly(pushed) { pushed } else { target })
                 } else {
                     target
                 }

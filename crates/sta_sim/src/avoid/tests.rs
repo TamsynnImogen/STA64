@@ -1008,3 +1008,94 @@ fn the_push_off_a_planet_counts_height_on_the_deep_map_depth_only() {
         assert!(x >= 375.0 - 1.0 && (y - 400.0).abs() < 0.01, "{profile:?} {depth:?}: flat push, x {x} y {y}");
     }
 }
+
+/// Cruisers that do not turn toward a point nearer than 120, with the body `ship`, and stations of several sizes.
+fn close_quarters(profile: sta_content::Profile, ship: f64) -> Arc<ContentDb> {
+    let base = content();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_cruiser" {
+            u.radius = Fixed::from_f64(ship * 4.0 / 3.0);
+            u.movement = sta_content::MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 1.0);
+            u.movement.too_close_to_turn = Fixed::from_int(120);
+        }
+        if u.odf == "fx_station" {
+            for (odf, x, z) in [("fx_long", 40, 60), ("fx_base", 200, 200), ("fx_post", 40, 40), ("fx_tower", 50, 50)] {
+                let mut s = u.clone();
+                s.odf = odf.into();
+                s.radius = Fixed::from_int(x.max(z) * 4 / 3);
+                s.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3 { y: Fixed::from_int(60), ..v(x, z) } });
+                b = b.unit(s);
+            }
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// How far from `to` a cruiser ends that sets off at full speed from `from`, heading `heading`, among `stations`.
+fn flies_among(content: Arc<ContentDb>, stations: &[(&str, i32, i32)], from: Vec3, heading: (f64, f64), to: Vec3) -> f64 {
+    let mut map = MapDef::empty();
+    map.bounds = (v(-2000, -2000), v(2000, 2000));
+    map.bounds.0.y = Fixed::from_int(-10);
+    map.bounds.1.y = Fixed::from_int(10);
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(map),
+        content,
+        players: vec![seat(1), seat(2)],
+        options: GameOptions::default(),
+    });
+    for &(odf, x, z) in stations {
+        put(&mut sim, odf, 2, v(x, z));
+    }
+    let ship = put(&mut sim, "fx_cruiser", 1, from);
+    sim.separate_units();
+    let u = sim.units.get_mut(ship).unwrap();
+    u.heading = (Fixed::from_f64(heading.0), Fixed::from_f64(heading.1));
+    u.speed = u.stats.max_speed;
+    go(&mut sim, 1, &[ship], to);
+    for _ in 0..1500 {
+        sim.step(&[]);
+    }
+    gap(sim.unit(ship).unwrap().pos, to)
+}
+
+/// A craft at full speed that a station stops on its heading, with little room beside it, turns and flies on. The
+/// point it steers for beside the station lies too near for it to turn to: it pressed on into the station until its
+/// order ended.
+#[test]
+fn a_craft_flying_into_a_station_turns_away_between_others() {
+    use sta_content::Profile;
+    let left = [("fx_long", 0, 0), ("fx_long", -140, -160), ("fx_long", -190, 70)];
+    let right = [("fx_long", 0, 0), ("fx_long", 185, 0), ("fx_long", 90, -215)];
+    // Every way round the tower is stopped, by the base or by the post.
+    let corner = |x| [("fx_base", -235, 0), ("fx_post", x, 75), ("fx_tower", 87, -60)];
+    let scenes = [
+        (45.0, left, v(-80, -34), (0.92, 0.39), v(0, 1000)),
+        (45.0, right, v(80, -34), (-0.92, 0.39), v(0, 1000)),
+        (45.0, right, v(80, -34), (-0.92, 0.39), v(0, -1000)),
+        (35.0, corner(-5), v(0, 0), (0.0, 1.0), v(230, -380)),
+        (35.0, corner(5), v(0, 0), (0.0, 1.0), v(230, -380)),
+    ];
+    let mut stuck = Vec::new();
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (n, &(ship, stations, from, heading, to)) in scenes.iter().enumerate() {
+            // Armada I and Native, whose stations are round to collision, can still stand in the corner.
+            if n > 2 && matches!(profile, Profile::Native | Profile::Sta1Classic) {
+                continue;
+            }
+            let left = flies_among(close_quarters(profile, ship), &stations, from, heading, to);
+            // An order ends within the craft's turning distance of the goal.
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, scene {n}: {left:.0} short"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
