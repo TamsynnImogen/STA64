@@ -4098,22 +4098,34 @@ fn a_repair_team_and_a_ship_copier_can_miss() {
     }
 }
 
-/// A shot that misses flies past the middle of its target at the class radius, not at the model's.
+/// A shot that misses flies past the middle of its target's shape at the class radius: neither the model's circle nor
+/// its origin counts.
 #[test]
 fn a_missed_special_flies_past_at_the_class_radius() {
-    let mut target = ship("target", &[]);
-    (target.radius, target.build_radius) = (fixed(90), fixed(30));
-    let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
-    weapon.range = fixed(400);
-    let mut sim = setup(ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &["helper"])).unit(target).weapon(weapon.clone()).build().unwrap());
-    let caster = spawn(&mut sim, "caster", 0, 0);
-    let target = spawn(&mut sim, "target", 1, 150);
-    let caster = sim.units.get(caster).unwrap().clone();
-    for _ in 0..20 {
-        let end = sim.past(&caster, &weapon, target).unwrap().to_f32();
-        // Seen from the shooter at the origin the flight leaves the line to the target by 30 in 150.
-        let side = (end[1] * end[1] + end[2] * end[2]) / (end[0] * end[0]);
-        assert!((side - 0.04).abs() < 1e-3, "{end:?}");
+    for offset in [0, 40] {
+        let mut target = ship("target", &[]);
+        (target.radius, target.build_radius) = (fixed(90), fixed(30));
+        let centre = Vec3 { x: fixed(offset), y: Fixed::ZERO, z: fixed(offset) };
+        target.shield_geometry = Some(sta_content::def::ShieldGeometry { centre, axes: Vec3 { x: fixed(30), y: fixed(30), z: fixed(30) } });
+        let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
+        weapon.range = fixed(400);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &["helper"])).unit(target).weapon(weapon.clone()).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 150);
+        let caster = sim.units.get(caster).unwrap().clone();
+        let at = sim.units.get(target).unwrap();
+        let middle = crate::avoid::object_centre(sim.content.as_deref().unwrap(), at);
+        assert_eq!(middle != at.pos, offset != 0);
+        let m = middle.to_f32();
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for _ in 0..20 {
+            let end = sim.past(&caster, &weapon, target).unwrap().to_f32();
+            // Seen from the shooter at the origin: how far the flight passes from the middle, level with it.
+            let along = dot(end, m);
+            let side = (dot(end, end) * dot(m, m) - along * along) * dot(m, m) / (along * along);
+            assert!((side - 900.0).abs() < 10.0, "{offset}: {side} {end:?}");
+        }
     }
 }
 
