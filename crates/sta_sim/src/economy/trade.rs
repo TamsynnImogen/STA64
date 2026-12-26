@@ -756,7 +756,11 @@ impl Economy {
                 phase: None,
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
-            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
+            // The flight can end short of its goal, which rocks may cover (`Sim::steer_around`, the planner, the
+            // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself;
+            // a ship that lost its engines has no target either, and flies on once they work again.
+            let flying = ship.target.is_some() || !ship.mobile();
+            if flying && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
             }
@@ -913,7 +917,10 @@ impl Economy {
         }
         trader.dock = dock.phase.map(|_| dock);
         if let Some(ship) = units.get_mut(id) {
-            ship.target = None;
+            ship.target = match dock.phase {
+                Some(Phase::Depart(goal)) => Some(goal),
+                _ => None,
+            };
             ship.speed = Fixed::ZERO;
             ship.omega = Fixed::ZERO;
             if berth.authored {

@@ -591,3 +591,34 @@ fn a_wide_craft_gets_past_craft_parked_in_a_narrow_gap() {
         assert!(end.target.is_none() && gap_xz(end.pos, goal) < 50.0, "from {start}: at {:?}, target {:?}", end.pos.to_f32(), end.target);
     }
 }
+
+/// Craft parked in two layers across a ship's way lift it nowhere, the upper ones push it down and the
+/// lower ones up, and push it back together as far as it flies. They make room for it after a while, and
+/// only then. Without that it stood there at full speed until its order ended.
+#[test]
+fn a_ship_wedged_among_parked_craft_shoulders_them_aside() {
+    let goal = p3(0, 0, 3000);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4] {
+        let mut sim = sim(profile);
+        let ship = put(&mut sim, p3(0, 0, 0), (0, 1));
+        // Wide enough that a replan does not lead round it.
+        let wall: Vec<(EntityId, Vec3)> = (-20..20)
+            .flat_map(|i| [25, -25].map(|y| p3(i * 40 + 20, y, 1000)))
+            .map(|at| (put(&mut sim, at, (0, 1)), at))
+            .collect();
+        go(&mut sim, &[ship], goal);
+        let moved = |sim: &Sim| wall.iter().any(|&(id, at)| sim.unit(id).unwrap().pos != at);
+        // It is there after some eight seconds and has got no farther four seconds on.
+        for _ in 0..360 {
+            sim.step(&[]);
+        }
+        let at = sim.unit(ship).unwrap().pos;
+        assert!(!moved(&sim) && gap_xz(at, p3(0, 0, 1000)) < 60.0, "{profile:?}: {:?}", at.to_f32());
+        for _ in 0..2400 {
+            sim.step(&[]);
+        }
+        let end = sim.unit(ship).unwrap();
+        assert!(end.target.is_none() && gap_xz(end.pos, goal) < 50.0, "{profile:?}: at {:?}, target {:?}", end.pos.to_f32(), end.target);
+        assert!(moved(&sim), "{profile:?}: it got past without the rule");
+    }
+}

@@ -63,13 +63,28 @@ impl Sim {
         self.hold_regular_weapons(db, &caster, def, w);
     }
 
-    pub(crate) fn order_a2_special(
+    /// Uses `id`'s special in `slot` at `target`, if its weapon is researched and may fire now. `None` when the slot
+    /// holds no Armada II family special.
+    pub(crate) fn order_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        self.cast_a2_special(db, player, id, slot, target, true)
+    }
+
+    /// [`Sim::order_a2_special`] for a special already commanded: a behaviour controller's order to its own craft, a
+    /// mission script's order, or a held order that comes in reach. Whether that asks for the research is the game's
+    /// rule ([`a_commanded_special_asks_research`](crate::specials::rules::a_commanded_special_asks_research)).
+    pub(crate) fn commanded_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let asks = crate::specials::rules::a_commanded_special_asks_research(db.profile());
+        self.cast_a2_special(db, player, id, slot, target, asks)
+    }
+
+    fn cast_a2_special(
         &mut self,
         db: &ContentDb,
         player: PlayerId,
         id: EntityId,
         slot: u8,
         target: Target,
+        asks_research: bool,
     ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
@@ -170,7 +185,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        if !self.ready_a2_cast(db, &caster, def, w, cooldown, dip) {
+        if asks_research && !self.a2_researched(db, &caster, w, dip) || !self.a2_weapon_ready(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {
