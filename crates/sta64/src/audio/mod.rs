@@ -52,6 +52,11 @@ use crate::sim_link::{Bus, EventMarker, EventShow, EventShown, FadeScriptSound, 
 pub trait SoundResolver: Send + Sync {
     fn resolve(&mut self, name: &str) -> Option<Sound>;
 
+    /// The real bank asks for the context only when it first reports a failure.
+    fn resolve_with_context(&mut self, name: &str, _context: &dyn Fn() -> String) -> Option<Sound> {
+        self.resolve(name)
+    }
+
     /// The decoded copy of the file `name` is not needed for now, unless `keep` is the same file
     /// under another name. Resolvers without a cache ignore it.
     fn forget(&mut self, _name: &str, _keep: &str) {}
@@ -202,6 +207,10 @@ impl SoundResolver for BankResolver {
     }
 
     fn resolve(&mut self, name: &str) -> Option<Sound> {
+        self.resolve_with_context(name, &String::new)
+    }
+
+    fn resolve_with_context(&mut self, name: &str, context: &dyn Fn() -> String) -> Option<Sound> {
         // xorshift64
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
@@ -216,9 +225,9 @@ impl SoundResolver for BankResolver {
                 if self.warned.insert(name.to_owned()) {
                     match self.bank.failures.last() {
                         Some((path, why)) if self.bank.resolve(&self.vfs, name, self.race.as_deref(), 0).is_some() => {
-                            warn!("audio: {name:?} ({path}) does not decode: {why}")
+                            warn!("audio: {name:?} ({path}) does not decode: {why}{}", context())
                         }
-                        _ => info!("audio: no sound named {name:?}"),
+                        _ => info!("audio: no sound named {name:?}{}", context()),
                     }
                 }
                 None
@@ -446,6 +455,7 @@ fn play_sounds(
     mut mixer: NonSendMut<Mixer>,
     mut resolver: ResMut<Resolver>,
     tones: Res<AudioTestTones>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     time: Option<Res<Time<Real>>>,
     mut gate: ResMut<VoiceGate>,
     mut started: MessageWriter<SoundStarted>,
@@ -454,9 +464,18 @@ fn play_sounds(
     mixer.backend.advance(time.as_ref().map_or(0.0, |t| t.delta_secs_f64()));
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     let tones = tones.0;
-    let start = |name: &str, bus: Bus, at: Option<[f32; 3]>, source: Option<crate::sim_link::SoundSource>, mixer: &mut Mixer, resolver: &mut Resolver, started: &mut MessageWriter<SoundStarted>| {
+    let start = |name: &str, bus: Bus, at: Option<[f32; 3]>, source: Option<crate::sim_link::SoundSource>, impact: Option<crate::sim_link::ImpactCue>, mixer: &mut Mixer, resolver: &mut Resolver, started: &mut MessageWriter<SoundStarted>| {
         let mut seconds = None;
-        if let Some(sound) = tones.then(|| builtin(name)).flatten().or_else(|| resolver.0.resolve(name)) {
+        if let Some(sound) = tones.then(|| builtin(name)).flatten().or_else(|| resolver.0.resolve_with_context(name, &|| {
+            if let Some(cue) = impact {
+                let weapon = content.as_deref().and_then(|db| db.0.weapon(cue.weapon));
+                format!(" (impact shooter={:?} target={:?} weapon_key={} weapon={:?} ordnance={:?} shield_damage={} cue={})",
+                    cue.shooter, cue.target, cue.weapon.0, weapon.map(|w| w.odf.as_str()),
+                    weapon.and_then(|w| w.raw.str("ordName")), cue.shield_damage, cue.reason)
+            } else {
+                format!(" (bus={bus:?})")
+            }
+        })) {
             if sound.sample_rate > 0 {
                 seconds = Some(sound.frames.len() as f32 / sound.sample_rate as f32);
             }
@@ -488,16 +507,16 @@ fn play_sounds(
                 continue;
             }
         }
-        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), m.source, &mut mixer, &mut resolver, &mut started);
+        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), m.source, m.impact, &mut mixer, &mut resolver, &mut started);
     }
     let busy = mixer.backend.bus_busy(Bus::Voice);
     for admit in gate.0.frame(now, busy, events) {
         match admit {
             Admit::Voice(name) => {
-                start(&name, Bus::Voice, None, None, &mut mixer, &mut resolver, &mut started);
+                start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
             }
             Admit::Effect(name) => {
-                let secs = start(&name, Bus::Voice, None, None, &mut mixer, &mut resolver, &mut started);
+                let secs = start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
                 gate.0.effect_started(now, secs);
             }
         }
@@ -546,7 +565,7 @@ fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>
 fn tone_requests() -> impl Iterator<Item = PlaySound> {
     [(Bus::Music, 262), (Bus::Sfx, 330), (Bus::Voice, 392), (Bus::Ui, 523)]
         .into_iter()
-        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None })
+        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None, impact: None })
 }
 
 fn test_tones(mut out: MessageWriter<PlaySound>) {
@@ -656,7 +675,7 @@ mod tests {
     }
 
     fn request(app: &mut App, name: &str, bus: Bus) {
-        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None });
+        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None, impact: None });
     }
 
     #[test]
@@ -713,7 +732,7 @@ mod tests {
     }
 
     fn play(app: &mut App, bus: Bus, at: Option<SimVec3>) {
-        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None });
+        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None, impact: None });
         app.update();
     }
 
@@ -875,7 +894,7 @@ mod tests {
         app.insert_resource(Resolver(Box::new(r)));
         app.update();
         log.drain();
-        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None });
+        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None, impact: None });
         app.update();
         assert_eq!(log.drain(), vec![Call::Play { name: "ping.wav".into(), bus: Bus::Ui, at: None }]);
         std::fs::remove_dir_all(dir).ok();
@@ -891,8 +910,8 @@ mod tests {
         log.drain();
         assert!(!app.world().resource::<AudioTestTones>().0, "tones are off without --audio-test");
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
-            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None });
-            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None });
+            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None, impact: None });
+            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None, impact: None });
         }
         app.update();
         assert!(log.calls().is_empty(), "nothing resolves, no tone plays");
@@ -908,7 +927,7 @@ mod tests {
     #[test]
     fn unknown_names_are_dropped() {
         let (mut app, log) = app();
-        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None });
+        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None, impact: None });
         app.update();
         assert!(log.calls().is_empty());
     }
