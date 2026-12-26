@@ -63,13 +63,29 @@ impl Sim {
         self.hold_regular_weapons(db, &caster, def, w);
     }
 
-    pub(crate) fn order_a2_special(
+    /// Uses `id`'s special in `slot` at `target`, if its weapon is researched and may fire now. `None` when the slot
+    /// holds no Armada II family special.
+    pub(crate) fn order_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        self.cast_a2_special(db, player, id, slot, target, true)
+    }
+
+    /// [`Sim::order_a2_special`] for the order a behaviour controller gives its own craft: it does not ask whether the
+    /// weapon is researched, so a craft uses a weapon the tech tree does not list. The engine asks the tech tree where
+    /// a special is chosen (the buttons, the automatic use, the repair of others), never where a commanded
+    /// special fires, whoever owns the craft (Armada II family; read from the executables and the hooks, static).
+    pub(crate) fn controller_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let owner = self.units.get(id)?.owner;
+        self.cast_a2_special(db, owner, id, slot, target, false)
+    }
+
+    fn cast_a2_special(
         &mut self,
         db: &ContentDb,
         player: PlayerId,
         id: EntityId,
         slot: u8,
         target: Target,
+        asks_research: bool,
     ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
@@ -170,7 +186,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        if !self.ready_a2_cast(db, &caster, def, w, cooldown, dip) {
+        if asks_research && !self.a2_researched(db, &caster, w, dip) || !self.a2_weapon_ready(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {

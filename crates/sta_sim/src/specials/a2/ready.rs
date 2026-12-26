@@ -161,14 +161,23 @@ impl Sim {
                 || self.specials.enhanced_by_cloak_aura(db, &self.units, self.clock, dip, caster))
     }
 
-    pub(super) fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+    fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+        self.a2_researched(db, caster, weapon, dip) && self.a2_weapon_ready(db, caster, def, weapon, cooldown, dip)
+    }
+
+    /// Whether `caster`'s owner has researched `weapon`; an assimilated weapon needs no research.
+    pub(super) fn a2_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
+        self.specials.assimilated(caster.id).any(|key| key == weapon.key)
+            || a1::researched_in_world(db, &self.units, dip, caster, weapon)
+    }
+
+    /// Whether `weapon` may fire now, its research aside.
+    pub(super) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         self.trigger_allows(db, caster, def, weapon, dip)
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
-            && (self.specials.assimilated(id).any(|key| key == weapon.key)
-                || a1::researched_in_world(db, &self.units, dip, caster, weapon))
             && !tech_beam_full(weapon, def, self.specials.assimilated(id).count())
             && self.specials.energy_of(id).unwrap_or(def.special_energy_max) >= weapon.energy_cost
     }

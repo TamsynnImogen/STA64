@@ -10,7 +10,7 @@
 //!   task ([`Sim::step_missile_detonators`], [`missile_course`]). It fires whenever the gap
 //!   between the bounding spheres (in 3D) is below the weapon's range and keeps the order after
 //!   the shot; the order ends when the target is gone or dying, or under a cease-fire. It
-//!   consults no visibility, alert, attack pattern or regular fire.
+//!   consults no visibility, alert, attack pattern, research or regular fire.
 //! - **Any other controller** (mods): the commanded special-weapon task. The craft closes to
 //!   the weapon's range at the target's centre (a planet: at its edge), fires, and the order
 //!   follows the shot as every commanded special's does ([`Sim::after_commanded_special`]):
@@ -291,7 +291,7 @@ impl Sim {
                     continue;
                 };
                 if let Some(slot) = slot && weapon.range > sphere_gap(db, unit, t) {
-                    self.order_a2_special(db, owner, id, slot, Target::Entity(target));
+                    self.controller_a2_special(db, id, slot, Target::Entity(target));
                 }
                 continue;
             }
