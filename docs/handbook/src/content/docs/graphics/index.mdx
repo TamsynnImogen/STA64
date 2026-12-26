@@ -22,6 +22,8 @@ Everything graphical in STA64 is render-only: a different model, texture or
 recipe never changes how a match plays. The one exception is the *shape* of a
 ship, which the simulation reads from the profile's SOD (D10).
 
+In the Stock look, the background camera draws sky textures and additive stars without tone mapping or dithering. This keeps black areas of overlapping star sprites black. Switching back to Refit restores the camera's previous settings.
+
 ## What you can change
 
 | You want to | Do this | Page |
