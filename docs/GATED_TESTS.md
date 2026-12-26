@@ -26,7 +26,11 @@ SKIP: set STA64_TEST_ROOTS_INSTALL (needs a mod-family (Roots) install)
 
 `STA64_TEST_MAP` names a map the install has; without it, or when the install lacks it, a test that needs a
 map takes one the install has (`sta_testkit::a_map`) and skips when it has none. `STA64_GPU_TESTS=1` is the
-separate opt-in of the GPU tests; they stay off unless asked.
+separate opt-in of the GPU tests, one switch for all of them; they stay off unless asked. A test that needs no
+graphics card runs whenever its install is there.
+
+A test made for one game names that kind, not "any game". A test for any game takes what differs between them from the
+install (the HUD profile, a model of a class, a map with two starts) and skips with its reason when the install has none.
 
 The client's tests (`sta64`) take these variables only, and fail when an old general one is set, so that a skip
 is not taken for a pass. The tests of other crates that have not moved to `sta_testkit`
@@ -48,8 +52,11 @@ so before it starts. It never launches a game either way.
 
 `tools/run-gated` runs `tools/agent-cargo test --workspace` (or the cargo wrapper `STA64_AGENT_CARGO` names) once per
 group, with only that group's variables set
-(cargo's `--config env.NAME=...` form), filtered to the tests whose name contains `install`, and prints per group
-how many tests passed, failed and were skipped. The tests write only to temporary folders and never launch a game;
+(cargo's `--config env.NAME=...` form), filtered to the tests whose name contains `install` or that ask for an install under another name
+(`tools/gated_tests.py --files` lists those), and prints per group
+how many tests passed, failed and were skipped, then each skipped test with its reason. After several groups it runs the
+tests that ran in none of them once more with every install set (some compare games), then lists those that still did
+not run: such a test checks nothing, so give it an install it can run on. The tests write only to temporary folders and never launch a game;
 the installs are read only. `tools/gated.local` holds paths of your machine and is never committed. Before each group
 the runner unsets every exported `STA64_TEST_*` and `STA64_GPU_*` variable and gives the group's own in cargo's
 forced `env` form, so only that group's variables are in effect (`--dry-run` shows it). A value in the local file

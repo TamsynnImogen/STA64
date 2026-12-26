@@ -68,3 +68,33 @@ mod clock_guard;
 mod gpu_shaders;
 #[cfg(test)]
 mod shadows_gpu;
+
+/// A model an install-gated test draws: the one `STA64_TEST_MODEL` names, else `preferred`, else the first
+/// of a priced unit of one of the `classes` of a playable race (mods keep unfinished ones for others). `None`, after
+/// the skip line, when the install has none.
+#[cfg(test)]
+pub(crate) fn installed_model(vfs: &sta_vfs::Vfs, preferred: &str, classes: &[&str]) -> Option<(String, String, sta_assets::ModelFormat)> {
+    let resolved = |name: &str| sta_assets::find_model(vfs, name).map(|(path, format)| (name.to_owned(), path, format));
+    if let Some(name) = sta_testkit::var("STA64_TEST_MODEL") {
+        return Some(resolved(&name).unwrap_or_else(|| panic!("the install has no model {name} (STA64_TEST_MODEL)")));
+    }
+    let found = resolved(preferred).or_else(|| {
+        let (index, _) = sta_content::OdfIndex::build(vfs);
+        let (db, _) = sta_content::ContentDb::load(vfs, &index).ok()?;
+        let races = sta_content::race::skirmish_races(&sta_content::Races::load(vfs, &index).0, &db);
+        db.units().filter(|d| classes.contains(&d.class.0.as_str()) && d.build.cost.iter().any(|&c| c > sta_content::Fixed::ZERO))
+            .filter(|d| races.iter().any(|race| race.eq_ignore_ascii_case(&d.race)))
+            .filter_map(|d| resolved(d.model.to_ascii_lowercase().trim_end_matches(".sod")))
+            .find(|(_, path, format)| {
+                // Not a stand-in of a few invisible faces, which mods give a unit whose parts are drawn otherwise.
+                let faces = |m: &sta_assets::model::Model| -> usize {
+                    m.nodes.iter().filter_map(|n| n.mesh()).flat_map(|m| &m.groups).map(|g| g.faces.len()).sum()
+                };
+                sta_assets::load_model(vfs, path, *format).is_ok_and(|m| faces(&m) >= 50)
+            })
+    });
+    if found.is_none() {
+        sta_testkit::skip(&format!("no model of the classes {classes:?} in this install"));
+    }
+    found
+}

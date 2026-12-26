@@ -8,19 +8,13 @@ use std::sync::{Arc, Mutex};
 
 #[test]
 fn installed_defiant_draws_offscreen() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || std::env::var("STA64_DEFIANT_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_DEFIANT_TESTS=1 and an install variable (docs/GATED_TESTS.md)");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-    let root = found.root_string();
-    let active_mod = found.mod_string();
-    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(&active_mod)).unwrap();
-    let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "fdestroy".into());
+    let vfs = found.mount().expect("the install mounts");
+    let Some((model_key, path, fmt)) = crate::render::installed_model(&vfs, "fdestroy", &["craft", "cruiser", "destroyer", "scout"]) else { return };
     eprintln!("GPU fixture: {model_key}");
-    let (path, fmt) = sta_assets::find_model(&vfs, &model_key).expect("requested model");
     let model = sta_assets::load_model(&vfs, &path, fmt).unwrap();
     let (lo, hi) = model.bounds().expect("model bounds");
     let centre = Vec3::from(mirror(std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5))) * 0.8;

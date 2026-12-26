@@ -212,7 +212,10 @@ fn colony_lights_frames_on_a_stock_map() {
     // The race to give the planet: the first with a `cityTextureName` (by ODF stem).
     let races = app.world().resource::<CityRaces>().clone();
     let want = std::env::var("STA64_TEST_RACE").unwrap_or_default().to_ascii_lowercase();
-    let race = races.stems().find(|k| k.contains(&want)).map(str::to_owned).expect("the install's races have a cityTextureName");
+    let Some(race) = races.stems().find(|k| k.contains(&want)).map(str::to_owned) else {
+        sta_testkit::skip("no race of the install has a cityTextureName");
+        return;
+    };
     app.world_mut().resource_mut::<Scenario>().race = race.clone();
     for _ in 0..120 {
         app.update();
@@ -220,7 +223,10 @@ fn colony_lights_frames_on_a_stock_map() {
             break;
         }
     }
-    let planet = app.world().resource::<Scenario>().planet.expect("the map has a planet with two ground hemispheres and a sim row");
+    let Some(planet) = app.world().resource::<Scenario>().planet else {
+        sta_testkit::skip(&format!("{map_name} has no planet with two ground hemispheres (STA64_TEST_MAP names another map)"));
+        return;
+    };
     let heavy = app.world().get_resource::<crate::sim_link::ContentRes>().and_then(|c| c.0.rules().population()).map_or(5000.0, |p| p.levels[3].to_f32());
     let city = races.get(&race).cloned().unwrap();
     eprintln!("planet {planet:?}, race {race} ({} k={}), cfgPOP_HEAVY {heavy}", city.texture, city.count);

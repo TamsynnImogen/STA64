@@ -1642,7 +1642,7 @@ mod tests {
         use bevy::render::{RenderPlugin, view::screenshot::{Screenshot, ScreenshotCaptured}};
         use bevy::window::ExitCondition;
         use crate::app::AppState;
-        use crate::frontend::shell_art::{AdvancedBackdrop, OptionsDropdown, OptionsSlider, ShellBackdrop};
+        use crate::frontend::shell_art::{AdvancedBackdrop, OptionsDropdown, OptionsSlider, ShellBackdrop, ShellBackdropBars};
         use crate::frontend::screens::{Screen, ScreensConfig, ScreensPlugin};
         use crate::ui::options::OptionsPage;
         use crate::ui::profile::UiProfilePlugin;
@@ -1739,19 +1739,32 @@ mod tests {
             }
             let layer = app.world_mut().query_filtered::<Entity, With<ShellBackdrop>>().single(app.world()).unwrap();
             app.world_mut().entity_mut(layer).insert(Visibility::Hidden);
+            // A full-screen picture has black bars behind it, over the whole scene.
+            let bars = app.world_mut().query_filtered::<Entity, With<ShellBackdropBars>>().single(app.world()).ok();
+            if let Some(bars) = bars {
+                app.world_mut().entity_mut(bars).insert(Visibility::Hidden);
+            }
             let modal = app.world_mut().query_filtered::<Entity, With<AdvancedBackdrop>>().single(app.world()).ok();
             assert_eq!(modal.is_some(), screen == Screen::Advanced);
             if let Some(modal) = modal {
                 app.world_mut().entity_mut(modal).insert(Visibility::Hidden);
             }
             let without = capture(&mut app);
+            // Before the checks, so that a failed one can be looked at.
+            if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
+                std::fs::create_dir_all(&dir).unwrap();
+                frame.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+                without.save(std::path::Path::new(&dir).join(format!("{name}-scene.png"))).unwrap();
+            }
             let visible = frame.pixels().zip(without.pixels()).filter(|(a, b)| a != b).count();
             assert!(visible > 15_000, "{name}: the artwork did not appear over the 3D scene ({visible} pixels)");
             if screen == Screen::Setup {
-                assert!(frame.pixels().zip(without.pixels()).any(|(with, bare)| {
-                    with.0 == [0, 0, 0, 255] && bare.0[..3].iter().any(|&c| c > 70)
-                }), "black must cover bright pixels in the live scene");
-                app.world_mut().entity_mut(layer).insert(Visibility::Inherited);
+                let under_black = frame.pixels().zip(without.pixels()).filter(|(with, _)| with.0 == [0, 0, 0, 255])
+                    .map(|(_, bare)| bare.0[..3].iter().copied().max().unwrap_or(0)).max();
+                assert!(under_black > Some(70), "black must cover bright pixels in the live scene, the brightest it covers: {under_black:?}");
+                for shown in [Some(layer), bars].into_iter().flatten() {
+                    app.world_mut().entity_mut(shown).insert(Visibility::Inherited);
+                }
                 let field = app.world_mut().query::<(Entity, &crate::frontend::screens::stock::SeatDrop)>()
                     .iter(app.world()).find_map(|(entity, field)| {
                         (field.row == 0 && field.col == crate::frontend::screens::Col::Race).then_some(entity)
@@ -1768,10 +1781,6 @@ mod tests {
                     std::fs::create_dir_all(&dir).unwrap();
                     dropdown.save(std::path::Path::new(&dir).join("dropdown.png")).unwrap();
                 }
-            }
-            if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
-                std::fs::create_dir_all(&dir).unwrap();
-                frame.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
             }
         }
     }

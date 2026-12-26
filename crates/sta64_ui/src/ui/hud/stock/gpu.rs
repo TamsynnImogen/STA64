@@ -68,6 +68,16 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
     let (mut sim, warnings) = sta_sim::Sim::from_setup_with_starts(&setup, &races);
     eprintln!("installed HUD start warnings: {}", warnings.len());
     sim.step(&[]); // Let the existing energy system initialize its actual live pools.
+    // Some mods start with a stand-in that turns into the real base in the first ticks.
+    let selectable = |sim: &sta_sim::Sim| sim.view().units.iter().any(|u| {
+        u.owner == PlayerId(0) && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)
+    });
+    for _ in 0..sta_core::TICK_HZ * 5 {
+        if selectable(&sim) { break; }
+        sim.step(&[]);
+    }
+    // Others wait for the player's choice of a commander before the base can be selected: a construction ship stands in.
+    let group = if selectable(&sim) { group } else { group.max(1) };
     if group > 0 {
         // Authored UI fixture: FO4 starts with an outpost only. Create the requested
         // real loaded construction ships through the existing scripted edit.
@@ -196,6 +206,28 @@ fn resolved_pieces(app: &mut App, pieces: &[super::layout::Piece]) -> usize {
             })
         })
         .count()
+}
+
+/// The stock HUD of an install: the profile the game itself would draw, its Federation sheet and a label for frames.
+fn installed_sheet(found: &sta_testkit::Found) -> (UiProfile, &'static str, &'static str) {
+    let vfs = found.mount().expect("the install mounts");
+    match crate::ui::profile::resolve_profile(Some(&vfs), Default::default(), &Default::default()) {
+        UiProfile::Armada1 => (UiProfile::Armada1, "gui_fed.cfg", "a1"),
+        UiProfile::Armada2 => (UiProfile::Armada2, "gui_fed.cfg", "a2"),
+        UiProfile::FleetOps => (UiProfile::FleetOps, "gui_federation16x9.cfg", "fo4"),
+        UiProfile::Lcars => panic!("the install resolves to no stock HUD"),
+    }
+}
+
+/// [`installed_sheet`] for the tests of the HUD the Armada II family shares; `None`, after the skip line, for
+/// Armada I, whose HUD has its own tests.
+fn stock_sheet(found: &sta_testkit::Found) -> Option<(UiProfile, &'static str, &'static str)> {
+    let sheet = installed_sheet(found);
+    if sheet.0 == UiProfile::Armada1 {
+        sta_testkit::skip("not for Armada I: its HUD has its own tests (installed_armada1_*)");
+        return None;
+    }
+    Some(sheet)
 }
 
 /// `STA64_HUD_SIZES=3440x1440,2752x1152` replaces a test's frame sizes (a local check at the
@@ -469,12 +501,14 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     if matches!(hover_mode, HoverCapture::Avatar) {
         app.insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(0))));
     }
-    if matches!(hover_mode, HoverCapture::BuildPage | HoverCapture::BuildTooltip) {
-        // The builder's build page: command-button labels and PREV/NEXT when it has pages.
-        app.world_mut().resource_mut::<super::super::HudState>().page = super::super::Page::Build;
-    }
     app.finish();
     app.cleanup();
+    if matches!(hover_mode, HoverCapture::BuildPage | HoverCapture::BuildTooltip) {
+        // The builder's build page: command-button labels and PREV/NEXT when it has pages. A newly selected unit
+        // starts at the top page, so the page is opened after the HUD has seen the selection.
+        app.update();
+        app.world_mut().resource_mut::<super::super::HudState>().page = super::super::Page::Build;
+    }
     for _ in 0..16 {
         app.update();
     }
@@ -1111,21 +1145,13 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
 
 #[test]
 fn installed_stock_hud_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!(
-            "SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a2|fo"
-        );
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let profile = match std::env::var("STA64_HUD_PROFILE").as_deref() {
-        Ok("a2") => UiProfile::Armada2,
-        Ok("fo") => UiProfile::FleetOps,
-        _ => panic!("set STA64_HUD_PROFILE=a2 or fo for the mounted install"),
-    };
+    let Some((profile, _, _)) = stock_sheet(&found) else { return };
     // 21:9 and 32:9 windows (UI-37): the sheet is scaled by one factor and centred.
     let mut list = vec![
         (UVec2::new(1024, 768), "4x3".to_owned()),
@@ -1190,11 +1216,10 @@ fn installed_stock_hud_renders_on_gpu() {
 /// `STA64_HUD_CAPTURE_DIR` keeps the local frame; installed game art must never be committed.
 #[test]
 fn installed_construction_ship_station_tooltip_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
     let install = found.root_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), None).expect("installed Armada II VFS");
     capture_one(vfs, UiProfile::Armada2, UVec2::new(1280, 720), "gui_fed.cfg",
@@ -1205,11 +1230,10 @@ fn installed_construction_ship_station_tooltip_renders_on_gpu() {
 /// Set `STA64_HUD_CAPTURE_DIR` to keep the frame for comparison with Armada II.
 #[test]
 fn installed_armada2_builder_hud_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
@@ -1221,10 +1245,10 @@ fn installed_armada2_builder_hud_renders_on_gpu() {
 /// A Classic starbase card uses the same numeric readouts with either UI profile.
 #[test]
 fn installed_armada2_starbase_readout_sizes_match_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
     let install = found.root_string();
     for (profile, label) in [
         (UiProfile::Armada2, "a2-fbase-readout-sizes"),
@@ -1240,10 +1264,10 @@ fn installed_armada2_starbase_readout_sizes_match_on_gpu() {
 /// Uses mounted Armada II data to check the medium personnel layout and sprite resolution.
 #[test]
 fn installed_armada2_medium_personnel_hud_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
@@ -1257,11 +1281,10 @@ fn installed_armada2_medium_personnel_hud_renders_on_gpu() {
 /// Set `STA64_HUD_CAPTURE_DIR` to retain the windowless comparison frame.
 #[test]
 fn installed_armada2_active_construction_hud_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 an install variable (docs/GATED_TESTS.md)");
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     for (profile, product, class_name, label) in [
@@ -1281,14 +1304,19 @@ fn installed_armada2_active_construction_hud_renders_on_gpu() {
 fn installed_classic_selection_readouts_render_on_gpu() {
     use crate::ui::profile::{UiPreference, UiProfiles, resolve_profile};
 
-    let native = std::env::var("STA64_HUD_A2_NATIVE_MAP").as_deref() == Ok("1");
-    let active_mod = if native { None } else { Some("STA2 Classic") };
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || (!native && sta_testkit::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() != Some("STA2 Classic")) {
+    if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let native = sta_testkit::find(sta_testkit::Kind::StockSecond);
+    let classic = sta_testkit::find(sta_testkit::Kind::ModFamily).filter(|f| f.active_mod.as_deref() == Some("STA2 Classic"));
+    let is_native = native.is_some();
+    let Some(found) = native.or(classic) else {
+        sta_testkit::skip("set STA64_TEST_A2_STOCK_INSTALL, or STA64_TEST_ROOTS_INSTALL and STA64_TEST_ROOTS_MOD=\"STA2 Classic\"");
+        return;
+    };
+    let native = is_native;
     let install = found.root_string();
+    let active_mod = found.active_mod.as_deref();
     let map = if native { "mp02ring" } else { "3peace" };
     for odf in ["fbase", "fyard", "fconst", "fscout", "fspecial"].into_iter().chain(native.then_some("fresear")) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod)
@@ -1310,8 +1338,7 @@ fn installed_classic_selection_readouts_render_on_gpu() {
 /// keeps the frames locally (they show game art: never commit them).
 #[test]
 fn installed_armada1_resource_readouts_render_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_A1_INSTALL=<Armada I root>");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(install) = std::env::var_os("STA64_TEST_A1_INSTALL") else {
@@ -1480,17 +1507,14 @@ fn aim_roots_hud(
 /// Compact captions on scripted ships using installed definitions, never a window.
 #[test]
 fn installed_group_names_render_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let mod_name = found.active_mod.clone();
-    let (profile, cfg, prefix) = match mod_name.as_deref() {
-        Some("STA2 Classic" | "STA2 Classic Mod") => (UiProfile::Armada2, "gui_fed.cfg", "classic-group"),
-        Some("FO4" | "Fleet Ops 4.0") => (UiProfile::FleetOps, "gui_federation16x9.cfg", "fo4-group"),
-        None if std::env::var("STA64_HUD_A2_NATIVE_MAP").as_deref() == Ok("1") =>
-            (UiProfile::Armada2, "gui_fed.cfg", "a2-group"),
-        _ => panic!("use standalone Armada II (STA64_HUD_A2_NATIVE_MAP=1), STA2 Classic or FO4"),
-    };
+    let Some((profile, cfg, tag)) = stock_sheet(&found) else { return };
+    let prefix = format!("{tag}-group");
     let mut cases = vec![
         (UVec2::new(1920, 1080), 2, format!("{prefix}-1080")),
         (UVec2::new(1280, 720), 2, format!("{prefix}-720")),
@@ -1515,8 +1539,7 @@ fn installed_group_names_render_on_gpu() {
 /// local frames with `STA64_HUD_CAPTURE_DIR`.
 #[test]
 fn installed_armada1_stock_hud_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_A1_INSTALL=<Armada I root>");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(install) = std::env::var_os("STA64_TEST_A1_INSTALL") else {
@@ -1722,8 +1745,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
 /// locally (it shows game art: never commit it).
 #[test]
 fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_A1_INSTALL=<Armada I root>");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(install) = std::env::var_os("STA64_TEST_A1_INSTALL") else {
@@ -1832,8 +1854,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
 /// shows game art: never commit it).
 #[test]
 fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_A1_INSTALL=<Armada I root>");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(install) = std::env::var_os("STA64_TEST_A1_INSTALL") else {
@@ -1918,6 +1939,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     for builder in &builders {
         app.world_mut().resource_mut::<HudFeed>().selected = vec![*builder];
         app.world_mut().resource_mut::<Selection>().0 = vec![*builder];
+        app.update();
         app.world_mut().resource_mut::<super::super::HudState>().page = super::super::Page::Build;
         for _ in 0..4 {
             app.update();
@@ -1956,10 +1978,12 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         }
     }
     eprintln!("{label}: {} builder(s), {with_line} priced build button(s) checked", builders.len());
-    // Back to the first priced button's builder to hover it.
+    // Back to the first priced button's builder to hover it; a new selection starts at the top page.
     let (builder, what, short) = first.expect("at least one priced build button");
     app.world_mut().resource_mut::<HudFeed>().selected = vec![builder];
     app.world_mut().resource_mut::<Selection>().0 = vec![builder];
+    app.update();
+    app.world_mut().resource_mut::<super::super::HudState>().page = super::super::Page::Build;
     for _ in 0..4 {
         app.update();
     }
@@ -1976,9 +2000,10 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
     app.world_mut().spawn(Screenshot::image(target)).observe(move |shot: On<ScreenshotCaptured>| {
         output.lock().unwrap().push(shot.image.clone());
     });
+    // The short text waits for the game's own delay.
+    let rest = app.world().resource::<crate::ui::stock_tooltip::TipDelays>().short + 0.1;
     for _ in 0..60 {
-        *app.world_mut().resource_mut::<crate::ui::notices::TipHover>() =
-            crate::ui::notices::TipHover { target: Some(item), rest: crate::ui::notices::TIP_SHORT_SECS + 0.1 };
+        *app.world_mut().resource_mut::<crate::ui::notices::TipHover>() = crate::ui::notices::TipHover { target: Some(item), rest };
         app.update();
         if !frames.lock().unwrap().is_empty() {
             break;
@@ -2000,23 +2025,17 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
 
 /// Local font-sharpness check: the stock HUD of the installed game at the frame sizes in
 /// `STA64_HUD_SIZES` (default: a 3440 x 1440 and a 2752 x 1152 window), kept in
-/// `STA64_HUD_CAPTURE_DIR` for measuring glyph edges. Set `STA64_GPU_TESTS=1 STA64_HUD_TESTS=1
-/// STA64_HUD_PROFILE=a2|fo` and an install variable (docs/GATED_TESTS.md). Frames show game
-/// art: never commit them.
+/// `STA64_HUD_CAPTURE_DIR` for measuring glyph edges. Set `STA64_GPU_TESTS=1` and an
+/// install variable (docs/GATED_TESTS.md). Frames show game art: never commit them.
 #[test]
 fn installed_stock_hud_font_edges_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a2|fo");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let (profile, cfg, tag) = match std::env::var("STA64_HUD_PROFILE").as_deref() {
-        Ok("a2") => (UiProfile::Armada2, "gui_fed.cfg", "a2"),
-        Ok("fo") => (UiProfile::FleetOps, "gui_federation16x9.cfg", "fo4"),
-        _ => panic!("set STA64_HUD_PROFILE=a2 or fo"),
-    };
+    let Some((profile, cfg, tag)) = stock_sheet(&found) else { return };
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed stock VFS");
         capture_one(vfs, profile, size, cfg, &format!("{tag}-edges-{}x{}", size.x, size.y), GameOptions::default(), HoverCapture::Selected);
@@ -2025,25 +2044,18 @@ fn installed_stock_hud_font_edges_on_gpu() {
 
 /// Local font-sharpness check: mission-start titles as `ui::presentation` draws them (a typed
 /// title, a subtitle, a centred title; blue and white) over black at the sizes in
-/// `STA64_HUD_SIZES`, in the installed game's sprite fonts. Set `STA64_GPU_TESTS=1
-/// STA64_HUD_TESTS=1 STA64_HUD_PROFILE=a1|a2|fo`, an install variable (docs/GATED_TESTS.md)
-/// and optionally `STA64_HUD_CAPTURE_DIR`. Frames show game art: never commit them.
+/// `STA64_HUD_SIZES`, in the installed game's sprite fonts. Set `STA64_GPU_TESTS=1`,
+/// an install variable (docs/GATED_TESTS.md) and optionally `STA64_HUD_CAPTURE_DIR`. Frames show game art: never commit them.
 #[test]
 fn installed_titles_render_on_gpu() {
     use crate::render::sprite_font::{SpriteFontPlugin, SpriteTextStyle, sprite_text, sprite_text_styled};
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_HUD_PROFILE=a1|a2|fo");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let (profile, tag) = match std::env::var("STA64_HUD_PROFILE").as_deref() {
-        Ok("a1") => (UiProfile::Armada1, "a1"),
-        Ok("a2") => (UiProfile::Armada2, "a2"),
-        Ok("fo") => (UiProfile::FleetOps, "fo4"),
-        _ => panic!("set STA64_HUD_PROFILE=a1, a2 or fo"),
-    };
+    let (profile, _, tag) = installed_sheet(&found);
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed VFS");
         let theme = crate::ui::theme::Theme::from(profile);
@@ -2129,12 +2141,11 @@ fn installed_titles_render_on_gpu() {
 /// selected unit and for a group of constructors at the sizes in `STA64_HUD_SIZES`, prints one
 /// `label:` line per sprite text (styled or plain, text, requested size, drawn glyph height in physical px, own
 /// and parent box widths, `OVERFLOW` where the text is wider or taller than a parent box) and
-/// keeps the frame in `STA64_HUD_CAPTURE_DIR`. Set `STA64_GPU_TESTS=1 STA64_HUD_TESTS=1`
+/// keeps the frame in `STA64_HUD_CAPTURE_DIR`. Set `STA64_GPU_TESTS=1`
 /// and an install variable (docs/GATED_TESTS.md). Frames show game art: never commit them.
 #[test]
 fn installed_refit_hud_labels_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") || std::env::var("STA64_HUD_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_HUD_TESTS=1 an install variable (docs/GATED_TESTS.md)");
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };

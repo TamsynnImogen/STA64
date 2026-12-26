@@ -49,10 +49,7 @@ fn centroid(points: &[Vec2]) -> Vec2 {
 
 #[test]
 fn static_offset_model_and_symbol_are_exclusive_on_gpu() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || std::env::var("STA64_STRATEGIC_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_STRATEGIC_TESTS=1");
+    if !sta_testkit::gpu_tests() {
         return;
     }
 

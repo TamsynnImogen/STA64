@@ -460,12 +460,6 @@ fn sparks_live_only_on_published_preview_edges() {
 
 #[test]
 fn installed_ship_preview_attaches_partial_model_without_selection() {
-    if std::env::var("STA64_CONSTRUCTION_TESTS").as_deref() != Ok("1") {
-        eprintln!(
-            "SKIP: set STA64_CONSTRUCTION_TESTS=1 and an install variable (docs/GATED_TESTS.md) for installed model attachment"
-        );
-        return;
-    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
@@ -473,15 +467,21 @@ fn installed_ship_preview_attaches_partial_model_without_selection() {
         sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = sta_content::ContentDb::load(&vfs, &index).unwrap();
-    let model_key =
-        std::env::var("STA64_CONSTRUCTION_SHIP_MODEL").unwrap_or_else(|_| "fdestroy".into());
+    // The model the variable names, else the first craft with a price and a model that this install has.
+    let wanted = std::env::var("STA64_CONSTRUCTION_SHIP_MODEL").ok();
     let def = db
         .units()
         .find(|d| {
-            d.model.to_ascii_lowercase().trim_end_matches(".sod") == model_key
-                && EntityKind::of_def(d) == EntityKind::Craft
+            let model = d.model.to_ascii_lowercase();
+            let model = model.trim_end_matches(".sod");
+            EntityKind::of_def(d) == EntityKind::Craft
+                && wanted.as_deref().map_or_else(
+                    || d.build.ticks > 0 && d.build.cost.iter().any(|&c| c > sta_sim::Fixed::ZERO),
+                    |wanted| model == wanted,
+                )
+                && sta_assets::find_model(&vfs, model).is_some()
         })
-        .expect("installed mobile craft model");
+        .expect("an installed craft with a model");
     let key = def.key;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)

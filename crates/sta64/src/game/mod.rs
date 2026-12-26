@@ -601,4 +601,4 @@ mod net_match_tests;
 #[cfg(test)]
 mod save_menu_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

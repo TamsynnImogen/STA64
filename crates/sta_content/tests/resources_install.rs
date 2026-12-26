@@ -120,8 +120,10 @@ fn every_game_names_and_feeds_its_resources() {
             let fixed = |n: i64| Fixed::from_int(n.clamp(0, 1_000_000_000) as i32);
             assert_eq!(l.stock, def.stock.map(fixed), "{} {race}: normal stock", i.label);
             assert_eq!(lots.stock, def.lots_stock.map(fixed), "{} {race}: lots stock", i.label);
-            assert_eq!(l.crew, def.normal_crew.map(fixed), "{} {race}: normal crew", i.label);
-            assert_eq!(lots.crew, def.lots_crew.map(fixed), "{} {race}: lots crew", i.label);
+            // The Armada II family starts a race without the key at zero crew.
+            let crew = |authored: Option<i64>| authored.or(db.profile().is_armada2().then_some(0)).map(fixed);
+            assert_eq!(l.crew, crew(def.normal_crew), "{} {race}: normal crew", i.label);
+            assert_eq!(lots.crew, crew(def.lots_crew), "{} {race}: lots crew", i.label);
             assert_eq!(l.units, lots.units, "{} {race}: resource mode keeps start units", i.label);
             eprintln!(
                 "  {race}: start stock {:?}",

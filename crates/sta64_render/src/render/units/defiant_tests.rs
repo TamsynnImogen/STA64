@@ -7,10 +7,6 @@ use sta_assets::a2fmt::spr::SpriteTable;
 
 #[test]
 fn installed_defiant_unit_attaches_visible_hull() {
-    if std::env::var("STA64_DEFIANT_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_DEFIANT_TESTS=1 for the Classic Defiant fixture");
-        return;
-    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let (install, mod_name) = (found.root_string(), found.mod_string());
     let vfs = sta_vfs::Vfs::mount_install(
@@ -34,7 +30,10 @@ fn installed_defiant_unit_attaches_visible_hull() {
             def.key
         );
     }
-    let def = defs.first().expect("installed ContentDb has an fdestroy unit");
+    let Some(def) = defs.first() else {
+        sta_testkit::skip(&format!("no unit of this install and mod uses the {model_key} model"));
+        return;
+    };
     let key = def.key;
     let model_shields = db.profile().is_armada2();
     let expected_scale = if def.scale > sta_sim::Fixed::ZERO {
