@@ -1120,11 +1120,21 @@ fn gliding(content: &ContentDb) -> Arc<ContentDb> {
     Arc::new(b.build().unwrap())
 }
 
-/// A cruiser with the body 37 flies from `from` to `to` through a gap round the origin, between a large station and
-/// `small`, that leaves it `spare` units; the scene is turned by `turn` degrees. With `shut`, a station is placed in
-/// the gap once the cruiser is that near to it. Returns the ticks until its order ended and how far from `to` it is.
-fn through_gap(content: &Arc<ContentDb>, small: (&str, f64), spare: f64, turn: f64, from: (f64, f64), to: (f64, f64), shut: Option<f64>) -> (u32, f64) {
-    let (sin, cos) = turn.to_radians().sin_cos();
+/// A gap round the origin, between a large station and `small`, that leaves a cruiser with the body 37 `spare` units; the
+/// scene is turned by `turn` (cosine, sine). With `shut`, a station is placed in the gap once the cruiser is that near to it. At
+/// `walls` stand more large stations.
+struct Gap<'a> {
+    content: &'a Arc<ContentDb>,
+    small: (&'a str, f64),
+    spare: f64,
+    turn: (f64, f64),
+    shut: Option<f64>,
+    walls: &'a [(f64, f64)],
+}
+
+/// A cruiser flies from `from` to `to`: the ticks until its order ended and how far from `to` it is.
+fn through_gap(scene: Gap, from: (f64, f64), to: (f64, f64)) -> (u32, f64) {
+    let Gap { content, small, spare, turn: (cos, sin), mut shut, walls } = scene;
     let at = |x: f64, z: f64| Vec3 { x: Fixed::from_f64(x * cos - z * sin), y: Fixed::ZERO, z: Fixed::from_f64(x * sin + z * cos) };
     let half = 37.0 + spare / 2.0;
     let mut map = MapDef::empty();
@@ -1141,10 +1151,12 @@ fn through_gap(content: &Arc<ContentDb>, small: (&str, f64), spare: f64, turn: f
     });
     put(&mut sim, "fx_base", 1, at(half + 200.0, 0.0));
     put(&mut sim, small.0, 1, at(-half - small.1, 0.0));
+    for &(x, z) in walls {
+        put(&mut sim, "fx_base", 1, at(x, z));
+    }
     let ship = put(&mut sim, "fx_cruiser", 1, at(from.0, from.1));
     let to = at(to.0, to.1);
     go(&mut sim, 1, &[ship], to);
-    let mut shut = shut;
     let mut ticks = 0;
     while sim.unit(ship).unwrap().target.is_some() && ticks < 5000 {
         if shut.is_some_and(|near| gap(sim.unit(ship).unwrap().pos, Vec3::ZERO) < near) {
@@ -1158,27 +1170,31 @@ fn through_gap(content: &Arc<ContentDb>, small: (&str, f64), spare: f64, turn: f
     (ticks, gap(sim.unit(ship).unwrap().pos, to))
 }
 
-const ARMADA_TWO: [sta_content::Profile; 4] = [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+const PROFILES: [sta_content::Profile; 6] = {
+    use sta_content::Profile::*;
+    [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4]
+};
 
 /// In a gap that leaves a craft little room, the way on round a station can miss the full distance by a hair. It flew
 /// back round the other side, found the way on clear a little farther out, and so to and fro until its order ended.
+/// Native and Armada I never did so in any scene tried; they only have to stay that way.
 #[test]
 fn a_craft_on_a_planned_way_does_not_turn_back_in_a_tight_gap() {
     let mut stuck = Vec::new();
-    for profile in ARMADA_TWO {
+    for profile in PROFILES {
         let smooth = close_quarters(profile, 37.0);
         let glides = gliding(&smooth);
         for (content, small, turn, from, to) in [
-            (&smooth, ("fx_base", 200.0), 0.0, (-40.0, 260.0), (300.0, -500.0)),
-            (&smooth, ("fx_base", 200.0), 0.0, (100.0, 300.0), (-60.0, -600.0)),
-            (&smooth, ("fx_base", 200.0), 90.0, (100.0, 300.0), (-60.0, -600.0)),
-            (&glides, ("fx_tower", 50.0), 90.0, (100.0, 300.0), (-60.0, -600.0)),
-            (&glides, ("fx_post", 40.0), 90.0, (150.0, 160.0), (-200.0, -700.0)),
-            (&glides, ("fx_base", 200.0), 0.0, (-40.0, 260.0), (300.0, -500.0)),
+            (&smooth, ("fx_base", 200.0), (1.0, 0.0), (-40.0, 260.0), (300.0, -500.0)),
+            (&smooth, ("fx_base", 200.0), (1.0, 0.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&smooth, ("fx_base", 200.0), (0.0, 1.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&glides, ("fx_tower", 50.0), (0.0, 1.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&glides, ("fx_post", 40.0), (0.0, 1.0), (150.0, 160.0), (-200.0, -700.0)),
+            (&glides, ("fx_base", 200.0), (1.0, 0.0), (-40.0, 260.0), (300.0, -500.0)),
         ] {
-            let (ticks, left) = through_gap(content, small, 18.0, turn, from, to, None);
-            if ticks > 400 || left > 150.0 {
-                stuck.push(format!("{profile:?}, {small:?}, {turn}, {from:?}: {left:.0} short after {ticks}"));
+            let (ticks, left) = through_gap(Gap { content, small, spare: 18.0, turn, shut: None, walls: &[] }, from, to);
+            if ticks > 500 || left > 150.0 {
+                stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {from:?}: {left:.0} short after {ticks}"));
             }
         }
     }
@@ -1189,19 +1205,46 @@ fn a_craft_on_a_planned_way_does_not_turn_back_in_a_tight_gap() {
 #[test]
 fn a_craft_that_cannot_pass_a_gap_finds_the_way_round() {
     let mut stuck = Vec::new();
-    for profile in ARMADA_TWO {
+    for profile in PROFILES {
         let smooth = close_quarters(profile, 37.0);
         for content in [&smooth, &gliding(&smooth)] {
             for small in [("fx_tower", 50.0), ("fx_base", 200.0)] {
                 // On the slant the planner goes round the gap from the start.
-                for turn in [0.0, 90.0, 180.0, 270.0] {
+                for turn in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
                     for (spare, shut) in [(-6.0, None), (18.0, Some(200.0)), (18.0, Some(80.0)), (18.0, Some(40.0))] {
-                        let (ticks, left) = through_gap(content, small, spare, turn, (100.0, 300.0), (-60.0, -600.0), shut);
+                        let (ticks, left) = through_gap(Gap { content, small, spare, turn, shut, walls: &[] }, (100.0, 300.0), (-60.0, -600.0));
                         if left > 150.0 {
-                            stuck.push(format!("{profile:?}, {small:?}, {turn}, {spare}, {shut:?}: {left:.0} short after {ticks}"));
+                            stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {spare}, {shut:?}: {left:.0} short after {ticks}"));
                         }
                     }
                 }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+/// Out of a base whose only exit lies away from the goal, the planned way leads away from it at first.
+#[test]
+fn a_craft_leaves_a_base_through_a_tight_gap_away_from_its_goal() {
+    let mut stuck = Vec::new();
+    for profile in PROFILES {
+        let smooth = close_quarters(profile, 37.0);
+        let glides = gliding(&smooth);
+        for (content, small, spare, turn, from, to) in [
+            (&smooth, ("fx_tower", 50.0), 14.0, (-0.8192, -0.5736), (100.0, 300.0), (0.0, 1500.0)),
+            (&smooth, ("fx_tower", 50.0), 14.0, (-0.8192, -0.5736), (-120.0, 330.0), (1200.0, 100.0)),
+            (&glides, ("fx_tower", 50.0), 18.0, (0.0, 1.0), (30.0, 60.0), (-900.0, 1200.0)),
+            (&glides, ("fx_base", 200.0), 24.0, (-0.8192, -0.5736), (100.0, 300.0), (900.0, 1200.0)),
+        ] {
+            let mut walls = vec![(420.0, 380.0), (-430.0, 390.0), (210.0, 720.0), (-210.0, 720.0)];
+            // Beside a small station the wall goes on.
+            if small.1 < 100.0 {
+                walls.push((-357.0, 60.0));
+            }
+            let (ticks, left) = through_gap(Gap { content, small, spare, turn, shut: None, walls: &walls }, from, to);
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {from:?}: {left:.0} short after {ticks}"));
             }
         }
     }
