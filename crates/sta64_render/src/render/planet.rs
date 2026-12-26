@@ -1263,7 +1263,8 @@ mod tests {
         assert_eq!(registered.to_string_lossy().replace('\\', "/"), "sta64_render/render/planet.wesl");
     }
 
-    /// Validate the standalone shader with Bevy's material group and view supplied.
+    /// Validate the standalone shader with Bevy's material group and view supplied, as an opaque layer has it (a
+    /// blended one is the same without the `OPAQUE_LAYER` block).
     #[test]
     fn planet_shader_validates() {
         let src = include_str!("planet.wesl")

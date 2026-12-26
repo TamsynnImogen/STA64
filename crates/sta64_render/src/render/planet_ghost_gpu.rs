@@ -366,11 +366,12 @@ fn check_opaque_over_a_backdrop(app: &mut App, profile: RenderProfile, target: &
         bevy::camera::visibility::RenderLayers::layer(1),
     ));
     // The colour in the middle of the disc. `layer`: 0 the ground, 1 the cloud shell (`mode.x` and `mode.z`).
-    let mut middle = |layer: f32, glow: f32, alpha: AlphaMode, texture: &Handle<Image>| {
+    // `missing`: the shell's texture was not found (`mode.w`).
+    let mut middle = |layer: f32, glow: f32, alpha: AlphaMode, texture: &Handle<Image>, missing: bool| {
         {
             let mut materials = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
             let mut m = materials.get_mut(handle).unwrap();
-            m.params.mode = Vec4::new(layer, 0.0, layer, 0.0);
+            m.params.mode = Vec4::new(layer, 0.0, layer, missing as u8 as f32);
             m.params.ground_glow.x = glow;
             m.alpha = alpha;
             m.texture = Some(texture.clone());
@@ -384,12 +385,15 @@ fn check_opaque_over_a_backdrop(app: &mut App, profile: RenderProfile, target: &
     let [none, full] = &clear;
     for (what, layer, glow) in [("ground, glow off", 0.0, 0.0), ("ground, glow on", 0.0, 1.0), ("shell alone", 1.0, 0.0)] {
         // A grey planet: red and green alike. The backdrop has no green.
-        let [r, g, _] = middle(layer, glow, AlphaMode::Opaque, none);
+        let [r, g, _] = middle(layer, glow, AlphaMode::Opaque, none, false);
         assert!(g > 20 && r.abs_diff(g) < 40, "{profile:?}, {what}: the backdrop shows through ({r} {g})");
     }
-    assert_eq!(middle(0.0, 0.0, AlphaMode::Opaque, none), middle(0.0, 0.0, AlphaMode::Opaque, full), "{profile:?}: the ground's alpha changes nothing");
-    let [r, g, _] = middle(1.0, 0.0, AlphaMode::Blend, none);
+    assert_eq!(middle(0.0, 0.0, AlphaMode::Opaque, none, false), middle(0.0, 0.0, AlphaMode::Opaque, full, false), "{profile:?}: the ground's alpha changes nothing");
+    let [r, g, _] = middle(1.0, 0.0, AlphaMode::Blend, none, false);
     assert!(r > 200 && g < 60, "{profile:?}: clouds over a ground still blend ({r} {g})");
+    if profile == RenderProfile::Stock {
+        assert_eq!(middle(1.0, 0.0, AlphaMode::Opaque, none, true), [255, 0, 255], "a shell alone whose texture is missing is not drawn");
+    }
 }
 
 #[test]
