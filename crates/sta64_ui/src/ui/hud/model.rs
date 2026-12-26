@@ -2094,7 +2094,7 @@ mod tests {
             let at = Vec3::from_f32([5000.0, 0.0, 5000.0]);
             let yard = sim.spawn_def(db.key("fx_yard").unwrap(), ME, at, (Fixed::ZERO, Fixed::ONE)).unwrap();
             let look = |sim: &Sim| {
-                let f = HudFeed { view: Arc::new(sim.view()), player: ME, selected: vec![yard], content: Some(db.clone()), ..Default::default() };
+                let f = HudFeed { view: sim.view(), player: ME, selected: vec![yard], content: Some(db.clone()), ..Default::default() };
                 build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap().look
             };
             assert_ne!(look(&sim), Look::Locked, "the cap has room");
