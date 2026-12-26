@@ -2,7 +2,7 @@
 
 The class radius is the largest radius of the shield ellipsoid the engine fits to the model, `shieldPad` included. STA64 used the model's circle or the size of the drawn model instead, which can be larger or smaller.
 
-Evidence grade: read from the executable, static, for stock Armada II; the executables of the other games have the same routines but for two places in Roots. The hooks of Fleet Operations and Roots change which objects the site test asks, and Roots' the end of the death explosion, not the radius (the hooks were searched for patches at these routines, not read in full). Nothing here is measured. Armada I and Native do not change. A class without a shield shape falls back to its model circle, and to the drawn size without that.
+Evidence grade: read from the executable, static, for stock Armada II; the executables of the other games have the same routines but for two places in Roots. The hooks of Fleet Operations and Roots change which objects the site test asks, and Evolution's and Roots' change the end of the death explosion, not the radius (the hooks were searched for patches at these routines, not read in full). Nothing here is measured. Armada I and Native do not change. A class without a shield shape falls back to its model circle, and to the drawn size without that.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
