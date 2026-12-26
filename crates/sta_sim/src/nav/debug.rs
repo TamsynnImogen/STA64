@@ -25,7 +25,7 @@ impl Sim {
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let wells = self.gravity_wells();
         let Some(u) = self.units.get(id) else { return Vec::new() };
         let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -39,7 +39,7 @@ impl Sim {
             fields.push(super::Hazard { shape: crate::spatial::Solid::Sphere { centre, radius }, cost: BLOCKED });
         }
         let costing = self.costing(u, t, wants_warp, false);
-        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, self.over_stations.contains(id), wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
             return Vec::new();
         };
         let p = u.pos;
@@ -54,7 +54,7 @@ impl Sim {
     pub(crate) fn debug_planner_map(&mut self, ids: &[EntityId]) -> PlannerMap {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let cloaked = ids.iter().any(|&id| self.routes_cloaked(id));
         let cloak_off: Vec<super::Hazard> = if cloaked { nebulae.cloak_off().iter().map(|n| n.hazard).collect() } else { Vec::new() };
         let hazard = |h: &super::Hazard| PlannerHazard { shape: h.shape, cost: h.cost, blocked: h.cost == BLOCKED };

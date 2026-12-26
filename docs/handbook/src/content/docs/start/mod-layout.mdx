@@ -7,6 +7,7 @@ sidebar:
 sources:
   - crates/sta_vfs/src/mods.rs
   - crates/sta_vfs/src/manifest.rs
+  - crates/sta_vfs/src/build.rs
   - crates/sta_vfs/src/lib.rs
   - crates/sta_content/src/profile.rs
   - crates/sta64_ui/src/ui/profile.rs
@@ -150,7 +151,7 @@ version = "1.2.0"
 description = "..."
 authors = ["Your Name"]
 licence = "CC-BY-4.0"
-engine = ">=0.4"              # STA64 versions it works with
+engine = "1.0"                # oldest STA64 it works with
 profile = "fo4"
 kind = "addon"                # or "standalone"
 
@@ -165,6 +166,12 @@ before = []
 - `engine` is enforced when the mod mounts: an unmet requirement refuses it with
   a message naming the version needed (D4). The `engine` key does not exist in
   `info.ini`.
+- `engine` is compared with the version the main menu shows. A bare version is
+  the oldest that works (`1.0` means `>=1.0`, also for STA64 2.0); write a range
+  to end it (`>=1.0, <2`). An alpha or beta counts as its release: 1.0.3-alpha
+  meets `1.0.3`. A development build counts as the newest release. Releases up to
+  1.0.3-alpha called themselves 0.1.0 here, so a requirement that 0.1.0 meets
+  (`0.1`, `<1`) is still accepted.
 - Keys STA64 does not know are kept, so a later version can add fields.
 - Legacy versions (such as `4.0Z`) are kept as text; a requirement other than
   `*` on such a mod cannot be checked and fails.

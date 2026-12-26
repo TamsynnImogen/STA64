@@ -39,7 +39,7 @@ use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 /// content keeps the Armada I window's rules (`action_camera.rs`): Armada I's own window, and any other profile's
 /// (its rules are not read: INTERIM).
 pub fn a2_active(pictures: Query<(), With<super::ActionPicture>>, content: Option<Res<ContentRes>>) -> bool {
-    !pictures.is_empty() && content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta2Classic)
+    !pictures.is_empty() && content.is_some_and(|c| super::rules::runs_the_shot_director(c.0.profile()))
 }
 
 /// Frames a unit stays in the record after it was last seen (for the event that removes it).

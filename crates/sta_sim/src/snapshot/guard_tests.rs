@@ -245,7 +245,7 @@ fn forged_points_in_a_file_are_refused() {
     let sim = guarded();
     let (bytes, content) = (sim.snapshot(), sim.content.clone());
     let ids: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
-    let with = |rows: Vec<(EntityId, Vec<Vec3>)>| chain::with(&bytes, chain::LEN - 2, chain::enc(&rows));
+    let with = |rows: Vec<(EntityId, Vec<Vec3>)>| chain::with(&bytes, chain::FILED, chain::enc(&rows));
     let some = vec![Vec3::ZERO];
     assert!(Sim::from_snapshot(&with(vec![(ids[0], some.clone()), (ids[1], some.clone())]), content.clone()).is_ok());
     for (why, rows) in [

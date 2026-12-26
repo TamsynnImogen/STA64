@@ -29,6 +29,7 @@ sources:
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta64_render/src/render/fx/stock_cloak.rs
+  - crates/sta64_render/src/render/fx/stock_cloak/rules.rs
   - crates/sta64_ui/src/ui/hud/stock/mod.rs
   - crates/sta64_ui/src/ui/hud/commands.rs
   - crates/sta64_ui/src/ui/hud/commands/specials.rs
@@ -174,7 +175,8 @@ craft held while it is dying goes that much later.
   starts the launch: the clicked unit is hit only if the search finds it. The
   `specialEnergyCost` is paid and the weapon reloads even when nobody is found.
   In Fleet Operations and Roots both launchers ask
-  their `validTargets` of every unit they find.
+  their `validTargets` of every unit they find. The search never takes a
+  station under construction.
 
   From 3 up the value alone decides, whatever the target masks say, and neutral
   ships are never hit. "Own" includes every ship of the caster's side.

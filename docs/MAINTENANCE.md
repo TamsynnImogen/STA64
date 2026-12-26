@@ -110,7 +110,8 @@ while offline from the desktop. Keep the engine's existing panic log in that cas
 The release workflow builds the pair, includes the helper in desktop packages
 and produces separate **unsigned** update ZIPs containing only the two stored
 executables. A manual build can use the same packaging script after building
-both crates. Set public build variables STA64_RELEASE_VERSION (SemVer),
+both crates. Set public build variables STA64_RELEASE_VERSION (SemVer; without
+it the build is the newest release in `CHANGELOG.md` with `+dev`),
 STA64_GIT_COMMIT, SOURCE_DATE_EPOCH and optionally STA64_CHANNEL. For the
 release workflow the tag supplies the version and the commit supplies the
 timestamp. No credentials belong in build variables. Configure the following

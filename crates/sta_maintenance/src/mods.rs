@@ -4,7 +4,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use semver::{Version, VersionReq};
 use sta_vfs::{
-    manifest::{Manifest, ModVersion},
+    manifest::{Manifest, ModVersion, engine_meets, parse_engine_req},
     mods::{Ini, ModInfo, find_mod, list_mods},
     order::manifest_for,
     sta::StaArchive,
@@ -121,7 +121,7 @@ fn replacement(old: &Verified, new: &Verified, installed: &[Manifest]) -> Result
     Ok(())
 }
 fn compatible(candidate: &Manifest, installed: &[Manifest], engine: &Version) -> bool {
-    candidate.engine.as_ref().is_none_or(|r| r.matches(engine))
+    candidate.engine.as_ref().is_none_or(|r| engine_meets(r, engine))
         && installed.iter().filter(|m| m.id == candidate.id).count() == 1
         && candidate.dependencies.iter().all(|(id, req)| {
             let mut providers = installed.iter().filter(|p| &p.id == id);
@@ -288,7 +288,7 @@ fn row(
         };
         let mut candidate = old.clone();
         candidate.version = ModVersion::Semver(Version::parse(&r.version)?);
-        candidate.engine = r.engine.as_deref().map(VersionReq::parse).transpose()?;
+        candidate.engine = r.engine.as_deref().map(parse_engine_req).transpose()?;
         candidate.dependencies = r
             .dependencies
             .iter()

@@ -55,7 +55,7 @@ const COMMIT: Option<&str> = option_env!("STA64_GIT_COMMIT");
 
 pub(crate) fn build_info() -> BuildInfo {
     BuildInfo {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: sta_vfs::build::version().to_owned(),
         commit: COMMIT.filter(|c| !c.is_empty()).map(str::to_owned),
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
