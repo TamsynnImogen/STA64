@@ -625,6 +625,12 @@ impl WorldView {
         self.listed_for(&self.visibility, player)
     }
 
+    /// Whether the ground under `at` is in `player`'s sight: not the same as seeing the object there, which a large
+    /// one is by its edge. Everywhere when the view carries no sight.
+    pub fn spot_in_sight(&self, player: PlayerId, at: Vec3) -> bool {
+        self.sight.as_ref().is_none_or(|map| map.covers(player, at.x, at.z))
+    }
+
     /// The units `player`'s own scan holds, ascending id: [`Self::visible_to`] without what
     /// only an ally sees.
     pub fn scanned_by(&self, player: PlayerId) -> Vec<&UnitView> {

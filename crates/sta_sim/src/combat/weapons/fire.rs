@@ -472,8 +472,9 @@ impl Weapons {
                         // The target is an object, so its class is asked; an ordered point has none.
                         super::hit_roll::valid_target(db, w, t).then_some(super::fire_node::Muzzle::Centre)?
                     } else {
-                        // It fires at a point, the target's middle, and only into ground in sight.
-                        let blind = trigger && w.base.targets.location == Some(true) && rules::large_objects_are_seen_by_their_edge(db.profile())
+                        // It fires at a point, the target's middle (its position here, the sphere's centre in the original),
+                        // and only into ground in sight. A resupply weapon asks no sight, nor does a pass run for it.
+                        let blind = trigger && !resupply && w.base.targets.location == Some(true) && rules::large_objects_are_seen_by_their_edge(db.profile())
                             && !teams.players.is_empty() && !sight.covers(u.owner, t.pos);
                         fires_from(t).filter(|_| !blind)?
                     })));

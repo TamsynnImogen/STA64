@@ -278,7 +278,8 @@ impl Inputs {
                 let shown_to_owner = def.is_none_or(|(_, def)| def.clears_fog);
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 let cloaked = e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err();
-                let edge = if cloaked { None } else { content.zip(bounds).and_then(|(db, bounds)| edge_radius(db, db.unit(e.def)?, bounds)) };
+                // A cloaked one goes by its middle, also while something reveals it.
+                let edge = if e.flags.contains(UnitFlags::CLOAKED) { None } else { content.zip(bounds).and_then(|(db, bounds)| edge_radius(db, db.unit(e.def)?, bounds)) };
                 Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked, range, explores, shown_to_owner, edge: edge.unwrap_or(Fixed::ZERO), detector }
             })
             .collect();

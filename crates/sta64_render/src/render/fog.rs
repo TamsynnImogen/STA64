@@ -257,7 +257,8 @@ impl FogGrid {
     /// [`footprint_threshold`](Self::footprint_threshold), which is in sight when any cell whose
     /// corner at the smallest x and the largest z lies within its radius is, or the cell at its centre.
     /// The original asks its cells; STA64 asks the sight discs themselves, by the sim's rule
-    /// ([`visible_at`](Self::visible_at), #2484, and [`SightDisc::reaches`]). Off the grid: no.
+    /// ([`visible_at`](Self::visible_at), #2484, and [`SightDisc::reaches`]). Off the grid a small object is not in sight;
+    /// a large one is while its circle is, as in the sim.
     pub fn in_sight_within(&self, x: f32, z: f32, radius: f32) -> bool {
         if radius.partial_cmp(&self.footprint_threshold()) != Some(std::cmp::Ordering::Greater) {
             return self.visible_at(x, z);

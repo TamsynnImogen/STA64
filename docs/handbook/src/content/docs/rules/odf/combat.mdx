@@ -523,7 +523,8 @@ a small one. Armada I and Native measure centre to centre, with the range alone.
 The class radius also decides when a large object is seen. In Armada II, Fleet
 Operations and Native an object whose class radius is more than a 64th of the
 map's longer side is in sight, and can be attacked, as soon as any part of that
-circle is in sensor range. A smaller object, a cloaked one, and every object in
+circle is in sensor range (Native, which has no class radius, takes the radius
+of the model). A smaller object, a cloaked one, and every object in
 Armada I is seen by its middle. A weapon with `targetLocation` holds its fire
 until the middle of its target is in sight.
 

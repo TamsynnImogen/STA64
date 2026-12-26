@@ -410,8 +410,6 @@ struct Step<'a> {
     clock: Tick,
     /// The map's bounds, with the height band moves are held in.
     bounds: (Vec3, Vec3),
-    /// Units the seat's team sees.
-    seen: BTreeSet<EntityId>,
     orders: &'a BTreeMap<EntityId, OrderKey>,
     tuning: Tuning,
     rng: &'a mut u64,
@@ -898,12 +896,13 @@ fn take_out_next(fleet: &mut Fleet, ships: &[EntityId], s: &mut Step) {
     }
 }
 
-/// Send a spotter toward `target` when the team does not see it: the first live ship of the
+/// Send a spotter toward `target` when the team does not see the ground under its middle (read from the
+/// executable, static), which artillery fires at; a large target can be seen before that: the first live ship of the
 /// fleet's scouts, then its non-combat, combat, fleet-defence and artillery ships, to the point
 /// its sensor range less [`SIEGE_SPOTTING_BUFFER`] short of the target. The engines also cloak a
 /// spotter that can; STA64 does not (interim).
 fn spot(fleet: &mut Fleet, target: EntityId, s: &mut Step) {
-    if s.seen.contains(&target) {
+    if s.pos(target).is_some_and(|at| s.view.spot_in_sight(s.seat, at)) {
         return;
     }
     if fleet.spotter.is_some_and(|(ship, t)| t == target && s.live(ship) && fleet.ships.contains(&ship)) {
@@ -947,7 +946,6 @@ impl SkirmishController {
             relations: &me.relations,
             clock: view.clock,
             bounds: (min, max),
-            seen: view.visible_to(seat).into_iter().map(|u| u.id).collect(),
             orders: &self.orders,
             tuning: Tuning::of(self.cfg.content.profile()),
             rng: &mut self.rng,
