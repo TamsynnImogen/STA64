@@ -1,4 +1,4 @@
-# The client's install-gated tests ask for the game they are made for
+# The client's install-gated tests ask for the game they are made for (PR #2864)
 
 ## Follow-ups
 
