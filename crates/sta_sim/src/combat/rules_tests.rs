@@ -52,8 +52,7 @@ fn each_game_gets_its_dying_drift() {
 fn each_game_gets_its_shield_return() {
     let shields = |rule| games(|p| ShieldReturn::of(p) == rule);
     assert_eq!(shields(ShieldReturn::HealthPoolAtOnce), [Sta1Classic]);
-    assert_eq!(shields(ShieldReturn::AfterShieldDelay), ARMADA_2_FAMILY);
-    assert_eq!(shields(ShieldReturn::AfterFixedWait), [Native]);
+    assert_eq!(shields(ShieldReturn::AfterShieldDelay), games(|p| p != Sta1Classic));
 }
 
 #[test]

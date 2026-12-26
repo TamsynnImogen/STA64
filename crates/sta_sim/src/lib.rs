@@ -372,7 +372,7 @@ pub struct Sim {
     repairs: repair::Repairs,
     /// Units being decommissioned (SIM-45); in the digest once any exists.
     recycles: economy::recycle::Recycles,
-    /// Shields a shield-disabling nebula took and gives back (SIM-75 slice 2); in the digest once any exists.
+    /// Shields a nebula, a stock cloak or a transporter's pulse took and that come back (SIM-75 slice 2); in the digest once any exists.
     nebula_shields: nebula::NebulaShields,
     /// Mission-wide switches (LUA-41), saved; hashed only when not the default.
     mission_switches: mission_switches::MissionSwitches,
@@ -1185,18 +1185,18 @@ impl Sim {
             production::orbit::step(&db, &mut self.units);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
-            let returned = self.transports.expire(self.clock);
-            self.restore_carrier_shields(&returned);
+            self.step_shield_returns(&db);
+            self.transports.expire(self.clock);
             let shields_off = if nebulae.is_empty() { Vec::new() } else { self.nebula_shields_enter(&db, &nebulae) };
             self.update_fleet_cloak(&db);
-            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
+            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials, &self.nebula_shields);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             let mut shields_off = shields_off;
             shields_off.extend(self.a1_cloak_pools(&db));
-            shields_off.extend(self.a2_cloak_shields(&db));
             shields_off.sort_unstable();
             shields_off.dedup();
-            self.nebula_shields_tail(&shields_off);
+            self.a1_shield_returns(&db, &shields_off);
+            self.a2_cloak_shields(&db);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
@@ -1789,6 +1789,7 @@ impl Sim {
         if !self.transports.is_empty() {
             self.transports.hash_into(&mut h);
         }
+        self.nebula_shields.hash_into(&mut h);
         // LUA-32: alert levels, enemy hits (while a level exists) and ally attack counters.
         self.alerts.hash_into(&mut h);
         let crew_count = self.units.iter().filter(|unit| unit.crew.is_some()).count();

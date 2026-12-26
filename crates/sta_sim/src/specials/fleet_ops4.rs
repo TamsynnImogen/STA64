@@ -275,7 +275,7 @@ impl Sim {
             }
         }
         for (id, weapon, delay) in down {
-            self.record_downed_shields(id, delay);
+            self.record_downed_shields(id);
             if let Some(unit) = self.units.get_mut(id) {
                 unit.shields.now.fill(Fixed::ZERO);
             }

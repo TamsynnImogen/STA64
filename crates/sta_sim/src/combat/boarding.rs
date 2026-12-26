@@ -35,8 +35,8 @@
 //! **Allies** (Armada II family, measured on stock Armada II): the boarder's own
 //! view decides enemy or friend; a friend or ally gains crew up to its maximum
 //! and the overflow is lost; an allied derelict revives and stays its owner's.
-//! A non-enemy target's shields drop for the transfer and return in full after
-//! the hold (its own class's `disableShieldsOnTransport`).
+//! A non-enemy target's shields drop for the transfer and return like the
+//! carrier's (its own class's `disableShieldsOnTransport`; [`crate::nebula::shields`]).
 //!
 //! Rules, evidence **M** = measured on stock Armada II (bench, 2026-11-15),
 //! **S** = read from the executable (static), **D** = read from data:
@@ -66,8 +66,8 @@
 //!   holding-beam parties run the stock rule, which gives a craft nothing (S). A derelict
 //!   taken without a fight gets neither.
 //! - The carrier stops when `(crew - max) / maxCrew <= crewRedStatus` after a
-//!   pulse (M); its shields go to 0 at the first pulse and return in full in one
-//!   step a fixed time after the last (M); the target's recharge delay is set to 3.0 s on every
+//!   pulse (M); its shields go to 0 at the first pulse and return as
+//!   [`crate::nebula::shields`] says; the target's recharge delay is set to 3.0 s on every
 //!   pulse (M).
 //!
 //! **Content seam (SIM-69).** The numbers come from content: the header's
@@ -76,8 +76,7 @@
 //! race's `boardingStrength`, `canCommandeer` and `canBeCommandeered` (through
 //! `Rules::race_boarding`). Absent keys take the documented defaults of
 //! `sta_content`. All of them are in the content digest when set. The
-//! executable constants (crew floor 9, the 1.5 defence factor, the carrier's
-//! 3.3 s shield return) and the race `crewRedStatus` stay as before.
+//! executable constants (crew floor 9, the 1.5 defence factor) and the race `crewRedStatus` stay as before.
 
 use std::collections::BTreeMap;
 
@@ -124,8 +123,6 @@ pub(crate) struct TransportRules {
     /// The target's shield recharge delay set per pulse when its ODF has no
     /// `shieldDelay` (3.0 s, M); [`shield_hold`] reads the key.
     pub target_shield_hold: Tick,
-    /// How long after a pulse the carrier's shields stay off (3.3 s, M; not a data key).
-    pub carrier_shield_return: Tick,
     pub transporter: Transporter,
 }
 
@@ -144,7 +141,6 @@ impl TransportRules {
             action_delay: ticks(t.action_delay),
             min_crew: Fixed::from_int(9),
             target_shield_hold: 3 * TICK_HZ as Tick,
-            carrier_shield_return: 99,
             transporter: Transporter::of(db.profile()),
         }
     }
@@ -273,16 +269,12 @@ pub struct Transports {
     /// Ascending `(arrive, seq)`.
     parties: Vec<Party>,
     next_seq: u32,
-    /// Shield recharge held until this tick (exclusive): targets and carriers.
-    /// Keyed by entity and kind ([`TARGET_HOLD`], [`CARRIER_HOLD`]), so a unit that is a
-    /// carrier and an enemy's target at once keeps both; each kind keeps its later end.
-    pub(crate) holds: BTreeMap<(EntityId, u8), Tick>,
+    /// Boarded enemies whose recharge delay a pulse set: their shields do not recharge until this tick (exclusive).
+    pub(crate) holds: BTreeMap<EntityId, Tick>,
 }
 
-/// Hold kind: the unit is a boarded enemy whose recharge delay was set.
-pub(crate) const TARGET_HOLD: u8 = 0;
-/// Hold kind: the unit is a carrier whose shields are off; they return in full when it ends.
-pub(crate) const CARRIER_HOLD: u8 = 1;
+/// The one kind of hold in a snapshot row. The numbered formats had a second, for carriers, which is not read.
+const TARGET_HOLD: u8 = 0;
 
 /// A party as a snapshot row: arrive, seq, target, size bits, strength bits, race, team, source.
 pub type PartyRow = (Tick, u32, EntityId, i64, i64, String, PlayerId, EntityId);
@@ -346,31 +338,19 @@ impl Transports {
 
     /// Whether a unit's shields may not recharge now.
     pub(crate) fn shields_held(&self, id: EntityId) -> bool {
-        self.holds.contains_key(&(id, TARGET_HOLD)) || self.holds.contains_key(&(id, CARRIER_HOLD))
+        self.holds.contains_key(&id)
     }
 
-    /// Whether a transporter's pulse holds the target's shields now (the Armada II family: its `shieldDelay`
-    /// countdown).
-    pub(crate) fn target_held(&self, id: EntityId) -> bool {
-        self.holds.contains_key(&(id, TARGET_HOLD))
-    }
-
-    /// Whether a transfer's pulse still holds the unit's shields off ([`CARRIER_HOLD`]).
-    pub(crate) fn carrier_held(&self, id: EntityId) -> bool {
-        self.holds.contains_key(&(id, CARRIER_HOLD))
+    /// The tick up to which an enemy's boarding pulse holds the shields of `id` (the Armada II family: its
+    /// `shieldDelay` countdown).
+    pub(crate) fn target_hold(&self, id: EntityId) -> Option<Tick> {
+        self.holds.get(&id).copied()
     }
 
     /// A target's pulse hold stands still for one tick, as the craft's shield countdown does
     /// ([`super::damage::shield_delay_counts`]).
     pub(crate) fn pause_target_hold(&mut self, id: EntityId) {
-        if let Some(until) = self.holds.get_mut(&(id, TARGET_HOLD)) {
-            *until = until.saturating_add(1);
-        }
-    }
-
-    /// The same for a carrier whose update is skipped.
-    pub(crate) fn pause_carrier_hold(&mut self, id: EntityId) {
-        if let Some(until) = self.holds.get_mut(&(id, CARRIER_HOLD)) {
+        if let Some(until) = self.holds.get_mut(&id) {
             *until = until.saturating_add(1);
         }
     }
@@ -388,17 +368,14 @@ impl Transports {
         }
     }
 
-    /// Holds that ended by `tick` are dropped (before the recharge pass); returns the
-    /// carriers whose shields-off hold ended, ascending.
-    pub(crate) fn expire(&mut self, tick: Tick) -> Vec<EntityId> {
-        let ended: Vec<EntityId> = self.holds.iter().filter(|((_, kind), until)| *kind == CARRIER_HOLD && **until <= tick).map(|((id, _), _)| *id).collect();
+    /// Holds that ended by `tick` are dropped (before the recharge pass).
+    pub(crate) fn expire(&mut self, tick: Tick) {
         self.holds.retain(|_, until| *until > tick);
-        ended
     }
 
-    /// Hold `id` of `kind` until `until`, keeping a later end if there is one.
-    pub(super) fn hold(&mut self, id: EntityId, kind: u8, until: Tick) {
-        let held = self.holds.entry((id, kind)).or_insert(until);
+    /// Hold the shields of `id` until `until`, keeping a later end if there is one.
+    pub(super) fn hold(&mut self, id: EntityId, until: Tick) {
+        let held = self.holds.entry(id).or_insert(until);
         *held = (*held).max(until);
     }
 
@@ -412,8 +389,7 @@ impl Transports {
         self.rows.remove(&id);
         self.rows.retain(|_, r| r.target != id);
         self.parties.retain(|p| p.target != id);
-        self.holds.remove(&(id, TARGET_HOLD));
-        self.holds.remove(&(id, CARRIER_HOLD));
+        self.holds.remove(&id);
         self.reset_seq();
     }
 
@@ -444,7 +420,7 @@ impl Transports {
                 })
                 .collect(),
             next_seq: *next_seq,
-            holds: holds.iter().map(|((id, kind), t)| (*id, *kind, *t)).collect(),
+            holds: holds.iter().map(|(id, t)| (*id, TARGET_HOLD, *t)).collect(),
         }
     }
 
@@ -462,7 +438,7 @@ impl Transports {
         const LIMIT: i64 = 1_000_000i64 << 32;
         let rows_ok = rec.rows.iter().all(|r| exists(r.0) && exists(r.1) && r.0 != r.1);
         let parties_ok = rec.parties.iter().all(|p| p.1 < rec.next_seq && exists(p.2) && (1..=LIMIT).contains(&p.3) && (0..=LIMIT).contains(&p.4));
-        let holds_ok = rec.holds.iter().all(|h| exists(h.0) && h.1 <= CARRIER_HOLD);
+        let holds_ok = rec.holds.iter().all(|h| exists(h.0) && h.1 <= 1);
         if !(rows_ok && parties_ok && holds_ok) || (rec.parties.is_empty() && rec.next_seq != 0) {
             return None;
         }
@@ -483,7 +459,7 @@ impl Transports {
                 })
                 .collect(),
             next_seq: rec.next_seq,
-            holds: rec.holds.into_iter().map(|(id, kind, until)| ((id, kind), until)).collect(),
+            holds: rec.holds.into_iter().filter(|h| h.1 == TARGET_HOLD).map(|(id, _, until)| (id, until)).collect(),
         })
     }
 
@@ -508,9 +484,9 @@ impl Transports {
         }
         h.u64(u64::from(self.next_seq));
         h.u64(self.holds.len() as u64);
-        for ((id, kind), until) in &self.holds {
+        for (id, until) in &self.holds {
             h.u64(u64::from(id.0));
-            h.u64(u64::from(*kind));
+            h.u64(u64::from(TARGET_HOLD));
             h.u64(*until);
         }
         // Only when there is one, so runs without a transport attack keep their digests.
@@ -529,9 +505,8 @@ impl Transports {
         let mut t = Transports::default();
         t.rows.insert(carrier, TransportRow { target, next_pulse: 120, attack: false });
         t.send(Party { arrive: 135, seq: 0, target, size: Fixed::from_int(5), strength: Fixed::ONE, race: "federation".into(), team: PlayerId(0), source: carrier });
-        t.holds.insert((carrier, CARRIER_HOLD), 219);
-        t.holds.insert((carrier, TARGET_HOLD), 205);
-        t.holds.insert((target, TARGET_HOLD), 210);
+        t.holds.insert(carrier, 205);
+        t.holds.insert(target, 210);
         t
     }
 }
@@ -737,28 +712,19 @@ impl Sim {
         let race = self.unit_race(carrier).unwrap_or("").to_owned();
         // Each end by its own class's key (read from the executables, static).
         let [drops, target_drops] = [cdef, tdef].map(|def| !races_only && drops_shields(def));
-        let [delay, target_delay] = [cdef, tdef].map(|def| shield_delay(db, def, rules.target_shield_hold));
         let tick = self.clock;
         if enemy {
-            self.transports.hold(target, TARGET_HOLD, tick + shield_hold(db, tdef, rules));
+            self.transports.hold(target, tick + shield_hold(db, tdef, rules));
         } else if target_drops {
-            // A non-enemy target's shields drop for the transfer too and return in full after the
-            // hold, like the carrier's (M on an allied target; an own-team target is assumed equal).
-            self.record_downed_shields(target, target_delay);
-            if let Some(t) = self.units.get_mut(target) {
-                t.shields.now = [Fixed::ZERO; 4];
-            }
-            self.transports.hold(target, CARRIER_HOLD, tick + rules.carrier_shield_return);
+            // A non-enemy target's shields drop for the transfer too and return like the carrier's (M on an allied
+            // target; an own-team target is assumed equal).
+            self.take_shields_down(db, target);
         }
         if drops {
-            self.record_downed_shields(carrier, delay);
+            self.take_shields_down(db, carrier);
         }
         let Some(c) = self.units.get_mut(carrier) else { return false };
         c.crew = Some([cnow - size, cmax]);
-        if drops {
-            c.shields.now = [Fixed::ZERO; 4];
-            self.transports.hold(carrier, CARRIER_HOLD, tick + rules.carrier_shield_return);
-        }
         let party = Party { arrive: tick + if enemy { rules.action_delay } else { 0 }, seq: 0, target, size, strength, race: race.clone(), team: owner, source: carrier };
         if enemy {
             self.transports.send(party);
@@ -883,16 +849,6 @@ impl Sim {
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.movement.clear_waypoints(id);
         self.set_target(id, None);
-    }
-
-    /// Carriers whose shields-off hold ended get their shields back in full in one step (measured).
-    pub(crate) fn restore_carrier_shields(&mut self, carriers: &[EntityId]) {
-        for &id in carriers {
-            let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
-            if let Some(u) = self.units.get_mut(id).filter(|u| alive(u) && !derelict && !u.shields.armour) {
-                u.shields.set_fraction(Fixed::ONE);
-            }
-        }
     }
 
     fn same_team(&self, a: PlayerId, b: PlayerId) -> bool {

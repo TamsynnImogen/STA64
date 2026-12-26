@@ -481,12 +481,12 @@ fn a_malformed_record_of_downed_shields_is_refused() {
         (sim.snapshot(), db, ids)
     };
     let with = |bytes: &[u8], rows: Vec<super::downed_shields::DownedShieldRow>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
-    let row = |id, points| (id, Some(points), u64::MAX, 0);
+    let row = |id, points| (id, [points; 4], 0);
     let (one, long) = (Fixed::ONE, 10 * u64::from(TICK_HZ));
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
         assert!(Sim::from_snapshot(&with(&bytes, vec![row(a, one), row(b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
-        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, None, 0, long)]] {
+        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, [one; 4], long)]] {
             assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
         }
     }

@@ -590,26 +590,23 @@ impl DyingDrift {
     }
 }
 
-/// How shields a nebula or a cloak took away come back.
+/// How shields a nebula, a cloak or a transporter's pulse took away come back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShieldReturn {
     /// The one health pool, on the first tick outside.
     HealthPoolAtOnce,
-    /// After a short off-time and the craft's `shieldDelay`, or at once where that is zero. It is the craft's one
-    /// shield countdown: a hit or a boarding party starts it again, and it stands still while the shields could not
-    /// regenerate. A derelict's record waits for it to be crewed again.
+    /// After a short off-time and the craft's `shieldDelay`, or at once where that is zero
+    /// ([`crate::nebula::shields`]).
     AfterShieldDelay,
-    /// After a fixed wait, and only if the generator is on then.
-    AfterFixedWait,
 }
 
 impl ShieldReturn {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             Profile::Sta1Classic => Self::HealthPoolAtOnce, // measured, and S
-            Profile::Sta2Classic => Self::AfterShieldDelay, // the wait measured, the rest S
+            Profile::Sta2Classic => Self::AfterShieldDelay, // the wait and the points measured, the rest S
             Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::AfterShieldDelay, // S
-            Profile::Native => Self::AfterFixedWait, // interim, from one measurement in Armada II
+            Profile::Native => Self::AfterShieldDelay, // STA64's own choice
         }
     }
 }
