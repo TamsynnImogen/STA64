@@ -169,19 +169,22 @@ fn a_site_is_free_only_where_a_station_leaves_the_craft_room_at_its_middle() {
     beside_a_station_from_eight_sides(CIRCLE * 2, |_| {}, |_, _| {});
 }
 
-/// The planner keeps routes out of the footprint box too, which can reach farther than the shape craft are pushed off.
+/// The planner keeps goals out of the footprint box too, which can reach farther than the shape craft are pushed off.
+/// Here it would hold the craft farther from the middle than where it starts to turn.
 #[test]
 fn a_craft_gets_to_its_site_beside_a_station_whose_footprint_is_wider_than_its_shape() {
-    beside_a_station_from_eight_sides(CIRCLE * 4, |station| {
-        let half = Fixed::from_int(HALF);
+    beside_a_station_from_eight_sides(CIRCLE * 8, |station| {
+        let half = Fixed::from_int(150);
         station.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
             min: Vec3 { x: -half, y: -half, z: -half }, max: Vec3 { x: half, y: half, z: half },
         });
     }, |sim, next| {
-        let (db, station) = (sim.content.as_deref().unwrap(), key(sim, "fx_evolved_station"));
-        let footprint = super::site::oriented_station_bounds(db, station, v(0, 0), super::site::FORWARD).unwrap();
-        let room = crate::avoid::goal_room(db.unit(key(sim, "fx_embryo")).unwrap());
-        assert!(next.x - footprint.max.0 < room, "the footprint reaches into the room of the craft at {next:?}");
+        let station = key(sim, "fx_evolved_station");
+        let footprint = super::site::oriented_station_bounds(sim.content.as_deref().unwrap(), station, v(0, 0), super::site::FORWARD).unwrap();
+        let craft = sim.units.iter().find(|u| u.def == key(sim, "fx_embryo")).unwrap();
+        let held_off = footprint.max.0 + sim.body_radius(craft.def) + crate::avoid::clearance_margin() - next.x;
+        let starts = craft.stats.too_close_to_turn + crate::kinematics::arrive_distance();
+        assert!(held_off > starts, "the footprint would hold the craft {held_off:?} off, it starts within {starts:?}");
     });
 }
 
