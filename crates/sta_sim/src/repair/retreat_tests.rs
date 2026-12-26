@@ -1073,3 +1073,84 @@ fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
         }
     }
 }
+
+/// A computer side with a base and a yard far away, and beside neither a craft whose class has no shield system: it
+/// reads as damaged. `turns`: it has begun to turn into a station there.
+fn turning_craft(profile: Profile, turns: bool) -> (Sim, EntityId) {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.20), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| match u.odf.as_str() {
+            "fx_cruiser" => {
+                u.class = sta_content::ClassLabel::new("evolver");
+                u.shields.max = Fixed::ZERO;
+                u.systems_absent = 1 << crate::combat::damage::system(Subsystem::Shields);
+                u.build.list = vec![sta_content::DefRef::new("fx_station")];
+            }
+            "fx_station" => {
+                u.is_starbase = true;
+                u.build.cost = Vec::new();
+                u.build.ticks = 3000;
+            }
+            _ => {}
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), v(-3000, 0));
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
+    let craft = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), OUT, AHEAD).unwrap();
+    if profile == Profile::Sta2Classic {
+        // Its yard takes a craft with something to repair only.
+        sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(200);
+    }
+    let mut commands = Vec::new();
+    if turns {
+        let order = Order::Build { builder: craft, what: db.key("fx_station").unwrap(), at: Some(OUT) };
+        commands.push(Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) });
+    }
+    sim.step(&commands);
+    assert_eq!(is_turning(&sim, craft), turns, "{profile:?}");
+    (sim, craft)
+}
+
+/// Where [`turning_craft`] puts it.
+const OUT: Vec3 = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(600) };
+
+fn is_turning(sim: &Sim, craft: EntityId) -> bool {
+    sim.production.is_turning(sim.content.as_deref().unwrap(), &sim.units, craft)
+}
+
+const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+#[test]
+fn a_craft_that_turns_into_its_station_is_not_sent_home() {
+    for profile in FAMILY {
+        for turns in [true, false] {
+            let (mut sim, craft) = turning_craft(profile, turns);
+            for _ in 0..3 * TICK_HZ {
+                sim.step(&[]);
+            }
+            let stays = sim.unit(craft).is_some_and(|u| u.pos == OUT && u.target.is_none());
+            assert_eq!((stays, is_turning(&sim, craft)), (turns, turns), "{profile:?}: only an idle one leaves");
+        }
+    }
+}
+
+/// With an attack of its own it would count as attacking, and a craft that attacks is sent home once it is hit.
+#[test]
+fn a_craft_that_turns_into_its_station_takes_up_no_fight_and_keeps_its_build_under_fire() {
+    for profile in FAMILY {
+        let (mut sim, craft) = turning_craft(profile, true);
+        let cruiser = sim.content.as_deref().unwrap().key("fx_cruiser").unwrap();
+        let enemy = sim.spawn_def(cruiser, PlayerId(2), v(0, 900), AHEAD).unwrap();
+        order_attack(&mut sim, PlayerId(2), enemy, craft);
+        for _ in 0..3 * TICK_HZ {
+            sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(200);
+            stamp_hit(&mut sim, craft);
+            sim.step(&[]);
+            assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?}");
+        }
+        assert!(is_turning(&sim, craft), "{profile:?}");
+    }
+}

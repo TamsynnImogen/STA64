@@ -669,6 +669,12 @@ impl Production {
         ids
     }
 
+    /// Whether the craft `id` is turning into what it builds: it is at work, not idle.
+    pub(crate) fn is_turning(&self, db: &ContentDb, units: &Entities, id: EntityId) -> bool {
+        self.queues.get(id).and_then(|queue| queue.first()).is_some_and(|job| job.started)
+            && units.get(id).and_then(|u| db.unit(u.def)).is_some_and(sta_content::UnitDef::is_evolver)
+    }
+
     pub(crate) fn stationary_evolvers(&self, db: &ContentDb, units: &Entities) -> impl Iterator<Item = EntityId> {
         self.queues.iter().filter_map(|(id, queue)| {
             let head = queue.first().filter(|job| job.started)?;
