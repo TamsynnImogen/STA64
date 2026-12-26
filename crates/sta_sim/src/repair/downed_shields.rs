@@ -118,7 +118,7 @@ impl Sim {
 
     /// What the retreat test reads in place of the shield or hull share while the shield generator of
     /// `id` is disabled: the recorded points, or -1 without a record. `None` while it is not.
-    pub(super) fn downed_shield_measure(&self, id: EntityId) -> Option<Fixed> {
+    pub(crate) fn downed_shield_measure(&self, id: EntityId) -> Option<Fixed> {
         (self.generator_disabled(id) || self.specials.shields_held(id, self.clock))
             .then(|| self.downed_shields.0.get(id).copied().unwrap_or(-Fixed::ONE))
     }

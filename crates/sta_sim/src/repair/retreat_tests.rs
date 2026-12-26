@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, Profile, RaceBoarding, RaceRepair, StartPos, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3, TICK_HZ};
 
-use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem};
+use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem, SystemField};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -435,7 +435,19 @@ fn a_disabled_generator_sends_the_craft_off_only_without_shields_and_one_lost_to
         });
     };
     let effect = |sim: &mut Sim, id| sim.specials.hold_a2_for_test(id, Subsystem::Shields, sim.clock + 100);
+    // The raw fields a Roots script writes: the online state is not asked, the flag alone is, and records nothing.
+    let offline = |sim: &mut Sim, id| {
+        let n = crate::combat::damage::system(Subsystem::Shields);
+        // Damaged, so that it does not come back by itself.
+        sim.subsystems.edit(id, |row| row.damage[n] = Fixed::from_int(50).to_bits());
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::Active(false))));
+    };
+    let flagged = |sim: &mut Sim, id| {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::PermanentDisable(true))));
+    };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(downed(profile, 200, offline), profile == Profile::Sta2Classic, "{profile:?}: offline, not disabled");
+        assert!(downed(profile, 200, flagged), "{profile:?}: disabled without a record");
         // The usual measure: the shields shot away in stock Armada II, the whole hull under the hooks.
         assert_eq!(downed(profile, 200, destroy), profile == Profile::Sta2Classic, "{profile:?}: destroyed");
         assert!(!downed(profile, 1, switch_off), "{profile:?}: a script, one point left: compared in points");
