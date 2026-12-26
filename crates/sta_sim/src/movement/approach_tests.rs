@@ -576,7 +576,7 @@ fn flyby_aim_passes_the_target_on_its_side_and_runs_on() {
         (pass_x * scale, 100.0 * scale)
     };
     for (side, pass_x) in [(false, 20.0), (true, -20.0)] {
-        let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side };
+        let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side, last: Vec3::ZERO };
         let aim = flyby_aim(&mut run, own, target, n(20), n(50));
         let (x, z) = expected(pass_x);
         assert!(close(aim.x, x) && close(aim.z, z) && aim.y == Fixed::ZERO, "{side}: {aim:?}");
@@ -588,12 +588,12 @@ fn flyby_aim_passes_the_target_on_its_side_and_runs_on() {
 fn flyby_starts_a_new_run_on_the_other_side_near_its_aim() {
     use crate::movement::approach::{FlyByRun, flyby_aim};
     let target = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: n(100) };
-    let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false };
+    let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false, last: Vec3::ZERO };
     let aim = flyby_aim(&mut run.clone(), Vec3::ZERO, target, n(20), n(50));
     let own = Vec3 { x: aim.x - n(24), y: Fixed::ZERO, z: aim.z };
     assert_eq!(flyby_aim(&mut run, own, target, n(20), n(50)), aim, "this update still flies to the aim found");
     assert_eq!((run.anchor, run.side), (own, true));
-    let mut far = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false };
+    let mut far = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false, last: Vec3::ZERO };
     flyby_aim(&mut far, Vec3 { x: aim.x - n(26), ..own }, target, n(20), n(50));
     assert_eq!((far.anchor, far.side), (Vec3::ZERO, false));
 }

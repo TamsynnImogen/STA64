@@ -937,6 +937,14 @@ attack patterns follow one rule set. A craft flies its pattern once it no longer
 needs to close in on its target, at no more than its `combatSpeed`, and every
 point it aims at is kept on the map.
 
+In a circle and a cloverleaf the craft steers at the point ahead without ever
+arriving there: `tooCloseToTurn` does not stop it, however small the target is.
+STA64 adds one thing of its own: where the point ahead lies off the map or inside
+a station or an asteroid field, the craft flies the free part of a circle to and
+fro and goes on with the next free point of a cloverleaf; a pattern that lies
+inside a station as a whole is flown along the station's edge. A fly-by run also
+ends where the craft came to a stand on it.
+
 - **Fly-by.** The first run starts where the craft is, passing the target on a
   side drawn at random, at the smaller of the craft's longest weapon range and
   twice the two class radii. The craft runs on past the target by most of its

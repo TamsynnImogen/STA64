@@ -941,7 +941,7 @@ pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::
 
 /// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
 /// solids that cover it, else `place` itself.
-fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
+pub(crate) fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
     let room = body + Fixed::from_int(MARGIN);
     solids.filter(|o| o.near(place, room)).fold(place, |at, o| {
         let (dx, dz) = push_from_shape(at, room, &o.shape());

@@ -398,10 +398,16 @@ fn evaluate(u: &mut Unit, s: &mut State, b: &BorgFlight, leg: Leg) {
 /// The order-level rules shared with the smooth model (read from the
 /// executable, static): the chase point runs `pathLeadDistance` ahead and
 /// hands a waypoint over within `Model::waypoint_radius`; within `tooCloseToTurn` of the
-/// final point and below half of `combatSpeed` the craft has arrived.
+/// final point and below half of `combatSpeed` the craft has arrived. A pursuit ([`Leg::pursue`])
+/// flies at its target and never arrives (read from the executable, static).
 fn order(u: &mut Unit, leg: Leg) -> Servo {
     let st = u.stats;
     let Some(target) = u.target else { return Servo::Idle };
+    if leg.pursue {
+        let way = difference(target, u.pos);
+        let dist = length(way);
+        return if dist == Fixed::ZERO { Servo::Hold(target) } else { Servo::Far(scale(way, Fixed::ONE / dist)) };
+    }
     let lead = st.path_lead.max(super::arrive_distance());
     let near = st.too_close_to_turn.max(super::arrive_distance());
     let final_point = leg.queued.last().copied().unwrap_or(target);
