@@ -93,6 +93,9 @@ struct LayerInfo {
     asset_version: Option<u32>,
 }
 
+/// Earlier Fleet Operations asset versions hosted by the Roots engine (ADR 0006).
+const HOSTED_BY_ROOTS: &[Profile] = &[Profile::FleetOps4, Profile::Fo3];
+
 /// [`Profile::ALL`] from the one list below, which the compiler checks: a new profile does not
 /// compile until it is in it.
 macro_rules! every_profile {
