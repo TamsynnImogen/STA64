@@ -92,12 +92,6 @@ fn operational(unit: &Entity) -> bool {
         && unit.progress.is_none_or(|p| p >= Fixed::ONE)
 }
 
-/// How near its goal a ship that has done its business at a station has left. A visitor comes as close to the edge
-/// of the map as it can: there it disappears.
-fn left(db: &ContentDb, ship: &Entity, authored: bool) -> Fixed {
-    dock::arrival(db, ship.def, authored || !ship.owner.is_player())
-}
-
 fn eligible(unit: &Entity) -> bool {
     unit.owner.is_player() && operational(unit)
 }
@@ -762,7 +756,7 @@ impl Economy {
                 phase: None,
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
-            if dist(ship.pos, goal) > left(db, ship, berth.authored) {
+            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
             }
@@ -907,14 +901,14 @@ impl Economy {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
                 }
                 Route::Visiting => step.bounds.map(|bounds| {
-                    // The map holds a large ship some way inside its edge.
+                    // A ship the map holds (a mission or a mod may ask for that) never comes to the edge itself.
                     let volume = units.get(id).and_then(|ship| step.confinement.active_volume(ship));
                     let reached = |edge| volume.as_ref().map_or(edge, |volume| volume.check(edge, true).position);
                     crate::ferengi::free_exit_point(berth.pos, bounds, reached, |p| !crate::avoid::station_covers(db, units, craft, p, EntityId::NONE))
                 }),
                 Route::Goods => None,
             };
-            dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > left(db, ship, berth.authored))
+            dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > dock::arrival(db, ship.def, berth.authored))
                 .map(Phase::Depart);
         }
         trader.dock = dock.phase.map(|_| dock);

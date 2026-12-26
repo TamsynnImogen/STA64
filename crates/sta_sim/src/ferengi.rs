@@ -769,15 +769,17 @@ mod tests {
     }
 
     /// A station close to the map edge leaves a large trader no room there: it leaves over another edge. From every
-    /// distance to the edge, with and without a dock of the station's own model.
+    /// distance to the edge, with and without a dock of the station's own model, and also when the map holds the trader.
     #[test]
     fn a_trader_leaves_over_an_edge_with_room_for_it() {
-        for (edge, authored) in (100..=450).step_by(50).flat_map(|edge| [(edge, false), (edge, true)]) {
-            leaves_over_a_free_edge(edge, authored);
+        for edge in (100..=450).step_by(50) {
+            for (authored, held) in [(false, false), (true, false), (false, true), (true, true)] {
+                leaves_over_a_free_edge(edge, authored, held);
+            }
         }
     }
 
-    fn leaves_over_a_free_edge(edge: i32, authored: bool) {
+    fn leaves_over_a_free_edge(edge: i32, authored: bool, held: bool) {
         let (mut sim, db, _) = scenario();
         let mut content = ContentDb::builder().profile(db.profile()).features(db.features().clone());
         for weapon in db.weapons() {
@@ -802,15 +804,16 @@ mod tests {
         for _ in 0..(120 * TICK_HZ) {
             sim.step(&[]);
             let Some(id) = trader(&sim) else { continue };
+            assert!(sim.confinement.set(sim.units.get(id).unwrap(), held));
             visited |= sim.economy.stock_of(PlayerId(1)).get(1).is_some_and(|&amount| amount > Fixed::ZERO);
             if visited && !sim.economy.trading(id) {
                 let at = sim.units.get(id).unwrap().pos;
-                // The map's edge is at 800; it holds a ship of this size about 140 inside.
-                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(600), "{edge} from the edge, own dock {authored}: the trader left from {:?}", at.to_f32());
+                // The map's edge is at 800; without a dock of the station's own model a ship has left 150 before its goal.
+                assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(600), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
                 return;
             }
         }
-        panic!("{edge} from the edge, own dock {authored}: visited {visited}, trader at {:?}", trader(&sim).map(|id| sim.units.get(id).unwrap().pos.to_f32()));
+        panic!("{edge} from the edge, own dock {authored}, held {held}: visited {visited}, trader at {:?}", trader(&sim).map(|id| sim.units.get(id).unwrap().pos.to_f32()));
     }
 
     #[test]
