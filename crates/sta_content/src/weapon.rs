@@ -9,7 +9,7 @@
 //! |---|---|
 //! | `class` | the ordnance's `classLabel`, else the weapon's own (so a cloaking device stays `cloakingdeviceimp`) |
 //! | `kind` | `PointDefence` for `ordnancedefenseweapon` and `pointdefenselaser`; `Beam` for beam ordnance ([`BEAM_CLASSES`]) or no ordnance; else `Projectile` |
-//! | `range`, `refire` | `range`, `shotDelay` (else the first `shotDelay<n>`) seconds, as ticks |
+//! | `range`, `refire` | `range`, `shotDelay` (Native: else the first `shotDelay<n>`) seconds, as ticks |
 //! | `damage` | ordnance `damageBase` |
 //! | `shot_speed` | ordnance `shotSpeed`, projectiles only |
 //! | `duration` | ordnance `lifespan` seconds, beams and mining beams (class `minebm`) only; `STA64_duration` seconds on the weapon ODF overrides it (point defence has no lifespan) |
@@ -39,6 +39,21 @@ mod ordnance_effect;
 mod specials;
 
 use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher, regeneration_rate};
+
+/// Whether the hooks' cannon class (`cannonimp`) reloads by its numbered delays, one after the other
+/// ([`WeaponDef::cannon_cycle`]). A point defence has a switch of its own (`point_defense_cycles`).
+pub fn cannons_run_their_delays(profile: crate::Profile) -> bool {
+    use crate::Profile;
+    match profile {
+        // The class has a shot-delay routine of its own in every hook (read from the hooks, static; Roots measured
+        // too). That the 3.x hook leaves the engine's general routine alone concerns the other weapons only.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // They have neither the class nor the keys (read from the executables, static).
+        Profile::Sta1Classic | Profile::Sta2Classic => false,
+        // Ours: as Fleet Operations.
+        Profile::Native => true,
+    }
+}
 
 /// Ordnance classes that are drawn as a beam rather than flown.
 pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
@@ -600,21 +615,15 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // shot-delay getter, not the root). Armada I is paused and Native keeps zero.
     d.range = if a2 && odf.raw("range").is_none() { Fixed::from_int(WEAPON_RANGE_DEFAULT) } else { r.fixed("range") };
     let absent_delay = if a2 { sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT) } else { 0 };
-    // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks; Armada I and stock
-    // Armada II read the plain key alone (read from the executable and hooks, static). The Evolution and Roots
-    // hooks keep the class's own delay beside them: it alone times a weapon's first shot, one second when absent
-    // (measured in Roots; Evolution's hook static), and the numbers are the cycle's (`cannon_cycle`).
-    // Only their cannon class reads the numbers; any other weapon has the plain key alone (static).
-    let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
-    d.refire = if odf.raw("shotDelay").is_some() {
-        r.ticks("shotDelay")
-    } else if !numbered_delays || profile.is_fleet_ops4_family() {
-        absent_delay
-    } else {
-        match numbered(odf, "shotdelay").first() {
-            Some((n, _)) => r.ticks(&format!("shotDelay{n}")),
-            None => absent_delay,
-        }
+    // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks, and only their cannon class reads
+    // them, for its cycle (`cannon_cycle`); every other weapon has the plain key alone. A cannon keeps the plain
+    // delay beside the cycle: it alone times the first shot, one second when absent (read from the executables and
+    // the hooks, static; the first shot measured in Roots).
+    d.refire = match numbered(odf, "shotdelay").first() {
+        // Ours: any weapon without the plain key takes its first number.
+        Some((n, _)) if profile == crate::Profile::Native && odf.raw("shotDelay").is_none() => r.ticks(&format!("shotDelay{n}")),
+        _ if odf.raw("shotDelay").is_some() => r.ticks("shotDelay"),
+        _ => absent_delay,
     };
     if kind == WeaponKind::PointDefence && !a1 {
         match interception_cycle(odf) {
@@ -1871,7 +1880,7 @@ mod tests {
     }
 
     #[test]
-    fn numbered_shot_delays_are_read_only_where_a_fleet_operations_hook_runs() {
+    fn numbered_shot_delays_are_the_cannon_classs_alone() {
         use crate::Profile::*;
         let read_as = |class: &str, profile| {
             let gun = sta_odf::resolve("gun", &mut |_| Some(format!("[WeaponClass]\nclassLabel = \"{class}\"\nshotDelay0 = 2.5\n"))).unwrap();
@@ -1879,12 +1888,10 @@ mod tests {
             (def.refire, def.cannon_cycle.is_some())
         };
         let read = |profile| read_as("cannon", profile).0;
-        for profile in [Fo3, Native] {
-            assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
-        }
-        // Evolution and Roots keep the class's own delay, here absent. Only the hooks' cannon class has the cycle
-        // beside it; any other weapon reloads by the class's own delay.
-        for profile in [FleetOps4, Fo4] {
+        assert_eq!(read(Native), sta_core::seconds_to_ticks(2.5), "ours: the first number stands in");
+        // The hooks keep the class's own delay, here absent. Only their cannon class has the cycle beside it; any
+        // other weapon reloads by the class's own delay.
+        for profile in [Fo3, FleetOps4, Fo4] {
             let absent = sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT);
             assert_eq!(read_as("cannon", profile), (absent, false), "{profile:?}");
             assert_eq!(read_as("cannonimp", profile), (absent, true), "{profile:?}");

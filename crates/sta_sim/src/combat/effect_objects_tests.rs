@@ -680,7 +680,7 @@ fn only_roots_fires_an_effect_objects_specials() {
 /// list goes on the same.
 #[test]
 fn an_effect_objects_cannon_keeps_its_cycle_and_its_loop_through_a_save() {
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in HOOKS {
         let mut weapon = cannon(1);
         weapon.cannon_targets.as_mut().unwrap().repeat_targets = true;
         weapon.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 7], repeat_at: 1, ready_idle_reset: 0 });

@@ -123,7 +123,7 @@ fn a_granted_cannon_finds_its_own_targets() {
     }
 }
 
-/// Its numbered `shotDelay` cycle runs on from shot to shot, also through a save. The 3.x hook has no cycle.
+/// Its numbered `shotDelay` cycle runs on from shot to shot, also through a save.
 #[test]
 fn a_granted_cannon_runs_through_its_delays() {
     for profile in HOOKS {
@@ -132,10 +132,9 @@ fn a_granted_cannon_runs_through_its_delays() {
         let mut s = scene(profile, idle_gun(), gift, 0);
         s.attack(s.others[0]);
         let gaps = gaps(&s.shots("fx_gift", 150));
-        let expected: &[usize] = if profile == Profile::Fo3 { &[10, 10, 10, 10] } else { &[10, 20, 30, 10] };
         // The first shot may fall into the step of the order.
-        let shift = if profile == Profile::Fo3 || gaps[0] == 10 { 0 } else { 2 };
-        assert_eq!(gaps[shift..shift + 4], *expected, "{profile:?}: {gaps:?}");
+        let shift = if gaps[0] == 10 { 0 } else { 2 };
+        assert_eq!(gaps[shift..shift + 4], [10, 20, 30, 10], "{profile:?}: {gaps:?}");
     }
 }
 

@@ -44,7 +44,7 @@ pub(crate) fn first_reload(db: &ContentDb, w: &sta_content::WeaponDef, rng: &mut
         return 0;
     }
     // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
-    // effect objects); Native starts its cycle at the first delay.
+    // effect objects; the other hooks static); Native starts its cycle at the first delay.
     match fleet_ops_cycle(db, w).filter(|_| crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot) {
         Some(cycle) => cycle.delays[0],
         None => initial_reload(w, rng),
@@ -140,20 +140,13 @@ fn cannon_cycle_uses_indexed_reloads_and_resets_after_ready_idle_time() {
     }
 }
 
-/// The numbered `shotDelay#` cycle of a Fleet Operations cannon. The Evolution and Roots hooks replace
-/// the engine's shot-delay getter with the cycle; the 3.x hook keeps the stock getter, so its cannons fire
-/// at the first numbered delay (read from the hooks, static). Native keeps the cycle.
+/// The numbered `shotDelay#` cycle `weapon` reloads by, if it has one that runs.
 pub(super) fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Option<&'a sta_content::def::CannonCycleDef> {
     weapon.cannon_cycle.as_ref().filter(|cycle| {
         let supported = if weapon.kind == WeaponKind::PointDefence {
             db.weapon_features(weapon).point_defense_cycles
         } else {
-            match db.profile() {
-                Profile::FleetOps4 | Profile::Fo4 | Profile::Native => true,
-                Profile::Fo3 => false,
-                // They have no such key.
-                Profile::Sta1Classic | Profile::Sta2Classic => false,
-            }
+            sta_content::weapon::cannons_run_their_delays(db.profile())
         };
         supported && cycle.repeat_at < cycle.delays.len()
     })
@@ -161,14 +154,14 @@ pub(super) fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::Weapo
 
 #[cfg(test)]
 #[test]
-fn cannon_cycle_runs_where_the_hook_replaces_the_shot_delay() {
+fn cannon_cycle_runs_under_every_fleet_operations_hook() {
     use sta_content::Profile;
     let mut gun = sta_content::WeaponDef::new("gun", "cannonimp", WeaponKind::Projectile);
     gun.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 6], repeat_at: 0, ready_idle_reset: 0 });
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+    for profile in Profile::ALL {
         let db = ContentDb::builder().profile(profile).weapon(gun.clone()).build().unwrap();
         let weapon = db.weapons().next().unwrap();
-        assert_eq!(fleet_ops_cycle(&db, weapon).is_some(), matches!(profile, Profile::FleetOps4 | Profile::Fo4 | Profile::Native), "{profile:?}");
+        assert_eq!(fleet_ops_cycle(&db, weapon).is_some(), !matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic), "{profile:?}");
     }
 }
 
