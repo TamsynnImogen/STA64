@@ -102,6 +102,12 @@ fn capture_with_data(
     }
     let image = frames.lock().unwrap().first().cloned().expect("main-menu GPU capture");
     let dynamic = image.try_into_dynamic().expect("main-menu GPU image conversion");
+    // Before the checks, so that a failed one can be looked at.
+    if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
+        std::fs::create_dir_all(&dir).unwrap();
+        let prefix = if check_shell_art { "shell-art" } else if setup_profile.is_some() { "instant-action" } else if screen == Screen::Main { "main-menu" } else { "graphics-options" };
+        dynamic.save(std::path::Path::new(&dir).join(format!("{prefix}-{name}.png"))).unwrap();
+    }
     let rgba = dynamic.to_rgba8();
     let lit = rgba.pixels().filter(|p| p[0] > 30 || p[1] > 30 || p[2] > 30).count();
     let gold = rgba.pixels().filter(|p| p[0] > 150 && p[1] > 80 && p[2] < 120).count();
@@ -245,7 +251,7 @@ fn capture_with_data(
         }
         let controls = app.world_mut().query::<&crate::ui::options::SettingToggle>()
             .iter(app.world()).count();
-        assert_eq!(controls, 6);
+        assert_eq!(controls, 7, "{name}: Vsync, FPS, shadows, bloom, LCARS, cinematic window, strategic icons");
         let mut areas = app.world_mut().query::<(&crate::ui::options::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
         let rects: Vec<_> = areas.iter(app.world()).map(|(p, node, transform)| (*p, Rect::from_center_size(transform.translation, node.size()))).collect();
         let bounds = |part| rects.iter().find(|(p, _)| *p == part).expect("graphics region").1;
@@ -265,11 +271,6 @@ fn capture_with_data(
             *x >= start.x as u32 && *x < end.x as u32 && *y >= start.y as u32 && *y < end.y as u32
                 && p[0] > 140 && p[1] > 140 && p[2] > 140).count();
         assert!(ink > 200, "{name}: graphics controls have no visible label ink ({ink})");
-    }
-    if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
-        std::fs::create_dir_all(&dir).unwrap();
-        let prefix = if check_shell_art { "shell-art" } else if setup_profile.is_some() { "instant-action" } else if screen == Screen::Main { "main-menu" } else { "graphics-options" };
-        dynamic.save(std::path::Path::new(&dir).join(format!("{prefix}-{name}.png"))).unwrap();
     }
 }
 
@@ -326,7 +327,6 @@ fn graphics_options_render_without_a_window() {
     for (size, name) in [
         (UVec2::new(1920, 1080), "16x9"),
         (UVec2::new(800, 600), "compact"),
-        (UVec2::new(800, 600), "ingame-compact"),
         (UVec2::new(1920, 1080), "ingame"),
         (UVec2::new(1280, 960), "4x3"),
         (UVec2::new(3440, 1440), "ultrawide"),
@@ -338,6 +338,8 @@ fn graphics_options_render_without_a_window() {
             .expect("graphics capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
     }
+    // Last: the in-game page at this size runs into Previous Menu (open), and the others are still checked.
+    capture(UVec2::new(800, 600), "ingame-compact", None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
 }
 
 #[test]

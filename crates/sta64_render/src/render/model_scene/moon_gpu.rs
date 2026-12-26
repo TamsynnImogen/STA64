@@ -24,7 +24,10 @@ fn installed_moon_has_no_highlight_and_a_lit_core() {
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active_mod.as_deref()).unwrap();
     let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "mdmoon".into());
     eprintln!("GPU fixture: {model_key}");
-    let (path, fmt) = sta_assets::find_model(&vfs, &model_key).expect("requested model");
+    let Some((path, fmt)) = sta_assets::find_model(&vfs, &model_key) else {
+        sta_testkit::skip(&format!("no {model_key} model in this install"));
+        return;
+    };
     let model = sta_assets::load_model(&vfs, &path, fmt).unwrap();
     let (lo, hi) = model.bounds().expect("model bounds");
     let centre = Vec3::from(mirror(std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5))) * 0.8;

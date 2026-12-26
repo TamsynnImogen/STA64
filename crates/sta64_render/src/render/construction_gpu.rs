@@ -48,31 +48,16 @@ fn installed_station_reveals_opaque_chunks_offscreen() {
 
 #[test]
 fn installed_ship_preview_reveals_opaque_chunks_without_a_sim_entity() {
-    if std::env::var("STA64_SHIP_CONSTRUCTION_TESTS").as_deref() != Ok("1") {
-        eprintln!(
-            "SKIP: set STA64_SHIP_CONSTRUCTION_TESTS=1 as well as the construction GPU gates"
-        );
-        return;
-    }
     installed_reveal(true);
 }
 
 fn installed_reveal(preview: bool) {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || std::env::var("STA64_CONSTRUCTION_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!(
-            "SKIP: set STA64_GPU_TESTS=1 STA64_CONSTRUCTION_TESTS=1 and an install variable (docs/GATED_TESTS.md)"
-        );
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-    let root = found.root_string();
-    let active_mod = found.active_mod.clone();
-    let vfs =
-        sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active_mod.as_deref()).unwrap();
-    let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "fbase".into());
-    let (path, fmt) = sta_assets::find_model(&vfs, &model_key).expect("requested station model");
+    let vfs = found.mount().expect("the install mounts");
+    let Some((model_key, path, fmt)) = crate::render::installed_model(&vfs, "fbase", &["starbase"]) else { return };
     let model = sta_assets::load_model(&vfs, &path, fmt).unwrap();
     let (lo, hi) = model.bounds().expect("station bounds");
     let centre = Vec3::new(
@@ -271,6 +256,8 @@ fn installed_reveal(preview: bool) {
         );
     }
     let mut masks = Vec::new();
+    // Where the last stage draws anything at all: a dark hull is no gap in the silhouette.
+    let mut silhouette = Vec::new();
     for (stage, image) in frames.lock().unwrap().iter().enumerate() {
         let dynamic = image.clone().try_into_dynamic().unwrap();
         let rgba = dynamic.to_rgba8();
@@ -283,6 +270,9 @@ fn installed_reveal(preview: bool) {
             mask.iter().filter(|&&p| p).count()
         );
         masks.push(mask);
+        if stage == 4 {
+            silhouette = rgba.pixels().map(|p| p[0].max(p[1]).max(p[2]) > 0).collect();
+        }
         if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
             std::fs::create_dir_all(&dir).unwrap();
             dynamic
@@ -322,7 +312,7 @@ fn installed_reveal(preview: bool) {
     }
     let outside = masks[2]
         .iter()
-        .zip(&masks[4])
+        .zip(&silhouette)
         .filter(|(partial, full)| **partial && !**full)
         .count();
     assert!(

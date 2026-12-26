@@ -13,21 +13,25 @@ struct ModelRoot(Entity);
 
 #[test]
 fn installed_ghost_is_readable_without_lights() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || std::env::var("STA64_GHOST_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!(
-            "SKIP: set STA64_GPU_TESTS=1 STA64_GHOST_TESTS=1 and an install variable (docs/GATED_TESTS.md)"
-        );
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-    let install = found.root_string();
-    let active_mod = found.active_mod.clone();
-    let vfs =
-        sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-    let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "fyard".into());
-    let (path, format) = sta_assets::find_model(&vfs, &model_key).expect("requested yard model");
+    let vfs = found.mount().expect("the install mounts");
+    // The model the variable names, else that of the first priced yard of a playable race.
+    let (path, format) = match sta_testkit::var("STA64_TEST_MODEL") {
+        Some(name) => sta_assets::find_model(&vfs, &name).expect("requested yard model"),
+        None => {
+            let (index, _) = sta_content::OdfIndex::build(&vfs);
+            let (db, _) = sta_content::ContentDb::load(&vfs, &index).expect("installed content");
+            let races = sta_content::race::skirmish_races(&sta_content::Races::load(&vfs, &index).0, &db);
+            db.units().filter(|d| d.class.0 == "shipyard" && d.build.cost.iter().any(|&c| c > sta_sim::Fixed::ZERO))
+                .filter(|d| races.iter().any(|race| race.eq_ignore_ascii_case(&d.race)))
+                .find_map(|d| sta_assets::find_model(&vfs, d.model.to_ascii_lowercase().trim_end_matches(".sod")))
+                .expect("an installed yard with a model")
+        }
+    };
+    let model_key = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().to_ascii_lowercase();
     let model = sta_assets::load_model(&vfs, &path, format).unwrap();
     let (lo, hi) = model.bounds().expect("model bounds");
     let centre = Vec3::new(

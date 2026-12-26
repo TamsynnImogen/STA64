@@ -200,8 +200,25 @@ fn an_idle_opponent_never_acts_and_survives() {
     assert_eq!(verdict(link.curr(), PlayerId(0)), None);
 }
 
+/// A map of the install a skirmish of two can start on: `sta_testkit::a_map`'s when it has two start positions, else
+/// the first that has (the originals keep their one-player maps in the same folder). `None` after the skip line.
+pub(crate) fn skirmish_map(vfs: &sta_vfs::Vfs, db: &ContentDb, index: &sta_content::OdfIndex) -> Option<String> {
+    let first = sta_testkit::a_map(vfs)?;
+    let stems = vfs.list("bzn").iter()
+        .filter_map(|p| std::path::Path::new(p).file_name()?.to_str()?.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("bzn")).map(|(stem, _)| stem.to_owned()))
+        .collect::<Vec<_>>();
+    let found = std::iter::once(first).chain(stems).find(|name| {
+        vfs.read(&format!("bzn/{name}.bzn")).and_then(Result::ok).and_then(|raw| sta_bzn::parse(&raw).ok())
+            .is_some_and(|bzn| sta_content::MapDef::from_bzn_in(&bzn, db, vfs, index).0.starts.len() >= 2)
+    });
+    if found.is_none() {
+        sta_testkit::skip("no map of the install has two start positions");
+    }
+    found
+}
+
 /// With an install variable (docs/GATED_TESTS.md): a skirmish on a real
-/// multiplayer map (`STA64_TEST_MAP`, default `blueamber`) built as the game builds it.
+/// multiplayer map (`STA64_TEST_MAP`, else [`skirmish_map`]) built as the game builds it.
 /// Each seat gets its race's start units and stock, and the AI seat issues orders that
 /// the sim accepts. Prints what the AI did in the first minutes.
 /// `STA64_TEST_AI_TICKS` changes the default 9,000-tick budget (at most one hour).
@@ -216,14 +233,14 @@ fn install_skirmish_starts_and_the_ai_acts() {
     let require_combat = std::env::var("STA64_TEST_AI_REQUIRE_COMBAT").is_ok_and(|s| s == "1");
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
-    if let Some(requested) = sta_testkit::var("STA64_TEST_MAP") {
-        assert!(map_name.eq_ignore_ascii_case(&requested), "{requested} is not mounted in {root} + {m}");
-    }
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
+    if let Some(requested) = sta_testkit::var("STA64_TEST_MAP") {
+        assert!(map_name.eq_ignore_ascii_case(&requested), "{requested} is not mounted in {root} + {m}");
+    }
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: std::env::var("STA64_TEST_RACE").ok(), opponent_race: std::env::var("STA64_TEST_OPPONENT_RACE").ok() };
     let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
@@ -271,7 +288,12 @@ fn install_skirmish_starts_and_the_ai_acts() {
                 SimEvent::Rejected { player, seq } if player == ai => {
                     rejected += 1;
                     let command = pending.iter().find(|c| c.player == player && c.seq == seq);
-                    eprintln!("AI order rejected at tick {}: {:?}", link.curr().tick, command.map(|c| &c.kind));
+                    let names = command.and_then(|c| match &c.kind {
+                        sta_sim::command::CommandKind::Order(sta_sim::command::Order::Build { builder, what, .. }) =>
+                            Some((link.curr().unit(*builder).map(|u| name(u.def)), name(*what))),
+                        _ => None,
+                    });
+                    eprintln!("AI order rejected at tick {}: {:?} {names:?}", link.curr().tick, command.map(|c| &c.kind));
                 }
                 SimEvent::Delivered { player, .. } if player == ai => mined += 1,
                 _ => {}
@@ -291,7 +313,7 @@ fn install_skirmish_starts_and_the_ai_acts() {
 
 /// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map): on a real skirmish
 /// map (default `boobytrap`) the player's construction ship, ordered to build a structure
-/// at sites 100 to 600 off, starts building when the player can pay (the HUD refuses the click when not; the
+/// at sites 100 to 1200 off, starts building when the player can pay (the HUD refuses the click when not; the
 /// sim, pay on deploy, accepts it and the deploy waits on funds).
 #[test]
 fn install_skirmish_rig_starts_building() {
@@ -300,20 +322,24 @@ fn install_skirmish_rig_starts_building() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let mut tried = 0;
     for funded in [false, true] {
-        for (d, a) in [(150.0f32, 0.0f32), (300.0, 90.0), (300.0, 200.0), (600.0, 300.0), (100.0, 45.0)] {
+        let mut clear_here = 0;
+        for (d, a) in [(150.0f32, 0.0f32), (300.0, 90.0), (300.0, 200.0), (600.0, 300.0), (100.0, 45.0), (600.0, 120.0), (900.0, 0.0), (900.0, 180.0), (1200.0, 270.0)] {
+            // Enough: a crowded start needs the later sites, the others do not.
+            if clear_here == 3 { break; }
             let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
             side.skirmish.expect("a skirmish").unwrap_or_else(|e| panic!("{e}"));
             let bounds = side.setup.map.bounds;
             let regions = &side.setup.map.regions;
+            let seat_race = side.setup.players[0].race.clone();
             let mut sim = side.sim;
             let balance = sta_sim::Fixed::from_int(if funded { 100_000 } else { 0 });
             let stock = (0..sta_content::resources::SLOTS)
@@ -324,12 +350,29 @@ fn install_skirmish_rig_starts_building() {
                 })
                 .collect::<Vec<_>>();
             sim.step(&stock);
+            // Some mods start with a base alone: give the seat its race's construction ship.
+            let is_rig = |def| db.unit(def).is_some_and(|d| d.class.0 == "constructionrig");
+            let start = sim.view();
+            if !start.units.iter().any(|u| u.owner == PlayerId(0) && is_rig(u.def)) {
+                let base = start.units.iter().find(|u| u.owner == PlayerId(0)).expect("a start unit").pos;
+                let odf = sta_content::race::basic_builder(&db, &seat_race)
+                    .or_else(|| races.playable().iter().find_map(|r| sta_content::race::basic_builder(&db, &r.name)))
+                    .expect("a construction ship in the content");
+                let pos = sta_sim::Vec3 { x: base.x + sta_sim::Fixed::from_int(400), ..base };
+                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Spawn {
+                    odf, player: PlayerId(0), pos, heading: (sta_sim::Fixed::ONE, sta_sim::Fixed::ZERO) }) }]);
+            }
             let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
             let view = link.curr().clone();
             let rig = view.units.iter().find(|u| u.owner == PlayerId(0) && db.unit(u.def).is_some_and(|d| d.class.0 == "constructionrig")).expect("a rig");
             let bd = db.unit(rig.def).unwrap();
-            let what = bd.build.list.iter().find(|r| db.unit(r.key).is_some_and(|d| {
-                sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Station
+            // What the start lets the seat build: a base can be out of reach while it has one.
+            let own = view.units.iter().filter(|u| u.owner == PlayerId(0))
+                .fold(sta_content::techtree::Owned::new(&bd.race), |own, u| own.with(db.name(u.def).unwrap_or(""), 1));
+            let allowed = |odf: &str| db.tech_tree()
+                .is_none_or(|tree| tree.availability_for_builder(&db, odf, &bd.odf, &own, false).is_available());
+            let what = bd.build.list.iter().filter(|r| allowed(&r.odf)).find(|r| db.unit(r.key).is_some_and(|d| {
+                (!d.buildable_by_owner_race_only || d.race.eq_ignore_ascii_case(&seat_race)) && d.required_allied_race.is_none() && sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Station
                     && sta_sim::world::EntityKind::build_requires_site(bd, d) && d.build.ticks > 0
                     && d.build.cost.iter().any(|&cost| cost > sta_sim::Fixed::ZERO)
             })).expect("buildable");
@@ -342,6 +385,7 @@ fn install_skirmish_rig_starts_building() {
             );
             let clear = ghost.status.is_ok();
             tried += usize::from(clear);
+            clear_here += usize::from(clear);
             link.submit(CommandKind::Order(Order::Build { builder: rig.id, what: what.key, at: Some(at) }));
             let (mut started, mut rejected) = (false, false);
             for _ in 0..3000 {
@@ -358,7 +402,7 @@ fn install_skirmish_rig_starts_building() {
             assert_eq!(
                 (started, rejected),
                 (clear && funded, !clear || !funded && reject_unfunded),
-                "{} {d} {a} site {:?}", what.odf, ghost.status,
+                "{} builds {} at {d} {a}, seat race {seat_race}, site {:?}", bd.odf, what.odf, ghost.status,
             );
         }
     }
@@ -376,11 +420,11 @@ fn install_skirmish_freighter_mines_a_moon() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let centre = [bzn.min_extent[0] + bzn.size[0] * 0.5, bzn.min_extent[2] + bzn.size[2] * 0.5];
@@ -520,11 +564,11 @@ fn install_map_picks_resource_moons() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
@@ -595,11 +639,11 @@ fn install_map_icons_over_resource_moons() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
@@ -706,11 +750,11 @@ fn install_preplaced_miners_mine_the_moons_the_seat_sees() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let build = || {
@@ -762,11 +806,11 @@ fn install_map_resource_objects_are_pickable_top_down() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = skirmish_map(&vfs, &db, &index) else { return };
     let bzn = sta_bzn::parse(&vfs.read(&format!("bzn/{map_name}.bzn")).expect("map exists").unwrap()).unwrap();
     let cfg = SkirmishCfg { seat: 0, opponent: Opponent::Skirmish, race: Some("federation".into()), opponent_race: None };
     let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));

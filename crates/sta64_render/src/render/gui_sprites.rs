@@ -1263,8 +1263,11 @@ mod tests {
             "b_cancel",
             "b_back",
             "b_harvest",
-            "b_form",
         ];
+        // Armada I has no formation button (read from data).
+        if sta_content::Profile::detect(&vfs) != sta_content::Profile::Sta1Classic {
+            names.push("b_form");
+        }
         names.extend(extra.split(',').filter(|n| !n.is_empty()));
         for table in tables.split(',') {
             let mut cache = GuiSprites {

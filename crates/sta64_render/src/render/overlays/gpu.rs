@@ -120,8 +120,7 @@ fn capture(app: &mut App, target: &Handle<Image>, label: &str) -> image::RgbaIma
 
 #[test]
 fn selection_gauges_render_in_screen_pixels_on_hardware() {
-    if std::env::var("STA64_OVERLAY_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_OVERLAY_GPU_TESTS=1 to run the overlay GPU test");
+    if !sta_testkit::gpu_tests() {
         return;
     }
 

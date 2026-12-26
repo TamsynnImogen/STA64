@@ -5,12 +5,30 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/run-gated-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
-mkdir "$tmp/tools" "$tmp/install"
-cp "$here/run-gated" "$tmp/tools/run-gated"
+mkdir -p "$tmp/tools" "$tmp/install" "$tmp/crates/sta_fake/src" "$tmp/crates/sta_fake/tests"
+cp "$here/run-gated" "$here/gated_tests.py" "$tmp/tools/"
+# Gated tests under other names: by a helper of another file, and in an integration test whose file says "install".
+cat > "$tmp/crates/sta_fake/src/helpers.rs" <<'RUST'
+pub fn mounted_game() -> Option<String> { sta_testkit::install(sta_testkit::Kind::Any) }
+RUST
+cat > "$tmp/crates/sta_fake/src/lib.rs" <<'RUST'
+#[test]
+fn draws_the_mounted_menu() { helpers::mounted_game(); }
+#[test]
+fn needs_no_game() {}
+RUST
+cat > "$tmp/crates/sta_fake/tests/flight_install.rs" <<'RUST'
+#[test]
+fn every_ship_climbs() { let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else { return }; }
+#[test]
+fn install_ships_turn() { let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else { return }; }
+RUST
+[ "$(python3 "$tmp/tools/gated_tests.py" | tr '\n' ' ')" = 'draws_the_mounted_menu every_ship_climbs ' ] || { echo "the gated tests with other names are not found" >&2; exit 1; }
 printf 'STA64_TEST_A1_INSTALL=%s\n' "$tmp/install" > "$tmp/tools/gated.local"
 cat > "$tmp/tools/agent-cargo" <<'MOCK'
 #!/usr/bin/env bash
 cat <<'OUTPUT'
+     Running unittests src/lib.rs (/build/debug/deps/sta_fake-0123456789abcdef)
 test install_exercises_game ... ok
 test install_missing_first ... ok
 test install_missing_second ... ok
@@ -44,6 +62,15 @@ if ! grep -Eq 'passed +1 +failed +0 +skipped +2' <<< "$output"; then
   printf 'Wrong pass/skip count:\n%s\n' "$output" >&2
   exit 1
 fi
+grep -qF '    skipped: sta_fake install_missing_first: missing install' <<< "$output" || { echo "a skipped test is not listed: $output" >&2; exit 1; }
+[ "$(grep -A9 '^ran in none of these groups (2):$' <<< "$output" | grep -c 'sta_fake install_missing')" = 2 ] || { echo "the tests that never ran are not listed: $output" >&2; exit 1; }
+# After two groups the tests that ran in none get every install at once, and only they.
+cp "$tmp/tools/agent-cargo" "$tmp/fake-cargo"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/calls"\nexec "%s/fake-cargo"\n' "$tmp" "$tmp" > "$tmp/tools/agent-cargo"
+printf 'STA64_TEST_ROOTS_INSTALL=%s\n' "$tmp/install" >> "$tmp/tools/gated.local"
+"$tmp/tools/run-gated" --group first-game --group mod-family > /dev/null
+last=$(tail -n 1 "$tmp/calls")
+[ "$(wc -l < "$tmp/calls")" = 3 ] && [[ "$last" == *A1_INSTALL.value*ROOTS_INSTALL.value*" -- install_missing_first install_missing_second --show-output" ]] || { echo "wrong last pass: $(cat "$tmp/calls")" >&2; exit 1; }
 if output=$(RUN_GATED_FAKE_ERROR=1 "$tmp/tools/run-gated" --group first-game); then
   printf 'A cargo error was reported as success:\n%s\n' "$output" >&2
   exit 1
@@ -67,6 +94,7 @@ for form in light client; do
     printf 'The build folder does not reach cargo (%s):\n%s\n' "$form" "$said" >&2
     exit 1
   fi
+  [[ "$made" == *" -- install draws_the_mounted_menu every_ship_climbs --show-output"* ]] || { echo "the gated tests with other names are not run: $made" >&2; exit 1; }
   want=heavy; [ "$form" = light ] && want=light
   if ! grep -Eq "^class: +$want$" <<< "$said"; then
     printf 'Wrong build class (%s, not %s):\n%s\n' "$form" "$want" "$said" >&2

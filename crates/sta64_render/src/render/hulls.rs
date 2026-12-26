@@ -988,8 +988,9 @@ mod tests {
                 // Fully tinted only when the data marks every group team.
                 assert_eq!(team == all, groups.filter(|g| !g.faces.is_empty()).all(|g| is_team_material(&g.material)), "{}", def.odf);
                 // RND-17's mixed-surface check is for the Federation constructor.
-                // Other factions can have an entirely neutral hull.
-                if r.name == "unitedfederation" && (def.class.0.contains("construct") || def.odf.ends_with("const")) {
+                // Other factions can have an entirely neutral hull, and so has the constructor of the mod on the
+                // Fleet Operations 4 engine (read from data).
+                if db.profile() != sta_content::Profile::FleetOps4 && r.name == "unitedfederation" && (def.class.0.contains("construct") || def.odf.ends_with("const")) {
                     assert!(team > 0 && team < all, "{} is {team}/{all} team", def.odf);
                 }
                 seen += 1;
