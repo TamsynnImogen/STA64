@@ -209,8 +209,8 @@ pub enum SimEvent {
     /// caught a craft; the computer warns of it (read from the executables, static). Not hashed. Appended to preserve
     /// event tags.
     PauseLanded { owner: PlayerId, weapon: ContentKey, at: Vec3 },
-    /// A builder stands as near to its building site as it gets and only solids that stand still close the
-    /// way: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
+    /// A builder stands as near to its building site as it gets and the planner finds no way in, whose grid holds
+    /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
     /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
     SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
 }

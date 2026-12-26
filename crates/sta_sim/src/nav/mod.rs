@@ -166,6 +166,8 @@ const LOOKS: usize = 2;
 /// How many looks in a row must fail before a craft that stands at the nearest point it can reach
 /// gives up its order: a solid drifting by may shut an entrance for a moment.
 const GIVE_UP_LOOKS: u8 = 2;
+/// At or below this speed, units per second, a builder stands at the nearest point it can reach (STA64's own).
+const AT_REST: i32 = 5;
 /// How many cells ahead along the path a unit looks for its aim point.
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
@@ -1580,10 +1582,11 @@ impl Sim {
                     u.target = Some(Vec3 { y, ..a });
                     held.push((id, t));
                 }
-                // As near as it gets: the planner knows only solids that stand still.
+                // As near as it gets: ships and moving fields are not in the grid. A craft still moving may coast into
+                // reach of its site; the watch has it look again.
                 Plan::Stop => {
                     u.target = None;
-                    if !waits && self.production.is_deploying(id) {
+                    if !waits && u.speed <= Fixed::from_int(AT_REST) && self.production.is_deploying(id) {
                         self.nav.short_of_site.push(id);
                     }
                 }

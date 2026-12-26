@@ -70,8 +70,8 @@
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
-//! one was not read). It ends without that wait once the builder is as near as it gets and the
-//! planner has found only solids that stand still in the way ([`Sim::end_orders_out_of_reach`]).
+//! one was not read). It ends without that wait once the builder stands as near as it gets and the
+//! planner finds no way in ([`Sim::end_orders_out_of_reach`]).
 //! Once the craft builds, or turns into its station, it has no way to go.
 //!
 //! Welding builders and held craft are not watched. Systems
@@ -728,8 +728,9 @@ impl Sim {
     }
 
     /// After the production step, which begins the station of a builder in reach of its site: end the building orders
-    /// the planner stopped short of theirs this tick. Only solids that stand still close such a way; ships and moving
-    /// fields are not in the planner's grid, and the watch above sees to those.
+    /// the planner stopped short of theirs this tick. What closes such a way stands still, for its grid holds neither
+    /// ships nor moving fields; the watch above sees to those. Two things in it may yet open: a nebula declared
+    /// impassable that goes away, and an Armada I belt track declared a wall, which the planner never crosses.
     pub(crate) fn end_orders_out_of_reach(&mut self) {
         for id in std::mem::take(&mut self.nav.short_of_site) {
             let (Some(site), Some(u)) = (self.production.pending_site(id), self.units.get(id)) else { continue };
