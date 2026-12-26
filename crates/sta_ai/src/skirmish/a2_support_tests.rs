@@ -104,6 +104,30 @@ fn an_armada_two_family_scout_that_draws_the_job_scouts_once_and_leaves_the_plan
     }
 }
 
+/// The simulation is told of a drawn scout, which then goes on scouting as special forces.
+#[test]
+fn a_drawn_scout_is_reserved_and_keeps_its_job() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4] {
+        let db = content(profile);
+        let mut ai = controller(&db, true, 1);
+        let mut view = view(&db, &[(1, "fx_yard"), (10, "fx_scout"), (11, "fx_frigate")]);
+        let mut plan = |view: &WorldView| {
+            let mut out = Vec::new();
+            ai.plan(view, &me(0, 0), &mut out, true);
+            let reserved: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Reserve(id) => Some(id), _ => None }).collect();
+            (reserved, orders_of(&out, SCOUT).len())
+        };
+        if profile == Profile::Sta1Classic {
+            assert!(plan(&view).0.is_empty());
+            continue;
+        }
+        assert_eq!(plan(&view), (vec![SCOUT], 1), "{profile:?}");
+        view.attrs.special_forces = vec![SCOUT];
+        assert_eq!(plan(&view), (vec![], 0), "{profile:?}: goes on");
+        assert!(ai.reserved_ship_counts(SCOUT) && ai.scout_draws.get(&SCOUT) == Some(&true), "{profile:?}");
+    }
+}
+
 #[test]
 fn a_scout_that_loses_the_draw_plays_as_any_ship() {
     // One in a million: the seeded draw does not pick it, and the planner sends it to rally.

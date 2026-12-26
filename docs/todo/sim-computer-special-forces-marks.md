@@ -1,0 +1,5 @@
+# TODO: craft a computer player keeps from its planner
+
+- [ ] A computer craft sent to repair is special forces for the trip in the Armada II family, and the yard clears the flag when the repaired craft leaves (read from the executable, static). STA64 sets no flag for the trip. A difference shows only when the trip ends before that: the last usable yard is lost, or in stock Armada II, without the Fleet Operations hooks, a craft waiting at the yard is attacked and leaves the line to fight. The original's craft then stays special forces (no planner goal, no retreat); STA64's goes back to the planner. Setting the flag alone is not enough: the craft must also stay in the build totals during the trip.
+- [ ] The yard's exit clears the flag whoever set it, so a craft a mission script flagged loses it with a finished repair (read from the executable, static). STA64 keeps a script's flag. Check whether any mission relies on either.
+- [?] Armada I: whether its computer player flags craft of its own was not read. STA64 flags none there.

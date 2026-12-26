@@ -81,3 +81,38 @@ fn the_owner_can_still_order_a_flagged_craft_and_a_team_change_clears_the_flag()
     sim.step(&[Command { player: PlayerId::SCRIPT, seq: 6, kind: CommandKind::Edit(Edit::Team(a, PlayerId(1))) }]);
     assert!(!sim.view().is_special_forces(a));
 }
+
+/// A computer player's own craft only, of an Armada II family game.
+#[test]
+fn a_computer_player_reserves_its_own_craft() {
+    use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_content::Profile;
+    for profile in Profile::ALL {
+        let mut b = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+        let fake = sta_content::fake::db();
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            b = b.unit(u.clone());
+        }
+        let db = std::sync::Arc::new(b.build().unwrap());
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 1,
+            map: std::sync::Arc::new(sta_content::MapDef::empty()),
+            content: std::sync::Arc::clone(&db),
+            players: vec![seat(0, Control::Human), seat(1, Control::Ai(String::new()))],
+            options: GameOptions::default(),
+        });
+        let mut spawn = |odf, owner, x| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), v(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let [humans, own, other, station] =
+            [spawn("fx_cruiser", 0, -3000), spawn("fx_cruiser", 1, 3000), spawn("fx_cruiser", 1, 3500), spawn("fx_station", 1, 5000)];
+        let reserve = |seat, id| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Reserve(id) };
+        sim.step(&[reserve(0, humans), reserve(0, own), reserve(1, humans), reserve(1, station)]);
+        assert!(sim.view().attrs.special_forces.is_empty(), "{profile:?}");
+        sim.step(&[reserve(1, own)]);
+        let expected = if profile.is_armada2() { vec![own] } else { Vec::new() };
+        assert_eq!(sim.view().attrs.special_forces, expected, "{profile:?}: and not {other:?}");
+    }
+}

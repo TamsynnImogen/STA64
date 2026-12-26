@@ -664,6 +664,8 @@ impl Sim {
             CommandKind::BaseSite(at) => return self.set_base_site(c.player, *at),
             // Only a computer player reports its map pass (`threat_peak`).
             CommandKind::MapPass => return self.report_map_pass(c.player),
+            // Only a computer player keeps craft from its planner (`switches`).
+            CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,

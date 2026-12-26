@@ -591,30 +591,52 @@ fn roots_sieges_rally_shorter_and_closer_and_recheck_their_list_more_often() {
     }
 }
 
+/// A mission's special-forces ship leaves its fleet. A strike force's ships are special forces themselves: they stay
+/// and get its orders.
 #[test]
-fn a_ship_a_mission_flags_special_forces_leaves_its_fleet_and_strike_force() {
+fn a_special_forces_ship_leaves_its_fleet_but_not_its_strike_force() {
     let db = content(Profile::Sta2Classic);
-    let mut ai = controller(&db, "", false);
-    let dest = at(1000, 0);
-    {
-        let fleets = ai.fleets.as_mut().unwrap();
-        let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], true);
-        fleets.fleets[i].dest = Some(dest);
-        fleets.strike_members.extend([EntityId(1), EntityId(2)]);
-    }
-    let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
-    let mut v = view(&db, 0, &units);
-    v.attrs.special_forces = vec![EntityId(2)];
-    let mut out = Vec::new();
-    ai.run_fleets(&v, &mut out);
-    for c in &out {
-        if let CommandKind::Order(o) = &c.kind {
-            assert!(!mentions(o, EntityId(2)), "no fleet order for a flagged ship: {o:?}");
+    for strike in [false, true] {
+        let mut ai = controller(&db, "", false);
+        {
+            let fleets = ai.fleets.as_mut().unwrap();
+            let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], strike);
+            fleets.fleets[i].dest = Some(at(1000, 0));
+            // Its wait at the rally is over at the clock below: it sets off.
+            fleets.fleets[i].stage = Stage::Rally;
+            if strike {
+                fleets.strike_members.extend([EntityId(1), EntityId(2)]);
+            }
         }
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        let mut v = view(&db, (ATTACK_RALLY_WAIT / AI_STEP_TICKS + 1) * AI_STEP_TICKS, &units);
+        v.attrs.special_forces = vec![EntityId(2)];
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let ordered = |id| out.iter().any(|c| matches!(&c.kind, CommandKind::Order(o) if mentions(o, id)));
+        assert!(ordered(EntityId(1)), "strike force: {strike}");
+        assert_eq!(ordered(EntityId(2)), strike, "strike force: {strike}");
+        let fleets = ai.fleets().unwrap();
+        let expected = if strike { vec![EntityId(1), EntityId(2)] } else { vec![EntityId(1)] };
+        assert_eq!(fleets.fleets()[0].ships, expected);
+        assert_eq!(fleets.in_strike_force(EntityId(2)), strike);
+        assert_eq!(ai.reserved_ship_counts(EntityId(2)), strike, "strike-force ships stay in the build totals");
     }
-    let fleets = ai.fleets().unwrap();
-    assert_eq!(fleets.fleets()[0].ships, vec![EntityId(1)]);
-    assert!(fleets.in_strike_force(EntityId(1)) && !fleets.in_strike_force(EntityId(2)));
+}
+
+/// The craft that joins a strike force is reserved, once.
+#[test]
+fn a_craft_that_joins_a_strike_force_is_reserved() {
+    let db = content(Profile::Sta2Classic);
+    for ratio in ["1.0", "0"] {
+        let mut ai = controller(&db, &format!("double fleetAIRatio = {ratio};\n"), true);
+        let v = view(&db, 0, &[(1, ME, "fx_frigate", at(-3000, -3000)), (2, ME, "fx_station", at(-3000, -3000))]);
+        let mut out = Vec::new();
+        ai.first_finished(&v, EntityId(1), &mut out);
+        ai.first_finished(&v, EntityId(2), &mut out);
+        let reserved: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Reserve(id) => Some(id), _ => None }).collect();
+        assert_eq!(reserved, if ratio == "0" { vec![] } else { vec![EntityId(1)] });
+    }
 }
 
 /// A damaged ship of an explore fleet that the sim sends to repair reaches the yard and is

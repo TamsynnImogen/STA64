@@ -366,13 +366,16 @@ impl SkirmishController {
         for ship in own {
             if enemies.is_empty() {
                 let Some(at) = base else { continue };
-                // Out of the planner for good: no goal, fleet, strike force or distress answer.
+                // Out of the planner for good: no goal, fleet, strike force or distress answer, and
+                // no retreat to repair. It leaves the build totals too, so the seat builds
+                // replacements. A later all-out attack takes it again.
                 self.posture.all_out.insert(ship);
+                self.reserve(view, ship, out);
                 if let Some(goals) = self.goals.as_mut() {
                     goals.untag(ship);
                 }
                 if let Some(fleets) = self.fleets.as_mut() {
-                    fleets.drop_ship(ship);
+                    fleets.leave(ship);
                 }
                 let units = vec![ship];
                 self.issue(view.tick, out, units.clone(), Order::AttackPoint { units, at }, None, None);

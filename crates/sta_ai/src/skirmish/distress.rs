@@ -36,7 +36,7 @@ use super::posture::Difficulty;
 use super::rules::{Planner, has_the_hooks_planner_changes};
 use super::strategic_map::AI_STEP_TICKS;
 use sta_core::{EntityId, TICK_HZ};
-use sta_sim::command::Command;
+use sta_sim::command::{Command, CommandKind};
 use sta_sim::view::{Relation, UnitFlags, UnitView};
 
 /// Width of a distress cell, and half the default answer range (an engine constant; read from
@@ -152,6 +152,24 @@ impl SkirmishController {
         self.scout_draws.get(&ship) == Some(&true)
             || self.posture.sent_all_out(ship)
             || self.fleets.as_ref().is_some_and(|f| f.in_strike_force(ship))
+    }
+
+    /// Whether `ship`, special forces, still counts in the seat's build totals: the engines keep the
+    /// drawn scouts and the strike-force ships in them, and leave out the ships of an all-out attack
+    /// and those a mission flags (read from the executable, static).
+    pub(super) fn reserved_ship_counts(&self, ship: EntityId) -> bool {
+        self.scout_draws.get(&ship) == Some(&true) || self.fleets.as_ref().is_some_and(|f| f.in_strike_force(ship))
+    }
+
+    /// Have the simulation flag `ship` special forces, as the engines do with a ship the seat takes
+    /// out of its planner (Armada II family; read from the executable, static).
+    pub(super) fn reserve(&mut self, view: &WorldView, ship: EntityId, out: &mut Vec<Command>) {
+        if !self.cfg.content.profile().is_armada2() || view.is_special_forces(ship) {
+            return;
+        }
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::Reserve(ship) });
     }
 
     /// The calls of the tick `view` closes and their answers.

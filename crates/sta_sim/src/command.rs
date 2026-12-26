@@ -77,6 +77,12 @@ pub enum CommandKind {
     /// (`threat_peak`), so every peer holds the same one. Only a seat a computer player runs may
     /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 10.
     MapPass,
+    /// A computer player takes one of its craft out of its planner, as the engines do with a craft
+    /// of an all-out attack that sees no enemy, one that joins a strike force and one drawn to
+    /// scout: the craft gets the special-forces flag ([`Edit::SpecialForces`]) until its owner
+    /// changes. Armada II family (read from the executable, static). Only a computer player's own
+    /// craft; in a network game only the host may send it (`sta_net` authorizes). Appended tag 11.
+    Reserve(EntityId),
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1248,6 +1254,12 @@ mod tests {
     fn map_pass_appends_command_tag_10() {
         assert_eq!(postcard::to_allocvec(&CommandKind::MapPass).unwrap(), [10]);
         assert_eq!(CommandKind::MapPass.order(), None);
+    }
+
+    #[test]
+    fn reserve_appends_command_tag_11() {
+        assert_eq!(postcard::to_allocvec(&CommandKind::Reserve(EntityId(3))).unwrap(), [11, 3]);
+        assert_eq!(CommandKind::Reserve(EntityId(3)).order(), None);
     }
 
     #[test]

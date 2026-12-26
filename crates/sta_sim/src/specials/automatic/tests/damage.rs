@@ -183,3 +183,40 @@ fn a_cloaking_craft_needs_the_key_for_a_damage_special() {
         }
     }
 }
+
+/// Special forces cast on their own only while they attack: the engines' attack routine does not ask for the flag,
+/// the others do.
+#[test]
+fn a_special_forces_craft_casts_only_while_it_attacks() {
+    use crate::command::{Command, CommandKind, Order};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for attacks in [false, true] {
+            let (mut sim, db, casters, foe) = scene_with(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Damage, A2Target::Entity,
+                |w| (w.damage, w.energy_cost) = (n(50), n(20)),
+                |user, extra| {
+                    // Only a craft with a regular weapon attacks, and an idle one would pick its enemy itself.
+                    if !attacks {
+                        return;
+                    }
+                    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+                    gun.range = n(360);
+                    extra.push(gun);
+                    user.hardpoints.push(Hardpoint { weapon: DefRef::new("gun"), node: "hp02".into(), arc: None });
+                },
+            );
+            for id in casters {
+                sim.switches.edit(id, |s| s.special_forces = true);
+            }
+            let order = CommandKind::Order(Order::Attack { units: casters.to_vec(), target: foe });
+            let order = [Command { player: PlayerId(0), seq: 1, kind: order }];
+            let special = db.key("automatic").unwrap();
+            let out = sim.step(if attacks { &order } else { &[] });
+            let cast: Vec<EntityId> = out.events.iter().filter_map(|event| match event {
+                SimEvent::Fired { shooter, weapon, .. } if *weapon == special => Some(*shooter),
+                _ => None,
+            }).collect();
+            assert_eq!(cast, if attacks { casters.to_vec() } else { Vec::new() }, "{profile:?}, attacks: {attacks}");
+        }
+    }
+}
