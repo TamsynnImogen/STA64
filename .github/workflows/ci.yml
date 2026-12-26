@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        revision: [da5ca07ee, 75a6c5783, e4c81cb95]
+        revision: [eba3b5f9ee, e98989497, 3a267dbea]
     steps:
       - uses: actions/checkout@v4
         with:
