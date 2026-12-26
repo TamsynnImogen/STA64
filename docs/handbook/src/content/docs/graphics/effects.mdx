@@ -703,7 +703,9 @@ themselves (`Terra1` and `Terra2`), so a modder can paint city lights or lava
 into the alpha channel without shipping another file. Per pixel, the result is
 the lit ground times `1 - alpha`, plus the texture's own colour, unlit, times
 `alpha`. Black alpha is lit as usual, white alpha is fully self-lit, grey is in
-between. It works in Stock and Refit, on the day and the night side.
+between. It works in Stock and Refit, on the day and the night side. The ground
+itself is always opaque: with or without the key, its alpha never makes the
+planet see-through.
 
 - Both ground halves need an alpha channel. A 32-bit TGA or a DXT5 DDS gives
   soft edges; DXT1 alpha is on or off only. A half whose texture has no alpha
