@@ -27,6 +27,7 @@ use crate::map::{Catalogue, PreparedMatch};
 use crate::shared::settings::DeploymentOptions as Options;
 use crate::sim_link::{SimLink, StepSim};
 use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, ToggleChanged, button, disabled_button, font_role, kit_text, toggle};
 use crate::shared::widgets::WidgetState;
 use crate::shared::mounted::Mounted;
@@ -56,10 +57,6 @@ impl Effect {
         }
     }
 }
-
-/// Between the match settings on the briefing card. ASCII on purpose: the card is drawn in the mod's sprite font,
-/// and Fleet Operations' and Roots' fonts hold a picture of a word at the middle dot's code (read from data).
-const SEPARATOR: &str = "  -  ";
 
 /// Presentation-only mount configuration. These are effect identifiers, independent of race IDs.
 #[derive(Clone, Copy)]
@@ -403,7 +400,7 @@ fn start(
             active.fog.label()
         );
         if setup.content.profile() == Profile::Sta1Classic && setup.options.directors_cut {
-            configuration.push_str(&format!("{SEPARATOR}Director’s Cut"));
+            configuration.push_str(&format!("{SEPARATOR}Director's Cut"));
         }
         if sta_sim::setup::GameOptions::warp_offered(&setup.content) && !setup.options.allow_warp {
             configuration.push_str(&format!("{SEPARATOR}Warp disabled"));

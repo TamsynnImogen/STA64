@@ -1125,12 +1125,21 @@ impl Plugin for MenuScenePlugin {
     }
 }
 
+/// The log line for the ships the content lacks, and whether it is a warning: a mod's own scene that names them is
+/// the modder's to fix, the built-in one is made for another game.
+fn missing_line(map: &MenuMap, missing: &[String]) -> Option<(bool, String)> {
+    (!missing.is_empty()).then(|| {
+        let line = format!("menu scene: {} of {} ships left out, the content has no {}", missing.len(), map.ships.len(), missing.join(", "));
+        (*map != MenuMap::builtin(), line)
+    })
+}
+
 /// Build the sim of the map's ships and link it, and start the director.
 fn open(mut commands: Commands, config: Res<MenuSceneConfig>, clock: Res<AnimClock>, mut entities: ResMut<SimEntities>) {
     clear_ships(&mut commands, &mut entities);
     let built = build(&config.map, &config.content, &config.base);
-    if let Some(first) = built.missing.first() {
-        info!("menu scene: {} of {} ships left out (the content has no {first:?}...)", built.missing.len(), config.map.ships.len());
+    if let Some((modders, line)) = missing_line(&config.map, &built.missing) {
+        if modders { warn!("{line}") } else { info!("{line}") }
     }
     commands.insert_resource(ContentRes(config.content.clone()));
     commands.insert_resource(LocalPlayer(None));
@@ -1996,6 +2005,10 @@ mod tests {
         let content = Arc::new(sta_content::fake::db());
         let built = build(&menu, &content, &sta_content::fake::two_bases());
         assert_eq!(built.missing, ["fx_none"]);
+        let (warning, line) = missing_line(&menu, &["fx_none".into(), "fx_gone".into()]).unwrap();
+        assert!(warning && line.contains("fx_none, fx_gone"), "a mod's own scene: {line}");
+        assert!(!missing_line(&MenuMap::builtin(), &built.missing).unwrap().0);
+        assert!(missing_line(&menu, &[]).is_none());
         assert_eq!(built.setup.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), ["fx_cruiser"]);
         assert_eq!(built.slots.iter().map(|s| s.ship).collect::<Vec<_>>(), [1], "the ship keeps its place on the map");
         assert_eq!(built.sim.view().units.len(), 1);

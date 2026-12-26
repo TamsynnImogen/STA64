@@ -144,9 +144,9 @@ impl Env<'_> {
     /// Why this install cannot load a save with this header, judged as a load judges it
     /// ([`header_check`]) without reading the rest of the file (UI-56's list greys these out). `cache`
     /// keeps what was read of each map file, so a list reads and hashes a map once, not once per save.
-    fn header_refusal(&self, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
+    fn header_refusal(&self, file_name: &str, screen: &ScreenData, header: &container::Header, cache: &mut MapCache) -> Option<String> {
         if let Some(e) = header.refusal(None) {
-            return Some(refusal_text(&header.map.path, &e));
+            return Some(refusal_text(&format!("{file_name} (map {}, made by {})", header.map.path, header.build_id), &e));
         }
         if header.kind == GameKind::Mission
             && !self.campaigns.as_deref().is_some_and(|c| c.book.digest() == header.mission.campaign_digest)
@@ -309,7 +309,7 @@ fn read_saves(env: &Env<'_>, screen: Option<&ScreenData>) -> SavesListed {
         .map(|l| match l.outcome {
             Ok(h) => {
                 let refusal = match screen {
-                    Some(screen) => env.header_refusal(screen, &h, &mut maps),
+                    Some(screen) => env.header_refusal(&l.file_name, screen, &h, &mut maps),
                     None => Some(tr("no game content is loaded")),
                 };
                 ListedSave { file_name: l.file_name, path: l.path, header: Some(h), refusal }
