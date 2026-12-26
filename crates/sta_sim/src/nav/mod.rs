@@ -1432,7 +1432,7 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let settled = approach.is_none() && self.watchdog.settled(id, t);
+            let settled = approach.is_none() && self.watchdog.settled(id, t, self.clock);
             let spec_of = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool, settled: bool| sim.unit_nav_spec(
                 u,
                 t,

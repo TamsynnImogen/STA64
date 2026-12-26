@@ -578,6 +578,24 @@ fn places_that_move_through_a_field_are_not_searched_for() {
     assert!(sim.nav.nearest.len() <= 4 * ids.len(), "{} places planned to", sim.nav.nearest.len());
 }
 
+/// The same for a point set anew after each tick, as a miner's or a colony ship's circle sets it: it is
+/// planned to only once it stays.
+#[test]
+fn a_point_set_anew_after_every_tick_is_not_searched_for() {
+    let ring = RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect();
+    let mut sim = sim_with(ring, smooth_content(120));
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    for tick in 0..100 {
+        // Straight behind the one field it lies in: no other is in the way.
+        sim.units.get_mut(ship).unwrap().target = Some(v(tick % 10 - 5, 2250));
+        sim.step(&[]);
+    }
+    assert_eq!(sim.nav.nearest.len(), 0, "places planned to while the point moved");
+    sim.step(&[]);
+    sim.step(&[]);
+    assert_eq!(sim.nav.nearest.len(), 1, "places planned to once it stayed");
+}
+
 /// A ring of fields round the goal with one entrance the ship fits through with little to spare:
 /// it is found wherever it lies against the planner's cells. (Where no cell centre lay in it, the
 /// goal counted as walled in and the ship stopped outside.)

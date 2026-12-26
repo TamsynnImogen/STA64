@@ -391,10 +391,11 @@ impl Watchdog {
         }
     }
 
-    /// Whether `target` is the goal `id` had when the tick began: not a point that moves with another
-    /// craft, as a formation slot or a guard's station does.
-    pub(crate) fn settled(&self, id: EntityId, target: Vec3) -> bool {
-        self.rows.get(id).is_some_and(|r| r.target == target)
+    /// Whether `target` has been the goal of `id` since before this `tick`: not a point that moves with
+    /// another craft or round an object, as a formation slot, a guard's station or a miner's circle does.
+    /// One set after the last tick's flight has a row by now, but a new one.
+    pub(crate) fn settled(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
+        self.rows.get(id).is_some_and(|r| r.target == target && r.born < tick)
     }
 
     /// For how many ticks the order of `id` to `target` has made no progress.
