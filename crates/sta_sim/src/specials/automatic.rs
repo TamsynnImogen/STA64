@@ -475,7 +475,7 @@ impl Sim {
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
         let sight = crate::sensors::compute_memo(
-            &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock,
+            &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds,
         ).shared;
         let mut scheduled = BTreeMap::<PlayerId, (Fixed, Cast)>::new();
         let mut bypassed = Vec::new();

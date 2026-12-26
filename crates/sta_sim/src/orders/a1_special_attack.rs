@@ -244,7 +244,7 @@ impl Sim {
             return Vec::new();
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
         let computer_case = !db.profile().has_fo_hook();
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         held.into_iter().filter_map(|(id, slot, target)| {
@@ -316,7 +316,7 @@ impl Sim {
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         let mut rows = Vec::new();
         for (id, ordered) in latched {

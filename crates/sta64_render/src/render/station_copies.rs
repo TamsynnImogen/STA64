@@ -6,7 +6,7 @@
 //! had then. The copy goes when the station itself is in sight again or when the cell at the copy's place is in sight
 //! (also when the station is gone by then: a station destroyed out of sight leaves its copy until its spot is seen).
 //! In the original one mask decides both what the side sees and whether the copy's place is in sight. In STA64 one rule
-//! does (#2484): the copy's spot is in sight when the sim's own sight test covers it (`render::fog::spot_in_sight`,
+//! does (#2484): the copy's spot is in sight when the sim's own sight test covers it (`render::fog::circle_in_sight`,
 //! the sensor pass's discs on the same view the stations come from), so a station the sim has out of sight has its spot
 //! out of sight too, and the copy stays exactly until the sim would show a station there. A station that leaves the
 //! view while its spot is in sight (destroyed in sight, or out of the view for another reason) leaves no copy; one gone
@@ -34,6 +34,8 @@ pub struct Spot {
     /// The sim's XZ plane, in the sim's own numbers, so the sight test gives the sim's answer.
     pub pos: (Fixed, Fixed),
     pub owner: PlayerId,
+    /// How far from its middle it is seen (`FogGrid::edge_radius`); zero for one its middle decides.
+    pub edge: Fixed,
 }
 
 /// What the memory did in one update: the stations that became copies and the copies that went.
@@ -53,11 +55,12 @@ pub struct StationMemory {
 
 impl StationMemory {
     /// One update. `now`: the stations (and only stations) in the local side's sight now, with their spot;
-    /// `spot_in_sight`: whether a point is in the side's sight now, by the rule that decided `now`.
-    pub fn step(&mut self, now: BTreeMap<EntityId, Spot>, spot_in_sight: impl Fn((Fixed, Fixed)) -> bool) -> Step {
+    /// `circle_in_sight`: whether any part of a circle is in the side's sight now, by the rule that decided `now`. A
+    /// station is lost with its whole circle; its copy goes with the point it stands on.
+    pub fn step(&mut self, now: BTreeMap<EntityId, Spot>, circle_in_sight: impl Fn((Fixed, Fixed), Fixed) -> bool) -> Step {
         let mut step = Step::default();
         for (&id, &spot) in &self.in_sight {
-            if !now.contains_key(&id) && !spot_in_sight(spot.pos) {
+            if !now.contains_key(&id) && !circle_in_sight(spot.pos, spot.edge) {
                 // A station in sight at the last update had no copy (in sight, it dropped any).
                 self.copies.insert(id, spot);
                 step.made.push(id);
@@ -66,7 +69,7 @@ impl StationMemory {
         self.in_sight = now;
         let in_sight = &self.in_sight;
         self.copies.retain(|id, spot| {
-            let keep = !in_sight.contains_key(id) && !spot_in_sight(spot.pos);
+            let keep = !in_sight.contains_key(id) && !circle_in_sight(spot.pos, Fixed::ZERO);
             if !keep {
                 step.dropped.push(*id);
             }
@@ -167,14 +170,14 @@ mod tests {
     }
 
     fn spot(x: f32, owner: PlayerId) -> Spot {
-        Spot { pos: at(x), owner }
+        Spot { pos: at(x), owner, edge: Fixed::ZERO }
     }
 
     fn sight(list: &[(u32, Spot)]) -> BTreeMap<EntityId, Spot> {
         list.iter().map(|&(id, s)| (EntityId(id), s)).collect()
     }
 
-    const NOWHERE: fn((Fixed, Fixed)) -> bool = |_| false;
+    const NOWHERE: fn((Fixed, Fixed), Fixed) -> bool = |_, _| false;
 
     #[test]
     fn a_station_that_leaves_sight_becomes_a_copy_where_it_was_last_seen() {
@@ -202,14 +205,14 @@ mod tests {
         let mut m = StationMemory::default();
         m.step(sight(&[(7, spot(100.0, RED))]), NOWHERE);
         m.step(sight(&[]), NOWHERE);
-        let s = m.step(sight(&[]), |p| p == at(100.0));
+        let s = m.step(sight(&[]), |p, _| p == at(100.0));
         assert_eq!(s.dropped, vec![EntityId(7)]);
         assert_eq!(m.copy(EntityId(7)), None);
         // Another spot in sight does not drop it.
         let mut m = StationMemory::default();
         m.step(sight(&[(7, spot(100.0, RED))]), NOWHERE);
         m.step(sight(&[]), NOWHERE);
-        m.step(sight(&[]), |p| p == at(900.0));
+        m.step(sight(&[]), |p, _| p == at(900.0));
         assert!(m.copy(EntityId(7)).is_some());
     }
 
@@ -232,7 +235,7 @@ mod tests {
         // Gone from the sim: nothing the memory is told changes, the copy stays.
         m.step(sight(&[]), NOWHERE);
         assert!(m.copy(EntityId(7)).is_some());
-        assert_eq!(m.step(sight(&[]), |_| true).dropped, vec![EntityId(7)]);
+        assert_eq!(m.step(sight(&[]), |_, _| true).dropped, vec![EntityId(7)]);
     }
 
     /// Gone from the view with its spot in sight (destroyed in sight): no copy.
@@ -240,8 +243,23 @@ mod tests {
     fn a_station_destroyed_in_sight_leaves_no_copy() {
         let mut m = StationMemory::default();
         m.step(sight(&[(7, spot(100.0, RED))]), NOWHERE);
-        assert_eq!(m.step(sight(&[]), |_| true), Step::default());
+        assert_eq!(m.step(sight(&[]), |_, _| true), Step::default());
         assert_eq!(m.copy(EntityId(7)), None);
+    }
+
+    /// A large station is lost with its whole circle, not with its middle: destroyed while only its edge is in sight it
+    /// leaves no copy, and a copy it left goes with the point it stands on, not with its edge.
+    #[test]
+    fn a_large_station_leaves_a_copy_only_once_its_whole_circle_is_out_of_sight() {
+        let large = Spot { edge: Fixed::from_int(500), ..spot(100.0, RED) };
+        let edge_only = |_: (Fixed, Fixed), r: Fixed| r > Fixed::ZERO;
+        let mut m = StationMemory::default();
+        m.step(sight(&[(7, large)]), NOWHERE);
+        assert_eq!(m.step(sight(&[]), edge_only), Step::default(), "destroyed in sight");
+        m.step(sight(&[(7, large)]), NOWHERE);
+        assert_eq!(m.step(sight(&[]), NOWHERE).made, vec![EntityId(7)]);
+        assert_eq!(m.step(sight(&[]), edge_only), Step::default(), "its edge alone does not drop the copy");
+        assert_eq!(m.step(sight(&[]), |_, _| true).dropped, vec![EntityId(7)]);
     }
 
     /// Left sight and destroyed between two drawn updates: the copy is made from the last in-sight spot.
@@ -273,7 +291,7 @@ mod tests {
     /// never formed). A station just inside the range is shown, and its spot is in sight: a copy there goes.
     #[test]
     fn the_sim_and_the_copy_agree_on_a_spot_just_outside_the_range_in_an_in_sight_cell() {
-        use crate::render::fog::{FogGrid, spot_in_sight};
+        use crate::render::fog::{FogGrid, circle_in_sight};
         use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
         use sta_sim::{Sim, TeamId, Vec3, WorldSource};
         use std::sync::Arc;
@@ -314,24 +332,24 @@ mod tests {
         probe.observe(&view, PlayerId(0), Some(&db));
         let pos = |id| view.unit(id).map(|u| (u.pos.x, u.pos.z)).unwrap();
         let seen = |id| view.visible_to(PlayerId(0)).iter().any(|u| u.id == id);
-        let in_sight = |p: (Fixed, Fixed)| spot_in_sight(&view, PlayerId(0), Some(&db), p.0, p.1);
+        let in_sight = |p: (Fixed, Fixed), r: Fixed| circle_in_sight(&view, PlayerId(0), Some(&db), p.0, p.1, r);
 
         assert!(!seen(outside), "the sim does not show the station past the range");
         assert!(probe.cell_visible_for_test(out_x, out_z), "its cell is drawn in sight");
-        assert!(!in_sight(pos(outside)), "its spot is out of sight by the one rule");
+        assert!(!in_sight(pos(outside), Fixed::ZERO), "its spot is out of sight by the one rule");
         assert!(!probe.visible_at(out_x, out_z), "and by the grid's point test");
-        assert!(seen(inside) && in_sight(pos(inside)), "a station inside the range is shown and its spot in sight");
+        assert!(seen(inside) && in_sight(pos(inside), Fixed::ZERO), "a station inside the range is shown and its spot in sight");
 
         // Both were in sight at the last update; now the outside one is not. It becomes a copy and stays.
         let mut m = StationMemory::default();
-        m.step(sight(&[(1, Spot { pos: pos(outside), owner: RED }), (2, Spot { pos: pos(inside), owner: RED })]), NOWHERE);
-        let now = sight(&[(2, Spot { pos: pos(inside), owner: RED })]);
+        m.step(sight(&[(1, Spot { pos: pos(outside), owner: RED, edge: Fixed::ZERO }), (2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]), NOWHERE);
+        let now = sight(&[(2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]);
         assert_eq!(m.step(now.clone(), in_sight).made, vec![EntityId(1)]);
         assert_eq!(m.step(now.clone(), in_sight), Step::default(), "kept while the sim has its spot out of sight");
         assert!(m.copy(EntityId(1)).is_some());
         // A copy at the inside station's spot (it left the view, say) goes: the sim has that spot in sight.
         let mut m = StationMemory::default();
-        m.step(sight(&[(2, Spot { pos: pos(inside), owner: RED })]), NOWHERE);
+        m.step(sight(&[(2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]), NOWHERE);
         m.step(sight(&[]), NOWHERE);
         assert_eq!(m.step(sight(&[]), in_sight).dropped, vec![EntityId(2)]);
     }

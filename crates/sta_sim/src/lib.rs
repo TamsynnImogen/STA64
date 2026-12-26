@@ -1459,7 +1459,7 @@ impl Sim {
         }
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
-        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock);
+        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
         if self.content.as_deref().is_some_and(economy::picks_in_step) {
             self.economy.record_seen(&sight.shared, &self.units);
@@ -1499,7 +1499,7 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
-        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock);
+        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         self.build_view_with(sight, map)
     }
 
