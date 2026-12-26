@@ -256,7 +256,7 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
         for _ in 0..ticks {
             tick += 1;
-            if w.progress(id, target, Fixed::from_int(way), Fixed::from_int(100), tick) {
+            if w.progress(id, target, i64::from(way), Fixed::from_int(100), tick) {
                 w.replan(id, tick, None);
                 return true;
             }
@@ -551,6 +551,48 @@ fn a_ship_a_nebula_holds_still_is_never_ended() {
     assert!(p.z < Fixed::from_int(100), "the nebula did not hold the ship: {p:?}");
     assert_eq!(abandoned(&events), 0);
     assert!(sim.unit(ship).unwrap().target.is_some());
+}
+
+/// A ship on its way to a clear place ringed by harmful nebulae: crossing the ring costs billions of units.
+fn to_a_place_ringed_by_harmful_nebulae() -> (Sim, EntityId) {
+    let text = "classLabel = \"nebula_obj\"\nunitName = \"fx_burn\"\ndamageValue = 0.0001\n".to_owned();
+    let stems = ["fx_burn".to_owned()];
+    let (neb_db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone())).unwrap();
+    let nebula = |x, z| Region { kind: RegionKind::Nebula, odf: "fx_burn".into(), shape: RegionShape::Sphere { centre: v(x, z), radius: Fixed::from_int(1500) } };
+    let ring = [(3000, 0), (2100, 2100), (0, 3000), (-2100, 2100), (-3000, 0), (-2100, -2100), (0, -3000), (2100, -2100)].map(|(x, z)| nebula(x, z));
+    let mut sim = sim_with(ring.to_vec(), fake_content(vec![neb_db.units().next().unwrap().clone()]));
+    let ship = put(&mut sim, v(0, -14_000));
+    go(&mut sim, &[ship], v(0, 0), None);
+    (sim, ship)
+}
+
+/// Counted in [`Fixed`], such a way read as the end of the range until the ship had nearly arrived: no
+/// progress, so it replanned and its order ended on the way.
+#[test]
+fn a_long_way_through_a_harmful_nebula_is_progress() {
+    let (mut sim, ship) = to_a_place_ringed_by_harmful_nebulae();
+    let mut far = 0;
+    for _ in 0..2 * REPLAN {
+        sim.step(&[]);
+        let row = sim.watchdog.row(ship).expect("under way");
+        far = far.max(if row.best == UNSET { 0 } else { row.best });
+        assert_eq!(row.replans, 0, "tick {}: at {:?}", sim.clock, sim.unit(ship).unwrap().pos);
+    }
+    assert!(far > 1 << 31, "the way costs only {far}, which a Fixed holds");
+}
+
+/// One that does not get on before such a way is noticed all the same.
+#[test]
+fn a_ship_held_up_before_a_harmful_nebula_replans_and_then_ends() {
+    let (mut sim, ship) = to_a_place_ringed_by_harmful_nebulae();
+    let mut events = Vec::new();
+    let mut replans = 0;
+    for _ in 0..REPLAN + GIVE_UP + 10 {
+        events.extend(sim.step(&[]).events);
+        replans = replans.max(sim.watchdog.row(ship).map_or(0, |r| r.replans));
+        sim.unit_mut(ship).unwrap().pos = v(0, -14_000);
+    }
+    assert_eq!((replans, abandoned(&events)), (1, 1));
 }
 
 /// The path debug overlay's give-up time is the one the watch ends a replanned order at: the
@@ -859,7 +901,7 @@ fn an_own_pick_stays_watched_when_only_its_way_point_times_out() {
         assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: in reach");
         let target = v(900, 0);
         sim.units.get_mut(ship).unwrap().target = Some(target);
-        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
+        let row = Row { target, best: 0, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
         sim.watchdog.rows.insert(ship, row);
         let events = sim.step(&[]).events;
         assert_eq!(abandoned(&events), 1, "{profile:?}: the way point timed out");
@@ -923,7 +965,7 @@ fn a_goal_pushed_off_the_map_and_put_back_does_not_restart_the_watch() {
 fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
     let mut watch = Watchdog::default();
     let id = EntityId(1);
-    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
+    let old = Row { target: v(0, 100), best: 0, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
     watch.rows.insert(id, old);
     watch.goal_displaced(id, v(0, 900), v(0, 1000));
     assert_eq!(watch.row(id), Some(old), "the displaced goal is another order's");
@@ -937,7 +979,7 @@ fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
 fn only_the_wait_for_the_first_look_stops_the_clock() {
     let mut watch = Watchdog::default();
     let (id, goal) = (EntityId(1), v(0, 1000));
-    watch.rows.insert(id, Row { target: goal, best: Fixed::ZERO, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
+    watch.rows.insert(id, Row { target: goal, best: 0, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
     watch.note_look(id, goal, 50, Looked::Waits);
     assert_eq!(watch.row(id).unwrap().since, 50);
     watch.note_look(id, goal, 60, Looked::Failed);
