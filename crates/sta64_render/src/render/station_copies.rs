@@ -108,7 +108,7 @@ pub struct StationCopy(pub EntityId);
 /// Whether a profile keeps last-seen copies of stations: every game's (read from the executables, static), not the
 /// Native profile's.
 pub fn profile_keeps_copies(profile: sta_content::Profile) -> bool {
-    !matches!(profile, sta_content::Profile::Native)
+    profile.is_original_game()
 }
 
 /// The light of a copy: the game's ghost lighting material where the hull shader draws it (the Stock look, with a
