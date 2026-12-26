@@ -6,7 +6,7 @@ use bevy::asset::AssetPlugin;
 use sta_assets::a2fmt::{Matrix34, spr::SpriteTable};
 use sta_assets::model::{Group, LightingMaterial, Maps, Mesh as ModelMesh, Node, NodeKind, SourceFormat};
 use sta_content::{Profile, RaceRepair, Rules};
-use sta_sim::{Fixed, SimVec3, UnitView};
+use sta_sim::{Fixed, UnitView, Vec3 as SimVec3};
 
 const ID: EntityId = EntityId(1);
 const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
@@ -210,16 +210,16 @@ fn the_race_moves_the_crew_steps() {
     const RACES: [(&str, f64); 3] = [("low", 0.4), ("high", 0.7), ("zero", 0.0)];
     let bench = |race: &str| Bench::new(Profile::Sta2Classic, race, &RACES, with_crew(5, true));
     let mut low = bench("low");
-    assert_eq!(low.parts(41.0), []);
+    assert_eq!(low.parts(41.0), [0usize; 0]);
     assert_eq!(low.parts(39.0), [1]);
     assert_eq!(low.parts(33.0), [1]);
     assert_eq!(low.parts(31.0), [1, 2]);
     let mut high = bench("high");
-    assert_eq!(high.parts(71.0), []);
+    assert_eq!(high.parts(71.0), [0usize; 0]);
     assert_eq!(high.parts(69.0), [1]);
     assert_eq!(high.parts(7.0), [1, 2, 3, 4, 5]);
     let mut zero = bench("zero");
-    assert_eq!(zero.parts(1.0), []);
+    assert_eq!(zero.parts(1.0), [0usize; 0]);
     assert_eq!(zero.parts(0.0), [1, 2, 3, 4, 5], "all at once when the crew is gone");
     let mut taken = bench("low");
     taken.show_as(Some([60.0, 100.0]), |view| view.attrs.races = vec![(ID, "high".into())]);

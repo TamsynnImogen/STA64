@@ -467,6 +467,36 @@ mod tests {
         assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
     }
 
+    /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and
+    /// what hangs below parts side by side after all of them, that of the first in the file first.
+    #[test]
+    fn crew_parts_count_from_the_last_of_a_list_and_down_a_chain() {
+        let model = |nodes: &[(&str, Option<usize>)]| {
+            let mut out: Vec<Node> = nodes
+                .iter()
+                .map(|&(name, parent)| Node { name: name.into(), parent, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Null })
+                .collect();
+            for (i, &(_, parent)) in nodes.iter().enumerate() {
+                if let Some(p) = parent {
+                    out[p].children.push(i);
+                }
+            }
+            Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes: out, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None }
+        };
+        let names = |m: &Model, parts: Vec<usize>| parts.into_iter().map(|n| m.nodes[n].name.clone()).collect::<Vec<_>>().join(" ");
+        let flat = model(&[("Crew", None), ("a", Some(0)), ("b", Some(0)), ("c", Some(0))]);
+        assert_eq!(names(&flat, flat.crew_parts()), "c b a");
+        assert_eq!(flat.crew_depths(), [(1, 1), (2, 1), (3, 1)]);
+        let chain = model(&[("crew", None), ("a", Some(0)), ("b", Some(1)), ("c", Some(2))]);
+        assert_eq!(names(&chain, chain.crew_parts()), "a b c");
+        assert_eq!(chain.crew_depths(), [(1, 1), (2, 2), (3, 3)]);
+        let mixed = model(&[("crew", None), ("a", Some(0)), ("a1", Some(1)), ("a2", Some(1)), ("a11", Some(2)), ("b", Some(0)), ("b1", Some(5)), ("other", None)]);
+        assert_eq!(names(&mixed, mixed.crew_parts()), "b a a2 a1 a11 b1");
+        assert!(model(&[("root", None)]).crew_parts().is_empty());
+        let gltf = Model { format: SourceFormat::Gltf, ..flat };
+        assert_eq!((gltf.crew_node(), gltf.lights_node()), (None, None));
+    }
+
     fn glow_model(format: SourceFormat, flags: u32, lit: &[bool]) -> (Model, Mesh) {
         let mat = |i: usize, self_illuminating| LightingMaterial {
             name: format!("m{i}"), ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2, self_illuminating,
