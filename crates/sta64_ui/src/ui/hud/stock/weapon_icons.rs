@@ -171,7 +171,7 @@ pub(super) fn spawn(
         // The native icon names this ordered fallback (read from the executable, static).
         image.names.push("systemicon_default".to_owned());
         let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-        let mut tooltip = Tooltip::new(crate::shared::i18n::tooltip_key(tip));
+        let mut tooltip = Tooltip::new(crate::shared::i18n::tooltip_key(tip)).stock_class_details();
         // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
         if let Some(verbose) = weapon.raw.str("verboseTooltip") {
             tooltip = tooltip.verbose(crate::shared::i18n::tooltip_key(verbose));
@@ -360,6 +360,41 @@ mod tests {
         let tips = spawned_icons(&weapons.build().unwrap());
         assert_eq!(tips.len(), 1);
         assert_eq!(tips[0].verbose, None, "`verbose` belongs to command definitions; a weapon has no verbose text without `verboseTooltip`");
+    }
+
+    #[test]
+    fn a_positioned_weapon_keeps_its_localised_name_when_its_inherited_description_appears() {
+        use crate::ui::notices::TipDelays;
+
+        let db = cruiser_content(sta_content::Profile::Fo4, "weapon1 = fx_beam\nweapon1IconPos = 40 60\n");
+        let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for weapon in db.weapons() {
+            let mut weapon = weapon.clone();
+            if weapon.odf == "fx_beam" {
+                let raw = sta_odf::resolve("child", &mut |name| match name {
+                    "child.odf" => Some("#include \"parent.odf\"\ntooltip = WEAPON_NAME\n".to_owned()),
+                    "parent.odf" => Some("verboseTooltip = WEAPON_DETAILS\n".to_owned()),
+                    _ => None,
+                }).unwrap();
+                weapon.raw = std::sync::Arc::new(raw);
+            }
+            builder = builder.weapon(weapon);
+        }
+        for unit in db.units() {
+            builder = builder.unit(unit.clone());
+        }
+        let tips = spawned_icons(&builder.build().unwrap());
+        let [tip] = tips.as_slice() else { panic!("expected the mounted weapon's tooltip") };
+        let delays = TipDelays { short: 0.5, verbose: 2.0 };
+        let look = |key: &str| match key {
+            "WEAPON_NAME" => "Test lance",
+            "WEAPON_DETAILS" => "A focused beam",
+            "GUI_CP_TOOLTIP_SEPARATE" => "!",
+            other => other,
+        }.to_owned();
+        assert_eq!(tip.stock_text_at(0.1, &delays, &look), None);
+        assert_eq!(tip.stock_text_at(0.7, &delays, &look).as_deref(), Some("Test lance"));
+        assert_eq!(tip.stock_text_at(2.1, &delays, &look).as_deref(), Some("Test lance!\nA focused beam"));
     }
 
     #[test]
