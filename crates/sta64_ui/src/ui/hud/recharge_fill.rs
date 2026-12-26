@@ -246,11 +246,11 @@ mod tests {
             assert!(left > 0 && left < delay, "slot {slot} fired and is recharging: {left}/{delay}");
             assert_eq!(special_fill(&feed, button), Some(1.0 - left as f32 / delay as f32));
         }
-        feed.selected.insert(idle);
+        feed.selected = vec![active, idle];
         assert_eq!(special_fill(&feed, 1), None);
-        feed.selected.remove(&active);
+        feed.selected = vec![idle];
         assert_eq!(special_fill(&feed, 2), None);
-        feed.selected = [active].into_iter().collect();
+        feed.selected = vec![active];
         for _ in 0..16 { sim.step(&[]); }
         feed.view = sim.view();
         assert_eq!(special_fill(&feed, 1), None);
