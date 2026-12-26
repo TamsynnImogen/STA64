@@ -651,6 +651,12 @@ impl Production {
         self.deploys.get(rig).is_some()
     }
 
+    /// Where `id` is on its way to turn into a station.
+    pub(crate) fn evolution_site(&self, db: &ContentDb, units: &Entities, id: EntityId) -> Option<Vec3> {
+        let deploy = self.deploys.get(id)?;
+        db.unit(units.get(id)?.def).is_some_and(sta_content::UnitDef::is_evolver).then_some(deploy.at)
+    }
+
     /// Derived from the existing persisted weld records: no separate lock state.
     pub fn is_welding(&self, rig: EntityId) -> bool {
         self.welds.iter().any(|(_, weld)| weld.builder == rig)
@@ -1468,3 +1474,5 @@ mod officer_tests;
 
 #[cfg(test)]
 mod orbit_tests;
+#[cfg(test)]
+mod evolution_site_tests;

@@ -623,13 +623,23 @@ impl Sim {
         // A zero on either craft excludes the pair (Armada II, static).
         // Only filter the pair grid. Solids still use the complete body list.
         let db = self.content.as_deref().expect("smooth flight requires content");
-        let full: Vec<Body> = bodies
+        let mut full: Vec<Body> = bodies
             .iter()
             .filter_map(|b| {
                 let def = db.unit(self.units.get(b.id)?.def)?;
                 (!def.skip_craft_separation).then_some(Body { radius: def.radius, ..*b })
             })
             .collect();
+        // STA64's own: a craft that turns into its station has to come to the middle of the site, and a site is free
+        // by the class radius while the full circles hold craft apart: near it nobody holds it off, or it would hang
+        // before its site for good.
+        let widest = full.iter().map(|b| b.radius).max().unwrap_or(Fixed::ZERO);
+        full.retain(|b| {
+            self.production.evolution_site(db, &self.units, b.id).is_none_or(|site| {
+                let (dx, dz, reach) = (site.x - b.pos.x, site.z - b.pos.z, b.radius + widest);
+                dx.abs() > reach || dz.abs() > reach || dx * dx + dz * dz > reach * reach
+            })
+        });
         // One held in place stands, whatever its engines do: the craft it presses on share the push.
         let speed = |id: EntityId| self.units.get(id).filter(|u| !self.held_in_place(u)).map_or(Fixed::ZERO, |u| u.speed);
         let shifts3 = separate_3d(&Grid::build(&full, CELL_LOG2), &speed, vertical_bias());
@@ -647,6 +657,8 @@ impl Sim {
     pub(crate) fn separate_units(&mut self) {
         let Some(profile) = self.content.as_ref().map(|db| db.profile()) else { return };
         self.clear_stations_by_height();
+        // A craft that turns into its station stays on its site, as a builder does beside its own.
+        let turning: Vec<EntityId> = self.content.as_deref().map_or(Vec::new(), |db| self.production.stationary_evolvers(db, &self.units).collect());
         let bodies: Vec<Body> = self
             .units
             .iter()
@@ -658,7 +670,7 @@ impl Sim {
                 pos: u.pos,
                 radius: self.body_radius(u.def),
                 // A paused craft is not moved out of anybody's way: the others give way to it.
-                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
+                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !turning.contains(&u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();
