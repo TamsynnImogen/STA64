@@ -735,6 +735,44 @@ fn a_node_is_mined_by_its_class_radius_from_every_side() {
     }
 }
 
+/// The tight case of the Armada II family: the class radius lies below the hull circle on both sides, and the freighter
+/// is large and comes to rest far from its point. It still starts to mine from every side, also with ships parked on
+/// the edge of its reach, one of them in its way.
+#[test]
+fn a_large_freighter_with_a_small_class_radius_still_reaches_its_node() {
+    use sta_content::Profile;
+    const HULL: i32 = 60;
+    const CLASS: i32 = 40;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut builder = orbit_builder(Some(profile), 200, Some(140));
+        let db = builder.clone().build().unwrap();
+        for (odf, name) in [("fx_moon", "fx_node"), ("fx_orbiter", "fx_large")] {
+            let mut def = db.units().find(|u| u.odf == odf).unwrap().clone();
+            (def.odf, def.radius, def.build_radius) = (name.into(), Fixed::from_int(HULL), Fixed::from_int(CLASS));
+            builder = builder.unit(def);
+        }
+        let reach = 200 - 15 + 2 * CLASS;
+        for (parked, (x, z)) in [false, true].into_iter().flat_map(|p| SIDES.map(|side| (p, side))) {
+            let mut sim = orbit_content(builder.clone());
+            spawn(&mut sim, "fx_station", PlayerId(0), v(2500 * -x, 2500 * -z));
+            let node = spawn(&mut sim, "fx_node", NEUTRAL, v(0, 0));
+            if parked {
+                for (x, z) in SIDES {
+                    let at = if x * z == 0 { reach } else { reach * 7 / 10 };
+                    spawn(&mut sim, "fx_orbiter", PlayerId(0), v(at * x, at * z));
+                }
+            }
+            let miner = spawn(&mut sim, "fx_large", PlayerId(0), v(900 * x, 900 * z));
+            assert!(mine(&mut sim, 0, miner, node));
+            let started = (0..3000).any(|_| {
+                sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Mining, .. } if *id == miner))
+            });
+            let at = flat(&sim, miner, sim.unit(node).unwrap().pos).0;
+            assert!(started && at <= reach as f32, "{profile:?}, ships parked {parked}, from ({x}, {z}): at {at}, reach {reach}");
+        }
+    }
+}
+
 /// What stands at the dock, and which freighters come to it, in [`trips_under_a_yard`].
 #[derive(Debug, Clone, Copy)]
 struct Yard {

@@ -36,8 +36,8 @@
 //!   static; the engine tests `resourcesCanHandle` where STA64 tests a hold above zero).
 //!   Typed Background planets reject mining; typed Producer planets need an
 //!   explicit resource slot.
-//! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the surface gap
-//!   to the node is under the beam's `range - 15`, then circles the node while it mines: it steers
+//! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the gap
+//!   between its class radius and the node's is under the beam's `range - 15`, then circles the node while it mines: it steers
 //!   at the point 30 degrees ahead on the circle of radius `range` (the original's
 //!   `ANCHOR_PURSUIT_POINT_ANGLE`, read from the executable, static), on its own height layer
 //!   (`id & 15`); the harvest numbers are unchanged. Any other freighter, and a station, count as
