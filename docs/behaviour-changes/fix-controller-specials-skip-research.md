@@ -1,4 +1,4 @@
-# PR #0: Unowned scavengers and missile craft use their weapon without research
+# PR #2849: Unowned scavengers and missile craft use their weapon without research
 
 Evidence grade: read from the executables and the hooks, static; which trees leave a weapon out is read from data. Armada I and Native are unchanged.
 
