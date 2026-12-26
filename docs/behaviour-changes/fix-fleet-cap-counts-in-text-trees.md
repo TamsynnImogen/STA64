@@ -1,4 +1,4 @@
-# PR #0: A build in progress fills a fleet cap in the build menu and for AI players
+# PR #2851: A build in progress fills a fleet cap in the build menu and for AI players
 
 | key / rule | profiles | before (STA64) | after | why |
 | --- | --- | --- | --- | --- |
