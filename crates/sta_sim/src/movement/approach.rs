@@ -155,12 +155,70 @@ pub(super) fn cloverleaf_aim(
     let radial = (ship.pos.x - centre.x, ship.pos.z - centre.z);
     let radial = if radial == (Fixed::ZERO, Fixed::ZERO) { (-ship.heading.0, -ship.heading.1) } else { crate::world::unit_heading(radial) };
     let (x, z) = crate::kinematics::rotate_by(radial, angle);
-    let mut aim = Vec3 { x: centre.x + x * radius, z: centre.z + z * radius, y: ship.pos.y };
-    if let Some((lo, hi)) = bounds {
-        aim.x = aim.x.clamp(lo.x, hi.x);
-        aim.z = aim.z.clamp(lo.z, hi.z);
+    Vec3 { x: centre.x + x * radius, z: centre.z + z * radius, y: ship.pos.y }
+}
+
+/// How many points of a curve ([`circle_point`], [`open_point`]) are tried: more than one round of every pattern.
+const CURVE_POINTS: usize = 24;
+
+/// The aim point of a circle flown as `aim` gives it, one way round or (`true`) the other, kept off
+/// what the craft cannot reach. A circle with every point open is flown the engines' way round. Of any
+/// other the craft flies the open part to and fro: on the way it is heading, and back where the next
+/// point is not open. STA64's own rule, as [`open_point`]; past the closed part the way would lead
+/// through the target.
+fn circle_point(ship: &Entity, aim: impl Fn(&Entity, bool) -> Vec3, free: impl Fn(Vec3) -> Vec3) -> Vec3 {
+    let open = |point: Vec3| free(point) == point;
+    let mut round = ship.clone();
+    let whole = (0..CURVE_POINTS).all(|_| {
+        round.pos = aim(&round, false);
+        open(round.pos)
+    });
+    let ways = [aim(ship, false), aim(ship, true)];
+    if whole {
+        return ways[0];
     }
-    aim
+    let toward = |p: Vec3| ship.heading.0 * (p.x - ship.pos.x) + ship.heading.1 * (p.z - ship.pos.z);
+    let back = toward(ways[1]) > toward(ways[0]);
+    let ways = if back { [ways[1], ways[0]] } else { ways };
+    ways.into_iter().find(|&point| open(point)).unwrap_or_else(|| open_point(ship, |at| aim(at, false), free))
+}
+
+/// The aim point of a cloverleaf, `aim` ahead of a craft, kept off what the craft cannot reach: a
+/// point is open where `free`, the nearest place the craft can reach, leaves it. When the point ahead
+/// is not, the next point the pattern leads to from there that is open, and no nearer to the craft than
+/// the point ahead, takes its place, else the farthest open one. With none open (a pattern inside the
+/// station it is flown round) the craft flies along the edge: the point ahead moved to the nearest free
+/// place. STA64's own rule; the engines only pull the point back to the map's edge and let ships slide
+/// over stations (read from the executables, static). A craft that reaches the edge there, or that of
+/// the solid, has the point beside itself from then on and would stand.
+fn open_point(ship: &Entity, aim: impl Fn(&Entity) -> Vec3, free: impl Fn(Vec3) -> Vec3) -> Vec3 {
+    use crate::combat::ordnance_motion::{difference, length};
+    let first = aim(ship);
+    if free(first) == first {
+        return first;
+    }
+    let step = length(difference(first, ship.pos));
+    let mut ahead = ship.clone();
+    let mut point = first;
+    let mut farthest: Option<(Fixed, Vec3)> = None;
+    for _ in 1..CURVE_POINTS {
+        let way = (point.x - ahead.pos.x, point.z - ahead.pos.z);
+        if way != (Fixed::ZERO, Fixed::ZERO) {
+            ahead.heading = crate::world::unit_heading(way);
+        }
+        ahead.pos = point;
+        point = aim(&ahead);
+        if free(point) == point {
+            let way = length(difference(point, ship.pos));
+            if way >= step {
+                return point;
+            }
+            if farthest.is_none_or(|(most, _)| way > most) {
+                farthest = Some((way, point));
+            }
+        }
+    }
+    farthest.map_or_else(|| free(first), |(_, point)| point)
 }
 
 /// What a craft's weapons give its attack patterns (the Armada II family, read from the
@@ -212,6 +270,25 @@ pub(crate) struct FlyByRun {
     pub(crate) target: EntityId,
     pub(crate) anchor: Vec3,
     pub(crate) side: bool,
+    /// Where the craft was at the last update.
+    pub(crate) last: Vec3,
+}
+
+impl FlyByRun {
+    /// This run at the next update, with the craft at `own`; or the next run from there, when the craft
+    /// flew part of this one and now stands: the flight model took its aim for the end of an order, or
+    /// something (the map's edge, a station, its target) holds it off the aim, at whatever speed it
+    /// pushes. Slower than one unit a second counts as standing. STA64's own rule; the engines end a run
+    /// only near its aim ([`flyby_threshold`]).
+    pub(super) fn after_a_stand(self, own: Vec3) -> FlyByRun {
+        use crate::combat::ordnance_motion::{difference, length};
+        let stands = length(difference(own, self.last)) < Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
+        if stands && length(difference(own, self.anchor)) > flyby_threshold() {
+            FlyByRun { anchor: own, side: !self.side, last: own, ..self }
+        } else {
+            FlyByRun { last: own, ..self }
+        }
+    }
 }
 
 /// The Armada II family's fly-by aim (read from the executable, static; the same routine in
@@ -761,6 +838,9 @@ impl Sim {
                 h.fixed(run.anchor.y);
                 h.fixed(run.anchor.z);
                 h.u64(u64::from(run.side));
+                h.fixed(run.last.x);
+                h.fixed(run.last.y);
+                h.fixed(run.last.z);
             }
         }
     }
@@ -808,6 +888,8 @@ impl Sim {
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let min_warp = db.rules().approach().min_move_warp_distance;
         let mut plans = Vec::new();
+        // The solids of this tick, asked for the first craft that flies a circle or cloverleaf.
+        let mut solids: Option<Vec<crate::avoid::Obstacle>> = None;
         let attacks = self.weapons.attacks();
         self.a1_maneuvers.retain_attacks(|id| self.weapons.attack_of(id));
         // A fly-by run lasts as long as its craft's attack (a new attack starts a new run).
@@ -1015,22 +1097,38 @@ impl Sim {
                     // Every Armada II engine flies the same three patterns (read from the
                     // executables, static); Native keeps STA64's own steering.
                     let a2 = db.profile().is_armada2();
+                    // Circle and cloverleaf keep the aim point ahead of the craft: it is steered
+                    // at with combat speed and never arrived at, however near it lies (read from the
+                    // executables, static).
+                    plan.curve = a2 && mode != AttackMode::FlyBy;
                     let reach = pattern_reach(&db, def);
                     if !(a2 && mode == AttackMode::FlyBy) {
                         self.flyby_runs.remove(id);
                     }
+                    if plan.curve && solids.is_none() {
+                        solids = Some(self.obstacles());
+                    }
+                    let body = self.body_radius(u.def);
+                    // The volume crafts are held in can end short of the map's bounds.
+                    let limits = self.confinement.active_volume(u).map(|v| v.comparison_limits()).or(self.bounds);
+                    let free = |p: Vec3| {
+                        let solids = solids.iter().flatten().filter(|o| o.bars_goals_of(id, None));
+                        keep_on_map(crate::avoid::out_of_solids(solids, p, body), limits)
+                    };
                     Some(match mode {
-                        AttackMode::Cloverleaf if a2 => {
-                            cloverleaf_aim(u, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                        AttackMode::Cloverleaf if a2 => open_point(u, |at| {
+                            cloverleaf_aim(at, t_at, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                        }, free),
+                        AttackMode::Circle if a2 => {
+                            let angle = db.rules().pattern_pursuit_angle();
+                            circle_point(u, |at, back| {
+                                circle_aim(at, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), if back { -angle } else { angle })
+                            }, free)
                         }
-                        AttackMode::Circle if a2 => keep_on_map(
-                            circle_aim(u, t_at, r_t, reach, db.rules().dogfight_radius_modifier(), db.rules().pattern_pursuit_angle()),
-                            self.bounds,
-                        ),
                         AttackMode::FlyBy if a2 => {
                             let mut run = match self.flyby_runs.get(id) {
-                                Some(run) if run.target == tid => *run,
-                                _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2) },
+                                Some(run) if run.target == tid => run.after_a_stand(u.pos),
+                                _ => FlyByRun { target: tid, anchor: u.pos, side: !self.rng.next_u64().is_multiple_of(2), last: u.pos },
                             };
                             let aim = flyby_aim(&mut run, u.pos, t_at, flyby_radius(reach, r_t, r_own), reach.regular);
                             self.flyby_runs.insert(id, run);

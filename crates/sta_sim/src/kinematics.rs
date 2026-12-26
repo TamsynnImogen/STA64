@@ -188,7 +188,8 @@ pub struct Leg<'a> {
     pub impulse: Option<Fixed>,
     /// Pursue the target: the chase point moves at the speed limit, so the craft neither brakes
     /// onto the target nor arrives at it (the missile controller's ram,
-    /// `orders::missile_detonator`). Smooth model only.
+    /// `orders::missile_detonator`; the circle and cloverleaf attack patterns,
+    /// `movement::approach`). Smooth and Borg flight.
     pub pursue: bool,
     /// Armada II family combat height band `(floor, ceiling)` of the match's map depth (#2258,
     /// `Sim::combat_band`):
@@ -357,6 +358,9 @@ pub(crate) struct Plan {
     pub dogfight: Option<Dogfight>,
     /// Hold the speed limit onto the target with no arrival braking ([`Leg::pursue`]).
     pub pursue: bool,
+    /// Fly an attack pattern's curve: pursue its aim point like [`Plan::pursue`], but within the
+    /// combat height band ([`Leg::combat_band`]), which the missile controller's ram leaves.
+    pub curve: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -576,7 +580,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
     let impulse = u.stats.max_speed;
     u.stats.max_speed = cap;
     let combat_band = if plan.pursue { None } else { leg.combat_band };
-    step(model, u, Leg { pursue: plan.pursue, combat_band, ..leg });
+    step(model, u, Leg { pursue: plan.pursue || plan.curve, combat_band, ..leg });
     u.stats.max_speed = impulse;
 }
 
@@ -1413,9 +1417,9 @@ mod smooth {
         };
         let by_distance = close || dot > cone();
         let (ds, v) = if leg.pursue {
-            // The ram asks for its impulse speed straight, whatever its heading: no braking rule
-            // and no slowing by distance (read from the executables, static; the Fleet
-            // Operations hooks replace no part of it).
+            // The ram asks for its impulse speed straight, an attack pattern's curve for combat
+            // speed, whatever its heading: no braking rule and no slowing by distance (read from
+            // the executables, static; the Fleet Operations hooks replace no part of it).
             vc(u.speed, st.max_speed, lim.accel, dt)
         } else if by_distance {
             let fcd = st.forward_control_distance;
