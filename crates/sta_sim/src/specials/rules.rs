@@ -109,7 +109,7 @@ pub(crate) fn a_commanded_special_asks_research(profile: Profile) -> bool {
     match profile {
         // Ours, not chosen.
         Profile::Native => true,
-        // Not compared.
+        // Its executable is not read for this.
         Profile::Sta1Classic => true,
         // Read from the executables and the hooks, static.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,

@@ -823,7 +823,18 @@ impl Specials {
 }
 
 impl Sim {
+    /// Whether `weapon` may be used now: researched, and ready ([`Sim::a1_weapon_ready`]).
     fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        self.a1_kind_researched(db, caster, weapon) && self.a1_weapon_ready(db, caster, def, weapon, data, slot)
+    }
+
+    fn a1_kind_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef) -> bool {
+        self.specials.assimilated(caster.id).any(|key| key == weapon.key)
+            || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon)
+    }
+
+    /// Whether `weapon` may fire now, its research aside.
+    fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
         let dip = Diplomacy::new(&self.players, &self.relations);
         let trigger = if super::rules::special_gate(db.profile()).one_trigger {
@@ -837,8 +848,6 @@ impl Sim {
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
-            && (self.specials.assimilated(id).any(|key| key == weapon.key)
-                || researched_in_world(db, &self.units, dip, caster, weapon))
             && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
     }
 
@@ -870,6 +879,26 @@ impl Sim {
         target: Target,
         reach: Reach,
     ) -> Option<bool> {
+        self.use_a1_special(db, player, id, slot, target, reach, true)
+    }
+
+    /// [`Self::order_a1_special`] for a special a mission script commands ([`Sim::commanded_a2_special`]).
+    pub(crate) fn commanded_a1_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let asks = super::rules::a_commanded_special_asks_research(db.profile());
+        self.use_a1_special(db, player, id, slot, target, Reach::Range, asks)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn use_a1_special(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        reach: Reach,
+        asks_research: bool,
+    ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
         let (mount, w, data) = special(db, def, slot, self.specials.assimilated(id))?;
@@ -893,7 +922,7 @@ impl Sim {
             return Some(true);
         }
         let pd_on = data.kind == Kind::PointDefense && self.weapons.pd_is_on(id, mount);
-        if !pd_on && !self.ready_a1_cast(db, &caster, def, w, data, slot) {
+        if !pd_on && !(self.a1_weapon_ready(db, &caster, def, w, data, slot) && (!asks_research || self.a1_kind_researched(db, &caster, w))) {
             return Some(false);
         }
         if data.kind == Kind::PointDefense {

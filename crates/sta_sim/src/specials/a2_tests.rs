@@ -2347,6 +2347,45 @@ fn a_script_orders_a_special_the_tech_tree_does_not_list() {
     assert!(!fires(Profile::Native, PlayerId::SCRIPT), "Native");
 }
 
+/// The same for the kinds that work the same way in Armada I. There a script's order asks too.
+#[test]
+fn a_script_orders_every_kind_of_special_the_tech_tree_does_not_list() {
+    use sta_content::{A1SpecialDef, A1SpecialKind as Kind};
+    let works = |profile: Profile, kind, by, tree: &str| {
+        let mut w = WeaponDef::new("kind", "kind", if kind == Kind::PointDefense { WeaponKind::PointDefence } else { WeaponKind::Projectile });
+        w.range = fixed(400);
+        w.toggle = kind == Kind::PointDefense;
+        w.base.special = Some(true);
+        w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+        w.a1_special = Some(A1SpecialDef { duration_ticks: 8, flight_ticks: 1, radius: fixed(100), limit: 5, ..A1SpecialDef::new(kind) });
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["kind"])).unit(ship("target", &[])).weapon(w).build().unwrap().with_tech_tree(tree));
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let friend = spawn(&mut sim, "target", 0, 100);
+        let target = match kind {
+            Kind::Gemini | Kind::EngineeringTeam => Target::Entity(friend),
+            Kind::Stasis => Target::Point(pos(100)),
+            _ => Target::None,
+        };
+        let out = sim.step(&[Command { player: by, ..cast(0, caster, 0, target) }]);
+        jams(&out, caster) || sim.weapons.pd_is_on(caster, 0)
+    };
+    let (unlisted, listed) = ("target.odf 0\n", "target.odf 0\nkind.odf 0\n");
+    for kind in [
+        Kind::Mines, Kind::ChainPulsar, Kind::EngineOverload, Kind::Reflector, Kind::Gemini, Kind::ShieldDisruptor,
+        Kind::EngineeringTeam, Kind::PointDefense, Kind::Stasis,
+    ] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(works(profile, kind, PlayerId(0), listed), "{profile:?} {kind:?}: a player, listed");
+            assert!(!works(profile, kind, PlayerId(0), unlisted), "{profile:?} {kind:?}: a player, unlisted");
+            assert!(works(profile, kind, PlayerId::SCRIPT, unlisted), "{profile:?} {kind:?}: a script, unlisted");
+        }
+        assert!(!works(Profile::Sta1Classic, kind, PlayerId::SCRIPT, unlisted), "Armada I {kind:?}: a script, unlisted");
+    }
+}
+
 /// Armada II family: a player's order asks for the research when it is given, not when the craft arrives: a
 /// technology lost on the way does not stop the shot, and refuses the next order (read from the executables, static).
 #[test]
