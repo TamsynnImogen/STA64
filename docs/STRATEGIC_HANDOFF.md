@@ -81,7 +81,7 @@ Verified on Linux with Bevy 0.20.1:
 Reproduce the GPU regression with:
 
 ```sh
-renice -n 19 -p $$ >/dev/null && STA64_GPU_TESTS=1 STA64_STRATEGIC_TESTS=1 \
+renice -n 19 -p $$ >/dev/null && STA64_GPU_TESTS=1 \
   cargo test -p sta64_render --lib static_offset_model_and_symbol_are_exclusive_on_gpu \
   --jobs 2 -- --nocapture
 ```

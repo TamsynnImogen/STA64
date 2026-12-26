@@ -68,7 +68,7 @@ fn save(path: &Path, data: impl Serialize) -> Result<()> {
     Ok(())
 }
 fn version() -> &'static str {
-    option_env!("STA64_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    sta_vfs::build::version()
 }
 fn channel() -> &'static str {
     option_env!("STA64_CHANNEL").unwrap_or_else(|| {

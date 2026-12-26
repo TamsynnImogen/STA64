@@ -62,7 +62,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, FireArc, Profile, WeaponDef, WeaponKind};
 use sta_content::target_hardpoints::AimLocation;
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Tick, Vec3};
 
 use super::{damage::Subsystems, pd::{Pd, PdRec}, rules::{self, BeamRules, IdleFire, ShotDamage}};
 use crate::Rng;
@@ -93,6 +93,7 @@ pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
 pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
+pub use reload::WeaponWait;
 pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;

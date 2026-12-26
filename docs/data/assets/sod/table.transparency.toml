@@ -1,0 +1,8 @@
+feature = "sod.table.transparency"
+what = "Transparency of a table entry"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "parsed"
+note = "Read as a raw word; nothing uses it, so the part is drawn without it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

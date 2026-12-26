@@ -13,6 +13,7 @@ use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageS
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 use sta_assets::dds::DdsKind;
+use sta_assets::spr_anim::SpriteBlend;
 use sta_assets::{Rgba, TextureFormat as Fmt};
 use std::collections::HashMap;
 
@@ -97,6 +98,41 @@ impl Loader<'_> {
         let handle = img.map(|i| self.images.add(i));
         self.cache.map.insert(key, handle.clone());
         handle
+    }
+
+    /// The picture of a sprite drawn with `blend`. Where the blend's alpha is fixed ([`SpriteBlend::fixed_alpha`]) the
+    /// picture is a copy holding that alpha in every texel; a picture that holds it already, or whose format cannot be
+    /// changed (block-compressed KTX2), is the shared [`Self::colour`] texture.
+    pub fn sprite(&mut self, name: &str, blend: SpriteBlend) -> Option<Handle<Image>> {
+        let Some(alpha) = blend.fixed_alpha() else { return self.colour(name, false) };
+        let key = format!("a:{alpha}:{}", name.to_ascii_lowercase());
+        if let Some(h) = self.cache.map.get(&key) {
+            return h.clone();
+        }
+        let copy = sta_assets::find_texture_variant(self.vfs, name, false).and_then(|(path, fmt)| self.decode_with_alpha(&path, fmt, alpha));
+        let handle = match copy {
+            Some(image) => Some(self.images.add(image)),
+            None => self.colour(name, false),
+        };
+        self.cache.map.insert(key, handle.clone());
+        handle
+    }
+
+    /// The texture with `alpha` in every texel of every level; `None` when the shared texture serves as well.
+    fn decode_with_alpha(&self, path: &str, fmt: Fmt, alpha: u8) -> Option<Image> {
+        // A file that cannot be read is reported by `colour`, which the caller falls back to.
+        let mut image = self.decode_colour(path, fmt).ok()?;
+        match set_alpha(&mut image, alpha) {
+            AlphaSet::Changed => Some(image),
+            AlphaSet::Held => None,
+            AlphaSet::Unsupported => {
+                let mut pixels = sta_assets::decode_rgba(self.vfs, path, fmt)
+                    .map_err(|e| warn!("{path}: a sprite that ignores its picture's alpha is drawn with it: {e}"))
+                    .ok()?;
+                pixels.pixels.chunks_exact_mut(4).for_each(|px| px[3] = alpha);
+                Some(upload(&sta_assets::pixels::generate_mips(&pixels), true))
+            }
+        }
     }
 
     /// A colour texture that shows once across a flat picture's tile: its edge pixels do not blend
@@ -220,6 +256,41 @@ impl Loader<'_> {
             Fmt::Ktx2 => gpu("ktx2"),
             Fmt::Png => gpu("png"),
         }
+    }
+}
+
+/// What [`set_alpha`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlphaSet {
+    Changed,
+    /// Every texel held that alpha already.
+    Held,
+    /// The format's alpha cannot be written in place; the image is as it was.
+    Unsupported,
+}
+
+/// Put `alpha` into every texel of every level of `image`, the colours unchanged.
+pub fn set_alpha(image: &mut Image, alpha: u8) -> AlphaSet {
+    let format = image.texture_descriptor.format;
+    let Some(data) = image.data.as_mut() else { return AlphaSet::Unsupported };
+    match format {
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm | TextureFormat::Bgra8UnormSrgb | TextureFormat::Bgra8Unorm => {
+            if data.chunks_exact(4).all(|px| px[3] == alpha) {
+                return AlphaSet::Held;
+            }
+            data.chunks_exact_mut(4).for_each(|px| px[3] = alpha);
+            AlphaSet::Changed
+        }
+        // A block with alpha is eight bytes of alpha, then the colours. Both formats store the colours alike, so the
+        // block becomes one of BC3: two end points of `alpha`, every texel at the first.
+        TextureFormat::Bc2RgbaUnormSrgb | TextureFormat::Bc3RgbaUnormSrgb | TextureFormat::Bc2RgbaUnorm | TextureFormat::Bc3RgbaUnorm => {
+            data.chunks_exact_mut(16).for_each(|block| block[..8].copy_from_slice(&[alpha, alpha, 0, 0, 0, 0, 0, 0]));
+            image.texture_descriptor.format = if format.is_srgb() { TextureFormat::Bc3RgbaUnormSrgb } else { TextureFormat::Bc3RgbaUnorm };
+            AlphaSet::Changed
+        }
+        // A texel is opaque, or clear and black: it adds what an opaque one of its colour adds.
+        TextureFormat::Bc1RgbaUnormSrgb | TextureFormat::Bc1RgbaUnorm if alpha == 255 => AlphaSet::Held,
+        _ => AlphaSet::Unsupported,
     }
 }
 
@@ -355,5 +426,69 @@ mod emissive_tests {
         assert_eq!(&data[16..20], &[100, 0, 0, 0]);
         assert_eq!(&data[20..24], &[0, 80, 0, 0]);
         assert_eq!(&data[40..44], &[0, 0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod sprite_picture_tests {
+    use super::*;
+
+    fn image(format: TextureFormat, side: u32, data: Vec<u8>) -> Image {
+        Image::new(Extent3d { width: side, height: side, depth_or_array_layers: 1 }, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD)
+    }
+
+    #[test]
+    fn a_fixed_alpha_replaces_the_pictures_and_keeps_its_colours() {
+        let mut plain = image(TextureFormat::Rgba8UnormSrgb, 1, vec![60, 90, 120, 64]);
+        assert_eq!(set_alpha(&mut plain, 255), AlphaSet::Changed);
+        assert_eq!(plain.data.as_deref(), Some(&[60, 90, 120, 255][..]));
+        assert_eq!(set_alpha(&mut plain, 255), AlphaSet::Held);
+        let block: Vec<u8> = (1..=16).collect();
+        for format in [TextureFormat::Bc2RgbaUnormSrgb, TextureFormat::Bc3RgbaUnormSrgb] {
+            let mut packed = image(format, 4, block.clone());
+            assert_eq!(set_alpha(&mut packed, 128), AlphaSet::Changed);
+            assert_eq!(packed.texture_descriptor.format, TextureFormat::Bc3RgbaUnormSrgb);
+            let data = packed.data.unwrap();
+            assert_eq!((&data[..8], &data[8..]), (&[128, 128, 0, 0, 0, 0, 0, 0][..], &block[8..]));
+        }
+        let mut opaque = image(TextureFormat::Bc1RgbaUnormSrgb, 4, vec![7; 8]);
+        assert_eq!((set_alpha(&mut opaque, 255), set_alpha(&mut opaque, 128)), (AlphaSet::Held, AlphaSet::Unsupported));
+        let mut other = image(TextureFormat::Bc7RgbaUnormSrgb, 4, vec![7; 16]);
+        assert_eq!(set_alpha(&mut other, 255), AlphaSet::Unsupported);
+        assert_eq!(other.data.unwrap(), [7; 16]);
+    }
+
+    /// Only a picture whose alpha a blend ignores gets a copy, one for each fixed alpha.
+    #[test]
+    fn a_sprites_picture_is_shared_unless_its_blend_ignores_an_alpha_it_has() {
+        let root = std::env::temp_dir().join(format!("sta64-sprite-picture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Data/textures/rgb");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bits, texel) in [("clear", 32u8, &[120u8, 90, 60, 64][..]), ("plain", 24, &[120, 90, 60][..])] {
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 2, 2, bits, if bits == 32 { 8 } else { 0 });
+            tga.extend(texel.repeat(4));
+            std::fs::write(dir.join(format!("{name}.tga")), tga).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+        let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+        let shared = loader.colour("clear", false).unwrap();
+        for blend in [SpriteBlend::Alpha, SpriteBlend::Cut] {
+            assert_eq!(loader.sprite("Clear", blend), Some(shared.clone()));
+        }
+        for (blend, alpha) in [(SpriteBlend::Add, 255), (SpriteBlend::Half, 128)] {
+            let copy = loader.sprite("clear", blend).unwrap();
+            assert_ne!(copy, shared);
+            assert_eq!(loader.sprite("CLEAR", blend), Some(copy.clone()));
+            let data = loader.images.get(&copy).unwrap().data.as_ref().unwrap();
+            assert_eq!(data.len(), 5 * 4, "both levels");
+            assert!(data.chunks_exact(4).all(|px| px == [60, 90, 120, alpha]), "{data:?}");
+        }
+        assert_eq!(loader.images.get(&shared).unwrap().data.as_ref().unwrap()[3], 64, "the shared picture is as it was");
+        assert_eq!(loader.sprite("plain", SpriteBlend::Add), loader.colour("plain", false));
+        assert_eq!(loader.sprite("absent", SpriteBlend::Add), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

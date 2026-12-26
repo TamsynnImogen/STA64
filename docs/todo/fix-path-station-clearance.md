@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] Goal displacement (`goal_obstacles`) could use the shield ellipsoid's bounding sphere instead of the model circle.
+- [x] Goal displacement (`goal_obstacles`) could use the shield ellipsoid's bounding sphere instead of the model circle. (duplicate of the first line of `fix-shield-pad-below-the-radius.md`)
 - [ ] The planner blocks stations outright; the originals give their footprint a very high but finite cost. Not changed here.
 - [ ] When no straightened leg keeps the clearance, string pulling falls back to the grid's own path, whose diagonal step round a box corner can pass up to a unit or two inside the clearance (SIM-21 still steers round it).
 - [ ] Steering's exact outline test samples the whole leg, up to 512 points. Sample only the chord inside the grown outline: fewer points, and about one-unit spacing on long legs.

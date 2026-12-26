@@ -193,6 +193,40 @@ fn the_nearest_surface_wins_where_two_planets_reach_the_cursor() {
     assert_eq!(closer.id, EntityId(5));
 }
 
+/// The ring of a planet with a class radius of its own: 75 beyond it, for the ghost, the building and the orbiting.
+#[test]
+fn the_ring_is_laid_out_by_the_planets_class_radius() {
+    let class_radius = RADIUS + 60;
+    let base = content(120);
+    let mut world_def = base.unit(base.key("fx_world").unwrap()).unwrap().clone();
+    world_def.build_radius = Fixed::from_int(class_radius);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units().filter(|u| u.key != world_def.key) {
+        b = b.unit(u.clone());
+    }
+    let mut sim = game_with_content(Arc::new(b.unit(world_def).build().unwrap()));
+    let world = v(1000, 0);
+    spawn(&mut sim, "fx_world", world);
+    let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+    let db = sim.content().unwrap().clone();
+    let what = db.key("fx_orbital").unwrap();
+    let ring = f64::from(class_radius + orbit::ALTITUDE);
+    // Within reach of the class radius only.
+    let cursor = v(1000 - class_radius - orbit::REACH + 1, 0);
+    let slot = orbit::snap_view(&db, &sim.view(), what, cursor).expect("orbital").expect("slot");
+    assert!((dist(slot.at, world) - ring).abs() < 0.01);
+    assert!(build(&mut sim, rig, cursor));
+    for _ in 0..1800 {
+        sim.step(&[]);
+    }
+    let (at, _) = orbitals(&sim)[0];
+    assert!((dist(at, world) - ring).abs() < 0.01, "{at:?}");
+    assert!(dist(at, slot.at) > 100.0, "it orbits");
+}
+
 #[test]
 fn the_ghost_snaps_where_the_sim_builds() {
     let mut sim = game();

@@ -41,6 +41,7 @@ sources:
   - crates/sta_sim/src/economy/ai_priority.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_content/src/orbital_income.rs
+  - crates/sta_content/src/map.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/team_pool.rs
   - crates/sta_content/src/strategic_map.rs
@@ -141,6 +142,13 @@ Each profile reads the freighter and economy keys its original game reads:
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
   uses the model origin. Mining stations keep their own default.
+- **Mining and colonizing range** (Armada II family). A freighter starts to mine
+  when the gap between its class radius and the resource's is within its mining
+  weapon's `range`, less a small margin. A resource without a mesh, such as a
+  nebula of sprites, has a class radius too, so freighters start at its edge and
+  spread over more heights. A colony ship measures the planet and itself the same
+  way. A larger `shieldPad`, on either object, moves both out a little. Armada I
+  and Native measure by the model's plain radius.
 - **Mining rate** (Armada II family). A freighter mines at the resource node's
   `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
   `10` when the node has none) times its race's `miningRateModifier` (`1`
@@ -185,6 +193,9 @@ Each profile reads the freighter and economy keys its original game reads:
   first resource in the order dilithium, latinum, metal, biomatter that its
   `resourcesCanHandle` names and its planet's node still holds. Whatever it
   drains, the income is banked as metal.
+  A map saved by the game's editor stores the planet of each such station: the
+  station stands on that planet's ring from the start of the match, wherever
+  the map has it.
 - **Several resources on one node** (Armada II family). Every `amt<Resource>`
   above zero in a node ODF is a pool of its own. A freighter keeps mining the
   resource it carries while the node still has it, else takes the first

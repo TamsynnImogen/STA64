@@ -141,7 +141,7 @@ fn authored_recharge_shares_the_budget_and_redistributes_surplus() {
 
 /// Recharge every unit's shields by its definition's rate.
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
-pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials) {
+pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials, returns: &crate::nebula::NebulaShields) {
     for u in units.iter_mut() {
         let pools = if u.shields.directional { 4 } else { 1 };
         let mut held = [false; 4];
@@ -155,16 +155,14 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
         let hull_too = Regeneration::of(db.profile()) == Regeneration::HullAndShields;
-        if hull_too && (held.contains(&true) || transports.target_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
+        if hull_too && (held.contains(&true) || transports.shields_held(u.id))
+            && (returns.generator_off(u.id) || !shield_delay_counts(u, db, switches, subsystems, specials, tick)) {
             // The wait is a countdown that stands still while the shields cannot regenerate: an
             // end tick pushed on by one for every such tick.
             for pool in (0..pools).filter(|&p| held[p]) {
                 holds.hold(u.id, pool, holds.until(u.id, pool).saturating_add(1));
             }
             transports.pause_target_hold(u.id);
-        }
-        if specials.update_skipped(db.profile(), u.id, tick) {
-            transports.pause_carrier_hold(u.id);
         }
         if hull_too && !specials.update_skipped(db.profile(), u.id, tick) {
             regenerate_hull(u, db, switches, subsystems);
@@ -192,7 +190,7 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             continue;
         }
         // `CraftCanRepair(false)` (SIM-58) stops the shields coming back too.
-        if u.hull[0] <= Fixed::ZERO || switches.no_repair(u.id) || subsystems.get(u.id).is_some_and(|r| r.derelict) || transports.shields_held(u.id) {
+        if u.hull[0] <= Fixed::ZERO || switches.no_repair(u.id) || subsystems.get(u.id).is_some_and(|r| r.derelict) || transports.shields_held(u.id) || returns.held(u.id) {
             continue;
         }
         let Some(def) = db.unit(u.def) else { continue };
@@ -838,9 +836,6 @@ impl Sim {
                 if on && self.a2_enable_clears_flag(id, sub) {
                     return true;
                 }
-                if sub == Subsystem::Shields && !on {
-                    self.record_downed_shields(id);
-                }
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
@@ -976,11 +971,7 @@ impl Sim {
             Subsystem::Weapons => !u.flags.contains(UnitFlags::WEAPONS_OFF),
             _ => row.off & (1 << n) == 0,
         };
-        let held = match sub {
-            Subsystem::Engines => self.specials.engines_held(id, self.clock),
-            Subsystem::Shields => self.specials.shields_held(id, self.clock),
-            _ => self.specials.a2_held(id, sub, self.clock),
-        };
+        let held = self.system_holds().offline(id, sub);
         Some((on && !held && !self.specials.stasis(id, self.clock), Fixed::from_bits(row.damage[n])))
     }
 
@@ -992,6 +983,7 @@ impl Sim {
         ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
+        ids.extend(self.nebula_shields.generators_off());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1011,16 +1003,19 @@ impl Sim {
             .collect()
     }
 
-    /// The systems a switch or a timed effect holds off, per unit, for the mission queries
+    /// The systems disabled for good, by a switch or for a time, per unit, for the mission queries
     /// `<System>Disabled` (bit `n` in [`system`] order), ascending id; units with none are not
     /// listed. The original keeps a held-off flag and a disable timer apart from the online flag
-    /// (read from the executable, static); here a switch is the off bit of a system that is not
-    /// destroyed, and a timer is a special's hold. Derived each tick: not saved or digested.
+    /// (read from the executable, static); here the flag is [`Sim::permanently_disabled`], whatever
+    /// else is true of the system, a switch is the off bit of a system that is not destroyed, and a timer is
+    /// [`crate::system_holds::SystemHolds::timed`]. Derived each tick: not saved or digested.
     pub(crate) fn held_system_rows(&self) -> Vec<(EntityId, u8)> {
         let mut ids: Vec<EntityId> = self.subsystems.to_rows().into_iter().map(|(id, _)| id).collect();
         ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
+        ids.extend(self.nebula_shields.generators_off());
+        ids.extend(self.craft_systems.ids());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1040,17 +1035,15 @@ impl Sim {
                     // Armada I mends a destroyed system passively and switches it on only when
                     // whole: until then it is still destroyed, not switched off.
                     let destroyed = hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n));
-                    let timed = match sub {
-                        Subsystem::Engines => self.specials.engines_held(id, self.clock),
-                        Subsystem::Shields => self.specials.shields_held(id, self.clock),
-                        _ => self.specials.a2_held(id, sub, self.clock),
-                    };
+                    // Asked after a step: the clock already stands at the next one.
+                    let timed = self.system_holds().timed(id, sub, self.clock.saturating_sub(1));
                     // `SystemSwitch::OnlineAndPermanent` reads the permanent-disable flag or a timed disable: a
                     // system switched off that the next update brings back (flag cleared, or a
                     // script's raw `active = false`) is not disabled (read from the executable,
                     // static).
                     let returning = self.systems_have_two_flags() && self.craft_systems.get(id).returning & (1 << n) != 0;
-                    if (switched && !destroyed && !returning) || timed {
+                    // Nor is one that is off because the class has none. The flag alone is enough.
+                    if (switched && !destroyed && !returning && !self.system_absent(id, n)) || timed || self.permanently_disabled(id, n) {
                         bits |= 1 << n;
                     }
                 }

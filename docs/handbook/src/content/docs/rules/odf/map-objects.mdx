@@ -33,6 +33,7 @@ sources:
   - crates/sta64_ui/src/ui/hud/placement.rs
   - crates/sta64_shared/src/sim_link.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/cap.rs
   - crates/sta64_render/src/render/fx/override_visual.rs
 adr:
   - "0004 D1"
@@ -63,12 +64,10 @@ Part of [ODF files](../). The key table is on that page.
   wherever it lies (a later one wins only when its centre lies within one
   unit of the scout); a map with none sends the scout beside its shipyard.
   `6` blocks station placement in the object layer even when
-  `canWeBuildInHere = 1`, but only near the nebula's centre: a site is refused
-  when the centre lies within the nebula's radius of the station's box and
-  within the engine's short object-search reach of it, so a large nebula
-  blocks only a small area around its middle. STA64 takes the radius from the
-  nebula model's footprint where it reads one, else `effectRadius` (interim),
-  and leaves out the search's rounding to whole grid cells. `5`, and any other value, do nothing. A craft with no
+  `canWeBuildInHere = 1`: a site is refused when the nebula's centre lies
+  within the nebula's own radius (the reach of its model's nodes, else
+  `effectRadius`) of the station's box. In the Fleet Operations profiles the
+  nebula also needs `avoidMe = 1`. `5`, and any other value, do nothing. A craft with no
   owner, such as a derelict, hears nothing.
 - **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
   the engine's built-in default when the class has none). While the craft is in a nebula with `disableCrew` and its crew
@@ -165,6 +164,12 @@ Part of [ODF files](../). The key table is on that page.
   with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
   flies on. What the ball destroys counts for its team. Its
   own `damageValue` and `effectRadius` do nothing.
+- **Markers that become a moon** (Fleet Operations 3.x, 4 and Roots). A map object
+  with a `replaceweapon` (`weapon1` to `weapon8`) that makes a resource object is placed
+  as that moon. In mode 0 the classes of the further groups (`replacement1class0` and
+  on, with their `replacement1class0position`, turned with the marker) are placed with it,
+  whatever `replacement1condition` says, without an owner,
+  for example a `hidden` helper craft that a searching cannon can find.
 - **Cannons of a utritium ball** (Fleet Operations 3.x, 4 and Roots). A
   `cannonimp` with `usePrimaryTarget = 0` finds its own targets on the ball, by
   the same keys as on a ship (`hitMode`, `baseTargets`, `hitCloaked`,
@@ -201,9 +206,20 @@ Every game but Armada I tests a station site in three layers:
   corner, both included, so two boxes may be refused while still apart, and a
   box that ends exactly on a cell line also covers the cell past it.
 - **Other objects.** The box with side buffers but without `footPrintBuffer`
-  must not overlap another object. Starbases (`is_starbase = 1`) are passed
+  must not overlap another object. An object here is a square round the centre
+  of its shape, as wide as its shield ellipsoid at its widest plus `shieldPad`
+  on both sides; an existing station counts as this square too, not as its own
+  box. So a long, thin station keeps others further from its long sides than
+  its box suggests. Starbases (`is_starbase = 1`) are passed
   over here: they keep others away through the grid only. On the deep map depth
   this layer also looks at height; see below.
+  The Fleet Operations profiles pass over more: every object whose class has
+  `enginesHitPoints` above 0, so ships do not stand in the way of a site (a
+  station needs `enginesHitPoints = 0` to keep others away by its size: without
+  the key it has engines and counts through the station grid only); every
+  object with `avoidMe = 0`, which is the default for the classes `scrap`,
+  `wormhole_obj`, `nebula_obj`, `latinum` and `background_obj`; and every
+  `u_ball_obj`. In stock Armada II all of these block.
 
 A nebula blocks the station grid only, and only when its ODF leaves
 `addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square

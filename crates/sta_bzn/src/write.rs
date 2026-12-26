@@ -266,6 +266,8 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         r.rec(11, &t);
         if let Some(partner) = references.and_then(|refs| refs.payload) {
             r.rec(8, &partner.to_le_bytes());
+        } else if let Some(handle) = o.a2_class_handle {
+            r.i32(handle);
         }
     }
     // The path list ends the file (see `crate::paths`); the pointer word is 0.
@@ -362,6 +364,10 @@ fn text_object(out: &mut String, o: &MapObject) {
     out.push_str("transform [1] =\r\n");
     for (name, v) in TRANSFORM.iter().zip(o.transform) {
         out.push_str(&format!("  {name} [1] =\r\n{v}\r\n"));
+    }
+    // This crate does not know classes: another class's handle gets the name too, and nothing reads it.
+    if let Some(handle) = o.a2_class_handle {
+        out.push_str(&format!("{} [1] =\r\n{handle}\r\n", crate::PLANET_HANDLE));
     }
 }
 
@@ -584,6 +590,7 @@ mod tests {
                     light_colour: None,
                     a1_state: None,
                     a2_references: None,
+                    a2_class_handle: None,
                 },
                 MapObject {
                     odf: "fcruiser".into(),
@@ -597,6 +604,7 @@ mod tests {
                     light_colour: None,
                     a1_state: None,
                     a2_references: None,
+                    a2_class_handle: None,
                 },
             ],
             paths: vec![
@@ -654,6 +662,21 @@ mod tests {
         assert_eq!(crate::parse(&bytes).unwrap(), m);
         // Writing is deterministic and a fixed point.
         assert_eq!(write(&crate::parse(&bytes).unwrap()).unwrap(), bytes);
+    }
+
+    /// The handle that opens an object's class data (an orbital station's planet) survives; a plain number there is
+    /// no handle.
+    #[test]
+    fn a_class_handle_round_trips() {
+        for binary in [true, false] {
+            let mut m = sample(binary);
+            // On the first object: a text field must not run into the next one.
+            m.objects[0].a2_class_handle = Some(i32::MIN + 7);
+            let bytes = write(&m).unwrap();
+            assert_eq!(crate::parse(&bytes).unwrap(), m, "binary {binary}");
+            m.objects[0].a2_class_handle = Some(7);
+            assert_eq!(crate::parse(&write(&m).unwrap()).unwrap().objects[0].a2_class_handle, None, "binary {binary}");
+        }
     }
 
     #[test]

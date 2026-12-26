@@ -1,0 +1,8 @@
+feature = "sod.node.emitter"
+what = "Particle emitter nodes"
+code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/particles.rs"]
+
+[support]
+status = "partial"
+note = "Found and running; see sprite.emitter.spray and sprite.emitter.cloud for what differs."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

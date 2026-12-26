@@ -261,26 +261,34 @@ fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
 }
 
+/// `why` after the caption that leads it. A caption that is a sentence of its own keeps its full stop and `why`
+/// starts the next one; any other is followed by a colon.
+fn led(caption: &str, why: &str) -> String {
+    let caption = caption.trim_end();
+    if !caption.ends_with(['.', '!', '?']) {
+        return format!("{}: {why}", caption.trim_end_matches(':'));
+    }
+    let mut rest = why.chars();
+    let first = rest.next().into_iter().flat_map(char::to_uppercase);
+    let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{caption} {}{}{stop}", first.collect::<String>(), rest.as_str())
+}
+
 /// `seconds` as `m:ss`, or `h:mm:ss` from an hour.
 pub fn clock(seconds: u64) -> String {
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-/// Unix seconds as `YYYY-MM-DD HH:MM` in UTC (days from the civil calendar, proleptic Gregorian).
+/// Unix seconds as `YYYY-MM-DD HH:MM`, in the time zone of the player's system.
 pub fn date(unix: u64) -> String {
-    let days = (unix / 86_400) as i64;
-    let rem = unix % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", rem / 3600, rem / 60 % 60)
+    date_in(unix, &chrono::Local)
+}
+
+/// [`date`] in `zone`, with the offset the zone had at that time (summer time).
+fn date_in(unix: u64, zone: &impl chrono::TimeZone<Offset: std::fmt::Display>) -> String {
+    let at = i64::try_from(unix).ok().and_then(|s| zone.timestamp_opt(s, 0).single());
+    at.map_or_else(|| "?".to_owned(), |t| t.format("%Y-%m-%d %H:%M").to_string())
 }
 
 /// The map's name from a header's path.
@@ -304,7 +312,7 @@ fn row_text(e: &Entry) -> String {
 fn detail_text(e: Option<&Entry>, strings: Option<&Strings>) -> String {
     let Some(e) = e else { return tr("Choose a save.") };
     match (&e.header, &e.refusal) {
-        (_, Some(why)) => format!("{}: {why}", caption(strings, "game_type_unloadable", "This save cannot be loaded")),
+        (_, Some(why)) => led(&caption(strings, "game_type_unloadable", "This save cannot be loaded"), why),
         (Some(h), None) => {
             let races: Vec<&str> = h.seats.iter().map(|s| s.race.as_str()).collect();
             format!("{}: {}.  {}: {}.  {} {}, {} {}.", tr("Map"), map_of(h), tr("Sides"), races.join(", "), tr("Game time"), clock(h.play_time_secs), tr("tick"), h.tick)
@@ -561,7 +569,7 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                 wrapped(p, t, SaveSlot::Detail, b, style, save, &detail_text(s.selected.and_then(|i| s.entries.get(i)), parts.strings), t.text);
                 let status = match (&s.status, &parts.blocked, save) {
                     (Some(why), _, _) => why.clone(),
-                    (None, Some(why), true) => format!("{}: {why}", caption(parts.strings, "save_game_disallowed", "Save not allowed")),
+                    (None, Some(why), true) => led(&caption(parts.strings, "save_game_disallowed", "Save not allowed"), &why.to_string()),
                     _ => String::new(),
                 };
                 wrapped(p, t, SaveSlot::Status, b, style, save, &status, t.accent);
@@ -790,9 +798,9 @@ fn outcomes(
         }
         match o {
             SaveOutcome::Saved { .. } => screen.open = false,
-            SaveOutcome::NotAllowed(why) => screen.status = Some(format!("{}: {why}", caption(strings.as_deref(), "save_game_disallowed", "Save not allowed"))),
+            SaveOutcome::NotAllowed(why) => screen.status = Some(led(&caption(strings.as_deref(), "save_game_disallowed", "Save not allowed"), &why.to_string())),
             SaveOutcome::Refused(e) => {
-                screen.status = Some(format!("{}: {e}", caption(strings.as_deref(), "save_game_failure", "The save failed")));
+                screen.status = Some(led(&caption(strings.as_deref(), "save_game_failure", "The save failed"), &e.to_string()));
                 list_saves.write(ListSaves);
             }
         }

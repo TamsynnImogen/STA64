@@ -42,8 +42,7 @@ pub fn canvas_unit(window: Vec2) -> f32 {
 }
 /// The container rectangle grows by `speed / this` [exe, static].
 pub const RECT_SPEED_DIVISOR: f32 = 200.0;
-/// The bounding-sphere radius grows by `speed / this`. INTERIM: the executable has a constant of its
-/// own here that the notes do not give; it is taken equal to [`RECT_SPEED_DIVISOR`] until read.
+/// The class radius grows by `speed / this`: a constant of its own with the same value [exe, static].
 pub const SPHERE_SPEED_DIVISOR: f32 = RECT_SPEED_DIVISOR;
 /// The longest an object stays hovered with nothing valid under the pointer, seconds [exe, static].
 pub const STICKY_SECONDS: f32 = 1.0;
@@ -56,7 +55,7 @@ pub struct Candidate {
     pub id: EntityId,
     /// The projected centre.
     pub centre: Vec2,
-    /// The projected bounding-sphere radius at the object's depth.
+    /// The projected class radius at the object's depth.
     pub radius: f32,
     /// The container rectangle: the screen box of the projected model bounds.
     pub rect: Rect,

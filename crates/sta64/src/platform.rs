@@ -72,8 +72,8 @@ pub(crate) fn diagnostic_build() -> String {
             .then(|| revision.to_owned())
     });
     match revision {
-        Some(revision) => format!("{} ({revision})", env!("CARGO_PKG_VERSION")),
-        None => env!("CARGO_PKG_VERSION").to_owned(),
+        Some(revision) => format!("{} ({revision})", sta_vfs::build::version()),
+        None => sta_vfs::build::version().to_owned(),
     }
 }
 

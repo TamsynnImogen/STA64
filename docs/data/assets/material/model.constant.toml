@@ -1,0 +1,8 @@
+feature = "material.model.constant"
+what = "Lighting model 0: flat in the diffuse colour, no light"
+code = ["crates/sta64_render/src/render/stock/hulls.rs"]
+
+[support]
+status = "yes"
+note = "Bumped meshes light it all the same, see material.bump.model0."
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

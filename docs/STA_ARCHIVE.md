@@ -176,7 +176,7 @@ version = "1.2.0"                 # semantic versioning
 description = "Twelve new Federation ships and three campaigns."
 authors = ["Immy"]
 licence = "CC-BY-4.0"             # optional, SPDX
-engine = ">=0.4"                  # STA64 versions it works with
+engine = "1.0"                    # oldest STA64 it works with; or a range
 profile = "fo4"                   # content profile, as WORKPLAN CON-05
 kind = "addon"                    # "addon" (needs others) or "standalone"
 

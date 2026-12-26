@@ -51,7 +51,7 @@ fn damaged(profile: Profile) -> (Sim, EntityId) {
 /// One recharge pass on its own (no other system moves the hull).
 fn pass(sim: &mut Sim) {
     let db = sim.content.clone().unwrap();
-    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &mut sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials);
+    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &mut sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &sim.nebula_shields);
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn nothing_regenerates_while_derelict_without_repair_or_at_zero() {
 #[test]
 fn nothing_regenerates_during_a_boarding_hold() {
     let (mut sim, id) = damaged(Profile::Sta1Classic);
-    sim.transports.hold(id, super::boarding::TARGET_HOLD, 1000);
+    sim.transports.hold(id, 1000);
     pass(&mut sim);
     assert_eq!(hull(&sim, id), Fixed::from_int(100));
 }
@@ -134,7 +134,7 @@ fn regeneration_comes_before_the_hit_in_one_step() {
             hull: fx(damage),
             at: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO },
         }];
-        let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+        let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
         let killed = super::damage::apply(&mut sim.units, &db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]);
         assert_eq!(killed.is_empty(), survives, "hit of {damage}");
     }
@@ -267,7 +267,7 @@ fn an_empty_pool_waits_the_shield_delay_and_hits_at_empty_restart_it() {
     let zap = d.key("zap").unwrap();
     let hit = |sim: &mut Sim, damage: f64| {
         let mut events = vec![crate::SimEvent::Hit { target: id, by: id, weapon: zap, facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
-        let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+        let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
         super::damage::apply(&mut sim.units, &d, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]);
     };
     let wait = |sim: &mut Sim, ticks: u64| {

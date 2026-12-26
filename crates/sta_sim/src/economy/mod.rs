@@ -36,8 +36,8 @@
 //!   static; the engine tests `resourcesCanHandle` where STA64 tests a hold above zero).
 //!   Typed Background planets reject mining; typed Producer planets need an
 //!   explicit resource slot.
-//! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the surface gap
-//!   to the node is under the beam's `range - 15`, then circles the node while it mines: it steers
+//! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the gap
+//!   between its class radius and the node's is under the beam's `range - 15`, then circles the node while it mines: it steers
 //!   at the point 30 degrees ahead on the circle of radius `range` (the original's
 //!   `ANCHOR_PURSUIT_POINT_ANGLE`, read from the executable, static), on its own height layer
 //!   (`id & 15`); the harvest numbers are unchanged. Any other freighter, and a station, count as
@@ -346,21 +346,49 @@ pub fn mining_range(db: &ContentDb, def: ContentKey, node: Option<ContentKey>) -
     (w.range > Fixed::ZERO).then_some(w.range)
 }
 
-/// Distance from the node's centre at which a freighter starts to work: the surface gap under
+/// Distance from the node's centre at which a freighter starts to work: the gap between the two
+/// class radii ([`sta_content::UnitDef::class_radius`]; read from the executable, static) under
 /// `range - 15` when it has a mining beam, else 150 from the centre.
 fn work_distance(db: &ContentDb, miner: ContentKey, node: ContentKey) -> Fixed {
     match mining_range(db, miner, Some(node)) {
         Some(r) => {
-            let radii = db.unit(miner).map_or(Fixed::ZERO, |d| d.radius) + db.unit(node).map_or(Fixed::ZERO, |d| d.radius);
+            let radius = |def| db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+            let radii = radius(miner) + radius(node);
             (r - Fixed::from_int(APPROACH_SLACK) + radii).max(Fixed::ONE)
         }
         None => reach(),
     }
 }
 
+/// The point ahead of `pos` by the angle of `(cos, sin)` on the circle of `range` round `node`, at the height of `pos`.
+fn point_ahead(pos: Vec3, node: Vec3, range: Fixed, (c, s): (Fixed, Fixed)) -> Option<Vec3> {
+    let (dx, dz) = (pos.x - node.x, pos.z - node.z);
+    let len = (dx * dx + dz * dz).sqrt();
+    if len < Fixed::ONE {
+        return None;
+    }
+    let k = range / len;
+    Some(Vec3 { x: node.x + (dx * c + dz * s) * k, y: pos.y, z: node.z + (dz * c - dx * s) * k })
+}
+
+/// The point a miner on the circle flies to, in XZ (see [`orbit_point`]).
+fn pursuit_point(db: &ContentDb, miner: ContentKey, pos: Vec3, node: Vec3, range: Fixed) -> Option<Vec3> {
+    let point = point_ahead(pos, node, range, (PURSUIT_COS, PURSUIT_SIN))?;
+    // Closer to the miner than its `tooCloseToTurn` (+ margin) the smooth model stops a slow craft and
+    // stops it turning: push the point outward along the miner -> point line until it is that far off.
+    let need = db.unit(miner).map_or(Fixed::ZERO, |d| d.movement.too_close_to_turn) + Fixed::from_int(PURSUIT_MARGIN);
+    let (px, pz) = (point.x - pos.x, point.z - pos.z);
+    let away = (px * px + pz * pz).sqrt();
+    if away > Fixed::ZERO && away < need {
+        let f = need / away;
+        return Some(Vec3 { x: pos.x + px * f, z: pos.z + pz * f, ..point });
+    }
+    Some(point)
+}
+
 /// Where a mining freighter heads while it works: a point on the circle of the weapon's range
 /// round the resource, `ANCHOR_PURSUIT_POINT_ANGLE` ahead of it (clockwise seen from above), on the
-/// freighter's own height layer (`handle & 15`; `k` 5/6, a latinum nebula 1/2). Read from the
+/// freighter's own height layer (`handle & 15` by the node's class radius; `k` 5/6, a latinum nebula 1/2). Read from the
 /// executable, static; the on-screen direction and speed are not measured.
 ///
 /// Exception: when that point is closer to the miner than its ODF `tooCloseToTurn` plus
@@ -369,30 +397,39 @@ fn work_distance(db: &ContentDb, miner: ContentKey, node: ContentKey) -> Fixed {
 /// half the weapon's range on the circle) never meets it and keeps the point bit for bit. The
 /// push-out is STA64's adaptation to the movement model, not measured.
 fn orbit_point(db: &ContentDb, id: EntityId, miner: ContentKey, pos: Vec3, node_def: ContentKey, node: Vec3, range: Fixed) -> Option<Vec3> {
-    let (dx, dz) = (pos.x - node.x, pos.z - node.z);
-    let len = (dx * dx + dz * dz).sqrt();
-    if len < Fixed::ONE {
-        return None;
-    }
-    let (c, s) = (PURSUIT_COS, PURSUIT_SIN);
-    let (rx, rz) = (dx * c + dz * s, dz * c - dx * s);
-    let k = range / len;
-    let mut point = (node.x + rx * k, node.z + rz * k);
-    // Closer to the miner than its `tooCloseToTurn` (+ margin) the smooth model stops a slow craft and
-    // stops it turning: push the point outward along the miner -> point line until it is that far off.
-    let need = db.unit(miner).map_or(Fixed::ZERO, |d| d.movement.too_close_to_turn) + Fixed::from_int(PURSUIT_MARGIN);
-    let (px, pz) = (point.0 - pos.x, point.1 - pos.z);
-    let away = (px * px + pz * pz).sqrt();
-    if away > Fixed::ZERO && away < need {
-        let f = need / away;
-        point = (pos.x + px * f, pos.z + pz * f);
-    }
+    let point = pursuit_point(db, miner, pos, node, range)?;
     let nd = db.unit(node_def);
-    let radius = nd.map_or(Fixed::ZERO, |d| d.radius);
+    let radius = nd.map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
     let kk = if nd.is_some_and(|d| d.class.0 == "latinum") { K_NEBULA } else { K_MOON };
     let layer = Fixed::from_int((id.0 & 15) as i32) - LAYER_MID;
     let y = node.y + layer * LAYER_STEP * radius * kk;
-    Some(Vec3 { x: point.0, y, z: point.1 })
+    Some(Vec3 { y, ..point })
+}
+
+/// Whether a station stands on the circle a loaded freighter flies round its node (`range`) from `pos` until `to` lies
+/// on the outer side. STA64's own rule: ships of the original slide over stations, here the freighter would stop at
+/// this one and never leave the node.
+fn circle_blocked(db: &ContentDb, units: &Entities, miner: ContentKey, node: Vec3, range: Fixed, mut pos: Vec3, to: Vec3) -> bool {
+    /// One turn in steps of ten degrees, so that no station lies between two of them. cos and sin of that.
+    const STEPS: usize = 36;
+    const STEP: (Fixed, Fixed) = (Fixed::from_bits(4_229_717_092), Fixed::from_bits(745_813_244));
+    let covered = |p: Option<Vec3>| p.is_some_and(|p| crate::avoid::station_covers(db, units, miner, p, EntityId::NONE));
+    for _ in 0..STEPS {
+        let Some(next) = point_ahead(pos, node, range, STEP) else { return false };
+        if covered(Some(next)) || covered(pursuit_point(db, miner, pos, node, range)) {
+            return true;
+        }
+        if outward(node, next, to) {
+            return false;
+        }
+        pos = next;
+    }
+    false
+}
+
+/// Whether `to` lies on the outer side of the circle round `node` for a craft at `pos`.
+fn outward(node: Vec3, pos: Vec3, to: Vec3) -> bool {
+    (to.x - pos.x) * (pos.x - node.x) + (to.z - pos.z) * (pos.z - node.z) > Fixed::ZERO
 }
 
 fn dist(a: Vec3, b: Vec3) -> Fixed {
@@ -1254,7 +1291,16 @@ impl Economy {
                             let wait_range = range.map(|r| r + gap);
                             if dist(pos, np) <= wait_range.map_or(work, |r| work.max(r) + gap) {
                                 let target = wait_range.and_then(|r| orbit_point(db, id, def, pos, node_def, np, r));
-                                set_target(units, id, target);
+                                // A station over that point ends the flight beside it, where the others on the circle
+                                // would always be nearer to the node than this one: it waits where it can start to
+                                // work (STA64's own rule; ships of the original slide over stations).
+                                if !target.is_some_and(|p| crate::avoid::station_covers(db, units, def, p, EntityId::NONE)) {
+                                    set_target(units, id, target);
+                                } else if dist(pos, np) > work {
+                                    steer(units, id, np);
+                                } else {
+                                    set_target(units, id, None);
+                                }
                             } else {
                                 steer(units, id, np);
                             }
@@ -1359,7 +1405,8 @@ impl Economy {
                             && db.unit(node_def).is_none_or(|d| d.class.0 != "latinum")
                             && dist(pos, np) <= range * ORBIT_BAND
                             && dist(peel, np) > range * ORBIT_BAND
-                            && (peel.x - pos.x) * (pos.x - np.x) + (peel.z - pos.z) * (pos.z - np.z) <= Fixed::ZERO
+                            && !outward(np, pos, peel)
+                            && !circle_blocked(db, units, def, np, range, pos, peel)
                             && let Some(p) = orbit_point(db, id, def, pos, node_def, np, range)
                         {
                             set_target(units, id, Some(p));

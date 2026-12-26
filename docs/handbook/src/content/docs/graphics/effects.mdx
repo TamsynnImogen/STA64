@@ -15,6 +15,9 @@ sources:
   - crates/sta64_render/src/render/construction.rs
   - crates/sta64_render/src/render/fx/stock_shields_down.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/cap.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/models.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/rules.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64_render/src/render/fx/stock_bubbles.rs
   - crates/sta64_render/src/render/overlays/bubble.rs
@@ -27,6 +30,10 @@ sources:
   - crates/sta64_render/src/render/fx/scaled_ordnance.rs
   - crates/sta64_shared/src/clock.rs
   - crates/sta64_render/src/render/fx/stock_shots.rs
+  - crates/sta64_render/src/render/fx/stock_shots/geometry.rs
+  - crates/sta64_render/src/render/fx/stock_shots/rules.rs
+  - crates/sta64_render/src/render/fx/stock_shots/spawn.rs
+  - crates/sta64_render/src/render/fx/stock_shots/spec.rs
   - crates/sta64_render/src/render/fx/stock_transport.rs
   - crates/sta64_render/src/render/fx/mining_beam.rs
   - crates/sta_content/src/weapon.rs
@@ -40,6 +47,7 @@ sources:
   - crates/sta_content/src/stock_special.rs
   - crates/sta64_render/src/render/fx/commando_fall.rs
   - crates/sta64_render/src/render/anim.rs
+  - crates/sta64_render/src/render/anim/rules.rs
   - crates/sta64_render/src/render/planet.wesl
 adr:
   - "0004 D12"
@@ -116,8 +124,8 @@ A damaged system throws sparks in every game profile. While a system is below it
 full hit points, one spark appears every `<system>SparkTime` seconds at one of that
 system's `<system>TargetHardpoints` nodes, picked at random. `<system>` is `engines`,
 `weapons`, `shieldGenerator`, `lifeSupport` or `sensors`. A destroyed system sparks
-too. A system that is switched off or held off by a special weapon does not, and
-neither does a craft whose crew has fallen under one.
+too, until it is whole again. A system that is switched off or disabled for a time
+does not, and neither does a craft whose crew has fallen under one.
 
 ```ini title="mymod_cruiser.odf"
 enginesTargetHardpoints = "sample_engine_left" "sample_engine_right"
@@ -695,7 +703,9 @@ themselves (`Terra1` and `Terra2`), so a modder can paint city lights or lava
 into the alpha channel without shipping another file. Per pixel, the result is
 the lit ground times `1 - alpha`, plus the texture's own colour, unlit, times
 `alpha`. Black alpha is lit as usual, white alpha is fully self-lit, grey is in
-between. It works in Stock and Refit, on the day and the night side.
+between. It works in Stock and Refit, on the day and the night side. The ground
+itself is always opaque: with or without the key, its alpha never makes the
+planet see-through.
 
 - Both ground halves need an alpha channel. A 32-bit TGA or a DXT5 DDS gives
   soft edges; DXT1 alpha is on or off only. A half whose texture has no alpha

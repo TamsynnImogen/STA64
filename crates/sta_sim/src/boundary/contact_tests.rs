@@ -426,3 +426,33 @@ fn legs_and_contacts_follow_an_ellipse() {
     };
     assert!((d - outline_at - 20.0).abs() < 0.01 && clear(point, &outline, radius), "{point:?}");
 }
+
+/// A body that touches an outline can stand inside the outline grown by its radius. A leg that leads away from the centre
+/// there may still graze the contact region: it is not clear then.
+#[test]
+fn a_leg_from_a_touching_body_is_clear_only_outside_the_contact_region() {
+    use crate::spatial::{Ellipse, push_from_ellipse};
+    let ellipse = Ellipse { centre: v(0, 0), radii: (Fixed::from_int(38), Fixed::from_int(113)), heading: (Fixed::ZERO, Fixed::ONE) };
+    let (outline, radius) = (Shape::Ellipse(ellipse), Fixed::from_int(31));
+    let (mut grazing, mut free) = (0, 0);
+    let round = [(1, 9), (3, 9), (5, 9), (8, 9), (9, 8), (9, 5), (9, 3), (9, 1)];
+    for (x, z) in round.into_iter().flat_map(|(x, z)| [(x, z), (-x, z), (x, -z), (-x, -z)]) {
+        let near = v(x, z);
+        let (dx, dz) = push_from_ellipse(near, radius + Fixed::from_f64(0.001), &ellipse);
+        let from = Vec3 { x: near.x + dx, y: near.y, z: near.z + dz };
+        assert!(clear(from, &outline, radius), "{from:?} touches");
+        for (tx, tz) in round.into_iter().flat_map(|(x, z)| [(x, z), (-x, z), (x, -z), (-x, -z)]) {
+            let to = Vec3 { x: from.x + Fixed::from_int(tx * 20), y: from.y, z: from.z + Fixed::from_int(tz * 20) };
+            if !clear(to, &outline, radius) {
+                continue;
+            }
+            let on_way = |k: i32| Vec3 { x: from.x + (to.x - from.x) * Fixed::from_int(k) / Fixed::from_int(90), y: from.y, z: from.z + (to.z - from.z) * Fixed::from_int(k) / Fixed::from_int(90) };
+            // Deeper than a leg can dip between two of its samples.
+            let deep = (1..90).any(|k| !clear(on_way(k), &outline, radius - Fixed::from_f64(0.05)));
+            let seen = visible(from, to, &outline, radius);
+            assert!(!(seen && deep), "from {from:?} to {to:?}");
+            (grazing, free) = (grazing + i32::from(deep), free + i32::from(seen));
+        }
+    }
+    assert!(grazing > 0 && free > 0, "{grazing} blocked, {free} free");
+}

@@ -1,0 +1,52 @@
+---
+// One family of the assetFeatures data collection as a table: what each feature is, and what STA64 does per game.
+import { getCollection } from 'astro:content';
+
+interface Props {
+  family: 'sod' | 'material' | 'texture' | 'sprite';
+}
+const { family } = Astro.props;
+const GAMES = ['A1', 'A2', 'FO3', 'FO4', 'Roots'] as const;
+const rows = (await getCollection('assetFeatures', (e) => e.data.family === family)).map((e) => e.data);
+rows.sort((a, b) => a.feature.localeCompare(b.feature));
+
+// `A1:no;A2:yes` where the games differ, else the one word; a game without the feature has no word.
+const word = (r: (typeof rows)[number], game: string) => {
+  if (r.ignored.split(';').includes(game)) return '';
+  return r.games.split(';').find((p) => p.startsWith(`${game}:`))?.split(':')[1] ?? r.sta64;
+};
+// Break points after the dots of a long name.
+const parts = (name: string) => name.slice(family.length + 1).split(/(?<=[._-])/);
+// `code` spans in a text from the records.
+const spans = (text: string) => text.split('`');
+---
+
+<div class="asset-table">
+  <table>
+    <thead>
+      <tr><th>Feature</th><th>What it is</th>{GAMES.map((g) => <th>{g}</th>)}<th>What STA64 does differently</th></tr>
+    </thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr>
+          <td><code>{parts(r.feature).map((p, i) => (i ? <><wbr />{p}</> : p))}</code></td>
+          <td>{spans(r.what).map((t, i) => (i % 2 ? <code>{t}</code> : t))}</td>
+          {GAMES.map((g) => {
+            const w = word(r, g);
+            return w ? <td class={`st-${w}`}>{w}</td> : <td class="none" title="No effect in the original game">-</td>;
+          })}
+          <td>{spans(r.note).map((t, i) => (i % 2 ? <code>{t}</code> : t))}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .asset-table { overflow-x: auto; }
+  .asset-table table { display: table; min-width: 52rem; }
+  .asset-table :is(th, td) { padding-inline: 0.4rem; }
+  .st-yes { color: var(--sl-color-green-high); }
+  .st-partial, .st-parsed { color: var(--sl-color-orange-high); }
+  .st-no, .none { color: var(--sl-color-gray-3); }
+</style>

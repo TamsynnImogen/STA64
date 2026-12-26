@@ -29,10 +29,16 @@ sources:
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta64_render/src/render/fx/stock_cloak.rs
+  - crates/sta64_render/src/render/fx/stock_cloak/rules.rs
   - crates/sta64_ui/src/ui/hud/stock/mod.rs
+  - crates/sta64_ui/src/ui/hud/stock/palette.rs
   - crates/sta64_ui/src/ui/hud/commands.rs
+  - crates/sta64_ui/src/ui/hud/commands/rules.rs
+  - crates/sta64_ui/src/ui/hud/commands/specials.rs
   - crates/sta_content/src/techtree.rs
   - crates/sta64_ui/src/ui/hud/model.rs
+  - crates/sta64_ui/src/ui/hud/model/grid.rs
+  - crates/sta64_ui/src/ui/hud/model/press.rs
   - crates/sta64_ui/src/ui/hud/avatar.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
@@ -171,7 +177,8 @@ craft held while it is dying goes that much later.
   starts the launch: the clicked unit is hit only if the search finds it. The
   `specialEnergyCost` is paid and the weapon reloads even when nobody is found.
   In Fleet Operations and Roots both launchers ask
-  their `validTargets` of every unit they find.
+  their `validTargets` of every unit they find. The search never takes a
+  station under construction.
 
   From 3 up the value alone decides, whatever the target masks say, and neutral
   ships are never hit. "Own" includes every ship of the caster's side.
@@ -376,6 +383,15 @@ A weapon the craft is granted while playing (assimilated technology) skips the
 test, and so does a game with no tech tree. Fleet Operations 3.x also has the
 weapon key `showOnlyIfHasTech`, which hides the button until the technology is
 available.
+
+In the Armada II family the research is asked when a player or a computer player
+chooses the special, not when it fires. A ship that closes in on a target still
+fires when the technology is lost on the way, and a mission script's
+`Special_Attack` fires a mounted weapon even when the mission's tech tree does
+not list it. Out of reach, a script's order closes in like a player's; until
+the shot `GetCurrentCommand` answers 7 and `OutOfSpecialAttackMode` is false. A
+cloaking device still needs its research. In Armada I profiles STA64 asks each
+time; what the original does there is not known yet.
 
 Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
@@ -634,8 +650,15 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   `shieldDelay` of zero), as after a shield-disabling nebula. In `fo4` only a
   device with a nonzero `unsafeCloakDistance` does this; at zero the shields
   stay up. Without the key the device's own default applies, which is not
-  zero, so the shields drop: write `unsafeCloakDistance = 0` to keep them. The `cloakingdeviceimp` keeps its own
-  `disableShield` and `decloakShieldDelay`. `native` keeps the shields up.
+  zero, so the shields drop: write `unsafeCloakDistance = 0` to keep them. `native` keeps the shields up.
+- The `cloakingdeviceimp` of Fleet Operations and Roots drops the shields while
+  it engages and is on, unless it sets `disableShield = 0`. The ship gets the
+  points it had back in one step. How soon follows from `decloakShieldDelay`
+  (seconds): this countdown starts with the cloak, runs under it and starts
+  over each time it ends, so when the cloak lifts, only the rest of it is left,
+  at most the whole delay. With 0, the default, the shields are back as soon as
+  the cloak starts to lift, and recharge under the cloak. A hit on the ship's
+  empty shields sets the countdown to the ship's `shieldDelay` instead.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
   once, and a ship that took one while engaging disengages as soon as the

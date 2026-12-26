@@ -63,7 +63,7 @@ fn hit(sim: &mut Sim, id: EntityId, damage: i32) {
         rng: &mut sim.rng,
         switches: &sim.switches,
         colonies: &mut sim.colonies,
-        timed: None,
+        holds: None,
     };
     super::damage::apply(
         &mut sim.units,
@@ -90,6 +90,7 @@ fn pass(sim: &mut Sim, tick: u64) {
         &mut sim.zero_shield_holds,
         tick,
         &sim.specials,
+        &sim.nebula_shields,
     );
 }
 
@@ -190,13 +191,12 @@ fn a_repair_runs_the_wait_down_at_its_pace_and_regenerates_with_the_rest() {
         let (mut sim, id) = setup(profile, Some(2.0));
         (sim.tick, sim.clock) = (10, 10);
         hit(&mut sim, id, 10);
-        let db = sim.content.clone().unwrap();
-        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::ZERO);
+        assert_eq!(sim.dock_shield_countdown(id, Fixed::from_int(50)), Fixed::ZERO);
         assert_eq!(sim.zero_shield_holds.until(id, 0), 20, "{profile:?}: 60 ticks to wait, 50 run");
-        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::from_int(40), "{profile:?}");
+        assert_eq!(sim.dock_shield_countdown(id, Fixed::from_int(50)), Fixed::from_int(40), "{profile:?}");
         assert!(sim.zero_shield_holds.is_empty(), "{profile:?}");
         // No wait: the whole pace regenerates.
-        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::from_int(50), "{profile:?}");
+        assert_eq!(sim.dock_shield_countdown(id, Fixed::from_int(50)), Fixed::from_int(50), "{profile:?}");
     }
 }
 
@@ -207,7 +207,7 @@ fn generator_and_transport_holds_combine_with_zero_hold_and_snapshot_restores_it
     let bytes = sim.snapshot();
     let mut sim = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(sim.snapshot(), bytes);
-    sim.transports.hold(id, super::boarding::TARGET_HOLD, 40);
+    sim.transports.hold(id, 40);
     pass(&mut sim, 30);
     assert_eq!(shield(&sim, id), Fixed::ZERO);
     pass(&mut sim, 31);

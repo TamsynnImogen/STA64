@@ -14,6 +14,8 @@
 //! - A player also sees every other entity that is within the sensor range of
 //!   any non-projectile entity of its team, measured in the XZ plane. Exactly
 //!   at the range is not seen (the grid's overlap test is strict).
+//! - Armada II family: an object that is large for its map is seen as soon as any part of the circle of its class
+//!   radius is, not only its middle ([`edge_limit`]). A cloaked one goes by its middle, as every small one does.
 //! - A spot on the ground is in sight of a seat by the same rule: strictly inside one of the
 //!   discs its own and its allies' sensors and scanners cover ([`SightDisc::covers`]). The
 //!   sim asks it of an aim point ([`Memo::covers`]); the view carries the discs
@@ -39,6 +41,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::combat::damage::Subsystems;
+use crate::combat::rules::large_objects_are_seen_by_their_edge;
 use crate::command::Subsystem;
 use crate::relations::Diplomacy;
 use crate::specials::Specials;
@@ -51,6 +54,20 @@ pub const DEFAULT_SENSOR: i32 = 800;
 
 /// Grid cells are 2^9 = 512 units wide, about half a typical sensor range.
 const CELL_LOG2: u32 = 9;
+
+/// The class radius above which an object is seen by its edge on a map of these bounds: two cells of the original's
+/// sight grid, which has 128 along the map's longer side (read from the executable, static). The original asks one
+/// corner of each cell within the radius; STA64 has no grid of cells for sight and asks the circle itself, so an
+/// object can be seen up to about a cell earlier or later.
+pub(crate) fn edge_limit((lo, hi): (Vec3, Vec3)) -> Fixed {
+    (hi.x - lo.x).max(hi.z - lo.z) / Fixed::from_int(64)
+}
+
+/// How far from its middle an object of this class is seen on a map of these bounds: its class radius (`shieldPad`
+/// included) when that is above [`edge_limit`], in a game that has the rule; else none, and its middle decides.
+pub fn edge_radius(db: &ContentDb, def: &sta_content::UnitDef, bounds: (Vec3, Vec3)) -> Option<Fixed> {
+    Some(def.class_radius()).filter(|&r| large_objects_are_seen_by_their_edge(db.profile()) && r > edge_limit(bounds))
+}
 
 /// Sensor range of `e`.
 pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
@@ -123,6 +140,12 @@ impl SightDisc {
         let (dx, dz) = (x - self.x, z - self.z);
         dx.abs() < self.range && dz.abs() < self.range && dx * dx + dz * dz < self.range * self.range
     }
+
+    /// Whether any part of the circle of `radius` around `(x, z)` is in sight of this disc: how a large object is
+    /// seen ([`edge_radius`]). With no radius, [`Self::covers`].
+    pub fn reaches(self, x: Fixed, z: Fixed, radius: Fixed) -> bool {
+        SightDisc { range: self.range + radius, ..self }.covers(x, z)
+    }
 }
 
 /// Where each seat sees the ground, as the sensor pass sees it (#2484): each seat's own discs
@@ -167,6 +190,11 @@ impl SightMap {
         shared.iter().flat_map(move |&q| self.own.iter().filter(move |row| row.0 == q).flat_map(|row| row.1.iter().copied()))
     }
 
+    /// Whether any part of the circle of `radius` around `(x, z)` is in `player`'s sight ([`SightDisc::reaches`]).
+    pub fn reaches(&self, player: PlayerId, x: Fixed, z: Fixed, radius: Fixed) -> bool {
+        self.discs(player).any(|disc| disc.reaches(x, z, radius))
+    }
+
     /// Whether the ground point `(x, z)` is in `player`'s sight: the one rule ([`SightDisc::covers`]).
     pub fn covers(&self, player: PlayerId, x: Fixed, z: Fixed) -> bool {
         self.discs(player).any(|disc| disc.covers(x, z))
@@ -193,6 +221,8 @@ struct Seer {
     /// the owner's own bit out of the object's sight mask (read from the hooks, static): then it takes another
     /// scanner of the owner or an ally, as for a stranger's object.
     shown_to_owner: bool,
+    /// How far from its middle it is seen: the class radius of a large object ([`edge_limit`]), else zero.
+    edge: Fixed,
     /// It sees cloaked entities (only asked of an entity that sees at all).
     detector: bool,
 }
@@ -204,7 +234,7 @@ struct Seer {
 /// Read from the world to build it ([`Inputs::read`]): per entity its id, owner, position, the
 /// cloaked flag, its definition's sensor range (or
 /// the default without one), the [`range_override`] of its sensor system (failed, switched off
-/// or held on this tick), its owner's sensor upgrades, and for one that sees at all the
+/// or held on this tick), its owner's sensor upgrades, its class radius against the map's size, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
 /// seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
 /// each seat shares through a running starbase capture view, and the entities whose sight each
@@ -228,7 +258,7 @@ pub(crate) struct Inputs {
 }
 
 impl Inputs {
-    fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, subsystems: &Subsystems, tick: Tick) -> Inputs {
+    fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, subsystems: &Subsystems, tick: Tick, bounds: Option<(Vec3, Vec3)>) -> Inputs {
         let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
         let mut revealed: Vec<_> = specials.fleet_cloak_reveals(tick).collect();
         revealed.sort_unstable();
@@ -247,8 +277,10 @@ impl Inputs {
                 };
                 let shown_to_owner = def.is_none_or(|(_, def)| def.clears_fog);
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                Seer { id: e.id, owner: e.owner, pos: e.pos,
-                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, explores, shown_to_owner, detector }
+                let cloaked = e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err();
+                // A cloaked one goes by its middle, also while something reveals it.
+                let edge = if e.flags.contains(UnitFlags::CLOAKED) { None } else { content.zip(bounds).and_then(|(db, bounds)| edge_radius(db, db.unit(e.def)?, bounds)) };
+                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked, range, explores, shown_to_owner, edge: edge.unwrap_or(Fixed::ZERO), detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
@@ -315,6 +347,13 @@ impl Inputs {
 fn sight(inputs: &Inputs) -> Passes {
     let bodies: Vec<Body> = inputs.seers.iter().map(|e| Body { id: e.id, pos: e.pos, radius: Fixed::ZERO, movable: false }).collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
+    // The few large objects are asked one by one: with their radii in the grid every search would widen by the largest.
+    let large: Vec<usize> = inputs.seers.iter().enumerate().filter(|(_, e)| e.edge > Fixed::ZERO).map(|(i, _)| i).collect();
+    let in_reach = |pos: Vec3, range: Fixed| {
+        let disc = SightDisc { x: pos.x, z: pos.z, range };
+        let edges = large.iter().copied().filter(move |&j| disc.reaches(inputs.seers[j].pos.x, inputs.seers[j].pos.z, inputs.seers[j].edge));
+        grid.overlapping_indices(pos, range).chain(edges)
+    };
 
     // What each seat's own units, and the units it borrows the sight of, and their sensors
     // cover. The grid's bodies and the seers both ascend by id, so a grid index is a seer
@@ -328,13 +367,13 @@ fn sight(inputs: &Inputs) -> Passes {
             for (i, e) in inputs.seers.iter().enumerate().filter(|(_, e)| e.owner == owner || borrowed.binary_search(&e.id).is_ok()) {
                 seen[i] |= e.shown_to_owner;
                 if e.range > Fixed::ZERO {
-                    for j in grid.overlapping_indices(e.pos, e.range) {
+                    for j in in_reach(e.pos, e.range) {
                         seen[j] |= e.detector || !inputs.seers[j].cloaked;
                     }
                 }
             }
-            for eye in inputs.eyes.iter().filter(|eye| eye.owner == owner) {
-                for j in grid.overlapping_indices(eye.pos, eye.range) {
+            for eye in inputs.eyes.iter().filter(|eye| eye.owner == owner && eye.range > Fixed::ZERO) {
+                for j in in_reach(eye.pos, eye.range) {
                     seen[j] |= eye.sees_cloaked || !inputs.seers[j].cloaked;
                 }
             }
@@ -375,12 +414,13 @@ pub fn compute(
     specials: &Specials,
     subsystems: &Subsystems,
     tick: Tick,
+    bounds: Option<(Vec3, Vec3)>,
 ) -> Passes {
     // No seats (bench, legacy): nothing to compute.
     if dip.players.is_empty() {
         return Passes::default();
     }
-    sight(&Inputs::read(units, content, dip, specials, subsystems, tick))
+    sight(&Inputs::read(units, content, dip, specials, subsystems, tick, bounds))
 }
 
 /// [`compute`] and the [`SightMap`] of the same pass.
@@ -391,11 +431,12 @@ pub(crate) fn compute_with_map(
     specials: &Specials,
     subsystems: &Subsystems,
     tick: Tick,
+    bounds: Option<(Vec3, Vec3)>,
 ) -> (Passes, SightMap) {
     if dip.players.is_empty() {
         return (Passes::default(), SightMap::default());
     }
-    let inputs = Inputs::read(units, content, dip, specials, subsystems, tick);
+    let inputs = Inputs::read(units, content, dip, specials, subsystems, tick, bounds);
     (sight(&inputs), SightMap::read(&inputs))
 }
 
@@ -434,6 +475,7 @@ impl Memo {
 }
 
 /// [`compute`], answered from `memo` where the inputs are the ones of its last pass.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_memo(
     memo: &mut Memo,
     units: &Entities,
@@ -442,8 +484,9 @@ pub(crate) fn compute_memo(
     specials: &Specials,
     subsystems: &Subsystems,
     tick: Tick,
+    bounds: Option<(Vec3, Vec3)>,
 ) -> Passes {
-    let inputs = Inputs::read(units, content, dip, specials, subsystems, tick);
+    let inputs = Inputs::read(units, content, dip, specials, subsystems, tick, bounds);
     #[cfg(test)]
     if memo.off {
         memo.counts.1 += 1;
@@ -471,6 +514,9 @@ pub(crate) fn compute_memo(
     }
     seen
 }
+
+#[cfg(test)]
+mod edge_tests;
 
 #[cfg(test)]
 mod tests {
@@ -693,7 +739,7 @@ mod tests {
                 let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
                     players: vec![seat(0, 0)], options: GameOptions::default() });
                 sim.spawn_def(db.key("fx_seer").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
+                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
                 assert_eq!(inputs.seers.len(), 1);
                 let sees = clears && (class == "craft" || profile != Profile::Fo4);
                 assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
@@ -712,9 +758,9 @@ mod tests {
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), at(0, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), at(300, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
+        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
         let base = read(&sim);
-        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick));
+        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds));
         // not read: equal inputs
         let mut other = sim.clone();
         let u = other.units.get_mut(a).unwrap();
@@ -760,7 +806,7 @@ mod tests {
         units.remove(removed).unwrap();
 
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
-        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
+        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0, None);
         assert_eq!(seen.shared, vec![
             (PlayerId(0), vec![far, enemy, ally]),
             (PlayerId(1), vec![far, enemy, ally]),

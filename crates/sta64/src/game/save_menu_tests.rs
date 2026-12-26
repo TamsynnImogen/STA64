@@ -206,7 +206,7 @@ fn a_file_of_another_version_and_one_of_other_content_are_listed_greyed_with_the
     assert_eq!(s.entries.len(), 3, "refused files are listed, not hidden");
     let by = |name: &str| s.entries.iter().position(|e| e.file_name == name).unwrap();
     let (v, c) = (by("version.stasave"), by("content.stasave"));
-    assert!(s.entries[v].refusal.as_deref().is_some_and(|r| r.contains(&format!("version {OTHER_VERSION}")) && r.contains("reads version")), "{:?}", s.entries[v].refusal);
+    assert!(s.entries[v].refusal.as_deref().is_some_and(|r| r.contains("another version of STA64") && !r.contains(&format!("version {OTHER_VERSION}"))), "{:?}", s.entries[v].refusal);
     assert!(s.entries[c].refusal.as_deref().is_some_and(|r| r.contains("other content")), "{:?}", s.entries[c].refusal);
     assert_eq!(s.entries.iter().filter(|e| e.loadable()).count(), 1);
     let greyed = a.world_mut().query::<(&SaveRow, &RowLoadable)>().iter(a.world()).filter(|(_, l)| !l.0).map(|(r, _)| r.0).collect::<Vec<_>>();

@@ -1,0 +1,9 @@
+feature = "sod.mesh.uv_clamp"
+what = "Texture coordinates are clamped to the picture when a model is loaded"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "no"
+note = "STA64 repeats the texture; a few installed models have coordinates that go visibly beyond it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

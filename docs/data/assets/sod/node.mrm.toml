@@ -1,0 +1,8 @@
+feature = "sod.node.mrm"
+what = "Switch that builds a mesh of continuously varying detail"
+
+[support]
+status = "no"
+note = "The code exists in the original, and nothing turns it on."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

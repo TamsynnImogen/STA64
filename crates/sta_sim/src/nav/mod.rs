@@ -89,7 +89,7 @@
 //!
 //! Nothing is stored. Each tick, before SIM-21's steering, every moving craft
 //! whose straight leg to its goal passes a solid within its contact distance
-//! (other than one the target lies inside, whose edge SIM-21 flies to), or
+//! (other than one the target lies inside and the craft rests against, whose edge SIM-21 flies to), or
 //! touches a nebula dearer than open space that the goal does not lie in
 //! (whatever the goal's own nebula costs: a goal in one nebula does not open
 //! the others, #1502), is given an aim point: the farthest
@@ -99,7 +99,7 @@
 //! exactly (the cells alone would let a leg cut a cell's corner inside a
 //! solid's reach). The leg test is exact geometry on each solid's own shape,
 //! so a craft whose way is clear never builds a grid. The path is the descent of a cost-to-go
-//! field computed from the goal cell (Dijkstra over 8-connected cells,
+//! field computed from the goal cell (A* from the goal over 8-connected cells,
 //! integer costs, ties to the lower index), so it is a pure function of the
 //! unit's position, the target and the world, and a snapshot restored
 //! mid-route continues on the same route. The real target is put back after
@@ -145,7 +145,8 @@ use crate::movement::gravity::GravityWells;
 use crate::spatial::{Shape, Solid};
 use crate::watchdog::{Looked, Watchdog};
 use crate::world::EntityKind;
-use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
+pub(crate) use grid::floor_units;
+use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units};
 
 /// The most cells a side of the grid has; the cell doubles from the
 /// rules' resolution until the map fits.
@@ -165,10 +166,16 @@ const LOOKS: usize = 2;
 /// How many looks in a row must fail before a craft that stands at the nearest point it can reach
 /// gives up its order: a solid drifting by may shut an entrance for a moment.
 const GIVE_UP_LOOKS: u8 = 2;
+/// At or below this speed, units per second, a builder stands at the nearest point it can reach (STA64's own).
+const AT_REST: i32 = 5;
 /// How many cells ahead along the path a unit looks for its aim point.
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
+/// Passes that move a point out of overlapping bodies ([`walled_in`]).
+const PUSHES: usize = 4;
+/// Passes after which a craft that is still inside a body is held between them ([`wedged`]).
+const WEDGE_PUSHES: usize = 16;
 /// Cache sizes: grid cells in all (about 64 MB, and up to 32 MB for the open costs where no grids
 /// share them: 32 grids of [`MAX_SIDE`] a side, far more on a usual map; the opened grids have the
 /// same number of cells to themselves, up to about 96 MB), field cells in all (about 64 MB),
@@ -221,6 +228,9 @@ pub(crate) struct Cache {
     looked: Option<Looked>,
     /// The craft whose turn it is this tick, ascending ([`Watchdog::look_turns`]).
     turns: Vec<sta_core::EntityId>,
+    /// Builders the planner stopped short of their site this tick. Emptied in the same step
+    /// (`Sim::end_orders_out_of_reach`), so not in the snapshot.
+    pub(crate) short_of_site: Vec<sta_core::EntityId>,
     /// Turns nobody needed when the tick began, for craft that come to need one during it.
     spare_turns: usize,
     /// The specs looked at this tick: another craft with the same one looks along.
@@ -371,9 +381,9 @@ impl Cache {
     }
 
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
-    /// has no cell to plan from or sits in a pocket ([`POCKET`]).
-    fn ends(&mut self, id: u64, grid: &Grid, p: Vec3, t: Vec3) -> Option<Ends> {
-        let start = grid.entry(p)?;
+    /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
+    fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
+        let start = grid.entry(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -394,13 +404,17 @@ impl Cache {
     /// reach `t` or leaves the craft in a pocket, the one with the narrow ways opened, if that can.
     fn grid_to(&mut self, spec: &Spec, p: Vec3, t: Vec3) -> (u64, Arc<Grid>, Option<Ends>) {
         let (id, grid) = self.grid_for(spec);
-        let ends = self.ends(id, &grid, p, t);
+        let ends = self.ends(id, &grid, spec, p, t);
         if ends.is_some_and(|e| e.exact) {
             self.looked = Some(Looked::NotNeeded);
             return (id, grid, ends);
         }
         let seen = self.looked_at.contains(spec);
         match self.turn {
+            Turn::Never => {
+                self.looked = Some(Looked::NotNeeded);
+                return (id, grid, ends);
+            }
             Turn::TooSoon => {
                 self.looked = Some(Looked::TooSoon);
                 return (id, grid, ends);
@@ -422,7 +436,7 @@ impl Cache {
         {
             self.looks += 1;
         }
-        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, p, t)?, open)));
+        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, spec, p, t)?, open)));
         let reached = better.as_ref().is_some_and(|b| b.1.exact);
         self.looked = Some(if reached { Looked::Reached(None) } else { Looked::Failed });
         match better {
@@ -447,7 +461,7 @@ impl Cache {
             .position(|(g, f)| *g == id && f.goal == goal)
         {
             let mut e = self.fields.remove(i);
-            if !e.1.settled(start) {
+            if !e.1.settled(grid, start) {
                 Arc::make_mut(&mut e.1).settle(grid, start);
             }
             self.fields.insert(0, e.clone());
@@ -527,6 +541,8 @@ enum Turn {
     Later,
     /// Its last look failed a short while ago.
     TooSoon,
+    /// Only solids its goal lies in are in its way: the nearest place on the plain grid will do.
+    Never,
 }
 
 /// The two ends of a craft's way on a grid.
@@ -894,7 +910,7 @@ impl Sim {
         let rules = self.pathing_rules();
         let default = cell_cost(rules.default_cost, &rules).max(1);
         let plan = self.nebula_plan(&rules);
-        let (solids, black_holes) = self.planner_obstacles(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules, true);
         ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
             plan.hazards.iter().chain(&black_holes)
                 .filter(|hazard| hazard.cost == BLOCKED || hazard.cost > default)
@@ -907,7 +923,7 @@ impl Sim {
     pub(crate) fn pathing_target_terrain(&mut self) -> ScoutTerrain {
         let rules = self.pathing_rules();
         let plan = self.nebula_plan(&rules);
-        let (solids, black_holes) = self.planner_obstacles(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules, true);
         ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
             plan.hazards.iter().chain(&black_holes)
                 .filter(|hazard| hazard.cost == BLOCKED)
@@ -996,7 +1012,8 @@ impl Sim {
         plan
     }
 
-    fn planner_obstacles(&self, rules: &PathingRules) -> (Vec<crate::avoid::Obstacle>, Vec<Hazard>) {
+    /// The solids craft plan round, with or without the stations' building `footprints`, and the black holes that only cost.
+    fn planner_obstacles(&self, rules: &PathingRules, footprints: bool) -> (Vec<crate::avoid::Obstacle>, Vec<Hazard>) {
         let db = self.content.as_deref();
         let native_asteroids = self.a1_asteroid_routing();
         let planned = |o: &crate::avoid::Obstacle| {
@@ -1009,7 +1026,7 @@ impl Sim {
                 .and_then(|e| db.and_then(|db| db.unit(e.def)))
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
-        let mut solids: Vec<_> = self.obstacles_with_planner_bounds(true).into_iter().filter(planned).collect();
+        let mut solids: Vec<_> = self.obstacles_with_planner_bounds(footprints).into_iter().filter(planned).collect();
         let holes = self.black_hole_navigation().filter(|o| planned(o) && added(o));
         let cost = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
             .and_then(|db| db.rules().a1_black_hole_pathing().cost)
@@ -1040,7 +1057,7 @@ impl Sim {
     pub(crate) fn plans_flat(&mut self) -> bool {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let wells = self.gravity_wells();
         let movers: Vec<EntityId> = self.units.iter().filter(|u| u.target.is_some()).map(|u| u.id).collect();
         self.flat_planning(&nebulae, &obstacles, &black_holes, &wells, &movers)
@@ -1110,13 +1127,17 @@ impl Sim {
 
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
-    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field.
+    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `settled`: `t`
+    /// is where it was a tick ago ([`Watchdog::settled`]) and no attack's aim. `over_stations`: with no
+    /// station in the way ([`crate::avoid::over_stations`]).
     #[allow(clippy::too_many_arguments)]
     fn unit_nav_spec(
         &self,
         u: &crate::world::Entity,
         t: Vec3,
+        settled: bool,
         body: Fixed,
+        over_stations: bool,
         wants_warp: bool,
         speeds: Speeds,
         cloaked: bool,
@@ -1135,15 +1156,15 @@ impl Sim {
         let dock = self.economy.collision_dock_of(u.id);
         let solids: Vec<Shape> = obstacles
             .iter()
-            .filter(|o| o.blocks(u.id, dock))
+            .filter(|o| o.bars_goals_of(u.id, dock) && !(over_stations && o.station))
             .map(crate::avoid::Obstacle::shape)
             .collect();
         // The body and SIM-21's contact margin, as the grid blocks cells (`Spec::clearance`).
         let clearance = body + crate::avoid::clearance_margin();
         let mut goal = t;
         // Out of every solid by the clearance, as the grid blocks it, so the goal's cell is free.
-        for s in &solids {
-            let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, s);
+        for s in obstacles.iter().filter(|o| o.bars_goals_of(u.id, dock)).map(crate::avoid::Obstacle::shape) {
+            let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, &s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
@@ -1165,16 +1186,18 @@ impl Sim {
                 .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost }));
         }
         let blocked = solids.iter().any(|s| {
-            // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
-            // flies to its edge. A box never is. A shield outline is only while the craft rests
-            // against it: its contact region is not convex, so a craft clear of it may have no
-            // straight way to the edge point its target is pushed to.
+            // A solid the target lies in (as SIM-21 sees it) is left to SIM-21, which flies to its edge,
+            // while the craft rests against it. A box never is. A craft clear of it plans its way to the
+            // edge point the target is pushed to: SIM-21 goes round one solid at a time, so where others
+            // lean against this one it would fly to and fro before them. Only for a goal
+            // that stays put (`settled`), in a round one: a follower's slot point or an attacker's aim moves
+            // every tick, and each new place costs a pass over the whole grid.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {
                     Shape::Solid(Solid::Box { .. }) => true,
                     Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
-                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance),
+                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || settled && keeps_clear(p, s, clearance),
                 }
         }) || nebulae.blocks(p, goal, body, default_cost, cloaked) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
@@ -1227,7 +1250,7 @@ impl Sim {
         };
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         if nebulae.hazards.is_empty() && (!cloaked || nebulae.cloak_off().is_empty()) && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
@@ -1241,7 +1264,9 @@ impl Sim {
         let Some((spec, goal)) = self.unit_nav_spec(
             u,
             leader_dest,
+            true,
             body,
+            self.over_stations.contains(leader_id),
             wants_warp,
             costing.speeds,
             cloaked,
@@ -1306,7 +1331,7 @@ impl Sim {
 
     /// What a goal the sim chooses itself must keep clear of ([`Sim::goal_is_clear`]).
     pub(crate) fn goal_ground(&mut self) -> GoalGround {
-        let (solids, _) = self.planner_obstacles(&self.pathing_rules());
+        let (solids, _) = self.planner_obstacles(&self.pathing_rules(), true);
         GoalGround { solids: solids.iter().map(crate::avoid::Obstacle::shape).collect(), keep_out: self.formation_keep_out() }
     }
 
@@ -1329,14 +1354,19 @@ impl Sim {
         let watch = followers.is_none();
         let resolution = ceil_units(rules.resolution).max(1);
         let cell = Fixed::from_int(resolution.min(i32::MAX as i64) as i32);
-        if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+        let planning = self.mission_switches.path_planning.unwrap_or(rules.enabled);
+        if watch && !self.over_stations.is_empty() {
+            let bodies = self.planner_obstacles(&rules, false).0;
+            self.settle_over_stations(&bodies, planning);
+        }
+        if !planning {
             if watch {
                 self.watch_flat(None);
             }
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
-        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
             None => self
@@ -1362,6 +1392,8 @@ impl Sim {
         let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         let mut held = Vec::new();
+        // What stops craft, without the planner's building footprints; asked for a craft the grid shuts in only.
+        let mut bodies: Option<Vec<crate::avoid::Obstacle>> = None;
         for id in movers {
             // ADR 0011 G5: in a formation move only the leader plans (unless a
             // follower is in G6 solo-plan mode), on the grid of the largest
@@ -1405,16 +1437,19 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let spec_with = |fields: &[Hazard]| self.unit_nav_spec(
+            let settled = approach.is_none() && self.watchdog.settled(id, t, self.clock);
+            let spec_of = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool, settled: bool| sim.unit_nav_spec(
                 u,
                 t,
+                settled,
                 body,
+                over,
                 wants_warp,
                 costing.speeds,
                 cloaked,
                 &rules,
                 &nebulae,
-                &obstacles,
+                obstacles,
                 fields,
                 wells,
                 &routing,
@@ -1422,11 +1457,53 @@ impl Sim {
                 off_map,
                 resolution,
             );
-            let mut planned = spec_with(fields);
+            let spec_among = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool| spec_of(sim, obstacles, fields, over, settled);
+            // A craft that stations alone wall in flies over them (`avoid::over_stations`), until it
+            // is clear of them and no longer walled in. Where only the footprints close the way, it
+            // plans without them. Judged without a keep-out, which is no wall, and after the look for a
+            // narrow way between the bodies: until that has come, the craft stays as it is.
+            let mut round = spec_among(self, &obstacles, &black_holes, false);
+            // In the way are only solids the goal lies in: it is not worth a search for a narrow way.
+            if settled && round.is_some() && spec_of(self, &obstacles, &black_holes, false, false).is_none() {
+                self.nav.turn = Turn::Never;
+            }
+            let was_over = self.over_stations.contains(id);
+            // Its order has got it no nearer for a while. One that only touches a solid for a moment gets clear by itself before.
+            let stands = was_over || self.watchdog.idle(id, t, self.clock) >= crate::watchdog::LEAVE_FILE;
+            let on_grid = round.as_ref().map_or(Some(false), |(spec, goal)| shut_in(&mut self.nav, spec, p, *goal, stands));
+            let mut among = &obstacles;
+            let mut over = false;
+            // How that look went, for a craft that then plans on another grid.
+            let mut judged = None;
+            let own = whole(self.body_radius(u.def));
+            // The grid takes a craft on a blocked cell to a free one near it, which a craft hung in a gap cannot get to.
+            let off_cell = round.as_ref().is_some_and(|(spec, _)| !stands_free(&mut self.nav, spec, p));
+            if was_over || on_grid != Some(false) || off_cell {
+                let bodies: &Vec<_> = bodies.get_or_insert_with(|| self.planner_obstacles(&rules, false).0);
+                over = was_over && !self.clear_of_stations(id, bodies);
+                let hung = on_grid == Some(false) && !over && spec_among(self, bodies, &black_holes, false).is_some_and(|(spec, _)| wedged(&mut self.nav, &spec, p, own));
+                if (on_grid != Some(false) || hung) && !over {
+                    self.nav.looked = None;
+                    let alone = spec_among(self, bodies, &black_holes, false);
+                    let walled = alone.as_ref().map_or(Some(false), |(spec, goal)| walled_in(&mut self.nav, spec, p, *goal, own, stands));
+                    over = match walled {
+                        Some(false) => false,
+                        None => was_over,
+                        Some(true) => spec_among(self, bodies, &black_holes, true).is_none_or(|(spec, goal)| !wedged(&mut self.nav, &spec, p, own) && reaches_from(&mut self.nav, &spec, p, goal)),
+                    };
+                    if over {
+                        judged = self.nav.looked;
+                    } else {
+                        (among, round) = (bodies, alone);
+                    }
+                }
+            }
+            let spec_with = |sim: &Sim, fields: &[Hazard], over: bool| spec_among(sim, among, fields, over);
+            let mut planned = if over || keep_out.is_some() { spec_with(self, fields, over) } else { round };
             // A keep-out that cuts the goal off where the plain grid does not would close the
             // only way: it is dropped, and the craft plans as before.
             if keep_out.is_some() {
-                let plain = spec_with(&black_holes);
+                let plain = spec_with(self, &black_holes, over);
                 let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s, p, *g));
                 // While the craft waits for its look, nobody knows: the keep-out stays.
                 if !open(&mut self.nav, &planned) && self.nav.looked != Some(Looked::Waits) && open(&mut self.nav, &plain) {
@@ -1434,9 +1511,14 @@ impl Sim {
                     planned = plain;
                 }
             }
+            if over && !was_over {
+                self.over_stations.insert(id);
+            } else if was_over && !over {
+                self.over_stations.remove(id);
+            }
             let Some((spec, goal)) = planned else {
                 self.nav.turn = Turn::Free;
-                self.watchdog.note_look(id, t, self.clock, Looked::NotNeeded);
+                self.watchdog.note_look(id, t, self.clock, judged.unwrap_or(Looked::NotNeeded));
                 if watch {
                     let way = crate::watchdog::flat_way(p, t);
                     self.watch_progress(id, t, way, t, body, Some(cell));
@@ -1466,7 +1548,7 @@ impl Sim {
             let mut left = None;
             let mut plan = plan(&mut self.nav, spec, p, goal, reach, lead, costing, &mut left);
             self.nav.turn = Turn::Free;
-            let mut looked = self.nav.looked.take().unwrap_or(Looked::NotNeeded);
+            let mut looked = judged.or(self.nav.looked.take()).unwrap_or(Looked::NotNeeded);
             if let (Looked::Reached(aim), Plan::Aim(a)) = (&mut looked, plan) {
                 *aim = Some(a);
             }
@@ -1494,10 +1576,20 @@ impl Sim {
             match plan {
                 Plan::Keep => {}
                 Plan::Aim(a) => {
-                    u.target = Some(a);
+                    // At the goal's height a near aim point would undo what separation lifted the craft
+                    // over a parked one, as in `Sim::steer_around` (Armada II family).
+                    let y = if model == crate::kinematics::Model::Smooth { crate::kinematics::height_on_the_way(u.pos, t, a) } else { a.y };
+                    u.target = Some(Vec3 { y, ..a });
                     held.push((id, t));
                 }
-                Plan::Stop => u.target = None,
+                // As near as it gets: ships and moving fields are not in the grid. A craft still moving may coast into
+                // reach of its site; the watch has it look again.
+                Plan::Stop => {
+                    u.target = None;
+                    if !waits && u.speed <= Fixed::from_int(AT_REST) && self.production.is_deploying(id) {
+                        self.nav.short_of_site.push(id);
+                    }
+                }
             }
         }
         held
@@ -1573,7 +1665,7 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 /// `left` is set to the way left along the path, in units of open space, when the path
 /// is searched (the stuck-order watch's measure).
 #[allow(clippy::too_many_arguments)]
-fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<Fixed>) -> Plan {
+fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<i64>) -> Plan {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
     let (id, grid, ends) = cache.grid_to(&spec, p, t);
     let Some(Ends { start, goal, exact }) = ends else {
@@ -1664,11 +1756,103 @@ fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
     ends.is_none_or(|e| e.exact)
 }
 
-/// A cost to go as units of open space: `cost` over a step's cost per unit.
-fn way_left(cost: u64, cell: i64, default_cost: u32) -> Fixed {
+/// Whether a craft at `p` is shut in on the grid `spec` builds: `t` is out of reach of its region,
+/// which is not the largest ([`crate::avoid::over_stations`]). `None` when `p` has no cell or sits in a pocket, as a
+/// ship in the footprint of the yard that built it does: the grid does not tell whether it can leave. Nor does it for a
+/// craft that `stands` where it gets to no cell: the one it plans from lies behind a solid, as beyond a row of stations.
+fn shut_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, stands: bool) -> Option<bool> {
+    let (id, grid) = cache.grid_for(spec);
+    if stands && grid.open_entry(spec, p).is_none() {
+        return None;
+    }
+    let start = grid.entry(spec, p)?;
+    let region = grid.component(start)?;
+    (grid.size(region) >= POCKET).then(|| !grid.is_largest(region) && !reaches(cache, id, &grid, start, region, t))
+}
+
+/// Where the solids of `spec` push a craft at `p`, one after the other, until each leaves it `room` or for `passes`.
+fn pushed_out(spec: &Spec, mut p: Vec3, room: Fixed, passes: usize) -> Vec3 {
+    for _ in 0..passes {
+        let from = p;
+        for s in &spec.solids {
+            let (dx, dz) = crate::spatial::push_from_shape(p, room, s);
+            p = Vec3 { x: p.x + dx, z: p.z + dz, ..p };
+        }
+        if p == from {
+            break;
+        }
+    }
+    p
+}
+
+/// Whether `p` lies on a free cell of the grid `spec` builds.
+fn stands_free(cache: &mut Cache, spec: &Spec, p: Vec3) -> bool {
+    let grid = cache.grid_for(spec).1;
+    grid.passable(grid.cell_of(p))
+}
+
+/// Whether a craft at `p` with the body `own` hangs in a gap narrower than itself: the solids of `spec` push it back and
+/// forth between them, and it gets to no free cell without pressing into one of them ([`Grid::open_entry`]). So does one
+/// in a hole between them that it fits into, where not even the narrow ways lead out. One inside a single body, or that
+/// touches some, is pushed clear. `spec` holds the largest body of the craft's group; a smaller one
+/// that leads it is judged by its own.
+fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
+    let inside = |p: Vec3, room: Fixed| spec.solids.iter().any(|s| crate::spatial::push_from_shape(p, room, s) != (Fixed::ZERO, Fixed::ZERO));
+    // A unit of tolerance: in a corner of two outlines the pushes only come nearer and nearer to the clear point.
+    let pressed = inside(p, own - Fixed::ONE);
+    if pressed && !inside(pushed_out(spec, p, own, WEDGE_PUSHES), own - Fixed::ONE) {
+        return false;
+    }
+    let spec = Spec { body: own, ..spec.clone() };
+    let grid = cache.grid_for(&spec).1;
+    grid.open_entry(&spec, p).is_none() && (pressed || cache.opened_for(&spec, &grid).is_none_or(|(_, open)| open.open_entry(&spec, p).is_none()))
+}
+
+/// [`shut_in`] on a grid of the bodies alone, narrow ways included ([`Cache::grid_to`]), where a craft without a free cell,
+/// or in a pocket, is shut in. One inside a body, as a ship its yard just built, is judged from where steering pushes it.
+/// `None` while the look for a narrow way is still to come. That look alone decides whether there is a way on the ground:
+/// one it does not find, as a long curve with hardly more room than the craft needs, counts as none, and the craft
+/// flies over. Better that than a craft that never gets out.
+/// A craft in a gap narrower than itself ([`wedged`]) is shut in, whatever free cells lie beside the gap. So is one that `stands`
+/// where it gets to no cell, even beside a narrow way: its plan would start beyond the solid all the same.
+fn walled_in(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3, own: Fixed, stands: bool) -> Option<bool> {
+    if wedged(cache, spec, p, own) || stands && cache.grid_for(spec).1.open_entry(spec, p).is_none() {
+        return Some(true);
+    }
+    let p = pushed_out(spec, p, spec.body + crate::avoid::clearance_margin(), PUSHES);
+    let at_large = |grid: &Grid| grid.entry(spec, p).and_then(|start| grid.component(start)).is_some_and(|region| grid.is_largest(region));
+    let plain = cache.grid_for(spec).1;
+    if at_large(&plain) || cache.grid_to(spec, p, t).2.is_some_and(|e| e.exact) {
+        return Some(false);
+    }
+    // `TooSoon` does not tell which grid the last look was on. A narrow way into the open that does not reach `t` is
+    // a way out all the same: then `t` is shut in, not the craft.
+    (cache.looked == Some(Looked::Failed)).then(|| !cache.opened_for(spec, &plain).is_some_and(|(_, open)| at_large(&open)))
+}
+
+/// Whether the region of a craft at `p` on the grid `spec` builds reaches `t`.
+fn reaches_from(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+    let (id, grid) = cache.grid_for(spec);
+    grid.entry(spec, p)
+        .and_then(|start| Some((start, grid.component(start)?)))
+        .is_some_and(|(start, region)| reaches(cache, id, &grid, start, region, t))
+}
+
+/// Whether `t`'s cell, or one within two cells of it, is in `region`.
+fn reaches(cache: &mut Cache, id: u64, grid: &Arc<Grid>, start: u32, region: u32, t: Vec3) -> bool {
+    if grid.component(grid.cell_of(t)) == Some(region) {
+        return true;
+    }
+    let cell = Fixed::from_int(grid.spec.cell as i32);
+    cache.nearest(id, grid, region, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
+}
+
+/// A cost to go as whole units of open space: `cost` over a step's cost per unit. Through a harmful
+/// nebula that is billions of units.
+fn way_left(cost: u64, cell: i64, default_cost: u32) -> i64 {
     let per_cell = grid::ORTHOGONAL as u128 * default_cost.max(1) as u128;
-    let bits = ((cost as u128) << 32).saturating_mul(cell.max(1) as u128) / per_cell;
-    Fixed::from_bits(bits.min(i64::MAX as u128 / 2) as i64)
+    let units = u128::from(cost) * cell.max(1) as u128 / per_cell;
+    units.min(i64::MAX as u128 / 2) as i64
 }
 
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled
@@ -1740,6 +1924,8 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod over_stations_tests;
 #[cfg(test)]
 mod warp_routing_tests;
 #[cfg(test)]

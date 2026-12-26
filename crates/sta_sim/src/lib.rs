@@ -98,6 +98,7 @@ pub mod path_debug;
 mod orders_tests;
 pub mod script_reads;
 pub mod switches;
+mod system_holds;
 pub mod replay;
 pub mod repair;
 pub mod recrew;
@@ -297,9 +298,6 @@ pub struct Sim {
     /// Each team's peak threat, for the temporal location score (`threat_peak`). Saved; in the
     /// digest once any exists.
     threat_peaks: threat_peak::Peaks,
-    /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
-    /// the digest once any exists.
-    downed_shields: repair::downed_shields::DownedShields,
     /// The spots at their base computer craft without a yard retreat to (`repair::retreat_spots`). Saved; in the digest
     /// once any exists.
     retreat_spots: repair::retreat_spots::RetreatSpots,
@@ -372,7 +370,7 @@ pub struct Sim {
     repairs: repair::Repairs,
     /// Units being decommissioned (SIM-45); in the digest once any exists.
     recycles: economy::recycle::Recycles,
-    /// Shields a shield-disabling nebula took and gives back (SIM-75 slice 2); in the digest once any exists.
+    /// Shields a nebula, a stock cloak or a transporter's pulse took and that come back (SIM-75 slice 2); in the digest once any exists.
     nebula_shields: nebula::NebulaShields,
     /// Mission-wide switches (LUA-41), saved; hashed only when not the default.
     mission_switches: mission_switches::MissionSwitches,
@@ -391,6 +389,8 @@ pub struct Sim {
     dying: combat::dying::Dying,
     /// The teams of effect objects whose shots, effects or victims outlive them; saved, and in the digest once any is.
     gone_objects: combat::effect_objects::GoneObjects,
+    /// The craft flying out over the stations that wall them in (`avoid::over_stations`). Saved; in the digest once any does.
+    over_stations: avoid::over_stations::OverStations,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
     /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
@@ -465,7 +465,6 @@ impl Sim {
             specials: Default::default(),
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
-            downed_shields: Default::default(),
             retreat_spots: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
@@ -509,6 +508,7 @@ impl Sim {
             groups: Default::default(),
             dying: Default::default(),
             gone_objects: Default::default(),
+            over_stations: Default::default(),
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -661,6 +661,8 @@ impl Sim {
             CommandKind::BaseSite(at) => return self.set_base_site(c.player, *at),
             // Only a computer player reports its map pass (`threat_peak`).
             CommandKind::MapPass => return self.report_map_pass(c.player),
+            // Only a computer player keeps craft from its planner (`switches`).
+            CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -809,6 +811,8 @@ impl Sim {
                 let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
+                    // As after a move order: the same site again starts the watch anew.
+                    self.watchdog.remove(*builder);
                 }
                 if ok && self.production.is_deploying(*builder) {
                     // A craft sent to build drops its attack (SIM-36: the
@@ -888,10 +892,13 @@ impl Sim {
                         self.economy.end_ship_attacks(&[id]);
                     }
                     // `special_order_approach`: a new special order replaces one still closing in.
-                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
+                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
                         // Without a target it leaves an attack in its place (`orders::special_press`).
                         if *target == command::Target::None {
                             accepted |= self.drop_waiting_special(c.player, id);
+                        } else if !c.player.is_player() && self.scripted.a1_special_pending(id) {
+                            // A script's command replaces the craft's, taken or not: it does not fly on to the old target.
+                            self.set_target(id, None);
                         }
                         self.scripted.drop_special_attack(id);
                     }
@@ -931,12 +938,19 @@ impl Sim {
                     }
                     // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
                     // Out of reach the order is held whether or not the switch-off took or the
-                    // special is ready: the order path asks neither (executable, static).
+                    // special is ready: the order path asks neither (executable, static). Nor is it asked for
+                    // research: the button takes a press on a weapon that is on without asking (static).
                     let refire = self.a2_toggle_refire(&db, id, *slot, *target);
                     let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
-                    match self.order_a2_special(&db, c.player, id, *slot, *target)
-                        .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
-                    {
+                    // A script's order is a commanded special: it is not asked for research.
+                    let cast = if c.player.is_player() {
+                        self.order_a2_special(&db, c.player, id, *slot, *target)
+                            .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
+                    } else {
+                        self.commanded_a2_special(&db, c.player, id, *slot, *target)
+                            .or_else(|| self.commanded_a1_special(&db, c.player, id, *slot, *target))
+                    };
+                    match cast {
                         Some(true) if switch_off => {
                             accepted = true;
                             if let command::Target::Entity(t) = *target {
@@ -1135,6 +1149,7 @@ impl Sim {
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
+        self.rest_at_taken_goals();
         // The collision solids of this tick: routing and steering change targets, not solids.
         let obstacles = self.obstacles();
         let mut routed = self.route_orders(&gravity_wells, &plans);
@@ -1167,18 +1182,19 @@ impl Sim {
             production::orbit::step(&db, &mut self.units);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
-            let returned = self.transports.expire(self.clock);
-            self.restore_carrier_shields(&returned);
+            self.step_shield_returns(&db);
+            self.transports.expire(self.clock);
             let shields_off = if nebulae.is_empty() { Vec::new() } else { self.nebula_shields_enter(&db, &nebulae) };
-            self.update_fleet_cloak(&db);
-            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
+            self.start_initial_cloaks(&db);
+            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials, &self.nebula_shields);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             let mut shields_off = shields_off;
             shields_off.extend(self.a1_cloak_pools(&db));
-            shields_off.extend(self.a2_cloak_shields(&db));
             shields_off.sort_unstable();
             shields_off.dedup();
-            self.nebula_shields_tail(&shields_off);
+            self.a1_shield_returns(&db, &shields_off);
+            self.a2_cloak_shields(&db);
+            self.fleet_cloak_shields(&db);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
@@ -1228,7 +1244,7 @@ impl Sim {
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
             self.step_ordnance_effects(&db);
-            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
+            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.nebula_shields, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             self.seed_first_waits(&db);
             self.hold_weapon_waits(db.profile());
             for shot in self.weapons.take_landings() {
@@ -1271,7 +1287,7 @@ impl Sim {
             }
             let hits_on_dying = self.hits_on_dying(&db, from);
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &impact_rules);
             for target in crewed_targets {
                 if self.subsystems.get(target).is_some_and(|row| row.derelict) {
@@ -1298,7 +1314,7 @@ impl Sim {
             self.step_repairs();
             self.step_passive_repair(&db);
             self.step_recycles();
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
             combat::casualty::step(&mut self.units, &db, &mut casualties);
             let mut life_support_off = nebula_holds.life_support_off;
             life_support_off.extend(self.specials.a2_disabled_units().filter(|&id| {
@@ -1343,7 +1359,7 @@ impl Sim {
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
-                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production, paused: &paused }, &mut self.rng);
+                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, confinement: &self.confinement, production: &self.production, paused: &paused }, &mut self.rng);
             self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
@@ -1411,6 +1427,7 @@ impl Sim {
                 self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
             }
         }
+        self.end_orders_out_of_reach();
         self.hold_welding_builders();
         self.advance_courses();
         self.prune_groups();
@@ -1443,7 +1460,7 @@ impl Sim {
         }
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
-        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock);
+        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
         if self.content.as_deref().is_some_and(economy::picks_in_step) {
             self.economy.record_seen(&sight.shared, &self.units);
@@ -1477,13 +1494,18 @@ impl Sim {
         self.content.as_deref().map_or_else(Vec::new, |db| self.economy.node_view(db, &self.units))
     }
 
+    /// The weapons that wait before their next shot, for the pictures on a selected ship's card.
+    pub fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
+        self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.wait_rows(self.clock, db, &self.units))
+    }
+
     /// Read-only cargo and hold capacity for live mining craft.
     pub fn cargo_view(&self) -> Vec<economy::view::CargoView> {
         self.content.as_deref().map_or_else(Vec::new, |db| self.economy.cargo_view(db, &self.units))
     }
 
     fn build_view(&self) -> WorldView {
-        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock);
+        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         self.build_view_with(sight, map)
     }
 
@@ -1573,7 +1595,8 @@ impl Sim {
         }).collect();
         let ammunition = self.content.as_deref().map_or_else(view::AmmunitionView::default, |db| self.weapons.ammunition.view(&self.units, db));
         let mut construction_counts = std::collections::BTreeMap::new();
-        if let Some(db) = self.content.as_deref().filter(|db| db.tech_tree().is_some_and(|tree| !tree.is_text())) {
+        // A text tree has no limits of its own, but a unit's `fleetCapFile` counts builds in progress there as well.
+        if let Some(db) = self.content.as_deref().filter(|db| db.tech_tree().is_some()) {
             for key in self.production.constructions(db, &self.units) {
                 *construction_counts.entry(key).or_insert(0) += 1;
             }
@@ -1701,8 +1724,8 @@ impl Sim {
         }
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
-        self.downed_shields.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
+        self.over_stations.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
@@ -1769,6 +1792,7 @@ impl Sim {
         if !self.transports.is_empty() {
             self.transports.hash_into(&mut h);
         }
+        self.nebula_shields.hash_into(&mut h);
         // LUA-32: alert levels, enemy hits (while a level exists) and ally attack counters.
         self.alerts.hash_into(&mut h);
         let crew_count = self.units.iter().filter(|unit| unit.crew.is_some()).count();
@@ -1958,6 +1982,10 @@ impl WorldSource for Sim {
 
     fn system_view(&self) -> Vec<combat::damage::SystemView> {
         Sim::system_view(self)
+    }
+
+    fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
+        Sim::weapon_waits(self)
     }
 
     fn path_debug(&self, ids: &[EntityId], map: bool) -> Option<path_debug::PathDebug> {

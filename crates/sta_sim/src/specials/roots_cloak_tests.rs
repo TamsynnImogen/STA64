@@ -318,7 +318,7 @@ fn a_cloak_on_top_of_a_nebula_keeps_the_first_recorded_shields() {
     let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
     let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     // What a disabling nebula leaves: the value on entry recorded, the shields since lower.
-    sim.nebula_shields.inside(id, [Fixed::from_int(120), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    sim.nebula_shields.down(id, [Fixed::from_int(120), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], 2 * hz, sim.clock + hz);
     sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(30);
     run(&mut sim, &[cloak(1, id, true)], hz + 1);
     run(&mut sim, &[cloak(1, id, false)], hz + 1);

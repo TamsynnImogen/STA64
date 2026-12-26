@@ -32,6 +32,7 @@ pub use readout::armada2_look;
 #[cfg(test)]
 mod gpu;
 pub use geometry::{GaugeStyle, ModelBounds};
+pub use systems::SystemIconStyle;
 pub use geometry::project as project_bounds;
 
 use bevy::ecs::system::SystemParam;
@@ -145,6 +146,7 @@ impl Plugin for OverlaysPlugin {
             .init_resource::<HoverReadout>()
             .init_resource::<readout::BarArt>()
             .init_resource::<systems::SystemArt>()
+            .init_resource::<systems::SystemIconStyle>()
             .init_resource::<marker::MarkerArt>()
             .add_plugins(bubble::BubblePlugin)
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))

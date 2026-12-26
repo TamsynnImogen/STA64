@@ -102,7 +102,7 @@ pub struct AttrsView {
     /// (the Armada I and II mode queries of the mission scripts).
     #[serde(default)]
     pub a1_order_modes: Vec<(EntityId, crate::orders::A1OrderMode)>,
-    /// The systems a switch or a timed effect holds off (bit `n`: engines, weapons, shield
+    /// The systems disabled for good, by a switch or for a time, some of them still on (bit `n`: engines, weapons, shield
     /// generator, life support, sensors), ascending id; units with none are not listed. Derived
     /// each tick (`Sim::held_system_rows`); not saved.
     #[serde(default)]

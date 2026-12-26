@@ -28,11 +28,14 @@
 //! The opacity is written to [`UnitFade::cloak`], the Refit look's own channel; under the Refit look
 //! this module does nothing and [`super::specials`] keeps its fixed ramp and bands.
 
+mod rules;
+
 use bevy::prelude::*;
 use sta_content::Profile;
 use sta_sim::Tick;
 use sta_sim::view::{CloakPhase, CloakRow};
 
+use self::rules::{CloakFade, CloakLook};
 use super::specials::UnitFade;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
@@ -65,11 +68,7 @@ pub enum ShimmerRule {
 
 impl ShimmerRule {
     pub fn of(profile: Profile) -> ShimmerRule {
-        match profile {
-            Profile::Sta1Classic => ShimmerRule::None,
-            Profile::Fo4 => ShimmerRule::Roots,
-            _ => ShimmerRule::Engine,
-        }
+        CloakLook::of(profile).ripple
     }
 
     /// The number `hulls.wesl` reads (0 none, 1 the engine's, 2 Roots').
@@ -121,8 +120,9 @@ pub fn shimmer_alpha(rule: ShimmerRule, a: f32, phase: f32, n: Vec3, size: Vec3)
 }
 
 /// The opacity a fully cloaked craft keeps in `profile`.
+#[cfg(test)]
 pub fn cloaked_alpha(profile: Profile) -> f32 {
-    if profile == Profile::Fo4 { ROOTS_CLOAKED_ALPHA } else { CLOAKED_ALPHA }
+    CloakLook::of(profile).cloaked_alpha
 }
 
 /// Armada I's one shared opacity, which every transitioning craft shows: a triangle wave between 0
@@ -172,14 +172,7 @@ fn progress(row: &CloakRow, frac: f32) -> f32 {
 
 /// The hull opacity of a craft with cloak `row` (`None`: its cloak is off) in `profile`; `ping` is Armada I's shared value.
 pub fn alpha(profile: Profile, row: Option<&CloakRow>, frac: f32, ping: f32) -> f32 {
-    let Some(row) = row else { return 1.0 };
-    let cloaked = cloaked_alpha(profile);
-    match row.phase {
-        CloakPhase::Cloaked => cloaked,
-        _ if profile == Profile::Sta1Classic => ping,
-        CloakPhase::Engaging => 1.0 + (cloaked - 1.0) * progress(row, frac),
-        CloakPhase::Disengaging => cloaked + (1.0 - cloaked) * progress(row, frac),
-    }
+    row.map_or(1.0, |row| CloakLook::of(profile).alpha(row.phase, progress(row, frac), ping))
 }
 
 /// Whether the stock cloak look is the one drawn. Without the profile resources (windowless tests of
@@ -219,7 +212,7 @@ pub(crate) fn fade_units(
     ripple.last = Some(now);
     // The wave's phase per craft: it runs while the ripple shows and is forgotten with the cloak's row.
     ripple.phases.retain(|id, _| view.cloak_of(*id).is_some());
-    if profile == Profile::Sta1Classic {
+    if CloakLook::of(profile).fade == CloakFade::SharedPulse {
         let ticks = view.tick.saturating_sub(last.unwrap_or(view.tick));
         let calls = view.cloak_rows.iter().filter(|r| r.phase != CloakPhase::Cloaked).count() as u32;
         ping.advance(ticks.saturating_mul(u64::from(calls)).min(1_000_000) as u32);
@@ -502,3 +495,6 @@ mod tests {
         assert_eq!(*a.last().unwrap(), 1.0, "opaque again after the disengage");
     }
 }
+
+#[cfg(test)]
+mod rules_tests;

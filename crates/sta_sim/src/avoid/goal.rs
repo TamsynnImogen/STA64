@@ -41,6 +41,18 @@
 //! keeps the target it last had. A follower flying its own solo point (STA64's G6 stuck
 //! recovery, not in the original) takes the plain-move rule on that point instead.
 //!
+//! **A taken goal** ([`Sim::rest_at_taken_goals`]; STA64's own, not measured): moving the goal
+//! does not always free it. One exactly at the obstacle's centre stays there, and in a crowd it is
+//! moved off one craft into the next. The mover then pressed against the parked craft at full power
+//! until the stuck-order watch ended its order. So a craft on a plain move whose goal a parked craft
+//! stands on (its own group's too) has arrived when it touches that craft, or another parked one
+//! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
+//! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait
+//! lets a group's craft reach places that overlap a little. Not for a formation follower: its group
+//! would send it on again the next tick, and the watch would start over each time. Once its leader has
+//! arrived the watch takes a follower steering at its place out of the group, and then the rule holds
+//! for it too; one on a way of its own (G6) keeps its order until the watch ends it.
+//!
 //! A guard keeping station beside its ward ([`guard_station`]) takes the same follow branch
 //! on its station point, the ward standing in for the leader (read from the executable,
 //! static; `crate::orders::guard`).
@@ -57,6 +69,13 @@ const SEARCH_HALF: i32 = 500;
 /// An obstacle at or below this speed, units per second, counts as stopped (read from the
 /// executable, static).
 const STOPPED_SPEED: i32 = 5;
+
+/// How near its goal a craft must be to rest against a parked craft beside the one on the goal: this
+/// many of its full radii, three of its lengths.
+const TAKEN_REACH: i32 = 6;
+
+/// Ticks without progress (the stuck-order watch's) before a craft rests there: 5 s.
+const TAKEN_WAIT: u64 = 5 * crate::TICK_HZ as u64;
 
 fn length(x: Fixed, y: Fixed, z: Fixed) -> Fixed {
     (x * x + y * y + z * z).sqrt()
@@ -185,21 +204,76 @@ impl Sim {
             .collect()
     }
 
+    /// The content, where the rules of this module hold: the Armada II family.
+    fn goal_rule_content(&self) -> Option<std::sync::Arc<sta_content::ContentDb>> {
+        self.content.clone().filter(|db| db.profile().is_armada2())
+    }
+
     /// The obstacles the follow branch tests formation followers against this tick: `None`
     /// outside the Armada II family or when nothing can displace a goal.
     pub(crate) fn follower_obstacles(&self) -> Option<(std::sync::Arc<sta_content::ContentDb>, Vec<GoalObstacle>)> {
-        let db = self.content.clone().filter(|db| db.profile().is_armada2())?;
+        let db = self.goal_rule_content()?;
         let obstacles = self.goal_obstacles(&db);
         (!obstacles.is_empty()).then_some((db, obstacles))
+    }
+
+    /// End the plain moves of craft that are as near as they get to a goal a parked craft stands on
+    /// (module notes). Armada II family only.
+    pub(crate) fn rest_at_taken_goals(&mut self) {
+        let Some(db) = self.goal_rule_content() else { return };
+        let stopped = Fixed::from_int(STOPPED_SPEED);
+        let craft = |u: &crate::world::Entity| u.kind == EntityKind::Craft && !u.flags.contains(crate::view::UnitFlags::DYING);
+        // As `separate_units`: these hold nobody off.
+        let apart = |u: &crate::world::Entity| {
+            !self.wormhole_transit.in_transit(u.id) && !self.warp_ins.contains(u.id) && db.unit(u.def).is_some_and(|d| !d.skip_craft_separation)
+        };
+        let parked: Vec<(Vec3, Fixed)> = self
+            .units
+            .iter()
+            .filter(|u| craft(u) && u.target.is_none() && u.speed <= stopped && apart(u))
+            .map(|u| (u.pos, self.full_radius(u.def)))
+            .collect();
+        if parked.is_empty() {
+            return;
+        }
+        let within = |a: Vec3, b: Vec3, reach: Fixed| {
+            let (x, y, z) = (a.x - b.x, a.y - b.y, a.z - b.z);
+            // Per-axis test first: squares overflow far out.
+            x.abs() < reach && y.abs() < reach && z.abs() < reach && length(x, y, z) < reach
+        };
+        let gates = self.paired_gates();
+        let arrived: Vec<EntityId> = self
+            .units
+            .iter()
+            .filter(|u| {
+                let Some(goal) = u.target.filter(|_| craft(u) && !u.mobile_station) else { return false };
+                let radius = self.full_radius(u.def);
+                if self.watchdog.idle(u.id, goal, self.clock) < TAKEN_WAIT || radius <= Fixed::ZERO {
+                    return false;
+                }
+                // A tenth over the radii: craft held apart rest a little off each other.
+                let touches = |&(at, r): &(Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
+                let on_goal = |&(at, r): &(Vec3, Fixed)| within(goal, at, radius + r);
+                let near = within(u.pos, goal, radius * Fixed::from_int(TAKEN_REACH));
+                parked.iter().any(|p| on_goal(p) && (near || touches(p)))
+                    && parked.iter().any(touches)
+                    && self.on_plain_move(u)
+                    && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                    // The group sends a follower on again (module notes).
+                    && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
+                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+            })
+            .map(|u| u.id)
+            .collect();
+        for id in arrived {
+            self.set_target(id, None);
+        }
     }
 
     /// Displace the move goals of craft whose goal lies inside a stopped obstacle (module
     /// notes). Armada II family only.
     pub(crate) fn displace_move_goals(&mut self) {
-        let Some(db) = self.content.clone() else { return };
-        if !db.profile().is_armada2() {
-            return;
-        }
+        let Some(db) = self.goal_rule_content() else { return };
         let dying = |u: &crate::world::Entity| u.flags.contains(crate::view::UnitFlags::DYING);
         let obstacles = self.goal_obstacles(&db);
         if obstacles.is_empty() {

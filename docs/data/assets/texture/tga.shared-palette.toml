@@ -1,0 +1,9 @@
+feature = "texture.tga.shared-palette"
+what = "One shared palette for all pictures with a palette"
+code = ["crates/a2fmt/src/tga.rs"]
+
+[support]
+status = "no"
+note = "The palette of each file is used; the colours are expected to be the same, not compared."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -630,13 +630,9 @@ fn a_click_or_a_key_press_neither_dismisses_the_tooltip_nor_restarts_its_clock()
 
 /// Installed assets are local-only: the mounted component definition gives the two delays and the
 /// string table resolves a class's world tooltip keys and the two separators. Compares structure,
-/// commits no text. Set `STA64_TOOLTIP_TESTS=1` and an install variable (docs/GATED_TESTS.md).
+/// commits no text. Set an install variable (docs/GATED_TESTS.md).
 #[test]
 fn installed_delays_and_world_tooltip_strings_resolve() {
-    if std::env::var("STA64_TOOLTIP_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
-        return;
-    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
@@ -651,6 +647,10 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
     let look = |k: &str| strings.tooltip_text(k).to_owned();
     for key in [crate::ui::hud::stock::tooltip_text::CLASS_SEPARATE_KEY, crate::ui::hud::stock::tooltip_text::TOOLTIP_SEPARATE_KEY] {
         assert_ne!(look(key), key, "the table has the separator {key}");
+    }
+    if sta_content::Profile::detect(&vfs) == sta_content::Profile::Sta1Classic {
+        sta_testkit::skip("Armada I's classes have no verbose tooltip key; its delays and separators are checked");
+        return;
     }
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let mut found = None;
@@ -676,14 +676,10 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
 
 /// Installed assets are local-only: the mounted table resolves the pieces of a command's tooltip, the
 /// cost line's keys and a build item's composition. Compares structure only and
-/// commits no text. Set `STA64_TOOLTIP_TESTS=1` and an install variable (docs/GATED_TESTS.md).
+/// commits no text. Set an install variable (docs/GATED_TESTS.md).
 #[test]
 fn installed_command_and_build_item_pieces_resolve() {
     use crate::ui::hud::stock::tooltip_text::*;
-    if std::env::var("STA64_TOOLTIP_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
-        return;
-    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
@@ -695,7 +691,11 @@ fn installed_command_and_build_item_pieces_resolve() {
 
     // One command: its short and verbose keys resolve, the marker is consumed and the letter in the
     // brackets is the bound one.
-    let stop = load("stop").expect("the installed stop command");
+    let Some(stop) = load("stop") else {
+        assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::Sta1Classic, "the installed stop command");
+        sta_testkit::skip("no command files in this install (Armada I)");
+        return;
+    };
     for key in ["tooltip", "verbose"] {
         let k = stop.str(key).expect("command key").to_owned();
         let text = look(&k);
@@ -703,23 +703,33 @@ fn installed_command_and_build_item_pieces_resolve() {
         let (shown, marks) = hotkey_text(&text, Some('x'));
         assert!(!shown.contains(HOTKEY_MARK), "the marker is consumed");
         eprintln!("command {key}: {} marked glyph(s), slot filled: {}", marks.len(), shown.contains("<X>"));
-        assert!(!marks.is_empty() && shown.contains("<X>"), "the name and the slot are marked and the bound letter is in the slot");
+        // The mods word their tooltips without marks; stock Armada II's have both.
+        if text.contains(HOTKEY_MARK) || sta_content::Profile::detect(&vfs) == sta_content::Profile::Sta2Classic {
+            assert!(!marks.is_empty() && shown.contains("<X>"), "the name and the slot are marked and the bound letter is in the slot");
+        } else {
+            assert!(marks.is_empty() && shown == text, "a text without marks is shown as it is");
+        }
     }
 
     // The cost line's pieces.
-    for key in [COST_START_KEY, COST_SEPARATE_KEY, COST_END_KEY, "GUI_CP_DILITHIUM_RES", "GUI_CP_METAL_RES", "GUI_CP_CREW_RES", "GUI_CP_OFFICERS_RES"] {
+    for key in [COST_START_KEY, COST_SEPARATE_KEY, COST_END_KEY, "GUI_CP_DILITHIUM_RES", "GUI_CP_METAL_RES", "GUI_CP_CREW_RES"] {
         assert_ne!(look(key), key, "{key}");
     }
+    // A mod may leave the officer word out; the cost line then says it in STA64's own words.
+    if sta_content::Profile::detect(&vfs) == sta_content::Profile::Sta2Classic {
+        assert_ne!(look("GUI_CP_OFFICERS_RES"), "GUI_CP_OFFICERS_RES");
+    }
 
-    // One build item: a class with a tooltip key, a hotkey label and a dilithium cost.
+    // One build item: a class with a tooltip key, a hotkey label and a dilithium cost. The mods write the texts
+    // themselves into the class where stock Armada II names an entry of the table.
+    let stock = sta_content::Profile::detect(&vfs) == sta_content::Profile::Sta2Classic;
     let mut found = None;
     for (stem, _) in index.iter() {
         let Some(odf) = load(stem) else { continue };
         let key = |k: &str| odf.str(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
         if let (Some(tooltip), Some(hotkey)) = (key("tooltip"), key("hotkeyLabel"))
             && odf.f32("dilithiumCost").is_some_and(|c| c > 0.0)
-            && look(&tooltip) != tooltip
-            && look(&hotkey) != hotkey
+            && (!stock || look(&tooltip) != tooltip && look(&hotkey) != hotkey)
         {
             found = Some(BuildTipParts {
                 tooltip,
@@ -736,14 +746,16 @@ fn installed_command_and_build_item_pieces_resolve() {
     let short = build_short(&p, &look);
     let verbose = build_verbose(&p, &look);
     let (open, close) = (look(COST_START_KEY), look(COST_END_KEY));
-    let lines: Vec<&str> = short.lines().collect();
-    assert_eq!(lines.len(), 2, "name line and cost line");
-    assert!(lines[0].contains(&look(p.hotkey.as_deref().unwrap())), "the hotkey label follows the name");
-    assert!(lines[1].starts_with(&open) && lines[1].ends_with(&close) && lines[1].contains(" 7 "), "the cost line is bracketed");
-    assert_eq!(verbose.lines().next(), lines.first().copied(), "the verbose text starts with the same line");
+    // A mod's name or label may itself run over several lines; the cost line is the last one.
+    let (name, cost) = short.rsplit_once('\n').expect("name line and cost line");
+    let label = look(p.hotkey.as_deref().unwrap());
+    assert_eq!(name.lines().count(), format!("{}{label}", look(&p.tooltip)).lines().count(), "nothing between the name and the cost");
+    assert!(name.contains(&label), "the hotkey label follows the name");
+    assert!(cost.starts_with(&open) && cost.ends_with(&close) && cost.contains(" 7 "), "the cost line is bracketed");
+    assert!(verbose.starts_with(&format!("{name}\n")), "the verbose text starts with the same name");
     let full = look("GUI_CP_DILITHIUM_RES");
     assert!(verbose.lines().last().unwrap().contains(&full), "the verbose cost line has the full name");
-    assert!(!lines[1].contains(&full) || full.chars().count() == 1, "the short one has only the first letter");
+    assert!(!cost.contains(&full) || full.chars().count() == 1, "the short one has only the first letter");
 }
 
 /// The box on a GPU frame: a flat colour of the layout key, no border, the size the rule gives.

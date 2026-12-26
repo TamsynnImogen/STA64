@@ -7,5 +7,5 @@ purpose = "Crew fraction at which an object enters yellow status"
 
 [support]
 status = "yes"
-note = "Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it. Crew fraction at or below which the yellow tier applies: repair time factor, crew damage threshold and the crew status colour. Executable (static); Fleet Operations derived."
+note = "Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it. Crew fraction at or below which the yellow tier applies: repair time factor, weapon reload factor and the crew status colour. The damage parts under a model's `crew` node appear in fifths of it. Executable (static); Fleet Operations derived."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

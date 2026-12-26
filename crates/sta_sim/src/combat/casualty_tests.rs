@@ -116,7 +116,7 @@ fn sim(db: &Arc<ContentDb>, seed: u64) -> (Sim, EntityId) {
 
 fn hit(sim: &mut Sim, db: &ContentDb, target: EntityId, damage: f64) -> SimEvent {
     let mut events = vec![SimEvent::Hit { target, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO } }];
-    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
     super::damage::apply(&mut sim.units, db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]);
     events.remove(0)
 }
@@ -680,7 +680,7 @@ use sta_content::target_hardpoints::{AimLocation, HitHardpoints};
 /// A hit that carries the location rolled when its shot was made.
 fn aimed_hit(sim: &mut Sim, db: &ContentDb, target: EntityId, damage: f64, at: AimLocation) {
     let mut events = vec![SimEvent::Hit { target, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
-    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
     let rules = [(0, super::damage::ImpactRule::Aimed(Fixed::ONE, at))];
     super::damage::apply(&mut sim.units, db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &rules);
 }
@@ -984,9 +984,9 @@ fn zero_weighs_leaves_out_a_timed_disable_and_every_other_profile() {
     let mut c = Cfg::default();
     let d = db(&c);
     let (mut s, id) = sim(&d, 1);
-    assert_eq!(super::casualty::zero_weighs(&d, Some((&s.specials, s.clock)), id), 0b1_1111);
+    assert_eq!(super::casualty::zero_weighs(&d, Some(s.system_holds()), id), 0b1_1111);
     s.specials.hold_a2_for_test(id, crate::command::Subsystem::Weapons, s.clock + 100);
-    assert_eq!(super::casualty::zero_weighs(&d, Some((&s.specials, s.clock)), id), 0b1_1101);
+    assert_eq!(super::casualty::zero_weighs(&d, Some(s.system_holds()), id), 0b1_1101);
     c.profile = Profile::Native;
     assert_eq!(super::casualty::zero_weighs(&db(&c), None, id), 0);
 }

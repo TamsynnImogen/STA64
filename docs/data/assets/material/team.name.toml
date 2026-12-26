@@ -1,0 +1,8 @@
+feature = "material.team.name"
+what = "Materials whose name starts with `team` take the team colour"
+code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/src/render/hulls.rs"]
+
+[support]
+status = "yes"
+note = "A bumped mesh is an exception, see material.bump.team; the glow family too, see material.team.bglow."
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

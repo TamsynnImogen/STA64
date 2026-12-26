@@ -8,7 +8,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_mission::api::MissionConfig;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::{CommandKind, Edit, WormholeEdit};
-use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{Sim, WorldSource};
 
 struct Scene {
@@ -134,4 +134,30 @@ fn color_has_every_constructor_and_operator_without_clamping() {
     assert_eq!(rt.eval::<String>("return DIFF").unwrap(), "0.25,0.25,0");
     assert_eq!(rt.eval::<String>("return MID").unwrap(), "0.5,0.5,0.5");
     assert_eq!(rt.eval::<String>("return SET").unwrap(), "1,0.25,0");
+}
+
+/// A system the class does not have is off, not disabled, until a script writes `active = true`, and that counts also
+/// with `permanentDisable` set. One without hit points that the class does not mark as absent is on.
+#[test]
+fn a_system_the_class_does_not_have_reads_as_off() {
+    let mut hulk = UnitDef::new("hulk", "craft");
+    hulk.systems_absent = 1;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(hulk).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let hulk = sim.spawn_def(db.key("hulk").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("absent.lua", "HULK = EntityFinder():find()[1]", 5, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let read = |rt: &MissionRuntime, system: &str, call: &str| {
+        let ask = |chunk: String| rt.eval::<bool>(&chunk).unwrap_or_else(|e| panic!("{chunk}: {e}"));
+        [ask(format!("return HULK.systems.{system}.active")), ask(format!("return A2.{call}Active({})", hulk.0)), ask(format!("return A2.{call}Disabled({})", hulk.0))]
+    };
+    assert_eq!(read(&rt, "engines", "Engines"), [false, false, false], "absent");
+    assert_eq!(read(&rt, "sensors", "Sensors"), [true, true, false], "without hit points only");
+    rt.eval::<()>("HULK.systems.engines.active = true; HULK.systems.engines.permanentDisable = true").unwrap();
+    let out = sim.step(&rt.take_commands());
+    rt.think(&out.view, &out.events, &mut Vec::new());
+    assert_eq!(read(&rt, "engines", "Engines"), [true, true, true], "switched on, with the flag");
 }

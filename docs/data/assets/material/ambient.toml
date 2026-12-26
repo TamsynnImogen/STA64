@@ -1,0 +1,7 @@
+feature = "material.ambient"
+what = "Ambient colour, added to the ambient light of the scene"
+code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/src/render/hulls.wesl"]
+
+[support]
+status = "yes"
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

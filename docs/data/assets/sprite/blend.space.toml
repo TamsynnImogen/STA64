@@ -1,0 +1,8 @@
+feature = "sprite.blend.space"
+what = "Blending works on the stored colour numbers"
+code = ["crates/sta64_render/src/render/sprites/material.rs", "crates/sta64_render/src/render/sprites/sprite.wesl", "crates/sta64_render/src/render/fx/stock_shots.rs"]
+
+[support]
+status = "no"
+note = "STA64 blends in linear light, so overlapping glows and soft edges look different. A single shot over black is right. Not known for Armada I and Fleet Operations 3 and 4."
+verified = { A2 = "bench", Roots = "bench" }

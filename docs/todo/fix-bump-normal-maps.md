@@ -10,7 +10,7 @@ Related: #2217.
 
 ## Follow-ups
 
-- [ ] A bump-mapped group whose lighting material is model 0 is still drawn unlit in Stock, so it shows no relief; the original's bump path lights it (read from the executable, static). Goes with the general hull light sum.
+- [ ] A bump-mapped group whose lighting material is model 0 is still drawn unlit in Stock, so it shows no relief; the original's bump path lights it (read from the executable, static). Goes with the relief on every hull that has a bump map.
 - [ ] Stock draws relief only when a mod declares a bump suffix; the original draws it for every SOD bump slot.
 - [ ] The Fleet Operations and Roots hooks sharpen the diffuse texture of bump-mapped hulls with a level-of-detail bias (read from the executable, static); STA64 sets none.
 - [ ] DDS normal maps in BC5 (ATI2) are not decoded, and DXT5nm (red kept in alpha) is read channel by channel without unswizzling; both are common exports of normal map tools.

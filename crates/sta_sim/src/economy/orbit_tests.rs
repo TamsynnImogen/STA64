@@ -637,6 +637,48 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
     }
 }
 
+/// A freighter flying over stations (`avoid::over_stations`) unloads at the berth's height: the dock's guide alone sets
+/// it, also while another station reaches over the berth.
+#[test]
+fn a_freighter_over_stations_unloads_at_the_height_of_the_berth() {
+    use crate::repair::dock::DockMotion;
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let mut port = sta_content::UnitDef::new("refinery", "mining");
+        port.radius = Fixed::from_int(110);
+        port.hull = Fixed::from_int(500);
+        port.dock = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::from_int(18), Fixed::ZERO), height: Fixed::from_int(4),
+            dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+        });
+        let mut post = sta_content::UnitDef::new("post", "mining");
+        (post.radius, post.hull) = (Fixed::from_int(110), Fixed::from_int(500));
+        let mut sim = orbit_content(orbit_builder(Some(profile), RANGE, Some(25)).unit(port).unit(post));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        spawn(&mut sim, "refinery", PlayerId(0), v(900, 0));
+        let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(250, 0));
+        assert!(mine(&mut sim, 0, miner, moon));
+        let motion = |sim: &Sim| sim.economy.docks.get(miner).and_then(|t| t.motion);
+        for _ in 0..8000 {
+            sim.step(&[]);
+            if motion(&sim) == Some(DockMotion::Docked) { break; }
+        }
+        assert_eq!(motion(&sim), Some(DockMotion::Docked), "{profile:?}");
+        spawn(&mut sim, "post", PlayerId(0), v(960, 0));
+        sim.over_stations.insert(miner);
+        let mut docked = 0;
+        while motion(&sim) == Some(DockMotion::Docked) {
+            assert!(sim.over_stations.contains(miner), "{profile:?}");
+            assert_eq!(sim.units.get(miner).unwrap().pos.y, Fixed::from_int(4), "{profile:?}");
+            sim.step(&[]);
+            docked += 1;
+            assert!(docked < 3000, "{profile:?}: never unloaded");
+        }
+        assert!(docked > 1, "{profile:?}");
+        assert_eq!(motion(&sim), Some(DockMotion::Leaving), "{profile:?}");
+    }
+}
+
 /// A rotated refinery can be well outside the orbit while its approach lies
 /// inside. A ship already there must not be steered back around the moon.
 #[test]
@@ -690,6 +732,228 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
                 let delivered = (0..6000).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, crate::SimEvent::Delivered { .. })));
                 assert!(delivered, "{profile:?}, hull {hull}, offset {offset}, moon at ({x}, {z})");
             }
+        }
+    }
+}
+
+/// The look along the circle sees a small yard at any angle of it, and one outside the circle where only the point a
+/// freighter that turns wide flies to lies; for a freighter that turns tightly the way past that one is free.
+#[test]
+fn the_look_along_the_circle_misses_no_yard() {
+    let ahead = |pos: Vec3, range: i32, degrees: i32| {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        let fixed = |x: f64| Fixed::from_bits((x * 4_294_967_296.0) as i64);
+        super::point_ahead(pos, v(0, 0), Fixed::from_int(range), (fixed(cos), fixed(sin))).unwrap()
+    };
+    let blocked = |too_close: i32, range: i32, degrees: i32| {
+        let mut yard = sta_content::UnitDef::new("yard", "shipyard");
+        (yard.radius, yard.hull) = (Fixed::from_int(20), Fixed::from_int(500));
+        let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta2Classic), RANGE, Some(too_close)).unit(yard));
+        let from = v(RANGE, 0);
+        spawn(&mut sim, "yard", PlayerId(0), ahead(from, range, degrees));
+        let db = sim.content.clone().unwrap();
+        super::circle_blocked(&db, &sim.units, db.key("fx_orbiter").unwrap(), v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
+    };
+    for degrees in (10..=90).step_by(5) {
+        assert!(blocked(25, RANGE, degrees), "a yard on the circle, {degrees} degrees ahead");
+    }
+    for degrees in (45..=90).step_by(5) {
+        assert!(blocked(140, RANGE + 46, degrees), "a yard outside the circle, {degrees} degrees ahead");
+        assert!(!blocked(25, RANGE + 46, degrees), "a tight turn passes the yard {degrees} degrees ahead");
+    }
+}
+
+/// A yard on the circle a freighter flies round its moon: loaded, it does not stop at the yard for ever, wherever on the
+/// circle the yard stands and in whatever direction the dock lies.
+#[test]
+fn a_freighter_leaves_a_moon_with_a_yard_on_its_circle() {
+    use sta_content::Profile;
+    let sides = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+    let mut stuck = Vec::new();
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut yard = sta_content::UnitDef::new("yard", "shipyard");
+        (yard.radius, yard.hull) = (Fixed::from_int(100), Fixed::from_int(500));
+        let mut port = sta_content::UnitDef::new("refinery", "mining");
+        (port.radius, port.hull) = (Fixed::from_int(110), Fixed::from_int(500));
+        port.dock = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+            dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+        });
+        let builder = orbit_builder(Some(profile), RANGE, Some(25)).unit(yard).unit(port);
+        for (yard, dock) in sides.into_iter().flat_map(|y| [(0, 1), (1, 0), (0, -1), (-1, 0)].map(|d| (y, d))) {
+            let mut sim = orbit_content(builder.clone());
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+            spawn(&mut sim, "refinery", PlayerId(0), v(1200 * dock.0, 1200 * dock.1));
+            let at = if yard.0 * yard.1 == 0 { RANGE } else { RANGE * 7 / 10 };
+            spawn(&mut sim, "yard", PlayerId(0), v(at * yard.0, at * yard.1));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * dock.0 + 300, 1200 * dock.1 + 300));
+            assert!(mine(&mut sim, 0, miner, moon));
+            let mut trips = 0;
+            for _ in 0..12_000 {
+                trips += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::MinerPhase { phase: MinerPhase::Unloading, .. })).count();
+                if trips == 3 { break; }
+            }
+            if trips < 3 { stuck.push((profile, yard, dock, trips)); }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:?}");
+}
+
+/// The point at `r` from the moon, `degrees` clockwise seen from above, the way a freighter circles.
+fn round_the_moon(r: i32, degrees: i32) -> Vec3 {
+    let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+    v((f64::from(r) * cos) as i32, (f64::from(-r) * sin) as i32)
+}
+
+/// A moon, a freighter `from` degrees round it that has stopped just out of reach of it, and a yard over the point of
+/// the waiting circle that this one flies to.
+fn waiter_beside_a_yard(profile: sta_content::Profile, from: i32) -> (Sim, EntityId, EntityId) {
+    let mut yard = sta_content::UnitDef::new("yard", "shipyard");
+    (yard.radius, yard.hull) = (Fixed::from_int(110), Fixed::from_int(500));
+    let mut sim = orbit_content(orbit_builder(Some(profile), RANGE, Some(120)).unit(yard));
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    // The lower id waits: entity order must not decide.
+    let waiter = spawn(&mut sim, "fx_orbiter", PlayerId(0), round_the_moon(235, from));
+    spawn(&mut sim, "yard", PlayerId(0), round_the_moon(240, from + 45));
+    (sim, moon, waiter)
+}
+
+const WAITING_PROFILES: [sta_content::Profile; 4] = {
+    use sta_content::Profile;
+    [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4]
+};
+
+/// A yard over the circle on which freighters wait for a busy moon: the freighter beside the yard gets its turn too,
+/// from every side.
+#[test]
+fn a_freighter_waiting_beside_a_yard_gets_its_turn() {
+    let mut starved = Vec::new();
+    for profile in WAITING_PROFILES {
+        for from in (0..360).step_by(45) {
+            let (mut sim, moon, waiter) = waiter_beside_a_yard(profile, from);
+            spawn(&mut sim, "fx_station", PlayerId(0), round_the_moon(650, from + 180));
+            let others = [100, 130, 230, 260].map(|a| spawn(&mut sim, "fx_orbiter", PlayerId(0), round_the_moon(300, from + a)));
+            for miner in others { assert!(mine(&mut sim, 0, miner, moon)); }
+            for _ in 0..300 { sim.step(&[]); }
+            assert!(mine(&mut sim, 0, waiter, moon));
+            let mut loads = 0;
+            for _ in 0..6000 {
+                loads += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Unloading, .. } if *id == waiter)).count();
+            }
+            if loads == 0 { starved.push((profile, from)); }
+        }
+    }
+    assert!(starved.is_empty(), "{starved:?}");
+}
+
+/// The freighter beside the yard waits where it can start to work, leaves the working place to the one that mines, and
+/// takes it over at once when that one leaves with a full hold.
+#[test]
+fn a_freighter_waiting_beside_a_yard_takes_over_only_when_the_place_is_free() {
+    for profile in WAITING_PROFILES {
+        for from in (0..360).step_by(45) {
+            let what = format!("{profile:?}, from {from} degrees");
+            let (mut sim, moon, waiter) = waiter_beside_a_yard(profile, from);
+            spawn(&mut sim, "fx_station", PlayerId(0), round_the_moon(1500, from + 180));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), round_the_moon(700, from + 180));
+            assert!(mine(&mut sim, 0, miner, moon));
+            until(&mut sim, miner, MinerPhase::Mining, 3000);
+            assert!(mine(&mut sim, 0, waiter, moon));
+            let phase = |sim: &Sim, id| sim.economy.miners.get(id).unwrap().phase;
+            let mut ticks = 0;
+            while phase(&sim, miner) == Phase::Mining {
+                assert_ne!(phase(&sim, waiter), Phase::Mining, "{what}");
+                assert_eq!(sim.economy.cargo(waiter), Some(Fixed::ZERO), "{what}");
+                sim.step(&[]);
+                ticks += 1;
+                assert!(ticks < 3000, "{what}: the miner fills its hold");
+            }
+            assert_eq!(phase(&sim, miner), Phase::ToDock, "{what}: left because it is full");
+            let db = sim.content.clone().unwrap();
+            let reach = super::work_distance(&db, db.key("fx_orbiter").unwrap(), db.key("fx_moon").unwrap());
+            let at = super::dist(sim.unit(waiter).unwrap().pos, v(0, 0));
+            assert!(at <= reach, "{what}: waits at {}, reach {}", at.to_f32(), reach.to_f32());
+            sim.step(&[]);
+            assert_eq!(phase(&sim, waiter), Phase::Mining, "{what}: takes over at once");
+        }
+    }
+}
+
+/// The Armada II family starts mining at the beam's range from the node's and the freighter's class radius, and puts the
+/// freighter's height layer by the node's; Armada I and Native by the hull circles, whatever the class radius says.
+/// From every side, with a class radius above and below the hull circle, and a nebula without a mesh, the node is mined.
+#[test]
+fn a_node_is_mined_by_its_class_radius_from_every_side() {
+    use sta_content::Profile;
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let family = !matches!(profile, Profile::Native | Profile::Sta1Classic);
+        for (class, hull, build) in [("planet", 40, 100), ("planet", 60, 20), ("latinum", 0, 230)] {
+            // Only the content of the Armada II family sets a class radius.
+            let build = if family { build } else { 0 };
+            let mut builder = orbit_builder(Some(profile), RANGE, Some(25));
+            let base = sta_content::fake::db();
+            let mut node = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
+            (node.odf, node.radius, node.build_radius) = ("fx_node".into(), Fixed::from_int(hull), Fixed::from_int(build));
+            node.class = sta_content::def::ClassLabel::new(class);
+            node.resource = Some(sta_content::resources::DILITHIUM as u8);
+            builder = builder.unit(node);
+            let radius = if build > 0 { build } else { hull };
+            for (x, z) in SIDES {
+                let mut sim = orbit_content(builder.clone());
+                spawn(&mut sim, "fx_station", PlayerId(0), v(2500 * -x, 2500 * -z));
+                let node = spawn(&mut sim, "fx_node", NEUTRAL, v(0, 0));
+                let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(900 * x, 900 * z));
+                assert!(mine(&mut sim, 0, miner, node));
+                let what = format!("{profile:?}, {class}, hull {hull}, class {build}, from ({x}, {z})");
+                until(&mut sim, miner, MinerPhase::Mining, 3000);
+                let c = sim.unit(node).unwrap().pos;
+                // The freighter's own radius is 10; it starts within a few ticks' flight of the edge of its reach.
+                let (at, reach) = (flat(&sim, miner, c).0, (RANGE - 15 + radius + 10) as f32);
+                assert!(at <= reach && at > reach - 20.0, "{what}: starts at {at}, reach {reach}");
+                let layer = ((miner.0 & 15) as f32 - 7.5) * LAYER_STEP.to_f32() * radius as f32 * if class == "latinum" { K_NEBULA } else { K_MOON }.to_f32();
+                sim.step(&[]);
+                let y = sim.unit(miner).unwrap().target.unwrap().y.to_f32();
+                assert!((y - c.y.to_f32() - layer).abs() < 0.1, "{what}: height {y}, layer {layer}");
+                until(&mut sim, miner, MinerPhase::ToDock, 1000);
+            }
+        }
+    }
+}
+
+/// The tight case of the Armada II family: the class radius lies below the hull circle on both sides, and the freighter
+/// is large and comes to rest far from its point. It still starts to mine from every side, also with ships parked on
+/// the edge of its reach, one of them in its way.
+#[test]
+fn a_large_freighter_with_a_small_class_radius_still_reaches_its_node() {
+    use sta_content::Profile;
+    const HULL: i32 = 60;
+    const CLASS: i32 = 40;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut builder = orbit_builder(Some(profile), 200, Some(140));
+        let db = builder.clone().build().unwrap();
+        for (odf, name) in [("fx_moon", "fx_node"), ("fx_orbiter", "fx_large")] {
+            let mut def = db.units().find(|u| u.odf == odf).unwrap().clone();
+            (def.odf, def.radius, def.build_radius) = (name.into(), Fixed::from_int(HULL), Fixed::from_int(CLASS));
+            builder = builder.unit(def);
+        }
+        let reach = 200 - 15 + 2 * CLASS;
+        for (parked, (x, z)) in [false, true].into_iter().flat_map(|p| SIDES.map(|side| (p, side))) {
+            let mut sim = orbit_content(builder.clone());
+            spawn(&mut sim, "fx_station", PlayerId(0), v(2500 * -x, 2500 * -z));
+            let node = spawn(&mut sim, "fx_node", NEUTRAL, v(0, 0));
+            if parked {
+                for (x, z) in SIDES {
+                    let at = if x * z == 0 { reach } else { reach * 7 / 10 };
+                    spawn(&mut sim, "fx_orbiter", PlayerId(0), v(at * x, at * z));
+                }
+            }
+            let miner = spawn(&mut sim, "fx_large", PlayerId(0), v(900 * x, 900 * z));
+            assert!(mine(&mut sim, 0, miner, node));
+            let started = (0..3000).any(|_| {
+                sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Mining, .. } if *id == miner))
+            });
+            let at = flat(&sim, miner, sim.unit(node).unwrap().pos).0;
+            assert!(started && at <= reach as f32, "{profile:?}, ships parked {parked}, from ({x}, {z}): at {at}, reach {reach}");
         }
     }
 }

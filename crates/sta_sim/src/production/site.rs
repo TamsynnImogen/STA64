@@ -23,11 +23,14 @@
 //!   Both boxes count in whole cells of `STATION_PLACEMENT_GRID_SIZE` from
 //!   the map's minimum corner ([`StationGrid`]);
 //! - other objects: the footprint without `footprintBuffer` does not overlap
-//!   another object. An `is_starbase` class is not such an object below the
-//!   deep map depth; it blocks through the grid.
+//!   another object's square ([`object_square`]), a station's too: its own
+//!   footprint counts in the grid only. An `is_starbase` class is not such an
+//!   object below the deep map depth; it blocks through the grid.
+//!
+//! The Fleet Operations games pass over some objects there, ships with engines among them ([`SiteObjects`]).
 //!
 //! The deep map depth (`GameOptions::map_depth`; the Armada II family) changes the object layer
-//! (read from the executable, static; the Fleet Operations hooks keep the engine's test):
+//! (read from the executable, static; the Fleet Operations hooks keep this part of the engine's test):
 //! an object blocks only within the vertical band of the site ([`Candidate::band`]), a starbase
 //! class is no longer passed over, and it holds no station-grid cells since the planners do not
 //! register it.
@@ -35,7 +38,8 @@
 use sta_content::{ContentDb, MapDepth};
 use sta_core::{ContentKey, Fixed, Vec3};
 
-use super::rules::SiteRule;
+use super::rules::{SiteObjects, SiteRule};
+use crate::spatial::{Shape, push_from_shape};
 
 /// Shared XZ bounds for build admission and the displayed footprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -202,6 +206,17 @@ pub fn placement_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fix
     oriented_station_bounds(db, def, at, heading).unwrap_or_else(|| unit_bounds(db, def, at))
 }
 
+/// Whether a craft of `builder` stays where it is while it turns into `into`.
+pub fn evolves_in_place(db: &ContentDb, builder: ContentKey, into: ContentKey) -> bool {
+    db.unit(builder).is_some_and(|d| d.is_evolver()) && db.unit(into).is_some_and(|d| d.is_starbase)
+}
+
+/// The room a craft of `builder` at `at` keeps while it turns into `into`. `None`: it keeps none.
+pub fn evolving_obstacle(db: &ContentDb, builder: ContentKey, into: ContentKey, at: Vec3) -> Option<Obstacle> {
+    let solid = db.unit(into).and_then(|unit| crate::avoid::solid_shape(db, unit, at, FORWARD));
+    evolves_in_place(db, builder, into).then(|| Obstacle { solid, ..unit_bounds(db, into, at).into() })
+}
+
 pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
     let r = obstacle_radius(db, def);
     Bounds::centered(at, r, r)
@@ -221,7 +236,7 @@ pub fn oriented_obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headi
 }
 
 /// What an existing object (or a reserved site) holds against a new site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Obstacle {
     /// Tested against the new footprint without its `footprintBuffer`.
     /// `None`: the object layer skips it.
@@ -232,12 +247,42 @@ pub struct Obstacle {
     /// The object's height and bounding-sphere radius, for the vertical band of the deep map depth
     /// ([`Candidate::band`]). `None`: no height is known, so the band does not narrow its block.
     pub height: Option<(Fixed, Fixed)>,
+    /// What craft steer round, tested against the room of a craft that turns into the station ([`Candidate::room`]).
+    pub solid: Option<Shape>,
 }
 
 impl From<Bounds> for Obstacle {
     fn from(body: Bounds) -> Self {
-        Self { body: Some(body), grid: None, height: None }
+        Self { body: Some(body), grid: None, height: None, solid: None }
     }
+}
+
+/// What the object layer of the Armada II family tests of an existing object: the square whose half side is its class
+/// radius ([`sta_content::UnitDef::class_radius`]) round the centre of its shape, the point the engine keeps as its
+/// position (read from the executable, static). `None`: another game, or a class whose radius is not known.
+/// An orbital station is an object like any other there (read from the executable, static).
+fn object_square(db: &ContentDb, unit: &sta_content::UnitDef, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
+    let radius = unit.class_radius();
+    if radius <= Fixed::ZERO || SiteRule::of(db.profile()) != SiteRule::ThreeLayers {
+        return None;
+    }
+    let centre = unit.shield_geometry.map_or(at, |shape| {
+        let offset = crate::group::rotate_offset(shape.centre, heading);
+        Vec3 { x: add(at.x, offset.x), y: at.y, z: add(at.z, offset.z) }
+    });
+    Some(Bounds::centered(centre, radius, radius))
+}
+
+/// The bounds of an existing object the client marks while a site is chosen: what keeps a site away from it, or a
+/// station's footprint where the object layer passes over it, or the plain mark of a class that never blocks in any
+/// Armada II family game. `None`: it keeps no site away.
+pub fn marked_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
+    let never = db.unit(def).is_some_and(|unit| crate::world::EntityKind::never_blocks(db.profile(), unit));
+    let blocks = obstacle(db, def, at, heading, MapDepth::Normal);
+    if !never && blocks.is_none_or(|by| by.body.is_none() && by.grid.is_none()) {
+        return None;
+    }
+    blocks.and_then(|by| by.body).or_else(|| oriented_obstacle_bounds(db, def, at, heading))
 }
 
 /// Whether the match's map depth is the deep one under `rule`: the Armada II family's own
@@ -253,20 +298,43 @@ fn is_deep(rule: SiteRule, depth: MapDepth) -> bool {
 /// registered in the planners, so it holds no station-grid cells, and the object layer no longer passes
 /// over it; the object's height and radius then decide whether it is within a site's vertical band.
 pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Option<Obstacle> {
+    obstacle_among(db, def, at, heading, depth, SiteObjects::of(db.profile()))
+}
+
+/// The room `def` keeps from the order on where it is going to be built, also without a footprint of its own.
+pub fn reserved(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Obstacle {
+    let plain = || Obstacle::from(placement_bounds(db, def, at, heading));
+    match obstacle(db, def, at, heading, depth) {
+        Some(held) if oriented_obstacle_bounds(db, def, at, heading).is_some() => held,
+        Some(held) => Obstacle { solid: held.solid, ..plain() },
+        None => plain(),
+    }
+}
+
+/// [`obstacle`] where `objects` count, whatever the game's sites pass over.
+pub(crate) fn obstacle_among(
+    db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth, objects: SiteObjects,
+) -> Option<Obstacle> {
     let unit = db.unit(def)?;
     if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
     }
-    let body = oriented_obstacle_bounds(db, def, at, heading)?;
+    let solid = crate::avoid::solid_shape(db, unit, at, heading);
+    let Some(footprint) = oriented_obstacle_bounds(db, def, at, heading) else {
+        return solid.is_some().then_some(Obstacle { body: None, grid: None, height: None, solid });
+    };
+    let body = object_square(db, unit, at, heading).unwrap_or(footprint);
     let buffer = footprint_buffer(db, def);
     // Only a station the planners register blocks the grid, and only with a positive buffer.
     let rule = SiteRule::of(db.profile());
     let deep = is_deep(rule, depth);
     let planned = unit.stats.add_to_planner != Some(false) && !(deep && unit.is_starbase);
-    let grid = (buffer > Fixed::ZERO && planned).then(|| grow(body, buffer));
+    let grid = (buffer > Fixed::ZERO && planned).then(|| grow(footprint, buffer));
     // Below the deep map depth the object layer passes over starbases (read from the executable, static).
     let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
-    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, obstacle_radius(db, def))) })
+    let skipped = skipped || objects.passes_over(unit);
+    let radius = if rule == SiteRule::ThreeLayers && unit.class_radius() > Fixed::ZERO { unit.class_radius() } else { obstacle_radius(db, def) };
+    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)), solid })
 }
 
 /// Where a station of `what` ordered at `at` is built: a `footprintAligned` class (Fleet Operations 4 and Roots)
@@ -297,12 +365,22 @@ pub struct Candidate {
     /// are the model box's lowest and highest points grown by `downBuffer` and `upBuffer`. `None`: every
     /// object above or below the footprint blocks.
     pub band: Option<(Fixed, Fixed)>,
+    /// `Some`: a craft that turns into the station comes to this point and needs this room round it
+    /// ([`Candidate::for_builder`]).
+    pub room: Option<(Vec3, Fixed)>,
 }
 
 impl Candidate {
     /// A plain footprint under STA64's own edge rule.
     pub fn plain(body: Bounds) -> Self {
-        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None }
+        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None, room: None }
+    }
+
+    /// The site at `at` where `builder` builds it. STA64's own: a craft that turns into the station has to come to its
+    /// middle, so a place steering keeps it out of is not free. Any other builder stops beside its site.
+    pub fn for_builder(self, db: &ContentDb, builder: ContentKey, at: Vec3) -> Self {
+        let room = db.unit(builder).filter(|d| d.is_evolver()).map(|d| (at, crate::avoid::goal_room(d)));
+        Self { room, ..self }
     }
 }
 
@@ -372,6 +450,7 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
                 .filter(|cell| *cell > Fixed::ZERO)
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
         }),
+        room: None,
     }
 }
 
@@ -422,10 +501,6 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
 /// the executable, static; every Armada II engine).
 const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 
-/// How far past the station box the object layer looks for objects, units: a `nebulaType = 6`
-/// nebula whose centre lies farther out is never tested (read from the executable, static).
-const OBJECT_SEARCH_MARGIN: Fixed = Fixed::from_int(50);
-
 /// `region` as an obstacle to a new site, or `None` when it blocks none.
 ///
 /// The Armada II family (read from the executable, static): a nebula blocks building
@@ -433,26 +508,25 @@ const OBJECT_SEARCH_MARGIN: Fixed = Fixed::from_int(50);
 /// default 1) without `canWeBuildInHere`, blocking a square of half side 1.5 × `effectRadius`
 /// padded by another `effectRadius`. The object layer passes over nebulae unless
 /// `nebulaType == 6`: such a nebula blocks, even where the grid allows building, when its
-/// centre lies strictly inside the station box grown by its bounding radius, and only when
-/// the centre is within [`OBJECT_SEARCH_MARGIN`] of that box (the object search reaches no
-/// farther). STA64 tests the same as a square of half side min(radius, margin) around the
-/// centre. INTERIM: the original's radius is the nebula model's bounding sphere and its
-/// search rounds the margin out to whole cells of a grid whose size is not read; STA64 takes
-/// the model's footprint radius when one is read, else `effectRadius`, and no cell rounding.
+/// centre lies strictly inside the station box grown by its class radius. The Fleet Operations games ask a nebula
+/// only when its class sets `avoidMe` ([`SiteObjects`]).
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
+///
+/// A field that moves counts where the map puts it, also for the room of a craft that turns into the station.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
     let bounds = region_bounds(region)?;
     if region.kind != sta_content::RegionKind::Nebula || SiteRule::of(db.profile()) == SiteRule::OverlapOnly {
-        return Some(bounds.into());
+        let solid = crate::regions::solids(std::slice::from_ref(region)).pop().map(Shape::Solid);
+        return Some(Obstacle { solid, ..bounds.into() });
     }
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
     let def = db.key(&region.odf).and_then(|key| db.unit(key));
     let body = def
         .filter(|d| d.nebula_effects.is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking))
+        .filter(|d| !SiteObjects::of(db.profile()).passes_over(d))
         .map(|d| {
-            let reach = if d.radius > Fixed::ZERO { d.radius } else { radius };
-            let half = reach.min(OBJECT_SEARCH_MARGIN);
+            let half = Some(d.class_radius()).filter(|&r| r > Fixed::ZERO).unwrap_or(radius);
             Bounds::centered(centre, half, half)
         });
     let pathing = def.and_then(|d| d.nebula_pathing);
@@ -465,7 +539,7 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     if body.is_none() && grid.is_none() {
         return None;
     }
-    Some(Obstacle { body, grid, height: None })
+    Some(Obstacle { body, grid, height: None, solid: None })
 }
 
 /// A straight deployment leg intersects a station's navigation body. A rig
@@ -521,8 +595,10 @@ pub fn check_candidate(
         (Some((y0, y1)), Some((y, r))) => subtract(y0, r) < y && y < add(y1, r),
         _ => true,
     };
+    let keeps_off = |shape: Shape| candidate.room.is_some_and(|(at, room)| push_from_shape(at, room, &shape) != (Fixed::ZERO, Fixed::ZERO));
     if others.into_iter().any(|other| {
         other.body.is_some_and(|b| candidate.body.overlaps(b) && in_band(&other)) || other.grid.is_some_and(grid_blocks)
+            || other.solid.is_some_and(keeps_off)
     }) {
         return Err(SiteError::Blocked);
     }

@@ -15,6 +15,7 @@ use crate::app::{AppState, GameSet};
 use crate::sim_link::{ContentRes, SimLink, StepSim, SteppedTicks};
 use crate::shared::i18n::{Strings, tr};
 use crate::shared::ui_profile::UiProfile;
+use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
 use sta_content::admirals_log::individual::SortKey;
@@ -336,7 +337,7 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
             BorderColor::all(t.accent2), BackgroundColor(t.panel),
         )).with_children(|p| {
             p.spawn(kit_text(t, tr("Admiral’s Log"), t.title_size, t.title));
-            p.spawn(text(t, format!("{} · {} · {}", report.title, report.duration(), tr(report.result.unwrap_or("In progress")))));
+            p.spawn(text(t, format!("{}{SEPARATOR}{}{SEPARATOR}{}", report.title, report.duration(), tr(report.result.unwrap_or("In progress")))));
             p.spawn(buttons_row()).with_children(|tabs| {
                 for tab in Tab::ALL {
                     button(tabs, t, &tr(tab.title()), 92., Action::Tab(tab), tab == dialog.tab);

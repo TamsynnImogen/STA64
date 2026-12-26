@@ -164,11 +164,17 @@ fn load_bracket(
     let sprite = tables.sprite(&def.sprite)?;
     let mut cache = GuiSprites::default();
     let (image, _) = gui_sprites::page(sprite, GuiImageSampling::Linear, vfs, &mut cache, images, CompressedImageFormats::empty())?;
+    let blend = sta_assets::spr_anim::sprite_blend(&sprite.material);
+    if let Some(alpha) = blend.fixed_alpha()
+        && let Some(mut picture) = images.get_mut(&image)
+    {
+        crate::render::textures::set_alpha(&mut picture, alpha);
+    }
     let material = materials.add(StandardMaterial {
         base_color: Color::srgb(def.colour[0], def.colour[1], def.colour[2]),
         // The original draws the page's rows upwards here (measured: the frame's lettering reads upright).
         uv_transform: flipped(crate::render::sprites::uv_affine(sta_assets::spr_anim::sprite_uv(tables, sprite, 0.0))),
-        alpha_mode: crate::render::sprites::alpha_mode(sta_assets::spr_anim::sprite_blend(&sprite.material)),
+        alpha_mode: crate::render::sprites::alpha_mode(blend),
         ..material(&image, Affine2::IDENTITY)
     });
     Some(Art { material, bracket: Some(bracket) })

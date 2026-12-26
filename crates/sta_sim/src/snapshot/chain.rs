@@ -80,8 +80,9 @@ pub(crate) const MINE_ARRAYS: usize = 92;
 /// The first record of the development format; the numbered formats end before it.
 pub(crate) const DEV_RECORDS: usize = 93;
 pub(crate) const LAST_BENEFICIAL: usize = 113;
-pub(crate) const DOWNED_SHIELDS: usize = 134;
-pub(crate) const RETREAT_SPOTS: usize = 136;
+pub(crate) const RETREAT_SPOTS: usize = 135;
+pub(crate) const FILED: usize = 139;
+pub(crate) const OVER_STATIONS: usize = 140;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -226,13 +227,13 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<PlayerId>>(&mut rest, &mut out);
     cut::<Vec<crate::specials::ArtilleryRound>>(&mut rest, &mut out);
     cut::<Vec<EntityId>>(&mut rest, &mut out);
-    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
     cut::<crate::replacement::orders::SavedOrders>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>>(&mut rest, &mut out);
     cut::<NextTickRec>(&mut rest, &mut out);
     cut::<Vec<(EntityId, sta_core::PlayerId)>>(&mut rest, &mut out);
     cut::<crate::specials::ordnance_effects::Rows>(&mut rest, &mut out);
     cut::<Vec<(sta_core::EntityId, Vec<sta_core::Vec3>)>>(&mut rest, &mut out);
+    cut::<Vec<EntityId>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());

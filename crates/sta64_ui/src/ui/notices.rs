@@ -1468,15 +1468,15 @@ mod tests {
     /// reported in a screenshot through mounted I18nPlugin and tooltip drawing.
     #[test]
     fn installed_command_tooltips_resolve_from_the_mounted_header() {
-        if std::env::var("STA64_TOOLTIP_TESTS").as_deref() != Ok("1") {
-            eprintln!("SKIP: set STA64_TOOLTIP_TESTS=1 an install variable (docs/GATED_TESTS.md)");
-            return;
-        }
         let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let install = found.root_string();
         let active_mod = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
+        if index.load(&vfs, "stop.odf", 0).is_none() {
+            sta_testkit::skip("no command files in this install (Armada I)");
+            return;
+        }
         let odf = sta_assets::a2fmt::odf::Odf::load_layered("stop.odf", |name, version| {
             index.load(&vfs, name, version).map(String::into_bytes)
         }).expect("installed stop command");

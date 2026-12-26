@@ -73,13 +73,13 @@ impl Sim {
     }
 
     /// Hull or a system short, or shields when the beam restores them (what the beam restores).
-    fn beam_needed(&self, db: &ContentDb, id: EntityId, shields: bool) -> bool {
+    pub(super) fn beam_needed(&self, db: &ContentDb, id: EntityId, shields: bool) -> bool {
         let Some(u) = self.units.get(id) else { return false };
         let Some(def) = db.unit(u.def) else { return false };
         let row = self.subsystems.get(id).unwrap_or_default();
         let pools = if u.shields.directional { 4 } else { 1 };
         u.hull[0] < u.hull[1]
-            || (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && row.damage[n] > 0)
+            || (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && self.system_needs_repair(id, n, row.damage[n]))
             || (shields && u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max))
     }
 

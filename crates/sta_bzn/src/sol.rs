@@ -459,6 +459,7 @@ impl SolMap {
                     light_colour: None,
                     a1_state: None,
                     a2_references: None,
+                    a2_class_handle: None,
                 })
                 .collect(),
             ..Default::default()

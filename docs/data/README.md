@@ -9,8 +9,9 @@ Game files are scanned for key names only; no counts or sample values are record
 |---|---|---|
 | [odf/](odf/) | one file per ODF key: its attribution (engine, value kind, purpose) and STA64's graded support | hand |
 | [cfg/](cfg/) | one file per config-header entry (`RTS_CFG.h`, `ART_CFG.h`, ...) that ODF keys depend on: STA64's graded support | hand |
+| [assets/](assets/) | one file per feature of the model, material, texture and sprite formats: STA64's graded support | hand |
 | [odf_scan.csv](odf_scan.csv) | per ODF key, which game's data sets it and the value kind seen there | `tools/data_inventory.py`, from the installs |
-| `generated/` (not committed) | `odf_keys.csv` and `odf_keys.md`, the joined key table; `progress.md`, the counts below | `tools/odf_data.py render` |
+| `generated/` (not committed) | `odf_keys.csv` and `odf_keys.md`, the joined key table; `progress.md`, the counts below; `asset_features.csv` and `asset_features.md` | `tools/odf_data.py render`, `tools/asset_data.py render` |
 
 One file per key means two pull requests that change different keys never touch the same file,
 so they never conflict. Nothing generated from those files is committed: the key table and the
@@ -21,6 +22,8 @@ shows the table), and so can anyone:
 python3 tools/odf_data.py check     # validate every key and entry file and the scan (CI runs this)
 python3 tools/odf_data.py render    # docs/data/generated/odf_keys.csv, odf_keys.md, progress.md
 python3 tools/odf_progress.py       # print the counts
+python3 tools/asset_data.py check   # the same two steps for the asset format features
+python3 tools/asset_data.py render
 ```
 
 Prose in the handbook's ODF section follows the same rule. `rules/odf.mdx` holds only the intro and
@@ -102,6 +105,38 @@ verified = { A2 = "exe" }
 
 The fields mean what they mean in a key file's `[support]` table.
 
+## Asset format files (`assets/<family>/<name>.toml`)
+
+One file per thing the original games do with a model, material, texture or sprite table. The
+families are `sod` (container, meshes, nodes, animation), `material` (lighting materials, blends,
+team colours, bump maps), `texture` (lookup, levels, file types, alpha, menu pictures) and `sprite`
+(tables, animations, emitters, blends, fonts). The feature `sod.mesh.example` is
+`assets/sod/mesh.example.toml`:
+
+```toml
+feature = "sod.mesh.example"
+what = "What the rule is about"                 # the rule of the original, in our own words
+code = ["crates/.../model_scene.rs"]            # where STA64 does it; left out where nothing does
+
+[support]
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "How STA64 differs, and what is not known"
+```
+
+`[support]` has the fields of a key file, with these additions:
+
+- `yes` means that the picture is the same, or that the difference is in
+  [DIFFERENCES.md](../DIFFERENCES.md). A gap makes the game `partial`; the note says so where no
+  installed file reaches it.
+- `ignored` lists the games where the feature has no effect or does not exist. The note may still say
+  what STA64 does there.
+- Where the behaviour of the original is not known, the note says so and the game is not in
+  `verified`; the status then only says what STA64 does.
+- The check names `code` paths that no longer exist without failing, so that a change that moves code
+  does not have to touch the records.
+
+How often installed files use a feature is not recorded here (ADR 0003).
+
 ## Progress
 
 `python3 tools/odf_progress.py` counts the keys STA64 reads (overall status `yes`, `partial` or
@@ -112,7 +147,7 @@ game knows by their status in that game (`yes`, `partial`, `parsed`, `no`, or *i
 
 ## Line endings and encoding
 
-Use UTF-8 with LF line endings. Git keeps the per-key and config TOMLs and Markdown
+Use UTF-8 with LF line endings. Git keeps the per-key, config and asset TOMLs and Markdown
 fragments at LF even on Windows. Checks report stray carriage returns. Windows device
 names, including indexed port names, and trailing dots are reserved. Fragment checks
 compare local and fetched origin branches after filename conversion and case folding.

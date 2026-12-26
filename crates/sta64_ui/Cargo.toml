@@ -22,6 +22,7 @@ sta_odf.workspace = true
 sta_sim.workspace = true
 sta_content.workspace = true
 sta_core.workspace = true
+chrono.workspace = true
 getrandom.workspace = true
 image.workspace = true
 

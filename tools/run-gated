@@ -16,15 +16,17 @@
 #
 # Each group runs `tools/agent-cargo test --workspace` once with only that group's variables set (through cargo's
 # `--config env.NAME=...` form), filtered to the tests whose name contains "install" (the naming convention of a gated
-# test), so the tests of the other groups skip with their one-line message. One build at a time: agent-cargo holds its
+# test) and those tools/gated_tests.py finds to ask for an install under another name, so the tests of the other groups skip with their one-line message. One build at a time: agent-cargo holds its
 # locks. The tests write only to temporary folders and never launch a game.
 #
 # Per group it prints: passed, failed, skipped. A test that exits successfully and prints `SKIP: ...` in its
-# captured output counts once as skipped. Other successful tests count as passed. Before each group every
+# captured output counts once as skipped. Other successful tests count as passed. Below the counts stand the skipped
+# tests with their reason. After several groups the tests that ran in none run once more with every install set
+# ("together": some compare games), and the last list names those that still did not run. Before each group every
 # exported STA64_TEST_* and STA64_GPU_* variable is
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
-# STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo).
-# The name filter misses a gated test without "install" in its name, and an #[ignore]d test is not run.
+# STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo; it must know --light).
+# An #[ignore]d test is not run.
 set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -60,7 +62,7 @@ while [ $# -gt 0 ]; do
     --light) light=1 ;;
     --client) light=0 ;;
     --group) shift; only+=("${1:-}") ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "run-gated: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -118,10 +120,39 @@ if [ $list -eq 1 ]; then
   exit 0
 fi
 
+# The gated tests the name "install" does not select.
+others="$(python3 "$here/gated_tests.py")" || { echo "run-gated: tools/gated_tests.py failed" >&2; exit 2; }
+mapfile -t others < <(grep . <<< "$others")
 failed_groups=0
 ran=0
+# One line per test and group: "ran" or "skipped", the program and test, the reason of a skip.
+tests="$(mktemp "${TMPDIR:-/tmp}/run-gated-tests.XXXXXX")" || exit 2
+trap 'rm -f "$tests"' EXIT
+# The tests that ran in no group so far: "program test<tab>reason".
+never() {
+  awk -F '\t' '
+    $1 == "ran" { ran[$2] = 1 }
+    $1 == "skipped" { why[$2] = $3 }
+    END { for (t in why) if (!(t in ran)) print t "\t" why[t] }
+  ' "$tests" | sort
+}
+# After several groups the tests that ran in none get all their installs at once: some compare games.
+[ ${#selected[@]} -gt 1 ] && [ $dry -eq 0 ] && selected+=(together)
 for g in "${selected[@]}"; do
-  var="$(roots_of "$g")"
+  filter=(install ${others[@]+"${others[@]}"})
+  vars=("$(roots_of "$g")")
+  [ -n "$(extra_of "$g")" ] && vars+=("$(extra_of "$g")")
+  if [ "$g" = together ]; then
+    mapfile -t filter < <(never | cut -f1 | sed 's/.* //' | sort -u)
+    [ $ran -gt 1 ] && [ ${#filter[@]} -gt 0 ] || continue
+    vars=()
+    for o in "${groups[@]}"; do
+      [ -d "${val[$(roots_of "$o")]:-}" ] || continue
+      vars+=("$(roots_of "$o")")
+      [ -n "$(extra_of "$o")" ] && vars+=("$(extra_of "$o")")
+    done
+  fi
+  var="${vars[0]}"
   path="${val[$var]:-}"
   if [ -z "$path" ]; then
     printf '%-14s not set (%s): skipped\n' "$g" "$var"
@@ -134,23 +165,26 @@ for g in "${selected[@]}"; do
   # Cargo's `env` config does not override a variable the caller exported unless it is forced, and the other groups'
   # (and the old general) variables must not leak in: every exported STA64_TEST_* and STA64_GPU_* variable is unset
   # for the run, and this group's are set in the forced form.
-  config=(--config "env.$var.value=\"$path\"" --config "env.$var.force=true")
-  extra="$(extra_of "$g")"
-  if [ -n "$extra" ] && [ -n "${val[$extra]:-}" ]; then
-    config+=(--config "env.$extra.value=\"${val[$extra]}\"" --config "env.$extra.force=true")
-  fi
+  config=()
+  for v in "${vars[@]}"; do
+    [ -n "${val[$v]:-}" ] && config+=(--config "env.$v.value=\"${val[$v]}\"" --config "env.$v.force=true")
+  done
   if [ $gpu -eq 1 ]; then
     config+=(--config 'env.STA64_GPU_TESTS.value="1"' --config 'env.STA64_GPU_TESTS.force=true')
   fi
   clean=(env)
   for n in $(compgen -e | grep -E '^STA64_(TEST|GPU)'); do clean+=(-u "$n"); done
-  scope=(--workspace)
+  scope=(--workspace) kind=()
   if [ $light -eq 1 ]; then
+    # The wrapper takes any `--workspace` for a heavy build; without the client's crates it is a light one.
+    kind=(--light)
     scope+=(--exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui)
   elif [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi
-  cmd=("${clean[@]}" "${STA64_AGENT_CARGO:-$here/agent-cargo}" test --locked "${scope[@]}" --no-fail-fast "${config[@]}" -- install --show-output)
+  # The `--config` options stand before `test`: with any after it, cargo ignores every one before it, among them the
+  # build folder (CARGO_TARGET_DIR) the wrapper hands on that way.
+  cmd=("${clean[@]}" "${STA64_AGENT_CARGO:-$here/agent-cargo}" ${kind[@]+"${kind[@]}"} "${config[@]}" test --locked "${scope[@]}" --no-fail-fast -- "${filter[@]}" --show-output)
   if [ $dry -eq 1 ]; then
     printf '%-14s ' "$g"; printf '%q ' "${cmd[@]}" | sed "s|$path|<path>|g"; echo
     continue
@@ -159,7 +193,17 @@ for g in "${selected[@]}"; do
   ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1
   status=$?
   # libtest groups captured output by test under "successes:" or "failures:". Count a
-  # skip once per successful test, including when multiple tests give the same reason.
+  # skip once per successful test, including when multiple tests give the same reason. The program is cargo's
+  # "Running" line before the output, without the path and the build's hash.
+  awk '
+    /^ *Running / { program = $NF; gsub(/[()]/, "", program); sub(/.*\//, "", program); sub(/-[0-9a-f]+$/, "", program) }
+    /^test .* \.\.\. ok$/ { ok[program " " $2] = 1 }
+    /^successes:$/ { successes = 1; name = "" }
+    /^failures:$/ || /^test result:/ { successes = 0; name = "" }
+    /^---- .* stdout ----$/ { name = successes ? program " " $2 : "" }
+    /^SKIP:/ && name != "" && !(name in why) { why[name] = substr($0, 7) }
+    END { for (t in ok) print (t in why ? "skipped\t" t "\t" why[t] : "ran\t" t "\t") }
+  ' "$out" | sort > "$tests.group"
   read -r passed fails skips < <(awk '
     /^test result:/ { oks += $4; fails += $6 }
     /^successes:$/ { successes = 1; test_output = 0 }
@@ -169,6 +213,9 @@ for g in "${selected[@]}"; do
     END { print oks - skips, fails + 0, skips + 0 }
   ' "$out")
   printf '%-14s passed %-4d failed %-4d skipped %-4d\n' "$g" "$passed" "$fails" "$skips"
+  awk -F '\t' '$1 == "skipped" { print "    skipped: " $2 ": " $3 }' "$tests.group"
+  cat "$tests.group" >> "$tests"
+  rm -f "$tests.group"
   if [ "$status" -ne 0 ]; then
     failed_groups=$((failed_groups + 1))
     grep -E '^test .* \.\.\. FAILED$|^error' "$out" | sort -u | sed 's/^/    /' | head -40
@@ -180,5 +227,12 @@ for g in "${selected[@]}"; do
 done
 
 [ $dry -eq 1 ] && exit 0
+# A test that skips everywhere checks nothing: a wrong install variable, or a condition no install meets.
+never | sed 's/\t/: /; s/^/    /' > "$tests.never"
+if [ -s "$tests.never" ]; then
+  echo "ran in none of these groups ($(wc -l < "$tests.never")):"
+  cat "$tests.never"
+fi
+rm -f "$tests.never"
 echo "groups run: $ran, groups with failures: $failed_groups"
 [ $failed_groups -eq 0 ]

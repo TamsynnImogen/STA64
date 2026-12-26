@@ -163,7 +163,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 115 appends `CommandKind::BaseSite`, tag 9, a computer player's current base site.
 /// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
 /// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
-pub const PROTOCOL_VERSION: u16 = 117;
+/// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
+pub const PROTOCOL_VERSION: u16 = 118;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -794,6 +795,10 @@ impl TurnCommands {
             // And its strategic map pass.
             if matches!(c.kind, CommandKind::MapPass) && !is_host {
                 return Err(ProtoError::Authority("map pass from a non-host"));
+            }
+            // And the craft it takes out of its planner.
+            if matches!(c.kind, CommandKind::Reserve(_)) && !is_host {
+                return Err(ProtoError::Authority("reserved craft from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2435,7 +2440,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 117);
+        assert_eq!(PROTOCOL_VERSION, 118);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2445,7 +2450,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x8e71_9db2_4f1d_63cf;
+    const GOLDEN: u64 = 0x364a_7efd_f7a7_dcdb;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3036,6 +3041,12 @@ mod tests {
         assert_eq!(
             as_peer(vec![pass(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("map pass from a non-host"))
+        );
+        let reserve = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Reserve(EntityId(9)) };
+        assert_eq!(as_host(vec![reserve(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![reserve(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("reserved craft from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

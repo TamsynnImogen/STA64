@@ -1,0 +1,9 @@
+feature = "texture.shell.png-first"
+what = "A PNG of the same name wins over the BMP"
+code = ["crates/sta64_ui/src/ui/shell_art.rs"]
+
+[support]
+status = "partial"
+note = "Within one mod or game folder; across them the nearer one wins, where the original looks for the PNG first. The order was read, not measured."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

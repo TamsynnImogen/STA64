@@ -43,6 +43,7 @@ impl Specials {
         for effect in copies {
             self.a2.record_effect(effect);
         }
+        self.a1.copy_system_holds(old, new, present, now);
     }
 
     /// `transferStats` under the Fleet Operations hooks: a slowing effect on `old` is copied onto
@@ -171,7 +172,6 @@ impl Specials {
                 && (e.status == Status::Disable(sub)
                     || sub == Subsystem::Weapons && e.status == Status::Fleet(fleet_ops4::Status::Repair)
                     || sub == Subsystem::Weapons && matches!(e.status, Status::Fleet(fleet_ops4::Status::Ramming(_)))
-                    || sub == Subsystem::Shields && e.status == Status::Fleet(fleet_ops4::Status::CloakShield)
                     || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { holds: true, .. }))))
             || sub == Subsystem::Engines
                 && self

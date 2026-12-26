@@ -1,0 +1,7 @@
+feature = "sod.container.short_file"
+what = "A count that runs past the end of the file"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "partial"
+note = "STA64 refuses the file. What the original does is not known."

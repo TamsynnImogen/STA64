@@ -18,11 +18,24 @@
 //! from data); Armada I's inexhaustible moon carries `infinite` on the moon's own
 //! ODF, which has no resource node, so it is not typed here.
 
-use sta_core::Fixed;
+use sta_core::{Fixed, Vec3};
 use sta_odf::Odf;
 
 use crate::resources::{KEYS, SLOTS};
 use crate::{ResourceModel, Warning};
+
+/// An orbital station's height above the sphere of its planet's class radius, units (read from the executable, static).
+pub const ORBIT_ALTITUDE: i32 = 75;
+
+/// The place on the orbit of the planet at `centre` with class radius `radius` at the bearing of `at`, and the
+/// heading there, outward. On the centre the bearing is 0 (+z), as the original's `atan2(0, 0)` is.
+pub fn on_orbit(centre: Vec3, radius: Fixed, at: Vec3) -> (Vec3, (Fixed, Fixed)) {
+    let (dx, dz) = (at.x - centre.x, at.z - centre.z);
+    let d = (dx * dx + dz * dz).sqrt();
+    let heading = if d == Fixed::ZERO { (Fixed::ZERO, Fixed::ONE) } else { (dx / d, dz / d) };
+    let r = radius + Fixed::from_int(ORBIT_ALTITUDE);
+    (Vec3 { x: centre.x + heading.0 * r, y: centre.y, z: centre.z + heading.1 * r }, heading)
+}
 
 /// The station mining keys, including a free freighter's resource mask.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

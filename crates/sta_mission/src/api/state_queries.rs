@@ -74,15 +74,26 @@ pub(crate) fn live_craft(c: &Ctx, id: EntityId) -> Option<&UnitView> {
     c.alive(id).filter(|u| !derelict::fixture(c, u))
 }
 
+/// Whether system `n` of `u`, one without hit points, is online. A system the class does not have starts off and
+/// stays off until a script switches it on (the Armada II family; read from the executable, static), whether it is
+/// disabled (`held`) or not. Elsewhere one without hit points is on unless it is held off.
+pub(crate) fn online_without_points(c: &Ctx, u: &UnitView, n: usize, held: bool) -> bool {
+    if c.def(u).is_some_and(|d| d.systems_absent & (1 << n) != 0) {
+        c.view.appearance.absent_off(u.id) & (1 << n) == 0
+    } else {
+        !held
+    }
+}
+
 /// The answer of `<SYSTEMS[n]><query>` for a live craft or station.
 pub(crate) fn system_state(c: &Ctx, u: &UnitView, n: usize, query: SystemQuery) -> bool {
     let held_rows = &c.view.attrs.held_systems;
     let held = held_rows.binary_search_by_key(&u.id, |r| r.0).is_ok_and(|i| held_rows[i].1 & (1 << n) != 0);
-    // A system with no hit points is not listed: online unless held off, never destroyed.
+    // A system with no hit points is not listed, and never destroyed.
     // The sim does not switch a system off when its hit points run out, so a system at zero
     // counts as offline here, as the engine's damage would have taken it offline.
     let system = c.view.appearance.systems(u.id).and_then(|s| s[n]);
-    let online = system.map_or(!held, |s| s.enabled && s.health[0] > sta_core::Fixed::ZERO);
+    let online = system.map_or_else(|| online_without_points(c, u, n, held), |s| s.enabled && s.health[0] > sta_core::Fixed::ZERO);
     match query {
         SystemQuery::Active => online && !derelict::latched(u),
         SystemQuery::Disabled => held,

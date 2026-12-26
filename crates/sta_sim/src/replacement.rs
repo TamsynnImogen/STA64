@@ -574,7 +574,7 @@ impl Sim {
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
         if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
-            self.copy_downed_shields(source.id, new);
+            self.copy_downed_shields(source, new);
         }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
@@ -897,12 +897,10 @@ impl Sim {
         let race = self.attrs.player_race(owner)
             .or_else(|| db.unit(source).map(|def| def.race.as_str())).unwrap_or_default().to_owned();
         let source_name = db.name(source).unwrap_or_default();
-        let selected: Vec<_> = match rule.mode {
-            0 => rule.entries.iter().take(room).collect(),
-            1 => rule.entries.iter().find(|group| group.condition.as_deref() == Some(race.as_str())).into_iter().collect(),
-            2 => rule.entries.iter().find(|group| group.condition.as_deref() == Some(source_name)).into_iter().collect(),
-            _ => Vec::new(),
-        };
+        let mut selected = rule.chosen(&race, source_name);
+        if rule.mode == 0 {
+            selected.truncate(room);
+        }
         let mut out = Vec::new();
         for group in selected {
             let Some(option) = weighted(self, &group.classes) else { continue };
@@ -939,7 +937,9 @@ impl Sim {
     ) -> bool {
         let Some(rule) = weapon.replace.as_ref() else { return false };
         let options = &rule.options;
-        let Some(source) = self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO
+        // Only a craft or station can have lost its hull: an effect object has none, and the hooks' weapon does not ask
+        // (read from the hooks, static).
+        let Some(source) = self.units.get(id).filter(|u| (u.hull[0] > Fixed::ZERO || !matches!(u.kind, EntityKind::Craft | EntityKind::Station))
             && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)).cloned() else { return false };
         if manual && weapon.base.need_target == Some(true) && target == Target::None {
             return false;
@@ -1101,8 +1101,7 @@ impl Sim {
             if !(matches!(rule.mode, 3 | 4) && db.profile().has_fo_hook()) && (!capacity || reversed == available) {
                 continue;
             }
-            let (hx, hz) = source.heading;
-            let mut at = Vec3 { x: aim.x + hz * x + hx * z, y: aim.y + y, z: aim.z - hx * x + hz * z };
+            let mut at = ReplaceClass::place(aim, source.heading, [x, y, z]);
             if warp_in {
                 // The offset in world axes, then the open-spot search with nothing left out.
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
@@ -1115,12 +1114,12 @@ impl Sim {
             // result that is not a craft, or a map without bounds, has no flight: it is built at
             // its destination (INTERIM: not read).
             let (entry, heading) = match off_map.filter(|_| craft) {
-                Some((start, (fx, fz))) => {
-                    let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
+                Some((start, facing)) => {
+                    let mut entry = ReplaceClass::place(start, facing, [x, y, z]);
                     if options.find_open_spot {
                         entry = self.open_spot(db, key, left_out, entry);
                     }
-                    (entry, (fx, fz))
+                    (entry, facing)
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
                     (self.open_spot(db, key, left_out, source.pos), source.heading)
@@ -1958,6 +1957,28 @@ CrewCost = -30
         sim.step(&[use_weapon(source, Target::None)]);
         assert!(!sim.units.contains(source));
         assert_eq!(sim.units.iter().filter(|u| u.def == old).count(), 1);
+    }
+
+    /// An effect object has no hull and is no wreck: its instant replacement weapon acts. A craft at zero hull does nothing.
+    #[test]
+    fn an_effect_object_without_hull_replaces_itself() {
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            for class in [sta_content::lifecycle::U_BALL_CLASS, "craft"] {
+                let odf = "replacementInstantPlayer = 1\nreplacementInstantDelay = 0.1\nreplacementInstantCycle = 10\n";
+                let (mut sim, _, old, new) = fixture_class_with(Some(profile), class, odf, |def| {
+                    if def.odf == "replace_base" {
+                        (def.hull, def.life) = (Fixed::ZERO, Some(60));
+                    }
+                });
+                sim.spawn_def(old, OWNER, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+                for _ in 0..10 {
+                    sim.step(&[]);
+                }
+                let result: Vec<_> = sim.units.iter().filter(|unit| unit.def == new).collect();
+                assert_eq!(result.len(), usize::from(class != "craft"), "{profile:?} {class}");
+                assert!(result.iter().all(|unit| unit.owner == OWNER && unit.hull[0] == unit.hull[1]), "{profile:?} {class}: whole and the owner's");
+            }
+        }
     }
 
     /// Without `replacementKeepOwner` the 3.x hook retries a failed instant replacement every tick;
@@ -2962,20 +2983,66 @@ CrewCost = -30
         }
     }
 
-    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
-    /// computer player's retreat test reads them (`repair::downed_shields`).
+    /// A craft whose shields a transfer took down hands its replacement the recorded points, in proportion to the two
+    /// maximums, which it has from its first step on, and the rest of the disable timer; a generator a
+    /// script switched off has none on record (`repair::downed_shields`).
     #[test]
-    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+    fn a_replacement_takes_the_recorded_shield_points_under_the_hooks() {
         use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let with_shields = |def: &mut UnitDef| {
+                with_systems(def);
+                def.shields.max = Fixed::from_int(if def.odf == "replace_base" { 120 } else { 400 });
+                def.transport.shield_delay = Some(Fixed::from_int(2));
+            };
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_shields);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let max = sim.unit(source).unwrap().shields.max;
+            sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
+            sim.take_shields_down(&sim.content.clone().unwrap(), source);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.unit(made).unwrap().shields.now[0], Fixed::from_int(100), "{profile:?}: a quarter of the new maximum, on its first step");
+            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: the shields are back, the generator is not");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shield_measure(made), Some(-Fixed::ONE), "{profile:?}: a script records nothing");
+            // A weapon's timed disable runs on, on both kinds of record, and so does what it reads.
+            for armada_one in [false, true] {
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.unit_mut(source).unwrap().shields.now[0] = max / Fixed::from_int(4);
+                let until = sim.clock + 600;
+                if armada_one {
+                    sim.specials.hold_a1_shields_for_test(source, until);
+                } else {
+                    sim.specials.hold_a2_for_test(source, Subsystem::Shields, until);
+                }
+                let known: Vec<_> = sim.units.iter().map(|u| u.id).collect();
+                sim.step(&[use_weapon(source, Target::None)]);
+                while sim.units.iter().all(|u| known.contains(&u.id)) {
+                    assert!(sim.clock < until, "{profile:?}: replaced");
+                    sim.step(&[]);
+                }
+                let made = sim.units.iter().map(|u| u.id).find(|id| !known.contains(id)).unwrap();
+                sim.step(&[]);
+                assert!(sim.specials.shields_held(made, until - 1) && !sim.specials.shields_held(made, until), "{profile:?}: the time left");
+                assert_eq!(sim.downed_shield_measure(made), Some(Fixed::from_int(100)), "{profile:?}: a timed effect");
+            }
+        }
+    }
+
+    /// A shield generator lost to damage is not disabled, on the source or on its replacement: the retreat test keeps
+    /// the usual measure.
+    #[test]
+    fn a_destroyed_shield_generator_leaves_the_replacement_its_usual_retreat_measure() {
         for profile in HOOKS {
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
-            let left = Fixed::from_int(30);
-            sim.unit_mut(source).unwrap().shields.now[0] = left;
-            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
-            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            sim.subsystems.edit(source, |r| { r.damage[2] = Fixed::from_int(50).to_bits(); r.set_destroyed(2, true); });
+            sim.set_system_switch(source, 2, true);
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
+            assert!(sim.system_switched_off(made, 2), "{profile:?}: carried over");
+            assert_eq!([source, made].map(|id| sim.downed_shield_measure(id)), [None; 2], "{profile:?}");
         }
     }
 

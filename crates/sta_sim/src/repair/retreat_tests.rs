@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, Profile, RaceBoarding, RaceRepair, StartPos, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3, TICK_HZ};
 
-use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem};
+use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem, SystemField};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -409,13 +409,9 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     shields_off(&mut sim, ship);
     sim.step(&[]);
     assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: not hit yet");
-    // Shields shot away while the generator is off do not count.
-    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
-    // The record is saved and hashed. (The test's stand-in effect names no weapon, so a snapshot refuses it.)
-    if !sim.specials.a2_held(ship, Subsystem::Shields, sim.clock) {
-        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
-        assert_eq!((loaded.digest(), loaded.downed_shields.rows()), (sim.digest(), sim.downed_shields.rows()));
-        sim = loaded;
+    // Shields shot away while the generator is off do not count. Under a timed effect hits go past the pool.
+    if !sim.specials.shields_held(ship, sim.clock) {
+        sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
     }
     stamp_hit(&mut sim, ship);
     sim.step(&[]);
@@ -423,7 +419,7 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
 }
 
 #[test]
-fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_without_shields() {
+fn a_generator_disabled_without_a_record_sends_the_craft_off_and_one_lost_to_damage_changes_nothing() {
     let switch_off = |sim: &mut Sim, id| {
         assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(id, Subsystem::Shields, false)));
     };
@@ -435,16 +431,31 @@ fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_withou
         });
     };
     let effect = |sim: &mut Sim, id| sim.specials.hold_a2_for_test(id, Subsystem::Shields, sim.clock + 100);
+    // The raw fields a Roots script writes: the online state is not asked, the flag alone is, and records nothing.
+    let offline = |sim: &mut Sim, id| {
+        let n = crate::combat::damage::system(Subsystem::Shields);
+        // Damaged, so that it does not come back by itself.
+        sim.subsystems.edit(id, |row| row.damage[n] = Fixed::from_int(50).to_bits());
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::Active(false))));
+    };
+    let flagged = |sim: &mut Sim, id| {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(id, Subsystem::Shields, SystemField::PermanentDisable(true))));
+    };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert!(downed(profile, 200, destroy), "{profile:?}: destroyed, although the hull is whole");
-        assert!(!downed(profile, 1, switch_off), "{profile:?}: a script, one point left: compared in points");
-        assert!(!downed(profile, 1, effect), "{profile:?}: an effect, one point left");
-        assert!(downed(profile, 0, effect), "{profile:?}: an effect, no shields left");
-        assert!(downed(profile, 0, switch_off), "{profile:?}: a script, no shields left");
+        assert_eq!(downed(profile, 200, offline), profile == Profile::Sta2Classic, "{profile:?}: offline, not disabled");
+        assert!(downed(profile, 200, flagged), "{profile:?}: disabled without a record");
+        // The usual measure: the shields shot away in stock Armada II, the whole hull under the hooks.
+        assert_eq!(downed(profile, 200, destroy), profile == Profile::Sta2Classic, "{profile:?}: destroyed");
+        // A script records no shield points; an effect does under the hooks (the other causes: `downed_shields_tests`).
+        for shields in [200, 0] {
+            assert!(downed(profile, shields, switch_off), "{profile:?}: a script, {shields} points left");
+            let goes = profile == Profile::Sta2Classic || shields == 0;
+            assert_eq!(downed(profile, shields, effect), goes, "{profile:?}: an effect, {shields} points left");
+        }
     }
 }
 
-/// A computer craft under Armada I's shield disruptor leaves no record: its game has none, and a snapshot with one is
+/// A computer craft under Armada I's shield disruptor leaves no record in STA64, and a snapshot with one is
 /// refused.
 #[test]
 fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
@@ -455,31 +466,9 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
     sim.specials.hold_a1_shields_for_test(ship, sim.clock + 100);
     sim.step(&[]);
     assert!(sim.specials.shields_held(ship, sim.clock));
-    assert!(sim.downed_shields.is_empty());
+    assert!(sim.nebula_shields.is_empty());
     let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     assert_eq!(loaded.digest(), sim.digest());
-}
-
-#[test]
-fn a_malformed_record_of_downed_shields_is_refused() {
-    use crate::snapshot::chain;
-    let scene = |profile| {
-        let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
-        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
-        let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
-        (sim.snapshot(), db, ids)
-    };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
-    let one = Fixed::ONE;
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let (bytes, db, [a, b]) = scene(profile);
-        assert!(Sim::from_snapshot(&with(&bytes, vec![(a, one), (b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
-        for bad in [vec![(b, one), (a, one)], vec![(a, one), (a, one)], vec![(a, -one)], vec![(EntityId(999), one)]] {
-            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
-        }
-    }
-    let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
-    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
 }
 
 /// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with
@@ -520,7 +509,8 @@ fn idle_at_base(profile: Profile, at: &[Vec3]) -> (Sim, Vec<EntityId>) {
         profile,
         RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
         RaceRepair::default(),
-        |_| {},
+        // With engines, so the Fleet Operations games' sites pass over it: it still holds its spot.
+        |u| if u.odf == "fx_cruiser" { u.system_hit_points[0] = Fixed::from_int(100) },
     );
     let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
     sim.set_base_site(PlayerId(1), Vec3::ZERO);
@@ -547,7 +537,7 @@ fn a_craft_parked_at_a_crowded_base_stays_parked() {
         let (mut sim, _) = idle_at_base(profile, &[]);
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let cruiser = db.key("fx_cruiser").unwrap();
-        let next = |sim: &Sim| sim.open_spot(&db, cruiser, EntityId::NONE, Vec3::ZERO);
+        let next = |sim: &Sim| sim.open_spot_among(&db, cruiser, EntityId::NONE, Vec3::ZERO, sim.spots_taken(&db, EntityId::NONE));
         // The inner rings and the first row of the fourth are taken: out of the arrival range of the site itself.
         let others: Vec<EntityId> = (0..32).map(|_| {
             let at = next(&sim);
@@ -1070,5 +1060,117 @@ fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
             assert!(matches!(sim.scripted.job(ship), Some(crate::orders::Job::Warp)), "{profile:?}: it warps");
             assert!(!sim.view().is_retreating(ship), "{profile:?}, mission {mission}");
         }
+    }
+}
+
+/// Whether an idle craft of a computer side leaves `OUT` for its yard or base. Its class has no shield system and
+/// `shields` shield points, and its hull stands at `hull` of 1000.
+fn without_a_generator_leaves(profile: Profile, shields: i32, hull: i32) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" {
+            u.shields.max = Fixed::from_int(shields);
+            u.systems_absent = 1 << crate::combat::damage::system(Subsystem::Shields);
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), v(-3000, 0));
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), OUT, AHEAD).unwrap();
+    assert!(sim.system_switched_off(ship, crate::combat::damage::system(Subsystem::Shields)), "{profile:?}: starts off");
+    sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(hull);
+    for _ in 0..3 * TICK_HZ {
+        sim.step(&[]);
+    }
+    sim.unit(ship).unwrap().pos != OUT
+}
+
+/// A shield system the class never had is not one lost in a fight: the usual measure counts.
+#[test]
+fn a_craft_without_a_shield_system_goes_home_only_when_damaged() {
+    for profile in FAMILY {
+        assert!(!without_a_generator_leaves(profile, 0, 1000), "{profile:?}: no shields, undamaged");
+        assert!(without_a_generator_leaves(profile, 0, 400), "{profile:?}: no shields, hull shot up");
+        assert!(!without_a_generator_leaves(profile, 200, 900), "{profile:?}: shields full, a scratch on the hull");
+        // Stock Armada II measures the shields alone, and there are none.
+        assert_eq!(without_a_generator_leaves(profile, 0, 900), profile == Profile::Sta2Classic, "{profile:?}: no shields, a scratch");
+    }
+}
+
+/// A computer side with a base and a yard far away, and beside neither a badly damaged craft. `turns`: it has begun to turn into a station there.
+fn turning_craft(profile: Profile, turns: bool) -> (Sim, EntityId) {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.20), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| match u.odf.as_str() {
+            "fx_cruiser" => {
+                u.class = sta_content::ClassLabel::new("evolver");
+                u.shields.max = Fixed::ZERO;
+                u.build.list = vec![sta_content::DefRef::new("fx_station")];
+            }
+            "fx_station" => {
+                u.is_starbase = true;
+                u.build.cost = Vec::new();
+                u.build.ticks = 3000;
+            }
+            _ => {}
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.set_base_site(PlayerId(1), v(-3000, 0));
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(-3000, 0), AHEAD).unwrap();
+    let craft = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), OUT, AHEAD).unwrap();
+    sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(100);
+    let mut commands = Vec::new();
+    if turns {
+        let order = Order::Build { builder: craft, what: db.key("fx_station").unwrap(), at: Some(OUT) };
+        commands.push(Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(order) });
+    }
+    sim.step(&commands);
+    assert_eq!(is_turning(&sim, craft), turns, "{profile:?}");
+    (sim, craft)
+}
+
+/// Where [`turning_craft`] puts it.
+const OUT: Vec3 = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(600) };
+
+fn is_turning(sim: &Sim, craft: EntityId) -> bool {
+    sim.production.is_turning(sim.content.as_deref().unwrap(), &sim.units, craft)
+}
+
+const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+#[test]
+fn a_craft_that_turns_into_its_station_is_not_sent_home() {
+    for profile in FAMILY {
+        for turns in [true, false] {
+            let (mut sim, craft) = turning_craft(profile, turns);
+            for _ in 0..3 * TICK_HZ {
+                sim.step(&[]);
+            }
+            let stays = sim.unit(craft).is_some_and(|u| u.pos == OUT && u.target.is_none());
+            assert_eq!((stays, is_turning(&sim, craft)), (turns, turns), "{profile:?}: only an idle one leaves");
+        }
+    }
+}
+
+/// With an attack of its own it would count as attacking, and a craft that attacks is sent home once it is hit.
+#[test]
+fn a_craft_that_turns_into_its_station_takes_up_no_fight_and_keeps_its_build_under_fire() {
+    for profile in FAMILY {
+        let (mut sim, craft) = turning_craft(profile, true);
+        let cruiser = sim.content.as_deref().unwrap().key("fx_cruiser").unwrap();
+        let enemy = sim.spawn_def(cruiser, PlayerId(2), v(0, 900), AHEAD).unwrap();
+        order_attack(&mut sim, PlayerId(2), enemy, craft);
+        for _ in 0..3 * TICK_HZ {
+            sim.unit_mut(craft).unwrap().hull[0] = Fixed::from_int(200);
+            stamp_hit(&mut sim, craft);
+            sim.step(&[]);
+            assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?}");
+        }
+        assert!(is_turning(&sim, craft), "{profile:?}");
     }
 }

@@ -79,6 +79,56 @@ fn target_after_dissolving(sim: &mut Sim, last: EntityId, halfway: Vec3) -> Vec3
     sim.unit(last).unwrap().target.expect("still under way")
 }
 
+/// A craft near the destination, but still bound for a point of the leader's track short of it, gets its
+/// place too. Kept, that point would be where it stops, and where every craft filing behind it stops.
+#[test]
+fn a_craft_still_under_way_close_by_gets_its_place_as_well() {
+    for profile in PROFILES {
+        // The second lies just farther than 700 from the destination, the craft just within.
+        for on_the_track in [v(0, 4450), v(300, 4320)] {
+            let (mut sim, _, last) = one_far_behind(profile, 4, on_the_track);
+            sim.unit_mut(last).unwrap().pos = v(0, 4400);
+            let place = target_after_dissolving(&mut sim, last, on_the_track);
+            let off = flat_dist_xz(place, v(GOAL.0, GOAL.1));
+            assert!(off < Fixed::from_int(400), "{profile:?}: bound for a point {off:?} short of the destination, before it for {on_the_track:?}");
+        }
+    }
+}
+
+/// A craft that already flies its next, queued order keeps it, close by or still far behind. Its course no
+/// longer holds that order, so a new target would lose it.
+#[test]
+fn a_craft_that_has_moved_on_to_its_next_order_keeps_it() {
+    let mut lost = Vec::new();
+    for profile in PROFILES {
+        for (pos, leader_too) in [(v(0, 4900), true), (v(0, 4900), false), (v(0, 2500), true)] {
+            let (mut sim, leader, last) = one_far_behind(profile, 4, v(0, 3700));
+            if leader_too {
+                sim.unit_mut(leader).unwrap().target = Some(v(9000, 5000));
+            }
+            sim.unit_mut(last).unwrap().pos = pos;
+            let next = v(9100, 5000);
+            if target_after_dissolving(&mut sim, last, next) != next {
+                lost.push(format!("{profile:?}: from {:?}, leader too: {leader_too}", pos.to_f32()));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// A craft at rest near the destination is not sent off again.
+#[test]
+fn a_craft_at_rest_close_by_stays() {
+    for profile in PROFILES {
+        let (mut sim, _, last) = one_far_behind(profile, 4, v(0, 3700));
+        let u = sim.unit_mut(last).unwrap();
+        (u.pos, u.target) = (v(0, 4400), None);
+        sim.prune_groups();
+        assert!(sim.group_of(last).is_none(), "{profile:?}: the formation dissolves");
+        assert_eq!(sim.unit(last).unwrap().target, None, "{profile:?}");
+    }
+}
+
 /// The leader has arrived and already flies its next order: the straggler's place is at the destination
 /// of the formation, not beside the leader's next goal.
 #[test]

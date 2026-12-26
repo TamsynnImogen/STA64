@@ -570,7 +570,7 @@ fn script(edit: Edit) -> Command {
 fn lose_crew_to_a_hit(sim: &mut Sim, target: EntityId) {
     let unit = sim.units.get_mut(target).unwrap();
     let crew = unit.crew.expect("the frigate has a crew")[1];
-    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
     assert!(crate::combat::casualty::kill_crew(unit, &mut ctx, crew));
     sim.end_attacks_on_lost_crews();
 }
@@ -948,7 +948,7 @@ fn the_roll_takes_a_unit_s_share_of_its_impulse_or_of_its_combat_speed() {
     };
     let w = db.weapons().next().unwrap();
     let chance = |speed, shooter: &Entity, target: &Entity| {
-        chance_by(&HitRollRules { speed, reads_hit_chance_mod: false }, &db, w, shooter, target, TargetState::default())
+        chance_by(&HitRollRules { speed, reads_hit_chance_mod: false, special_launchers: &[] }, &db, w, shooter, target, TargetState::default())
     };
     let (still, moving) = (at("fx_cruiser", 0), at("fx_cruiser", 40));
     let mut no_craft = at("fx_cruiser", 40);
@@ -975,7 +975,7 @@ fn a_hit_chance_mod_that_counts_rolls_a_target_with_its_engines_offline() {
     let w = db.weapons().next().unwrap();
     let offline = TargetState { engines_online: false, derelict: false };
     let rolled = |reads_hit_chance_mod| {
-        chance_by(&HitRollRules { speed: SpeedShare::OfImpulse, reads_hit_chance_mod }, &db, w, &unit, &unit, offline).is_some()
+        chance_by(&HitRollRules { speed: SpeedShare::OfImpulse, reads_hit_chance_mod, special_launchers: &[] }, &db, w, &unit, &unit, offline).is_some()
     };
     assert_eq!([false, true].map(rolled), [false, true]);
 }

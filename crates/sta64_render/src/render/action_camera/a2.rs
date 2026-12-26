@@ -1,11 +1,12 @@
 //! The Armada II window's subject choice and framing (#1167): the shot director's rules
 //! ([`crate::render::shot_director`]) fed by the sim's events, in place of the Armada I window's tiers
-//! (`action_camera.rs`, unchanged, and used whenever the picture is not Armada II's).
+//! (`action_camera.rs`, unchanged, and used whenever the picture is not Armada II's). Fleet Operations and Roots run the
+//! same rules: their executables hold the same code, and their hooks change no part of it that is built here.
 //!
 //! Grade: read from the executable, static (see the director's module doc); keys read from data: the class key
 //! `hidden` (a class with it is never shown) and `directorRadiusScale` (the framing radius is the unit's bounding
-//! radius times it; INTERIM: absent, the scale is one, the original takes the parent class's, not read; and
-//! `SelectRadius` stands for the bounding radius). Nothing is measured.
+//! radius, its class radius, times it; absent, the scale is one: the original takes the engine's built-in class, which
+//! has one). Nothing is measured.
 //!
 //! - **What qualifies.** Whatever the viewer's team currently sees, whoever owns it (not only the local player's units),
 //!   excluding classes with `hidden` (read from the executable, static; the viewer is the local player, INTERIM: a
@@ -22,6 +23,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use sta_content::UnitDef;
 use sta_sim::command::Target;
 use sta_sim::event::SimEvent;
 use sta_sim::view::UnitFlags;
@@ -35,11 +37,10 @@ use crate::render::units::{SelectRadius, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
-/// The picture is the Armada II window's: a picture exists and the mounted content is Armada II's. Every other
-/// content keeps the Armada I window's rules (`action_camera.rs`): Armada I's own window, and any other profile's
-/// (its rules are not read: INTERIM).
+/// The picture is the Armada II window's: a picture exists and the mounted content runs on Armada II's engine
+/// (Armada II, Fleet Operations, Roots). Other content keeps the Armada I window's rules (`action_camera.rs`).
 pub fn a2_active(pictures: Query<(), With<super::ActionPicture>>, content: Option<Res<ContentRes>>) -> bool {
-    !pictures.is_empty() && content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta2Classic)
+    !pictures.is_empty() && content.is_some_and(|c| super::rules::runs_the_shot_director(c.0.profile()))
 }
 
 /// Frames a unit stays in the record after it was last seen (for the event that removes it).
@@ -49,9 +50,9 @@ const KEEP_FRAMES: u64 = 120;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Seen {
     pub pos: Vec3,
-    /// Its director radius: bounding radius times the class key `directorRadiusScale`.
+    /// Its director radius ([`director_radius`]).
     pub radius: f32,
-    /// The bounding radius (`SelectRadius` stands for it, INTERIM): a weapon-fire shot's flight gap subtracts it.
+    /// The bounding radius ([`bounding_radius`]): a weapon-fire shot's flight gap subtracts it.
     pub bounding: f32,
     pub team: u8,
     pub craft: bool,
@@ -76,6 +77,19 @@ fn default_direction() -> Vec3 {
     Quat::from_rotation_y(super::YAW) * Vec3::Z
 }
 
+/// The bounding radius of a unit: its class radius (read from the executable, static), or the size it was `drawn` at for
+/// a class without one.
+fn bounding_radius(def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
+    def.map(|d| d.class_radius().to_f32()).filter(|r| *r > 0.0).or(drawn).unwrap_or(20.0)
+}
+
+/// The radius a unit is framed by: `bounding` times the class key `directorRadiusScale`. A craft that turns into its
+/// station is framed by `bounding` alone (read from the executable, static).
+fn director_radius(def: Option<&UnitDef>, bounding: f32) -> f32 {
+    let scale = def.filter(|d| !d.is_evolver()).and_then(|d| d.raw.f32("directorRadiusScale")).filter(|s| s.is_finite() && *s > 0.0);
+    bounding * scale.unwrap_or(1.0)
+}
+
 /// Record what the viewer's team sees (classes with `hidden` left out), with each unit's director radius.
 #[allow(clippy::too_many_arguments)]
 pub fn track(
@@ -95,13 +109,13 @@ pub fn track(
         if def.is_some_and(|d| d.raw.bool("hidden").unwrap_or(false)) {
             continue;
         }
-        let bounding = entities.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| radii.get(*e).ok()).map_or(20.0, |r| r.0);
-        let scale = def.and_then(|d| d.raw.f32("directorRadiusScale")).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let drawn = entities.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| radii.get(*e).ok()).map(|r| r.0);
+        let bounding = bounding_radius(def, drawn);
         let kind = def.map(EntityKind::of_def);
         let team = view.player(u.owner).map_or(u.owner.0, |p| p.team.0);
         state.seen.insert(
             u.id,
-            Seen { pos: to_bevy(u.pos.to_f32()), radius: bounding * scale, bounding, team, craft: kind.is_none_or(|k| k == EntityKind::Craft) && !u.flags.contains(UnitFlags::DYING), station: kind == Some(EntityKind::Station), frame },
+            Seen { pos: to_bevy(u.pos.to_f32()), radius: director_radius(def, bounding), bounding, team, craft: kind.is_none_or(|k| k == EntityKind::Craft) && !u.flags.contains(UnitFlags::DYING), station: kind == Some(EntityKind::Station), frame },
         );
     }
     state.seen.retain(|_, s| frame - s.frame <= KEEP_FRAMES);
@@ -138,8 +152,8 @@ pub fn shots(
                 return Some((s.pos, s.bounding));
             }
             let u = link.curr().unit(id)?;
-            let bounding = entities.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| radii.get(*e).ok()).map_or(20.0, |r| r.0);
-            Some((to_bevy(u.pos.to_f32()), bounding))
+            let drawn = entities.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| radii.get(*e).ok()).map(|r| r.0);
+            Some((to_bevy(u.pos.to_f32()), bounding_radius(content.as_ref().and_then(|c| c.0.unit(u.def)), drawn)))
         };
         let made: Option<(ShotKind, Vec<EntityId>, Vec3)> = match ev {
             // The shot is made when the shooter or its target is in the viewer's sight (read from the executable, static).
@@ -265,6 +279,25 @@ mod tests {
         assert!(pose.forward().as_vec3().dot((Vec3::new(5000.0, 0.0, 0.0) - pose.translation).normalize()) > 0.999, "it looks at the subject");
     }
 
+    /// Class radius over drawn size, times the class key; a craft that turns into its station takes no scale.
+    #[test]
+    fn a_unit_is_framed_by_its_class_radius() {
+        let fixed = sta_sim::Fixed::from_int;
+        let unit = |class: &str| {
+            let mut d = UnitDef::new("unit", class);
+            (d.radius, d.build_radius) = (fixed(40), fixed(30));
+            d.raw = std::sync::Arc::new(sta_odf::resolve("unit", &mut |_| Some("directorRadiusScale = 2\n".to_owned())).unwrap());
+            d
+        };
+        let (ship, evolver) = (unit("craft"), unit("evolver"));
+        assert_eq!(bounding_radius(Some(&ship), Some(44.0)), 30.0);
+        assert_eq!(director_radius(Some(&ship), 30.0), 60.0);
+        assert_eq!(director_radius(Some(&evolver), 30.0), 30.0);
+        let sizeless = UnitDef::new("gas", "nebula");
+        assert_eq!(bounding_radius(Some(&sizeless), Some(44.0)), 44.0);
+        assert_eq!(bounding_radius(None, None), 20.0);
+    }
+
     #[test]
     fn two_opposed_entities_give_a_line_of_action_and_a_level_view() {
         let mut w = world();
@@ -347,14 +380,15 @@ mod tests {
         ContentRes(std::sync::Arc::new(sta_content::ContentBuilder::default().profile(profile).build().unwrap()))
     }
 
-    /// Armada I's window, and any content that is not Armada II's, keeps the present rules; no picture, no director.
+    /// The games on Armada II's engine have the director; Armada I's window and STA64's own content keep the other rules.
+    /// No picture, no director.
     #[test]
-    fn the_director_runs_for_armada_twos_picture_only() {
+    fn the_director_runs_for_the_armada_two_familys_picture_only() {
         use sta_content::Profile;
         let mut w = World::new();
         assert!(!w.run_system_once(a2_active).unwrap(), "no picture, no content");
         w.spawn(super::super::ActionPicture);
-        for (profile, want) in [(Profile::Sta2Classic, true), (Profile::Sta1Classic, false), (Profile::Fo4, false), (Profile::Native, false)] {
+        for (profile, want) in [(Profile::Sta2Classic, true), (Profile::Sta1Classic, false), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false)] {
             w.insert_resource(content(profile));
             assert_eq!(w.run_system_once(a2_active).unwrap(), want, "{profile:?}");
         }

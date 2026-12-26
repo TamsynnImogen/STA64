@@ -9,7 +9,7 @@
 //!   [`DEFAULT_SPARK_TIME`] when the unit's ODF leaves the key out. The timer is kept while the system is whole again
 //!   and resumes where it stopped.
 //! - **Which systems.** A system switched off or held off for a while (a special weapon's timed disable) does not
-//!   spark; a destroyed one does, as the crew keeps repairing it. A unit whose crew has fallen under one (STA64's
+//!   spark; a destroyed one does until it is whole, as the crew keeps repairing it. A unit whose crew has fallen under one (STA64's
 //!   derelict latch) does not: the original runs no crew repair then (the flag it tests is read as the derelict
 //!   one, inferred).
 //! - **Where.** At one of the system's own `<system>TargetHardpoints`, picked at random among those the model has; the
@@ -27,6 +27,8 @@
 //! - The sparks end when the passive crew repair (`sta_sim` `repair/passive.rs`, Armada I and the Armada II family)
 //!   has mended the system; no separate rule. Native has no passive repair, so there a damaged system sparks until a
 //!   yard or a repair ship mends it.
+//! - INTERIM: under a Fleet Operations cloak the crew mends the shield generator between two steps of its disable
+//!   timer, and the original sparks; the view says "disabled" all the while, so STA64 draws none.
 //! - INTERIM: a script's `CraftCanRepair(false)` stops the original's sparks with the crew repair; the view does not
 //!   carry that switch, so they go on. A yard's or a repair ship's repair advances the original's timer by its own
 //!   step (faster or slower than game time) and sparks also under that switch; STA64 runs the timer on game time.
@@ -62,11 +64,12 @@ pub fn spark_period(def: &UnitDef, n: usize) -> Option<f32> {
     (period > 0.0).then_some(period)
 }
 
-/// Whether the crew's repair, and so the timer, runs on a system: below its full hit points, and either destroyed or
-/// neither switched off nor held off.
-pub fn repairing(system: &SystemAppearance) -> bool {
+/// Whether the crew's repair, and so the timer, runs on a system: below its full hit points, and neither switched off
+/// nor disabled for a time (`held`, its bit in the view's `held_systems`). A system that is off only until it is whole,
+/// after a hit destroyed it or something had it off, is under repair.
+pub fn repairing(system: &SystemAppearance, held: bool) -> bool {
     let [now, max] = system.health;
-    now < max && (now <= Fixed::ZERO || system.enabled)
+    now < max && !held
 }
 
 /// Run `timer` on by `dt` seconds; true when it passes `period`, which it then drops back by, whole periods at a time,
@@ -136,9 +139,10 @@ fn emit_repair_sparks(
         if derelict(unit.crew) {
             continue;
         }
+        let held = view.attrs.held_systems.binary_search_by_key(id, |r| r.0).map_or(0, |i| view.attrs.held_systems[i].1);
         for (n, system) in systems.iter().enumerate() {
             let (Some(system), Some(period)) = (system, spark_period(def, n)) else { continue };
-            if !repairing(system) {
+            if !repairing(system, held & (1 << n) != 0) {
                 continue;
             }
             let timer = timers.timers.entry((*id, n as u8)).or_insert(0.0);

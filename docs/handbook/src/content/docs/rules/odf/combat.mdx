@@ -4,13 +4,19 @@ description: Turrets, shields, explosions, hit placement and firing rules.
 status: works
 sources:
   - crates/sta64_ui/src/ui/hud/commands.rs
+  - crates/sta64_ui/src/ui/hud/commands/rules.rs
+  - crates/sta64_ui/src/ui/hud/commands/specials.rs
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_content/src/unit.rs
   - crates/sta64_render/src/render/fx/shield_sectors.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/models.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits/rules.rs
   - crates/sta_sim/src/combat/pd.rs
+  - crates/sta_sim/src/sensors.rs
   - crates/sta64_ui/src/ui/hud/model.rs
+  - crates/sta64_ui/src/ui/hud/model/grid.rs
   - crates/sta_content/src/explosion.rs
   - crates/sta64_render/src/render/fx/stock_explosions.rs
   - crates/sta64_render/src/render/fx/stock_rumble.rs
@@ -29,6 +35,7 @@ sources:
   - crates/sta_sim/src/combat/weapons/
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/nebula/shields.rs
+  - crates/sta_sim/src/system_holds.rs
   - crates/sta_sim/src/repair/service.rs
   - crates/sta_sim/src/repair/retreat.rs
   - crates/sta_sim/src/repair/rules.rs
@@ -46,6 +53,10 @@ sources:
   - crates/sta_sim/src/avoid.rs
   - crates/sta64_render/src/render/turrets.rs
   - crates/sta64_render/src/render/fx/stock_shots.rs
+  - crates/sta64_render/src/render/fx/stock_shots/geometry.rs
+  - crates/sta64_render/src/render/fx/stock_shots/rules.rs
+  - crates/sta64_render/src/render/fx/stock_shots/spawn.rs
+  - crates/sta64_render/src/render/fx/stock_shots/spec.rs
   - crates/sta_sim/src/combat/fire_node.rs
   - crates/sta_sim/src/combat/flight.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
@@ -118,16 +129,25 @@ Computer-controlled craft also retreat to a repair yard by three race keys:
 while attacking, a craft retreats when recently hit by an enemy and its health
 measure falls below `retreatStrength` (shield share in Armada I and stock Armada
 II; under Fleet Operations and Roots, shield share when maximum shields exceed
-maximum hull and hull share otherwise), or when its crew share falls below
+maximum hull and hull share otherwise; a class without shields therefore goes by
+its hull there), or when its crew share falls below
 `crewRetreatRatio` (for classes with positive crew cost and sufficient team crew
 reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
 `crewRetreatRatio`; not in missions, and not while the craft has a target it may
 fire at. The rules for attacking craft hold in missions too, for the mission's
-own computer sides. Starbases and special-forces craft are skipped. With the shield
-generator destroyed the shield or hull share always counts as too low; with the
-generator only switched off, by a weapon or a script, it counts as too low only
-if no shields were left at that moment.
+own computer sides. Starbases and special-forces craft are skipped. In
+the Armada II family a computer player's strike-force ships, its idle scouts and
+the ships of an all-out attack that sees no enemy are special forces too.
+
+In the Armada II family a disabled shield generator replaces that health measure.
+A shield-disabling nebula, a cloak that drops the shields and a crew transfer
+(`disableShieldsOnTransport`) remember the shield points the craft had, and it
+stays unless almost none were left. A weapon that takes the shields down for a time
+does the same under Fleet Operations and Roots; in stock Armada II it remembers
+nothing, and neither does a script that switches the generator off, so the craft
+always leaves. A generator lost to damage is not disabled: the usual measure
+applies.
 
 Under Fleet Operations and Roots, when no eligible repair yard is available or
 the craft has `canShipyardRepair = 0`, it warps to an open spot at the base its
@@ -213,7 +233,8 @@ models and an always-visible outline have their own lifetimes.
 ## Explosions and shockwaves
 
 A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
-follows. A ship, station or other craft whose ODF (with its `#include`s) leaves
+follows. In Armada II and Fleet Operations both are sized by the object's class radius
+(see [Firing reach](#firing-reach)), so `shieldPad` changes them too. A ship, station or other craft whose ODF (with its `#include`s) leaves
 `fireball` out dies with the game's own default explosion, as in every original
 game; set `fireball = "null"` for none. A key the explosion or shockwave ODF
 (with its `#include`s) leaves out
@@ -335,7 +356,8 @@ attaches:
   bounding spheres, measured in 3D, is below the weapon's range, and the order
   stays after the shot. The order ends when the target is destroyed or dying,
   or under a cease-fire. The ram ignores what the team can see, the alert
-  level and attack patterns, and fires no other weapon.
+  level and attack patterns, and fires no other weapon. The tech tree need not
+  list the weapon.
 - **Any other controller**: the craft runs the ordinary special-weapon order.
   It closes to the weapon's range, at the target's centre (a planet: at its
   edge), fires, and then follows `switchToAttack` and `needTarget` as after any
@@ -438,27 +460,49 @@ weapon's `range`, or the beam ends as soon as the target is farther away than
 
 ## Shield recovery and `shieldDelay`
 
-In Armada II and Fleet Operations a craft's `shieldDelay` is one wait that
-several things start, each setting it back to the full delay: a hit that
-leaves the shields at zero (and every further hit at zero), leaving the last
-region with `disableShields`, the end of a stock cloak's decloak, and an enemy
-transporter pulse on the craft. Shields regenerate only once it has run out.
-The wait counts down only while the shields could regenerate: with the shield
+In Armada II, Fleet Operations and Roots a craft has one shield countdown. Its
+shields regenerate only once it has run out. Two things set it to the craft's
+`shieldDelay` whenever they happen: a hit that leaves the shields at zero (and
+every further hit at zero), and an enemy transporter pulse on the craft.
+
+The countdown runs only while the shields could regenerate: with the shield
 generator on and working, the craft not derelict and allowed to repair, its
 `shieldRate` above zero and its shields below their maximum. A switched-off
 generator or a repair ban stops the clock rather than resetting it. Repair at a
-yard, or by a repair ship's beam that repairs shields, runs the wait at the
+yard, or by a repair ship's beam that repairs shields, runs it at the
 repair's much faster pace (times the beam's repair rate) and regenerates only with the time
 left over.
 
-After a nebula or a stock cloak the generator is off for one second first, and
-must be fully repaired before the wait runs; when the wait ends the shields
-come back in one step to the value they had when they went off. A hit at zero
-during that wait starts it again. A derelict keeps that value until it may
-take it back. A `shieldDelay` of zero skips all of it: the value is back on
-the first tick outside. A craft whose ODF chain never sets `shieldDelay` waits
-not at all. The timings are measured on stock Armada II. Native keeps its
-fixed four-second total after a nebula and a three-second hold elsewhere.
+Three things take the shields down for a while: a region with `disableShields`,
+a stock cloak, and a crew transfer (at each end whose class does not set
+`disableShieldsOnTransport = 0`). They work the same way for every ship, a
+player's or a computer's:
+
+1. The first of them remembers the shield points the craft has and sets the
+   countdown to `shieldDelay`. A later one changes neither.
+2. The generator is off until one second after the last of them (a transfer
+   counts with each pulse), and must be fully repaired to come back on. During
+   that second and the cause its system icon blinks yellow, and neither the
+   ship nor a yard, a repair ship or a nebula repairs it.
+3. The countdown runs. When it is over, the remembered points come back in one
+   step. A derelict gets them once it has a crew again.
+
+The Fleet Operations cloak (`cloakingdeviceimp`) uses the same countdown with its
+own `decloakShieldDelay`, which already runs under the cloak: see
+[specials](../specials/). The generator's off-time ends with the cloak (a
+damaged one stays off until it is whole), and under the cloak the ship itself
+still repairs it.
+
+With pulses one second apart the countdown runs a moment at each pulse, so after
+a long transfer the shields are back sooner than one second plus `shieldDelay`.
+With a longer `TRANSPORTER_DELAY` they can return between two pulses. With a
+`shieldDelay` of zero, also that of a craft whose ODF chain never sets it, the
+points are back at once. With a `shieldRate` of zero and a `shieldDelay` above
+zero they never come back by themselves. The timings and the returned
+points are measured on stock Armada II. Native follows the same rules with a
+`shieldDelay` of three seconds where none is set, but a yard does not shorten
+its countdown, yards, repair ships and nebulae repair a generator that is off, and a hit at zero starts it again only with the
+`shield_zero_hold` [feature](../../native-features/).
 
 Armada I has one health pool instead of shields. Inside a region with
 `disableShields` it reads zero, and on the first tick outside it is back at
@@ -476,6 +520,14 @@ ellipsoid, not the model's origin. The same reach decides whether an ordered spe
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
 
+The class radius also decides when a large object is seen. In Armada II, Fleet
+Operations and Native an object whose class radius is more than a 64th of the
+map's longer side is in sight, and can be attacked, as soon as any part of that
+circle is in sensor range (Native, which has no class radius, takes the radius
+of the model). A smaller object, a cloaked one, and every object in
+Armada I is seen by its middle. A weapon with `targetLocation` holds its fire
+until the middle of its target is in sight.
+
 The range an attack approach closes to is that of the craft's longest weapon
 that attacks units. Under Roots rules a weapon whose `buttonSlot` holds one
 fixed range-skip value does not count; the other games count every weapon.
@@ -485,9 +537,15 @@ and a craft without `rangeScan`, takes the class's built-in value, as the
 originals do; Native reads an absent key as zero. Write the keys out to be sure
 of the value.
 
-In Fleet Operations 4.0 and Roots only a `cannonimp` cannon and a point defence
-weapon reload by numbered delays (`shotDelay0` and on). Any other weapon that has
-them but no plain `shotDelay` reloads every second.
+In Fleet Operations 3.x, 4.0 and Roots only a `cannonimp` cannon and a point
+defence weapon reload by numbered delays (`shotDelay0` and on). Any other weapon
+that has them but no plain `shotDelay` reloads every second. A cannon waits
+`shotDelay0` after its first volley, `shotDelay1` after the second and so on; the
+list ends at the first missing number. After the last delay it goes on at the
+number `saveFireCyclePoint` gives (0 when left out), and once it has been ready
+for `shotCycleResetTime` seconds without firing it begins again at `shotDelay0`
+(left out: never). The first volley of a new ship comes after a random share of
+the plain `shotDelay`, one second when that is left out.
 
 ## Shots that cost special energy
 
@@ -546,8 +604,7 @@ Range and arc are tested once for the weapon, from the ship's centre.
   get a second one.
 - A given `cannonimp` with target keys of its own (`usePrimaryTarget = 0`,
   `baseTargets` and the rest) looks for its targets like a built-in one, and one
-  with numbered `shotDelay#` keys runs through them in Fleet Operations 4.0 and
-  Roots. Crew and upgrades change its reload as they do a built-in weapon's.
+  with numbered `shotDelay#` keys runs through them. Crew and upgrades change its reload as they do a built-in weapon's.
   `targetLoop` does nothing on a given cannon in STA64 yet.
 - A given `areacannon` or `areamissile` without `special` goes off by itself
   around the ship, by its `hitCondition` and `maxTargets`, each time its reload
@@ -722,8 +779,11 @@ targets among the units in range. `hitMode` decides how:
   marked units too. `hitInvalid` and `hitCloaked` do nothing here.
 - `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
   allies, `6` the owner's own units. These modes ask the two keys below, and not
-  whether a mission has taken the unit off limits, whether the ship's side sees it or
-  whether a nebula hides it.
+  whether a mission has taken the unit off limits, whether the ship's side sees it,
+  whether a nebula hides it or whether its class sets `hidden = 1` or
+  `ignoredAsTarget = 1`. A cannon with
+  such a mode can therefore find a `hidden` helper object; `0` never does, and
+  neither do a ship's own choice of target, a player or a computer player.
 
 | value | `hitInvalid` | `hitCloaked` |
 |---|---|---|
@@ -877,6 +937,14 @@ attack patterns follow one rule set. A craft flies its pattern once it no longer
 needs to close in on its target, at no more than its `combatSpeed`, and every
 point it aims at is kept on the map.
 
+In a circle and a cloverleaf the craft steers at the point ahead without ever
+arriving there: `tooCloseToTurn` does not stop it, however small the target is.
+STA64 adds one thing of its own: where the point ahead lies off the map or inside
+a station or an asteroid field, the craft flies the free part of a circle to and
+fro and goes on with the next free point of a cloverleaf; a pattern that lies
+inside a station as a whole is flown along the station's edge. A fly-by run also
+ends where the craft came to a stand on it.
+
 - **Fly-by.** The first run starts where the craft is, passing the target on a
   side drawn at random, at the smaller of the craft's longest weapon range and
   twice the two class radii. The craft runs on past the target by most of its
@@ -973,6 +1041,19 @@ engines are offline instead, and a target that cannot move as a stopped one; a
 mode below 2 lets a negative `rangeFactor` of a weapon enhancer on the shooter
 raise the chance by its size, and subtracts sensor interference; 2 or more
 apply neither. In Roots a chance of one or more always hits.
+
+Sensor scramblers (`affectorType = 2`) over the same craft do not add up. Only
+one counts, and not the strongest: the first one switched on.
+
+A special weapon fired at an object asks the same roll when its launcher is a
+`cannon`, a `launcher` or, in the Fleet Operations profiles, a `cannonimp`,
+whether a player or the computer orders it. It makes no difference whose craft
+the target is, so a repair or a shield recharge can miss an own craft too. A
+miss spends the energy and the reload, and the shot flies past. A shot at a
+point, a toggled weapon and the other special classes ask no roll. An area
+launcher (`areacannon`, `areamissile`) never asks one, special or not: its shots
+always hit, a sensor scrambler over the target or not. Leave `hitChance` out, or set it high enough for a sensor scrambler and
+the speed terms, for a special that must always hit.
 
 The speed terms use the craft's speed as a share of its top speed. A craft
 with a physics file whose `combatSpeed` is positive (however small) but that

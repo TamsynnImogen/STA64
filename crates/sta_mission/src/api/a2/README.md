@@ -626,7 +626,7 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
 - `GetNearestEnemy(unit, r)`: nearest enemy craft (`queries::engine_craft`: the Craft class tree,
   stations, `planet`-class planets and mine arrays included) by XZ distance
   inside the square of half side `r` that can see the unit; 0 if none. `GetAttackLocation(a, b)`:
-  the point of `a`'s bounding sphere (`UnitDef::radius`) toward `b`, or one
+  the point of `a`'s bounding sphere (`UnitDef::class_radius`; Armada I: the model's) toward `b`, or one
   radius along +x without `b`; raises when the radius is not in the content.
 - `SetCommandWhat...VO` (bound here, not in `native_text.rs`): `WhatWhoVO` maps
   GO, ATTACK, MINE and GUARD (23, LUA-39) toward an object to orders;
@@ -813,7 +813,8 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 
 - The fifteen `<System>Active/Disabled/Destroyed` calls (engines, weapons, shield generator, life
   support, sensors) on a live craft or station; false for anything else. Disabled reads the sim's
-  `AttrsView::held_systems` (a switch on a system that is not destroyed, or a special's timed hold).
+  `AttrsView::held_systems` (the permanent-disable flag, a switch on a system that is not
+  destroyed, or a running disable timer).
 - `Is[Un]Confirmed<Relation>(a, b)`: a's own view, or the lower of both views.
 - `IsAITeam(t)` / `IsEnabled(t)` read the host's AI hub (`MissionRuntime::attach_ai_hub`), with this
   tick's untaken switches applied; any integer, a number no seat has is not an AI team.

@@ -394,8 +394,8 @@ fn name_label(name: &str) -> &'static str {
     }
 }
 
-/// The point on the first unit's bounding sphere facing the second, or one
-/// radius along +x when there is no second unit.
+/// The point facing the second unit at the first one's class radius (Armada I: its model radius), or one
+/// radius along +x when there is no second unit (read from the executables, static).
 fn attack_location(env: &Env, lua: &Lua, a: &[P]) -> mlua::Result<Value> {
     let name = "GetAttackLocation";
     let native_a1 = env.ctx.borrow().content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
@@ -411,7 +411,7 @@ fn attack_location(env: &Env, lua: &Lua, a: &[P]) -> mlua::Result<Value> {
     };
     let radius = {
         let c = env.ctx.borrow();
-        c.def(&from).map(|d| d.radius.to_f32() as f64).filter(|r| native_a1 || *r > 0.0)
+        c.def(&from).map(|d| d.class_radius().to_f32() as f64).filter(|r| native_a1 || *r > 0.0)
     };
     let Some(radius) = radius else {
         return Err(env.gap(name, "the unit's bounding radius is not in the content (SIM-21 `radius` is zero)"));

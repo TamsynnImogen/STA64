@@ -1947,6 +1947,7 @@ mod tests {
             production: Vec::new(),
             names: Default::default(),
             texts: Default::default(),
+            weapon_waits: Vec::new(),
         });
         app.insert_resource(StatusFeed {
             cargo: vec![sta_sim::economy::view::CargoView {

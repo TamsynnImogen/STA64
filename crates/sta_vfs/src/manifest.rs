@@ -8,7 +8,7 @@
 //! description = "..."
 //! authors = ["Immy"]
 //! licence = "CC-BY-4.0"
-//! engine = ">=0.4"
+//! engine = "1.0"
 //! profile = "fo4"
 //! kind = "addon"                  # or "standalone"
 //!
@@ -33,6 +33,8 @@
 use std::collections::BTreeMap;
 
 use semver::{Version, VersionReq};
+
+use crate::build::FIRST_VERSION;
 
 use crate::convert::mod_id;
 use crate::mods::ModInfo;
@@ -148,19 +150,34 @@ pub fn manifest_text(dir: &std::path::Path) -> Option<String> {
     None
 }
 
-/// The STA64 version this build is, as a manifest `engine` requirement sees it.
-pub fn engine_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
+/// Read an `engine` requirement (D4). A bare version is the oldest STA64 the mod
+/// works with (`1.0` is `>=1.0`): unlike a dependency's, it does not end at the
+/// next major version. Written operators keep their meaning.
+pub fn parse_engine_req(text: &str) -> Result<VersionReq, semver::Error> {
+    let parts: Vec<String> = text
+        .split(',')
+        .map(str::trim)
+        .map(|p| {
+            let bare = p.starts_with(|c: char| c.is_ascii_digit()) && (Version::parse(p).is_ok() || p.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+            if bare { format!(">={p}") } else { p.to_owned() }
+        })
+        .collect();
+    VersionReq::parse(&parts.join(", "))
+}
+
+/// Does the STA64 version `have` meet the `engine` requirement `req` (D4)?
+/// A pre-release counts as its release: 1.0.3-alpha meets `>=1.0.3`. A
+/// requirement that the first releases met (as [`FIRST_VERSION`]) stays met.
+pub fn engine_meets(req: &VersionReq, have: &Version) -> bool {
+    let release = Version::new(have.major, have.minor, have.patch);
+    [have, &release, &FIRST_VERSION].into_iter().any(|v| req.matches(v))
 }
 
 impl Manifest {
     /// Does this STA64 build meet the manifest's `engine` requirement (D4)?
-    /// No requirement always does. Pre-release builds are compared by their
-    /// release number.
+    /// No requirement always does.
     pub fn engine_ok(&self) -> bool {
-        let mut v = engine_version();
-        v.pre = semver::Prerelease::EMPTY;
-        self.engine.as_ref().is_none_or(|r| r.matches(&v))
+        self.engine.as_ref().is_none_or(|r| engine_meets(r, &crate::build::semver()))
     }
 }
 
@@ -169,7 +186,11 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn req(field: &str, value: &str) -> Result<VersionReq, ManifestError> {
-    VersionReq::parse(value.trim()).map_err(|e| ManifestError::BadRequirement { field: field.to_owned(), value: value.to_owned(), why: e.to_string() })
+    VersionReq::parse(value.trim()).map_err(|e| bad_req(field, value, e))
+}
+
+fn bad_req(field: &str, value: &str, e: semver::Error) -> ManifestError {
+    ManifestError::BadRequirement { field: field.to_owned(), value: value.to_owned(), why: e.to_string() }
 }
 
 fn strings(v: Option<&toml::Value>) -> Vec<String> {
@@ -198,7 +219,7 @@ impl Manifest {
         let description = s(take("description")).unwrap_or_default();
         let authors = strings(take("authors").as_ref());
         let licence = s(take("licence")).or_else(|| s(take("license")));
-        let engine = s(take("engine")).map(|e| req("engine", &e)).transpose()?;
+        let engine = s(take("engine")).map(|e| parse_engine_req(&e).map_err(|why| bad_req("engine", &e, why))).transpose()?;
         let profile = s(take("profile"));
         let kind_text = s(take("kind"));
         let mut dependencies = BTreeMap::new();
@@ -284,6 +305,31 @@ before = ["Other"]
 [later]
 x = 1
 "#;
+
+    #[test]
+    fn an_engine_requirement_is_met_by_every_version_that_is_new_enough() {
+        let meets = |req: &str, have: &str| engine_meets(&parse_engine_req(req).unwrap(), &Version::parse(have).unwrap());
+        for req in ["1", "1.0", "1.0.3", ">=1.0", ">=1.0.3", "1.0.3-alpha", ">=1.0.3-alpha", "=1.0.3-alpha", "1.*", "*", "^1.0", ">=1, <2"] {
+            assert!(meets(req, "1.0.3-alpha"), "{req}");
+            assert!(meets(req, "1.0.3-alpha+dev"), "{req}");
+        }
+        for req in ["1.0.4", ">=1.1", "2", ">=99", "=1.0.2", ">=0.4, <1"] {
+            assert!(!meets(req, "1.0.3-alpha"), "{req}");
+        }
+        // A bare version is a minimum; a written range ends where it says.
+        assert!(meets("1.0", "2.1.0"));
+        assert!(!meets("^1.0", "2.1.0"));
+    }
+
+    #[test]
+    fn a_mod_the_first_releases_loaded_still_loads() {
+        for req in ["0.1", "0.1.0", "=0.1.0", "^0.1", "~0.1", "<1", ">=0.1, <0.2", "0"] {
+            assert!(engine_meets(&parse_engine_req(req).unwrap(), &Version::new(1, 0, 3)), "{req}");
+        }
+        for bad in ["", "new", ">=x"] {
+            assert_eq!(parse_engine_req(bad).is_err(), VersionReq::parse(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_every_field_and_keeps_unknown_ones() {

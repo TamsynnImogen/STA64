@@ -78,6 +78,11 @@ pub struct MapObject {
     /// Pointer records in an Armada II binary object. The first pointer
     /// after the transform is class-specific.
     pub a2_references: Option<A2ObjectReferences>,
+    /// Armada II: the object handle that opens the class data after the transform. For an orbital station
+    /// it is the [`entity_id`](Self::entity_id) of its planet; what it means for another class is not
+    /// established. `None` where the first record there is no handle. A text map names the field, so only
+    /// a station's planet is read from one.
+    pub a2_class_handle: Option<i32>,
 }
 
 /// A player start location (`SLPos`, `SLType`, `SLLkTeam`, `SLLkRace` in text
@@ -375,6 +380,8 @@ fn parse_binary(recs: &[Rec]) -> Map {
                 let payload = recs.get(at + 1).and_then(Rec::pointer);
                 o.a2_references = Some(A2ObjectReferences { object, payload });
             }
+            // The engine takes only a value with the top bit set for a handle (read from the executable, static).
+            o.a2_class_handle = recs.get(at + 1).filter(|r| r.kind == 4).and_then(Rec::i32).filter(|&h| h < 0);
         }
         m.objects.push(o);
         i += 4;
@@ -673,6 +680,10 @@ fn vec3_at(lines: &[&str], i: usize) -> Option<[f32; 3]> {
     Some([v.next()?, v.next()?, v.next()?])
 }
 
+/// The field of a text map that holds [`MapObject::a2_class_handle`], for an orbital station only (read from the
+/// executable, static).
+const PLANET_HANDLE: &str = "planetHandle";
+
 fn parse_text(text: &str) -> Map {
     let fs = fields(text);
     let mut m = Map::default();
@@ -792,6 +803,7 @@ fn parse_text(text: &str) -> Map {
             },
             a1_state: None,
             a2_references: None,
+            a2_class_handle: get(PLANET_HANDLE).and_then(|v| v.parse().ok()).filter(|&h| h < 0),
         });
     }
     m.paths = paths::from_fields(&fs);

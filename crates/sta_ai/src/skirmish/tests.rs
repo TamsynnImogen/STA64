@@ -502,7 +502,16 @@ fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
     let view = sim.view();
     let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
     let product = setup.content.key("fx_station").unwrap();
-    assert_eq!(ai.construction_site(&view, builder, product), Some((1, ai.site(1))));
+    // The first free point of the grid lies behind the station, seen from the rig; the one taken does not.
+    use sta_sim::production::site;
+    let (db, rig, station) = (&setup.content, view.unit(builder).unwrap(), view.units.iter().find(|u| u.def == product).unwrap());
+    let crosses = |at| site::station_blocks_approach(rig.pos, at, station.pos, Fixed::from_int(120), Fixed::from_int(30));
+    let stands = |at| site::check_candidate(Some(&setup.map.bounds), site::candidate(db, product, at, site::FORWARD, view.attrs.map_depth),
+        view.units.iter().filter(|u| u.id != builder).filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, view.attrs.map_depth))).is_ok();
+    let on_grid = |(x, z): (i32, i32)| Vec3 { x: Fixed::from_int(x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(z * station_sites::STEP) };
+    let expected = station_sites::cells().map(on_grid).enumerate().find(|&(_, at)| stands(at) && !crosses(at)).unwrap();
+    assert!(station_sites::cells().map(on_grid).any(|at| stands(at) && crosses(at)), "the setting tests nothing");
+    assert_eq!(ai.construction_site(&view, builder, product), Some(expected));
 }
 
 #[test]
@@ -542,10 +551,9 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     let request = |at| Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
         builder, what, at: Some(at),
     }) };
-    let old = sim.step(&[request(ai.site(0))]);
+    let old = sim.step(&[request(Vec3::from_f32([550.0, 0.0, 0.0]))]);
     assert!(old.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
-    let (index, at) = ai.construction_site(&view, builder, what).unwrap();
-    assert_eq!((index, at), (1, ai.site(1)));
+    let (_, at) = ai.construction_site(&view, builder, what).unwrap();
     let admitted = sim.step(&[Command { seq: 2, ..request(at) }]);
     assert!(!admitted.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
     assert!(sim.production_view().iter().any(|row| {
@@ -577,26 +585,26 @@ fn a_rig_searches_the_sites_the_deep_map_depth_leaves_open() {
     let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
     cfg.home = Vec3::ZERO;
     let ai = SkirmishController::new(cfg);
-    let first = ai.site(0);
+    let first = Vec3::ZERO; // the base's middle, the grid's first point
     let place = |odf: &str, pos| sta_content::MapObject {
         odf: odf.into(), owner: Some(0), pos, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
     };
     Arc::make_mut(&mut setup.map).objects = vec![
-        place("fx_rig", Vec3::from_f32([50.0, 0.0, 0.0])),
+        place("fx_rig", Vec3::from_f32([950.0, 0.0, 0.0])),
         place("fx_blocker", Vec3 { y: Fixed::from_int(1_000), ..first }),
     ];
-    for (depth, index) in [(MapDepth::Normal, 1), (MapDepth::Skinny, 1), (MapDepth::Deep, 0)] {
+    for (depth, blocked) in [(MapDepth::Normal, true), (MapDepth::Skinny, true), (MapDepth::Deep, false)] {
         setup.options.map_depth = depth;
         let mut sim = Sim::from_setup(&setup);
         let view = sim.view();
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
         let (n, at) = ai.construction_site(&view, builder, what).unwrap();
-        assert_eq!(n, index, "{depth:?}");
+        assert_eq!(n > 0, blocked, "{depth:?}");
         let out = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
         assert!(!out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{depth:?}: the sim takes the site the AI chose");
         let again = sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::Order(Order::Build { builder, what, at: Some(first) }) }]);
-        assert_eq!(again.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), index == 1, "{depth:?}: the sim refuses what the AI skipped");
+        assert_eq!(again.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), blocked, "{depth:?}: the sim refuses what the AI skipped");
     }
 }
 
@@ -668,13 +676,181 @@ fn a_rig_tests_and_reserves_the_snapped_site_of_an_aligned_station() {
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
         let (index, at) = ai.construction_site(&view, builder, what).unwrap();
-        assert_ne!(at, ai.site(index), "{profile:?}: off the grid");
-        assert_eq!(at, site::aligned(&setup.content, what, ai.site(index)), "{profile:?}");
+        let (x, z) = station_sites::cells().nth(index).unwrap();
+        let raw = Vec3 { x: Fixed::from_int(7 + x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(3 + z * station_sites::STEP) };
+        assert_ne!(at, raw, "{profile:?}: off the placement grid");
+        assert_eq!(at, site::aligned(&setup.content, what, raw), "{profile:?}");
         let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
             builder, what, at: Some(at),
         }) }]);
         assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{profile:?}");
         assert!(sim.production_view().iter().any(|row| row.site.as_ref().is_some_and(|site| site.pos == at)), "{profile:?}");
+    }
+}
+
+/// Two craft that can turn into a station, of which the computer wants one.
+struct Hive {
+    ai: SkirmishController,
+    sim: Sim,
+    events: Vec<SimEvent>,
+    orders: Vec<EntityId>,
+    seq: u32,
+    /// The craft the view shows as the other player's: the sim changes the owner of such a craft by boarding only.
+    captured: Option<EntityId>,
+}
+
+impl Hive {
+    fn new(profile: sta_content::Profile) -> Self {
+        let mut hive = sta_content::UnitDef::new("fx_hive", "starbase");
+        (hive.hull, hive.is_starbase, hive.build.ticks) = (Fixed::from_int(100), true, 2 * RIG_TIMEOUT);
+        let mut embryo = sta_content::UnitDef::new("fx_embryo", "evolver");
+        embryo.hull = Fixed::from_int(100);
+        embryo.movement = sta_content::MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+        embryo.build.list = vec![DefRef::new("fx_hive")];
+        let db = ContentDb::builder().profile(profile).unit(hive).unit(embryo).build().unwrap();
+        let mut setup = setup(7, db);
+        let place = |x| sta_content::MapObject {
+            odf: "fx_embryo".into(), owner: Some(0), pos: Vec3::from_f32([x, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE),
+            label: None, initial: None,
+        };
+        let map = Arc::make_mut(&mut setup.map);
+        map.regions.clear();
+        map.objects = vec![place(-300.0), place(300.0)];
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.home = Vec3::ZERO;
+        cfg.params.build_list = vec![BuildItem { unit: "fx_hive".into(), count: Fixed::ONE, base: None, max: None, tech_level: None }];
+        Self { ai: SkirmishController::new(cfg), sim: Sim::from_setup(&setup), events: Vec::new(), orders: Vec::new(), seq: 1 << 30, captured: None }
+    }
+
+    /// Runs `ticks`, or until a craft starts to turn if `start`.
+    fn run(&mut self, ticks: Tick, start: bool) {
+        for _ in 0..ticks {
+            let (mut view, mut out) = (self.sim.view(), Vec::new());
+            for unit in Arc::make_mut(&mut view).units.iter_mut().filter(|u| Some(u.id) == self.captured) {
+                unit.owner = PlayerId(1);
+            }
+            self.ai.think(&view, &self.events, &mut out);
+            self.orders.extend(out.iter().filter_map(|c| match c.kind {
+                CommandKind::Order(Order::Build { builder, .. }) => Some(builder),
+                _ => None,
+            }));
+            self.events = self.sim.step(&out).events;
+            if start && self.events.iter().any(|e| matches!(e, SimEvent::BuildStarted { .. })) { return; }
+        }
+        assert!(!start, "no craft started to turn");
+    }
+
+    fn command(&mut self, kind: CommandKind) {
+        self.seq += 1;
+        let player = if matches!(kind, CommandKind::Edit(_)) { PlayerId::SCRIPT } else { P0 };
+        let events = self.sim.step(&[Command { player, seq: self.seq, kind }]).events;
+        self.events.extend(events);
+    }
+}
+
+const HIVE_PROFILES: [sta_content::Profile; 5] = {
+    use sta_content::Profile;
+    [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4]
+};
+
+/// A craft that is turning into a station gets no second order, however long it takes, and the coming station counts:
+/// a second craft is not sent to build the same. Invented content.
+#[test]
+fn a_craft_that_is_turning_into_a_station_is_left_at_it() {
+    for profile in HIVE_PROFILES {
+        let mut game = Hive::new(profile);
+        game.run(3 * RIG_TIMEOUT, false);
+        let hives = game.sim.view().units.iter().filter(|u| u.def == game.ai.cfg.content.key("fx_hive").unwrap()).count();
+        assert_eq!((game.orders.len(), hives), (1, 1), "{profile:?}: orders, stations");
+    }
+}
+
+/// The coming station counts no longer once the craft that was turning into it is lost, captured or stopped: the
+/// computer orders the station again, long before a forgotten job would run out. Invented content.
+#[test]
+fn a_station_counts_no_longer_once_its_craft_stops_turning_into_a_station() {
+    for profile in HIVE_PROFILES {
+        for end in ["lost", "captured", "stopped"] {
+            let mut game = Hive::new(profile);
+            game.run(RIG_TIMEOUT, true);
+            game.run(100, false);
+            let [craft] = game.orders[..] else { panic!("{profile:?}: {:?}", game.orders) };
+            match end {
+                "lost" => game.command(CommandKind::Edit(Edit::Kill(craft))),
+                "captured" => game.captured = Some(craft),
+                _ => game.command(CommandKind::Order(Order::Stop { units: vec![craft] })),
+            }
+            game.run(RIG_TIMEOUT / 10, false);
+            assert_eq!(game.orders.len(), 2, "{profile:?}: {end}: one new order");
+        }
+    }
+}
+
+/// A craft that is turning into a station keeps that station's room: the computer searches past it, as the sim refuses a
+/// site there. Before it starts to turn the site is free. Invented content.
+#[test]
+fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+        product.hull = Fixed::from_int(100);
+        let mut hive = sta_content::UnitDef::new("fx_hive", "starbase");
+        (hive.hull, hive.is_starbase) = (Fixed::from_int(100), true);
+        hive.launch = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO, dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(200), node: None,
+        });
+        // The standing station's model box is wider than the room the coming one keeps.
+        hive.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+            min: Vec3::from_f32([-700.0, 0.0, -700.0]), max: Vec3::from_f32([700.0, 10.0, 700.0]),
+        });
+        hive.build.ticks = 600;
+        let mut embryo = sta_content::UnitDef::new("fx_embryo", "evolver");
+        (embryo.hull, embryo.radius) = (Fixed::from_int(100), Fixed::from_int(10));
+        embryo.build.list = vec![DefRef::new("fx_hive")];
+        let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+        rig.hull = Fixed::from_int(100);
+        rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+        rig.build.list = vec![DefRef::new("fx_yard")];
+        let db = ContentDb::builder().profile(profile).unit(rig).unit(product).unit(hive).unit(embryo).build().unwrap();
+        let mut setup = setup(7, db);
+        let place = |odf: &str, pos| sta_content::MapObject {
+            odf: odf.into(), owner: Some(0), pos, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+        };
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.home = Vec3::ZERO;
+        let first = match station_sites::SiteSearch::of(profile) {
+            station_sites::SiteSearch::Grid => cfg.home,
+            station_sites::SiteSearch::Rings => SkirmishController::new(cfg.clone()).site(0),
+        };
+        let map = Arc::make_mut(&mut setup.map);
+        map.regions.clear();
+        // Beside the site, clear of the craft itself but not of the station it becomes.
+        map.objects = vec![
+            place("fx_rig", Vec3::from_f32([-900.0, 0.0, -900.0])),
+            place("fx_embryo", Vec3 { x: first.x + Fixed::from_int(150), ..first }),
+        ];
+        // The controller must know the same map as the sim.
+        cfg.map = Some(Arc::clone(&setup.map));
+        let mut ai = SkirmishController::new(cfg);
+        let mut sim = Sim::from_setup(&setup);
+        let unit = |view: &WorldView, odf| view.units.iter().find(|u| u.def == setup.content.key(odf).unwrap()).unwrap().id;
+        let view = sim.view();
+        let (builder, embryo) = (unit(&view, "fx_rig"), unit(&view, "fx_embryo"));
+        let what = setup.content.key("fx_yard").unwrap();
+        assert_eq!(ai.construction_site(&view, builder, what), Some((0, first)), "{profile:?}: free before the craft turns");
+        let build = |seq, builder, what, at| Command { player: P0, seq, kind: CommandKind::Order(Order::Build { builder, what, at }) };
+        let refused = |out: &sta_sim::TickOutput| out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. }));
+        assert!(!refused(&sim.step(&[build(1, embryo, setup.content.key("fx_hive").unwrap(), Some(view.unit(embryo).unwrap().pos))])), "{profile:?}");
+        for _ in 0..30 { sim.step(&[]); }
+        let view = sim.view();
+        assert!(view.producer(embryo).is_some_and(|row| row.building.is_some()), "{profile:?}: the craft is turning");
+        assert!(refused(&sim.step(&[build(2, builder, what, Some(first))])), "{profile:?}: the sim refuses the site beside it");
+        let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+        assert!(index > 0, "{profile:?}: the computer searches past it");
+        // The planner counts the craft as at its job while it orders; that takes no more room.
+        ai.rig_jobs.insert(embryo, (setup.content.key("fx_hive").unwrap(), view.tick, view.unit(embryo).unwrap().pos));
+        assert_eq!(ai.construction_site(&view, builder, what), Some((index, at)), "{profile:?}: the same room during a plan");
+        assert!(!refused(&sim.step(&[build(3, builder, what, Some(at))])), "{profile:?}: the sim takes the site the computer chose");
     }
 }
 
@@ -1403,6 +1579,31 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     ai.absorb(4, &[SimEvent::OrderAbandoned { id: unit }]);
     ai.go(5, &mut out, unit, to);
     assert_eq!(out.len(), 2, "after OrderAbandoned the AI sends it again");
+    // A builder that could not get to its site is free for the next station.
+    ai.deploy_station(6, &mut out, unit, s.content.key("fx_station").unwrap(), to);
+    ai.absorb(7, &[SimEvent::OrderBlocked { id: unit }]);
+    assert!(ai.rig_jobs.contains_key(&unit));
+    ai.absorb(8, &[SimEvent::OrderAbandoned { id: unit }]);
+    assert!(ai.rig_jobs.is_empty());
+}
+
+/// A site that solids standing still shut in takes the points round it out of the search; another player's does not.
+#[test]
+fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let grid = station_sites::SiteSearch::of(s.content.profile()) == station_sites::SiteSearch::Grid;
+    let home = ai.cfg.home;
+    let (site, from) = (station_sites::point(home, (4, 0)), station_sites::point(home, (6, 0)));
+    let next_to_it = station_sites::cells().position(|cell| cell == (4, 1)).unwrap();
+    let rig = EntityId(7);
+    let event = SimEvent::SiteOutOfReach { builder: rig, site, from };
+    ai.absorb(1, std::slice::from_ref(&event));
+    assert!(!ai.station_sites.rests(next_to_it), "not its builder");
+    ai.deploy_station(2, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), site);
+    ai.absorb(3, &[event, SimEvent::OrderAbandoned { id: rig }]);
+    assert_eq!(ai.station_sites.rests(next_to_it), grid);
+    assert!(ai.rig_jobs.is_empty(), "the builder is free");
 }
 
 #[test]
@@ -2000,7 +2201,8 @@ fn armada_two(profile: sta_content::Profile) -> (ContentDb, Aip) {
 fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
     for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
         let (db, aip) = armada_two(profile);
-        let setup = setup(1, db);
+        // A seed whose match sees every kind of fleet: with some seeds no siege fleet forms.
+        let setup = setup(3, db);
         let mut sim = Sim::from_setup(&setup);
         start(&mut sim, &setup);
         let cfg = SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);

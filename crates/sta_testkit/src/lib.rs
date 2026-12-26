@@ -181,6 +181,15 @@ pub fn gpu_serial() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the GPU tests are switched on (`STA64_GPU_TESTS=1`, the one switch for all of them); else prints the skip line.
+pub fn gpu_tests() -> bool {
+    let on = var("STA64_GPU_TESTS").as_deref() == Some("1");
+    if !on {
+        skip("set STA64_GPU_TESTS=1 (the GPU opt-in)");
+    }
+    on
+}
+
 /// The one-line skip message of a test, on the standard error stream.
 pub fn skip(why: &str) {
     eprintln!("SKIP: {why}");

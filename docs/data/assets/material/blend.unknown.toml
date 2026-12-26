@@ -1,0 +1,8 @@
+feature = "material.blend.unknown"
+what = "Any other blend name draws as opaque"
+code = ["crates/sta64_render/src/render/materials.rs"]
+
+[support]
+status = "partial"
+note = "Opaque as in the original, except for a few effect names that STA64 gives a look of its own."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

@@ -1073,6 +1073,7 @@ fn attach_visuals(
         let Some(sprite) = table.0.sprite(name) else {
             continue;
         };
+        let blend = sta_assets::spr_anim::sprite_blend(&sprite.material);
         let formats = device
             .as_ref()
             .map(|d| CompressedImageFormats::from_features(d.features()))
@@ -1083,7 +1084,7 @@ fn attach_visuals(
             images,
             formats,
         })
-        .colour(&sprite.texture, false) else {
+        .sprite(&sprite.texture, blend) else {
             continue;
         };
         let material = standards.add(StandardMaterial {
@@ -1092,7 +1093,7 @@ fn attach_visuals(
             uv_transform: sprites::uv_affine(sta_assets::spr_anim::sprite_uv(
                 &table.0, sprite, 0.0,
             )),
-            alpha_mode: sprites::alpha_mode(sta_assets::spr_anim::sprite_blend(&sprite.material)),
+            alpha_mode: sprites::alpha_mode(blend),
             unlit: true,
             double_sided: true,
             cull_mode: None::<Face>,
@@ -1249,12 +1250,14 @@ pub fn apply_fade(
     let Some(mut mats) = mats else { return };
     let hull_look = lighting.is_some_and(|l| l.on);
     let edit = |mats: &mut Assets<StandardMaterial>, h: &Handle<StandardMaterial>, a: f32| {
+        // An additive part stays additive: its alpha scales the light it adds. Any other part blends.
+        let mode = |m: &StandardMaterial| if m.alpha_mode == AlphaMode::Add { AlphaMode::Add } else { AlphaMode::Blend };
         // Written only when it differs, so a steady fade does not rewrite the material every frame.
-        if mats.get(h).is_some_and(|m| m.base_color.alpha() != a || m.alpha_mode != AlphaMode::Blend)
+        if mats.get(h).is_some_and(|m| m.base_color.alpha() != a || m.alpha_mode != mode(m))
             && let Some(mut mat) = mats.get_mut(h)
         {
             mat.base_color = mat.base_color.with_alpha(a);
-            mat.alpha_mode = AlphaMode::Blend;
+            mat.alpha_mode = mode(&mat);
         }
     };
     for (root, fade) in &roots {
