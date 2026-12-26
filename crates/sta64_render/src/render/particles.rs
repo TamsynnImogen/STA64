@@ -15,7 +15,8 @@
 //! - **Beam**: dead in stock, so never made.
 //! - Drawing: a camera-facing quad of half size `size + expansion_rate * age`. The
 //!   sprite node's colour animation plays on the particle's age; its draw flag is
-//!   ignored. The colour is multiplied by 1 + the owner's emitters shown.
+//!   ignored. The colour is multiplied by 1 + the owner's emitters shown. It blends as its sprite does on a model
+//!   (one blend table for both).
 //!
 //! Time comes from [`AnimClock`]: frames are cut into fixed
 //! [`AnimClock::SUBSTEP`]s, and each emitter draws from its own sequence seeded
@@ -30,7 +31,7 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use bevy::render::render_resource::PrimitiveTopology;
 use sta_assets::a2fmt::spr::{EmitterType, SpriteTable};
-use sta_assets::spr_anim::{self, Value};
+use sta_assets::spr_anim::{self, SpriteBlend, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -52,13 +53,6 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Blend {
-    Additive,
-    Translucent,
-    Cutout,
-}
-
 /// An `@emitter` resolved with its sprite node's look.
 #[derive(Clone)]
 pub struct Template {
@@ -72,7 +66,7 @@ pub struct Template {
     radius: f32,
     texture: String,
     uv: [f32; 4],
-    blend: Blend,
+    blend: SpriteBlend,
     size: [f32; 2],
     colour: [f32; 3],
     anim: Option<String>,
@@ -90,11 +84,6 @@ impl Template {
         let s = table.sprite(&nd.sprite)?;
         let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(128.0);
         let rh = s.reference[1].filter(|r| *r > 0.0).unwrap_or(rw);
-        let blend = match s.material.to_ascii_lowercase().as_str() {
-            "additive" | "add_nomipf" => Blend::Additive,
-            "translucent" => Blend::Translucent,
-            _ => Blend::Cutout,
-        };
         Some(Template {
             kind: e.emitter_type,
             speed: e.velocity,
@@ -106,7 +95,7 @@ impl Template {
             radius: e.cloud_radius,
             texture: s.texture.clone(),
             uv: [s.rect[0] / rw, s.rect[1] / rh, s.rect[2] / rw, s.rect[3] / rh],
-            blend,
+            blend: spr_anim::sprite_blend(&s.material),
             size: nd.size,
             colour: nd.colour,
             anim: nd.animation.clone(),
@@ -198,7 +187,7 @@ pub struct Particles {
     ordinals: HashMap<Entity, u32>,
     parts: Vec<Particle>,
     /// One dynamic mesh per (texture, blend).
-    batches: HashMap<(String, Blend), (Handle<Mesh>, Entity)>,
+    batches: HashMap<(String, SpriteBlend), (Handle<Mesh>, Entity)>,
     /// Cloud steps per second (stock steps cloud particles once per frame).
     cloud_fps: f32,
 }
@@ -393,7 +382,7 @@ pub fn draw(
         col: Vec<[f32; 4]>,
         idx: Vec<u32>,
     }
-    let mut geo: HashMap<(String, Blend), Geo> = HashMap::new();
+    let mut geo: HashMap<(String, SpriteBlend), Geo> = HashMap::new();
     for p in &sys.parts {
         let t = &p.tpl;
         let [hx, hy] = half_size(t, p.age);
@@ -441,24 +430,20 @@ pub fn draw(
     // draw order at equal distance follows it, so frames repeat run to run (the bench clock). The
     // order is STA64's own and arbitrary, not a rule of the original (not measured). Only batches
     // first seen in the same frame are ordered by key; older ones keep their spawn order.
-    let mut geo: Vec<((String, Blend), Geo)> = geo.into_iter().collect();
+    let mut geo: Vec<((String, SpriteBlend), Geo)> = geo.into_iter().collect();
     geo.sort_by(|a, b| a.0.cmp(&b.0));
     for (key, g) in geo {
         let handle = match sys.batches.get(&key) {
             Some((h, _)) => h.clone(),
             None => {
-                let texture = loader.loader().colour(&key.0, false);
+                let texture = loader.loader().sprite(&key.0, key.1);
                 let material = materials.add(StandardMaterial {
                     base_color: Color::WHITE,
                     base_color_texture: texture,
                     unlit: true,
                     double_sided: true,
                     cull_mode: None,
-                    alpha_mode: match key.1 {
-                        Blend::Additive => AlphaMode::Add,
-                        Blend::Translucent => AlphaMode::Blend,
-                        Blend::Cutout => AlphaMode::Mask(0.5),
-                    },
+                    alpha_mode: crate::render::sprites::alpha_mode(key.1),
                     ..default()
                 });
                 let h = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
@@ -547,7 +532,7 @@ mod tests {
             radius: 5.0,
             texture: String::new(),
             uv: [0.0, 0.0, 1.0, 1.0],
-            blend: Blend::Additive,
+            blend: SpriteBlend::Add,
             size: [1.0, 1.0],
             colour: [1.0; 3],
             anim: None,
@@ -632,6 +617,18 @@ mod tests {
         // Each particle stays at the place the emitter had when it fired (it does not move with it).
         let at = sprays(0.0, 5, 1.0 / 60.0);
         assert_eq!(at.iter().map(|p| p.x).collect::<Vec<_>>(), [0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn a_particle_blends_as_its_sprite_does_on_a_model() {
+        for name in ["additive", "alpha", "wormhole", "atmosphere", "translucent", "alphathreshold", ""] {
+            let table = SpriteTable::parse(format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial={name}\n\
+                mist tex 0 0 32 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
+                @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n").as_bytes());
+            let blend = spr_anim::sprite_blend(&table.sprite("mist").unwrap().material);
+            assert_eq!(Template::new(&table, "plume").unwrap().blend, blend, "{name}");
+        }
+        assert_eq!(["additive", "alpha", "translucent", "alphathreshold"].map(spr_anim::sprite_blend), [SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Half, SpriteBlend::Cut]);
     }
 
     #[test]
