@@ -3000,6 +3000,21 @@ CrewCost = -30
         }
     }
 
+    /// A shield generator lost to damage is not disabled, on the source or on its replacement: the retreat test keeps
+    /// the usual measure.
+    #[test]
+    fn a_destroyed_shield_generator_leaves_the_replacement_its_usual_retreat_measure() {
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.subsystems.edit(source, |r| { r.damage[2] = Fixed::from_int(50).to_bits(); r.set_destroyed(2, true); });
+            sim.set_system_switch(source, 2, true);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert!(sim.system_switched_off(made, 2), "{profile:?}: carried over");
+            assert_eq!([source, made].map(|id| sim.downed_shield_measure(id)), [None; 2], "{profile:?}");
+        }
+    }
+
     /// A field weapon's hold on its own caster's engines while the cloud grows names the caster as
     /// its source; the copy on a replacement names the new craft, so the effect stays valid and a
     /// snapshot taken during the growth loads (the hold stays the new craft's own).
