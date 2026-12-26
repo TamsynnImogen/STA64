@@ -778,6 +778,18 @@ fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
 }
 
 #[test]
+fn the_sheet_gives_the_system_icons_their_rectangles_and_colours() {
+    use crate::render::overlays::SystemIconStyle;
+    let mut app = populated_info_bar(false, "selectSystem_1=2 3 20 10\nsystemIconCriticalColor=0.25 0.5 0.75\n");
+    let style = app.world().resource::<SystemIconStyle>();
+    assert_eq!(style.rects[1], Rect::new(2.0, 3.0, 22.0, 13.0));
+    assert_eq!((style.critical, style.disabled), ([0.25, 0.5, 0.75], SystemIconStyle::default().disabled));
+    *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Lcars;
+    app.update();
+    assert_eq!(*app.world().resource::<SystemIconStyle>(), SystemIconStyle::default());
+}
+
+#[test]
 fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     use infobar::InfoBarField::{Name, Hull, Shields, Crew, Energy};
     let mut app = populated_info_bar(true, "hull_color = 0.2 0.4 0.6 0.8\ncrew_amt_color = 0 1 1 1\ninfoTextColor = 1 0 1 1\nshipNameColor = 1 1 0 1\n");
@@ -2484,6 +2496,37 @@ fn a_layout_that_declares_the_window_off_or_not_at_all_gets_no_window() {
             assert!(layout.panel("cinematic").is_none());
         }
     }
+}
+
+/// Fleet Operations and Roots switch the window off in `RTS_CFG.h`: frame, still and picture are gone and the panel no
+/// longer takes the pointer. Without the entry, or with another value, the layout decides. Armada II ignores the entry
+/// (all read from the executable and the hooks, static).
+#[test]
+fn the_rules_switch_the_window_off_under_the_fleet_operations_hooks_only() {
+    use sta_content::Profile::{FleetOps4, Fo3, Fo4, Sta2Classic};
+    let dir = std::env::temp_dir().join(format!("sta64_cinematic_switch_{}", std::process::id()));
+    let shown = |profile, rules: &str| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Data")).unwrap();
+        std::fs::write(dir.join("Data/RTS_CFG.h"), rules).unwrap();
+        let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, crate::shared::settings::HudFit::Centred, true);
+        app.insert_resource(feed(&content_with_profile(profile)));
+        app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap()));
+        app.update();
+        app.update();
+        let state = app.world().resource::<StockState>();
+        let panel = state.layout.as_ref().unwrap().panel("cinematic").expect("the layout declares the window");
+        let solid = state.solid.contains(&panel);
+        let parts = (art_named(&mut app, "cine_frame").len(), art_named(&mut app, "cine_still").len(), picture_nodes(&mut app).len());
+        assert!(parts == (3, 1, 1) && solid || parts == (0, 0, 0) && !solid, "all of the window or nothing: {parts:?} {solid}");
+        solid
+    };
+    let (off, on, absent) = ("int cfgCINEMATIC_WINDOW_ENABLED = 0;\n", "int cfgCINEMATIC_WINDOW_ENABLED = 1;\n", "int OTHER = 0;\n");
+    for profile in [Fo3, FleetOps4, Fo4] {
+        assert_eq!([off, on, absent].map(|rules| shown(profile, rules)), [false, true, true], "{profile:?}");
+    }
+    assert_eq!([off, on, absent].map(|rules| shown(Sta2Classic, rules)), [true; 3]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn picture_visibility(app: &mut App) -> Vec<Visibility> {

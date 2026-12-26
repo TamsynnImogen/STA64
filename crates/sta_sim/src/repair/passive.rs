@@ -26,7 +26,7 @@ use sta_core::{EntityId, Fixed, TICK_HZ};
 use super::rules::{PassiveRepair, SystemRules};
 use super::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 use crate::Sim;
-use crate::command::Subsystem;
+use crate::system_holds::SYSTEMS;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
 
@@ -93,7 +93,7 @@ impl Sim {
             // The timed hyper effect divides the modified time in passive repair too (read from
             // the executable, static: one routine serves all three repair paths).
             let hyper = if passive == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
-            for n in 0..5 {
+            for (n, sub) in SYSTEMS.into_iter().enumerate() {
                 let hp = def.system_hit_points[n];
                 let on = match n {
                     0 => !flags.contains(UnitFlags::ENGINES_OFF),
@@ -110,10 +110,11 @@ impl Sim {
                     // The permanent-disable flag (an Armada II `Disable*` call; elsewhere a switch-off
                     // without the destroyed latch that a script's `active = false` did not make) or a
                     // running timed switch-off holds it. A system a script switched on at zero hit
-                    // points mends: the repair looks only at the hit points, not at the switch.
+                    // points mends: the repair looks only at the hit points, not at the switch. The
+                    // original mends right after the timers' count, so this is the next step's repair.
                     PassiveRepair::HeedsEffects => {
                         let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
-                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.timed_off(id, n)
+                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.system_holds().timed(id, sub, self.clock + 1)
                     }
                 };
                 if held {
@@ -136,13 +137,10 @@ impl Sim {
         }
     }
 
-    /// Whether a timed switch-off (a special weapon's disable) still holds system `n` of `id`.
-    fn timed_off(&self, id: EntityId, n: usize) -> bool {
-        let sub = [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors][n];
-        match sub {
-            Subsystem::Engines => self.specials.engines_held(id, self.clock),
-            Subsystem::Shields => self.specials.shields_held(id, self.clock),
-            _ => self.specials.a2_held(id, sub, self.clock),
-        }
+    /// Whether system `n` of `id` is not mended by a yard, a repair ship or a nebula now, because its disable timer
+    /// runs (the Armada II family; read from the executables, static). The timer as the last step left it: whether the
+    /// other object acts before the craft's own count or after it, a Fleet Operations cloak's timer runs then.
+    pub(crate) fn repair_waits(&self, db: &ContentDb, id: EntityId, n: usize) -> bool {
+        SystemRules::of(db.profile()).passive == PassiveRepair::HeedsEffects && self.system_holds().timed(id, SYSTEMS[n], self.clock.saturating_sub(1))
     }
 }

@@ -3,7 +3,8 @@
 //! the rule numbers come from the content's keys (`TransportRules::of`) and the
 //! defender factor, and expectations are written from them. No game file is read.
 
-use super::boarding::{CARRIER_HOLD, DEFENCE_FACTOR, Party, TARGET_HOLD, TransportRules, Transports};
+use crate::nebula::shields::OFF_TIME;
+use super::boarding::{DEFENCE_FACTOR, Party, TransportRules, Transports};
 use crate::command::{Command, CommandKind, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::world::NEUTRAL;
@@ -219,13 +220,13 @@ fn each_enemy_party_arrives_an_action_delay_after_its_pulse_and_kills_size_over_
 }
 
 #[test]
-fn the_target_cannot_recharge_during_the_transport_and_the_carrier_shields_return_in_full_after_the_last_pulse() {
+fn the_target_cannot_recharge_during_the_transport_and_the_carriers_points_return_after_the_last_pulse() {
     let mut w = world_with(db(None, true), PlayerId(1), "gamma", 300);
     let r = rules(&w.db);
     w.lower_shields(w.target);
     // The target was shot down just before: its recharge is still held for the order tick.
-    w.sim.transports.holds.insert((w.target, TARGET_HOLD), 1);
-    assert!(w.shields(w.carrier) > 0.0);
+    w.sim.transports.holds.insert(w.target, 1);
+    w.sim.units.get_mut(w.carrier).unwrap().shields.now[0] = fx(30.0);
     assert!(w.order());
     assert_eq!(w.shields(w.carrier), 0.0, "down at the first pulse");
     let last = 2 * r.delay; // pulses at 0, delay, 2 x delay
@@ -234,32 +235,32 @@ fn the_target_cannot_recharge_during_the_transport_and_the_carrier_shields_retur
     let c = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![w.carrier] }) };
     w.sim.step(&[c]);
     assert!(w.sim.transports().target_of(w.carrier).is_none());
-    // The target is held until last + shield_hold, then regrows by its rate; the carrier is
-    // held until last + carrier_shield_return, then is back at its maximum in one step.
+    // The target is held until last + shield_hold, then regrows by its rate. The carrier's countdown ran one tick at
+    // each of the two later pulses, and the rest after the second its generator stays off.
     let now = last + 1;
     w.run(last + r.target_shield_hold - now - 1);
     assert_eq!(w.shields(w.target), 0.0);
     w.run(1);
     assert!(w.shields(w.target) > 0.0 && w.shields(w.target) < 90.0, "regrowing, not full");
-    w.run(last + r.carrier_shield_return - (last + r.target_shield_hold) - 1);
+    w.run(OFF_TIME - 3);
     assert_eq!(w.shields(w.carrier), 0.0);
     w.run(1);
-    assert_eq!(w.shields(w.carrier), 90.0, "back in full in one step");
+    assert_eq!(w.shields(w.carrier), 34.0, "the points it had, with the recharge of its first and last tick");
 }
 
+/// Two boarding pulses at a carrier with its shields down and recorded: the enemy's starts its countdown again.
 #[test]
-fn one_unit_that_is_a_carrier_and_an_enemys_target_keeps_both_holds() {
+fn an_enemys_pulse_starts_the_countdown_of_a_carrier_again() {
     let mut w = world(1, 300);
-    // Both holds on one unit, different ends: neither overwrites the other.
-    w.sim.transports.holds.insert((w.carrier, TARGET_HOLD), 40);
-    w.sim.transports.holds.insert((w.carrier, CARRIER_HOLD), 70);
-    w.lower_shields(w.carrier);
-    w.run(41);
-    assert_eq!(w.shields(w.carrier), 0.0, "the target hold ended; the carrier hold still holds");
-    assert!(w.sim.transports().shields_held(w.carrier));
-    w.run(30);
-    assert_eq!(w.shields(w.carrier), 90.0, "the carrier hold's end restores in full");
-    assert!(!w.sim.transports().shields_held(w.carrier));
+    let db = Arc::clone(&w.db);
+    w.sim.take_shields_down(&db, w.carrier);
+    w.run(OFF_TIME + 40);
+    let hold = rules(&w.db).target_shield_hold;
+    w.sim.transports.holds.insert(w.carrier, w.sim.clock - 1 + hold);
+    w.run(hold);
+    assert_eq!(w.shields(w.carrier), 0.0, "past the end of the first countdown");
+    w.run(1);
+    assert_eq!(w.shields(w.carrier), 90.0);
 }
 
 #[test]
@@ -479,7 +480,8 @@ fn transport_state_round_trips_through_a_snapshot_and_keeps_stepping_alike() {
 /// The full digest after an authored scripted run: a carrier boards a shot-down enemy of low
 /// crew, the first party arrives, the unit is captured (owner, race, order Stop) and
 /// the carrier goes on. The layout of every transport field is in it. Moved when the fixture authored
-/// `shieldDelay` (in the content digest) and the pulse hold of a target with no `shieldRate` stopped counting down.
+/// `shieldDelay` (in the content digest) and the pulse hold of a target with no `shieldRate` stopped counting down, and when a
+/// pulse began to record the carrier's shield points, first beside and then in place of its hold.
 #[test]
 fn a_scripted_capture_run_is_pinned() {
     let mut w = world(1, 300);
@@ -494,7 +496,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0xaa83_77fe_3fbd_b7bc;
+const CAPTURE_RUN_DIGEST: u64 = 0xf568_4afc_5b99_c6f8;
 
 #[test]
 fn the_sample_state_is_well_formed() {
@@ -596,8 +598,8 @@ fn disable_shields_and_shield_delay_come_from_the_keys() {
         let mut w = world_with(d, PlayerId(1), "beta", 300);
         w.lower_shields(w.target);
         w.order();
-        let until = *w.sim.transports.holds.get(&(w.target, TARGET_HOLD)).expect("the target is held");
-        (w.shields(w.carrier), w.sim.transports().shields_held(w.carrier), until)
+        let until = *w.sim.transports.holds.get(&w.target).expect("the target is held");
+        (w.shields(w.carrier), w.sim.nebula_shields.held(w.carrier), until)
     };
     let (shields, held, until) = hold(db_with(None, true, &keys, |r| r));
     let (_, default_held, default_until) = hold(db(None, true));
@@ -610,7 +612,7 @@ fn disable_shields_and_shield_delay_come_from_the_keys() {
     let mut w = world_with(db_with(None, true, &absent, |r| r), PlayerId(1), "beta", 300);
     w.lower_shields(w.target);
     w.order();
-    assert!(w.sim.transports.holds.get(&(w.target, TARGET_HOLD)).is_none_or(|t| *t <= w.sim.clock));
+    assert!(w.sim.transports.holds.get(&w.target).is_none_or(|t| *t <= w.sim.clock));
 }
 
 #[test]
@@ -726,7 +728,7 @@ fn armada_one_has_no_unit_key_no_commandeer_keys_and_keeps_the_carriers_shields(
     w.sim.units.get_mut(w.carrier).unwrap().shields.now = [fx(90.0), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
     w.run(30);
     assert_eq!(w.shields(w.carrier), 90.0, "the carrier keeps its shields");
-    assert!(!w.sim.transports().shields_held(w.carrier));
+    assert!(w.sim.nebula_shields.is_empty());
     // No planets, and the capture command stays refused.
     assert!(!super::boarding::can_transport(&w.db, w.db.unit(w.db.key("alpha").unwrap()).unwrap(), [fx(8.0), fx(CREW)]), "the crew floor holds");
 }
@@ -741,29 +743,29 @@ fn armada_one_clears_the_latch_of_a_recrewed_derelict_that_keeps_its_owner() {
 }
 
 #[test]
-fn an_allied_targets_shields_drop_for_the_transfer_and_return_in_full_after_the_hold() {
-    let mut w = world_with(db(None, true), PlayerId(2), "beta", 100);
+fn an_allied_targets_shields_drop_for_the_transfer_and_their_points_return() {
+    let mut w = world_with(db(None, true), PlayerId(2), "gamma", 100);
     w.set_crew(w.target, 40.0, CREW);
-    w.sim.units.get_mut(w.target).unwrap().shields.now = [fx(90.0), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+    w.sim.units.get_mut(w.target).unwrap().shields.now = [fx(40.0), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
     assert!(w.order());
     assert_eq!(w.shields(w.target), 0.0, "off at the first pulse");
-    assert!(w.sim.transports().shields_held(w.target));
     w.sim.transports.end(w.carrier);
-    w.run(rules(&w.db).carrier_shield_return - 1);
-    assert_eq!(w.shields(w.target), 0.0, "still off during the hold");
-    w.run(2);
-    assert_eq!(w.shields(w.target), 90.0, "back in full one step after the hold");
-    assert!(!w.sim.transports().shields_held(w.target));
-    // An enemy is not given this hold kind (its recharge delay is set instead), and the carrier's own key rules.
+    w.run(OFF_TIME + rules(&w.db).target_shield_hold - 1);
+    assert_eq!(w.shields(w.target), 0.0, "a second and its shieldDelay");
+    w.run(1);
+    assert_eq!(w.shields(w.target), 44.0, "the points it had, with the recharge of its first and last tick");
+    assert!(!w.sim.nebula_shields.held(w.target));
+    // The target's own key rules, not the carrier's.
     let keep = |k: &str, u: &mut UnitDef| {
-        if k == "alpha" {
+        if k == "beta" {
             u.transport.disable_shields_on_transport = false;
         }
     };
     let mut x = world_with(db_with(None, true, &keep, |r| r), PlayerId(2), "beta", 100);
     x.set_crew(x.target, 40.0, CREW);
     assert!(x.order());
-    assert_eq!(x.shields(x.target), 90.0, "disableShieldsOnTransport = 0 on the carrier keeps the ally's too");
+    assert_eq!(x.shields(x.carrier), 0.0, "the carrier's drop by its own key");
+    assert_eq!(x.shields(x.target), 90.0, "disableShieldsOnTransport = 0 on the ally keeps its shields");
 }
 
 /// The full digest after an authored Armada I run: a carrier boards a nearly down enemy of low crew,
@@ -871,7 +873,7 @@ fn a_transport_attack_round_trips_through_a_snapshot() {
 }
 
 #[test]
-fn a_hold_kind_above_carrier_and_an_attack_without_a_row_are_refused_on_load() {
+fn a_hold_of_an_unknown_kind_and_an_attack_without_a_row_are_refused_on_load() {
     let rec = Transports::sample_for_test().to_rec();
     let mut bad = rec.clone();
     bad.holds[0].1 = 2;

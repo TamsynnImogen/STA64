@@ -22,17 +22,24 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
     fs::create_dir_all(data.join("sprites")).unwrap();
     fs::create_dir_all(data.join("textures/rgb")).unwrap();
     let mut table = String::new();
-    for name in ["dstc", "dsts", "dsh", "dshs"] {
-        table.push_str(&format!("{name} {name} 0 0 16 16\n"));
+    for name in ["dstc", "dsts", "dsh", "dshs", "dsb", "dsr", "dsf", "dsl"] {
+        // The frame occupies the right half of its sheet, so sampling the sheet
+        // instead of the resolved frame fails too.
+        table.push_str(&format!("{name} {name} 16 0 16 16\n"));
         let mut tga = vec![0u8; 18];
         tga[2] = 2;
-        tga[12] = 16;
+        tga[12] = 32;
         tga[14] = 16;
         tga[16] = 32;
         tga[17] = 40;
         for y in 0..16 {
+            tga.extend_from_slice(&[0; 16 * 4]);
             for x in 0..16 {
                 let lit = match name {
+                    "dsb" => y < 3 && (3..13).contains(&x),
+                    "dsf" => y >= 13 && (3..13).contains(&x),
+                    "dsl" => x < 3 && (3..13).contains(&y),
+                    "dsr" => x >= 13 && (3..13).contains(&y),
                     "dsh" | "dstc" => y < 4 && (5..11).contains(&x),
                     "dshs" => x < 4 && (5..11).contains(&y),
                     _ => x < 4 && y >= 12,
@@ -64,14 +71,14 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
         .init_resource::<GuiSprites>()
         .add_systems(Update, (update, paint, orient).chain());
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(Image::new_target_texture(
-        512, 128, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None,
+        640, 128, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None,
     ));
     let camera = app.world_mut().spawn((Camera2d, RenderTarget::from(target.clone()), Msaa::Off)).id();
-    let root = app.world_mut().spawn((node(R::new(0., 0., 512., 128.)), UiTargetCamera(camera))).id();
-    let mut cfg = GuiLayout { canvas: (512, 128), ..default() };
+    let root = app.world_mut().spawn((node(R::new(0., 0., 640., 128.)), UiTargetCamera(camera))).id();
+    let mut cfg = GuiLayout { canvas: (640, 128), ..default() };
     cfg.rects.insert("infoSingleDirectionalShieldsGraphicArea".into(), Rect { x: 0, y: 0, w: 128, h: 128 });
-    let layout = StockLayout::new(&cfg, Vec2::new(512., 128.));
-    for (i, caps) in [[1, 0, 1, 1], [0, 1, 1, 1], [1, 1, 0, 0], [0, 0, 1, 1]].into_iter().enumerate() {
+    let layout = StockLayout::new(&cfg, Vec2::new(640., 128.));
+    for (i, caps) in [[1, 0, 1, 1], [0, 1, 1, 1], [1, 1, 0, 0], [0, 0, 1, 1], [1, 1, 1, 1]].into_iter().enumerate() {
         def.shield_facings = Some(caps.map(Fixed::from_int));
         spawn(&mut app.world_mut().commands(), root, &layout, Vec2::new(128. * i as f32, 0.), false, EntityId(1), &def);
     }
@@ -96,10 +103,11 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
     }
     fs::remove_dir_all(dir).unwrap();
     for (x, y) in [(64, 8), (8, 118), (120, 118), (192, 120), (136, 10), (248, 10),
-        (320, 16), (320, 112), (400, 64), (496, 64)] {
+        (320, 16), (320, 112), (400, 64), (496, 64), (544, 15), (607, 15), (544, 114), (607, 114),
+        (524, 32), (524, 95), (628, 32), (628, 95)] {
         assert!(image.get_pixel(x, y)[1] > 180, "expected a charged sector at {x},{y}");
     }
-    for (x, y) in [(64, 120), (192, 8), (272, 64), (448, 16)] {
+    for (x, y) in [(64, 120), (192, 8), (272, 64), (448, 16), (576, 64)] {
         assert!(image.get_pixel(x, y)[1] < 10, "unexpected sector at {x},{y}");
     }
 }

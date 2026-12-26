@@ -1548,10 +1548,10 @@ fn the_sensor_memo_follows_intel_and_jamming() {
     use crate::sensors::{Memo, Passes, compute, compute_memo};
     use sta_content::stock_special::StockSpecial;
     let fresh = |sim: &Sim| -> Passes {
-        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let memoised = |memo: &mut Memo, sim: &Sim| -> Passes {
-        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let check = |sim: &mut Sim, cast: Command, what: &str| {
         let mut memo = Memo::default();
@@ -1752,6 +1752,38 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(has(friend, AuraKind::Weapons, kb) && has(friend, AuraKind::Sensors, kj), "{rows:?}");
     assert!(rows.iter().all(|r| r.unit != far && r.unit != enemy), "out of reach or not allied: {rows:?}");
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
+}
+
+/// Of two scramblers over a craft the one switched on first counts, whichever is stronger.
+#[test]
+fn the_first_of_two_scramblers_counts() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let jam = |name: &str, fraction| {
+        let mut w = special(name, A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { fraction }, interval: 1 }), A2Target::Immediate, false);
+        (w.energy_cost, w.range) = (Fixed::ZERO, fixed(300));
+        w
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for strong_first in [false, true] {
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("jammer", &["weak", "strong"])).unit(ship("target", &[])).unit(ship("shooter", &["gun"]))
+                .weapon(jam("weak", Fixed::ZERO)).weapon(jam("strong", Fixed::ONE))
+                .weapon(WeaponDef::new("gun", "phaser", WeaponKind::Beam)).build().unwrap();
+            let gun = db.weapon(db.key("gun").unwrap()).unwrap().clone();
+            let mut sim = setup(db);
+            let (jammer, target) = (spawn(&mut sim, "jammer", 1, 0), spawn(&mut sim, "target", 1, 50));
+            let shooter = spawn(&mut sim, "shooter", 0, 900);
+            for slot in if strong_first { [1, 0] } else { [0, 1] } {
+                sim.step(&[cast(1, jammer, slot, Target::None)]);
+            }
+            let content = sim.content.clone().unwrap();
+            let teams = crate::relations::Diplomacy::new(&sim.players, &sim.relations);
+            let mut rng = sim.rng.clone();
+            let missed = (0..20).filter(|_| crate::combat::hit_roll::shot_misses(&content, &sim.specials, &sim.units, teams, &sim.subsystems, sim.clock,
+                sim.units.get(shooter).unwrap(), &gun, sim.units.get(target).unwrap(), Fixed::ONE, &mut rng)).count();
+            assert_eq!(missed, if strong_first { 20 } else { 0 }, "{profile:?}, strong first {strong_first}");
+        }
+    }
 }
 
 /// Roots: the weapon enhancer skips an allied craft tagged with one of two `avoidanceClass` values, the sensor scrambler
@@ -2280,6 +2312,205 @@ fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
             assert!(x < Fixed::ZERO, "{profile:?}: the move went on, at {x:?}");
         }
     }
+}
+
+/// A caster with a jammer, a target and a laboratory, in a match with the text tech tree `tree`.
+fn jammer_in_tree(profile: Profile, tree: &str) -> Sim {
+    let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    setup(ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["jammer"])).unit(ship("target", &[])).unit(ship("laboratory", &[]))
+        .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+        .build().unwrap().with_tech_tree(tree))
+}
+
+fn jams(out: &crate::TickOutput, caster: EntityId) -> bool {
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == caster))
+}
+
+/// Armada II family: a mission script's special order does not ask the tech tree, a player's does (read from the
+/// executables, static). Native asks for both.
+#[test]
+fn a_script_orders_a_special_the_tech_tree_does_not_list() {
+    let unlisted = "target.odf 0\n";
+    let fires = |profile, by| {
+        let mut sim = jammer_in_tree(profile, unlisted);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 100);
+        let order = Command { player: by, ..cast(0, caster, 0, Target::Entity(target)) };
+        jams(&sim.step(&[order]), caster) || (0..20).any(|_| jams(&sim.step(&[]), caster))
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(fires(profile, PlayerId::SCRIPT), "{profile:?}: a script");
+        assert!(!fires(profile, PlayerId(0)), "{profile:?}: a player");
+    }
+    assert!(!fires(Profile::Native, PlayerId::SCRIPT), "Native");
+}
+
+/// The same for the kinds that work the same way in Armada I. There a script's order asks too.
+#[test]
+fn a_script_orders_every_kind_of_special_the_tech_tree_does_not_list() {
+    use sta_content::{A1SpecialDef, A1SpecialKind as Kind};
+    let works = |profile: Profile, kind, by, tree: &str| {
+        let mut w = WeaponDef::new("kind", "kind", if kind == Kind::PointDefense { WeaponKind::PointDefence } else { WeaponKind::Projectile });
+        w.range = fixed(400);
+        w.toggle = kind == Kind::PointDefense;
+        w.base.special = Some(true);
+        w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+        w.a1_special = Some(A1SpecialDef { duration_ticks: 8, flight_ticks: 1, radius: fixed(100), limit: 5, ..A1SpecialDef::new(kind) });
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["kind"])).unit(ship("target", &[])).weapon(w).build().unwrap().with_tech_tree(tree));
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let friend = spawn(&mut sim, "target", 0, 100);
+        let target = match kind {
+            Kind::Gemini | Kind::EngineeringTeam => Target::Entity(friend),
+            Kind::Stasis => Target::Point(pos(100)),
+            _ => Target::None,
+        };
+        let out = sim.step(&[Command { player: by, ..cast(0, caster, 0, target) }]);
+        jams(&out, caster) || sim.weapons.pd_is_on(caster, 0)
+    };
+    let (unlisted, listed) = ("target.odf 0\n", "target.odf 0\nkind.odf 0\n");
+    for kind in [
+        Kind::Mines, Kind::ChainPulsar, Kind::EngineOverload, Kind::Reflector, Kind::Gemini, Kind::ShieldDisruptor,
+        Kind::EngineeringTeam, Kind::PointDefense, Kind::Stasis,
+    ] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(works(profile, kind, PlayerId(0), listed), "{profile:?} {kind:?}: a player, listed");
+            assert!(!works(profile, kind, PlayerId(0), unlisted), "{profile:?} {kind:?}: a player, unlisted");
+            assert!(works(profile, kind, PlayerId::SCRIPT, unlisted), "{profile:?} {kind:?}: a script, unlisted");
+        }
+        assert!(!works(Profile::Sta1Classic, kind, PlayerId::SCRIPT, unlisted), "Armada I {kind:?}: a script, unlisted");
+    }
+}
+
+/// Armada II family: a player's order asks for the research when it is given, not when the craft arrives: a
+/// technology lost on the way does not stop the shot, and refuses the next order (read from the executables, static).
+#[test]
+fn a_held_special_fires_when_its_technology_is_lost_on_the_way() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\nlaboratory.odf 0\njammer.odf 1 laboratory.odf\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        let laboratory = spawn(&mut sim, "laboratory", 0, -300);
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(laboratory)));
+        assert!((0..600).any(|_| jams(&sim.step(&[]), caster)), "{profile:?}: fired on arrival");
+        let near = spawn(&mut sim, "target", 1, 800);
+        let out = sim.step(&[cast(0, caster, 0, Target::Entity(near))]);
+        assert!(!jams(&out, caster) && !sim.scripted.a1_special_pending(caster), "{profile:?}: the next order");
+    }
+}
+
+/// Armada II family: a mission script's special order out of reach closes in and fires like a player's, whoever owns the
+/// craft, also with a weapon the tech tree does not list; a script reads "special attack" until the order is spent
+/// (the engine's script call gives the same command; read from the executables, static).
+#[test]
+fn a_scripts_special_ordered_out_of_reach_closes_in_and_fires() {
+    let run = |profile, owner: PlayerId, computer: bool| {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        if computer {
+            sim.ai_seats.push(owner);
+        }
+        sim.units.get_mut(caster).unwrap().owner = owner;
+        let special = |sim: &Sim| sim.a1_order_modes().contains(&(caster, crate::orders::A1OrderMode::SpecialAttack));
+        let order = Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+        assert!(!jams(&sim.step(&[order]), caster), "{profile:?} {owner:?}: out of reach");
+        if !special(&sim) {
+            return false;
+        }
+        for _ in 0..600 {
+            if jams(&sim.step(&[]), caster) {
+                assert!(!special(&sim), "{profile:?} {owner:?}: the order is spent");
+                return true;
+            }
+            assert!(special(&sim), "{profile:?} {owner:?}: closing in");
+        }
+        false
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(run(profile, PlayerId(0), false), "{profile:?}: a player's craft");
+        assert!(run(profile, PlayerId(0), true), "{profile:?}: a computer player's craft");
+    }
+    assert!(!run(Profile::Native, PlayerId(0), false), "Native");
+}
+
+/// Any later special order of a script ends the one closing in and its course: one without a target, and one at a target
+/// the weapon does not take.
+#[test]
+fn a_scripts_next_special_order_ends_the_course_to_the_old_target() {
+    for profile in A2_FAMILY {
+        for refused in [false, true] {
+            let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let far = spawn(&mut sim, "target", 1, 700);
+            let friend = spawn(&mut sim, "target", 0, -100);
+            let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, target) };
+            sim.step(&[order(Target::Entity(far))]);
+            sim.step(&[]);
+            assert!(sim.scripted.a1_special_pending(caster) && sim.units.get(caster).unwrap().target.is_some(), "{profile:?}: closing in");
+            let out = sim.step(&[order(if refused { Target::Entity(friend) } else { Target::None })]);
+            assert!(!jams(&out, caster), "{profile:?}, refused {refused}: no shot");
+            assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}, refused {refused}: dropped");
+            assert_eq!(sim.units.get(caster).unwrap().target, None, "{profile:?}, refused {refused}: the course ends");
+        }
+    }
+}
+
+/// A script's order to a computer player's craft that cannot move waits for the target to come into reach.
+#[test]
+fn a_scripts_special_order_waits_on_a_computer_players_craft_that_cannot_move() {
+    for profile in A2_FAMILY {
+        let mut sim = jammer_in_tree(profile, "target.odf 0\n");
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        sim.ai_seats.push(PlayerId(0));
+        sim.units.get_mut(caster).unwrap().stats.max_speed = Fixed::ZERO;
+        assert!(!sim.units.get(caster).unwrap().mobile());
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) }]);
+        for _ in 0..20 {
+            assert!(!jams(&sim.step(&[]), caster), "{profile:?}: out of reach");
+        }
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: waits");
+        sim.units.get_mut(target).unwrap().pos = pos(100);
+        assert!((0..5).any(|_| jams(&sim.step(&[]), caster)), "{profile:?}: fires");
+    }
+}
+
+/// The same for an unowned craft, with a special aimed at a point: it sees every owner as neutral, which most specials
+/// do not take as a target.
+#[test]
+fn a_scripts_special_order_moves_an_unowned_craft_into_reach_too() {
+    for profile in A2_FAMILY {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.base.switch_to_attack = Some(false);
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["drive"])).weapon(drive).build().unwrap());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.units.get_mut(caster).unwrap().owner = crate::world::NEUTRAL;
+        sim.step(&[Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Point(pos(700))) }]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        assert!((0..900).any(|_| { sim.step(&[]); sim.unit(caster).unwrap().pos == pos(700) }), "{profile:?}: jumped");
+    }
+}
+
+/// A script's later special order replaces one still closing in, as a player's does.
+#[test]
+fn a_scripts_next_special_order_replaces_the_one_closing_in() {
+    let mut sim = jammer_in_tree(Profile::Sta2Classic, "target.odf 0\n");
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let far = spawn(&mut sim, "target", 1, 700);
+    let near = spawn(&mut sim, "target", 1, 100);
+    let order = |target| Command { player: PlayerId::SCRIPT, ..cast(0, caster, 0, Target::Entity(target)) };
+    sim.step(&[order(far)]);
+    assert!(sim.scripted.a1_special_pending(caster));
+    assert!(jams(&sim.step(&[order(near)]), caster));
+    assert!(!sim.scripted.a1_special_pending(caster), "the first order is gone");
 }
 
 /// A special ordered to a whole formation ends its move for every caster: none is handed the old
@@ -3761,5 +3992,189 @@ fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
         }
         let left = sim.units.get(target).unwrap().hull[0];
         assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
+    }
+}
+
+/// The four Armada II family games and their hit chance keys on a special weapon: a computer override of launcher class
+/// `class` and base chance `chance`, cast at an enemy 50 away. `jammed`: the enemy's sensor scrambler covers it.
+/// Returns whether it took hold, the caster's energy, whether the shot flew past the target and whether a second cast at once was refused,
+/// and the match's next random number after the cast.
+fn rolled_cast(profile: Profile, class: &str, chance: Fixed, jammed: bool) -> (bool, Fixed, [bool; 2], u64) {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut take = special("take", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    take.launcher = sta_content::ClassLabel::new(class);
+    take.refire = 100;
+    take.ignore_shot_delay_effects = true;
+    take.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+    let mut jam = special("jam", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { fraction: Fixed::ONE }, interval: 1 }), A2Target::Immediate, false);
+    (jam.energy_cost, jam.range) = (Fixed::ZERO, fixed(300));
+    let mut caster = ship("caster", &["take"]);
+    caster.special_energy_rate = Fixed::ZERO;
+    let mut wide = ship("target", &["jam"]);
+    wide.radius = fixed(20);
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caster).unit(wide).weapon(take).weapon(jam).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    if jammed {
+        sim.step(&[cast(1, target, 0, Target::None)]);
+    } else {
+        sim.step(&[]);
+    }
+    let db = sim.content().unwrap().clone();
+    assert_eq!(sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::Entity(target)), Some(true), "{profile:?} {class}: accepted");
+    // A hit is told at the target, a miss at the end of the weapon's reach on a line that leaves the target's centre at
+    // its radius: 200 long and 20 to the side for every 50 forward.
+    let fired = sim.events.iter().find_map(|e| match e {
+        SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+        _ => None,
+    });
+    let past = matches!(fired, Some(Target::Point(at)) if (at.x - fixed(185)).abs() < fixed(1));
+    assert!(past || fired == Some(Target::Entity(target)), "{profile:?} {class}: {fired:?}");
+    let next = sim.rng.clone().next_u64();
+    let refused = sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::Entity(target)) == Some(false);
+    let took = (0..5).any(|_| !sim.step(&[]).view.appearance.overrides.is_empty());
+    (took, sim.specials.energy_of(caster).unwrap(), [past, refused], next)
+}
+
+/// A special of the classes that share the weapons' common update can miss: it fires, pays and reloads, and nothing takes
+/// hold. The classes with an update of their own always hit.
+#[test]
+fn an_ordered_special_asks_the_hit_roll_by_its_launcher() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (class, rolls) in [("cannon", true), ("launcher", true), ("cannonimp", profile.has_fo_hook()), ("toggleweapon", false)] {
+            for (chance, jammed) in [(Fixed::ZERO, false), (Fixed::ONE, true), (Fixed::ONE, false)] {
+                let misses = rolls && (chance == Fixed::ZERO || jammed);
+                let (took, energy, seen, _) = rolled_cast(profile, class, chance, jammed);
+                assert_eq!(took, !misses, "{profile:?} {class}, chance {chance:?}, scrambler {jammed}");
+                assert_eq!((energy, seen), (fixed(170), [misses, true]), "{profile:?} {class}: paid and reloading, hit or miss");
+            }
+        }
+    }
+}
+
+/// The repair team and the ship copier come through the first game's specials and roll like the others.
+#[test]
+fn a_repair_team_and_a_ship_copier_can_miss() {
+    use sta_content::{A1SpecialDef, A1SpecialKind as Kind};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for kind in [Kind::EngineeringTeam, Kind::Gemini] {
+            for chance in [Fixed::ZERO, Fixed::ONE] {
+                let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
+                weapon.range = fixed(400);
+                weapon.energy_cost = fixed(30);
+                weapon.refire = 20;
+                weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
+                weapon.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+                weapon.a1_special = Some(A1SpecialDef { duration_ticks: 8, flight_ticks: 1, ..A1SpecialDef::new(kind) });
+                let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(ship("caster", &["helper"])).unit(ship("target", &[])).weapon(weapon).build().unwrap());
+                let caster = spawn(&mut sim, "caster", 0, 0);
+                let target = spawn(&mut sim, "target", 0, 150);
+                // Not the engines: a target without them is always hit.
+                sim.edit_subsystem_damage(target, Subsystem::Sensors, fixed(100));
+                let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events.to_vec();
+                for _ in 0..3 {
+                    events.extend(sim.step(&[]).events.iter().cloned());
+                }
+                let hits = chance == Fixed::ONE;
+                let case = format!("{profile:?} {kind:?}, chance {chance:?}");
+                let took = match kind {
+                    Kind::Gemini => sim.units.iter().count() > 2,
+                    _ => sim.subsystem_state(target, Subsystem::Sensors) == Some((true, Fixed::ZERO)),
+                };
+                assert_eq!(took, hits, "{case}");
+                let at = events.iter().find_map(|event| match event {
+                    SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+                    _ => None,
+                });
+                assert_eq!(at == Some(Target::Entity(target)), hits, "{case}: {at:?}");
+                assert!(at.is_some(), "{case}: fired");
+                assert_eq!(sim.specials.energy_of(caster), Some(fixed(170)), "{case}: paid");
+                assert_eq!(sim.order_a1_special(&sim.content.clone().unwrap(), PlayerId(0), caster, 0, Target::Entity(target)), Some(false), "{case}: reloading");
+            }
+        }
+    }
+}
+
+/// A shot that misses flies past the middle of its target's shape at the class radius: neither the model's circle nor
+/// its origin counts.
+#[test]
+fn a_missed_special_flies_past_at_the_class_radius() {
+    for offset in [0, 40] {
+        let mut target = ship("target", &[]);
+        (target.radius, target.build_radius) = (fixed(90), fixed(30));
+        let centre = Vec3 { x: fixed(offset), y: Fixed::ZERO, z: fixed(offset) };
+        target.shield_geometry = Some(sta_content::def::ShieldGeometry { centre, axes: Vec3 { x: fixed(30), y: fixed(30), z: fixed(30) } });
+        let mut weapon = WeaponDef::new("helper", "cannon", WeaponKind::Projectile);
+        weapon.range = fixed(400);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &["helper"])).unit(target).weapon(weapon.clone()).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 150);
+        let caster = sim.units.get(caster).unwrap().clone();
+        let at = sim.units.get(target).unwrap();
+        let middle = crate::avoid::object_centre(sim.content.as_deref().unwrap(), at);
+        assert_eq!(middle != at.pos, offset != 0);
+        let m = middle.to_f32();
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for _ in 0..20 {
+            let end = sim.past(&caster, &weapon, target).unwrap().to_f32();
+            // Seen from the shooter at the origin: how far the flight passes from the middle, level with it.
+            let along = dot(end, m);
+            let side = (dot(end, end) * dot(m, m) - along * along) * dot(m, m) / (along * along);
+            assert!((side - 900.0).abs() < 10.0, "{offset}: {side} {end:?}");
+        }
+    }
+}
+
+/// A centring black hole whose shot misses has no target and opens at its shooter; the shooter is gone either way.
+#[test]
+fn a_black_hole_that_misses_opens_at_its_shooter() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for chance in [Fixed::ZERO, Fixed::ONE] {
+            let mut hole = scaled_special("centring", false, true);
+            hole.launcher = sta_content::ClassLabel::new("cannon");
+            hole.base.hit_chance = Some(sta_content::Lookup { base: chance, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+            let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["centring"])).unit(ship("target", &[])).weapon(hole).build().unwrap());
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 150);
+            let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let rows = &out.view.appearance.scaled_shots;
+            assert_eq!(rows.iter().map(|row| row.at.x).collect::<Vec<_>>(), [if chance == Fixed::ZERO { Fixed::ZERO } else { fixed(150) }], "{profile:?} {chance:?}");
+            sim.step(&[]);
+            assert!(!sim.units.contains(caster), "{profile:?} {chance:?}");
+        }
+    }
+}
+
+/// The engines draw on every roll, also at a chance of one; Roots only below it.
+#[test]
+fn an_ordered_special_draws_as_its_game_does() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let next = |class, chance| rolled_cast(profile, class, chance, false).3;
+        let none = next("toggleweapon", Fixed::ONE);
+        assert_eq!(next("cannon", Fixed::ONE) == none, profile == Profile::Fo4, "{profile:?}: a sure hit");
+        assert_ne!(next("cannon", Fixed::from_f64(0.5)), none, "{profile:?}: an even chance");
+    }
+}
+
+/// A special cast at a point asks no roll: the drive with a chance of zero jumps all the same.
+#[test]
+fn a_special_cast_at_a_point_never_misses() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.launcher = sta_content::ClassLabel::new("launcher");
+        drive.base.hit_chance = Some(sta_content::Lookup { base: Fixed::ZERO, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        let mut sim = setup(ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["drive"])).weapon(drive).build().unwrap());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.step(&[cast(0, caster, 0, Target::Point(pos(150)))]);
+        for _ in 0..10 {
+            sim.step(&[]);
+        }
+        assert!(sim.units.get(caster).unwrap().pos.x > fixed(100), "{profile:?}");
     }
 }

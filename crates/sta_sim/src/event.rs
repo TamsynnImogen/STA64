@@ -4,7 +4,7 @@
 //!   mission triggers can key on them. Not hashed separately: they follow
 //!   from state.
 //! - Client-side events the sim never sees (`OrderIssued`,
-//!   `SelectionChanged`) are Bevy messages in `sta64::sim_link`.
+//!   `SelectionChanged`) are Bevy messages in `sta64_shared::sim_link`.
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
@@ -209,6 +209,10 @@ pub enum SimEvent {
     /// caught a craft; the computer warns of it (read from the executables, static). Not hashed. Appended to preserve
     /// event tags.
     PauseLanded { owner: PlayerId, weapon: ContentKey, at: Vec3 },
+    /// A builder stands as near to its building site as it gets and the planner finds no way in, whose grid holds
+    /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
+    /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
+    SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
 }
 
 impl SimEvent {

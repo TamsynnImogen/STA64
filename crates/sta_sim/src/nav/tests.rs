@@ -73,16 +73,49 @@ fn a_wedged_craft_plans_from_its_own_side_of_the_gap() {
     let craft = v(300, 250);
     assert!(!grid.passable(grid.cell_of(craft)));
     assert!(grid.passable(grid.cell_of(v(325, 375))));
-    let from = grid.centre(grid.entry(craft).unwrap(), Fixed::ZERO);
+    let from = grid.centre(grid.entry(&grid.spec, craft).unwrap(), Fixed::ZERO);
     assert_eq!(from, v(475, 225));
 
     let free = v(75, 75);
     assert!(grid.passable(grid.cell_of(free)));
-    assert_eq!(grid.entry(free), Some(grid.cell_of(free)));
+    assert_eq!(grid.entry(&grid.spec, free), Some(grid.cell_of(free)));
 
     // Shut in by walls on every side: the nearest cell, as good as any.
     let shut = build(vec![wall(240, 240, 360, 250), wall(240, 350, 360, 360), wall(240, 240, 250, 360), wall(350, 240, 360, 360)]);
-    assert!(shut.entry(v(300, 300)).is_some());
+    assert!(shut.entry(&shut.spec, v(300, 300)).is_some());
+}
+
+/// A cached grid stands for one whose solids crept without changing a cell; where a craft beside them enters it still
+/// follows where the solids are now, as on a new grid. Else a loaded match would plan another way.
+#[test]
+fn a_craft_enters_a_kept_grid_as_a_new_one() {
+    use super::grid::{Grid, Spec};
+    use crate::spatial::Solid;
+
+    let spec = |creep: i32| {
+        let wall = |x0, z0, x1, z1| Solid::Box { min: v(x0 + creep, z0 + creep), max: v(x1 + creep, z1 + creep) }.into();
+        let solids = vec![wall(0, 290, 270, 300), wall(330, 290, 600, 300), wall(150, 130, 450, 182)];
+        Spec { origin: (0, 0), cell: 50, width: 12, height: 12, default_cost: 100, body: Fixed::from_int(40), solids, hazards: Default::default(), area: None }
+    };
+    let kept = Grid::build(spec(0));
+    let (mut same, mut moved) = (0, 0);
+    for creep in [-3, -2, -1, 1, 2, 3] {
+        let now = spec(creep);
+        if !kept.matches_moved_solids(&now) {
+            continue;
+        }
+        same += 1;
+        let new = Grid::build(now.clone());
+        for x in 100..500 {
+            for z in 180..300 {
+                let craft = v(x, z);
+                assert_eq!(kept.entry(&now, craft), new.entry(&now, craft), "creep {creep}, craft at {x},{z}");
+                assert_eq!(kept.open_entry(&now, craft), new.open_entry(&now, craft), "creep {creep}, craft at {x},{z}");
+                moved += usize::from(kept.entry(&kept.spec, craft) != new.entry(&now, craft));
+            }
+        }
+    }
+    assert!(same > 0 && moved > 0, "{same} grids kept, {moved} starts differ by where the solids were");
 }
 
 /// A `nebula_obj` definition from ODF text, as the content loader makes one.
@@ -184,7 +217,7 @@ fn armada_one_black_hole_path_cost_controls_the_planner_layer() {
         let key = db.key("well").unwrap();
         let mut sim = sim_with(Vec::new(), Arc::new(db));
         sim.spawn_def(key, PlayerId::BENCH, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules());
+        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules(), true);
         assert_eq!(hazards.first().map(|h| h.cost), expected);
         assert_eq!(solids.len(), usize::from(expected.is_none()));
 
@@ -503,6 +536,64 @@ fn an_enclosed_goal_stops_at_the_nearest_reachable_point() {
         );
     }
     assert!(u.pos.z < Fixed::from_int(3000));
+}
+
+/// A goal inside one field of a closed ring, on its inner side: the edge the craft is sent to lies within
+/// the ring, and no way leads there. The planner takes it to the nearest place outside, where the order
+/// ends. Left to steering, which looks at one field at a time, it flew to and fro before the ring until
+/// the stuck-order watch ended the order.
+#[test]
+fn a_goal_inside_a_field_of_a_closed_ring_ends_at_the_nearest_reachable_point() {
+    let ring = || RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect::<Vec<Region>>();
+    let goal = v(0, 2250);
+    for (name, db) in [("native", content(None)), ("smooth", smooth_content(120))] {
+        for start in [v(0, 0), v(300, 0), v(-1200, 400), v(1600, 2600), v(-1500, 1500)] {
+            let mut sim = sim_with(ring(), db.clone());
+            let ship = put(&mut sim, "fx_cruiser", start);
+            go(&mut sim, ship, goal);
+            let (mut blocked, mut ticks) = (0, 0);
+            while sim.unit(ship).unwrap().target.is_some() && ticks < 6000 {
+                blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+                ticks += 1;
+            }
+            let end = sim.unit(ship).unwrap();
+            assert!(end.target.is_none() && blocked == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as blocked {blocked}", start.to_f32(), end.pos.to_f32());
+        }
+    }
+}
+
+/// Only a goal that stays put is planned out of the field it lies in: the followers' places of a group
+/// that stops before a closed ring pass through its fields, a new one every tick, and are left to steering.
+#[test]
+fn places_that_move_through_a_field_are_not_searched_for() {
+    let ring = RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect();
+    let mut sim = sim_with(ring, smooth_content(120));
+    let ids: Vec<EntityId> = (0..9).map(|i| put(&mut sim, "fx_cruiser", v((i % 3) * 350 - 350, (i / 3) * -350))).collect();
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.clone(), to: v(0, 3000), queue: false, mode: None }) }]);
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    assert!(ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()), "an order is still open");
+    // Each place out of reach that was planned to is kept here, after a pass over the whole grid.
+    assert!(sim.nav.nearest.len() <= 4 * ids.len(), "{} places planned to", sim.nav.nearest.len());
+}
+
+/// The same for a point set anew after each tick, as a miner's or a colony ship's circle sets it: it is
+/// planned to only once it stays.
+#[test]
+fn a_point_set_anew_after_every_tick_is_not_searched_for() {
+    let ring = RING.iter().map(|&(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x, 3000 + z, 300)).collect();
+    let mut sim = sim_with(ring, smooth_content(120));
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    for tick in 0..100 {
+        // Straight behind the one field it lies in: no other is in the way.
+        sim.units.get_mut(ship).unwrap().target = Some(v(tick % 10 - 5, 2250));
+        sim.step(&[]);
+    }
+    assert_eq!(sim.nav.nearest.len(), 0, "places planned to while the point moved");
+    sim.step(&[]);
+    sim.step(&[]);
+    assert_eq!(sim.nav.nearest.len(), 1, "places planned to once it stayed");
 }
 
 /// A ring of fields round the goal with one entrance the ship fits through with little to spare:

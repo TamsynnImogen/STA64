@@ -33,15 +33,15 @@ struct HullParams {
     sh: array<vec4<f32>, 3>,    // the Key's shadow map (shadows.rs): world -> u, v, depth along the Key
     shp: vec4<f32>,             // x 1: there is a map (0: none); y one texel (u, v); z the depth bias; w how much of the Key a shadow takes
     // The Stock profile (RND-24, render/stock/hulls.rs): the SOD lighting material's own colours.
-    mamb: vec4<f32>,  // ambient colour; a: 1 draws the group the stock way (amb.rgb is then the scene's ambient light), 2 the Armada I stock way (ambient added, sum clamped), 0 Refit's look
-    mdif: vec4<f32>,  // diffuse colour
+    mamb: vec4<f32>,  // ambient colour; a: 1 draws the group the stock way (amb.rgb is then the scene's ambient light), 0 Refit's look
+    mdif: vec4<f32>,  // diffuse colour; a: 1 on a team face, whose diffuse colour is the team colour (tint)
     mspc: vec4<f32>,  // specular colour; a: its exponent
     // Specular and emissive maps (RND-38, mapped.rs; ported from the A2FOExtensions project).
     map: vec4<f32>,   // x: 1 with a specular map; y: 1 with an emissive map
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid)
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid); z: 1 a part drawn with relief that takes the lights alone, no ambient
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -338,22 +338,21 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
 // diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
     let v = normalize(view.world_position - wp);
-    // mamb.a 2 (Armada I): the vertex starts from scene ambient + material ambient; else their product.
-    var sum = select(mat_amb() * k.amb.rgb, mat_amb() + k.amb.rgb, k.mamb.a > 1.5);
+    // What the surface has without a light: the scene's ambient colour plus the material's (a team face's is black).
+    var base = mat_amb() + k.amb.rgb;
     // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
     // Armada II and the Roots engine; Fleet Operations 3.x and 4 read from the executables, static).
-    if k.cut.y > 0.0 && k.mamb.a < 1.5 {
-        sum = vec3<f32>(0.0);
+    if k.nmod.z > 0.5 {
+        base = vec3<f32>(0.0);
     }
-    var sum_diffuse = vec3<f32>(0.0);
+    // The lights' part, times the diffuse colour.
+    var dif = vec3<f32>(0.0);
     var spec = vec3<f32>(0.0);
     let count = i32(k.dvec[0].w);
     for (var j = 0; j < count; j++) {
         let l = k.dvec[j].xyz;
         let c = k.dcol[j].rgb;
-        let lit = mat_dif() * c * max(0.0, dot(n, l)) * relief;
-        sum += lit;
-        sum_diffuse += lit;
+        dif += mat_dif() * c * max(0.0, dot(n, l)) * relief;
         let h = normalize(l + v);
         if dot(n, l) > 0.0 {
             spec += c * pow(max(0.0, dot(n, h)), k.mspc.a);
@@ -362,37 +361,38 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // The point lights (nebulae, shots, objects), added to the same sum as the directional ones.
     let ncount = min(i32(nebula.count.x), 16);
     for (var j = 0; j < ncount; j++) {
-        let nl = nebula_light(n, wp, j) * relief;
-        sum += nl; sum_diffuse += nl;
+        dif += nebula_light(n, wp, j) * relief;
     }
-    // The unit's wave lights, added before the clamp (a negative half darkens); model 0 takes none (below).
-    sum += wave_sum; sum_diffuse += wave_sum;
-    // Lighting model 0 (`cut.w` 1, Armada II family; measured for one material, inferred for the rest): drawn
-    // unlit, the colour is the material's diffuse, no ambient and no N.L (render/stock/hulls.rs).
+    // The unit's wave lights, added before the clamp (a negative half darkens) in their own colour, whatever the
+    // diffuse colour; model 0 takes none (below).
+    base += wave_sum;
+    // Lighting model 0 (`cut.w` 1): drawn unlit, the colour is the material's diffuse, no ambient and no N.L
+    // (render/stock/hulls.rs).
     if k.cut.w > 0.5 {
-        sum = mat_dif();
-        sum_diffuse = mat_dif();
+        base = vec3<f32>(0.0);
+        dif = mat_dif();
+    }
+    // The engine multiplies the colours as stored (gamma-space numbers, no linear light):
+    // the texture and the team colour are taken as such, the result goes out as such.
+    let ts = to_srgb(t.rgb);
+    let colour = to_srgb(tint());
+    // A team face's diffuse colour is the team colour: it colours the light and not the ambient. Elsewhere the part's
+    // own colour (white on a SOD's ordinary group) lies over the whole.
+    var over = colour;
+    if k.mdif.a > 0.5 {
+        dif *= colour;
+        over = vec3<f32>(1.0);
     }
     // Every install: the engine clamps the summed vertex light to [0, 1] before the texture (read from the
     // executable, static: Armada I's vertex lighting, and Armada II's software vertex lighting for every model;
     // the fixed-function path clamps its lit vertex colour too). Map lights and nebula lights above 1 saturate.
-    sum = clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));
-    // The engine multiplies the colours as stored (gamma-space numbers, no linear light):
-    // the texture and the team colour are taken as such, the result goes out as such.
-    let ts = to_srgb(t.rgb);
+    let sum = clamp(base + dif, vec3<f32>(0.0), vec3<f32>(1.0));
     var highlight = spec * mat_spc() * k.misc.y;
     // A copy's highlight is the ghost material's, not a specular map's.
     if k.map.x > 0.5 && !ghost_mat {
         highlight = mapped_highlight(n, wp, sm);
     }
-    var lit = ts * to_srgb(tint()) * sum + highlight;
-    if k.mdif.a > 0.5 {
-        // An Armada I team face: the team colour is the diffuse colour, so it tints the light terms and not the
-        // ambient one (`sum` is the clamped sum; the ambient part alone is the scene's ambient light here).
-        let amb_only = clamp(mat_amb() + k.amb.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-        let dif = sum_diffuse;
-        lit = ts * clamp(amb_only + to_srgb(tint()) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
-    }
+    let lit = ts * over * sum + highlight;
     let c = clamp(mix(lit, ts * max(k.amb.a, 1.0), saturate(t.a * min(k.amb.a, 1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x * fade_here);
 }

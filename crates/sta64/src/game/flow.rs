@@ -549,7 +549,7 @@ pub(crate) fn menu_music(
         Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => configured("cfgSOUND_SHELL_MUSIC", DEFAULT_SHELL_MUSIC),
         Profile::Native => races.playable().into_iter().find_map(|r| r.single_player_music.clone()),
     };
-    let pool = if matches!(profile, Profile::FleetOps4 | Profile::Fo4) { races.menu_pool() } else { Vec::new() };
+    let pool = if profile.is_fleet_ops4_family() { races.menu_pool() } else { Vec::new() };
     // Guide p. 113 distinguishes pre-launch music from the loading screen.
     let loading = if profile.has_fo_hook() { configured("cfgSOUND_LOADING_MUSIC", DEFAULT_LOADING_MUSIC) } else { None };
     MenuMusic {

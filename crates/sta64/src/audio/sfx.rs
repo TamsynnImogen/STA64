@@ -243,6 +243,7 @@ pub(super) fn plays_on_unheard(profile: sta_content::Profile) -> bool {
 
 /// One sound wanted this frame.
 struct Want {
+    impact: Option<crate::sim_link::ImpactCue>,
     name: String,
     at: SimVec3,
     /// The object it is attached to.
@@ -253,7 +254,7 @@ struct Want {
 
 impl Want {
     fn placed(name: String, at: SimVec3) -> Self {
-        Want { name, at, of: None, seen: true }
+        Want { name, at, of: None, seen: true, impact: None }
     }
 }
 
@@ -396,7 +397,7 @@ fn run_sfx(
     // A sound of the object `id`, dropped here only where one that is not seen does not start.
     let of = |id: EntityId, owner: PlayerId, name: String, at: SimVec3| {
         let seen = sees(id, owner);
-        (seen || plays_on).then_some(Want { name, at, of: Some(id), seen })
+        (seen || plays_on).then_some(Want { name, at, of: Some(id), seen, impact: None })
     };
 
     let mut want: Vec<Want> = Vec::new();
@@ -410,7 +411,7 @@ fn run_sfx(
                 // must not multiply the gain of the non-spatial cue (STA64 mixer policy).
                 promoted = true;
                 // The clean Fleet Ops hook plays its promotion cue for the local team (static).
-                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None });
+                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None, impact: None });
             }
             SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
@@ -475,7 +476,13 @@ fn run_sfx(
                         gun.map(|w| &w.odf), gun.and_then(|w| w.raw.class_label()), gun.and_then(|w| w.raw.str("ordName")),
                         gun.map(|w| &w.class), gun.and_then(|w| w.sounds.hit_source.as_ref()),
                         gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cues);
-                    want.extend(cues.into_iter().map(|(sound, _)| Want::placed(sound.to_owned(), *at)));
+                    want.extend(cues.into_iter().map(|(sound, reason)| Want {
+                        impact: Some(crate::sim_link::ImpactCue {
+                            shooter: *by, target: *target, weapon: *weapon,
+                            shield_damage: *shield > Fixed::ZERO, reason,
+                        }),
+                        ..Want::placed(sound.to_owned(), *at)
+                    }));
                     if let Some(gun) = db.weapon(*weapon).filter(|_| !beam)
                         && let Some(impact) = gun.impact_explosion(raised)
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.impact_radius()))
@@ -573,7 +580,7 @@ fn run_sfx(
         }
         let voices = if heard { &mut st.limiter } else { &mut st.muted };
         if voices.admit(now, &w.name, &cfg) {
-            out.write(PlaySound { name: w.name, at: Some(w.at), bus: Bus::Sfx, source: of.map(|id| crate::sim_link::SoundSource { id, heard }) });
+            out.write(PlaySound { name: w.name, at: Some(w.at), bus: Bus::Sfx, source: of.map(|id| crate::sim_link::SoundSource { id, heard }), impact: w.impact });
         }
     }
     // The unit table only needs what events can still ask about.
@@ -1349,6 +1356,43 @@ mod tests {
                 run(&mut app, &log, 30).len()
             };
             assert_eq!(count(&ring) + 1, count(FIRING), "{profile:?}: the beam's hit sounds, the ring's does not");
+        }
+    }
+
+    #[test]
+    fn a_missing_impact_carries_the_hit_that_requested_it_to_the_resolver() {
+        use std::sync::Mutex;
+
+        struct Missing(Arc<Mutex<Vec<(String, String)>>>);
+        impl SoundResolver for Missing {
+            fn resolve(&mut self, _: &str) -> Option<Sound> { None }
+
+            fn resolve_with_context(&mut self, name: &str, context: &dyn Fn() -> String) -> Option<Sound> {
+                self.0.lock().unwrap().push((name.to_owned(), context()));
+                None
+            }
+        }
+
+        let db = fake_as(sta_content::Profile::Fo4, |gun| {
+            gun.sounds.hit = None;
+            gun.hull_impact = None;
+            gun.shield_impact = None;
+        });
+        let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+        let misses = Arc::new(Mutex::new(Vec::new()));
+        app.insert_resource(Resolver(Box::new(Missing(Arc::clone(&misses)))));
+        run(&mut app, &log, 30);
+        let misses = misses.lock().unwrap();
+        let defaults = SfxNames::default();
+        for (sound, weapon, shield) in [
+            (defaults.hull_hit, "fx_torpedo", false),
+            (defaults.shield_hit, "fx_beam", true),
+        ] {
+            let (_, context) = misses.iter().find(|(name, _)| *name == sound).expect("impact requested");
+            assert!(context.contains(weapon), "{context}");
+            assert!(context.contains(&format!("shield_damage={shield}")), "{context}");
+            assert!(context.contains("cue=no authored cue"), "{context}");
+            assert!(context.contains("shooter=EntityId(1) target=EntityId(2)"), "{context}");
         }
     }
 

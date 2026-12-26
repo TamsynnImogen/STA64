@@ -41,7 +41,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
-use super::rules::{ShieldRepair, YardOwner, YardRules};
+use super::rules::{DownedShieldRules, ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
 use crate::avoid::{has_reached_station, surface_gap};
 use crate::view::UnitFlags;
@@ -65,7 +65,7 @@ pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
 }
 
 /// 0.1 crew: less missing than this does not count (S).
-const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
+pub(crate) const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 
 /// The yard queues: `(yard, ships in arrival order)`, ascending yard; and the repair ships'
 /// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`:
@@ -377,18 +377,21 @@ impl Sim {
     }
 
     /// Whether the unit needs anything a yard gives (S).
-    fn needs_repair(&self, db: &ContentDb, id: EntityId) -> bool {
+    pub(super) fn needs_repair(&self, db: &ContentDb, id: EntityId) -> bool {
         let Some(u) = self.units.get(id) else { return false };
         let Some(def) = db.unit(u.def) else { return false };
         if u.hull[0] < u.hull[1] {
             return true;
         }
         let pools = if u.shields.directional { 4 } else { 1 };
-        if u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max) {
+        // Stock Armada II's timed effect empties the pool, which STA64 leaves as it is until the effect ends (S).
+        let rules = DownedShieldRules::of(db.profile());
+        let emptied = rules.keeps_points && !rules.timed_effects_record && self.specials.shields_held(id, self.clock);
+        if u.shields.max > Fixed::ZERO && (emptied || u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max)) {
             return true;
         }
         let row = self.subsystems.get(id).unwrap_or_default();
-        if (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && row.damage[n] > 0) {
+        if (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && self.system_needs_repair(id, n, row.damage[n])) {
             return true;
         }
         u.crew.is_some_and(|[now, max]| {
@@ -744,7 +747,7 @@ impl Sim {
         let full = mul(SHIELD_REPAIR_PACE, scale);
         let ticks = match YardRules::of(db.profile()).shields {
             ShieldRepair::AtOnce => full,
-            ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(db, id, full),
+            ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(id, full),
             ShieldRepair::AfterShieldDelay => return,
         };
         let Some(u) = self.units.get_mut(id) else { return };
@@ -792,7 +795,7 @@ impl Sim {
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
         for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
+            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 || self.repair_waits(db, id, n) {
                 continue;
             }
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);

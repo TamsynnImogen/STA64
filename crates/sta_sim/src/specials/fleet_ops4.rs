@@ -31,7 +31,6 @@ pub(super) enum Status {
     Repair,
     CloakControl,
     InitialCloak,
-    CloakShield,
     Reveal,
     ExtraCooldown,
     Ramming(EntityId),
@@ -75,7 +74,7 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
         return matches!(w.a2_special.map(|rule| rule.effect),
             Some(A2Effect::FleetOps(FleetSpecial { kind: FleetSpecialKind::CloakControl(_), .. })));
     }
-    if matches!(status, Status::InitialCloak | Status::CloakShield) { return w.fleet_cloak.is_some(); }
+    if status == Status::InitialCloak { return w.fleet_cloak.is_some(); }
     if status == Status::Reveal { return w.fleet_cloak_reveal > 0; }
     if status == Status::GrantRunning { return w.unordered_regeneration.is_some(); }
     if let Status::GrantCycle(progress) = status { return progress.fits(db, w); }
@@ -250,7 +249,9 @@ impl Sim {
         }
     }
 
-    pub(crate) fn update_fleet_cloak(&mut self, db: &ContentDb) {
+    /// The Fleet Operations cloaks that start by themselves (`initialCloak`), once their craft is finished and the device
+    /// researched.
+    pub(crate) fn start_initial_cloaks(&mut self, db: &ContentDb) {
         if !db.profile().has_fo_hook() { return; }
         let initial: Vec<_> = self.specials.a2.effects.iter().copied().filter(|e| e.status == A2Status::Fleet(Status::InitialCloak)).collect();
         for effect in initial {
@@ -263,18 +264,18 @@ impl Sim {
                 }
             }
         }
-        for unit in self.units.iter_mut() {
-            let Some(super::super::CloakState::Engaging(_) | super::super::CloakState::Cloaked) = self.specials.cloak_state(unit.id) else { continue };
-            let Some(def) = db.unit(unit.def) else { continue };
-            let Some((w, base)) = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
-                .find_map(|w| w.fleet_cloak.map(|cloak| (w, cloak))) else { continue };
-            let disabled = self.specials.fleet_cloak_control(db, unit.id).map_or(base.disable_shields, |cloak| cloak.disable_shields);
-            if disabled {
-                unit.shields.now.fill(Fixed::ZERO);
-                self.specials.a2.record_effect(Effect { source: unit.id, target: unit.id, weapon: w.key, status: A2Status::Fleet(Status::CloakShield),
-                    until: self.clock.saturating_add(base.shield_delay.max(1)) });
-            }
-        }
+    }
+
+    /// The craft whose Fleet Operations cloak takes the shields down on this tick, and the device's
+    /// `decloakShieldDelay`. The cloak does so while it engages and while it is on, not while it lifts.
+    pub(crate) fn fleet_cloaks_without_shields(&self, db: &ContentDb) -> Vec<(EntityId, Tick)> {
+        if self.specials.cloak_is_empty() { return Vec::new(); }
+        self.units.iter().filter_map(|unit| {
+            let (super::super::CloakState::Engaging(_) | super::super::CloakState::Cloaked) = self.specials.cloak_state(unit.id)? else { return None };
+            let base = db.unit(unit.def)?.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key)).find_map(|w| w.fleet_cloak)?;
+            let control = self.specials.fleet_cloak_control(db, unit.id).unwrap_or(base);
+            control.disable_shields.then_some((unit.id, base.shield_delay))
+        }).collect()
     }
 
     pub(super) fn pay_fleet_special(&mut self, player: PlayerId, ability: FleetSpecial) -> bool {
@@ -1313,7 +1314,7 @@ mod tests {
     /// A longer grant keeps the weapon's place in its delay cycle, and a new one begins at the first delay.
     #[test]
     fn a_granted_cannons_cycle_lasts_as_long_as_its_grant() {
-        for profile in [Profile::FleetOps4, Profile::Fo4] {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let mut uni = rule(1, &[(9, 1.0, 2.0)]);
             uni.extra_weapon = Some("fixture_extra".into());
             uni.extra_timer_reset = false;

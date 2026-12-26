@@ -389,11 +389,11 @@ fn installed_stock_torpedo_leaves_the_authored_muzzle_and_climbs() {
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
         assert_eq!(db.profile(), profile);
         let db = Arc::new(db);
-        let (ship, weapon, offset) = ["fcruise1", "fbattle", "fcruise2"].into_iter()
+        let (ship, weapon, mount, offset) = ["fcruise1", "fbattle", "fcruise2"].into_iter()
             .filter_map(|name| db.key(name).and_then(|id| db.unit(id)))
             .find_map(|d| d.torpedo_origins.iter().find_map(|&(mount, at)| {
                 let weapon = db.weapon(d.hardpoints[mount].weapon.key)?;
-                (weapon.range >= Fixed::from_int(250) && weapon.shot_speed > Fixed::ZERO).then_some((d, weapon, at))
+                (weapon.range >= Fixed::from_int(250) && weapon.shot_speed > Fixed::ZERO).then_some((d, weapon, mount, at))
             })).expect("stock Federation ship with a resolved torpedo muzzle");
         let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: ship.race.clone(), control: Control::Idle };
         let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()),
@@ -408,8 +408,19 @@ fn installed_stock_torpedo_leaves_the_authored_muzzle_and_climbs() {
             let out = sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] });
             let shot = out.view.shot_rows.iter().find(|s| s.shooter == shooter && s.target == target && s.weapon == weapon.key)?;
             let craft = out.view.unit(shooter).unwrap();
-            let offset_world = crate::group::rotate_offset(offset, craft.heading);
-            let muzzle = Vec3 { x: craft.pos.x + offset_world.x, y: craft.pos.y + offset_world.y, z: craft.pos.z + offset_world.z };
+            let muzzle = if profile.is_armada2() {
+                // The usable node of the weapon nearest the target's centre (`combat::fire_node`); no planet is in the way.
+                let at = out.view.unit(target).unwrap().pos;
+                let nodes = ship.hit_hardpoints.firing_nodes(mount, ship.hardpoints.len());
+                assert!(nodes.contains(&offset), "the mount's own node, read separately, is one of its firing nodes");
+                nodes.iter()
+                    .map(|&node| crate::combat::fire_node::on_unit(sim.units.get(shooter).unwrap(), node))
+                    .min_by_key(|&node| crate::combat::fire_node::distance_sq(node, at))
+                    .expect("the torpedo has a firing node")
+            } else {
+                let offset_world = crate::group::rotate_offset(offset, craft.heading);
+                Vec3 { x: craft.pos.x + offset_world.x, y: craft.pos.y + offset_world.y, z: craft.pos.z + offset_world.z }
+            };
             assert_eq!(shot.pos, muzzle, "{profile:?} {}", weapon.odf);
             assert!(shot.heading_y > Fixed::ZERO);
             Some(shot.id)

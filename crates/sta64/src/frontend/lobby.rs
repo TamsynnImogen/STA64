@@ -186,7 +186,7 @@ impl SessionCfg {
 /// a local build calls itself `dev-` and its sim fingerprint (`sta_sim::SIM_FINGERPRINT`), so two
 /// local builds match only when their simulation sources are the same.
 pub fn engine_id() -> EngineId {
-    EngineId { name: "sta64".into(), version: env!("CARGO_PKG_VERSION").into(), build: build_id(option_env!("STA64_GIT_COMMIT")) }
+    EngineId { name: "sta64".into(), version: sta_vfs::build::version().into(), build: build_id(option_env!("STA64_GIT_COMMIT")) }
 }
 
 /// The handshake's build: the commit, or for a local build `dev-<sim fingerprint>`.

@@ -120,8 +120,7 @@ fn capture(app: &mut App, target: &Handle<Image>, label: &str) -> image::RgbaIma
 
 #[test]
 fn selection_gauges_render_in_screen_pixels_on_hardware() {
-    if std::env::var("STA64_OVERLAY_GPU_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_OVERLAY_GPU_TESTS=1 to run the overlay GPU test");
+    if !sta_testkit::gpu_tests() {
         return;
     }
 
@@ -500,4 +499,106 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
     assert!(hovered > selected, "only the hovered unit has the bracket: {widths:?}");
     assert!((f64::from(double) / f64::from(hovered) - 2.0).abs() < 0.05, "twice the scale, twice the width: {widths:?}");
     assert_eq!(fo3, hovered, "no other game reads the key: {widths:?}");
+}
+
+/// The row of system icons under an own ship that is neither hovered nor selected, in a windowless Roots frame: the
+/// shields destroyed, the sensors switched off, the weapons under repair. With `STA64_TEST_ROOTS_INSTALL=<Roots root>`
+/// also with the installed icons; those captures show game art, never commit them.
+#[test]
+fn failed_systems_show_under_an_own_ship_on_hardware() {
+    use super::systems::{SystemIcon, SystemIconStyle};
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let (folder, authored) = super::systems::tests::authored_icons("gpu", |_| 255);
+    let installed = std::env::var_os("STA64_TEST_ROOTS_INSTALL")
+        .map(|root| sta_content::profile::mount_install(std::path::Path::new(&root), None).expect("installed Roots VFS").0);
+    for (label, vfs) in [("systems-authored", Some(authored)), ("systems-roots", installed)] {
+        let Some(vfs) = vfs else { continue };
+        let db = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).unit(sta_content::UnitDef::new("tx_craft", "craft")).build().unwrap();
+        let unit = UnitView {
+            id: UNIT,
+            def: db.key("tx_craft").unwrap(),
+            owner: PlayerId(1),
+            pos: sta_sim::Vec3::ZERO,
+            heading: (Fixed::ONE, Fixed::ZERO),
+            speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2],
+            shields: [[Fixed::ZERO; 2]; 4],
+            crew: None,
+            energy: None,
+            autonomy: None,
+            flags: Default::default(),
+            progress: None,
+        };
+        let mut view = WorldView { units: vec![unit], ..default() };
+        let system = |enabled, now| Some(sta_sim::appearance::SystemAppearance { enabled, health: [Fixed::from_int(now), Fixed::from_int(4)] });
+        // Engines, weapons, shields, life support, sensors.
+        view.appearance.systems = vec![(UNIT, [system(true, 4), system(false, 2), system(false, 0), system(true, 1), system(false, 4)])];
+        view.attrs.held_systems = vec![(UNIT, 1 << 4)];
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .disable::<bevy::winit::WinitPlugin>()
+                .disable::<bevy::log::LogPlugin>(),
+        );
+        configure_sets(&mut app);
+        app.insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(crate::shared::ui_profile::UiProfile::FleetOps)
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
+            .insert_resource(crate::sim_link::ContentRes(Arc::new(db)))
+            .insert_resource(crate::shared::local_player::LocalPlayer(Some(PlayerId(1))))
+            .init_resource::<SimEntities>()
+            .insert_resource(Selection(vec![]))
+            .insert_resource(super::HoveredUnit(None))
+            .insert_resource(SimLink::new(Box::new(FrozenWorldSource(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(1)))
+            .add_plugins(OverlaysPlugin);
+        let mut image = Image::new_target_texture(SIZE.x, SIZE.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+        image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            bevy::ui::IsDefaultUiCamera,
+            RenderTarget::from(target.clone()),
+            Msaa::Off,
+            Transform::from_xyz(0.0, 90.0, 150.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::new(20.0, 8.0, 40.0));
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::srgb(0.5, 0.5, 0.55), unlit: true, ..default() });
+        let root = app
+            .world_mut()
+            .spawn((Transform::default(), Visibility::Inherited, SelectRadius(24.0), HullShare(1.0), TeamColour(Color::WHITE)))
+            .with_children(|c| {
+                c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::default()));
+            })
+            .id();
+        app.world_mut().resource_mut::<SimEntities>().0.insert(UNIT, root);
+        assert_eq!(*app.world().resource::<SystemIconStyle>(), SystemIconStyle::default());
+        app.finish();
+        app.cleanup();
+        for _ in 0..24 {
+            app.update();
+        }
+        let shot = capture(&mut app, &target, label);
+        let mut icons: Vec<_> = app.world_mut().query::<(&SystemIcon, &Node)>().iter(app.world()).map(|(i, n)| (i.place, n.clone())).collect();
+        icons.sort_by_key(|(place, _)| *place);
+        assert_eq!(icons.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [0, 3, 4], "shields, sensors and weapons; the damaged life support works");
+        if label != "systems-authored" {
+            continue;
+        }
+        // A point of the icon at a quarter (left) or three quarters (right) of its width.
+        let at = |i: usize, x: f32| {
+            let (Val::Px(left), Val::Px(top), Val::Px(w), Val::Px(h)) = (icons[i].1.left, icons[i].1.top, icons[i].1.width, icons[i].1.height) else { panic!() };
+            shot.get_pixel((left + w * x) as u32, (top + h * 0.5) as u32).0
+        };
+        let near = |a: [u8; 4], b: [u8; 3]| a[..3].iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+        assert!(near(at(0, 0.25), [255, 0, 0]) && near(at(0, 0.75), [255, 0, 0]), "destroyed: red all over, {:?}", at(0, 0.25));
+        assert!(near(at(2, 0.25), [255, 0, 0]) && near(at(2, 0.75), [51; 3]), "half repaired: {:?} {:?}", at(2, 0.25), at(2, 0.75));
+        assert!(near(at(1, 0.25), [255, 255, 0]) || near(at(1, 0.25), [51; 3]), "switched off, yellow or between two blinks: {:?}", at(1, 0.25));
+    }
+    let _ = std::fs::remove_dir_all(folder);
 }

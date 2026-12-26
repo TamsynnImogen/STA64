@@ -1,0 +1,7 @@
+feature = "material.model.old_offset"
+what = "The oldest files store the lighting model one higher"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,10 +7,14 @@
 //! - While idle ([`Retreats::WhileAttackingOrIdle`]): the same check without the
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
 //!   Not in missions, and not while the craft's own idle pick holds a target, unless it is at green alert.
+//!   A craft that is turning into its station or ship is at work: the order home would drop its build (STA64's own).
 //! - Measure: the shield or hull ratio ([`RetreatMeasure`]).
-//! - While the shield generator is off, where the game keeps the points ([`DownedShieldRules`]), the measure is
-//!   instead the shield points recorded when an effect or a script switched it off, or -1 when it was lost to
-//!   damage ([`super::downed_shields`]): below the threshold then unless shields were left.
+//! - While something has the shield generator disabled, where the game keeps the points ([`DownedShieldRules`]), the
+//!   measure is instead the shield points recorded for it, or -1 where the cause records none
+//!   ([`super::downed_shields`]): a craft in a nebula, under a cloak or at a transfer stays unless its shields were all
+//!   but gone, one under a script's switch, or in stock Armada II a timed effect, always leaves. A generator lost to damage or
+//!   one the class never had changes nothing. So a class without shield points has a shield ratio of zero
+//!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio.
 //! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
 //!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
@@ -113,7 +117,6 @@ impl Sim {
 
     /// Evaluate AI-controlled craft for automatic retreat to repair (or FO fallback warp).
     pub(crate) fn step_ai_retreat(&mut self) {
-        self.step_downed_shields();
         self.step_retreat_spots();
         if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;
@@ -151,6 +154,7 @@ impl Sim {
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
+                && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id);
             if !attacking && !(idle && rules.retreats == Retreats::WhileAttackingOrIdle && !self.scripted_mission) {
                 continue;

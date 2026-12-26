@@ -949,7 +949,7 @@ fn a_ship_ordered_through_a_stations_outline_goes_round_it() {
 /// tests or detours moves this digest; update it only for a deliberate rule change.
 #[test]
 fn the_shield_outline_scenario_keeps_its_digest() {
-    const OUTLINE_DIGEST: u64 = 0x9be7_7292_37b4_0680;
+    const OUTLINE_DIGEST: u64 = 0xbdb2_d9cd_34e5_d98f;
     let mut sim = sim_with(Vec::new(), outline_content(sta_content::Profile::Sta2Classic));
     put(&mut sim, "fx_station", 1, v(0, 0));
     let through = put(&mut sim, "fx_cruiser", 1, v(100, -900));
@@ -1007,4 +1007,263 @@ fn the_push_off_a_planet_counts_height_on_the_deep_map_depth_only() {
         let (x, y, _) = run(profile, depth, 400);
         assert!(x >= 375.0 - 1.0 && (y - 400.0).abs() < 0.01, "{profile:?} {depth:?}: flat push, x {x} y {y}");
     }
+}
+
+/// Cruisers that do not turn toward a point nearer than 120, with the body `ship`, and stations of several sizes.
+fn close_quarters(profile: sta_content::Profile, ship: f64) -> Arc<ContentDb> {
+    let base = content();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_cruiser" {
+            u.radius = Fixed::from_f64(ship * 4.0 / 3.0);
+            u.movement = sta_content::MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 1.0);
+            u.movement.too_close_to_turn = Fixed::from_int(120);
+        }
+        if u.odf == "fx_station" {
+            for (odf, x, z) in [("fx_long", 40, 60), ("fx_base", 200, 200), ("fx_post", 40, 40), ("fx_tower", 50, 50)] {
+                let mut s = u.clone();
+                s.odf = odf.into();
+                s.radius = Fixed::from_int(x.max(z) * 4 / 3);
+                s.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3 { y: Fixed::from_int(60), ..v(x, z) } });
+                b = b.unit(s);
+            }
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// How far from `to` a cruiser ends that sets off at full speed from `from`, heading `heading`, among `stations`.
+fn flies_among(content: Arc<ContentDb>, stations: &[(&str, i32, i32)], from: Vec3, heading: (f64, f64), to: Vec3) -> f64 {
+    let mut map = MapDef::empty();
+    map.bounds = (v(-2000, -2000), v(2000, 2000));
+    map.bounds.0.y = Fixed::from_int(-10);
+    map.bounds.1.y = Fixed::from_int(10);
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(map),
+        content,
+        players: vec![seat(1), seat(2)],
+        options: GameOptions::default(),
+    });
+    for &(odf, x, z) in stations {
+        put(&mut sim, odf, 2, v(x, z));
+    }
+    let ship = put(&mut sim, "fx_cruiser", 1, from);
+    sim.separate_units();
+    let u = sim.units.get_mut(ship).unwrap();
+    u.heading = (Fixed::from_f64(heading.0), Fixed::from_f64(heading.1));
+    u.speed = u.stats.max_speed;
+    go(&mut sim, 1, &[ship], to);
+    for _ in 0..1500 {
+        sim.step(&[]);
+    }
+    gap(sim.unit(ship).unwrap().pos, to)
+}
+
+/// A craft at full speed that a station stops on its heading, with little room beside it, turns and flies on. The
+/// point it steers for beside the station lies too near for it to turn to: it pressed on into the station until its
+/// order ended.
+#[test]
+fn a_craft_flying_into_a_station_turns_away_between_others() {
+    use sta_content::Profile;
+    let left = [("fx_long", 0, 0), ("fx_long", -140, -160), ("fx_long", -190, 70)];
+    let right = [("fx_long", 0, 0), ("fx_long", 185, 0), ("fx_long", 90, -215)];
+    // Every way round the tower is stopped, by the base or by the post.
+    let corner = |x| [("fx_base", -235, 0), ("fx_post", x, 75), ("fx_tower", 87, -60)];
+    let scenes = [
+        (45.0, left, v(-80, -34), (0.92, 0.39), v(0, 1000)),
+        (45.0, right, v(80, -34), (-0.92, 0.39), v(0, 1000)),
+        (45.0, right, v(80, -34), (-0.92, 0.39), v(0, -1000)),
+        (35.0, corner(-5), v(0, 0), (0.0, 1.0), v(230, -380)),
+        (35.0, corner(5), v(0, 0), (0.0, 1.0), v(230, -380)),
+    ];
+    let mut stuck = Vec::new();
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (n, &(ship, stations, from, heading, to)) in scenes.iter().enumerate() {
+            // Armada I and Native, whose stations are round to collision, can still stand in the corner.
+            if n > 2 && matches!(profile, Profile::Native | Profile::Sta1Classic) {
+                continue;
+            }
+            let left = flies_among(close_quarters(profile, ship), &stations, from, heading, to);
+            // An order ends within the craft's turning distance of the goal.
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, scene {n}: {left:.0} short"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+/// [`close_quarters`] with cruisers that glide without turning first (`physics` borg).
+fn gliding(content: &ContentDb) -> Arc<ContentDb> {
+    use sta_content::def::{BorgFlight, BorgLinear};
+    let n = Fixed::from_int;
+    let mut b = ContentDb::builder().profile(content.profile()).features(content.features().clone());
+    for w in content.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in content.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_cruiser" {
+            let linear = BorgLinear { braccel_control_stiffness: n(4), front_back_inertia: n(5), too_slow_to_turn: n(4) };
+            u.movement.control = sta_content::FlightControl::Borg;
+            u.movement.borg = Some(BorgFlight { sets: [linear; 2], max_rotation_speed: n(1), rotation_acceleration: n(2), rotation_stiffness: n(2) });
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// A gap round the origin, between a large station and `small`, that leaves a cruiser with the body 37 `spare` units; the
+/// scene is turned by `turn` (cosine, sine). With `shut`, a station is placed in the gap once the cruiser is that near to it. At
+/// `walls` stand more large stations.
+struct Gap<'a> {
+    content: &'a Arc<ContentDb>,
+    small: (&'a str, f64),
+    spare: f64,
+    turn: (f64, f64),
+    shut: Option<f64>,
+    walls: &'a [(f64, f64)],
+}
+
+/// A cruiser flies from `from` to `to`: the ticks until its order ended and how far from `to` it is.
+fn through_gap(scene: Gap, from: (f64, f64), to: (f64, f64)) -> (u32, f64) {
+    let Gap { content, small, spare, turn: (cos, sin), mut shut, walls } = scene;
+    let at = |x: f64, z: f64| Vec3 { x: Fixed::from_f64(x * cos - z * sin), y: Fixed::ZERO, z: Fixed::from_f64(x * sin + z * cos) };
+    let half = 37.0 + spare / 2.0;
+    let mut map = MapDef::empty();
+    map.bounds = (v(-2500, -2500), v(2500, 2500));
+    map.bounds.0.y = Fixed::from_int(-10);
+    map.bounds.1.y = Fixed::from_int(10);
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(map),
+        content: content.clone(),
+        players: vec![seat(1), seat(2)],
+        options: GameOptions::default(),
+    });
+    put(&mut sim, "fx_base", 1, at(half + 200.0, 0.0));
+    put(&mut sim, small.0, 1, at(-half - small.1, 0.0));
+    for &(x, z) in walls {
+        put(&mut sim, "fx_base", 1, at(x, z));
+    }
+    let ship = put(&mut sim, "fx_cruiser", 1, at(from.0, from.1));
+    let to = at(to.0, to.1);
+    go(&mut sim, 1, &[ship], to);
+    let mut ticks = 0;
+    while sim.unit(ship).unwrap().target.is_some() && ticks < 5000 {
+        if shut.is_some_and(|near| gap(sim.unit(ship).unwrap().pos, Vec3::ZERO) < near) {
+            put(&mut sim, "fx_post", 1, at(0.0, -60.0));
+            shut = None;
+        }
+        sim.step(&[]);
+        ticks += 1;
+    }
+    assert!(shut.is_none(), "the cruiser never came near the gap");
+    (ticks, gap(sim.unit(ship).unwrap().pos, to))
+}
+
+const PROFILES: [sta_content::Profile; 6] = {
+    use sta_content::Profile::*;
+    [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4]
+};
+
+/// In a gap that leaves a craft little room, the way on round a station can miss the full distance by a hair. It flew
+/// back round the other side, found the way on clear a little farther out, and so to and fro until its order ended.
+/// Native and Armada I never did so in any scene tried; they only have to stay that way.
+#[test]
+fn a_craft_on_a_planned_way_does_not_turn_back_in_a_tight_gap() {
+    let mut stuck = Vec::new();
+    for profile in PROFILES {
+        let smooth = close_quarters(profile, 37.0);
+        let glides = gliding(&smooth);
+        for (content, small, turn, from, to) in [
+            (&smooth, ("fx_base", 200.0), (1.0, 0.0), (-40.0, 260.0), (300.0, -500.0)),
+            (&smooth, ("fx_base", 200.0), (1.0, 0.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&smooth, ("fx_base", 200.0), (0.0, 1.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&glides, ("fx_tower", 50.0), (0.0, 1.0), (100.0, 300.0), (-60.0, -600.0)),
+            (&glides, ("fx_post", 40.0), (0.0, 1.0), (150.0, 160.0), (-200.0, -700.0)),
+            (&glides, ("fx_base", 200.0), (1.0, 0.0), (-40.0, 260.0), (300.0, -500.0)),
+        ] {
+            let (ticks, left) = through_gap(Gap { content, small, spare: 18.0, turn, shut: None, walls: &[] }, from, to);
+            if ticks > 500 || left > 150.0 {
+                stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {from:?}: {left:.0} short after {ticks}"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+/// A craft too wide for a gap goes round it, and one before whose bow a station shuts the gap turns back.
+#[test]
+fn a_craft_that_cannot_pass_a_gap_finds_the_way_round() {
+    let mut stuck = Vec::new();
+    for profile in PROFILES {
+        let smooth = close_quarters(profile, 37.0);
+        for content in [&smooth, &gliding(&smooth)] {
+            for small in [("fx_tower", 50.0), ("fx_base", 200.0)] {
+                // On the slant the planner goes round the gap from the start.
+                for turn in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                    for (spare, shut) in [(-6.0, None), (18.0, Some(200.0)), (18.0, Some(80.0)), (18.0, Some(40.0))] {
+                        let (ticks, left) = through_gap(Gap { content, small, spare, turn, shut, walls: &[] }, (100.0, 300.0), (-60.0, -600.0));
+                        if left > 150.0 {
+                            stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {spare}, {shut:?}: {left:.0} short after {ticks}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+/// Out of a base whose only exit lies away from the goal, the planned way leads away from it at first.
+#[test]
+fn a_craft_leaves_a_base_through_a_tight_gap_away_from_its_goal() {
+    let mut stuck = Vec::new();
+    for profile in PROFILES {
+        let smooth = close_quarters(profile, 37.0);
+        let glides = gliding(&smooth);
+        for (content, small, spare, turn, from, to) in [
+            (&smooth, ("fx_tower", 50.0), 14.0, (-0.8192, -0.5736), (100.0, 300.0), (0.0, 1500.0)),
+            (&smooth, ("fx_tower", 50.0), 14.0, (-0.8192, -0.5736), (-120.0, 330.0), (1200.0, 100.0)),
+            (&glides, ("fx_tower", 50.0), 18.0, (0.0, 1.0), (30.0, 60.0), (-900.0, 1200.0)),
+            (&glides, ("fx_base", 200.0), 24.0, (-0.8192, -0.5736), (100.0, 300.0), (900.0, 1200.0)),
+        ] {
+            let mut walls = vec![(420.0, 380.0), (-430.0, 390.0), (210.0, 720.0), (-210.0, 720.0)];
+            // Beside a small station the wall goes on.
+            if small.1 < 100.0 {
+                walls.push((-357.0, 60.0));
+            }
+            let (ticks, left) = through_gap(Gap { content, small, spare, turn, shut: None, walls: &walls }, from, to);
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, {small:?}, {turn:?}, {from:?}: {left:.0} short after {ticks}"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+/// Where two stations overlap, the ways round the one on the leg can both press a craft into the other: it stood there
+/// until its order ended.
+#[test]
+fn a_craft_touching_one_of_two_overlapping_stations_gets_off_it() {
+    use sta_content::Profile::*;
+    let mut stuck = Vec::new();
+    for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
+        for (odf, from, to) in [("fx_tower", v(115, 20), v(-771, -136)), ("fx_post", v(-105, -19), v(781, 138))] {
+            let left = flies_among(close_quarters(profile, 37.0), &[(odf, 0, 0), (odf, 0, 16)], from, (0.0, 1.0), to);
+            if left > 150.0 {
+                stuck.push(format!("{profile:?}, {odf}: {left:.0} short"));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
 }

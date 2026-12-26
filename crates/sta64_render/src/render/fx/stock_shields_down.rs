@@ -73,7 +73,7 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, SimEvent, UnitView};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
+use super::stock_shield_hits::{GAIN, ShieldDrawing, database_radius, flipbook_rect};
 use super::stock_shots::{ShotParams, StockShotMaterial, StockShots, shield_tint_style};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
@@ -91,7 +91,7 @@ pub const FLEET_OPS_MODEL: &str = "shield_down";
 
 /// The default shields-down model of `profile`: [`FLEET_OPS_MODEL`] under a Fleet Operations hook, else [`MODEL`].
 pub fn default_model(profile: sta_content::Profile) -> &'static str {
-    if profile.has_fo_hook() { FLEET_OPS_MODEL } else { MODEL }
+    ShieldDrawing::of(profile).types()[1]
 }
 /// The craft key every Fleet Operations hook build reads for its own shields-down model; without it the craft keeps
 /// [`default_model`] (read from the hooks, static). Neither Armada I nor stock Armada II reads it.
@@ -100,9 +100,7 @@ const FLEET_OPS_DOWN_KEY: &str = "ShieldDown";
 /// The shields-down model a craft of `def` names under `profile`: its `ShieldDown` model in a profile with a Fleet
 /// Operations hook, `None` (the default, [`default_model`]) otherwise or without the key.
 pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Option<String> {
-    profile.has_fo_hook().then_some(())?;
-    let name = def.raw.quoted(FLEET_OPS_DOWN_KEY)?.trim();
-    (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
+    ShieldDrawing::of(profile).craft_model(def, FLEET_OPS_DOWN_KEY)
 }
 
 /// What one band of the model needs.
@@ -268,8 +266,8 @@ fn switched_off(systems: &[SystemView], id: EntityId) -> bool {
     systems.iter().any(|s| s.entity == id && !s.on[GENERATOR] && s.health[GENERATOR] > Fixed::ZERO)
 }
 
-/// Whether the craft is derelict: its crew is under one.
-fn derelict(unit: &UnitView) -> bool {
+/// Whether the craft is derelict: its crew is under one. A class without crew has a capacity of zero and is none.
+pub(crate) fn derelict(unit: &UnitView) -> bool {
     unit.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO)
 }
 

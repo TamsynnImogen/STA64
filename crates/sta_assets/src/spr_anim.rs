@@ -145,18 +145,36 @@ pub fn sprite_uv(t: &a2fmt::spr::SpriteTable, sprite: &a2fmt::spr::Sprite, time:
     [r[0] + off[0], r[1] + off[1], r[2], r[3]]
 }
 
-/// How a sprite is blended, from its `@tmaterial`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a sprite is blended, from its `@tmaterial`: one table for the sprites of models, particles and shots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SpriteBlend {
+    /// Adds the picture's whole colour; its alpha changes nothing.
     Add,
+    /// Cut out at half alpha.
     Cut,
+    /// Blended by the picture's alpha.
     Alpha,
+    /// Blended at a fixed half; the picture's alpha changes nothing.
+    Half,
+}
+
+impl SpriteBlend {
+    /// The alpha a blend draws every texel with, whatever the picture holds; `None` where the picture's own counts
+    /// (`additive` and `translucent` measured on Armada I, Armada II and the Roots engine).
+    pub fn fixed_alpha(self) -> Option<u8> {
+        match self {
+            SpriteBlend::Add => Some(255),
+            SpriteBlend::Half => Some(128),
+            SpriteBlend::Cut | SpriteBlend::Alpha => None,
+        }
+    }
 }
 
 pub fn sprite_blend(material: &str) -> SpriteBlend {
     match material.to_ascii_lowercase().as_str() {
         "additive" | "add_nomipf" | "" => SpriteBlend::Add,
         "alphathreshold" => SpriteBlend::Cut,
+        "translucent" => SpriteBlend::Half,
         _ => SpriteBlend::Alpha,
     }
 }

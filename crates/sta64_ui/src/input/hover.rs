@@ -49,6 +49,7 @@ pub fn track(
     pointer: Option<Res<HudPointer>>,
     link: Option<Res<SimLink>>,
     menu_scene: Option<Res<MenuSceneOpen>>,
+    state: Option<Res<State<crate::app::AppState>>>,
     feed: Option<Res<HudFeed>>,
     time: Option<Res<Time<Real>>>,
     units: Targetable,
@@ -58,9 +59,11 @@ pub fn track(
 ) {
     let aim = aim.and_then(|a| a.0);
     let over_hud = pointer.is_some_and(|p| p.0);
+    // Behind the briefing the match is there already, but the pointer is on the loading screen.
+    let covered = menu_scene.is_some() || state.is_some_and(|s| *s.get() == crate::app::AppState::Loading);
     let rule = feed.as_deref().is_some_and(|f| follows_original_pick(f.content.as_deref()));
     let next = if rule {
-        match (can_track(aim, over_hud, menu_scene.is_some(), link.as_deref(), feed.as_deref()), aim, link.as_deref(), feed.as_deref()) {
+        match (can_track(aim, over_hud, covered, link.as_deref(), feed.as_deref()), aim, link.as_deref(), feed.as_deref()) {
             (true, Some(aim), Some(link), Some(feed)) => {
                 let unit_px = canvas_unit(aim.size);
                 let picked = pick(&candidates(&aim, link, feed, &rule_units), aim.cursor, unit_px);
@@ -74,7 +77,7 @@ pub fn track(
         }
     } else {
         *sticky = Sticky::default();
-        resolve(aim, over_hud, menu_scene.is_some(), link.as_deref(), feed.as_deref(), &units)
+        resolve(aim, over_hud, covered, link.as_deref(), feed.as_deref(), &units)
     };
     if hovered.0 != next {
         hovered.0 = next;
@@ -90,7 +93,14 @@ fn eligible(link: &SimLink, feed: &HudFeed, id: EntityId) -> bool {
         && target_seen(&feed.view, Some(link.player()), id)
 }
 
-/// The eligible objects with their projected centre, bounding-sphere radius and container rectangle.
+/// The radius the original picks an object by: its class radius (read from the executable, static). `None` for an object
+/// whose class has no size of its own (a gas field), which keeps the size it is drawn at.
+fn class_radius(link: &SimLink, feed: &HudFeed, id: EntityId) -> Option<f32> {
+    let def = feed.content.as_deref()?.unit(link.curr().unit(id)?.def)?;
+    Some(def.class_radius().to_f32()).filter(|r| *r > 0.0)
+}
+
+/// The eligible objects with their projected centre, class radius and container rectangle.
 fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits) -> Vec<Candidate> {
     // The world direction of screen x, to turn a world radius into pixels at the object's depth.
     let right = aim.clip_from_world.row(0).truncate().normalize_or_zero();
@@ -111,11 +121,11 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         }
         let centre_world = gt.transform_point(strategic.map_or(Vec3::ZERO, |s| s.centre));
         let Some(centre) = aim.project(centre_world) else { continue };
-        // The bounding sphere and the model's box follow a strategic-view growth, as the drawn model does
+        // The class radius and the model's box follow a strategic-view growth, as the drawn model does
         // (INTERIM: whether the original's pick sees that growth is not traced).
         // The box is in the unit's frame, which carries the growth already.
         let model = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.0));
-        let radius = radius.0 * crate::render::units::drawn_scale(drawn);
+        let radius = class_radius(link, feed, id).unwrap_or(radius.0) * crate::render::units::drawn_scale(drawn);
         let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
@@ -261,6 +271,18 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<HoveredUnit>().0, Some(EntityId(1)));
         assert_eq!(app.world().resource::<Selection>().0, [EntityId(99)]);
+    }
+
+    #[test]
+    fn nothing_is_hovered_behind_the_loading_screen() {
+        use crate::app::AppState;
+        for (state, hovered) in [(AppState::Loading, None), (AppState::InGame, Some(EntityId(1)))] {
+            let mut app = fixture_app(visible_world(UnitFlags::SELECTABLE));
+            root(&mut app, 1, Vec3::new(0.0, 0.0, -100.0));
+            app.insert_resource(State::new(state)).insert_resource(aim(Vec2::ZERO, Vec3::ZERO, Dir3::NEG_Z));
+            app.update();
+            assert_eq!(app.world().resource::<HoveredUnit>().0, hovered, "{state:?}");
+        }
     }
 
     #[test]

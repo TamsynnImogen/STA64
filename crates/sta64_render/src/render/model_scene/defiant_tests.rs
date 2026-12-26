@@ -7,10 +7,6 @@ use bevy::image::CompressedImageFormats;
 
 #[test]
 fn classic_defiant_has_visible_opaque_hull_parts() {
-    if std::env::var("STA64_DEFIANT_TESTS").as_deref() != Ok("1") {
-        eprintln!("SKIP: set STA64_DEFIANT_TESTS=1 for the Classic Defiant fixture");
-        return;
-    }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let (install, mod_name) = (found.root_string(), found.mod_string());
     let vfs = sta_vfs::Vfs::mount_install(
@@ -19,7 +15,10 @@ fn classic_defiant_has_visible_opaque_hull_parts() {
     )
     .unwrap();
     let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "fdestroy".into());
-    let (path, format) = sta_assets::find_model(&vfs, &model_key).expect("requested model in selected install/mod");
+    let Some((path, format)) = sta_assets::find_model(&vfs, &model_key) else {
+        sta_testkit::skip(&format!("no {model_key} model in this install and mod"));
+        return;
+    };
     let model = sta_assets::load_model(&vfs, &path, format).unwrap();
     println!(
         "Fixture model: {path} {format:?} v{}; {} nodes",

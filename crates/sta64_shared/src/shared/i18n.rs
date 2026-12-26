@@ -240,11 +240,13 @@ mod tests {
 
     impl TempRoot {
         fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!("sta64_i18n_{}_{stamp}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("sta64_i18n_{}_{stamp}_{n}", std::process::id()));
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }

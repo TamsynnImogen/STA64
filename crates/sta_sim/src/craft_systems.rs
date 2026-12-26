@@ -26,11 +26,10 @@ use sta_core::{EntityId, Fixed};
 
 use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Subsystem, SystemField};
+use crate::system_holds::SYSTEMS;
 use crate::view::UnitFlags;
 use crate::world::{Entities, EntityKind, Fnv};
 use crate::Sim;
-
-const SYSTEMS: [Subsystem; 5] = [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
 
 /// One craft's script-written system fields; the default row is never stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -58,6 +57,11 @@ pub struct SystemRow {
 }
 
 impl CraftSystems {
+    /// The craft with a row, ascending.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.0.keys().copied()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -201,11 +205,7 @@ impl Sim {
         }
         for (id, row) in self.craft_systems.rows() {
             for n in (0..5).filter(|&n| row.returning & (1 << n) != 0 && row.permanent & (1 << n) == 0) {
-                let timed = match SYSTEMS[n] {
-                    Subsystem::Engines => self.specials.engines_held(id, self.clock),
-                    Subsystem::Shields => self.specials.shields_held(id, self.clock),
-                    sub => self.specials.a2_held(id, sub, self.clock),
-                };
+                let timed = self.system_holds().timed(id, SYSTEMS[n], self.clock);
                 let destroyed = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
                 let Some([now, max, full]) = self.system_points(id, n) else { continue };
                 let reached = max.min(full);
@@ -239,6 +239,13 @@ impl Sim {
         if self.system_switched_off(id, n) {
             self.craft_systems.edit(id, |r| r.returning |= 1 << n);
         }
+    }
+
+    /// Whether a yard or a repair ship has system `n` of `id` to mend: `damage` is above zero and the system does not
+    /// carry the permanent-disable flag. A running disable timer only makes them wait (read from the executable,
+    /// static).
+    pub(crate) fn system_needs_repair(&self, id: EntityId, n: usize, damage: i64) -> bool {
+        damage > 0 && !self.permanently_disabled(id, n)
     }
 
     /// Whether system `n` of `id` carries the permanent-disable flag. Every repair of the Armada
@@ -305,7 +312,7 @@ impl Sim {
     }
 
     /// Whether the class of `id` has no system `n` ([`sta_content::UnitDef::systems_absent`]).
-    fn system_absent(&self, id: EntityId, n: usize) -> bool {
+    pub(crate) fn system_absent(&self, id: EntityId, n: usize) -> bool {
         self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def)).is_some_and(|d| d.systems_absent & (1 << n) != 0)
     }
 

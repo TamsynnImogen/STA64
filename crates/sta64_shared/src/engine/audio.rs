@@ -23,6 +23,18 @@ pub struct PlaySound {
     pub bus: Bus,
     /// The object a positioned sound comes from and moves with; `None` for one that stays where it starts.
     pub source: Option<SoundSource>,
+    /// The hit that selected this cue, retained through voice admission for asset diagnostics.
+    pub impact: Option<ImpactCue>,
+}
+
+/// Identifiers from the hit event. Keeping keys here avoids copying definition names for every shot.
+#[derive(Debug, Clone, Copy)]
+pub struct ImpactCue {
+    pub shooter: sta_sim::EntityId,
+    pub target: sta_sim::EntityId,
+    pub weapon: sta_sim::ContentKey,
+    pub shield_damage: bool,
+    pub reason: &'static str,
 }
 
 /// What an entry of the events table shows beside its sound.

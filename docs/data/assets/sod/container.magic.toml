@@ -1,0 +1,7 @@
+feature = "sod.container.magic"
+what = "The two file signatures, both accepted alike"
+code = ["crates/a2fmt/src/sod.rs"]
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

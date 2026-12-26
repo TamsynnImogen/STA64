@@ -21,3 +21,8 @@ fn the_hooks_and_roots_change_the_strategic_planner() {
     assert_eq!(games(has_the_hooks_planner_changes), [Fo4, FleetOps4, Fo3]);
     assert_eq!(games(|p| Tuning::of(p) == Tuning::Roots), [Fo4]);
 }
+
+#[test]
+fn the_armada_two_family_flags_the_computers_special_forces() {
+    assert_eq!(games(flags_its_special_forces), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+}

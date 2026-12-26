@@ -1,0 +1,8 @@
+feature = "sprite.table.include"
+what = "`@include` reads another table with settings of its own"
+code = ["crates/a2fmt/src/spr.rs"]
+
+[support]
+status = "partial"
+note = "The table is read, but its settings carry over in both directions, so sprites can get the wrong blend or transparent colour."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

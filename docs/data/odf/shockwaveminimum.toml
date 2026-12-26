@@ -7,5 +7,5 @@ purpose = "Smallest exploding object that makes a shockwave ring"
 
 [support]
 status = "yes"
-note = "The smallest exploding object that makes a ring; absent: zero (read from the executable, static)."
+note = "The smallest exploding object that makes a ring, by its class radius (`shieldPad` included) in the Armada II family; absent: zero (read from the executable, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

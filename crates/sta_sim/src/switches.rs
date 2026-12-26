@@ -255,6 +255,13 @@ impl Sim {
         })
     }
 
+    /// A computer player takes its craft `id` out of its planner ([`crate::command::CommandKind::Reserve`]).
+    pub(crate) fn reserve_craft(&mut self, seat: sta_core::PlayerId, id: EntityId) -> bool {
+        self.ai_seats.contains(&seat)
+            && self.units.get(id).is_some_and(|u| u.owner == seat)
+            && self.craft_switch(id, |_| false, |s| s.special_forces = true)
+    }
+
     /// A switch of a craft, and of a station where `station` says so.
     fn craft_switch(&mut self, id: EntityId, station: impl FnOnce(StationSwitches) -> bool, f: impl FnOnce(&mut Switches)) -> bool {
         let station = self.content.as_deref().is_some_and(|db| station(StationSwitches::of(db.profile())));

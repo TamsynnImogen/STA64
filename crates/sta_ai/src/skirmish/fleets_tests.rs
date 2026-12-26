@@ -364,11 +364,41 @@ fn a_siege_fleet_rallies_out_takes_out_the_nearest_stations_and_spots_what_it_ca
     fleet_step(&mut ai, &db, 4 * AI_STEP_TICKS, &units, &[]);
     let mut v = view(&db, 5 * AI_STEP_TICKS, &units);
     v.visibility = vec![(ME, vec![EntityId(1), EntityId(2), EntityId(3)])];
+    v.sight = Some(Default::default());
     let mut out = Vec::new();
     ai.run_fleets(&v, &mut out);
     let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
     assert!(orders.iter().any(|o| matches!(o, Order::Move { units, .. } if units == &vec![EntityId(3)])), "the non-combat ship spots: {orders:?}");
     assert!(orders.iter().any(|o| matches!(o, Order::Attack { units, target } if units == &vec![EntityId(1)] && *target == EntityId(7))), "{orders:?}");
+}
+
+/// A large station can be seen by its edge while the ground under its middle, which artillery fires at, is not in sight.
+#[test]
+fn a_siege_fleet_that_sees_only_the_edge_of_its_target_sends_a_spotter() {
+    use sta_sim::sensors::{SightDisc, SightMap};
+    for (range, spots) in [(300, true), (600, false)] {
+        let db = content(Profile::Sta2Classic);
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1, 3], at(2000, 0));
+        let x = 2000 - SIEGE_RALLY_DISTANCE;
+        let units = [(1, ME, "fx_cruiser", at(x, 0)), (3, ME, "fx_miner", at(x, 200)), (8, FOE, "fx_station", at(900, 0))];
+        let mut moved = false;
+        for step in 0..4 {
+            let mut v = view(&db, step * AI_STEP_TICKS, &units);
+            // The station itself is seen all along; the disc ends 400 short of its middle, or covers it.
+            v.visibility = vec![(ME, vec![EntityId(1), EntityId(3), EntityId(8)])];
+            v.sight = Some(SightMap {
+                own: vec![(ME, vec![SightDisc { x: Fixed::from_int(400), z: Fixed::ZERO, range: Fixed::from_int(range) }])],
+                shares: vec![(ME, vec![ME])], ..Default::default()
+            });
+            let mut out = Vec::new();
+            ai.run_fleets(&v, &mut out);
+            if stage(&ai) == Stage::Breach {
+                moved |= out.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::Move { units, .. }) if units == &vec![EntityId(3)]));
+            }
+        }
+        assert_eq!(moved, spots, "sight of {range}");
+    }
 }
 
 #[test]
@@ -591,30 +621,52 @@ fn roots_sieges_rally_shorter_and_closer_and_recheck_their_list_more_often() {
     }
 }
 
+/// A mission's special-forces ship leaves its fleet. A strike force's ships are special forces themselves: they stay
+/// and get its orders.
 #[test]
-fn a_ship_a_mission_flags_special_forces_leaves_its_fleet_and_strike_force() {
+fn a_special_forces_ship_leaves_its_fleet_but_not_its_strike_force() {
     let db = content(Profile::Sta2Classic);
-    let mut ai = controller(&db, "", false);
-    let dest = at(1000, 0);
-    {
-        let fleets = ai.fleets.as_mut().unwrap();
-        let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], true);
-        fleets.fleets[i].dest = Some(dest);
-        fleets.strike_members.extend([EntityId(1), EntityId(2)]);
-    }
-    let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
-    let mut v = view(&db, 0, &units);
-    v.attrs.special_forces = vec![EntityId(2)];
-    let mut out = Vec::new();
-    ai.run_fleets(&v, &mut out);
-    for c in &out {
-        if let CommandKind::Order(o) = &c.kind {
-            assert!(!mentions(o, EntityId(2)), "no fleet order for a flagged ship: {o:?}");
+    for strike in [false, true] {
+        let mut ai = controller(&db, "", false);
+        {
+            let fleets = ai.fleets.as_mut().unwrap();
+            let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], strike);
+            fleets.fleets[i].dest = Some(at(1000, 0));
+            // Its wait at the rally is over at the clock below: it sets off.
+            fleets.fleets[i].stage = Stage::Rally;
+            if strike {
+                fleets.strike_members.extend([EntityId(1), EntityId(2)]);
+            }
         }
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        let mut v = view(&db, (ATTACK_RALLY_WAIT / AI_STEP_TICKS + 1) * AI_STEP_TICKS, &units);
+        v.attrs.special_forces = vec![EntityId(2)];
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let ordered = |id| out.iter().any(|c| matches!(&c.kind, CommandKind::Order(o) if mentions(o, id)));
+        assert!(ordered(EntityId(1)), "strike force: {strike}");
+        assert_eq!(ordered(EntityId(2)), strike, "strike force: {strike}");
+        let fleets = ai.fleets().unwrap();
+        let expected = if strike { vec![EntityId(1), EntityId(2)] } else { vec![EntityId(1)] };
+        assert_eq!(fleets.fleets()[0].ships, expected);
+        assert_eq!(fleets.in_strike_force(EntityId(2)), strike);
+        assert_eq!(ai.reserved_ship_counts(EntityId(2)), strike, "strike-force ships stay in the build totals");
     }
-    let fleets = ai.fleets().unwrap();
-    assert_eq!(fleets.fleets()[0].ships, vec![EntityId(1)]);
-    assert!(fleets.in_strike_force(EntityId(1)) && !fleets.in_strike_force(EntityId(2)));
+}
+
+/// The craft that joins a strike force is reserved, once.
+#[test]
+fn a_craft_that_joins_a_strike_force_is_reserved() {
+    let db = content(Profile::Sta2Classic);
+    for ratio in ["1.0", "0"] {
+        let mut ai = controller(&db, &format!("double fleetAIRatio = {ratio};\n"), true);
+        let v = view(&db, 0, &[(1, ME, "fx_frigate", at(-3000, -3000)), (2, ME, "fx_station", at(-3000, -3000))]);
+        let mut out = Vec::new();
+        ai.first_finished(&v, EntityId(1), &mut out);
+        ai.first_finished(&v, EntityId(2), &mut out);
+        let reserved: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Reserve(id) => Some(id), _ => None }).collect();
+        assert_eq!(reserved, if ratio == "0" { vec![] } else { vec![EntityId(1)] });
+    }
 }
 
 /// A damaged ship of an explore fleet that the sim sends to repair reaches the yard and is

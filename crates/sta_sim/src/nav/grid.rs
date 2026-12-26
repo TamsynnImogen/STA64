@@ -178,6 +178,9 @@ fn shape_extent(shape: &Shape, grow: Fixed) -> (i64, i64, i64, i64) {
     }
 }
 
+/// Points of a leg out of a solid that [`Spec::leg_leads_out`] looks at; a leg is a few cells long.
+const LEG_POINTS: i32 = 8;
+
 /// A block of cells: the first and last column, then the first and last row; none where a last
 /// one is below its first.
 type Cells = (i64, i64, i64, i64);
@@ -270,17 +273,39 @@ impl Spec {
         })
     }
 
+    /// The body less a slack, for a craft that merely touches a solid.
+    fn touching(&self) -> Fixed {
+        (self.body - Fixed::from_int(2)).max(Fixed::ZERO)
+    }
+
     /// Whether a craft at `a` gets to `b` in a straight line without pressing into a solid:
     /// the body alone counts, less a slack for one that touches the solid it stands at.
     fn leg_passes(&self, a: Vec3, b: Vec3) -> bool {
         use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
-        let body = (self.body - Fixed::from_int(2)).max(Fixed::ZERO);
+        let body = self.touching();
         let (lo_x, hi_x) = (a.x.to_bits().min(b.x.to_bits()), a.x.to_bits().max(b.x.to_bits()));
         let (lo_z, hi_z) = (a.z.to_bits().min(b.z.to_bits()), a.z.to_bits().max(b.z.to_bits()));
         self.solids.iter().all(|s| {
             // The exact test is for the few solids next to the leg.
             let (x0, z0, x1, z1) = shape_extent(s, self.reach(s));
             hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1 || !keeps_clear(a, s, body) || leg_keeps_clear(a, b, s, body)
+        })
+    }
+
+    /// Whether the leg `a` to `b` leads a craft that overlaps solids at `a` no further into any of them, by a unit at
+    /// most: [`Spec::leg_passes`] does not count those.
+    fn leg_leads_out(&self, a: Vec3, b: Vec3) -> bool {
+        self.solids.iter().all(|s| {
+            // Points along the leg, not the start alone: the region round a shield outline is not quite convex.
+            let depth = |t: i32| {
+                let on = |a: Fixed, b: Fixed| a + (b - a) * Fixed::from_int(t) / Fixed::from_int(LEG_POINTS);
+                let (x, z) = crate::spatial::push_from_shape(Vec3 { x: on(a.x, b.x), y: a.y, z: on(a.z, b.z) }, self.body, s);
+                (x * x + z * z).sqrt()
+            };
+            crate::boundary::contact::keeps_clear(a, s, self.touching()) || {
+                let start = depth(0) + Fixed::ONE;
+                (1..=LEG_POINTS).all(|t| depth(t) <= start)
+            }
         })
     }
 
@@ -318,6 +343,13 @@ impl Spec {
             .div_euclid(self.cell)
             .min(n as i64 - 1);
         (a, b)
+    }
+
+    /// No open cell costs less: every cost is one of these, or the dearest of several.
+    fn cheapest(&self) -> u32 {
+        let outside = self.area.map(|a| a.outside);
+        let hazards = self.hazards.iter().map(|h| h.cost);
+        outside.into_iter().chain(hazards).filter(|&c| c != BLOCKED).fold(self.default_cost, u32::min)
     }
 
     /// What each cell costs before the solids block theirs: open space, off the map and in the
@@ -509,7 +541,7 @@ impl Grid {
     }
 
     /// Whether `other` answers every query exactly as `self` does: the same frame
-    /// and cell costs. Nothing reads the solids or hazards once the costs are
+    /// and cell costs. Nothing reads this grid's solids or hazards once the costs are
     /// built (components, sizes and fields follow from the costs), so two grids
     /// that match here are interchangeable, whatever shapes made them.
     pub(crate) fn same_cells(&self, other: &Grid) -> bool {
@@ -545,6 +577,11 @@ impl Grid {
     /// Cells in component `c`.
     pub(crate) fn size(&self, c: u32) -> u32 {
         self.sizes[c as usize]
+    }
+
+    /// Whether no region has more cells than `c`.
+    pub(crate) fn is_largest(&self, c: u32) -> bool {
+        self.sizes.iter().all(|&size| size <= self.size(c))
     }
 
     /// The cost of entering `k`: a blocked cell (only ever a search's own
@@ -645,13 +682,33 @@ impl Grid {
 
     /// The passable cell nearest `p`: its own, else the nearest within three
     /// cells (distance to `p`, then index), one the craft gets to without pressing
-    /// into a solid it stands at before any other. `None`: walled in.
-    pub(crate) fn entry(&self, p: Vec3) -> Option<u32> {
-        let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
-        let own = self.index((ci, cj));
+    /// into a solid it stands at before any other. `None`: walled in. `spec` is the spec
+    /// asked for: a cached grid may hold where creeping solids were.
+    pub(crate) fn entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
+        let own = self.cell_of(p);
         if self.passable(own) {
             return Some(own);
         }
+        let near = self.near(p);
+        let open = near.iter().find(|&&(_, k)| spec.leg_passes(p, self.centre(k, p.y)));
+        open.or(near.first()).map(|&(_, k)| k)
+    }
+
+    /// The free cell a craft at `p` gets out to, `None` when it hangs between solids: [`Grid::entry`] without its last
+    /// resort, and by a leg that leads no further into a solid the craft overlaps. Only for that question: a craft that
+    /// merely touches both sides of a gap plans from [`Grid::entry`].
+    pub(crate) fn open_entry(&self, spec: &Spec, p: Vec3) -> Option<u32> {
+        let own = self.cell_of(p);
+        if self.passable(own) {
+            return Some(own);
+        }
+        let out = |c: Vec3| spec.leg_passes(p, c) && spec.leg_leads_out(p, c);
+        self.near(p).into_iter().map(|(_, k)| k).find(|&k| out(self.centre(k, p.y)))
+    }
+
+    /// The passable cells within three cells of `p`, nearest first, then by index.
+    fn near(&self, p: Vec3) -> Vec<(i128, u32)> {
+        let (ci, cj) = self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits());
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
         let mut near: Vec<(i128, u32)> = Vec::new();
         for j in (cj - 3).max(0)..=(cj + 3).min(h - 1) {
@@ -667,8 +724,7 @@ impl Grid {
             }
         }
         near.sort_unstable();
-        let open = near.iter().find(|&&(_, k)| self.spec.leg_passes(p, self.centre(k, p.y)));
-        open.or(near.first()).map(|&(_, k)| k)
+        near
     }
 
     /// The cell of `component` nearest `t`: distance in half cells, then
@@ -731,28 +787,28 @@ impl Grid {
             .map(|(_, k)| k)
     }
 
-    /// Cost-to-go to `goal` (Dijkstra from the goal), not yet searched: [`Field::settle`]
-    /// searches as far as a cell needs. The goal itself may be blocked; nothing else
+    /// Cost-to-go to `goal`, not yet searched: [`Field::settle`] searches from the goal as far as
+    /// a cell needs, towards that cell first (A*). The goal itself may be blocked; nothing else
     /// blocked is entered.
     pub(crate) fn field(&self, goal: u32) -> Field {
-        let mut dist = vec![FAR; self.len()];
+        let mut dist = Costs(vec![0; self.len()]);
+        dist.set(goal, 0);
         let mut heap = RadixHeap::default();
-        dist[goal as usize] = 0;
         heap.push(0, goal);
-        Field { goal, dist, heap, done: false }
+        Field { goal, start: goal, cheapest: u64::from(self.spec.cheapest()), dist, heap, done: false }
     }
 
     /// One search step: settle the next cell of `field` and relax its moves. False when the
     /// search is over (every cell the goal reaches has its least cost).
     fn search_step(&self, field: &mut Field) -> bool {
-        let Field { dist, heap, .. } = field;
         let w = self.spec.width;
         let h = self.spec.height;
         loop {
-            let Some((cost, n)) = heap.pop() else { return false };
-            if cost > dist[n as usize] {
+            let Some((key, n)) = field.heap.pop() else { return false };
+            if key > field.key(self, n) {
                 continue;
             }
+            let cost = field.dist.get(n);
             let enter = self.enter(n);
             let (i, j) = (n % w, n / w);
             let open = |a: u32, b: u32| self.passable(b * w + a);
@@ -778,9 +834,9 @@ impl Grid {
                 }
                 let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
                 let nd = cost.saturating_add(step * enter).min(FAR - 1);
-                if nd < dist[m as usize] {
-                    dist[m as usize] = nd;
-                    heap.push(nd, m);
+                if nd < field.dist.get(m) {
+                    field.dist.set(m, nd);
+                    field.heap.push(field.key(self, m), m);
                 }
             }
             return true;
@@ -790,13 +846,13 @@ impl Grid {
     /// The next cell from `k` toward the field's goal: the move with the
     /// least step plus remaining cost, first in move order on a tie.
     pub(crate) fn descend(&self, field: &Field, k: u32) -> Option<u32> {
-        debug_assert!(field.settled(k));
-        if k == field.goal || field.dist[k as usize] == FAR {
+        debug_assert!(field.settled(self, k));
+        if k == field.goal || field.dist.get(k) == FAR {
             return None;
         }
         let mut best: Option<(u64, u32)> = None;
         for (m, w) in self.moves(k) {
-            let rest = field.dist[m as usize];
+            let rest = field.dist.get(m);
             if rest == FAR || (m != field.goal && !self.passable(m)) {
                 continue;
             }
@@ -1052,21 +1108,48 @@ impl AlongSteps {
     }
 }
 
+/// The cost found for every cell, [`FAR`] where none is. Kept inverted, so that a new table is
+/// all zeros: the system hands those out unwritten, and a cell never reached costs nothing.
+#[derive(Debug, Clone)]
+struct Costs(Vec<u64>);
+
+impl Costs {
+    fn get(&self, k: u32) -> u64 {
+        !self.0[k as usize]
+    }
+
+    fn set(&mut self, k: u32, cost: u64) {
+        self.0[k as usize] = !cost;
+    }
+}
+
 /// Cost-to-go to one goal cell, searched as far as the cells asked about need.
 ///
-/// The search pops cells in order of cost, so once every key left in its queue is at least a
-/// cell's cost, that cost is final: the cell is settled. Everything read of a field is read at
-/// settled cells, after [`Field::settle`]: their costs, and, by [`Grid::descend`], their
-/// neighbours'. A neighbour not yet settled costs at least the least key left, so with its step
-/// (at least 10) it comes to more than the settled cell's own cost, which is what the best move
-/// comes to: it is neither the best move nor tied with it, as in the full field. The least costs
-/// do not depend on the order equal keys leave the queue in, so a field searched in parts holds
-/// what the full search gives at every cell read.
+/// A cell's key is its cost plus the least that could still lie between it and `start`, the cell
+/// asked for: open ground at the grid's cheapest cost. A move adds at least as much cost as it
+/// takes off that rest, so keys never fall along a path and cells leave the queue in order of
+/// their keys. Once the last key popped is above a cell's key, the cell's cost is final: the cell
+/// is settled.
+///
+/// Another cell asked for turns the search towards it: the queue is keyed anew. The cells popped
+/// so far keep their final costs and the queue still holds every cell next to them, so the search
+/// goes on from there and no cell is searched twice.
+///
+/// Everything read of a field is read on the way from the cell asked for last, after
+/// [`Field::settle`]: costs, and, by [`Grid::descend`], the neighbours'. A neighbour that the best
+/// move leads to, or one tied with it, has no higher key than the cell itself, so it is settled
+/// too. Any other neighbour holds at least its final cost and comes out dearer, as in the full
+/// field. The least costs do not depend on the order cells leave the queue in, so the way is that
+/// of the full search, whatever was asked for before.
 #[derive(Debug, Clone)]
 pub(crate) struct Field {
     pub goal: u32,
+    /// The cell the search heads for.
+    start: u32,
+    /// No open cell costs less to enter ([`Spec::cheapest`]).
+    cheapest: u64,
     /// Final at settled cells; at least the final cost elsewhere.
-    dist: Vec<u64>,
+    dist: Costs,
     heap: RadixHeap,
     /// The search is over: every cost is final.
     done: bool,
@@ -1075,32 +1158,52 @@ pub(crate) struct Field {
 impl Field {
     /// Search until `k`'s cost is final (or the search is over: `k` is unreachable).
     pub(crate) fn settle(&mut self, grid: &Grid, k: u32) {
-        while !self.settled(k) {
+        if !self.settled(grid, k) {
+            self.head_for(grid, k);
+        }
+        while !self.settled(grid, k) {
             if !grid.search_step(self) {
                 self.done = true;
             }
         }
     }
 
-    /// Whether `k`'s cost is final, and so is every cell's that costs no more.
-    pub(crate) fn settled(&self, k: u32) -> bool {
+    /// Turn the search towards `k`: every cell in the queue gets its key for `k`.
+    fn head_for(&mut self, grid: &Grid, k: u32) {
+        let old = std::mem::take(&mut self.heap);
+        let live: Vec<u32> = old.buckets.iter().flatten().filter(|&&(key, n)| key == self.key(grid, n)).map(|&(_, n)| n).collect();
+        self.start = k;
+        for n in live {
+            self.heap.push(self.key(grid, n), n);
+        }
+    }
+
+    /// Whether `k`'s cost is final, and so is that of every cell with no higher key.
+    pub(crate) fn settled(&self, grid: &Grid, k: u32) -> bool {
         // Every key left in the queue is at least the last one popped.
-        self.done || self.dist[k as usize] <= self.heap.last
+        self.done || self.key(grid, k) < self.heap.last
     }
 
+    /// The place of `k` in the search, by the cost found so far.
+    fn key(&self, grid: &Grid, k: u32) -> u64 {
+        let (a, b) = (grid.coords(k), grid.coords(self.start));
+        let (di, dj) = ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs());
+        let steps = DIAGONAL * di.min(dj) + ORTHOGONAL * di.abs_diff(dj);
+        self.dist.get(k).saturating_add(steps * self.cheapest)
+    }
+
+    /// Whether the goal can be reached from `k`, a settled cell.
     pub(crate) fn reaches(&self, k: u32) -> bool {
-        debug_assert!(self.settled(k));
-        self.dist[k as usize] != FAR
+        self.dist.get(k) != FAR
     }
 
-    /// The cost to go from `k`.
+    /// The cost to go from `k`, a settled cell.
     pub(crate) fn dist(&self, k: u32) -> u64 {
-        debug_assert!(self.settled(k));
-        self.dist[k as usize]
+        self.dist.get(k)
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.dist.len()
+        self.dist.0.len()
     }
 }
 
@@ -1224,7 +1327,7 @@ mod search_tests {
                 _ => 100,
             })
             .collect();
-        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
+        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 1, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
         let mut g = Grid { spec, open: cost.clone().into(), cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new(), openings: Vec::new(), opening_at: Vec::new() };
         g.label();
         g
@@ -1285,8 +1388,77 @@ mod search_tests {
                 for k in 0..g.len() as u32 {
                     field.settle(&g, k);
                 }
-                assert_eq!(field.dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
+                assert_eq!(field.dist.0, inverted(&reference_field(&g, goal)), "seed {seed}, goal {goal}");
             }
+        }
+    }
+
+    fn inverted(costs: &[u64]) -> Vec<u64> {
+        costs.iter().map(|c| !c).collect()
+    }
+
+    /// A quarter of the cells blocked, the rest at one of `costs`.
+    fn plain_grid(w: u32, h: u32, seed: u64, costs: &[u32]) -> Grid {
+        let mut g = grid(w, h, seed);
+        let mut s = seed;
+        for c in &mut g.cost {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let r = (s >> 33) as usize;
+            *c = if r.is_multiple_of(4) { BLOCKED } else { costs[r / 4 % costs.len()] };
+        }
+        g.spec.default_cost = *costs.iter().min().expect("a cost");
+        g.open = g.cost.clone().into();
+        g.component.fill(NO_COMPONENT);
+        g.sizes.clear();
+        g.label();
+        g
+    }
+
+    /// The way from a cell and every cost on it are those of the full search, whichever cells the
+    /// field was searched towards before.
+    #[test]
+    fn a_field_searched_towards_a_cell_gives_the_way_of_the_full_search() {
+        for seed in 0..60 {
+            let g = match seed % 3 {
+                0 => grid(41, 33, 500 + seed),
+                1 => plain_grid(41, 33, 500 + seed, &[100]),
+                _ => plain_grid(41, 33, 500 + seed, &[100, 700]),
+            };
+            let n = g.len() as u32;
+            for goal in [0, 7, n / 2, n - 1] {
+                let mut full = g.field(goal);
+                full.dist = Costs(inverted(&reference_field(&g, goal)));
+                full.done = true;
+                let mut field = g.field(goal);
+                for start in [n / 3, n - 5, 40, n / 2 + 9, n / 3 + 1] {
+                    field.settle(&g, start);
+                    assert_eq!(field.reaches(start), full.reaches(start));
+                    let mut k = start;
+                    while let Some(m) = g.descend(&full, k) {
+                        assert_eq!((g.descend(&field, k), field.dist(k)), (Some(m), full.dist(k)), "seed {seed}, goal {goal}, start {start}, at {k}");
+                        k = m;
+                    }
+                }
+            }
+        }
+    }
+
+    /// With obstacles about, the search stays near the way, also when a second cell is asked for
+    /// on the other side of the goal.
+    #[test]
+    fn a_search_stays_near_the_ways_asked_for() {
+        let mut g = grid(100, 100, 1);
+        g.cost.fill(100);
+        g.spec.default_cost = 100;
+        for k in (0..g.len()).step_by(37) {
+            g.cost[k] = BLOCKED;
+        }
+        let at = |i, j| g.index((i, j));
+        let mut field = g.field(at(50, 50));
+        for (start, most) in [(at(90, 50), 12), (at(10, 50), 6)] {
+            field.settle(&g, start);
+            let reached = field.dist.0.iter().filter(|d| **d != 0).count();
+            assert!(reached < g.len() / most, "{reached} of {} cells", g.len());
         }
     }
 
@@ -1397,7 +1569,7 @@ mod build_tests {
             (state >> 33) as i32 % n
         };
         let f = Fixed::from_int;
-        let (mut followed, mut differ) = (0, 0);
+        let (mut followed, mut differ, mut thinned) = (0, 0, 0);
         for round in 0..40 {
             let mut grids = vec![Grid::build(spec(12 + round, 5 + round as i32, 300))];
             for step in 0..8 {
@@ -1428,12 +1600,20 @@ mod build_tests {
                 let new = Grid::build(spec.clone());
                 assert_eq!(grid.cost, new.cost, "round {round}, step {step}");
                 assert_eq!((&grid.component, &grid.sizes), (&new.component, &new.sizes), "round {round}, step {step}");
+                // The same place without some of its solids, as a craft that flies over stations plans, and back.
+                let mut fewer = spec.clone();
+                let mut n = step;
+                fewer.solids.retain(|_| { n += 1; n % 9 != 0 });
+                let (without, alone) = (Grid::build_beside(fewer.clone(), [&grid]), Grid::build(fewer.clone()));
+                assert_eq!((&without.cost, &without.component), (&alone.cost, &alone.component), "round {round}, step {step}");
+                assert_eq!(Grid::build_beside(spec.clone(), [&without]).cost, new.cost, "round {round}, step {step}");
+                thinned += usize::from(fewer.solids.len() < spec.solids.len() && grid.costs_with(&fewer).is_some());
                 followed += usize::from(grids.iter().any(|g| g.costs_with(&spec).is_some()));
                 differ += usize::from(!grids[grids.len() - 1].same_cells(&grid));
                 grids.push(grid);
             }
         }
-        assert!(followed > 200 && differ > 100, "{followed} of 320 followed, {differ} differ");
+        assert!(followed > 200 && differ > 100 && thinned > 100, "{followed} of 320 followed, {differ} differ, {thinned} with fewer solids");
     }
 
     /// A grid built beside others is the one built alone, and shares their open costs only when

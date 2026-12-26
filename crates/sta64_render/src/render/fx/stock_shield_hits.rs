@@ -86,18 +86,29 @@
 //!   the add or subtract type themselves, the cloak rule, a beam's refresh outside stock Armada II. A cap is drawn
 //!   only while its target is visible.
 
+mod cap;
+mod models;
+mod rules;
+
 use std::collections::{BTreeSet, HashMap};
 
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use sta_assets::model::{Model, NodeKind};
-use sta_assets::spr_anim;
-use sta_content::{A1SpecialKind, ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::{A1SpecialKind, ContentDb, Profile, WeaponDef};
 use sta_sim::command::Target;
 use sta_sim::specials::StatusKind;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
+use self::cap::*;
+use self::models::*;
+pub(super) use self::rules::ShieldDrawing;
+pub use self::cap::{
+    CapGeometry, DEFAULT_DURATION, GAIN, POLE, cap_colour, cap_frame, cap_life_ticks, cap_live, cap_scale, database_radius, dir_toward,
+    flipbook_rect, shield_collision_scale, shield_draw_scale, shield_shell_scale,
+};
+#[cfg(test)]
+pub use self::cap::cap_geometry;
+pub use self::models::{DEFAULT_MODEL, shield_type};
+pub(super) use self::models::special_type_model;
 use super::impacts::facing_dir;
 use super::shield_sectors::Sector;
 use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, shield_tint_style, update_shots};
@@ -108,203 +119,6 @@ use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
-/// The shield-hit model STA64 looks up when an ordnance names no other type (no data key names this one; read from
-/// the executable, static). A mod's mounted files may replace it.
-pub const DEFAULT_MODEL: &str = "xshldx01";
-const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritical"];
-
-/// Every FO hook build picks a craft's `ShieldHit` / `ShieldHitCritical` model by the shield level
-/// (read from the hooks, static); the default cap stays per game.
-fn reads_cap_keys(profile: Profile) -> bool {
-    profile.has_fo_hook()
-}
-
-/// The plain hit's model: the first entry of the game's type list ([`shield_types`]).
-fn default_cap_model(profile: Profile) -> &'static str {
-    shield_types(profile)[0]
-}
-
-/// Whether a cap's flipbook counts from its own hit instead of from the game clock: every Fleet Operations hook (FO 3.x,
-/// FO 4, Roots) starts the animation of each shield effect it makes, which the stock engines do not (read from the hooks
-/// and the executable, static; the shared clock of Armada II measured).
-fn flipbook_starts_at_hit(profile: Profile) -> bool {
-    profile.has_fo_hook()
-}
-
-/// The model `def` names with `key`, read as the engines read a string: the text between the first two quotes.
-fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
-    let name = def.raw.quoted(key)?.trim();
-    (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
-}
-
-/// The engine's shield-effect types after the plain hit (index 0, [`DEFAULT_MODEL`]), by their stock model names
-/// (lookup names: an ordnance's `shieldGeometryName` picks a type by name; read from the executables, static).
-/// Armada I knows every type but the last, the Armada II family all eight.
-const SHIELD_TYPES: [&str; 8] = [
-    DEFAULT_MODEL,
-    super::stock_shields_down::MODEL,
-    "wshldadd",
-    "wshldsub",
-    "wcorbrfr",
-    "wshldrmd",
-    "wmanhiem",
-    "WEclairlink1",
-];
-
-/// The same list under every Fleet Operations hook (FO 3.x, FO 4, Roots): the hooks rename the first four types in
-/// the engine's table, so these names pick them and load their models, and the stock names of those four are no
-/// longer types (read from the hooks, static).
-const FLEET_OPS_SHIELD_TYPES: [&str; 8] = [
-    "shield_hit",
-    super::stock_shields_down::FLEET_OPS_MODEL,
-    "shield_add",
-    "shield_sub",
-    "wcorbrfr",
-    "wshldrmd",
-    "wmanhiem",
-    "WEclairlink1",
-];
-
-/// The game's shield-effect types by name: Armada I every stock type but the last, stock Armada II and Native the
-/// stock eight, the Fleet Operations hooks their renamed list (read from the executables and hooks, static).
-fn shield_types(profile: Profile) -> &'static [&'static str] {
-    match profile {
-        Profile::Sta1Classic => &SHIELD_TYPES[..SHIELD_TYPES.len() - 1],
-        _ if profile.has_fo_hook() => &FLEET_OPS_SHIELD_TYPES,
-        _ => &SHIELD_TYPES,
-    }
-}
-
-/// The craft key each type after the plain hit takes its model from under a Fleet Operations hook (read from the
-/// hooks, static); the plain hit's are [`FLEET_OPS_HIT_KEYS`].
-const FLEET_OPS_TYPE_KEYS: [&str; 7] = ["ShieldDown", "ShieldAdd", "ShieldSub", "ShieldSpecial1", "ShieldSpecial2", "ShieldSpecial3", "ShieldSpecial4"];
-
-/// The shield-effect type an ordnance's hits draw: the index of its `shieldGeometryName` in the game's type list
-/// ([`shield_types`]), 0 (the plain hit) without the key, `None` for a name not in the list. Armada I and the Armada II
-/// family compare the name without regard to letter case (read from the executables, static); Native compares it
-/// exactly.
-pub fn shield_type(profile: Profile, def: &WeaponDef) -> Option<usize> {
-    let legacy = profile.is_original_game();
-    let same = |t: &str, name: &str| if legacy { t.eq_ignore_ascii_case(name) } else { t == name };
-    match def.look.shield_geometry.as_deref() {
-        None => Some(0),
-        Some(name) => shield_types(profile).iter().position(|t| same(t, name)),
-    }
-}
-
-/// Whether a name not in the type list draws the target craft's `ShieldDown` model: Roots' hook takes that key for such
-/// a type (read from the hooks, static). Elsewhere, and on a craft without the key, the original reads outside its
-/// type table (expected to fail, a bench question); STA64 draws the plain hit there instead, a deliberate deviation.
-fn unknown_type_draws_shield_down(profile: Profile) -> bool {
-    profile == Profile::Fo4
-}
-
-/// The model of a hit of shield-effect type `ty` on a craft of `def` (`None`: the default cap): the plain hit's per
-/// [`impact_model`]; another type's the craft's key for it under a Fleet Operations hook, else the type's stock model.
-/// A name not in the list ([`shield_type`] `None`) draws per [`unknown_type_draws_shield_down`].
-fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32, ty: Option<usize>) -> Option<String> {
-    let Some(ty) = ty else {
-        let down = unknown_type_draws_shield_down(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[0]))).flatten();
-        return down.or_else(|| impact_model(profile, def, fraction));
-    };
-    if ty == 0 {
-        return impact_model(profile, def, fraction);
-    }
-    let own = reads_cap_keys(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[ty - 1]))).flatten();
-    Some(own.unwrap_or_else(|| shield_types(profile)[ty].to_ascii_lowercase()))
-}
-
-/// The model of shield-effect type `ty` (after the plain hit) on a craft of `def` as a special's bubble draws it
-/// (`stock_bubbles.rs`): under a Fleet Operations hook the craft's own key for the type, else the type's stock model, as
-/// an ordnance's hit of that type ([`type_model`]). `None` for the plain hit or a type the game does not have.
-pub(super) fn special_type_model(profile: Profile, def: Option<&UnitDef>, ty: usize) -> Option<String> {
-    (ty > 0 && ty < shield_types(profile).len()).then(|| type_model(profile, def, 1.0, Some(ty))).flatten()
-}
-
-/// Every model a type other than the plain hit may draw, for the ordnance in `db`: the stock model of each type the
-/// ordnance name, and under a Fleet Operations hook every craft's key for those types.
-fn type_models(db: &ContentDb) -> BTreeSet<String> {
-    let profile = db.profile();
-    let named: Vec<Option<usize>> = db.weapons().filter(|w| w.look.shield_geometry.is_some()).map(|w| shield_type(profile, w)).collect();
-    let types: BTreeSet<usize> = named.iter().flatten().copied().filter(|t| *t > 0).collect();
-    let mut names: BTreeSet<String> = types.iter().map(|t| shield_types(profile)[*t].to_ascii_lowercase()).collect();
-    if reads_cap_keys(profile) {
-        names.extend(db.units().flat_map(|unit| types.iter().filter_map(|t| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[t - 1]))));
-    }
-    if unknown_type_draws_shield_down(profile) && named.contains(&None) {
-        names.extend(db.units().filter_map(|unit| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[0])));
-    }
-    names
-}
-
-fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
-    reads_cap_keys(profile).then_some(())?;
-    // Roots: a class whose hit effects see full shields never shows its critical model.
-    let fraction = if def.is_some_and(|d| d.hit_effects_see_full_shields(profile)) { 1.0 } else { fraction };
-    // The original stores the fraction as a float and compares it to a
-    // wider 0.2 constant. Widening here preserves the same boundary.
-    let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];
-    cap_model_name(def?, key)
-}
-
-/// The factor Roots puts on the radii of a craft's shield ellipsoid where a shot meets it: its `shieldScale` when
-/// positive, about the shield's centre (read from the executable, static: the Roots engine reads the key into the class
-/// slot stock used for `upBuffer`, default 0; its ordnance collision tests and places the hit on the ellipsoid with the
-/// radii times the key, so a beam ends there). The shield draw (caps, shields-down, special bubbles) takes it too
-/// ([`shield_draw_scale`]). No other game reads the key:
-/// 1 there.
-///
-/// A zero or negative value counts as absent (STA64's rule, #2490 review): the engine only skips an exact zero, so a
-/// negative value would turn its ellipsoid and the caps inside out; no shipped data sets one.
-pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
-    if profile != Profile::Fo4 {
-        return 1.0;
-    }
-    match def.and_then(|d| d.raw.f32("shieldScale")) {
-        Some(s) if s > 0.0 && s.is_finite() => s,
-        _ => 1.0,
-    }
-}
-
-/// The factor the shield draw puts on a craft's caps, its shields-down drawing and its special bubbles beyond the
-/// ellipsoid fit, per axis of the drawing, given the scale effects the craft is drawn at this frame (`drawn`, `None`
-/// at its own size; `render::units::shield_drawn_scale`): that vector or 1, and under Roots also the craft's
-/// `shieldScale`
-/// ([`shield_collision_scale`]), on every craft. Read from the Roots hook and executable, static: the hook drops the
-/// "drawn scaled" gate of the shield draw and copies the craft's scale (or 1) into a fixed vector that the engine's
-/// key patch then multiplies in place, so the key never compounds over several caps and never reaches the craft's
-/// model. The hook's doubling by `SHIELD_EFFECT_RESCALE` is [`cap_scale`] and multiplies on top.
-///
-/// The vector multiplies the drawing's own per-axis scale component by component, as the engine multiplies a shield
-/// drawing's scale by the craft's scale-effect vector (read from the executable, static): for a cap that is its own
-/// axes (z its pole), whichever way the cap faces; an uneven effect (a wormhole transit's stretch) stretches every
-/// cap along its pole.
-pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
-    drawn.unwrap_or(Vec3::ONE) * shield_collision_scale(profile, def)
-}
-
-/// The one factor the shield draw puts on every shield-hit drawing of a craft (caps, shields-down bands, special
-/// bubbles): the hook's doubling ([`cap_scale`]) times [`shield_draw_scale`]. Read from the hook and executable,
-/// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
-/// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
-pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
-    let doubling = if profile.is_fleet_ops4_family() { cap_scale(profile, shots) } else { 1.0 };
-    doubling * shield_draw_scale(profile, def, drawn)
-}
-
-/// Everything a cap's frame is multiplied by after the ellipsoid fit: the Fleet Operations hooks' doubling
-/// ([`ShotCfg::shield_hit_scale`](sta_content::rules::ShotCfg::shield_hit_scale)).
-pub fn cap_scale(profile: Profile, shots: &sta_content::rules::ShotCfg) -> f32 {
-    shots.shield_hit_scale(profile)
-}
-
-/// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
-pub const DEFAULT_DURATION: f32 = 0.8;
-/// The colour gain, times texel times (1 - f, f, 0) (measured on Armada II's frames, so on stored numbers; the static
-/// reading had none).
-pub const GAIN: f32 = 2.0;
-/// The cap's pole in render space: the model's +z, mirrored with the rest of the model.
-pub const POLE: Vec3 = Vec3::NEG_Z;
 /// Ticks a beam's recorded shield level is kept for the cap that will ask for it (a beam lives a few seconds).
 const FRACTION_KEEP: Tick = 10 * TICK_HZ as Tick;
 /// How far from a beam's fire tick its recorded level may be (the hit and the shot meet in one frame).
@@ -368,206 +182,6 @@ pub fn beam_side_fraction(view: &sta_sim::WorldView, shooter: EntityId, target: 
     let side = usize::from(sta_sim::combat::weapons::facing(t.heading, t.pos, s.pos)).min(3);
     let [now, max] = t.shields[side].map(|v| v.to_f32());
     Some(shield_fraction(now, max))
-}
-
-/// The cap's colour factor: [`GAIN`] times (1 - f, f, 0).
-pub fn cap_colour(f: f32) -> Vec3 {
-    let f = f.clamp(0.0, 1.0);
-    GAIN * Vec3::new(1.0 - f, f, 0.0)
-}
-
-/// The neutral tint preserves the mounted texture's colour at every shield level.
-fn impact_colour(damage_tint: bool, fraction: f32) -> Vec3 {
-    if damage_tint { cap_colour(fraction) } else { Vec3::splat(GAIN) }
-}
-
-/// A cap's life in ticks: the ordnance's `shieldDuration` (seconds), else the default.
-pub fn cap_life_ticks(def: &WeaponDef) -> f32 {
-    def.base.shield_duration.map_or(DEFAULT_DURATION, |d| d.to_f32()) * TICK_HZ as f32
-}
-
-/// Whether a cap born at `born` ticks of game time and living `life` ticks is still drawn at `now`: a hard
-/// cut, no fade.
-pub fn cap_live(now: f64, born: f64, life: f32) -> bool {
-    now - born < f64::from(life)
-}
-
-/// The direction in the ellipsoid's unit-sphere space (the frame of `rot`, axes `axes`) of the world vector
-/// `v` from the ellipsoid's centre: where on the ellipsoid a line along `v` leaves it.
-pub fn dir_toward(rot: Quat, axes: Vec3, v: Vec3) -> Vec3 {
-    ((rot.inverse() * v) / axes).try_normalize().unwrap_or(POLE)
-}
-
-/// The two transforms that place a cap: the ellipsoid frame (the centre, the rotation, the axes over the model's
-/// database radius) and, as its child, the turn of the pole toward `dir` (unit-sphere space). The world
-/// matrix is their product; it can shear, which a single transform cannot hold, hence two.
-pub fn cap_frame(centre: Vec3, rot: Quat, axes: Vec3, r_db: f32, dir: Vec3) -> (Transform, Transform) {
-    let frame = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) };
-    (frame, Transform::from_rotation(Quat::from_rotation_arc(POLE, dir.try_normalize().unwrap_or(POLE))))
-}
-
-/// The flipbook's texture offset, as a material rectangle `(u, v, 1, 1)` added to the model's own
-/// coordinates, at game time `t` seconds for the animation `anim` (its time offset `offset`), by the sprite table's
-/// own evaluator (`spr_anim::value`), the one the shots use. No animation or an unknown one: the model's own
-/// coordinates.
-pub fn flipbook_rect(table: &sta_assets::a2fmt::spr::SpriteTable, anim: Option<(&str, f32)>, t: f32) -> Vec4 {
-    cell_rect(anim.and_then(|(id, offset)| Some((table.animation(id)?, offset))), t)
-}
-
-/// [`flipbook_rect`] of an animation already looked up.
-fn cell_rect(anim: Option<(&sta_assets::a2fmt::spr::Animation, f32)>, t: f32) -> Vec4 {
-    let off = anim.map_or([0.0, 0.0], |(a, offset)| spr_anim::offset_of(spr_anim::value(a, t + offset, spr_anim::LOOP)));
-    Vec4::new(off[0], off[1], 1.0, 1.0)
-}
-
-// ---------------------------------------------------------------------------------------------
-// The model
-// ---------------------------------------------------------------------------------------------
-
-/// What the cap needs from its model.
-pub struct CapGeometry {
-    /// In render space (z mirrored, as every model's).
-    pub mesh: Mesh,
-    /// The first diffuse texture of its groups (a texture name).
-    pub texture: Option<String>,
-    /// The texture flipbook: the animation's id and its time offset.
-    pub flipbook: Option<(String, f32)>,
-    pub r_db: f32,
-    /// Reconstruct the original expanding ring rather than enlarging its frames.
-    pub(super) smooth_ripple: bool,
-}
-
-/// Keep the authored pole and rim angle, with enough sectors that the
-/// silhouette stays curved when a station's shield fills the screen.
-fn rounded_cap(radius: f32, rim: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
-    const SECTORS: u32 = 96;
-    const RINGS: u32 = 24;
-    let extent = (rim / radius).clamp(-1.0, 1.0).acos();
-    let mut positions = vec![(POLE * radius).to_array()];
-    let mut indices = Vec::new();
-    for ring in 0..RINGS {
-        let (radial, axial) = (extent * (ring + 1) as f32 / RINGS as f32).sin_cos();
-        let start = 1 + ring * SECTORS;
-        for sector in 0..SECTORS {
-            let (y, x) = (std::f32::consts::TAU * sector as f32 / SECTORS as f32).sin_cos();
-            positions.push((radius * Vec3::new(radial * x, radial * y, -axial)).to_array());
-            let a = start + sector;
-            let b = start + (sector + 1) % SECTORS;
-            if ring == 0 {
-                indices.extend([0, b, a]);
-            } else {
-                indices.extend([a - SECTORS, b - SECTORS, a, b - SECTORS, b, a]);
-            }
-        }
-    }
-    (positions, indices)
-}
-
-/// The database radius: the largest distance of any vertex of any mesh from the centre of the model's
-/// bounding box (read from the executable, static; data: the model's vertices).
-pub fn database_radius(model: &Model) -> Option<f32> {
-    let (min, max) = model.bounds()?;
-    let c = (Vec3::from(min) + Vec3::from(max)) * 0.5;
-    let mut r2 = 0.0f32;
-    for (i, n) in model.nodes.iter().enumerate() {
-        if let Some(m) = n.mesh() {
-            let w = model.model_transform(i);
-            for p in &m.positions {
-                r2 = r2.max((Vec3::from(w.transform_point(*p)) - c).length_squared());
-            }
-        }
-    }
-    Some(r2.sqrt())
-}
-
-/// The cap's geometry from `model`: its finest level of detail only (INTERIM: LOD by distance is not read).
-#[cfg(test)]
-pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
-    cap_parts(model, Profile::Native).into_iter().next()
-}
-
-fn cap_parts(model: &Model, profile: Profile) -> Vec<CapGeometry> {
-    let Some(r_db) = database_radius(model).filter(|r| *r > 0.0) else { return Vec::new() };
-    // A node is hidden when it, or an ancestor, is a coarser level of detail.
-    let coarse: BTreeSet<usize> = model.coarse_lods().into_iter().collect();
-    let hidden = |mut i: usize| {
-        for _ in 0..=model.nodes.len() {
-            if coarse.contains(&i) {
-                return true;
-            }
-            match model.nodes[i].parent {
-                Some(p) => i = p,
-                None => return false,
-            }
-        }
-        false
-    };
-    let mut parts = Vec::new();
-    for (i, n) in model.nodes.iter().enumerate() {
-        let NodeKind::Mesh(m) = &n.kind else { continue };
-        if hidden(i) { continue; }
-        // A secondary surface can be a dark backing with its own UV range.
-        // Never sample the impact atlas on it. Animation bindings are per node.
-        let flipbook = model.flipbooks.iter().find(|(node, _, _)| node.eq_ignore_ascii_case(&n.name))
-            .map(|(_, a, o)| (a.clone(), *o));
-        let w = model.model_transform(i);
-        for g in &m.groups {
-            let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
-            let mut remap: HashMap<(u32, u32), u32> = HashMap::new();
-            for face in &g.faces {
-                let corners: Vec<Option<u32>> = face
-                    .iter()
-                    .map(|&(p, u)| {
-                        let (pp, uu) = (m.positions.get(p as usize)?, m.uvs.get(u as usize)?);
-                        Some(*remap.entry((p, u)).or_insert_with(|| {
-                            let q = w.transform_point(*pp);
-                            pos.push([q[0], q[1], -q[2]]);
-                            uv.push(*uu);
-                            (pos.len() - 1) as u32
-                        }))
-                    })
-                    .collect();
-                if let [Some(a), Some(b), Some(c)] = corners[..] {
-                    idx.extend([a, b, c]);
-                }
-            }
-            if !idx.is_empty() {
-                parts.push(cap_surface(pos, uv, idx, g.maps.diffuse.clone(), flipbook.clone(), r_db, profile));
-            }
-        }
-    }
-    parts
-}
-
-fn cap_surface(
-    mut pos: Vec<[f32; 3]>, mut uv: Vec<[f32; 2]>, mut idx: Vec<u32>,
-    texture: Option<String>, flipbook: Option<(String, f32)>, r_db: f32, profile: Profile,
-) -> CapGeometry {
-    let axial = |p: &[f32; 3]| Vec3::from(*p).dot(POLE);
-    let (mut rim, mut pole) = pos.iter().map(axial).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-    let smooth_ripple = profile == Profile::Native && pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
-        && texture.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(DEFAULT_MODEL))
-        && flipbook.as_ref().is_some_and(|(name, _)| name.eq_ignore_ascii_case("tex4x4"));
-    if smooth_ripple {
-        rim *= r_db / pole;
-        pole = r_db;
-        (pos, idx) = rounded_cap(pole, rim);
-        // The shared additive material's vertex layout still carries UVs.
-        uv = vec![[0.0; 2]; pos.len()];
-    }
-    let depth = pole - rim;
-    let falloff: Vec<[f32; 4]> = pos.iter().map(|p| {
-        let from_rim = if depth > 1e-4 { ((axial(p) - rim) / depth).clamp(0.0, 1.0) } else { 1.0 };
-        if profile == Profile::Native { [from_rim, 1.0, 1.0, 1.0] } else { [1.0; 4] }
-    }).collect();
-    let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from(*p).normalize_or(POLE).to_array()).collect();
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, falloff)
-        .with_inserted_indices(Indices::U32(idx));
-    CapGeometry { mesh, texture, flipbook, r_db, smooth_ripple }
 }
 
 /// The cap's mesh, texture and flipbook, once loaded (or, in the tests, authored).
@@ -1123,7 +737,7 @@ pub(super) fn load_assets(
         let mut parts = textured(cap_parts(&model, profile), |texture| loader.loader().colour(texture, false), problems).into_iter();
         let (geo, texture) = parts.next()?;
         let layers = parts.map(|(g, t)| (meshes.add(g.mesh), t, g.flipbook)).collect();
-        let sprites = tables.as_ref().filter(|_| profile.has_fo_hook()).map_or_else(Vec::new, |tables| {
+        let sprites = tables.as_ref().filter(|_| ShieldDrawing::of(profile).cap_sprites()).map_or_else(Vec::new, |tables| {
             super::stock_explosions::cluster(&model, &tables.0, &mut sprite_cache, &mut loader)
         });
         let quad = (!sprites.is_empty()).then(|| quad.get_or_insert_with(|| meshes.add(super::stock_explosions::cluster_quad())).clone());
@@ -1188,3 +802,5 @@ impl Plugin for StockShieldHitsPlugin {
 #[cfg(test)]
 #[path = "stock_shield_hits_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod rules_tests;

@@ -426,6 +426,7 @@ fn attach(
         let Some(sprite) = tables.0.sprite(SPRITE) else {
             return;
         };
+        let blend = spr_anim::sprite_blend(&sprite.material);
         let formats = device
             .as_ref()
             .map_or(CompressedImageFormats::BC, |device| {
@@ -437,13 +438,13 @@ fn attach(
             images: &mut images,
             formats,
         })
-        .colour(&sprite.texture, false) else {
+        .sprite(&sprite.texture, blend) else {
             return;
         };
         art.material = Some(materials.add(StandardMaterial {
             base_color_texture: Some(texture),
             uv_transform: sprites::uv_affine(spr_anim::sprite_uv(&tables.0, sprite, 0.0)),
-            alpha_mode: sprites::alpha_mode(spr_anim::sprite_blend(&sprite.material)),
+            alpha_mode: sprites::alpha_mode(blend),
             unlit: true,
             cull_mode: None,
             ..default()

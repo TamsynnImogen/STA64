@@ -89,6 +89,8 @@ tiny_http = "0.12"
 zip = { version = "4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 regex = "1"
+# The player's time zone, for the dates of the saves (MIT OR Apache-2.0).
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 sysinfo = { version = "0.39", default-features = false, features = ["system", "disk"] }
 # Native glTF parsing and image decoding; versions already occur in Bevy's lock graph.
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_unlit"] }

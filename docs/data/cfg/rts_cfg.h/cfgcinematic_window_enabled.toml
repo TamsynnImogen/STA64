@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgCINEMATIC_WINDOW_ENABLED"
+status = "yes"
+note = "Fleet Operations hook switch: 0 hides the whole cinematic window, frame and still picture included; any other value or no entry leaves it to the interface layout (read from the hooks, static)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

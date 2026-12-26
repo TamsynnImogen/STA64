@@ -1,0 +1,9 @@
+feature = "texture.search.mod-layers"
+what = "The same picture in a mod, its parent mods and the base game"
+code = ["crates/sta_assets/src/lib.rs", "crates/sta_vfs/src/lib.rs"]
+
+[support]
+status = "partial"
+note = "The nearest mod wins, loose files before archives. The add-on folder of the original was not found in STA64; the whole order was not compared."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

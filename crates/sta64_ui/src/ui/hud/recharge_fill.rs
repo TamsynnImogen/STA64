@@ -193,6 +193,73 @@ mod tests {
         assert_eq!(fill(Profile::Fo3, 0.5), None, "no fill in this game");
     }
 
+    #[test]
+    fn firing_two_specials_and_switching_ships_reads_each_simulated_wait() {
+        use std::sync::Arc;
+        use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
+        use sta_core::{PlayerId, TeamId, Vec3};
+        use sta_sim::command::{Command, CommandKind, Order, Target};
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::{Sim, WorldSource};
+
+        let profile = Profile::Fo4;
+        let owner = PlayerId(1);
+        let mut ship = UnitDef::new("carrier", "craft");
+        ship.hull = n(100);
+        ship.special_energy_max = n(100);
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        for (name, button, delay) in [("quick", 1, 16), ("slow", 2, 40)] {
+            let mut weapon = WeaponDef::new(name, name, WeaponKind::Beam);
+            weapon.base.special = Some(true);
+            weapon.range = n(1000);
+            weapon.refire = delay;
+            weapon.initial_shot_delay_modifier = Some(Fixed::ZERO);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Entity, effect: A2Effect::Remodulate,
+                duration: 1, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.raw = Arc::new(sta_odf::resolve(name, &mut |_| Some(format!("buttonSlot = {button}\n"))).unwrap());
+            builder = builder.weapon(weapon);
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new(name), node: String::new(), arc: None });
+        }
+        let db = Arc::new(builder.unit(ship).build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db),
+            players: vec![PlayerSetup { id: owner, team: TeamId(1), race: "fx".into(), control: Control::Idle }],
+            options: GameOptions::default(),
+        });
+        let key = db.key("carrier").unwrap();
+        let active = sim.spawn_def(key, owner, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let idle = sim.spawn_def(key, owner, Vec3 { x: n(50), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.step(&[]);
+        let mut feed = HudFeed { view: sim.view(), player: owner, selected: [active].into_iter().collect(), content: Some(db), ..Default::default() };
+        assert_eq!([special_fill(&feed, 1), special_fill(&feed, 2)], [None, None]);
+        for slot in [0, 1] {
+            sim.step(&[Command { player: owner, seq: slot.into(), kind: CommandKind::Order(Order::Special {
+                units: vec![active], slot, target: Target::Entity(idle),
+            }) }]);
+        }
+        for _ in 0..4 { sim.step(&[]); }
+        feed.view = sim.view();
+        for (button, slot, delay) in [(1, 0, 16), (2, 1, 40)] {
+            let left = sta_sim::specials::a2_special_wait_left(&feed.view, active, slot);
+            assert!(left > 0 && left < delay, "slot {slot} fired and is recharging: {left}/{delay}");
+            assert_eq!(special_fill(&feed, button), Some(1.0 - left as f32 / delay as f32));
+        }
+        feed.selected = vec![active, idle];
+        assert_eq!(special_fill(&feed, 1), None);
+        feed.selected = vec![idle];
+        assert_eq!(special_fill(&feed, 2), None);
+        feed.selected = vec![active];
+        for _ in 0..16 { sim.step(&[]); }
+        feed.view = sim.view();
+        assert_eq!(special_fill(&feed, 1), None);
+        assert!(special_fill(&feed, 2).is_some());
+        for _ in 0..40 { sim.step(&[]); }
+        feed.view = sim.view();
+        assert_eq!(special_fill(&feed, 2), None);
+    }
+
     /// The button of a Fleet Operations cloak sweeps from the start of a decloak until the ship may cloak again; a
     /// plain cloak's never does (measured in Roots). Invented names.
     #[test]

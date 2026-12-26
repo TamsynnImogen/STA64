@@ -17,7 +17,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] Armada I: (a) `keymapLabel` build hotkeys (`odf-hud-batch-b4.md`); (b) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (c) `mapColor` has no key file: per-game verdict needed.
 - [ ] [A1 A2] (a) Armada I moons, black hole and wormholes sink below the plane by `distanceBelowGrid`; (b) Armada I `avoidanceClass` (#2022); (c) `weldingSpriteName`: per-spark animation speed; (d) `aiName` leftovers (`odf-ainame.md`, `odf-ainame-controllers.md`).
-- [ ] [A2] `directorRadiusScale`: a value set in a parent class is not inherited; inherit it like other class keys.
+- [x] [A2] `directorRadiusScale`: a value set in a parent class is not inherited; inherit it like other class keys. (matches: a class's parent is always one of the engine's built-in classes, all with the neutral scale, never another ODF; a value from an included file already counts; read from the executable, static)
 - [ ] [FO] Which tooltip `hullTooltip` feeds is not read. Open in their own files: `selectHighlight` not drawn (`odf-hud-batch-b4.md`), `renderIgnoreCameraDistance` draw (`odf-content-loading-sweep.md`), `extraWeaponHardpoints` without the key in FO 3.x (`docs-roots-keys-weapons-other.md`), a consumer for `curSpecialEnergy` (`docs-odf-sweep-key-corrections.md`), `priorityBuild` costs in 4.0 (`odf-roots-replace-rules.md`).
 - [x] [A1 A2] mine (3): `omegaTurn`, `shotAccel`, `detectRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] mine (1): `canAttackStations` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -35,7 +35,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2 FO] mining station (1): `freighterName` (free unit when a rig finishes the station)
 - [x] [A2] mining station (1): `checkValidResourceInterval` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] fireball explosion (5): `Length`, `dbName`, `shockwave`, `shockwaveDelay`, `shockwaveMinimum` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] `nebulaType` 6 blocks station placement by the nebula model's bounding sphere in the original; STA64 tests a square from the footprint or `effectRadius` (interim).
+- [x] [A2] `nebulaType` 6 blocks station placement by the nebula model's bounding sphere in the original; STA64 tests a square from the footprint or `effectRadius` (interim). (done: the class radius, production/class-radius-sites)
 - [x] [A1 A2] shipyard (1): `buildAnimation` (sweep M3)
 - [x] [FO] shipyard (1): `alliedRepairUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] Armada I `scaleCount` on the utritium beam: confirm the reader's effect and regrade (STA64 already uses the ODF count there).

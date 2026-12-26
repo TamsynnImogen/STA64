@@ -77,6 +77,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     && !self.production.is_deploying(u.id)
                     && !self.production.is_welding(u.id)
+                    && !self.production.is_turning(&db, &self.units, u.id)
                     && !self.economy.is_mining(u.id)
                     && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                     && !self.specials.a2.federation.fusing(u.id)
@@ -129,7 +130,7 @@ impl Sim {
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
         let mut lists = TargetLists::new(db, &self.units, dip, &self.perception, &self.switches);
         let pick = |id: EntityId| {
             let u = self.units.get(id)?;

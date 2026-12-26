@@ -80,6 +80,7 @@ fn each_game_lets_stop_end_a_priority_repair_or_not() {
 #[test]
 fn each_game_keeps_downed_shields_or_not() {
     assert_eq!(games(|p| DownedShieldRules::of(p).keeps_points), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| DownedShieldRules::of(p).timed_effects_record), FLEET_OPS_HOOKS);
 }
 
 /// Every access rule that lets a ship into a yard like this.

@@ -187,6 +187,19 @@ pub(crate) fn generator_off_empties_shields(profile: Profile) -> bool {
     }
 }
 
+/// A large object is seen by its edge, not only by its middle ([`crate::sensors::edge_limit`]); a weapon with
+/// `targetLocation` still asks the middle alone before it fires.
+pub(crate) fn large_objects_are_seen_by_their_edge(profile: Profile) -> bool {
+    match profile {
+        // S (the Fleet Operations hooks and Roots leave it as Armada II has it)
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // S: Armada I asks the middle of every object
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => true,
+    }
+}
+
 /// Where a shot leaves its unit. One enum for the start and the planets, because the engine's node pick asks for
 /// both at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +228,9 @@ pub(crate) struct HitRollRules {
     pub speed: SpeedShare,
     /// The weapon key `hitChanceMod` counts.
     pub reads_hit_chance_mod: bool,
+    /// The launcher classes whose special shot at an object rolls too. The other special classes have an update of their
+    /// own that asks no roll, or lose nothing by a miss.
+    pub special_launchers: &'static [&'static str],
 }
 
 /// How a unit that picks a target by itself rates the enemies ([`super::targeting`]).
@@ -464,28 +480,38 @@ impl HitRollRules {
     const ARMADA_2: HitRollRules = HitRollRules {
         speed: SpeedShare::OfCombatSpeed, // S
         reads_hit_chance_mod: false, // S
+        special_launchers: &["cannon", "launcher"], // S
+    };
+
+    /// Fleet Operations 3.x and 4.
+    const HOOKS: HitRollRules = HitRollRules {
+        special_launchers: &["cannon", "launcher", "cannonimp"], // S
+        ..HitRollRules::ARMADA_2
     };
 
     const ROOTS: HitRollRules = HitRollRules {
         reads_hit_chance_mod: true, // S
-        ..HitRollRules::ARMADA_2
+        ..HitRollRules::HOOKS
     };
 
     const ARMADA_1: HitRollRules = HitRollRules {
         speed: SpeedShare::OfImpulse, // ?
         reads_hit_chance_mod: false, // ?
+        special_launchers: &[], // ?
     };
 
     /// All ours.
     const NATIVE: HitRollRules = HitRollRules {
         speed: SpeedShare::OfImpulse,
         reads_hit_chance_mod: false,
+        special_launchers: &[],
     };
 
     pub(crate) fn of(profile: Profile) -> &'static HitRollRules {
         match profile {
             Profile::Sta1Classic => &Self::ARMADA_1,
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => &Self::ARMADA_2,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 => &Self::HOOKS,
             Profile::Fo4 => &Self::ROOTS,
             Profile::Native => &Self::NATIVE,
         }
@@ -577,26 +603,23 @@ impl DyingDrift {
     }
 }
 
-/// How shields a nebula or a cloak took away come back.
+/// How shields a nebula, a cloak or a transporter's pulse took away come back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShieldReturn {
     /// The one health pool, on the first tick outside.
     HealthPoolAtOnce,
-    /// After a short off-time and the craft's `shieldDelay`, or at once where that is zero. It is the craft's one
-    /// shield countdown: a hit or a boarding party starts it again, and it stands still while the shields could not
-    /// regenerate. A derelict's record waits for it to be crewed again.
+    /// After a short off-time and the craft's `shieldDelay`, or at once where that is zero
+    /// ([`crate::nebula::shields`]).
     AfterShieldDelay,
-    /// After a fixed wait, and only if the generator is on then.
-    AfterFixedWait,
 }
 
 impl ShieldReturn {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             Profile::Sta1Classic => Self::HealthPoolAtOnce, // measured, and S
-            Profile::Sta2Classic => Self::AfterShieldDelay, // the wait measured, the rest S
+            Profile::Sta2Classic => Self::AfterShieldDelay, // the wait and the points measured, the rest S
             Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::AfterShieldDelay, // S
-            Profile::Native => Self::AfterFixedWait, // interim, from one measurement in Armada II
+            Profile::Native => Self::AfterShieldDelay, // STA64's own choice
         }
     }
 }

@@ -102,6 +102,7 @@ pub(crate) struct TradeRules<'a>(pub &'a ContentDb, pub &'a Attrs);
 pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
+    pub confinement: &'a crate::boundary::state::Confinement,
     pub tick: u64,
     /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
     pub paused: &'a [EntityId],
@@ -755,7 +756,11 @@ impl Economy {
                 phase: None,
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
-            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
+            // The flight can end short of its goal, which rocks may cover (`Sim::steer_around`, the planner, the
+            // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself;
+            // a ship that lost its engines has no target either, and flies on once they work again.
+            let flying = ship.target.is_some() || !ship.mobile();
+            if flying && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
             }
@@ -810,7 +815,7 @@ impl Economy {
         let station_pos = station.pos;
         let station_id = station.id;
         let owner = station.owner;
-        let ship_owner = ship.owner;
+        let (ship_owner, craft) = (ship.owner, ship.def);
         match dock.phase.expect("docked merchant") {
             Phase::Depart(_) => unreachable!("departure handled above"),
             Phase::Unload => {
@@ -899,7 +904,12 @@ impl Economy {
                 Route::Loading(_) | Route::Shipping(_) => {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
                 }
-                Route::Visiting => step.bounds.map(|bounds| crate::ferengi::exit_point(berth.pos, bounds)),
+                Route::Visiting => step.bounds.map(|bounds| {
+                    // A ship the map holds (a mission or a mod may ask for that) never comes to the edge itself.
+                    let volume = units.get(id).and_then(|ship| step.confinement.active_volume(ship));
+                    let reached = |edge| volume.as_ref().map_or(edge, |volume| volume.check(edge, true).position);
+                    crate::ferengi::free_exit_point(berth.pos, bounds, reached, |p| !crate::avoid::station_covers(db, units, craft, p, EntityId::NONE))
+                }),
                 Route::Goods => None,
             };
             dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > dock::arrival(db, ship.def, berth.authored))
@@ -907,7 +917,10 @@ impl Economy {
         }
         trader.dock = dock.phase.map(|_| dock);
         if let Some(ship) = units.get_mut(id) {
-            ship.target = None;
+            ship.target = match dock.phase {
+                Some(Phase::Depart(goal)) => Some(goal),
+                _ => None,
+            };
             ship.speed = Fixed::ZERO;
             ship.omega = Fixed::ZERO;
             if berth.authored {

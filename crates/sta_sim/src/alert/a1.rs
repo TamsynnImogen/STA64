@@ -125,6 +125,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     && !self.production.is_deploying(u.id)
                     && !self.production.is_welding(u.id)
+                    && !self.production.is_turning(&db, &self.units, u.id)
                     && !self.economy.is_mining(u.id)
             })
             .filter_map(|u| {
@@ -136,7 +137,7 @@ impl Sim {
             return;
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
@@ -220,6 +221,7 @@ impl Sim {
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
+                && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id);
             let hit = idle
                 && threatened.iter().any(|f| {

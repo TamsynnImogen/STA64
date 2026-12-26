@@ -345,3 +345,49 @@ fn a_right_click_offers_trade_by_the_units_current_race() {
         assert!(trade(vec![(own, "other"), (market, "other")]), "{profile:?}: another race that trades");
     }
 }
+
+/// The offer follows what the sim takes: a damaged system counts, whole weapons that are only switched off do not, nor
+/// does a system a script disabled for good. Native has no such flag: a yard mends a switched-off system there.
+#[test]
+fn a_yard_is_offered_for_a_damaged_system_but_not_for_one_disabled_for_good() {
+    use crate::command::Subsystem;
+    let fake = sta_content::fake::db();
+    for profile in [Profile::Sta2Classic, Profile::Native] {
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for mut u in fake.units().cloned() {
+            if u.odf == "fx_yard" {
+                u.repair.repair_facility = Some(true);
+            }
+            u.system_hit_points = [Fixed::from_int(100); 5];
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap());
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+        let mut spawn = |odf: &str, x: f32| sim.spawn_def(db.key(odf).unwrap(), PlayerId(0), Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let (ship, yard) = (spawn("fx_cruiser", 2000.0), spawn("fx_yard", 0.0));
+        let offer = |sim: &Sim| context_order(Some(&db), &sim.view(), PlayerId(0), &[ship], yard);
+        let repair = Some(Order::Repair { units: vec![ship], yard: Some(yard) });
+        assert_eq!(offer(&sim), None, "{profile:?}: whole");
+        assert!(sim.edit_subsystem_damage(ship, Subsystem::Weapons, Fixed::from_int(5)));
+        assert_eq!(offer(&sim), repair, "{profile:?}: damaged");
+        assert!(sim.edit_subsystem_switch(ship, Subsystem::Weapons, false));
+        assert_eq!(offer(&sim), repair.clone().filter(|_| profile == Profile::Native), "{profile:?}: switched off by a script");
+        assert!(sim.edit_subsystem_damage(ship, Subsystem::Sensors, Fixed::from_int(5)));
+        assert_eq!(offer(&sim), repair, "{profile:?}: another system is damaged");
+        // A tenth of a crew missing is enough for the sim, and so for the offer.
+        for n in [Subsystem::Weapons, Subsystem::Sensors] {
+            assert!(sim.edit_subsystem_damage(ship, n, Fixed::from_int(-5)));
+        }
+        assert_eq!(offer(&sim), None, "{profile:?}: whole again");
+        let crew = sim.unit_mut(ship).unwrap().crew.as_mut().unwrap();
+        crew[0] = crew[1] - Fixed::from_f64(0.5);
+        sim.economy.set_personnel(PlayerId(0), Some(Fixed::ZERO), None);
+        assert_eq!(offer(&sim), None, "{profile:?}: nobody to send");
+        sim.economy.set_personnel(PlayerId(0), Some(Fixed::from_int(50)), None);
+        assert_eq!(offer(&sim), repair, "{profile:?}: half a crew missing");
+    }
+}

@@ -1,0 +1,8 @@
+feature = "texture.address.clamp-sky"
+what = "Background pictures are clamped at their edge"
+code = ["crates/sta64_render/src/render/space.rs", "crates/sta64/src/map/sky.rs"]
+
+[support]
+status = "partial"
+note = "Skies of six pictures are clamped; a sky model repeats, so seams are possible. Not known for Armada I."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

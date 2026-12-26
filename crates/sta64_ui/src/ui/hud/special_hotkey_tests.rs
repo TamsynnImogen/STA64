@@ -6,7 +6,7 @@ use sta_content::{Profile, WeaponDef};
 use sta_sim::command::{CommandKind, Order, Target};
 use sta_sim::{EntityId, Fixed, PlayerId};
 
-use super::commands::tests::mixed_feed_with;
+use super::commands::specials::tests::mixed_feed_with;
 use super::commands::palette_specials;
 use super::model::TargetMode;
 use super::special_hotkeys::{SpecialHotkey, special_controls, special_hotkey};

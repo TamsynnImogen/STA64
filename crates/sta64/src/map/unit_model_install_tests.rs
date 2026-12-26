@@ -28,11 +28,11 @@ fn install_visible_resource_nodes_are_pickable_and_minable() {
     let root = found.root_string();
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
-    let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = sta_content::ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = sta_content::Races::load(&vfs, &index);
     let db = Arc::new(db);
+    let Some(map_name) = crate::game::tests::skirmish_map(&vfs, &db, &index) else { return };
     let Some(Ok(data)) = vfs.read(&format!("bzn/{map_name}.bzn")) else {
         eprintln!("SKIP: no map {map_name} in this install");
         return;

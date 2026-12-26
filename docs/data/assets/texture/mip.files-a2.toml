@@ -1,0 +1,9 @@
+feature = "texture.mip.files-a2"
+what = "Smaller levels as files of their own, `<name>_1` and so on"
+code = ["crates/sta_assets/src/lib.rs"]
+
+[support]
+status = "partial"
+note = "Used; levels that are missing are generated, where the original has none. The name `<name>1` is accepted too, which no game reads. The levels of a bump map are generated, not read."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

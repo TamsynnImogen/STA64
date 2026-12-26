@@ -411,7 +411,7 @@ fn stock(i: FragIn) -> vec4<f32> {
     }
     if p.mode.z > 0.5 && p.mode.w > 0.5 {
         // A cloud shell whose texture is missing would be a white wall: no shell.
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        discard;
     }
     let n = ground_normal(i);
     let l = min(stock_light_sum(n) * (vec3<f32>(1.0) + p.tint_shift.rgb), vec3<f32>(1.0));
@@ -429,8 +429,7 @@ fn stock(i: FragIn) -> vec4<f32> {
     return vec4<f32>(pow(shown, vec3<f32>(2.2)) * p.shine.w, t.a);
 }
 
-@fragment
-fn fragment(i: FragIn) -> @location(0) vec4<f32> {
+fn planet_colour(i: FragIn) -> vec4<f32> {
     if p.mode.y > 0.5 {
         return stock(i);
     }
@@ -447,4 +446,16 @@ fn fragment(i: FragIn) -> @location(0) vec4<f32> {
         return cloud(i);
     }
     return ground(i);
+}
+
+// An opaque layer (the ground, or a cloud shell with no ground under it) covers what is behind it whatever its
+// texture's alpha holds. No blend reads that alpha here, but the scene camera's picture is laid over the background
+// camera's by its own alpha, so an alpha below 1 would let the sky through.
+@fragment
+fn fragment(i: FragIn) -> @location(0) vec4<f32> {
+    var c = planet_colour(i);
+    @if(OPAQUE_LAYER) {
+        c.a = 1.0;
+    }
+    return c;
 }

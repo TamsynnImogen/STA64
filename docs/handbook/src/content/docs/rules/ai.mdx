@@ -14,6 +14,7 @@ sources:
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/base_sites.rs
+  - crates/sta_ai/src/skirmish/station_sites.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
   - crates/sta_sim/src/orders/a2_scout.rs
   - crates/sta_ai/src/mission.rs
@@ -385,6 +386,11 @@ Other facts:
   `/* */` comments. Real files are not always valid C (a stray `;`, a missing
   `;`); STA64 reads them leniently and reports a warning.
 - The skirmish AI stops building warships at a fixed army cap.
+- Station sites (Armada II family): the skirmish AI looks for a site on a fine
+  square grid round its base's middle, ring by ring, and takes the first free
+  point. It starts from the middle again for every station and leaves a point it
+  has just used out of the next searches. With nothing free there it tries wider
+  rings; the original goes on to its next base.
 - Armada II family freighters: the skirmish AI gives them Mine without a node
   and sends its build plan, the entry it works on and the two after it, to the
   game whenever it changes. The entry it works on is the first row it has not
@@ -398,7 +404,8 @@ Other facts:
   unsigned comparison; STA64 does the same).
 - Armada II family idle scouts: outside missions, each computer craft whose ODF
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
-  the draw gets the scout order and no other job from the AI, and still counts
+  the draw gets the scout order once it stands still (a new one at its yard's rally
+  point) and no other job from the AI, and still counts
   toward the build list. Armada I has no draw.
 - Armada II family scouting outside missions: a computer craft on the scout
   order (an idle scout, or an explore fleet's ship where that fleet scouts)

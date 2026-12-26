@@ -21,6 +21,7 @@ sources:
   - crates/sta_sim/src/craft_names.rs
   - crates/sta64_shared/src/shared/craft_names.rs
   - crates/sta64_ui/src/ui/hud/model.rs
+  - crates/sta64_ui/src/ui/hud/model/build_page.rs
   - crates/sta_sim/src/combat/dying.rs
   - crates/sta_sim/src/world.rs
   - crates/sta_sim/src/controller.rs
@@ -178,7 +179,8 @@ The neutral trader and scavenger roles also follow the controller: a
 `cargo_ship` with the trader controller trades, a `scavenger` with the salvage
 controller salvages. In the Armada II family the salvage controller does not
 look at the class: any unowned craft that names it and carries a tractor beam
-salvages. It remembers where it came into play as its home. While idle it
+salvages. The tech tree need not list that tractor beam: the controller does
+not ask, unlike a player's button. It remembers where it came into play as its home. While idle it
 looks, now and then, for the nearest derelict craft of a player (never a
 station); finding none, it waits where it is. It goes for the derelict while
 marauders may steal, its own hull is not too badly damaged, nobody else tows

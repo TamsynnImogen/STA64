@@ -171,7 +171,7 @@ pub(super) enum SiteRule {
     /// - `footprintBuffer`, the edge margin and the grid's whole cells: S; without `MAP_EDGE_BUFFER` interim;
     /// - the deep map depth compares heights: S;
     /// - below the deep map depth a starbase blocks through the grid only: S;
-    /// - a nebula blocks as its class says: S; its radius and the search's rounding interim.
+    /// - a nebula blocks as its class says, up to its class radius: S.
     ThreeLayers,
 }
 
@@ -182,6 +182,42 @@ impl SiteRule {
             Profile::Sta1Classic => SiteRule::OverlapOnly,
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SiteRule::ThreeLayers,
             Profile::Native => SiteRule::OverlapOnly, // ours
+        }
+    }
+}
+
+/// Which objects standing near a site block it. The station grid asks its own question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SiteObjects {
+    /// Every object the game's site rule knows.
+    All,
+    /// The Fleet Operations hooks pass over an object that moves under its own power (a class with engine hit points; their stations write `enginesHitPoints = 0`),
+    /// one that others need not avoid (`avoidMe`, which some classes switch off themselves) and every `u_ball_obj`.
+    StandingInTheWay,
+}
+
+impl SiteObjects {
+    pub fn of(profile: Profile) -> SiteObjects {
+        match profile {
+            Profile::Sta1Classic => SiteObjects::All, // ?
+            Profile::Sta2Classic => SiteObjects::All, // S
+            // S, the same in the three hooks. INTERIM: whether a ship whose engines are destroyed blocks is not read.
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SiteObjects::StandingInTheWay,
+            Profile::Native => SiteObjects::All, // ours
+        }
+    }
+
+    pub fn passes_over(self, unit: &UnitDef) -> bool {
+        match self {
+            SiteObjects::All => false,
+            SiteObjects::StandingInTheWay => {
+                // The classes whose own default for `avoidMe` is off (S).
+                let off = matches!(unit.class.0.as_str(), "scrap" | "wormhole_obj" | "nebula_obj" | "latinum" | "background_obj");
+                unit.class.0 == sta_content::lifecycle::U_BALL_CLASS
+                    || unit.skip_craft_separation
+                    || off && !unit.avoid_me
+                    || unit.system_hit_points[0] > Fixed::ZERO
+            }
         }
     }
 }

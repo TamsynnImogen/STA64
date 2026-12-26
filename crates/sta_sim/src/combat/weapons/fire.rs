@@ -28,7 +28,7 @@ impl Weapons {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let (subsystems, attrs) = (Subsystems::default(), crate::attrs::Attrs::default());
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &subsystems, &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), super::targeting::Derelicts::of(&subsystems, &attrs, &[], &[]), false, None);
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &Default::default(), &subsystems, &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), super::targeting::Derelicts::of(&subsystems, &attrs, &[], &[]), false, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -41,6 +41,7 @@ impl Weapons {
         factions: &[(PlayerId, String)],
         perception: &Table<PlayerId>,
         specials: &mut Specials,
+        shields: &crate::nebula::NebulaShields,
         subsystems: &Subsystems,
         rng: &mut Rng,
         switches: &crate::switches::SwitchTable,
@@ -227,7 +228,7 @@ impl Weapons {
             if super::effect_objects::is_effect_object(db.profile(), def) {
                 let seen = (!teams.players.is_empty() && self.object_asks_sight(tick, db, u, def)).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
-                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
+                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick, bounds).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
@@ -244,7 +245,7 @@ impl Weapons {
                             continue;
                         }
                     };
-                    let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                    let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
                         // An object whose model names no node fires from its centre.
@@ -383,7 +384,7 @@ impl Weapons {
                     // regeneration; for the area launchers inferred). They ask for no target and search around it.
                     if super::effect_objects::worth_firing(w) {
                         // Its search asks the weapon's own range, the aura's factor included (read from the executable, static).
-                        self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                        self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                             damage_factor, enhancer, chant: specials.a2_chant(db, u.id, tick) },
                             affordable, progress, &planets, specials, rng, events, &mut impact_rules);
                     }
@@ -411,7 +412,7 @@ impl Weapons {
                 let needs_sight = point_aim.is_some() || !resupply && trigger && (!rogue || cannon_search);
                 let seen = (needs_sight && !teams.players.is_empty()).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
-                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
+                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick, bounds).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
@@ -471,7 +472,11 @@ impl Weapons {
                         // The target is an object, so its class is asked; an ordered point has none.
                         super::hit_roll::valid_target(db, w, t).then_some(super::fire_node::Muzzle::Centre)?
                     } else {
-                        fires_from(t)?
+                        // It fires at a point, the target's middle (its position here, the sphere's centre in the original),
+                        // and only into ground in sight. A resupply weapon asks no sight, nor does a pass run for it.
+                        let blind = trigger && !resupply && w.base.targets.location == Some(true) && rules::large_objects_are_seen_by_their_edge(db.profile())
+                            && !teams.players.is_empty() && !sight.covers(u.owner, t.pos);
+                        fires_from(t).filter(|_| !blind)?
                     })));
                 let first = targets.next();
                 let impact = if artillery {
@@ -500,7 +505,7 @@ impl Weapons {
                     alerts.set_aim(u.id, t.id);
                 }
                 let chant = specials.a2_chant(db, u.id, tick);
-                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
+                let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
@@ -544,6 +549,7 @@ pub(super) struct Launch<'a> {
     pub db: &'a ContentDb,
     pub units: &'a Entities,
     pub teams: crate::relations::Diplomacy<'a>,
+    pub shields: &'a crate::nebula::NebulaShields,
     pub subsystems: &'a Subsystems,
     pub upgrades: &'a ShipUpgrades,
     pub u: &'a Entity,
@@ -566,14 +572,7 @@ impl Weapons {
         rng: &mut Rng, events: &mut Vec<SimEvent>)
     {
         let &Launch { tick, db, upgrades, u, def, w, i, chant, .. } = volley;
-        let crew = if db.weapon_features(w).crew_weapon_delay
-            && w.base.crew_affects_weapon_delay != Some(false)
-            && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
-        {
-            self.crew_delay[i].1
-        } else {
-            Fixed::ONE
-        };
+        let crew = self.crew_factor(db, w, u.id);
         // `ignoreShotDelayEffects` (Evolution and Roots) drops the team modifier and
         // the hyper factor on every weapon class and keeps the crew factor (read from
         // the hooks, static).
@@ -674,10 +673,9 @@ impl Weapons {
     pub(super) fn launch(&mut self, volley: &Launch<'_>, t: &Entity, muzzle: super::fire_node::Muzzle, specials: &Specials,
         rng: &mut Rng, events: &mut Vec<SimEvent>, impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
     {
-        use sta_content::stock_special::Aura;
         use super::damage::ImpactRule;
 
-        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
+        let &Launch { tick, db, units, teams, shields, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
         let upgraded_at_hit = ShotDamage::of(db.profile()) == ShotDamage::UpgradedAtHit;
         events.push(SimEvent::Fired {
             shooter: u.id,
@@ -685,12 +683,15 @@ impl Weapons {
             hardpoint: i as u8,
             target: Target::Entity(t.id),
         });
+        let misses = |rng: &mut Rng| super::hit_roll::shot_misses(db, specials, units, teams, subsystems, tick, u, w, t, enhancer, rng);
         // Most ordnance with an effect of its own acts at its target in its first update: it does not fly, hits nothing
         // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the
-        // executables, static). An area launcher asks no hit roll for it. A `cannonimp` does, except at a stored point;
-        // STA64 leaves that out (todo). A moon or a wreck a cannon finds for its energy is a target like any other.
+        // executables, static). A `cannonimp` asks the hit roll for it except at a stored point (read from the hooks,
+        // static). A moon or a wreck a cannon finds for its energy is a target like any other.
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
-            self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
+                self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            }
             return;
         }
         if crate::combat::cannon_targets::spares(db, w, t) {
@@ -701,25 +702,11 @@ impl Weapons {
         // A chant does not change the hit roll (`HitModifier` has no effect in any game,
         // read from the executable, static).
         let features = db.weapon_features(w);
-        let interference = specials.auras(db, units, tick, t, teams)
-            .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
-            .max().unwrap_or(Fixed::ZERO);
-        let chance = if features.weapon_hit_roll {
-            // `engines_held` also counts Armada I's stasis hold, which the Armada II family
-            // gets only from a special whose ordnance has Armada I's stasis class; whether
-            // the original clears the engines flag there is not traced (todo).
-            let state = super::hit_roll::TargetState {
-                engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
-                derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),
-            };
-            super::hit_roll::hit_chance(db, w, u, t, state)
-        } else {
-            (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
-        };
         let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
         });
-        if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
+        // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
+        if !w.area_launcher && misses(rng) {
             // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
             events.extend(shot_nodes(None));
             return;
@@ -736,7 +723,7 @@ impl Weapons {
                 let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     .then(|| muzzle.at(u));
                 let row = subsystems.get(t.id).unwrap_or_default();
-                let at = super::casualty::roll_at_fire(db, Some((specials, tick)), firing, t, victim, &row, rng);
+                let at = super::casualty::roll_at_fire(db, Some(crate::system_holds::SystemHolds { specials, shields, now: tick }), firing, t, victim, &row, rng);
                 (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
             });
         let aim = rolled.map(|(at, _)| at);

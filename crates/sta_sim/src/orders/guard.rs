@@ -45,9 +45,15 @@
 //! attacker is the nearest enemy aiming at or ordered to attack the ward (STA64 keeps no
 //! last-attacker record); the guard flies at its own speed (the original scales it from the
 //! ward's speed as formation followers do), and turns toward an enemy at its own turn rate.
-//! The Fleet Operations hooks look a ward that is no live craft up again in the engine's
-//! list of every craft, matching a field of their own; no writer of that field was found
-//! (read from the executable, static), so STA64 has no such fallback.
+//!
+//! **Wards that are replaced** ([`Sim::ward_successor`]). When the ward is no live craft, the
+//! Fleet Operations hooks look for the craft that goes on under its log entry, which a
+//! replacement weapon's first result does with `replacementRegisterAsNew = 0`, and guard that
+//! one with the stored offset; without one the order ends (read from the hooks of 3.x, 4 and
+//! Roots, static). The hooks match the first ship of the line only, so a guard ordered onto a
+//! later one stops at the next swap; STA64 follows every swap of the line (docs/DIFFERENCES.md).
+//! A rank-up hands guards on in the same way (read from the hook of Roots, static); that a change
+//! of class with a new owner does so too is inferred.
 //!
 //! **Native** keeps STA64's authored reading (the numbers are **not measured**): the craft
 //! keeps a station at `spacing` from the ward on the side it is on, `spacing` being twice
@@ -132,6 +138,29 @@ impl Sim {
             && !w.flags.contains(UnitFlags::DYING) && !w.is_unfinished())
     }
 
+    /// The live craft or station that goes on under the log entry of `ward`, however many swaps
+    /// later: the oldest one, should several live. Only the Fleet Operations games keep these links
+    /// ([`crate::view::RefitRecord`]).
+    fn ward_successor(&self, ward: EntityId) -> Option<EntityId> {
+        let mut line = vec![ward];
+        // Ascending ids, and a result is younger than its source, so one pass follows the whole line.
+        for row in self.fleet_ops4.rules.refit_log.values() {
+            if row.log_id == row.vessel || !(line.contains(&row.log_id) || line.contains(&row.source)) {
+                continue;
+            }
+            if self.live_ward(row.vessel).is_some() {
+                return Some(row.vessel);
+            }
+            line.push(row.vessel);
+        }
+        None
+    }
+
+    /// The ward an order names, or the one that goes on in its place when it is gone.
+    pub(super) fn current_ward(&self, ward: EntityId) -> EntityId {
+        if self.live_ward(ward).is_some() { ward } else { self.ward_successor(ward).unwrap_or(ward) }
+    }
+
     /// The crafts of `ids` (already the ones `player` may give a scripted order)
     /// that may guard `ward`: not the ward itself, and for a player's seat not
     /// an enemy's ward outside Armada I. Empty when the ward is not a live craft or station.
@@ -148,6 +177,16 @@ impl Sim {
     /// One tick of one guard (see the module docs). `seen`: what the guard's
     /// owner sees, as the other scripted orders take it.
     pub(super) fn step_guard(&mut self, id: EntityId, ward: EntityId, offset: Vec3, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) {
+        let current = self.current_ward(ward);
+        if current == id {
+            // A craft that went on in its own ward's place has nobody left to guard.
+            self.end_guard(id);
+            return;
+        }
+        if current != ward {
+            self.scripted.set_ward(id, current);
+        }
+        let ward = current;
         if self.armada1() {
             self.step_guard_a1(id, ward);
         } else if db.profile().is_armada2() {
@@ -333,10 +372,19 @@ impl Sim {
         }
     }
 
-    /// The object `ward` left the world: its guards end now, so none is saved with a ward that is gone.
+    /// The object `ward` left the world: its guards go on with the one that takes its place, or end now,
+    /// so none is saved with a ward that is gone.
     pub(crate) fn end_guards_of(&mut self, ward: EntityId) {
-        for (guard, _) in self.scripted.guards().into_iter().filter(|&(_, of)| of == ward) {
-            self.end_guard(guard);
+        let guards: Vec<EntityId> = self.scripted.guards().into_iter().filter(|&(_, of)| of == ward).map(|(guard, _)| guard).collect();
+        if guards.is_empty() {
+            return;
+        }
+        let successor = self.ward_successor(ward);
+        for guard in guards {
+            match successor.filter(|&next| next != guard) {
+                Some(next) => self.scripted.set_ward(guard, next),
+                None => self.end_guard(guard),
+            }
         }
     }
 

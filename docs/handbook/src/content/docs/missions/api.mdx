@@ -240,7 +240,9 @@ host) answer as the original engine does, read from its executable:
 - `GetFirstCraft` / `GetNextCraft` list dying craft too, and a building only
   once it is finished.
 - `GetAttackLocation(a, b)` answers the zero vector when `a` names nothing;
-  a dying object still counts as there.
+  a dying object still counts as there. The point lies at `a`'s class radius
+  (its shield at its widest, `shieldPad` included) toward `b`; in Armada I at
+  its model's radius.
 - `GetRealTeam` answers 0 and `GetOriginalRace` nil for a handle that names
   nothing live; `SetSpecialEnergy` on such a handle does nothing.
 - `GetRealTeam` and `IsCompromised(object, team)` use the true team: while a
@@ -305,7 +307,12 @@ from their executables. Several names say less than the call does:
   `Weapons`, `ShieldGenerator`, `LifeSupport` and `Sensors` take a live craft
   or station; anything else answers false. *Active*: online and the craft not
   derelict. *Disabled*: a `Disable<System>` switch or a timed effect holds it
-  off. *Destroyed*: offline and below its full hit points, so a system held off
+  off, and for the shield generator in Armada II and Fleet Operations also a
+  nebula, a cloak or a crew transfer that takes the shields down; a system the
+  class never had (no hit points) is off but not disabled. In Armada II and
+  Fleet Operations a system disabled for good answers true whatever else it is:
+  destroyed, or still on after Roots' `permanentDisable = true` alone.
+  *Destroyed*: offline and below its full hit points, so a system held off
   at full strength is not destroyed, and a damaged system that still works is
   not either.
 - `IsUnconfirmedAlly/Neutral/Enemy(a, b)` read team a's own view of b.

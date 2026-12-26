@@ -2,9 +2,10 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26,
-  2026-12-03 and 2026-12-05), accepted 2026-12-24
+  2026-12-03 and 2026-12-05), accepted 2026-12-24; S4 amended 2026-12-26
 - **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
-  The amendments are included. Cedric decided the first two amendments of S5 on
+  The amendments before that date are included; the amendment of S4 is accepted
+  with the merge of its PR. Cedric decided the first two amendments of S5 on
   2026-11-26 and 2026-12-03 (issue #1457); the third (2026-12-05, issue #1141)
   changes how the mark is applied, not what it promises. The open questions
   below stay open.
@@ -17,7 +18,7 @@
 ## Context
 
 Sprite nodes (nebula puffs, glows, flat sprites, moon nimbi; the code is
-`crates/sta64/src/render/sprites.rs`) are billboard quads, each with its own
+`crates/sta64_render/src/render/sprites.rs`) are billboard quads, each with its own
 `StandardMaterial` asset. The material's `base_color` is the look's animated
 sRGB colour multiplied by the node's `SpriteFade`, and `animate` writes it
 whenever it changes. Because the fade lives in the material colour, faded nodes of a look cannot
@@ -130,7 +131,7 @@ STA64, one machine and adapter (an AMD RX 5700 XT under RADV), on the invented
 scene of the GPU test.*
 
 **S3. A forked copy of Bevy's forward PBR fragment shader with one added
-multiply.** `crates/sta64/src/render/sprites/sprite.wesl` is a verbatim copy of
+multiply.** `crates/sta64_render/src/render/sprites/sprite.wesl` is a verbatim copy of
 the forward path of the `bevy_pbr` 0.20.1 fragment shader, plus one line after
 the standard-material input is built that multiplies the base colour by the
 node's slot in the colour buffer, indexed by its mesh tag. Main multiplies the
@@ -169,6 +170,16 @@ was added; the multiply is unchanged.*
 
 Bevy supports an entity changing material type over time (a swap within one
 frame is handled); hulls and rocks in the repo already do so.
+
+*Amended 2026-12-26 (S4): under a cloak or build fade a node with an additive
+look keeps `AlphaMode::Add` on its private copy; the fade's alpha scales the light
+it adds. Looks of every other blend switch to `AlphaMode::Blend` as above. Reason:
+the originals add an additive sprite's whole colour whatever its picture's alpha
+holds (measured, Armada II and Roots), so STA64 loads such a picture without its
+alpha, and a blended copy would cover what is behind it with the whole square.
+Fading as light is STA64's own rule, the one additive hull parts have (not
+measured). The copy is made and given back as before, and the shader, the slots
+and the byte-equality tests do not change.*
 
 **S5. Parity mode, on by default.** When a node's state changed under main's
 rule, `animate` lists the node. In `PostUpdate`, after Bevy has decided which

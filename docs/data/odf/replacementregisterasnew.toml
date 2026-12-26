@@ -7,6 +7,6 @@ purpose = "Replacement gets its own new log entry rather than continuing the ori
 
 [support]
 status = "yes"
-note = "0: the first craft or station the weapon makes goes on under the old one's entry in the after-match log, which keeps the class it was opened with; losses and kills count there. Otherwise (default 1), and for every further result, a new entry that counts as built. The old entry is never ended by the swap, so with 1 it stays open (read from the hooks and the executables, static). The vessel log palette follows it too."
+note = "0: the first craft or station the weapon makes goes on under the old one's entry in the after-match log, which keeps the class it was opened with; losses and kills count there. Otherwise (default 1), and for every further result, a new entry that counts as built. The old entry is never ended by the swap, so with 1 it stays open (read from the hooks and the executables, static). The vessel log palette follows it too. Craft that guard the old one go on with the one that has its entry; with 1 they stop when the old one goes. Accepted difference: a guard ordered onto an already swapped craft follows too (docs/DIFFERENCES.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

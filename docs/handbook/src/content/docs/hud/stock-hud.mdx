@@ -6,10 +6,13 @@ sidebar:
   order: 2
 sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/window.rs
+  - crates/sta64_render/src/render/action_camera/a2.rs
   - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
   - crates/sta64_render/src/render/overlays/readout.rs
   - crates/sta64_render/src/render/overlays/marker.rs
   - crates/sta64_render/src/render/overlays/extras.rs
+  - crates/sta64_render/src/render/overlays/systems.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64_ui/src/ui/hud/stock/layout.rs
   - crates/sta64_render/src/render/gui_sprites.rs
@@ -134,16 +137,39 @@ in the order of the game's resource list) take a rectangle `resource_<id>` unles
 generated in the repository:
 [STOCK_HUD_CFG_AUDIT.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/STOCK_HUD_CFG_AUDIT.md).
 
+A GUI sprite can cross the edge of its texture sheet. The picture keeps its
+declared size and continues from the opposite edge on each axis it crosses.
+Negative origins also repeat the sheet. This was measured in Roots.
+
 ### Window shapes
 
 STA64 picks the layout sheet whose canvas aspect is closest to the window's
 (the earliest candidate wins a tie), scales it **uniformly** and centres it; the
 3D view fills the whole window and the margins pass clicks through. The player
-can choose a stretched fit in the settings (`hud_layout`: `centred` or
-`stretched`). A mod that wants a wide layout can ship a sheet for that aspect;
+can choose a stretched fit in the graphics settings (`hud_layout = stretched`).
+This reproduces the full-width placement measured in original Roots when a mod
+supplies a 4:3 sheet and the window is widescreen. Choose `centred` to keep
+the sheet's original proportions. A mod that wants a wide layout can ship a sheet for that aspect;
 it is a candidate like any other. This follows ADR 0008, whose status is
 *proposed* (H1 to H3 are in use). A layout file that anchors groups of panels
 (H5) is only proposed and is not read today.
+
+### Cinematic window
+
+In the Armada II family the layout file places the window: `cinematicPanelArea` is its
+rectangle (none, or zero size, means no window), `cinematicDisplayArea` the live picture
+within it. The picture follows the strongest event among what the player's team sees: shots,
+losses, construction. A class with `hidden` is never shown, and `directorRadiusScale`
+(default 1) in its ODF makes the camera frame it from further away (above 1) or closer.
+
+In the Fleet Operations games and Roots, `RTS_CFG.h` can switch the whole window off:
+
+```c title="RTS_CFG.h"
+int cfgCINEMATIC_WINDOW_ENABLED = 0;   // default 1: the layout decides
+```
+
+Armada I and stock Armada II do not read that entry. With the player's "Cinematic
+window" setting off, the window shows its still picture instead of the live one.
 
 ### Info bar: special-energy text
 
@@ -198,9 +224,47 @@ below, `systemIconDestroyedColor` at zero); a Roots layout that states
 `systemIconDestroyedColor` gets that tier at zero too. A tier whose key is
 absent keeps the faction palette.
 
+#### System icons under units
+
+Under a unit, a row of icons shows the systems that do not work: shields,
+engines, life support, sensors and weapons, from left to right. A damaged system
+that still works has no icon. In the Fleet Operations games every unit of the
+local player has its row all the time; in stock Armada II only the
+ships that show their bars: the hovered one, and with it the selected ones of
+its team.
+
+- **Red:** what is still to be repaired of a destroyed system. The red shrinks
+  clockwise from the top while the repair goes on.
+- **Yellow, blinking:** the system is switched off or disabled for a time.
+- **Dark grey:** the icon under the two colours.
+
+The pictures are the system icons of the global GUI sprite table, numbered 0 to 4
+in the order shields, engines, weapons, life support, sensors.
+The layout's `selectSystem_0` to `selectSystem_4` give each picture its rectangle
+within its place in the row. In Roots `systemIconCriticalColor` replaces the red
+and `systemIconDisabledColor` the yellow; a colour left out or black keeps them.
+The other games always use red and yellow, at half the strength.
+
 Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
 Operations profiles and Roots only; stock Armada II and Armada I have no reader,
-and Native content shows none.
+and Native content shows none. Hovering a picture shows nothing at the short delay;
+after the longer delay it shows the weapon's `tooltip`, or its `wpnName` where it has
+none, and with a `verboseTooltip` the string table's tooltip separator and that text in
+the same box.
+
+A picture also shows how ready its weapon is, on every ship you can see, whoever owns it. On
+a ship out of your sight it looks ready.
+While the ship's special energy is short of the weapon's cost plus its ordnance's
+(`specialEnergyCost` of each), the bright share is energy over that need and the rest is
+dark yellow. Otherwise the share is how far the `shotDelay` wait has run, over a dark
+picture in a quarter of the ready colour. (A `cannonimp` weapon counts
+from the delay its last shot set instead, slowed crew included.) A regular weapon fills from the left; a special weapon as a sector from the top
+centre towards the left. With a delay under a second the whole picture brightens instead.
+A weapon that is switched on flashes light. A wait longer than `shotDelay`, as with too
+small a crew, flashes yellow in Fleet Operations 3.x and 4 and looks ready in Roots.
+
+In Roots the ready colour is the layout's `weaponIconColor`; a weapon with `buttonSlot = -1`
+takes `systemIconHealthyColor` instead.
 
 ### Range rings
 
@@ -274,8 +338,8 @@ than the engine's fixed warning time left blinks at the engine's fixed flash int
 Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
 blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
 icon where there is none. Hovering shows nothing at the short delay; after the longer delay the
-weapon's `tooltip` alone, or the `tooltip`, the string table's tooltip separator and the
-`verboseTooltip` in one box.
+weapon's `tooltip` (its `wpnName` where it has none) alone, or that name, the string table's
+tooltip separator and the `verboseTooltip` in one box.
 
 ```ini title="race layout file (Roots)"
 shipNameColor = 0.9 0.8 0.2
@@ -789,6 +853,11 @@ stock single-selection panel. Supply the four directional sprites and
 set `infoSingleDirectionalShieldsGraphicArea` in the GUI layout.
 A producer can use `infoBuildDirectionalShieldsGraphicArea` instead.
 A zero-sized rectangle hides the graphic.
+
+For four separate directional pictures, each SPR frame represents a 128-unit
+canvas. The HUD samples the top strip of `dsb`, the right strip of `dsr`,
+the bottom strip of `dsf` and the left strip of `dsl`. The track and the
+charged part use the same strip even when the frame shares an atlas with other art.
 
 The per-facing GUI area takes priority over the unit's `forwardShieldPos`,
 `aftShieldPos`, `portShieldPos` or `starboardShieldPos`. The latter are

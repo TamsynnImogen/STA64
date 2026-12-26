@@ -2769,8 +2769,13 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     let features = db.weapon_features(w);
     let fo4 = alpha_parity && db.profile() == Profile::FleetOps4;
-    let intercepts = era == ContentEra::Current && w.kind == crate::WeaponKind::PointDefence && features.point_defense_cycles;
-    if (fo4 || intercepts) && let Some(cycle) = &w.cannon_cycle {
+    // Where the sim runs the cycle (`sta_sim`, `fleet_ops_cycle`). Older saves knew it in Fleet Operations 4 alone.
+    let runs_cycle = if w.kind == crate::WeaponKind::PointDefence {
+        features.point_defense_cycles
+    } else {
+        crate::weapon::cannons_run_their_delays(db.profile())
+    };
+    if (fo4 || era == ContentEra::Current && runs_cycle) && let Some(cycle) = &w.cannon_cycle {
         c.raw("cannon_cycle", &group(Canon::new()
             .list("delays", cycle.delays.iter().map(ToString::to_string))
             .int("repeat_at", cycle.repeat_at as i128)
@@ -3699,6 +3704,32 @@ mod tests {
             };
             assert_ne!(db(None).digest(), db(Some("purger")).digest(), "{profile:?}");
         }
+    }
+
+    /// Two players whose cannons differ in a later delay, or in how the cycle repeats or starts over, play
+    /// different fights: the digest tells them apart in every game whose cannons run through the numbered delays.
+    #[test]
+    fn a_cannons_whole_delay_cycle_is_digested_where_it_runs() {
+        use crate::def::{CannonCycleDef, WeaponDef};
+        let first = CannonCycleDef { delays: vec![3, 6, 9], repeat_at: 0, ready_idle_reset: 0 };
+        let others = [
+            CannonCycleDef { delays: vec![3, 6, 90], ..first.clone() },
+            CannonCycleDef { delays: vec![3, 6], ..first.clone() },
+            CannonCycleDef { repeat_at: 1, ..first.clone() },
+            CannonCycleDef { ready_idle_reset: 30, ..first.clone() },
+        ];
+        let told_apart: Vec<Profile> = Profile::ALL.into_iter().filter(|&profile| {
+            let db = |cycle: &CannonCycleDef| {
+                let mut gun = WeaponDef::new("gun", "cannonimp", WeaponKind::Projectile);
+                gun.cannon_cycle = Some(cycle.clone());
+                ContentDb::builder().profile(profile).weapon(gun).build().unwrap()
+            };
+            let differ = others.each_ref().map(|other| db(&first).digest() != db(other).digest());
+            assert!(differ.iter().all(|&d| d == differ[0]), "{profile:?}: {differ:?}");
+            differ[0]
+        }).collect();
+        let run: Vec<Profile> = Profile::ALL.into_iter().filter(|p| !matches!(p, Profile::Sta1Classic | Profile::Sta2Classic)).collect();
+        assert_eq!(told_apart, run);
     }
 
     #[test]

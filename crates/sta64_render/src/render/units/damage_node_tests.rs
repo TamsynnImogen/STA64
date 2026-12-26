@@ -152,7 +152,7 @@ const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::Fleet
 const CLASSES: [&str; 2] = ["craft", "starbase"];
 
 /// Meshes directly under `damage` are drawn at any hull value, with the systems on or off; those of a system
-/// node while that system is off; those under `crew`, `borg` and `hardpoints` never.
+/// node while that system is off; those under `borg` and `hardpoints` never, those under `crew` not with a full one.
 #[test]
 fn the_damage_node_is_always_drawn_and_its_system_nodes_while_their_system_is_off() {
     for profile in FAMILY {
@@ -181,12 +181,13 @@ fn a_system_without_hit_points_shows_its_node_at_all_times() {
     }
 }
 
-/// Armada I: the `damage` rule is the same; its `crew` node keeps STA64's interim hull rule.
+/// Armada I: the `damage` rule is the same, and the parts of `crew` follow the crew, not the hull.
 #[test]
-fn armada_one_draws_the_damage_node_and_keeps_its_crew_rule() {
+fn armada_one_draws_the_damage_node_and_no_crew_part_by_hull() {
     for class in CLASSES {
-        assert_eq!(drawn_in_play(Profile::Sta1Classic, class, 1.0, &systems(0, 0)), ["hull_mesh", "pylon_mesh"], "{class}");
-        assert_eq!(drawn_in_play(Profile::Sta1Classic, class, 0.4, &systems(0, 0)), ["crew_mesh", "hull_mesh", "pylon_mesh", "step_mesh"], "{class}");
+        for hull in [1.0, 0.4] {
+            assert_eq!(drawn_in_play(Profile::Sta1Classic, class, hull, &systems(0, 0)), ["hull_mesh", "pylon_mesh"], "{class} hull {hull}");
+        }
     }
 }
 

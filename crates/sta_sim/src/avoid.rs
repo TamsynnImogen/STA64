@@ -21,6 +21,12 @@
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
 //!   each pair moving half the overlap, once per tick after kinematics.
+//! - In the Armada II family a craft at rest is not pushed, the moving one takes it all
+//!   ([`separate_3d`]). A craft wedged among parked ones, some above it and some below, is lifted by
+//!   none of them and pushed back by all, as far as it flies each tick. So one that has made no real
+//!   headway for [`HELD_WAIT`] counts as standing too, and two standing craft share the push: it
+//!   shoulders the parked ones aside until it gets on again (STA64's own, not measured). Headway starts
+//!   the wait over, so it crosses a deep crowd in steps. A craft that still moves gives way to it.
 //! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes
 //!   (never a latinum field, Armada I aside: it has no latinum class), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
 //!   the key for craft only), and asteroid fields. Craft are
@@ -42,7 +48,7 @@
 //! are assumed to match (their engine is packed; derived from data). Craft against station is
 //! not measured on the bench.
 //!
-//! STA64 keeps collision flat, so a station is its ellipsoid's outline in XZ. The original
+//! STA64 keeps collision flat (except for a craft that stations wall in: [`over_stations`]), so a station is its ellipsoid's outline in XZ. The original
 //! measures the overlap along the line between the two centres, with the craft's own
 //! ellipsoid; here the craft is its round body, so along the line between the centres it
 //! touches where its centre is the outline's own distance in that direction plus the body
@@ -62,7 +68,9 @@
 //! and a margin) on the side the centre is not on, pushed a little further
 //! along the circle so the craft never stalls on it. The real target is put
 //! back right after the step, so orders, queues and arrival logic never see
-//! the detour. Each tick is judged afresh from the craft's position, so no
+//! the detour. In the Armada II family, where a craft gets past a parked one by being
+//! lifted over it or pushed under it ([`separate_3d`]), a point on the way round something has the height the
+//! straight way to the real target has there, as the planner's aim points have. Each tick is judged afresh from the craft's position, so no
 //! state is kept. A target inside a solid is replaced, tick by tick, by the
 //! nearest point just outside its edge, and the order ends once the craft is
 //! within its deploy reach of that point. A planner's aim point is not such a
@@ -92,6 +100,10 @@ type Shift = (EntityId, (Fixed, Fixed));
 type Lift = (EntityId, Fixed);
 /// Extra room kept round a solid when steering, units.
 const MARGIN: i32 = 12;
+
+/// Ticks without progress (the stuck-order watch's) before a craft counts as standing when a push is
+/// shared by speed: 5 s.
+const HELD_WAIT: u64 = 5 * crate::TICK_HZ as u64;
 
 /// The room beyond a craft's body at which a leg counts as touching a solid: steering detours
 /// round what a leg passes within it, and the planner (SIM-23) blocks cells and legs within it,
@@ -125,6 +137,8 @@ pub(crate) struct Obstacle {
     /// A planet, which the Armada II family's misc-object push treats by its height too on the deep
     /// map depth ([`Sim::separate_units`]).
     pub(crate) misc: bool,
+    /// The craft that fly over this station ([`over_stations`]).
+    pub(crate) flown_over_by: Vec<EntityId>,
     /// Centre and radius of the circle steering goes round ([`bounding_circle`] of `solid`).
     circle: (Vec3, Fixed),
 }
@@ -162,7 +176,7 @@ impl Obstacle {
             Shape::Solid(solid) => (solid, None),
             Shape::Ellipse(ellipse) => (Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() }, Some(ellipse)),
         };
-        Obstacle { solid, ellipse, source, station, misc: false, circle: bounding_circle(&solid) }
+        Obstacle { solid, ellipse, source, station, misc: false, circle: bounding_circle(&solid), flown_over_by: Vec::new() }
     }
 
     /// The shape collision pushes craft off.
@@ -171,6 +185,11 @@ impl Obstacle {
     }
 
     pub(crate) fn blocks(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
+        self.bars_goals_of(actor, dock) && !self.flown_over_by.contains(&actor)
+    }
+
+    /// Whether `actor`'s goal is moved out of it: also for a craft flying over it.
+    pub(crate) fn bars_goals_of(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
         self.source.is_none_or(|source| source != actor && Some(source) != dock)
     }
 }
@@ -216,17 +235,7 @@ impl Sim {
             if radius <= Fixed::ZERO {
                 continue;
             }
-            let solid = match e.kind {
-                _ if EntityKind::never_blocks(db.profile(), d) => false,
-                // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
-                EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
-                EntityKind::Station => true,
-                // The Armada II family reads `avoidMe` for craft only: no prop is made solid by it
-                // (read from the executable, static). Armada I's consumer is not traced; Native keeps it.
-                EntityKind::Prop => d.avoid_me() && !db.profile().is_armada2(),
-                _ => false,
-            };
-            if solid {
+            if is_solid(db, e.kind, d) {
                 let collision = collision_shape(db, e, d);
                 // The planner also blocks the station's footprint (its model box and side
                 // buffers, without `footprintBuffer`, which only blocks the station grid; read
@@ -244,7 +253,8 @@ impl Sim {
                 let station = e.kind == EntityKind::Station;
                 let misc = e.kind == EntityKind::Resource;
                 for shape in footprint.into_iter().filter(|f| *f != collision).chain([collision]) {
-                    out.push(Obstacle { misc, ..Obstacle::of(shape, Some(e.id), station) });
+                    let flown_over_by = if station { self.over_stations.rows() } else { Vec::new() };
+                    out.push(Obstacle { misc, flown_over_by, ..Obstacle::of(shape, Some(e.id), station) });
                 }
             }
         }
@@ -270,6 +280,7 @@ impl Sim {
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
+        let lifted = model == crate::kinematics::Model::Smooth;
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
         // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
@@ -283,7 +294,6 @@ impl Sim {
                 continue;
             }
             let Some(real) = u.target else { continue };
-            let mut t = real;
             let far = if flows {
                 u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance())
             } else {
@@ -293,20 +303,20 @@ impl Sim {
             let led = led.binary_search(&id).is_ok();
             let dock = self.economy.collision_dock_of(u.id);
             let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
+            let bars_goal = || obstacles.iter().filter(move |o| o.bars_goals_of(id, dock));
             let volume = self.confinement.active_volume(u);
             let solids: Vec<Shape> = if volume.is_some() { mine().map(Obstacle::shape).collect() } else { Vec::new() };
             // A destination inside a solid ends at its edge: a margin beyond
             // it, so arriving there is neither touching (pushed back) nor a
             // leg that grazes the solid (steered round for ever).
-            let passes = mine().any(|o| o.near(real, ur + margin))
+            let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
-                && mine().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            for o in mine().filter(|o| !passes && o.near(real, ur + margin)) {
-                let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
-                t.x = t.x + dx;
-                t.z = t.z + dz;
-            }
+                && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
+            let mut t = if passes { real } else { out_of_solids(bars_goal(), real, ur) };
             let p = u.pos;
+            // A point on the way is near and the real target far: at the target's height the craft would be
+            // back there within the short leg, and lose what separation lifted it over a parked craft.
+            let at_height = |point: Vec3| if lifted { Vec3 { y: crate::kinematics::height_on_the_way(p, real, point), ..point } } else { point };
             if let Some(volume) = volume.filter(|v| v.check(t, false).outside) {
                 // A pushed destination must never be clipped back into its
                 // blocker. Choose a checked contact on the current side.
@@ -364,7 +374,7 @@ impl Sim {
                         let warps = crate::combat::ordnance_motion::length(crate::combat::ordnance_motion::difference(real, p)) >= st.too_close_for_warp;
                         let warp = if warps { st.too_close_for_warp } else { Fixed::ZERO };
                         let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(warp) } else { Fixed::ZERO });
-                        let aim = away_from(p, aim, lead);
+                        let aim = at_height(away_from(p, aim, lead));
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
                             if t == real {
                                 held.push((u.id, real));
@@ -395,7 +405,7 @@ impl Sim {
                 continue;
             }
             let (ux, uz) = (lx / len, lz / len);
-            let mut hit: Option<(Fixed, Vec3, Fixed, Shape)> = None;
+            let mut hit: Option<(Fixed, Vec3, Fixed, Shape, bool)> = None;
             let grow = ur + clearance_margin();
             for o in mine() {
                 let (c, r) = o.circle;
@@ -414,7 +424,7 @@ impl Sim {
                 // wide gap may have overlapping circles (#1865).
                 if let Solid::Box { min, max } = o.solid {
                     if leg_hits_box(p, t, (ux, uz), min, max, grow) {
-                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.shape())));
+                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.shape(), o.station)));
                     }
                     continue;
                 }
@@ -449,14 +459,26 @@ impl Sim {
                     }
                 };
                 if on_leg && hit.is_none_or(|h| s < h.0) {
-                    hit = Some((s, c, r + ur + margin, o.shape()));
+                    hit = Some((s, c, r + ur + margin, o.shape(), o.station));
                 }
             }
-            // A craft slow enough for the flight model to end its order within `far` of its target.
-            let halts = !led && model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
+            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
+            let stopped = |point: Vec3| {
+                // A small share of the way, at least a unit: the point may be far away.
+                let small = Fixed::from_int(1024);
+                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
+                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
+            };
+            // A craft that a point within `far` leaves standing: one slow enough for the flight model to end its
+            // order there, or one a station stops on its heading, whatever its speed. The flight model does not
+            // turn it toward a point that near, so it would press on into the station.
+            let nose = Vec3 { x: p.x + u.heading.0, y: p.y, z: p.z + u.heading.1 };
+            let arrival = if led { None } else { model.arrival_speed(&u.stats) };
+            let pressed = arrival.is_some() && stopped(nose);
+            let halts = pressed || arrival.is_some_and(|slow| u.speed < slow);
             // A point it flies to though no straight way there is clear: any on the map.
             let may_fly = |point: Vec3| !led && volume.is_none_or(|v| !v.check(point, false).outside);
-            let Some((_, c, ring, solid)) = hit else {
+            let Some((_, c, ring, solid, station)) = hit else {
                 // A point of the planner is only on the way. In a narrow way it can lie within `far`: a craft at
                 // rest would count it as reached and stand there, so it aims further on along the same bearing.
                 let on = away_from(p, t, far);
@@ -468,13 +490,6 @@ impl Sim {
                 }
                 continue;
             };
-            // Whether a station the craft touches stops its first step to `point` ([`finish_motion`]).
-            let stopped = |point: Vec3| {
-                // A small share of the way, at least a unit: the point may be far away.
-                let small = Fixed::from_int(1024);
-                let step = away_from(p, Vec3 { x: p.x + (point.x - p.x) / small, y: p.y, z: p.z + (point.z - p.z) / small }, Fixed::ONE);
-                mine().filter(|o| o.station).any(|o| crate::boundary::contact::stop_at_solid(p, step, &o.shape(), ur).is_some())
-            };
             let round = |dir: (Fixed, Fixed), aim: Aim| match solid {
                 Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
                 Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far, aim),
@@ -482,10 +497,38 @@ impl Sim {
                     .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far, aim)),
             };
             let unstopped = |points: &[Vec3]| points.iter().copied().find(|&point| may_fly(point) && !stopped(point));
-            let preferred = round((ux, uz), Aim::Beyond)[0];
+            // Whether the craft stands in a tight gap: two stations are nearer than the room the planner keeps.
+            let in_gap = || mine().filter(|o| o.station && !crate::boundary::contact::keeps_clear(p, &o.shape(), grow)).nth(1).is_some();
+            // The two ways round. A craft pressed between two stations takes first the one its bow points to more:
+            // the side the leg asks for can change from tick to tick there, and it would turn to and fro. At a
+            // single station it takes the leg's side, however it lies: the other can be a long way round.
+            let between = pressed && in_gap();
+            let (hx, hz) = u.heading;
+            let ahead = |point: Vec3| {
+                let (x, z) = (point.x - p.x, point.z - p.z);
+                let len = (x * x + z * z).sqrt();
+                if len == Fixed::ZERO { Fixed::ZERO } else { (x * hx + z * hz) / len }
+            };
+            // For a craft on its way to a point of the planner, the way round a station that leads on comes before the
+            // one that leads back from that point: the planner led it here because it fits. Not in the gap itself: it
+            // may count as closed to the craft, and the planner then leads it out at whichever end is nearer. And not at
+            // a footprint box: there a corner behind the craft can be the only one it reaches in a straight line.
+            let boxed = matches!(solid, Shape::Solid(Solid::Box { .. }));
+            let on_leg = station && !boxed && !led && t == real && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real);
+            let planned = on_leg && !in_gap();
+            let leads_back = |point: Vec3| planned && (point.x - p.x) * ux + (point.z - p.z) * uz < Fixed::ZERO;
+            let ways = |aim: Aim| {
+                let [a, b] = round((ux, uz), aim);
+                let other_first = if leads_back(a) != leads_back(b) { leads_back(a) } else { between && ahead(b) > ahead(a) };
+                if other_first { [b, a] } else { [a, b] }
+            };
+            // Before a tight gap the way on can miss the full distance by a hair. Back is no way then: the craft flew
+            // back out, found the way on clear there, and so to and fro for good.
+            let turns_back = |point: Vec3, [first, _]: [Vec3; 2]| leads_back(point) && !leads_back(first);
+            let preferred = ways(Aim::Beyond)[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
-                let [a, b] = round((ux, uz), Aim::Beyond);
+                let [a, b] = ways(Aim::Beyond);
                 let leads = || {
                     // The leg only skims the blocker: its closest approach
                     // to the centre stays within a couple of units of the
@@ -495,13 +538,16 @@ impl Sim {
                     let (qx, qz) = (cx - ux * s, cz - uz * s);
                     (qx * qx + qz * qz).sqrt() + Fixed::from_int(2) >= ring - margin && legal_target(&volume, t, t, ur, &solids)
                 };
-                [a, b].into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids))
+                let clear = |ways: [Vec3; 2]| ways.into_iter().find(|&point| !turns_back(point, ways) && legal_target(&volume, p, point, ur, &solids));
+                let off = || away_from(p, Vec3 { x: p.x + (p.x - c.x), y: t.y, z: p.z + (p.z - c.z) }, far);
+                let at_contact = || contact(&volume, p, t, &solid, ur, margin, &solids);
+                clear([a, b])
                     // The way to a point beyond the tangent point cuts into the ring, near a large
                     // solid by more than the margin. The way to the tangent point itself keeps the
                     // whole margin, so a craft just outside the ring flies there. Before the
                     // contact point, which lies ahead of a craft near the solid and counts as reached.
-                    .or_else(|| round((ux, uz), Aim::Tangent).into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids)))
-                    .or_else(|| contact(&volume, p, t, &solid, ur, margin, &solids))
+                    .or_else(|| clear(ways(Aim::Tangent)))
+                    .or_else(|| at_contact().filter(|&point| !leads_back(point)))
                     // No legal detour: fly the leg itself when it is legal, or
                     // when it leads away from the blocker to a clear point (a
                     // craft resting against the field: its chord to a point
@@ -512,8 +558,12 @@ impl Sim {
                     // Inside the map the craft flies one all the same, as a craft without a map edge
                     // does; first a way that no station it touches stops.
                     .or_else(|| unstopped(&[a, b]))
+                    // Beside overlapping stations both can press the craft into the one it touches, and it stood there.
+                    // Then straight off the solid it goes round.
+                    .or_else(|| unstopped(&[off()]).filter(|_| pressed && stopped(t)))
                     .or_else(|| leads().then_some(t))
                     .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))
+                    .or_else(at_contact)
             } else { Some(preferred) };
             // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
@@ -534,13 +584,15 @@ impl Sim {
                 if pushed == target || legal(pushed) {
                     pushed
                 } else if halts {
-                    let [a, b] = round((ux, uz), Aim::Beyond);
-                    unstopped(&[pushed, a, b]).unwrap_or(if may_fly(pushed) { pushed } else { target })
+                    // Between stations every way round can be stopped at once: then the leg itself, as far as
+                    // it goes, leads off the station the craft touches.
+                    let [a, b] = ways(Aim::Beyond);
+                    unstopped(&[pushed, a, b, away_from(p, t, far)]).unwrap_or(if may_fly(pushed) { pushed } else { target })
                 } else {
                     target
                 }
             };
-            u.target = Some(target);
+            u.target = Some(if target == real { target } else { at_height(target) });
             if t == real {
                 held.push((u.id, real));
             }
@@ -582,23 +634,42 @@ impl Sim {
         // A zero on either craft excludes the pair (Armada II, static).
         // Only filter the pair grid. Solids still use the complete body list.
         let db = self.content.as_deref().expect("smooth flight requires content");
-        let full: Vec<Body> = bodies
+        let mut full: Vec<Body> = bodies
             .iter()
             .filter_map(|b| {
                 let def = db.unit(self.units.get(b.id)?.def)?;
                 (!def.skip_craft_separation).then_some(Body { radius: def.radius, ..*b })
             })
             .collect();
-        let speed = |id: EntityId| self.units.get(id).map_or(Fixed::ZERO, |u| u.speed);
+        // STA64's own: a craft that turns into its station has to come to the middle of the site, and a site is free
+        // by the class radius while the full circles hold craft apart: near it nobody holds it off, or it would hang
+        // before its site for good.
+        let widest = full.iter().map(|b| b.radius).max().unwrap_or(Fixed::ZERO);
+        full.retain(|b| {
+            self.production.evolution_site(db, &self.units, b.id).is_none_or(|site| {
+                let (dx, dz, reach) = (site.x - b.pos.x, site.z - b.pos.z, b.radius + widest);
+                dx.abs() > reach || dz.abs() > reach || dx * dx + dz * dz > reach * reach
+            })
+        });
+        // One held in place stands, whatever its engines do: the craft it presses on share the push.
+        let speed = |id: EntityId| self.units.get(id).filter(|u| !self.held_in_place(u)).map_or(Fixed::ZERO, |u| u.speed);
         let shifts3 = separate_3d(&Grid::build(&full, CELL_LOG2), &speed, vertical_bias());
         let xz = shifts3.iter().map(|&(id, (x, _, z))| (id, (x, z))).collect();
         let y = shifts3.iter().map(|&(id, (_, y, _))| (id, y)).collect();
         (xz, y)
     }
 
+    /// Whether `u` flies for a goal and has made no real headway for [`HELD_WAIT`].
+    fn held_in_place(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some_and(|goal| self.watchdog.idle(u.id, goal, self.clock) >= HELD_WAIT)
+    }
+
     /// Keep craft out of each other and out of solids, once per tick.
     pub(crate) fn separate_units(&mut self) {
         let Some(profile) = self.content.as_ref().map(|db| db.profile()) else { return };
+        self.clear_stations_by_height();
+        // A craft that turns into its station stays on its site, as a builder does beside its own.
+        let turning: Vec<EntityId> = self.content.as_deref().map_or(Vec::new(), |db| self.production.stationary_evolvers(db, &self.units).collect());
         let bodies: Vec<Body> = self
             .units
             .iter()
@@ -610,7 +681,7 @@ impl Sim {
                 pos: u.pos,
                 radius: self.body_radius(u.def),
                 // A paused craft is not moved out of anybody's way: the others give way to it.
-                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
+                movable: !self.specials.update_skipped(profile, u.id, self.clock) && !self.production.is_welding(u.id) && !turning.contains(&u.id) && !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();
@@ -859,6 +930,34 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
     })
 }
 
+/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
+pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
+    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
+            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
+    })
+}
+
+/// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
+/// solids that cover it, else `place` itself.
+pub(crate) fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
+    let room = body + Fixed::from_int(MARGIN);
+    solids.filter(|o| o.near(place, room)).fold(place, |at, o| {
+        let (dx, dz) = push_from_shape(at, room, &o.shape());
+        Vec3 { x: at.x + dx, z: at.z + dz, ..at }
+    })
+}
+
+/// Whether solids cover `place` and `u` is where [`Sim::steer_around`] ends an order to it, beside them. `dock`: the
+/// station `u` may enter.
+pub(crate) fn stopped_beside_solid_over(content: Option<&sta_content::ContentDb>, obstacles: &[Obstacle], u: &crate::Unit, dock: Option<EntityId>, place: Vec3) -> bool {
+    let body = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| three_quarters(d.radius));
+    let edge = out_of_solids(obstacles.iter().filter(|o| o.bars_goals_of(u.id, dock)), place, body);
+    let model = content.map_or(Model::Native, Model::for_content);
+    edge != place && crate::group::formation_move::flat_dist_xz(u.pos, edge) <= crate::production::arrival_reach(&u.stats, model, u.speed)
+}
+
 /// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room
 /// there, and the craft is as near to that station as it gets, on whichever side: within `arrive` (how near counts as
 /// arrived at an open place), at least where steering and the flight models end an order beside a solid
@@ -878,24 +977,53 @@ pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate
     })
 }
 
+/// Whether craft steer round a unit of definition `d`, and are pushed off it.
+fn is_solid(db: &sta_content::ContentDb, kind: EntityKind, d: &sta_content::UnitDef) -> bool {
+    match kind {
+        _ if EntityKind::never_blocks(db.profile(), d) => false,
+        // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
+        EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
+        EntityKind::Station => true,
+        // The Armada II family reads `avoidMe` for craft only: no prop is made solid by it
+        // (read from the executable, static). Armada I's consumer is not traced; Native keeps it.
+        EntityKind::Prop => d.avoid_me() && !db.profile().is_armada2(),
+        _ => false,
+    }
+}
+
+/// The room a craft of `d` needs round its goal: [`Sim::steer_around`] moves a goal nearer to a solid away from it.
+pub(crate) fn goal_room(d: &sta_content::UnitDef) -> Fixed {
+    three_quarters(d.radius) + Fixed::from_int(MARGIN)
+}
+
+/// The shape craft steer round for a unit of definition `d` at `pos`. `None`: they pass over it.
+pub(crate) fn solid_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Option<Shape> {
+    let kind = EntityKind::of_def(d);
+    (d.radius > Fixed::ZERO && is_solid(db, kind, d)).then(|| shape_at(db, kind, pos, heading, d))
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
 /// circle, three quarters of the model radius. The planner blocks the same shape
 /// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
+    shape_at(db, e.kind, e.pos, e.heading, d)
+}
+
+fn shape_at(db: &sta_content::ContentDb, kind: EntityKind, pos: Vec3, heading: (Fixed, Fixed), d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
-    let outline = (e.kind == EntityKind::Station)
+    let outline = (kind == EntityKind::Station)
         .then(|| shield_shape(db, d))
         .flatten()
-        .and_then(|shield| station_outline(shield, e.pos, e.heading));
+        .and_then(|shield| station_outline(shield, pos, heading));
     if let Some(ellipse) = outline {
         return Shape::Ellipse(ellipse);
     }
     let rotated = db.rules().a2fo_station_rotation()
-        .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
+        .then(|| crate::production::site::oriented_station_bounds(db, d.key, pos, heading))
         .flatten();
-    Shape::Solid(rotated.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
+    Shape::Solid(rotated.map_or(Solid::Sphere { centre: pos, radius }, |site| footprint_box(site, pos, radius)))
 }
 
 /// A station's footprint as a solid box, `radius` deep above and below its position.
@@ -1061,6 +1189,7 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
 
 pub(crate) mod goal;
 pub(crate) mod moving;
+pub(crate) mod over_stations;
 #[cfg(test)]
 mod goal_tests;
 #[cfg(test)]

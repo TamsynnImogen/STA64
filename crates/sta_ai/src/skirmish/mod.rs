@@ -48,12 +48,12 @@
 //! A craft with the special-forces flag (`Edit::SpecialForces`, the mission scripts'
 //! `SetSpecialForcesFlag`) is left alone: it is not in any wave, garrison or build
 //! count, and it gets no automatic point-defence toggle. The engine also gives such a
-//! craft no idle jobs, distress response or auto-repair and sets the flag on craft it
-//! hands a job outside the planner (attack waves, scouting, repair trips, recycling, the
-//! two team-wide attack calls); STA64's sim runs automatic craft retreat-to-repair and
-//! the controller leaves craft queued for repair alone without setting the special-forces
-//! flag, and keeps Armada II family idle scouts and strike-force ships out of planning
-//! (`a2_support`, `fleets`).
+//! craft no idle jobs, distress response or auto-repair. In the Armada II family the
+//! controller has the sim flag the craft it hands a job outside the planner
+//! (`CommandKind::Reserve`): drawn scouts (`a2_support`), strike-force ships (`fleets`)
+//! and the craft of an all-out attack that sees no enemy (`posture`). The first two still
+//! count in the build totals. The engine also flags a craft for its repair trip and
+//! clears the flag at the yard's exit; here a craft on that trip is left alone without it.
 //!
 //! # Determinism
 //!
@@ -79,6 +79,7 @@ mod a2_support;
 mod base_sites;
 mod params;
 mod rules;
+mod station_sites;
 pub mod fleets;
 pub mod goals;
 pub mod plan;
@@ -293,6 +294,12 @@ fn roots_no_ai_agent(def: &sta_content::UnitDef) -> bool {
     // `to_f32` converts the fixed-point bits with one correctly rounded IEEE cast: the same on every
     // platform, so the AI's choice (which feeds commands) stays in lockstep.
     def.stats.collision_radius.is_some_and(|r| r > Fixed::ZERO && r.to_f32().to_bits() & 0xff == 0)
+}
+
+/// The station the craft `id` of class `def` is turning into where it stands.
+fn turning_into(db: &ContentDb, view: &WorldView, id: EntityId, def: ContentKey) -> Option<ContentKey> {
+    let what = *view.producer(id).filter(|row| row.building.is_some())?.queue.first()?;
+    sta_sim::production::site::evolves_in_place(db, def, what).then_some(what)
 }
 
 fn is_station(db: &ContentDb, key: ContentKey) -> bool {
@@ -517,6 +524,8 @@ pub struct SkirmishController {
     distress: Option<distress::Distress>,
     /// Armada II family idle scouts: whether each own `scout` craft drew the scout job.
     scout_draws: BTreeMap<EntityId, bool>,
+    /// Units that appeared in the last step, from its events; not saved.
+    just_spawned: BTreeSet<EntityId>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
     /// The last scouting plan sent (saved from state version 11).
@@ -529,6 +538,8 @@ pub struct SkirmishController {
     tech_skip_sent: Option<bool>,
     /// Fleet Operations: the bases the seat has founded (saved from state version 13).
     base_sites: base_sites::BaseSites,
+    /// The sites its search passes over for a while (Armada II family).
+    station_sites: station_sites::StationSites,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -629,11 +640,13 @@ impl SkirmishController {
             pd_on: BTreeSet::new(),
             distress: None,
             scout_draws: BTreeMap::new(),
+            just_spawned: BTreeSet::new(),
             plan_sent: None,
             scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
             tech_skip_sent: None,
             base_sites: Default::default(),
+            station_sites: Default::default(),
             strategic,
             goals,
             fleets,
@@ -745,14 +758,25 @@ impl SkirmishController {
     /// Learn from the last tick's events (every call, whatever the period).
     fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
         let me = self.cfg.player;
+        self.just_spawned.clear();
         for e in events {
             match e {
+                SimEvent::Spawned { id } => {
+                    self.just_spawned.insert(*id);
+                }
                 // The sim ended a move order it could not serve (the stuck-order
                 // watch: no nearer for a long while): forget it, so the next plan
                 // sends the order again. `OrderBlocked` alone is a hold that keeps
                 // the order, so it is not this. Only this seat's craft have a memo.
                 SimEvent::OrderAbandoned { id } => {
                     self.orders.remove(id);
+                    // A builder's station went with the order. The search for its next site has moved on from the
+                    // point it was sent to.
+                    self.rig_jobs.remove(id);
+                }
+                SimEvent::SiteOutOfReach { builder, site, from } if self.rig_jobs.contains_key(builder)
+                    && station_sites::SiteSearch::of(self.cfg.content.profile()) == station_sites::SiteSearch::Grid => {
+                    self.station_sites.shut_in(self.cfg.home, *site, *from);
                 }
                 SimEvent::Rejected { player, seq } if *player == me => {
                     if let Some(s) = self.sent.remove(seq) {
@@ -775,7 +799,8 @@ impl SkirmishController {
                     self.rig_jobs.remove(builder);
                 }
                 // Drop the pending-job count once deployment starts; the view's
-                // BUILDING flag keeps the rig unavailable while it welds.
+                // BUILDING flag keeps the rig unavailable while it welds, its producer
+                // row a craft that turns into the station.
                 SimEvent::BuildStarted { builder, .. } => {
                     self.rig_jobs.remove(builder);
                 }
@@ -844,8 +869,9 @@ impl SkirmishController {
                 // does not use a flagged craft (no goal, wave, defence or build-total role,
                 // so it builds replacements) and gives it no automatic jobs. Only the player
                 // or the script orders it. It still counts for tech-tree prerequisites (the
-                // rule names build totals only).
-                if view.is_special_forces(u.id) {
+                // rule names build totals only). Drawn scouts and strike-force ships stay in the
+                // totals ([`Self::reserved_ship_counts`]).
+                if view.is_special_forces(u.id) && !self.reserved_ship_counts(u.id) {
                     flagged.push((u.def, finished(u)));
                     continue;
                 }
@@ -913,10 +939,19 @@ impl SkirmishController {
 
         // Scouts and craft queued for repair still count toward the build totals; no other job takes them.
         let not_repairing: Vec<Own> = own.iter().filter(|unit| !repairing.contains(&unit.id)).copied().collect();
-        let scouts = self.idle_scouts(view.tick, &not_repairing, out);
+        let scouts = self.idle_scouts(view, &not_repairing, out);
         let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
+            // A craft that is turning into a station carries no BUILDING flag. For this plan it counts as at its job, so
+            // it gets no further order and the coming station counts.
+            let turning: Vec<_> = own.iter().filter(|o| o.role == Role::Evolver).filter_map(|o| {
+                Some((o.id, (turning_into(&db, view, o.id, o.def)?, view.tick, o.pos)))
+            }).collect();
+            self.rig_jobs.extend(turning.iter().copied());
             self.economy(view, me, &own, &flagged, out);
+            for (id, _) in turning {
+                self.rig_jobs.remove(&id);
+            }
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
@@ -1138,8 +1173,7 @@ impl SkirmishController {
                 let Some(what) = buildable(r.def).into_iter()
                     .filter(|&k| needs_site(r.def, k) && receives_dilithium(k) && affordable(k, &reserve))
                     .min_by_key(|&k| (cost_sum(&db, k), k)) else { continue };
-                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
-                self.sites_used = n + 1;
+                let Some(at) = self.take_construction_site(view, r.id, what) else { continue };
                 spend(what, &mut reserve);
                 *total.entry(what).or_default() += 1;
                 self.deploy_station(tick, out, r.id, what, at);
@@ -1273,8 +1307,7 @@ impl SkirmishController {
                 taken.push(at);
                 at
             } else {
-                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
-                self.sites_used = n + 1;
+                let Some(at) = self.take_construction_site(view, r.id, what) else { continue };
                 at
             };
             spend(what, &mut reserve);
@@ -1292,14 +1325,29 @@ impl SkirmishController {
         self.rig_jobs.insert(builder, (what, tick, at));
     }
 
+    /// [`Self::construction_site`], and note the point as used.
+    fn take_construction_site(&mut self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<Vec3> {
+        let found = self.construction_site(view, builder, what);
+        let first_ring = station_sites::SiteSearch::of(self.cfg.content.profile()).first_ring();
+        self.station_sites.searched(found.map(|(n, _)| n).filter(|&n| n < first_ring));
+        let (n, at) = found?;
+        if let Some(ring) = n.checked_sub(first_ring) {
+            self.sites_used = ring + 1;
+        }
+        Some(at)
+    }
+
     fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
         use sta_sim::production::site;
 
         let db = &self.cfg.content;
+        let search = station_sites::SiteSearch::of(db.profile());
+        // A ring's number follows the grid's.
+        let past = search.first_ring();
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
             db.profile().is_original_game()
         }) else {
-            return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
+            return Some((past + self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
         let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
         let known = || view.units.iter()
@@ -1310,8 +1358,15 @@ impl SkirmishController {
         // The AI issues plain Build orders, which place the station facing forward.
         let obstacles: Vec<_> = known()
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
-            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            .chain(self.rig_jobs.iter().filter(|(id, _)| {
+                view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
+            }).map(|(_, &(def, _, at))| site::reserved(db, def, at, site::FORWARD, depth)))
+            // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
+            // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
+            // such a site to everyone, so it is no extra knowledge.
+            .chain(known().filter_map(|unit| {
+                site::evolving_obstacle(db, unit.def, turning_into(db, view, unit.id, unit.def)?, unit.pos)
+            }))
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
                     .is_ok_and(|row| view.region_rows[row].1.removed);
@@ -1319,12 +1374,18 @@ impl SkirmishController {
             }))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();
-        // Try the next rings in the same order as the planner's old candidates.
+        // The Armada II family's own search first ([`station_sites`]), then STA64's rings, in the planner's order.
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
-        let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
+        let grid = (search == station_sites::SiteSearch::Grid).then(station_sites::cells).into_iter().flatten().enumerate()
+            .filter(|&(n, _)| !self.station_sites.rests(n))
+            .map(|(n, cell)| (n, station_sites::point(self.cfg.home, cell)));
+        let rings = (self.sites_used..self.sites_used.saturating_add(60)).map(|n| (n, self.site(n)));
+        let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
+        let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
+        let mut candidates = grid.chain(rings.map(|(n, at)| (n + past, at))).filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
-            let at = site::aligned(db, what, self.site(n));
-            site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD, depth), obstacles.iter().copied())
+            let at = site::aligned(db, what, at);
+            site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;

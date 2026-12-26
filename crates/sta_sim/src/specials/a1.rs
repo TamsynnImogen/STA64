@@ -576,6 +576,17 @@ impl State {
         }
     }
 
+    /// The engine and shield holds of `old` run on `new`, each for a system in `present` ([`Specials::copy_timed_disables`]).
+    pub(super) fn copy_system_holds(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
+        use crate::{combat::damage::system, command::Subsystem};
+        let Some(&Hold { engines, shields, .. }) = self.holds.get(old) else { return };
+        let left = |sub, until: Tick| if until > now && present & (1 << system(sub)) != 0 { until } else { 0 };
+        self.edit_hold(new, |h| {
+            h.engines = h.engines.max(left(Subsystem::Engines, engines));
+            h.shields = h.shields.max(left(Subsystem::Shields, shields));
+        });
+    }
+
     /// A stasis hold on `id` until `until` (tests).
     #[cfg(test)]
     pub(super) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
@@ -793,6 +804,7 @@ impl Specials {
             || self.a2_held(id, crate::command::Subsystem::Engines, now)
     }
 
+    /// Whether a timed effect has the shield generator disabled.
     pub(crate) fn shields_held(&self, id: EntityId, now: Tick) -> bool {
         self.a1.holds.get(id).is_some_and(|h| h.shields > now)
             || self.a2_held(id, crate::command::Subsystem::Shields, now)
@@ -823,7 +835,18 @@ impl Specials {
 }
 
 impl Sim {
+    /// Whether `weapon` may be used now: researched, and ready ([`Sim::a1_weapon_ready`]).
     fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        self.a1_kind_researched(db, caster, weapon) && self.a1_weapon_ready(db, caster, def, weapon, data, slot)
+    }
+
+    fn a1_kind_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef) -> bool {
+        self.specials.assimilated(caster.id).any(|key| key == weapon.key)
+            || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon)
+    }
+
+    /// Whether `weapon` may fire now, its research aside.
+    fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
         let dip = Diplomacy::new(&self.players, &self.relations);
         let trigger = if super::rules::special_gate(db.profile()).one_trigger {
@@ -837,8 +860,6 @@ impl Sim {
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
-            && (self.specials.assimilated(id).any(|key| key == weapon.key)
-                || researched_in_world(db, &self.units, dip, caster, weapon))
             && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
     }
 
@@ -870,6 +891,26 @@ impl Sim {
         target: Target,
         reach: Reach,
     ) -> Option<bool> {
+        self.use_a1_special(db, player, id, slot, target, reach, true)
+    }
+
+    /// [`Self::order_a1_special`] for a special a mission script commands ([`Sim::commanded_a2_special`]).
+    pub(crate) fn commanded_a1_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        let asks = super::rules::a_commanded_special_asks_research(db.profile());
+        self.use_a1_special(db, player, id, slot, target, Reach::Range, asks)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn use_a1_special(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        reach: Reach,
+        asks_research: bool,
+    ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
         let (mount, w, data) = special(db, def, slot, self.specials.assimilated(id))?;
@@ -893,7 +934,7 @@ impl Sim {
             return Some(true);
         }
         let pd_on = data.kind == Kind::PointDefense && self.weapons.pd_is_on(id, mount);
-        if !pd_on && !self.ready_a1_cast(db, &caster, def, w, data, slot) {
+        if !pd_on && !(self.a1_weapon_ready(db, &caster, def, w, data, slot) && (!asks_research || self.a1_kind_researched(db, &caster, w))) {
             return Some(false);
         }
         if data.kind == Kind::PointDefense {
@@ -914,12 +955,10 @@ impl Sim {
         }
         let out_of_reach = reach == Reach::Range && data.kind == Kind::Stasis
             && matches!(target, Target::Point(at) if !in_range(caster.pos, at, w.range));
-        if out_of_reach
-            || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
-            || !self.cast_a1(db, &caster, w, data, slot, target)
-        {
+        if out_of_reach || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0 {
             return Some(false);
         }
+        let Some(target) = self.cast_a1(db, &caster, w, data, slot, target) else { return Some(false) };
         if self.units.contains(id) {
             self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
         }
@@ -943,6 +982,7 @@ impl Sim {
         Some(true)
     }
 
+    /// The effect of a cast. Where its shot goes, or `None` for a cast that is refused.
     fn cast_a1(
         &mut self,
         db: &ContentDb,
@@ -951,7 +991,7 @@ impl Sim {
         data: A1SpecialDef,
         slot: u8,
         target: Target,
-    ) -> bool {
+    ) -> Option<Target> {
         let until = self
             .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
@@ -1017,7 +1057,11 @@ impl Sim {
                         && in_range(u.pos, t.pos, w.range)
                         && (data.kind != Kind::Gemini || !self.specials.is_gemini(id))
                 }) {
-                    return false;
+                    return None;
+                }
+                // The Armada II family's launchers of these two ask the hit roll. A miss costs what a hit does.
+                if self.special_misses(db, u, w, target) {
+                    return Some(self.past(u, w, id).map_or(target, Target::Point));
                 }
                 if data.kind == Kind::EngineeringTeam {
                     self.a1_engineering(db, id, data.shields_returned);
@@ -1048,9 +1092,9 @@ impl Sim {
                     until,
                 });
             }
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(target)
     }
 
     fn a1_area_targets(
@@ -1243,7 +1287,7 @@ impl Sim {
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
         let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
-            let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
+            let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some(self.system_holds()));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {
             target.pos

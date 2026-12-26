@@ -843,12 +843,12 @@ impl Sim {
             map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
             defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
-            downed_shields, retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
+            retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
             engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
-            script_paused, held_orders, groups, dying, gone_objects, wormhole_links, region_states, wormhole_transit,
+            script_paused, held_orders, groups, dying, gone_objects, over_stations, wormhole_links, region_states, wormhole_transit,
             belts, mine_arrays, script_objects, craft_systems, script_draw,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
@@ -1063,8 +1063,6 @@ impl Sim {
         out.extend(postcard::to_allocvec(specials.a2.rounds()).expect("snapshot serialises"));
         // Appended in the development format: the craft whose weapons went down (`overrideSubSystem`).
         out.extend(postcard::to_allocvec(&specials.weapons_dropped).expect("snapshot serialises"));
-        // Appended in the development format: the shield points of craft whose shield generator is off.
-        out.extend(postcard::to_allocvec(&downed_shields.rows()).expect("snapshot serialises"));
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         // Appended in the development format: the spots computer craft without a yard retreat to.
@@ -1077,6 +1075,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
         // Appended in the development format: the points of group moves' files on each craft's way.
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
+        // Appended in the development format: the craft flying over stations.
+        out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1864,12 +1864,6 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
-        // Appended in the development format: the shield points of craft whose shield generator is off.
-        let (downed_shields, rest): (Vec<(EntityId, Fixed)>, _) = if format > PRE_DEV_FORMAT {
-            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
-        } else {
-            (Vec::new(), rest)
-        };
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         let (carried_order_rows, rest): (crate::replacement::orders::SavedOrders, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
@@ -1953,6 +1947,12 @@ impl Sim {
         };
         // Appended in the development format: the points of group moves' files on each craft's way.
         let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        // Appended in the development format: the craft flying over stations (`avoid::over_stations`).
+        let (over_stations, rest): (Vec<EntityId>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
@@ -2353,7 +2353,6 @@ impl Sim {
             plan_skips_tech,
             base_sites,
             threat_peaks,
-            downed_shields: Default::default(),
             retreat_spots: Default::default(),
             script_order: false,
             mine_cast: false,
@@ -2425,6 +2424,7 @@ impl Sim {
             groups,
             dying,
             gone_objects: Default::default(),
+            over_stations: Default::default(),
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             flyby_runs,
@@ -2460,9 +2460,8 @@ impl Sim {
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
         sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
             .ok_or_else(|| corrupt("gone effect objects"))?;
-        sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
-            .filter(|rows| armada2 || rows.is_empty())
-            .ok_or_else(|| corrupt("downed shields"))?;
+        sim.over_stations = crate::avoid::over_stations::OverStations::from_rows(over_stations, &sim.units)
+            .ok_or_else(|| corrupt("craft over stations"))?;
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
             .filter(|rows| fo_hook || rows.is_empty())
             .ok_or_else(|| corrupt("retreat spots"))?;

@@ -43,6 +43,10 @@ Part of [ODF files](../). The key table is on that page.
 In Armada II and the Fleet Operations profiles, craft separate by default.
 Set `avoidMe = 0` on either craft to let the two pass through each other
 without a separation push. The craft still has to avoid solid obstacles.
+
+A craft at rest is not pushed by one that flies into it. In STA64 that ends
+when the flying craft gets no farther for five seconds: from then on both move
+aside.
 For this push every craft is a sphere of its model's radius. `shieldPad` does not
 change it, unlike in the original, where craft touch by their padded shield
 ellipsoids.

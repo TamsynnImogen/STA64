@@ -372,7 +372,7 @@ fn hud(browser: Res<Browser>, teams: Res<TeamColours>, mut q: Query<&mut Text, W
              Left/Right model  PgUp/PgDn x10  Home first  T team colour  B Borg  D damage  N normal maps\n\
              hold L swing the light  \
              left-drag orbit  right-drag pan  wheel zoom  R reset view",
-            env!("CARGO_PKG_VERSION"),
+            sta_vfs::build::version(),
             browser.mount_summary,
             browser.info,
             teams.0[browser.team].0,

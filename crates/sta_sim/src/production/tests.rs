@@ -17,7 +17,7 @@ mod build_crew_tests;
 
 const P0: PlayerId = PlayerId(0);
 
-fn v(x: i32, z: i32) -> Vec3 {
+pub(super) fn v(x: i32, z: i32) -> Vec3 {
     Vec3 {
         x: Fixed::from_int(x),
         y: Fixed::ZERO,
@@ -51,7 +51,7 @@ fn game(pay_on_queue: bool) -> Sim {
     game_with_content(content(pay_on_queue))
 }
 
-fn game_with_content(content: Arc<ContentDb>) -> Sim {
+pub(super) fn game_with_content(content: Arc<ContentDb>) -> Sim {
     let seat = |id| PlayerSetup {
         id: PlayerId(id),
         team: TeamId(id),
@@ -355,11 +355,11 @@ fn cmd(player: PlayerId, seq: u32, kind: CommandKind) -> Command {
     Command { player, seq, kind }
 }
 
-fn key(sim: &Sim, odf: &str) -> ContentKey {
+pub(super) fn key(sim: &Sim, odf: &str) -> ContentKey {
     sim.content().unwrap().key(odf).unwrap()
 }
 
-fn spawn(sim: &mut Sim, odf: &str, at: Vec3) -> EntityId {
+pub(super) fn spawn(sim: &mut Sim, odf: &str, at: Vec3) -> EntityId {
     let e = Edit::Spawn {
         odf: key(sim, odf),
         player: P0,
@@ -385,7 +385,7 @@ fn dilithium(sim: &Sim) -> Fixed {
         .unwrap_or(Fixed::ZERO)
 }
 
-fn build(sim: &mut Sim, builder: EntityId, odf: &str, at: Option<Vec3>) -> bool {
+pub(super) fn build(sim: &mut Sim, builder: EntityId, odf: &str, at: Option<Vec3>) -> bool {
     let what = key(sim, odf);
     let o = Order::Build { builder, what, at };
     let out = sim.step(&[cmd(P0, 7, CommandKind::Order(o))]);

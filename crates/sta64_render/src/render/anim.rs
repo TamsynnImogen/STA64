@@ -55,6 +55,9 @@
 //! first build ends.
 //!
 //! The choice is read from the unit's content, never from a model or track name.
+mod rules;
+
+use self::rules::YardMotion;
 use crate::clock::AnimClock;
 use crate::render::model_scene::NodeAnim;
 #[cfg(test)]
@@ -449,21 +452,17 @@ pub enum AmbientGate {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct YardPlayback {
     playback: RepairPlayback,
-    /// Armada I: the flags are set on build events, none before the first build ends.
-    events_only: bool,
+    motion: YardMotion,
     building: bool,
     /// A build has ended since the yard was made.
     ended: bool,
     /// The flag the yard holds: `Some(true)` forward to the last key (2), `Some(false)` back to the first (4).
     flag: Option<bool>,
-    /// Armada II family: the output hold and the restart on each change (read from the executables, static).
-    /// Armada I and Native keep moving on from the pose they have, with no hold.
-    armada2: bool,
 }
 
 impl YardPlayback {
     pub fn new(profile: sta_content::Profile) -> Self {
-        YardPlayback { playback: RepairPlayback::default(), events_only: profile == sta_content::Profile::Sta1Classic, building: false, ended: false, flag: None, armada2: profile.is_armada2() }
+        YardPlayback { playback: RepairPlayback::default(), motion: YardMotion::of(profile), building: false, ended: false, flag: None }
     }
 
     /// Whether the model goes to its last key (flag 2) rather than its first (flag 4, or no flag yet). `launching`:
@@ -473,23 +472,23 @@ impl YardPlayback {
             self.ended = true;
         }
         self.building = building;
-        if self.events_only {
-            return !building && self.ended;
+        match self.motion {
+            YardMotion::AfterFirstBuild => !building && self.ended,
+            YardMotion::WhileIdle => !building,
+            YardMotion::HeldByLaunch => {
+                if building {
+                    self.flag = Some(false);
+                } else if !launching {
+                    self.flag = Some(true);
+                }
+                self.flag == Some(true)
+            }
         }
-        if !self.armada2 {
-            return !building;
-        }
-        if building {
-            self.flag = Some(false);
-        } else if !launching {
-            self.flag = Some(true);
-        }
-        self.flag == Some(true)
     }
 
     fn pose(&mut self, track: &NodeAnim, now: f64, building: bool, launching: bool) -> Transform {
         let open = self.open(building, launching);
-        let pose = if self.armada2 { self.playback.restarting_pose(track, now, open) } else { self.playback.pose(track, now, open) };
+        let pose = if self.motion == YardMotion::HeldByLaunch { self.playback.restarting_pose(track, now, open) } else { self.playback.pose(track, now, open) };
         pose.unwrap_or_else(|| track.pose_at(0.0))
     }
 }
@@ -1514,3 +1513,6 @@ mod tests {
         assert!(!by_gate.is_empty(), "no unit has ambient tracks: the check is vacuous");
     }
 }
+
+#[cfg(test)]
+mod rules_tests;

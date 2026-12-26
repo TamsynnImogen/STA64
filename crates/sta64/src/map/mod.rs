@@ -1783,6 +1783,7 @@ fn rebuild(
             }
             commands.entity(entity).insert(icon);
         }
+        let damage = crate::render::units::damage_nodes_for(def, is_sim_object);
         let mut ctx = SpawnCtx {
             commands: &mut commands,
             meshes: &mut meshes,
@@ -1797,8 +1798,8 @@ fn rebuild(
             borg: false,
             sprites: &tables.0,
             // A unit of the sim keeps its state nodes in the tree: `render::units::show_damage`
-            // shows them while the unit's systems are offline, as for a unit drawn by `attach_models`.
-            damage: crate::render::units::damage_nodes_for(def, is_sim_object),
+            // switches them by the unit's systems and crew, as for a unit drawn by `attach_models`.
+            damage,
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: path,
@@ -1810,6 +1811,9 @@ fn rebuild(
         // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
         let stats = model_scene::spawn(&mut ctx, &model, under);
+        if damage == model_scene::DamageNodes::Live {
+            crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);
+        }
         // An Armada I planet's nimbus (`planets.spr`), looked up by the planet's model name.
         if class == "planet_obj" {
             model_scene::spawn_planet_nimbus(&mut ctx, &def.model, entity);
@@ -2117,7 +2121,7 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move\n\
              {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this\n\
              Shift+F11 selected craft's paths  Ctrl+F11 planner map",
-            env!("CARGO_PKG_VERSION"),
+            sta_vfs::build::version(),
             browser.mount_summary,
             browser.info
         );
@@ -2656,21 +2660,25 @@ mod tests {
             let name = path.trim_start_matches("bzn/").trim_end_matches(".bzn");
             let SimSide { setup, mut sim, warnings, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
             let mut placed = Placed::of(&sim);
-            let (mut wanted, mut found) = (0, 0);
+            let (mut wanted, mut found, mut companions) = (0, 0, 0);
             for o in &bzn.objects {
                 if let Some(k) = db.key(&o.odf).filter(|&k| db.unit(k).is_some()) {
                     wanted += 1;
                     // A resource marker is placed as its moon (`MapDef::convert_bzn`).
-                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut |n| {
+                    let mut odfs = |n: &str| {
                         sta_content::odf::resolve_exact_for_profile(n, db.profile(), &mut |n, v| index.load(&vfs, n, v)).ok().map(Arc::new)
-                    });
+                    };
+                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut odfs);
+                    if !moons.is_empty() {
+                        companions += sta_content::map::marker_companions(&db, db.unit(k).unwrap(), o.entity_id as u64, &mut odfs).len();
+                    }
                     let k = moons.get(o.entity_id as u64 as usize % moons.len().max(1)).copied().unwrap_or(k);
                     found += usize::from(placed.take(k, o).is_some());
                 }
             }
             let units = sim.view().units.len();
             println!("{path}: {units} sim units, {found}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", placed.rest().len(), setup.players.len(), warnings.len());
-            assert_eq!(found, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
+            assert_eq!(found + companions, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
             maps += 1;
 
             // A ship moves when told to (the bench speaks for any seat).

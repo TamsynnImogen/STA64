@@ -69,7 +69,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
-mod rules;
+pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
 pub(crate) mod research;
@@ -628,7 +628,7 @@ impl Production {
             .unwrap_or_default()
     }
 
-    /// XML tech capacities use every accepted job at prepaid builders and
+    /// XML tech capacities and fleet caps use every accepted job at prepaid builders and
     /// only the active work at builders that charge on start.
     pub(crate) fn constructions<'a>(
         &'a self, db: &'a ContentDb, units: &'a Entities,
@@ -646,9 +646,20 @@ impl Production {
         queues.chain(welds)
     }
 
+    /// The site of the station `rig` is to begin.
+    pub(crate) fn pending_site(&self, rig: EntityId) -> Option<Vec3> {
+        self.deploys.get(rig).map(|d| d.at)
+    }
+
     /// Whether `rig` has a deploy pending.
     pub fn is_deploying(&self, rig: EntityId) -> bool {
         self.deploys.get(rig).is_some()
+    }
+
+    /// Where `id` is on its way to turn into a station.
+    pub(crate) fn evolution_site(&self, db: &ContentDb, units: &Entities, id: EntityId) -> Option<Vec3> {
+        let deploy = self.deploys.get(id)?;
+        db.unit(units.get(id)?.def).is_some_and(sta_content::UnitDef::is_evolver).then_some(deploy.at)
     }
 
     /// Derived from the existing persisted weld records: no separate lock state.
@@ -663,11 +674,16 @@ impl Production {
         ids
     }
 
+    /// Whether the craft `id` is turning into what it builds: it is at work, not idle.
+    pub(crate) fn is_turning(&self, db: &ContentDb, units: &Entities, id: EntityId) -> bool {
+        self.queues.get(id).and_then(|queue| queue.first()).is_some_and(|job| job.started)
+            && units.get(id).and_then(|u| db.unit(u.def)).is_some_and(sta_content::UnitDef::is_evolver)
+    }
+
     pub(crate) fn stationary_evolvers(&self, db: &ContentDb, units: &Entities) -> impl Iterator<Item = EntityId> {
         self.queues.iter().filter_map(|(id, queue)| {
             let head = queue.first().filter(|job| job.started)?;
-            let builder = db.unit(units.get(id)?.def)?;
-            (builder.is_evolver() && db.unit(head.def).is_some_and(|d| d.is_starbase)).then_some(id)
+            site::evolves_in_place(db, units.get(id)?.def, head.def).then_some(id)
         })
     }
 
@@ -683,12 +699,11 @@ impl Production {
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
         let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::obstacle(db, d.def, d.at, heading, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
+            site::reserved(db, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
-            let job = self.queues.get(id)?.first()?;
-            Some(site::Obstacle::from(site::unit_bounds(db, job.def, units.get(id)?.pos)))
+            let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
+            site::evolving_obstacle(db, unit.def, job.def, unit.pos)
         });
         standing
             .chain(reserved)
@@ -809,7 +824,7 @@ impl Production {
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
-                        site::candidate(db, what, at, site::cardinal_heading(turns), depth),
+                        site::candidate(db, what, at, site::cardinal_heading(turns), depth).for_builder(db, bdef, at),
                         self.site_obstacles(db, units, |id| id == builder, regions.iter(), retained, depth),
                     )
                     .is_err()
@@ -856,7 +871,8 @@ impl Production {
         }
     }
 
-    fn drop_deploy(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, rig: EntityId) {
+    /// Drop the station `rig` has not begun, refunding what was paid.
+    pub(crate) fn drop_deploy(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, rig: EntityId) {
         if let Some(d) = self.deploys.remove(rig)
             && d.paid
         {
@@ -1469,3 +1485,7 @@ mod officer_tests;
 
 #[cfg(test)]
 mod orbit_tests;
+#[cfg(test)]
+mod evolution_site_tests;
+#[cfg(test)]
+mod site_out_of_reach_tests;

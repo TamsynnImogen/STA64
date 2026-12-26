@@ -16,7 +16,7 @@
 //!   usable, so shots alternate between the best two usable nodes; the cannon cycle's reset
 //!   forgets it.
 //! - **Planet test.** Every unit of the planet class other than the target itself, a sphere
-//!   of its bounding radius: blocked when the segment comes strictly closer to its centre than
+//!   of its class radius ([`UnitDef::class_radius`]): blocked when the segment comes strictly closer to its centre than
 //!   that radius.
 //! - **Launch point.** The chosen node is where the shot starts, the shooter's firing node for
 //!   the hit location's facing blend and aim node, and what the client draws the muzzle at
@@ -31,12 +31,12 @@ use sta_core::{EntityId, Fixed, Vec3};
 use super::rules::ShotOrigin;
 use crate::world::{Entities, Entity};
 
-/// The planets that may block a line of fire this tick: id, centre and bounding radius.
+/// The planets that may block a line of fire this tick: id, centre and class radius.
 #[derive(Debug, Default)]
 pub(crate) struct Planets(Vec<(EntityId, Vec3, Fixed)>);
 
 impl Planets {
-    /// Every unit of the planet class with a bounding radius; none where planets do not stop a
+    /// Every unit of the planet class with a radius; none where planets do not stop a
     /// shot ([`ShotOrigin`]). The engines' planet query answers yes for the planet class only; background
     /// planets and moons do not block (read from the executable, static).
     pub(crate) fn of(db: &ContentDb, units: &Entities) -> Self {
@@ -45,8 +45,8 @@ impl Planets {
         }
         Self(units.iter().filter_map(|unit| {
             let def = db.unit(unit.def)?;
-            (def.planet_role == Some(sta_content::PlanetRole::Producer) && def.radius > Fixed::ZERO)
-                .then_some((unit.id, unit.pos, def.radius))
+            (def.planet_role == Some(sta_content::PlanetRole::Producer) && def.class_radius() > Fixed::ZERO)
+                .then_some((unit.id, unit.pos, def.class_radius()))
         }).collect())
     }
 

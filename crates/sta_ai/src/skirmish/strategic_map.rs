@@ -40,8 +40,9 @@
 //! - **Death differential** (death cells): when a craft or station is lost
 //!   ([`sta_sim::SimEvent::Lost`]), its maximum shields are taken from its cell when it was the
 //!   seat's own or an ally's, and added when it was an enemy's.
-//! - **Explored** (exploration cells): the cell under each own or allied craft is marked on every
-//!   tick, and never cleared.
+//! - **Explored** (exploration cells): the cell under each own or allied craft, station or pod with a
+//!   controller is marked on every tick, and never cleared. The controllers' common step does it, and the
+//!   starbase controller adds only an idle routine to it.
 //!
 //! The engines keep the station counts, their distances, the resources and the distance to
 //! explored ground in one copy every team's pass rewrites. Each STA64 seat keeps its own. A goal
@@ -55,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use sta_core::{Fixed, PlayerId, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::command::{Command, CommandKind};
+use sta_sim::controller;
 use sta_sim::view::{Relation, WorldView};
 use sta_sim::world::EntityKind;
 
@@ -603,7 +605,8 @@ impl SkirmishController {
             for u in &view.units {
                 let Some(def) = db.unit(u.def) else { continue };
                 let kind = EntityKind::of_def(def);
-                if !matches!(kind, EntityKind::Craft | EntityKind::Station) {
+                let pod = controller::pod_runs_controller(db, def);
+                if !pod && !matches!(kind, EntityKind::Craft | EntityKind::Station) {
                     continue;
                 }
                 let side = if u.owner == seat {
@@ -615,9 +618,11 @@ impl SkirmishController {
                 } else {
                     Side::Other
                 };
-                // Every craft tick marks the cell under it on its own team's and its allies' maps.
-                if kind == EntityKind::Craft && matches!(side, Side::Own | Side::Ally) {
+                if matches!(side, Side::Own | Side::Ally) && !controller::without_controller(db, def) {
                     map.mark_explored(u.pos);
+                }
+                if pod {
+                    continue;
                 }
                 if due {
                     units.push(MapUnit {

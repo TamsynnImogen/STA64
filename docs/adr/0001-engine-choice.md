@@ -35,4 +35,4 @@ None recorded.
 
 ## Consequences
 
-If Bevy ever stops fitting, only the `sta64` crate has to change.
+If Bevy ever stops fitting, only the `sta64*` crates have to change.

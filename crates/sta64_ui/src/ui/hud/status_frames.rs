@@ -1,5 +1,5 @@
 //! Installed, windowless frames for the stock production and cargo status overlay.
-//! Opt in with STA64_GPU_TESTS=1 STA64_STATUS_TESTS=1 and an installed GUI CFG.
+//! Opt in with STA64_GPU_TESTS=1 and an install variable (docs/GATED_TESTS.md).
 
 use std::sync::{Arc, Mutex};
 
@@ -107,33 +107,52 @@ fn changed_pixels(a: &Image, b: &Image) -> usize {
         .count()
 }
 
+/// The models of the install's first `n` craft whose wireframe is in its global or Federation interface sprites.
+fn craft_with_wireframes(vfs: &sta_vfs::Vfs, n: usize) -> Vec<String> {
+    let tables = ["sprites/gui_global.spr", "sprites/gui_federation.spr"].map(|path| crate::render::gui_sprites::read_table(vfs, path));
+    let frames: std::collections::BTreeSet<_> = tables.iter().flat_map(|t| &t.sprites).map(|s| s.name.to_ascii_lowercase()).collect();
+    let (index, _) = sta_content::OdfIndex::build(vfs);
+    let (db, _) = sta_content::ContentDb::load(vfs, &index).expect("installed content");
+    let mut models: Vec<String> = Vec::new();
+    for def in db.units().filter(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft) {
+        let model = def.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
+        if models.len() < n && !models.contains(&model) && frames.contains(&format!("{model}w1")) {
+            models.push(model);
+        }
+    }
+    models
+}
+
 #[test]
 fn installed_status_queue_and_cargo_render_and_clear() {
-    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1")
-        || std::env::var("STA64_STATUS_TESTS").as_deref() != Ok("1")
-    {
-        eprintln!(
-            "SKIP: set STA64_GPU_TESTS=1 STA64_STATUS_TESTS=1 an install variable (docs/GATED_TESTS.md) STA64_TEST_CFG"
-        );
+    if !sta_testkit::gpu_tests() {
         return;
     }
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-    let install = found.root_string();
-    let active_mod = found.active_mod.clone();
-    let cfg = std::env::var("STA64_TEST_CFG").expect("STA64_TEST_CFG");
-    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
-        .expect("requested status test install");
+    let vfs = found.mount().expect("requested status test install");
+    let profile =
+        crate::ui::profile::resolve_profile(Some(&vfs), Default::default(), &Default::default());
+    let cfg = match profile {
+        UiProfile::Armada2 => "gui_fed.cfg",
+        UiProfile::FleetOps => "gui_federation16x9.cfg",
+        UiProfile::Armada1 => {
+            sta_testkit::skip("not for Armada I: its panels have no cards by unit kind");
+            return;
+        }
+        UiProfile::Lcars => panic!("installed status test requires a stock HUD profile"),
+    };
     let gui =
-        crate::ui::hud::gui_sheet::gui_layout(&vfs, &cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
+        crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
     let mut yard = sta_content::UnitDef::new("status_yard", "shipyard");
     yard.build
         .list
         .push(sta_content::DefRef::new("status_ship"));
     // Read native art from the opted-in install; the fixture ships remain
     // synthetic and no textures or SPR definitions are copied into the test.
-    let models =
-        std::env::var("STA64_STATUS_MODELS").unwrap_or_else(|_| "fcruise1,fdestroy,fscout".into());
-    let models: Vec<_> = models.split(',').map(str::trim).collect();
+    let models: Vec<String> = match sta_testkit::var("STA64_STATUS_MODELS") {
+        Some(models) => models.split(',').map(|m| m.trim().to_owned()).collect(),
+        None => craft_with_wireframes(&vfs, 3),
+    };
     assert_eq!(
         models.len(),
         3,
@@ -148,7 +167,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
     .zip(&models)
     .map(|((name, class), model)| {
         let mut unit = sta_content::UnitDef::new(name, class);
-        unit.model = (*model).into();
+        unit.model = model.clone();
         unit
     })
     .collect();
@@ -182,6 +201,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         production: Vec::new(),
         names: Default::default(),
         texts: Default::default(),
+        weapon_waits: Vec::new(),
     };
     let source = StatusFeed {
         production: vec![ProductionView {
@@ -216,12 +236,6 @@ fn installed_status_queue_and_cargo_render_and_clear() {
             nodes: Vec::new(),
             systems: Vec::new(),
     };
-    let profile =
-        crate::ui::profile::resolve_profile(Some(&vfs), Default::default(), &Default::default());
-    assert!(
-        profile.is_stock(),
-        "installed status test requires a stock HUD profile"
-    );
     eprintln!("status mounted profile: {profile:?}; sheet: {cfg}");
     let aspect = SIZE.x as f32 / SIZE.y as f32;
     let config = HudConfig {

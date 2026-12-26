@@ -312,6 +312,51 @@ fn with_no_enemy_in_sight_an_all_out_attack_goes_for_the_main_base_and_leaves_th
     assert!(ai.posture().sent_all_out(EntityId(2)) && ai.posture().sent_all_out(EntityId(3)));
 }
 
+/// The ships of an all-out attack that sees no enemy become special forces and leave the build totals; a drawn scout
+/// among them stays in. With an enemy in sight none is reserved.
+#[test]
+fn an_all_out_attack_that_sees_no_enemy_reserves_its_ships() {
+    let db = content(Profile::Sta2Classic);
+    for seen in [false, true] {
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        ai.scout_draws.insert(EntityId(3), true);
+        let mut out = Vec::new();
+        ai.posture_step(&view(&db, posture_secs(1801), &armies(500, 500), seen), &mut out);
+        let reserved: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Reserve(id) => Some(id), _ => None }).collect();
+        assert_eq!(reserved, if seen { vec![] } else { vec![EntityId(2), EntityId(3)] });
+        assert_eq!([2, 3].map(|id| ai.reserved_ship_counts(EntityId(id))), [false, true]);
+    }
+}
+
+/// The next all-out attack takes the ships an earlier one reserved.
+#[test]
+fn a_later_all_out_attack_takes_the_reserved_ships_again() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    assert_eq!(attackers(&step(&mut ai, &db, posture_secs(1801), &armies(500, 500), false)).len(), 2);
+    let mut later = view(&db, posture_secs(3700), &armies(500, 500), false);
+    later.attrs.special_forces = vec![EntityId(2), EntityId(3)];
+    let mut out = Vec::new();
+    ai.posture_step(&later, &mut out);
+    assert!(out.iter().all(|c| !matches!(c.kind, CommandKind::Reserve(_))), "already reserved");
+    let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
+    assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
+}
+
+/// A ship that changes hands and comes back is the planner's again.
+#[test]
+fn a_ship_taken_from_an_all_out_attack_returns_to_the_planner() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    let mut units = armies(500, 500);
+    step(&mut ai, &db, posture_secs(1801), &units, false);
+    units[1].1 = FOE;
+    step(&mut ai, &db, posture_secs(1802), &units, false);
+    units[1].1 = ME;
+    step(&mut ai, &db, posture_secs(1803), &units, false);
+    assert_eq!([2, 3].map(|id| ai.posture().sent_all_out(EntityId(id))), [false, true]);
+}
+
 #[test]
 fn mission_seats_never_switch_plans_or_attack_all_out() {
     let db = content(Profile::Sta2Classic);
@@ -334,7 +379,8 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     let tail = postcard::to_allocvec(&(&ai.posture, ai.forced_pass, &ai.engaged)).unwrap().len()
         + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
         + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
-        + postcard::to_allocvec(&ai.base_sites).unwrap().len();
+        + postcard::to_allocvec(&ai.base_sites).unwrap().len()
+        + postcard::to_allocvec(&ai.station_sites).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.posture(), ai.posture());

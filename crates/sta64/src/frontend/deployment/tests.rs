@@ -250,6 +250,18 @@ fn placeholders_station_only_and_undefined_models_use_the_briefing() {
     }
 }
 
+/// The card is drawn in the mod's sprite font, where a code past ASCII can be a picture.
+#[test]
+fn the_match_settings_on_the_card_are_separated_in_ascii() {
+    let (mut setup, races) = setup(Profile::Fo4, true, false);
+    setup.options.allow_warp = false;
+    let mut app = app(&setup, races, Options::default(), true);
+    run(&mut app, 8);
+    let words = &app.world().resource::<Deployment>().configuration;
+    assert!(words.is_ascii(), "{words}");
+    assert!(words.split(SEPARATOR).count() >= 4, "{words}");
+}
+
 #[test]
 fn ready_briefing_holds_the_tick_stock_controllers_and_starting_ids_until_enter() {
     let (setup, races) = setup(Profile::Sta2Classic, true, false);

@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Fractional change to hit chance of ordnance aimed at affected craft (affectorType 2)"
 
 [support]
-status = { A2 = "partial", FO3 = "yes", FO4 = "partial", Roots = "partial" }
-note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check). Limit in Armada II, Fleet Operations 4 and Roots: a special weapon launched by order or by the computer asks no hit roll in STA64; in the original it asks the same roll as any other weapon (read from the executable, static), and the game has such specials this key would act on. Fleet Operations 3.x: no special of the game is touched by this, no craft carries a sensor scrambler, so nothing is missing there."
+status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check). A special weapon launched by order or by the computer asks the roll too when it is fired at an object by the cannon, launcher or (Fleet Operations hooks) cannonimp class; the other special classes and a shot at a point ask none (read from the executables, static). An area launcher (`areacannon`, `areamissile`) never asks it, special or not, whether its ordnance flies or acts at once (executables and hooks, static). Several scramblers over one craft do not add up and the strongest does not win: the craft keeps the effect it has, and any further scrambler only renews its time (executables, static; all of the Armada II family). STA64 takes the scrambler that was switched on first among those in reach. The original goes by which one reached the craft first and keeps that value even after its source has left, for as long as another scrambler reaches the craft; that difference is accepted (docs/DIFFERENCES.md)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -91,6 +91,8 @@ mod guard_tests;
 #[cfg(test)]
 mod guard_a2_tests;
 #[cfg(test)]
+mod guard_swap_tests;
+#[cfg(test)]
 mod warp_gate_tests;
 #[cfg(test)]
 mod warp_switch_tests;
@@ -242,6 +244,12 @@ impl Scripted {
         }
         for (_, process) in self.special_attacks.iter_mut() {
             process.replace_target(old, new);
+        }
+    }
+    /// The guard `id` goes on with another ward, at the offset it has.
+    fn set_ward(&mut self, id: EntityId, next: EntityId) {
+        if let Some(Job::Guard { ward, .. }) = self.rows.get_mut(id) {
+            *ward = next;
         }
     }
     pub fn job(&self, id: EntityId) -> Option<&Job> {
@@ -441,7 +449,7 @@ impl Sim {
         };
         let ids = self.scripted_takers(player, units);
         let ids = match order {
-            Order::Guard { ward, .. } => self.guard_takers(player, ids, *ward),
+            Order::Guard { ward, .. } => self.guard_takers(player, ids, self.current_ward(*ward)),
             // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
             // what it was doing.
             Order::SearchAndDestroy { .. } => match self.content.clone() {
@@ -566,15 +574,18 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
+                // STA64's own: with a ward that was already replaced, the offset is measured from the one in
+                // its place. The original stores a zero offset then (read from the executable, static).
+                let ward = self.current_ward(*ward);
                 if player.is_player()
                     && self.content.as_deref().is_some_and(|db| crate::alert::rules::a_guard_order_sets_red(db.profile()))
                 {
                     self.order_alert(player, &ids, crate::command::AlertState::Red);
                 }
                 for &id in &ids {
-                    let offset = self.guard_offset(id, *ward);
+                    let offset = self.guard_offset(id, ward);
                     self.set_target(id, None);
-                    self.scripted.rows.insert(id, Job::Guard { ward: *ward, offset });
+                    self.scripted.rows.insert(id, Job::Guard { ward, offset });
                 }
             }
             _ => return false,
@@ -699,7 +710,7 @@ impl Sim {
         let (players, rel, unlike) = (self.players.clone(), self.relations.clone(), self.enemy_of_all.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel).with_unlike(&unlike);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared } else { Vec::new() };
         for id in ids {
             let Some(u) = self.units.get(id) else {
                 self.scripted.remove(id);

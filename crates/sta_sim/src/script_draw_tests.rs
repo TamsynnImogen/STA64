@@ -113,13 +113,13 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(sim.victory.undecided()).unwrap());
     after.extend(postcard::to_allocvec(sim.specials.a2.rounds()).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.weapons_dropped).unwrap());
-    after.extend(postcard::to_allocvec(&sim.downed_shields.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.replacements.orders.saved()).unwrap());
     after.extend(postcard::to_allocvec(&sim.retreat_spots.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.next_tick_rec()).unwrap());
     after.extend(postcard::to_allocvec(&sim.gone_objects.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.ordnance.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.groups.filed().collect::<Vec<_>>()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.over_stations.rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());
