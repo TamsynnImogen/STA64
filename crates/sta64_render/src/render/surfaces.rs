@@ -61,6 +61,13 @@ impl Surfaces {
     pub fn forget(&mut self) {
         self.entries.clear();
     }
+
+    /// A finished surface for `name`, with no pictures behind it.
+    #[cfg(test)]
+    pub(crate) fn insert_ready(&mut self, name: &str) {
+        let baked = Baked { albedo: Handle::default(), relief: Handle::default(), clouds: None, recipe: Recipe::parse("") };
+        self.entries.insert(name.to_ascii_lowercase(), Entry::Ready(Arc::new(baked)));
+    }
 }
 
 pub fn recipe_text(vfs: &sta_vfs::Vfs, name: &str) -> Option<String> {

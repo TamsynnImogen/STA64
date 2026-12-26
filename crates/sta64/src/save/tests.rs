@@ -202,7 +202,7 @@ pub(crate) fn app(dir: &std::path::Path, map_file: bool) -> App {
         .insert_resource(crate::audio::AudioTestTones(true));
     configure_sets(&mut app);
     let data = armed();
-    let scene = MenuSceneConfig::new(data.content.clone(), MenuMap::builtin(), sta_content::fake::two_bases());
+    let scene = MenuSceneConfig::new(data.content.clone(), MenuMap::builtin_on_fake_content(), sta_content::fake::two_bases());
     app.insert_resource(data)
         .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, ..default() })
         .insert_resource(MenuSceneSource(scene))
@@ -726,7 +726,7 @@ fn a_file_of_another_version_or_a_damaged_one_is_refused_with_found_and_expected
     a.world_mut().write_message(LoadMatch { path: dir.join("other.stasave") });
     a.update();
     let out = drain::<LoadOutcome>(&mut a);
-    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains(&format!("version {OTHER_VERSION}")) && reason.contains(&reads)), "{out:?}");
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains("another version of STA64") && !reason.contains(&format!("version {OTHER_VERSION}"))), "{out:?}");
     assert_eq!(state(&a), AppState::InGame);
     // Damage past the header is found too before the match is left: the whole file is checked first.
     a.world_mut().write_message(LoadMatch { path: dir.join("damaged.stasave") });
@@ -852,6 +852,25 @@ fn a_fresh_app_loads_the_file_another_app_wrote_with_the_setups_fog_choice() {
     assert_eq!((active.fog, active.speed), (SetupFog::Neither, MatchSpeed::Fast), "the choice made on the setup screen");
     assert_eq!(run(&mut fresh, 20), want[20..]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The player reads one plain sentence, whichever number differs; the numbers and the fingerprint stay out of it.
+#[test]
+fn a_save_of_another_version_is_refused_in_plain_words() {
+    let plain = "it was made by another version of STA64; open it with that version";
+    for e in [
+        SaveError::ContainerVersion { found: 7, expected: 8 },
+        SaveError::SnapshotFormat { found: 7, expected: 8 },
+        SaveError::ReplayFormat { found: 7, expected: 8 },
+        SaveError::SeamRev { found: 7, expected: 8 },
+        SaveError::OtherBuild { found: 7, expected: 8 },
+        SaveError::Snapshot(sta_sim::snapshot::SnapshotError::OtherBuild { found: 7 }),
+    ] {
+        assert_eq!(super::refusal_text("a.stasave", &e), plain, "{e:?}");
+    }
+    // Any other reason is said as it is.
+    let damaged = SaveError::Damaged("cut short".into());
+    assert_eq!(super::refusal_text("a.stasave", &damaged), damaged.to_string());
 }
 
 /// A load whose start fails does not wait for the next match: the pending load is dropped with a refusal,

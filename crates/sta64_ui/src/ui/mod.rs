@@ -1,6 +1,10 @@
 //! The UI lane: the LCARS theme and widget kit (UI-03); the HUD (UI-04), menus
 //! and the rest build on it.
 
+/// Between the parts of a line of STA64's own text. ASCII on purpose: such a line can be drawn in the mod's sprite
+/// font, and Fleet Operations' and Roots' fonts hold a picture of a word at the middle dot's code (read from data).
+pub const SEPARATOR: &str = "  -  ";
+
 pub mod presentation;
 pub mod script_text;
 pub mod bridge_scene;

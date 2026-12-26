@@ -291,7 +291,6 @@ impl Sim {
                 continue;
             }
             let Some(real) = u.target else { continue };
-            let mut t = real;
             let far = if flows {
                 u.stats.too_close_to_turn.max(crate::kinematics::arrive_distance())
             } else {
@@ -310,11 +309,7 @@ impl Sim {
             let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
                 && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            for o in bars_goal().filter(|o| !passes && o.near(real, ur + margin)) {
-                let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
-                t.x = t.x + dx;
-                t.z = t.z + dz;
-            }
+            let mut t = if passes { real } else { out_of_solids(bars_goal(), real, ur) };
             let p = u.pos;
             if let Some(volume) = volume.filter(|v| v.check(t, false).outside) {
                 // A pushed destination must never be clipped back into its
@@ -876,6 +871,25 @@ pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::
         db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
             .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
     })
+}
+
+/// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
+/// solids that cover it, else `place` itself.
+fn out_of_solids<'a>(solids: impl Iterator<Item = &'a Obstacle>, place: Vec3, body: Fixed) -> Vec3 {
+    let room = body + Fixed::from_int(MARGIN);
+    solids.filter(|o| o.near(place, room)).fold(place, |at, o| {
+        let (dx, dz) = push_from_shape(at, room, &o.shape());
+        Vec3 { x: at.x + dx, z: at.z + dz, ..at }
+    })
+}
+
+/// Whether solids cover `place` and `u` is where [`Sim::steer_around`] ends an order to it, beside them. `dock`: the
+/// station `u` may enter.
+pub(crate) fn stopped_beside_solid_over(content: Option<&sta_content::ContentDb>, obstacles: &[Obstacle], u: &crate::Unit, dock: Option<EntityId>, place: Vec3) -> bool {
+    let body = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| three_quarters(d.radius));
+    let edge = out_of_solids(obstacles.iter().filter(|o| o.bars_goals_of(u.id, dock)), place, body);
+    let model = content.map_or(Model::Native, Model::for_content);
+    edge != place && crate::group::formation_move::flat_dist_xz(u.pos, edge) <= crate::production::arrival_reach(&u.stats, model, u.speed)
 }
 
 /// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room

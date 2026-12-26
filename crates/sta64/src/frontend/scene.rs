@@ -19,7 +19,7 @@
 //! - [`build`]: the map's ships as a [`MapDef`] over a [`ContentDb`], a [`GameSetup`] and
 //!   a sim, so the ships are drawn by the same path as a match's (RND-02's
 //!   `sync_units`, the models, the cloak fade). A ship whose ODF the content does not
-//!   have is stood in for by one it does.
+//!   have is left out, and one whose model the install does not have is not drawn.
 //! - [`MenuScenePlugin`]: the scene in the Bevy app: sky, stars, sun, planet and lights,
 //!   the camera, and a system that poses the ships and the camera from the [`Director`]
 //!   every frame and writes its marks into [`RenderMarks`].
@@ -252,6 +252,15 @@ impl MenuMap {
     /// The built-in map (Refit's, copied).
     pub fn builtin() -> MenuMap {
         MenuMap::parse(BUILTIN_MAP)
+    }
+
+    /// The built-in map with its ships taken from the fake content, for the scene without an install.
+    pub(crate) fn builtin_on_fake_content() -> MenuMap {
+        let mut map = MenuMap::builtin();
+        for ship in &mut map.ships {
+            ship.odf = if ship.warp { "fx_cruiser" } else { "fx_station" }.to_owned();
+        }
+        map
     }
 
     /// The deployment camera comes from a dedicated SOL. The shipped scene has
@@ -912,51 +921,12 @@ pub struct Built {
     pub setup: GameSetup,
     pub sim: Sim,
     pub slots: Vec<Slot>,
-    /// Ships whose ODF the content does not have, and the one drawn for each.
-    pub substituted: Vec<(String, String)>,
+    /// The ODFs of the ships left out, because the content does not have them.
+    pub missing: Vec<String>,
 }
 
 fn fixed(v: Vec3) -> sta_sim::Vec3 {
     sta_sim::Vec3 { x: Fixed::from_f64(v.x as f64), y: Fixed::from_f64(v.y as f64), z: Fixed::from_f64(v.z as f64) }
-}
-
-/// The ODF to draw for `odf`: itself when the content has it, else one of the biggest ships (or,
-/// for a ship that stays, stations) of its race that the content does have (Armada II names
-/// `fgalaxy`, `kbattle`, `bbattle3` after their race's first letter; Fleet Operations calls them
-/// `fed_*`, `kli_*`, `bor_*`), `n` ships in, so a fleet is not one hull. Any biggest hull when no
-/// unit of the race exists.
-fn resolve_odf(content: &ContentDb, odf: &str, stays: bool, n: usize) -> Option<String> {
-    if content.key(odf).is_some_and(|k| content.unit(k).is_some()) {
-        return Some(odf.to_owned());
-    }
-    let moves = |u: &sta_content::UnitDef| u.movement.max_speed > Fixed::ZERO;
-    let race = match odf.chars().next() {
-        Some('f') => "fed_",
-        Some('k') => "kli_",
-        Some('b') => "bor_",
-        _ => "",
-    };
-    let pool = |prefix: &str| {
-        let mut c: Vec<_> = content
-            .units()
-            .filter(|u| u.hull > Fixed::ZERO && moves(u) != stays && (prefix.is_empty() || u.odf.to_ascii_lowercase().starts_with(prefix)))
-            .collect();
-        c.sort_by(|a, b| b.hull.cmp(&a.hull).then_with(|| a.odf.cmp(&b.odf)));
-        // One of each model: variants of a ship share one.
-        let mut seen = std::collections::BTreeSet::new();
-        c.retain(|u| seen.insert(u.model.to_ascii_lowercase()));
-        c
-    };
-    let mut c = pool(race);
-    if c.is_empty() {
-        c = pool("");
-    }
-    if c.is_empty() {
-        c = content.units().filter(|u| u.hull > Fixed::ZERO).collect();
-        c.sort_by(|a, b| a.odf.cmp(&b.odf));
-    }
-    let top = c.len().min(6);
-    (top > 0).then(|| c[n % top].odf.clone())
 }
 
 /// The map's ships as a `MapDef`, `GameSetup` and sim over `content`. `base` gives the
@@ -968,13 +938,16 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
     map.starts.clear();
     // The links index the base map's objects, which are gone.
     map.wormhole_links.clear();
-    let mut substituted = Vec::new();
+    let mut missing = Vec::new();
     let mut placed: Vec<(usize, MapObject)> = Vec::new();
     let (mut lo, mut hi) = map.bounds;
     for (i, s) in menu.ships.iter().enumerate() {
-        let Some(odf) = resolve_odf(content, &s.odf, !s.warp, substituted.len()) else { continue };
-        if !odf.eq_ignore_ascii_case(&s.odf) {
-            substituted.push((s.odf.clone(), odf.clone()));
+        // The built-in map names Armada II's ships; a game or mod with other definitions shows the scene without
+        // them. Another ship in their place is worse than none: the ones that qualify are often leftovers of the
+        // install without a model or textures.
+        if content.key(&s.odf).is_none_or(|k| content.unit(k).is_none()) {
+            missing.push(s.odf.clone());
+            continue;
         }
         let g = menu.group_of(s);
         let pos = fixed(g.place(s.at));
@@ -982,7 +955,7 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
         let heading = (Fixed::from_f64(yaw.sin() as f64), Fixed::from_f64(yaw.cos() as f64));
         lo =sta_sim::Vec3 { x: lo.x.min(pos.x), y: lo.y.min(pos.y), z: lo.z.min(pos.z) };
         hi = sta_sim::Vec3 { x: hi.x.max(pos.x), y: hi.y.max(pos.y), z: hi.z.max(pos.z) };
-        placed.push((i, MapObject { odf, owner: Some(0), pos, heading, label: Some(s.name.clone()), initial: None }));
+        placed.push((i, MapObject { odf: s.odf.clone(), owner: Some(0), pos, heading, label: Some(s.name.clone()), initial: None }));
     }
     map.bounds = (lo, hi);
     map.objects = placed.iter().map(|(_, o)| o.clone()).collect();
@@ -1010,7 +983,7 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
             slots.push(Slot { ship: *ship, id });
         }
     }
-    Built { setup, sim, slots, substituted }
+    Built { setup, sim, slots, missing }
 }
 
 /// The mount's content database, for the scene over an install.
@@ -1062,8 +1035,6 @@ pub enum MenuRequest {
 pub struct MenuScene {
     pub director: Director,
     slots: Vec<Slot>,
-    /// Ships drawn by a stand-in, for the log.
-    pub substituted: Vec<(String, String)>,
     /// Scene time zero, in the anim clock's.
     t0: f64,
 }
@@ -1101,7 +1072,7 @@ struct SkyTurn;
 #[derive(Component)]
 struct PlanetBody;
 
-/// A ship drawn as a box, where there is no model to draw (no install mounted).
+/// A ship drawn as a box, where no install is mounted.
 #[derive(Component)]
 struct StandIn;
 
@@ -1149,24 +1120,33 @@ impl Plugin for MenuScenePlugin {
             .add_systems(Update, (despawn_visuals, spawn_visuals).chain().in_set(GameSet::Input).after(open)
                 .run_if(resource_exists_and_changed::<MenuSceneConfig>))
             .add_systems(Update, despawn_visuals.in_set(GameSet::Input).after(close).run_if(resource_removed::<MenuScene>))
-            .add_systems(Update, stand_ins.in_set(GameSet::Interpolate).run_if(resource_exists::<MenuScene>))
+            .add_systems(Update, stand_ins.in_set(GameSet::Interpolate).run_if(resource_exists::<MenuScene>).run_if(no_install))
             .add_systems(Update, pose.in_set(GameSet::Render).after(step).run_if(resource_exists::<MenuScene>));
     }
+}
+
+/// The log line for the ships the content lacks, and whether it is a warning: a mod's own scene that names them is
+/// the modder's to fix, the built-in one is made for another game.
+fn missing_line(map: &MenuMap, missing: &[String]) -> Option<(bool, String)> {
+    (!missing.is_empty()).then(|| {
+        let line = format!("menu scene: {} of {} ships left out, the content has no {}", missing.len(), map.ships.len(), missing.join(", "));
+        (*map != MenuMap::builtin(), line)
+    })
 }
 
 /// Build the sim of the map's ships and link it, and start the director.
 fn open(mut commands: Commands, config: Res<MenuSceneConfig>, clock: Res<AnimClock>, mut entities: ResMut<SimEntities>) {
     clear_ships(&mut commands, &mut entities);
     let built = build(&config.map, &config.content, &config.base);
-    if !built.substituted.is_empty() {
-        info!("menu scene: {} ships drawn by stand-ins (the content has no {:?}...)", built.substituted.len(), built.substituted[0].0);
+    if let Some((modders, line)) = missing_line(&config.map, &built.missing) {
+        if modders { warn!("{line}") } else { info!("{line}") }
     }
     commands.insert_resource(ContentRes(config.content.clone()));
     commands.insert_resource(LocalPlayer(None));
     commands.insert_resource(SimLink::new(Box::new(built.sim), Box::new(LocalRouter::new()), PlayerId::BENCH));
     let director = Director::new(config.map.clone(), &config.view);
     commands.insert_resource(MenuSceneOpen);
-    commands.insert_resource(MenuScene { director, slots: built.slots, substituted: built.substituted, t0: clock.now() });
+    commands.insert_resource(MenuScene { director, slots: built.slots, t0: clock.now() });
 }
 
 fn close(mut commands: Commands, mut frame: ResMut<MenuFrame>, mut entities: ResMut<SimEntities>) {
@@ -1331,13 +1311,20 @@ fn spawn_visuals(
             orbit: 0.004,
         })
     });
-    if let Some(p) = planet {
+    let empty = sta_vfs::Vfs::default();
+    let mut loader = Loader { vfs: vfs.as_deref().map_or(&empty, |m| &m.0), cache: &mut cache, images: &mut images, formats };
+    let planet = planet.map(|p| (planet_keys(&p, vfs.as_deref()), p)).filter(|(keys, p)| {
+        // Without an install the bare ball stands in, as the boxes do for the ships.
+        let drawn = vfs.is_none() || planet_has_textures(keys, p.radius, |name| loader.colour(name, false).is_some());
+        if !drawn {
+            info!("menu scene: the planet is left out (the content has no texture for it)");
+        }
+        drawn
+    });
+    if let Some((keys, p)) = planet {
         let body = commands
             .spawn((SceneEntity, PlanetBody, Transform::from_translation(to_bevy(p.at.to_array())).with_rotation(planet_rotation(&p, 0.0)), Visibility::default()))
             .id();
-        let keys = planet_keys(&p, vfs.as_deref());
-        let empty = sta_vfs::Vfs::default();
-        let mut loader = Loader { vfs: vfs.as_deref().map_or(&empty, |m| &m.0), cache: &mut cache, images: &mut images, formats };
         let missing = crate::render::planet::spawn(&mut commands, &mut meshes, &mut planets, &mut loader, &keys, p.radius, None, body);
         if !missing.is_empty() {
             debug!("menu scene: planet textures not found: {}", missing.join(", "));
@@ -1363,6 +1350,16 @@ fn planet_keys(p: &PlanetDef, vfs: Option<&Mounted>) -> crate::render::planet_ru
     db.key(&p.class).and_then(|k| db.unit(k)).map_or_else(PlanetKeys::clouds_only, |d| PlanetKeys::from_odf(&d.raw))
 }
 
+/// Whether the textures of the planet's body are there: both halves of its ground, or for a body without ground
+/// its cloud shell.
+fn planet_has_textures(keys: &crate::render::planet_rules::PlanetKeys, radius: f32, mut found: impl FnMut(&str) -> bool) -> bool {
+    if keys.layers(radius).ground.is_some() {
+        (1..=2).all(|half| found(&format!("{}{half}", keys.ground_texture)))
+    } else {
+        found(&keys.atmosphere_texture)
+    }
+}
+
 /// The planet's pole along its axis, and the ground turned about it by `turn` radians.
 fn planet_rotation(p: &PlanetDef, turn: f32) -> Quat {
     let pole = to_bevy(p.axis.to_array()).normalize_or(Vec3::Y);
@@ -1375,7 +1372,12 @@ fn despawn_visuals(mut commands: Commands, scene: Query<Entity, With<SceneEntity
     }
 }
 
-/// A ship with no model to draw (no install mounted, or the install has none for it) is a box.
+fn no_install(mounted: Option<Res<Mounted>>) -> bool {
+    mounted.is_none_or(|m| m.0.layers().is_empty())
+}
+
+/// Without an install there are no models: each ship is a box, so the scene can be looked at on the fake content.
+/// Over an install a ship without a model is not drawn.
 #[allow(clippy::type_complexity)]
 fn stand_ins(
     mut commands: Commands,
@@ -1569,7 +1571,7 @@ fn run_inner(cfg: &crate::app::LaunchConfig) -> i32 {
                 return 2;
             }
         },
-        None => (Arc::new(sta_content::fake::db()), MenuMap::builtin(), sta_content::fake::two_bases(), None),
+        None => (Arc::new(sta_content::fake::db()), MenuMap::builtin_on_fake_content(), sta_content::fake::two_bases(), None),
     };
     let mut config = MenuSceneConfig::new(content, map, base);
     if let Ok(v) = std::env::var("STA64_MENU_VIEW") {
@@ -1971,15 +1973,11 @@ mod tests {
     #[test]
     fn the_scene_builds_on_two_bases_and_the_fake_content() {
         let content = Arc::new(sta_content::fake::db());
-        let menu = MenuMap::builtin();
+        let menu = MenuMap::builtin_on_fake_content();
         let base = sta_content::fake::two_bases();
         let built = build(&menu, &content, &base);
-        // Every ship of the map is drawn by something the fake content has.
         assert_eq!(built.slots.len(), menu.ships.len());
-        assert_eq!(built.substituted.len(), menu.ships.len());
-        let by = |odf: &str| built.substituted.iter().find(|(o, _)| o == odf).map(|(_, s)| s.as_str());
-        assert_eq!(by("fgalaxy"), Some("fx_cruiser"));
-        assert_eq!(by("fbase"), Some("fx_station"));
+        assert!(built.missing.is_empty());
         // The map's name and scenery come from the base; its own objects (the moon) do not.
         assert_eq!(built.setup.map.name, "fx_two_bases");
         assert_eq!(built.setup.map.scenery.planets.len(), 1);
@@ -2000,13 +1998,68 @@ mod tests {
         assert_eq!(ids.len(), menu.ships.len());
     }
 
+    /// A ship the content does not have is left out: no other ship takes its place.
+    #[test]
+    fn a_ship_the_content_lacks_is_left_out() {
+        let menu = MenuMap::parse("[View.main]\nEye=0,0,100\n[Ship.a]\nOdf=fx_none\n[Ship.b]\nOdf=fx_cruiser\n");
+        let content = Arc::new(sta_content::fake::db());
+        let built = build(&menu, &content, &sta_content::fake::two_bases());
+        assert_eq!(built.missing, ["fx_none"]);
+        let (warning, line) = missing_line(&menu, &["fx_none".into(), "fx_gone".into()]).unwrap();
+        assert!(warning && line.contains("fx_none, fx_gone"), "a mod's own scene: {line}");
+        assert!(!missing_line(&MenuMap::builtin(), &built.missing).unwrap().0);
+        assert!(missing_line(&menu, &[]).is_none());
+        assert_eq!(built.setup.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), ["fx_cruiser"]);
+        assert_eq!(built.slots.iter().map(|s| s.ship).collect::<Vec<_>>(), [1], "the ship keeps its place on the map");
+        assert_eq!(built.sim.view().units.len(), 1);
+        // A game with none of the built-in map's ships: the scene stands, with its stars and planet alone.
+        let menu = MenuMap::builtin();
+        let built = build(&menu, &content, &MapDef::empty());
+        assert_eq!((built.slots.len(), built.missing.len()), (0, menu.ships.len()));
+        assert!(built.sim.view().units.is_empty() && menu.stars > 0 && menu.planet.is_some());
+    }
+
+    /// Boxes are for the scene without an install only.
+    #[test]
+    fn a_ship_without_a_model_is_a_box_only_without_an_install() {
+        let dir = std::env::temp_dir().join(format!("sta64-menu-no-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (install, boxes) in [(false, 1), (true, 0)] {
+            let mut vfs = sta_vfs::Vfs::default();
+            if install {
+                vfs.push_dir("game".into(), dir.clone()).unwrap();
+            }
+            let mut app = App::new();
+            app.insert_resource(Mounted(vfs))
+                .init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<StandardMaterial>>()
+                .add_systems(Update, stand_ins.run_if(no_install));
+            app.world_mut().spawn(FromView);
+            app.update();
+            assert_eq!(app.world_mut().query::<&StandIn>().iter(app.world()).count(), boxes, "install: {install}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_planet_needs_the_textures_of_its_body() {
+        use crate::render::planet_rules::PlanetKeys;
+        let has = |keys: &PlanetKeys, files: &[&str]| planet_has_textures(keys, 1000.0, |name| files.contains(&name));
+        let ground = PlanetKeys { ground_texture: "fx_ground".into(), atmosphere_texture: "fx_air".into(), ground_distance: 5.0, ..PlanetKeys::clouds_only() };
+        assert!(has(&ground, &["fx_ground1", "fx_ground2"]), "clouds are optional over ground");
+        assert!(!has(&ground, &["fx_ground1", "fx_air"]));
+        let clouds = PlanetKeys { atmosphere_texture: "fx_air".into(), ..PlanetKeys::clouds_only() };
+        assert!(has(&clouds, &["fx_air"]));
+        assert!(!has(&clouds, &[]));
+    }
+
     #[test]
     fn a_map_without_a_planet_takes_the_bases_scenery() {
         let menu = MenuMap::parse("[View.main]\nEye=0,0,100\n[Ship.a]\nOdf=fx_cruiser\n");
         assert!(menu.planet.is_none());
         let content = Arc::new(sta_content::fake::db());
         let built = build(&menu, &content, &sta_content::fake::two_bases());
-        assert_eq!((built.slots.len(), built.substituted.len()), (1, 0));
+        assert_eq!((built.slots.len(), built.missing.len()), (1, 0));
         assert_eq!(built.setup.map.scenery.planets[0].radius, 6000.0);
     }
 
@@ -2019,7 +2072,7 @@ mod tests {
             .add_plugins(crate::sim_link::SimLinkPlugin)
             .add_plugins(MenuSceneCorePlugin);
         crate::app::configure_sets(&mut app);
-        app.insert_resource(MenuSceneConfig::new(Arc::new(sta_content::fake::db()), MenuMap::builtin(), sta_content::fake::two_bases()));
+        app.insert_resource(MenuSceneConfig::new(Arc::new(sta_content::fake::db()), MenuMap::builtin_on_fake_content(), sta_content::fake::two_bases()));
         app
     }
 
@@ -2070,13 +2123,13 @@ mod tests {
         assert!(!app.world().contains_resource::<MenuSceneOpen>());
         assert!(!app.world().contains_resource::<SimLink>());
         // Opened again, it starts over.
-        app.insert_resource(MenuSceneConfig::new(Arc::new(sta_content::fake::db()), MenuMap::builtin(), sta_content::fake::two_bases()));
+        app.insert_resource(MenuSceneConfig::new(Arc::new(sta_content::fake::db()), MenuMap::builtin_on_fake_content(), sta_content::fake::two_bases()));
         run(&mut app, 2);
         assert!(app.world().contains_resource::<MenuScene>());
     }
 
-    /// With an install variable (docs/GATED_TESTS.md): the scene builds over the install's
-    /// content, every ship of the map drawn by a ship the install has.
+    /// With an install variable (docs/GATED_TESTS.md): the scene builds over the install's content, with the
+    /// ships of the map the install has.
     #[test]
     fn install_content_has_the_menus_ships() {
         let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
@@ -2087,12 +2140,7 @@ mod tests {
         let menu = MenuMap::from_vfs(&vfs, &content);
         assert!(menu.view_index("main").is_some());
         let built = build(&menu, &content, &MapDef::empty());
-        println!("{} ships, {} slots, stand-ins: {:?}", menu.ships.len(), built.slots.len(), built.substituted);
-        assert_eq!(built.slots.len(), menu.ships.len());
-        // Armada II's ODFs are the map's (`fgalaxy`); Fleet Operations renamed them (`fed_*`), and the
-        // scene then draws the biggest ships of each race instead.
-        assert!(built.substituted.len() <= menu.ships.len());
-        let drawn: std::collections::BTreeSet<&str> = built.setup.map.objects.iter().map(|o| o.odf.as_str()).collect();
-        assert!(!drawn.is_empty());
+        assert_eq!(built.slots.len() + built.missing.len(), menu.ships.len());
+        assert!(built.setup.map.objects.iter().all(|o| content.key(&o.odf).is_some()));
     }
 }

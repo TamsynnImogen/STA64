@@ -1752,17 +1752,20 @@ fn stands_free(cache: &mut Cache, spec: &Spec, p: Vec3) -> bool {
 }
 
 /// Whether a craft at `p` with the body `own` hangs in a gap narrower than itself: the solids of `spec` push it back and
-/// forth between them, and it gets to no free cell without pressing into one of them ([`Grid::open_entry`]). One inside a
-/// single body, or that touches some, is pushed clear. `spec` holds the largest body of the craft's group; a smaller one
+/// forth between them, and it gets to no free cell without pressing into one of them ([`Grid::open_entry`]). So does one
+/// in a hole between them that it fits into, where not even the narrow ways lead out. One inside a single body, or that
+/// touches some, is pushed clear. `spec` holds the largest body of the craft's group; a smaller one
 /// that leads it is judged by its own.
 fn wedged(cache: &mut Cache, spec: &Spec, p: Vec3, own: Fixed) -> bool {
     let inside = |p: Vec3, room: Fixed| spec.solids.iter().any(|s| crate::spatial::push_from_shape(p, room, s) != (Fixed::ZERO, Fixed::ZERO));
     // A unit of tolerance: in a corner of two outlines the pushes only come nearer and nearer to the clear point.
-    if !inside(p, own - Fixed::ONE) || !inside(pushed_out(spec, p, own, WEDGE_PUSHES), own - Fixed::ONE) {
+    let pressed = inside(p, own - Fixed::ONE);
+    if pressed && !inside(pushed_out(spec, p, own, WEDGE_PUSHES), own - Fixed::ONE) {
         return false;
     }
     let spec = Spec { body: own, ..spec.clone() };
-    cache.grid_for(&spec).1.open_entry(&spec, p).is_none()
+    let grid = cache.grid_for(&spec).1;
+    grid.open_entry(&spec, p).is_none() && (pressed || cache.opened_for(&spec, &grid).is_none_or(|(_, open)| open.open_entry(&spec, p).is_none()))
 }
 
 /// [`shut_in`] on a grid of the bodies alone, narrow ways included ([`Cache::grid_to`]), where a craft without a free cell,

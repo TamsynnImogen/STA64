@@ -76,7 +76,7 @@ fn command_act(native: &NativeCommands, stem: &str) -> Option<Act> {
 }
 
 /// The stock palette's command data, when the HUD shows an Armada II family palette.
-fn palette(state: Option<&StockState>) -> Option<&StockState> {
+pub(super) fn palette(state: Option<&StockState>) -> Option<&StockState> {
     state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
 }
 

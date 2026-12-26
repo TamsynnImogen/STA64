@@ -16,6 +16,7 @@ use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
 
 use crate::shared::craft_names;
+use crate::ui::SEPARATOR;
 
 use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 
@@ -737,7 +738,7 @@ impl Report {
     }
 
     fn label(seat: &Seat) -> String {
-        if seat.race.is_empty() { seat.name.clone() } else { format!("{} · {}", seat.name, seat.race) }
+        if seat.race.is_empty() { seat.name.clone() } else { format!("{}{SEPARATOR}{}", seat.name, seat.race) }
     }
 
     pub(super) fn duration(&self) -> String {
@@ -953,24 +954,24 @@ impl Report {
         if tab == Tab::Score {
             return self.players.iter().map(|(&id, s)| {
                 let score = self.score_of(id, s);
-                row(&Self::label(s), format!("{} game points · {} military · {} economy · {} science · {} total{}",
+                row(&Self::label(s), format!("{} game points{SEPARATOR}{} military{SEPARATOR}{} economy{SEPARATOR}{} science{SEPARATOR}{} total{}",
                     score.game_points, score.military, score.economy, score.science, score.total,
-                    if s.eliminated { " · Eliminated" } else { "" }))
+                    if s.eliminated { format!("{SEPARATOR}Eliminated") } else { String::new() }))
             }).collect();
         }
         let Some(seat) = self.players.get(&player) else { return Vec::new(); };
-        let active = |t: &Tally| format!("{} active · {} built · {} lost", t.active, t.built, t.lost);
+        let active = |t: &Tally| format!("{} active{SEPARATOR}{} built{SEPARATOR}{} lost", t.active, t.built, t.lost);
         match tab {
             Tab::Score => unreachable!(),
             Tab::Military => {
                 let group = |label: &str, t: &Tally, peak: u32| {
                     let ratio = if t.lost > 0 { format!("{:.2}", f64::from(t.killed) / f64::from(t.lost)) } else { "0.00".to_owned() };
-                    row(label, format!("{} killed · {} lost · {} built · {} max · ratio {ratio}", t.killed, t.lost, t.built, peak))
+                    row(label, format!("{} killed{SEPARATOR}{} lost{SEPARATOR}{} built{SEPARATOR}{} max{SEPARATOR}ratio {ratio}", t.killed, t.lost, t.built, peak))
                 };
                 vec![
                     group("Ships", &seat.fleet[0], seat.peak[0]),
                     group("Stations", &seat.fleet[1], seat.peak[1]),
-                    row("Planets", format!("{} colonized · {} lost · {} max", seat.colonized, seat.colonies_lost, seat.planets_peak)),
+                    row("Planets", format!("{} colonized{SEPARATOR}{} lost{SEPARATOR}{} max", seat.colonized, seat.colonies_lost, seat.planets_peak)),
                     row("Total", self.score_of(player, seat).military.to_string()),
                 ]
             }
@@ -979,8 +980,8 @@ impl Report {
                 let bio = super::scoring::is_biomatter_race(&seat.race);
                 let cell = |slot: usize, extra: bool| {
                     let whole = |v: f32| v as i32;
-                    let mut text = format!("{} gathered · {} spent", whole(seat.gathered[slot]), whole(seat.spent[slot]));
-                    if extra { text.push_str(" · 0 bought · 0 sold"); }
+                    let mut text = format!("{} gathered{SEPARATOR}{} spent", whole(seat.gathered[slot]), whole(seat.spent[slot]));
+                    if extra { text.push_str(&format!("{SEPARATOR}0 bought{SEPARATOR}0 sold")); }
                     text
                 };
                 let dash = || "-".to_owned();
