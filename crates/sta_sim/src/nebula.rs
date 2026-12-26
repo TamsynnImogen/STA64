@@ -648,7 +648,7 @@ impl Sim {
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
-mod shield_tests;
+pub(crate) mod shield_tests;
 
 #[cfg(test)]
 mod region_state_tests;

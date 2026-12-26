@@ -1,5 +1,5 @@
-//! Shields that something took down and that come back later: a shield-disabling nebula (SIM-75), a stock cloak and
-//! a transporter's pulse.
+//! Shields that something took down and that come back later: a shield-disabling nebula (SIM-75), a cloak and a
+//! transporter's pulse.
 //!
 //! Every game but Armada I runs the Armada II family's rule (read from the executables, static, the same routines in
 //! every Fleet Operations engine and Roots; STA64's own profile follows it). In the original's order, once a tick
@@ -19,6 +19,12 @@
 //!
 //! A pulse every second meets the timer just as it ends, so the countdown runs one tick per pulse and a long transfer's
 //! shields return sooner after the last one (measured: one engine step per pulse).
+//!
+//! A Fleet Operations cloak that drops the shields starts the countdown at its own `decloakShieldDelay` and has the
+//! generator off for a single step at a time ([`Sim::fleet_cloak_shields`]). So the countdown runs under the cloak: at its end the
+//! points are back for one step, with that step's recharge, and the cloak records them again with a new countdown. After
+//! the cloak only the rest of the current countdown is left (read from the hooks, static; measured in Roots). With a
+//! delay of zero this happens on every tick, so the recorded points recharge under the cloak.
 //!
 //! Not measured: a maximum that fell meanwhile caps the returned points. A destroyed craft takes its record along; a
 //! change of owner keeps it.
@@ -45,6 +51,9 @@ use crate::Sim;
 /// The generator's off-time from the last tick of a nebula, a stock cloak or a pulse (read from the executable, static:
 /// the disable timer is raised to at least one second).
 pub(crate) const OFF_TIME: Tick = TICK_HZ as Tick;
+
+/// The same for a Fleet Operations cloak: the step it runs in (read from the hooks, static; measured in Roots).
+const CLOAK_OFF_TIME: Tick = 1;
 
 /// One craft whose shield generator a cause disabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,16 +209,21 @@ impl Sim {
         left_over.max(Fixed::ZERO)
     }
 
-    /// A cause takes the shields of `id` down on this tick and disables their generator for [`OFF_TIME`]. The points are
-    /// recorded unless some are already.
+    /// A nebula, a stock cloak or a pulse takes the shields of `id` down on this tick, to return after the class's
+    /// `shieldDelay`.
     pub(crate) fn take_shields_down(&mut self, db: &ContentDb, id: EntityId) {
         let default = TransportRules::of(db).target_shield_hold;
-        let Some(u) = self.units.get_mut(id) else { return };
-        // Under a Fleet Operations cloak the points are on that cloak's record.
-        let now = self.downed_shields.recorded(id).unwrap_or(u.shields.now);
+        let Some(u) = self.units.get(id) else { return };
         let wait = db.unit(u.def).map_or(default, |def| shield_delay(db, def, default));
-        u.shields.now = [Fixed::ZERO; 4];
-        if self.nebula_shields.down(id, now, wait, self.clock + OFF_TIME) {
+        self.record_shields(id, wait, OFF_TIME);
+    }
+
+    /// A cause empties the shields of `id` on this tick and disables their generator for `off_time`. The points are
+    /// recorded, to return after `wait`, unless some are already.
+    fn record_shields(&mut self, id: EntityId, wait: Tick, off_time: Tick) {
+        let Some(u) = self.units.get_mut(id) else { return };
+        let now = std::mem::replace(&mut u.shields.now, [Fixed::ZERO; 4]);
+        if self.nebula_shields.down(id, now, wait, self.clock + off_time) {
             // The record starts the countdown anew: what a hit or a boarding pulse left of it is gone.
             (0..4).for_each(|pool| self.zero_shield_holds.clear_pool(id, pool));
             self.transports.holds.remove(&id);
@@ -315,8 +329,7 @@ impl Sim {
     /// The Armada II family's stock cloaking devices (read from the executables, static; the
     /// return wait measured on stock Armada II): the shields are recorded when the engage starts,
     /// held at zero without regeneration to the end of the decloak, and return as after a shield-disabling nebula.
-    /// Roots does so only for a device whose `unsafeCloakDistance` is not zero; the Fleet
-    /// Operations cloak keeps its own rule.
+    /// Roots does so only for a device whose `unsafeCloakDistance` is not zero.
     pub(crate) fn a2_cloak_shields(&mut self, db: &ContentDb) {
         if !db.profile().is_armada2() || self.specials.cloak_is_empty() {
             return;
@@ -330,6 +343,13 @@ impl Sim {
             .collect();
         for id in ids {
             self.take_shields_down(db, id);
+        }
+    }
+
+    /// The Fleet Operations cloaks that drop the shields (see the module docs), after the tick's recharge.
+    pub(crate) fn fleet_cloak_shields(&mut self, db: &ContentDb) {
+        for (id, delay) in self.fleet_cloaks_without_shields(db) {
+            self.record_shields(id, delay, CLOAK_OFF_TIME);
         }
     }
 

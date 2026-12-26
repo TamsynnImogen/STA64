@@ -131,7 +131,6 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(sim.victory.undecided()).unwrap());
     after.extend(postcard::to_allocvec(sim.specials.a2.rounds()).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.weapons_dropped).unwrap());
-    after.extend(postcard::to_allocvec(&sim.downed_shields.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.replacements.orders.saved()).unwrap());
     after.extend(postcard::to_allocvec(&sim.retreat_spots.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.next_tick_rec()).unwrap());

@@ -650,8 +650,15 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   `shieldDelay` of zero), as after a shield-disabling nebula. In `fo4` only a
   device with a nonzero `unsafeCloakDistance` does this; at zero the shields
   stay up. Without the key the device's own default applies, which is not
-  zero, so the shields drop: write `unsafeCloakDistance = 0` to keep them. The `cloakingdeviceimp` keeps its own
-  `disableShield` and `decloakShieldDelay`. `native` keeps the shields up.
+  zero, so the shields drop: write `unsafeCloakDistance = 0` to keep them. `native` keeps the shields up.
+- The `cloakingdeviceimp` of Fleet Operations and Roots drops the shields while
+  it engages and is on, unless it sets `disableShield = 0`. The ship gets the
+  points it had back in one step. How soon follows from `decloakShieldDelay`
+  (seconds): this countdown starts with the cloak, runs under it and starts
+  over each time it ends, so when the cloak lifts, only the rest of it is left,
+  at most the whole delay. With 0, the default, the shields are back as soon as
+  the cloak starts to lift, and recharge under the cloak. A hit on the ship's
+  empty shields sets the countdown to the ship's `shieldDelay` instead.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
   once, and a ship that took one while engaging disengages as soon as the

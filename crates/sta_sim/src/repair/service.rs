@@ -386,7 +386,7 @@ impl Sim {
         let pools = if u.shields.directional { 4 } else { 1 };
         // Stock Armada II's timed effect empties the pool, which STA64 leaves as it is until the effect ends (S).
         let rules = DownedShieldRules::of(db.profile());
-        let emptied = rules.keeps_points && !rules.timed_effects_record && self.specials.shields_disabled(id, self.clock);
+        let emptied = rules.keeps_points && !rules.timed_effects_record && self.specials.shields_held(id, self.clock);
         if u.shields.max > Fixed::ZERO && (emptied || u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max)) {
             return true;
         }

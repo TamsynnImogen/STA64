@@ -410,7 +410,7 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     sim.step(&[]);
     assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: not hit yet");
     // Shields shot away while the generator is off do not count. Under a timed effect hits go past the pool.
-    if !sim.specials.shields_disabled(ship, sim.clock) {
+    if !sim.specials.shields_held(ship, sim.clock) {
         sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
     }
     stamp_hit(&mut sim, ship);
@@ -466,32 +466,9 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
     sim.specials.hold_a1_shields_for_test(ship, sim.clock + 100);
     sim.step(&[]);
     assert!(sim.specials.shields_held(ship, sim.clock));
-    assert!(sim.downed_shields.is_empty());
+    assert!(sim.nebula_shields.is_empty());
     let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     assert_eq!(loaded.digest(), sim.digest());
-}
-
-#[test]
-fn a_malformed_record_of_downed_shields_is_refused() {
-    use crate::snapshot::chain;
-    let scene = |profile| {
-        let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
-        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
-        let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
-        (sim.snapshot(), db, ids)
-    };
-    let with = |bytes: &[u8], rows: Vec<super::downed_shields::DownedShieldRow>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
-    let row = |id, points| (id, [points; 4], 0);
-    let (one, long) = (Fixed::ONE, 10 * u64::from(TICK_HZ));
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let (bytes, db, [a, b]) = scene(profile);
-        assert!(Sim::from_snapshot(&with(&bytes, vec![row(a, one), row(b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
-        for bad in [vec![row(b, one), row(a, one)], vec![row(a, one), row(a, one)], vec![row(a, -one)], vec![row(EntityId(999), one)], vec![(a, [one; 4], long)]] {
-            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
-        }
-    }
-    let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
-    assert_eq!(chain::corrupt(&with(&bytes, vec![row(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
 }
 
 /// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with

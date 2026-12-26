@@ -169,11 +169,6 @@ impl Specials {
         self.a2.effects.iter().any(|e| e.target == id && e.until > now && e.status == Status::Disable(sub))
     }
 
-    /// Whether a Fleet Operations cloak holds the shields of `id` down.
-    pub(crate) fn cloak_shield_held(&self, id: EntityId, now: Tick) -> bool {
-        self.a2.effects.iter().any(|e| e.target == id && e.until > now && e.status == Status::Fleet(fleet_ops4::Status::CloakShield))
-    }
-
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -182,7 +177,6 @@ impl Specials {
                 && (e.status == Status::Disable(sub)
                     || sub == Subsystem::Weapons && e.status == Status::Fleet(fleet_ops4::Status::Repair)
                     || sub == Subsystem::Weapons && matches!(e.status, Status::Fleet(fleet_ops4::Status::Ramming(_)))
-                    || sub == Subsystem::Shields && e.status == Status::Fleet(fleet_ops4::Status::CloakShield)
                     || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { holds: true, .. }))))
             || sub == Subsystem::Engines
                 && self

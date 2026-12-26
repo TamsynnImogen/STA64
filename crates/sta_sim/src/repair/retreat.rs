@@ -117,7 +117,6 @@ impl Sim {
 
     /// Evaluate AI-controlled craft for automatic retreat to repair (or FO fallback warp).
     pub(crate) fn step_ai_retreat(&mut self) {
-        self.step_downed_shields();
         self.step_retreat_spots();
         if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;

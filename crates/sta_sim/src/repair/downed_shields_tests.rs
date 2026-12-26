@@ -7,7 +7,6 @@ use sta_content::stock_special::{Beam, StockSpecial};
 use sta_content::{A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, ContentDb, MapDef, PathingRules, Profile, RaceBoarding, TransporterRules, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::downed_shields::{DownedShieldRow, DownedShields};
 use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
 use crate::event::SimEvent;
 use crate::nebula::NebulaShields;
@@ -90,8 +89,15 @@ fn recording(profile: Profile) -> Vec<Cause> {
     causes
 }
 
-/// The shields wait `delay` seconds for their return. A craft goes home below half of its measure.
+/// The shields wait `delay` seconds for their return, whatever took them down. A craft goes home below half of its
+/// measure.
 fn content(profile: Profile, delay: i32) -> Arc<ContentDb> {
+    // Too little to matter, but the countdown to the return runs only for a class that regenerates.
+    content_with(profile, delay, delay, Fixed::from_bits(1))
+}
+
+/// The two waits, `shieldDelay` and `decloakShieldDelay`, and the points regenerated in a tick.
+fn content_with(profile: Profile, delay: i32, cloak_delay: i32, recharge: Fixed) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let boarding = RaceBoarding { retreat_strength: Fixed::from_f64(0.5), crew_retreat_ratio: Fixed::ZERO, ..RaceBoarding::default() };
     let pathing = PathingRules { enabled: false, ..Default::default() };
@@ -100,7 +106,7 @@ fn content(profile: Profile, delay: i32) -> Arc<ContentDb> {
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for mut w in fake.weapons().cloned().chain(weapons) {
         if let Some(cloak) = &mut w.fleet_cloak {
-            (cloak.disable_shields, cloak.shield_delay) = (true, sta_core::seconds_to_ticks(f64::from(delay)));
+            (cloak.disable_shields, cloak.shield_delay) = (true, sta_core::seconds_to_ticks(f64::from(cloak_delay)));
         }
         b = b.weapon(w);
     }
@@ -109,8 +115,7 @@ fn content(profile: Profile, delay: i32) -> Arc<ContentDb> {
             u.repair.repair_facility = Some(true);
         }
         u.transport.shield_delay = Some(Fixed::from_int(delay));
-        // Too little to matter, but the countdown to the return runs only for a class that regenerates.
-        u.shields.recharge = Fixed::from_bits(1);
+        u.shields.recharge = recharge;
         b = b.unit(u);
     }
     for cause in [DisruptorBeam, DisruptorPulse, UniOrdnance, FailedRam] {
@@ -136,7 +141,11 @@ struct Scene {
 /// A lightly damaged craft with `points` of shields, and `cause` just begun. Its seat is a computer's only from
 /// [`Scene::goes_home`] on: its low shields would send it off before the cause.
 fn scene(profile: Profile, delay: i32, cause: Cause, points: i32) -> Scene {
-    let db = content(profile, delay);
+    scene_in(content(profile, delay), cause, points)
+}
+
+fn scene_in(db: Arc<ContentDb>, cause: Cause, points: i32) -> Scene {
+    let profile = db.profile();
     let mut map = MapDef::empty();
     map.bounds = (Vec3 { y: Fixed::from_int(-500), ..v(0, 0) }, Vec3 { y: Fixed::from_int(500), ..v(8000, 8000) });
     map.regions = vec![neb("fx_still", v(IN.0, IN.1), 400)];
@@ -171,12 +180,12 @@ fn scene(profile: Profile, delay: i32, cause: Cause, points: i32) -> Scene {
                 sim.step(&[Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(cast) }]);
             }
             for _ in 0..300 {
-                if sim.specials.shields_disabled(craft, sim.clock) {
+                if sim.specials.shields_held(craft, sim.clock) {
                     break;
                 }
                 sim.step(&[]);
             }
-            assert!(sim.specials.shields_disabled(craft, sim.clock), "{profile:?} {cause:?}: hit");
+            assert!(sim.specials.shields_held(craft, sim.clock), "{profile:?} {cause:?}: hit");
         }
         Script => assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(craft, Subsystem::Shields, false))),
         Nebula => {
@@ -345,7 +354,7 @@ fn the_record_is_read_until_the_disable_timer_ends_and_only_while_the_shields_wa
                 assert!(seen.len().abs_diff(off) <= 1, "{profile:?} {cause:?} {delay}: off for {} ticks", seen.len());
                 assert!(seen[kept..].iter().all(|&m| m == Some(-Fixed::ONE)), "{profile:?} {cause:?} {delay}: {seen:?}");
                 run(&mut s.sim, 4 * TICK_HZ);
-                assert!(s.sim.downed_shields.is_empty(), "{profile:?} {cause:?} {delay}: no record left behind");
+                assert!(s.sim.nebula_shields.is_empty(), "{profile:?} {cause:?} {delay}: no record left behind");
             }
         }
     }
@@ -471,7 +480,6 @@ fn a_record_survives_a_snapshot() {
                 s.end(cause);
                 run(&mut s.sim, 5);
                 let mut loaded = Sim::from_snapshot(&s.sim.snapshot(), s.sim.content.clone()).unwrap();
-                assert_eq!(loaded.downed_shields.rows(), s.sim.downed_shields.rows(), "{profile:?} {cause:?}");
                 assert_eq!(loaded.downed_shield_measure(s.craft), s.sim.downed_shield_measure(s.craft), "{profile:?} {cause:?}");
                 assert_eq!(s.measure().is_some(), cause != FleetCloak, "{profile:?} {cause:?}: the timer still runs");
                 assert_eq!(loaded.nebula_shields, s.sim.nebula_shields, "{profile:?} {cause:?}");
@@ -486,16 +494,6 @@ fn a_record_survives_a_snapshot() {
 #[test]
 fn the_digest_tells_records_apart() {
     let copy = |s: &Scene| Sim::from_snapshot(&s.sim.snapshot(), s.sim.content.clone()).unwrap();
-    let s = scene(Profile::Fo4, 2, FleetCloak, 40);
-    let digest = |edit: &dyn Fn(&mut DownedShieldRow)| {
-        let mut sim = copy(&s);
-        let mut rows = sim.downed_shields.rows();
-        rows.iter_mut().for_each(edit);
-        sim.downed_shields = DownedShields::from_rows(rows, &sim.units, sim.clock).unwrap();
-        sim.digest()
-    };
-    assert_eq!(digest(&|_| {}), s.sim.digest());
-    assert!([digest(&|r| r.1[3] = Fixed::ONE), digest(&|r| r.2 -= 1)].iter().all(|&d| d != s.sim.digest()));
     let s = scene(Profile::Fo4, 2, Sending, 40);
     let digest = |edit: &dyn Fn(&mut ShieldReturnRow)| {
         let mut sim = copy(&s);
@@ -507,4 +505,96 @@ fn the_digest_tells_records_apart() {
     assert_eq!(digest(&|_| {}), s.sim.digest());
     let changed = [digest(&|r| r.1 = None), digest(&|r| r.1 = Some([1; 4])), digest(&|r| r.2 += 1), digest(&|r| r.3 -= 1), digest(&|r| r.4 = false)];
     assert_eq!(changed.map(|d| d != s.sim.digest()), [true; 5]);
+}
+
+/// Runs until the shields are back: the ticks it took, at most `limit`.
+fn until_back(s: &mut Scene, limit: u32) -> Option<u32> {
+    (1..=limit).find(|_| { s.sim.step(&[]); s.live() > Fixed::ZERO })
+}
+
+fn lift(s: &mut Scene) {
+    s.sim.step(&[Command { player: OWNER, seq: 2, kind: CommandKind::Order(Order::Cloak { units: vec![s.craft], on: false }) }]);
+}
+
+/// A Fleet Operations cloak that lifts gives the points back that the craft had, a player's or a computer's. Its
+/// countdown runs under the cloak and starts again each time it ends, so only the rest of it is left.
+#[test]
+fn a_fleet_operations_cloak_returns_the_points_when_the_countdown_it_runs_ends() {
+    let delay = 2 * TICK_HZ;
+    for profile in &FAMILY[1..] {
+        for computer in [false, true] {
+            for under in [TICK_HZ, delay - 5, delay + 3, 3 * delay] {
+                // The class's own `shieldDelay` has no part in it.
+                let mut s = scene_in(content_with(*profile, 9, 2, Fixed::from_bits(1)), FleetCloak, 40);
+                assert!(s.sim.apply_edit(PlayerId::SCRIPT, &Edit::AiTeam { seat: OWNER, ai: computer, lobby: true }));
+                for tick in 0..under {
+                    s.sim.step(&[]);
+                    assert_eq!(s.sim.unit(s.craft).unwrap().shields.now[0], Fixed::ZERO, "{profile:?} {under} {tick}: under the cloak");
+                    assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?} {under} {tick}: on record");
+                }
+                let left = s.sim.nebula_shields.to_rec().rows[0].2 as u32;
+                lift(&mut s);
+                assert_eq!(s.live(), Fixed::ZERO, "{profile:?} {under}");
+                assert_eq!(until_back(&mut s, 4 * delay), Some(left), "{profile:?} {under}: the rest of the countdown");
+                assert_eq!(s.live(), Fixed::from_int(40), "{profile:?} {computer} {under}: the points it had");
+                // The countdown takes `delay` ticks and the tick of the return starts the next one.
+                let ran = (under + 2) % (delay + 1);
+                assert!((delay - left).abs_diff(ran) <= 2, "{profile:?} {under}: {left} left");
+            }
+        }
+    }
+}
+
+/// Without a `decloakShieldDelay` the points are back for a moment on every tick and recharge under the cloak; with one
+/// they gain a tick's recharge each time the countdown ends.
+#[test]
+fn the_recorded_points_recharge_under_a_fleet_operations_cloak() {
+    for profile in &FAMILY[1..] {
+        let mut s = scene_in(content_with(*profile, 9, 0, Fixed::ONE), FleetCloak, 40);
+        let before = s.measure().unwrap();
+        run(&mut s.sim, 20);
+        assert_eq!(s.measure(), Some(before + Fixed::from_int(20)), "{profile:?}");
+        assert_eq!(s.live(), Fixed::ZERO, "{profile:?}: the shields are down all the same");
+        lift(&mut s);
+        assert_eq!(s.live(), before + Fixed::from_int(21), "{profile:?}: back as soon as the cloak lifts");
+        let mut s = scene_in(content_with(*profile, 9, 1, Fixed::ONE), FleetCloak, 40);
+        let before = s.measure().unwrap();
+        run(&mut s.sim, 2 * (TICK_HZ + 1));
+        assert_eq!(s.measure(), Some(before + Fixed::from_int(2)), "{profile:?}: two countdowns");
+    }
+}
+
+/// A hit on the empty shields sets the countdown to the class's `shieldDelay`, not to the cloak's; a generator that is
+/// damaged stops it.
+#[test]
+fn a_hit_under_a_fleet_operations_cloak_starts_the_class_delay() {
+    for profile in &FAMILY[1..] {
+        let mut s = scene_in(content_with(*profile, 5, 1, Fixed::from_bits(1)), FleetCloak, 40);
+        run(&mut s.sim, TICK_HZ);
+        crate::nebula::shield_tests::hit(&mut s.sim, s.craft, 1);
+        lift(&mut s);
+        let wait = until_back(&mut s, 10 * TICK_HZ).expect("back");
+        assert!(wait.abs_diff(5 * TICK_HZ) <= 2, "{profile:?}: {wait}");
+        assert_eq!(s.live(), Fixed::from_int(40), "{profile:?}");
+        let mut s = scene_in(content_with(*profile, 5, 1, Fixed::from_bits(1)), FleetCloak, 40);
+        assert!(s.sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(s.craft, Subsystem::Shields, false)));
+        run(&mut s.sim, TICK_HZ);
+        lift(&mut s);
+        assert_eq!(until_back(&mut s, 10 * TICK_HZ), None, "{profile:?}: the generator is off");
+    }
+}
+
+/// A shield-disabling nebula keeps the generator off, so the cloak's countdown stands still inside it.
+#[test]
+fn a_nebula_stops_the_countdown_of_a_fleet_operations_cloak() {
+    for profile in &FAMILY[1..] {
+        let mut s = scene_in(content_with(*profile, 5, 2, Fixed::from_bits(1)), FleetCloak, 40);
+        s.sim.unit_mut(s.craft).unwrap().pos = v(IN.0, IN.1);
+        run(&mut s.sim, 2);
+        let left = |s: &Scene| s.sim.nebula_shields.to_rec().rows[0].2;
+        let before = left(&s);
+        run(&mut s.sim, 3 * TICK_HZ);
+        assert_eq!(left(&s), before, "{profile:?}");
+        assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}: the first record");
+    }
 }
