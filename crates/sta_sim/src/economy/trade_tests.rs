@@ -488,6 +488,27 @@ fn a_trader_whose_rally_point_rocks_cover_resumes_its_route() {
     until(&mut sim, |sim| stock(sim, AWAY, 0) == n(40));
 }
 
+/// A trader that loses its engines on its way out keeps the dock and flies on once they work again.
+#[test]
+fn a_leaving_trader_without_engines_has_not_left() {
+    let (mut sim, _, home, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    let goal = Vec3 { z: n(900), ..Vec3::ZERO };
+    assert!(issuing(&mut sim, HOME, CommandKind::Order(Order::Rally { builders: vec![home], at: crate::command::Target::Point(goal) })));
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    let phase = |sim: &Sim| sim.economy.traders.get(ship).and_then(|t| t.dock).and_then(|dock| dock.phase);
+    until(&mut sim, |sim| phase(sim) == Some(Phase::Depart(goal)));
+    assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::Engines(ship, false))));
+    for _ in 0..30 {
+        sim.step(&[]);
+        assert_eq!(phase(&sim), Some(Phase::Depart(goal)));
+    }
+    assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::Engines(ship, true))));
+    until(&mut sim, |sim| phase(sim) != Some(Phase::Depart(goal)));
+    assert!(sim.units.get(ship).unwrap().pos.z > n(700), "it left before its goal");
+}
+
 #[test]
 fn the_cargo_ship_rows_show_the_route_and_the_goods_held() {
     let (mut sim, _, home, away) = game();

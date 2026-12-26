@@ -757,8 +757,10 @@ impl Economy {
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
             // The flight can end short of its goal, which rocks may cover (`Sim::steer_around`, the planner, the
-            // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself.
-            if ship.target.is_some() && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
+            // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself;
+            // a ship that lost its engines has no target either, and flies on once they work again.
+            let flying = ship.target.is_some() || !ship.mobile();
+            if flying && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
             }
