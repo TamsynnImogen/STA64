@@ -516,14 +516,17 @@ fn a_flight_over_stations_is_saved() {
 
 /// A craft between the edge of the map and a row of stations stands where the planner has no free cell, and the nearest
 /// ones lie beyond the row, behind gaps narrower than itself. That does not make it a craft beyond the row: it gets out,
-/// whichever side of the map the row is on. (Only the Armada II family holds craft in at the edge.)
+/// whichever side of the map the row is on, and also where one gap has a little more room than it needs. (Only the
+/// Armada II family holds craft in at the edge.)
 #[test]
 fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_out() {
     const EDGE: i32 = 3000;
     for profile in PROFILES {
         for quarters in 0..4 {
             let at = |x: i32, z: i32| { let (x, z) = (0..quarters).fold((x, z), |(x, z), _| (-z, x)); v(x, z) };
-            for (x, goal) in [80, 100].into_iter().flat_map(|x| [(320, EDGE - 58), (-190, EDGE - 58), (-2000, 2000), (0, 1000)].map(|goal| (x, goal))) {
+            let goals = [(320, EDGE - 58), (-190, EDGE - 58), (-2000, 2000), (0, 1000)];
+            let cases = [0, 20].into_iter().flat_map(|wider| [80, 100, -180, -160].map(|x| (wider, x)));
+            for (wider, x, goal) in cases.flat_map(|(wider, x)| goals.map(|goal| (wider, x, goal))) {
                 let mut map = MapDef::empty();
                 // Craft are held a hundred inside the bounds.
                 let corner = |side: i32| Vec3 { y: Fixed::from_int(side * 500), ..v(side * (EDGE + 100), side * (EDGE + 100)) };
@@ -532,7 +535,7 @@ fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_out() {
                 let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: sized(profile, 25, (47, 47)), players: vec![seat(1), seat(2)], options: GameOptions::default() });
                 let key = sim.content().unwrap().key("fx_station").unwrap();
                 for i in -3..=3 {
-                    sim.spawn_def(key, PlayerId(1), at(i * 130, EDGE - 80), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                    sim.spawn_def(key, PlayerId(1), at(i * 130 + if i > 0 { wider } else { 0 }, EDGE - 80), (Fixed::ZERO, Fixed::ONE)).unwrap();
                 }
                 let ship = put(&mut sim, "fx_cruiser", at(x, EDGE - 19));
                 let to = at(goal.0, goal.1);
@@ -544,7 +547,7 @@ fn a_craft_between_a_row_of_stations_and_the_map_edge_gets_out() {
                     }
                 }
                 let left = gap(pos(&sim, ship), to);
-                assert!(left < 150.0, "{profile:?}, side {quarters}, {x} to {goal:?}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
+                assert!(left < 150.0, "{profile:?}, side {quarters}, a gap {wider} wider, {x} to {goal:?}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
             }
         }
     }
