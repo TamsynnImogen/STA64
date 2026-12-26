@@ -21,6 +21,12 @@
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
 //!   each pair moving half the overlap, once per tick after kinematics.
+//! - In the Armada II family a craft at rest is not pushed, the moving one takes it all
+//!   ([`separate_3d`]). A craft wedged among parked ones, some above it and some below, is lifted by
+//!   none of them and pushed back by all, as far as it flies each tick. So one that has made no real
+//!   headway for [`HELD_WAIT`] counts as standing too, and two standing craft share the push: it
+//!   shoulders the parked ones aside until it gets on again (STA64's own, not measured). Headway starts
+//!   the wait over, so it crosses a deep crowd in steps. A craft that still moves gives way to it.
 //! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes
 //!   (never a latinum field, Armada I aside: it has no latinum class), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
 //!   the key for craft only), and asteroid fields. Craft are
@@ -94,6 +100,10 @@ type Shift = (EntityId, (Fixed, Fixed));
 type Lift = (EntityId, Fixed);
 /// Extra room kept round a solid when steering, units.
 const MARGIN: i32 = 12;
+
+/// Ticks without progress (the stuck-order watch's) before a craft counts as standing when a push is
+/// shared by speed: 5 s.
+const HELD_WAIT: u64 = 5 * crate::TICK_HZ as u64;
 
 /// The room beyond a craft's body at which a leg counts as touching a solid: steering detours
 /// round what a leg passes within it, and the planner (SIM-23) blocks cells and legs within it,
@@ -599,11 +609,17 @@ impl Sim {
                 (!def.skip_craft_separation).then_some(Body { radius: def.radius, ..*b })
             })
             .collect();
-        let speed = |id: EntityId| self.units.get(id).map_or(Fixed::ZERO, |u| u.speed);
+        // One held in place stands, whatever its engines do: the craft it presses on share the push.
+        let speed = |id: EntityId| self.units.get(id).filter(|u| !self.held_in_place(u)).map_or(Fixed::ZERO, |u| u.speed);
         let shifts3 = separate_3d(&Grid::build(&full, CELL_LOG2), &speed, vertical_bias());
         let xz = shifts3.iter().map(|&(id, (x, _, z))| (id, (x, z))).collect();
         let y = shifts3.iter().map(|&(id, (_, y, _))| (id, y)).collect();
         (xz, y)
+    }
+
+    /// Whether `u` flies for a goal and has made no real headway for [`HELD_WAIT`].
+    fn held_in_place(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some_and(|goal| self.watchdog.idle(u.id, goal, self.clock) >= HELD_WAIT)
     }
 
     /// Keep craft out of each other and out of solids, once per tick.
