@@ -217,3 +217,64 @@ fn the_action_picture_survives_a_resize_and_a_hide_and_show_on_gpu() {
     assert_picture(&mut app, (200, 140), "shown again");
     assert_eq!(cameras(&mut app), shown, "the same cameras, on again");
 }
+
+/// In every game on Armada II's engine the window shows a craft the player sees, here another side's, which the Armada
+/// I window's rules never show.
+#[test]
+fn the_shot_directors_picture_shows_a_craft_in_sight_in_every_armada_two_game_on_gpu() {
+    use sta_content::{ContentDb, Profile};
+    use sta_sim::{MoveStats, PlayerId, Sim, Vec3 as SimVec3, command::LocalRouter};
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .disable::<bevy::winit::WinitPlugin>()
+                .disable::<bevy::log::LogPlugin>(),
+        );
+        let mut sim = Sim::new(1);
+        let place = [600.0, 0.0, -400.0];
+        let id = sim.spawn(1, SimVec3::from_f32(place), (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140.0, 100.0, 1.0, 1.0, 1.0));
+        app.insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(SimEntities::default())
+            .insert_resource(AnimClock::default())
+            .insert_resource(ContentRes(Arc::new(ContentDb::builder().profile(profile).build().unwrap())))
+            .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)))
+            .add_plugins((bevy::app::HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate), ActionCameraPlugin));
+        app.world_mut().spawn((Camera3d::default(), Camera { is_active: false, ..default() }, Transform::from_xyz(0.0, 400.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::NEG_Z)));
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::new(20.0, 20.0, 20.0));
+        let magenta = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::srgb(1.0, 0.0, 1.0), unlit: true, ..default() });
+        let unit = app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(magenta), Transform::from_translation(crate::render::units::to_bevy(place)), SelectRadius(14.0))).id();
+        app.world_mut().resource_mut::<SimEntities>().0.insert(id, unit);
+        app.world_mut().spawn((ActionPicture, InheritedVisibility::VISIBLE, ComputedNode { size: Vec2::new(226.0, 160.0), ..default() }));
+        app.finish();
+        app.cleanup();
+        for _ in 0..12 {
+            app.update();
+        }
+        let adapter = app
+            .world()
+            .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+            .cloned()
+            .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()));
+        let Some(adapter) = adapter.filter(|a| !crate::shared::adapter::is_software_adapter(a.device_type, &a.name)) else {
+            eprintln!("SKIP: no hardware render adapter available");
+            return;
+        };
+        assert_eq!(app.world().resource::<ActionSubject>().0, Some(id), "{profile:?}: the craft in sight is the subject");
+        let view = app.world().resource::<ActionView>().image.clone();
+        let shot = shoot(&mut app, &view);
+        if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
+            shot.save(std::path::Path::new(&dir).join(format!("director-{profile:?}.png"))).unwrap();
+        }
+        // The middle of the picture is the subject.
+        assert!(is_magenta(&shot.get_pixel(113, 80).0), "{profile:?}: the subject is in the middle ({})", adapter.name);
+        eprintln!("{profile:?}: {} px of the subject", count(&shot, is_magenta));
+    }
+}

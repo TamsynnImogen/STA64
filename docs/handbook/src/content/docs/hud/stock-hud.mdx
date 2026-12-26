@@ -6,6 +6,8 @@ sidebar:
   order: 2
 sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/window.rs
+  - crates/sta64_render/src/render/action_camera/a2.rs
   - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
   - crates/sta64_render/src/render/overlays/readout.rs
   - crates/sta64_render/src/render/overlays/marker.rs
@@ -145,6 +147,23 @@ can choose a stretched fit in the settings (`hud_layout`: `centred` or
 it is a candidate like any other. This follows ADR 0008, whose status is
 *proposed* (H1 to H3 are in use). A layout file that anchors groups of panels
 (H5) is only proposed and is not read today.
+
+### Cinematic window
+
+In the Armada II family the layout file places the window: `cinematicPanelArea` is its
+rectangle (none, or zero size, means no window), `cinematicDisplayArea` the live picture
+within it. The picture follows the strongest event among what the player's team sees: shots,
+losses, construction. A class with `hidden` is never shown, and `directorRadiusScale`
+(default 1) in its ODF makes the camera frame it from further away (above 1) or closer.
+
+In the Fleet Operations games and Roots, `RTS_CFG.h` can switch the whole window off:
+
+```c title="RTS_CFG.h"
+int cfgCINEMATIC_WINDOW_ENABLED = 0;   // default 1: the layout decides
+```
+
+Armada I and stock Armada II do not read that entry. The player can also hide the window in the
+settings.
 
 ### Info bar: special-energy text
 

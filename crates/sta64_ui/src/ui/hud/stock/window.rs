@@ -13,12 +13,10 @@
 //!
 //! **Declared off.** A layout that gives the panel no visible rectangle declares the window off:
 //! nothing is drawn, whatever the game. The decision is read from the mounted layout at run time,
-//! never from a list of games.
+//! never from a list of games. Fleet Operations and Roots have a second switch in their rules ([`allowed`]).
 //!
-//! **Subject and framing are interim for Armada II.** The picture is the existing action camera,
-//! unchanged: the subject choice, framing and gating are the Armada I window's. The original's
-//! rules for Armada II differ (read from the executable, static; not measured) and are a later
-//! package; nothing of them is built here. The double click on the picture swaps the views (`buttons.rs`); the
+//! **Subject and framing** are the action camera's: the shot director's for the Armada II family, the Armada I
+//! window's for Armada I (`render::action_camera`). The double click on the picture swaps the views (`buttons.rs`); the
 //! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface-mode
 //! rule (shown only in one interface mode) is not built: STA64 has no such mode (INTERIM, read from the executable,
 //! static; not measured).
@@ -37,6 +35,15 @@ use super::{a1::frame_pieces, a1::node, a1::panel_origin};
 use crate::render::action_camera::{ActionPicture, ActionView};
 use crate::render::gui_sprites::GuiImage;
 use crate::shared::widgets::{UiButton, WidgetState};
+
+/// The `RTS_CFG.h` entry by which Fleet Operations and Roots switch the window off.
+const SWITCH: &str = "cfgCINEMATIC_WINDOW_ENABLED";
+
+/// Whether the mounted `RTS_CFG.h` leaves the window on: zero hides all of it, frame and still picture included; any
+/// other value, or no entry, leaves it to the layout. Only the Fleet Operations hooks read the entry (read from the hooks, static).
+pub(in crate::ui::hud) fn allowed(vfs: &sta_vfs::Vfs) -> bool {
+    sta_content::layered::cfg_h(vfs, "RTS_CFG.h").and_then(|cfg| cfg.eval_i64(SWITCH)).is_none_or(|on| on != 0)
+}
 
 /// Spawn the window's shared parts under `root`. Returns the panel's origin (for the caller's
 /// own pieces), or `None` when the layout declares no window: then nothing was spawned.

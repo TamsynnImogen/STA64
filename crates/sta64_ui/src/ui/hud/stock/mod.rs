@@ -81,6 +81,10 @@ pub(super) struct StockState {
     page: Page,
     build_page: usize,
     loaded: bool,
+    /// The mounted rules switch the cinematic window off ([`window::allowed`]).
+    window_off: bool,
+    /// The body was built with the Armada II window left out for that reason.
+    window_hidden: bool,
 }
 
 pub(super) fn enabled(profile: Option<&UiProfile>, config: &HudConfig) -> bool {
@@ -392,6 +396,7 @@ pub(super) fn refresh(
         state.native = mounted
             .as_ref()
             .map_or_else(NativeCommands::default, |m| NativeCommands::load(&m.0));
+        state.window_off = mounted.as_ref().is_some_and(|m| !window::allowed(&m.0));
         state.loaded = true;
     }
     if mount_changed {
@@ -422,9 +427,12 @@ pub(super) fn refresh(
     if a1 && !a1_networked && matches!(hud.page, Page::Communications(_)) {
         hud.page = Page::Top;
     }
+    let fo_hook = feed.content.as_deref().is_some_and(|db| db.profile().has_fo_hook());
+    let window_hidden = fo_hook && state.window_off;
     let changed = (config.is_changed() && state.cfg.as_ref() != config.gui.as_ref())
         || state.profile != profile.as_deref().copied()
         || state.a1_networked != a1_networked
+        || state.window_hidden != window_hidden
         || state
             .layout
             .as_ref()
@@ -439,6 +447,7 @@ pub(super) fn refresh(
         state.cfg = config.gui.clone();
         state.profile = profile.as_deref().copied();
         state.a1_networked = a1_networked;
+        state.window_hidden = window_hidden;
         state.layout = config
             .gui
             .as_ref()
@@ -485,9 +494,11 @@ pub(super) fn refresh(
         a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref(), a1_networked);
     }
     if !a1 && replaced {
-        buttons::spawn(&mut commands, body, &layout, &theme, more.0, feed.content.as_deref().is_some_and(|db| db.profile().has_fo_hook()));
+        buttons::spawn(&mut commands, body, &layout, &theme, more.0, fo_hook);
         // #1073: the cinematic window, when the mounted layout declares one (nothing otherwise).
-        window::spawn_a2(&mut commands, body, &layout, action.as_deref());
+        if !window_hidden {
+            window::spawn_a2(&mut commands, body, &layout, action.as_deref());
+        }
     }
     let now = model::info(&feed);
     let variant = layout.info_variant(&now);
@@ -561,8 +572,8 @@ pub(super) fn refresh(
     if !a1 {
         state.solid.extend(layout.info_area(variant));
         state.solid.extend(infobar::solid(&layout, variant));
-        // The window's art takes the pointer like the other panels (none when the layout declares it off).
-        state.solid.extend(layout.panel("cinematic"));
+        // The window's art takes the pointer like the other panels (none when the layout or the rules switch it off).
+        state.solid.extend(layout.panel("cinematic").filter(|_| !window_hidden));
         // The button group is placed like every other panel; its solid rectangles come from the same rect.
         state.solid.extend(buttons::solid(&layout, more.0, profile.as_deref().copied()));
     }
