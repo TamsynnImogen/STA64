@@ -1116,13 +1116,15 @@ impl Sim {
 
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
-    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `over_stations`: with no
+    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `slot`: `t` is a formation
+    /// follower's slot point, not where its order ends. `over_stations`: with no
     /// station in the way ([`crate::avoid::over_stations`]).
     #[allow(clippy::too_many_arguments)]
     fn unit_nav_spec(
         &self,
         u: &crate::world::Entity,
         t: Vec3,
+        slot: bool,
         body: Fixed,
         over_stations: bool,
         wants_warp: bool,
@@ -1176,12 +1178,14 @@ impl Sim {
             // A solid the target lies in (as SIM-21 sees it) is left to SIM-21, which flies to its edge,
             // while the craft rests against it. A box never is. A craft clear of it plans its way to the
             // edge point the target is pushed to: SIM-21 goes round one solid at a time, so where others
-            // lean against this one it would fly to and fro before them.
+            // lean against this one it would fly to and fro before them. Not a follower's slot point in a
+            // round one: it moves every tick, and each new place costs a pass over the whole grid.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {
                     Shape::Solid(Solid::Box { .. }) => true,
-                    Shape::Ellipse(_) | Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
+                    Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
+                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance) || !slot && keeps_clear(p, s, clearance),
                 }
         }) || nebulae.blocks(p, goal, body, default_cost, cloaked) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
@@ -1248,6 +1252,7 @@ impl Sim {
         let Some((spec, goal)) = self.unit_nav_spec(
             u,
             leader_dest,
+            false,
             body,
             self.over_stations.contains(leader_id),
             wants_warp,
@@ -1423,6 +1428,7 @@ impl Sim {
             let spec_among = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool| sim.unit_nav_spec(
                 u,
                 t,
+                followers.is_some(),
                 body,
                 over,
                 wants_warp,

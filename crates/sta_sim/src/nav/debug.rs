@@ -39,7 +39,7 @@ impl Sim {
             fields.push(super::Hazard { shape: crate::spatial::Solid::Sphere { centre, radius }, cost: BLOCKED });
         }
         let costing = self.costing(u, t, wants_warp, false);
-        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, self.over_stations.contains(id), wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+        let Some((spec, goal)) = self.unit_nav_spec(u, t, false, body, self.over_stations.contains(id), wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
             return Vec::new();
         };
         let p = u.pos;
