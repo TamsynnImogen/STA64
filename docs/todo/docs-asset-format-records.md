@@ -1,4 +1,4 @@
-# Asset format records: models, materials, textures and sprite tables (PR #0000)
+# Asset format records: models, materials, textures and sprite tables (PR #2855)
 
 The gaps themselves are in the records (`docs/data/assets/`, handbook page Graphics > Format support). Here is what no record can carry.
 
