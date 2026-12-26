@@ -62,11 +62,12 @@ pub fn spark_period(def: &UnitDef, n: usize) -> Option<f32> {
     (period > 0.0).then_some(period)
 }
 
-/// Whether the crew's repair, and so the timer, runs on a system: below its full hit points, and either destroyed or
-/// neither switched off nor held off.
-pub fn repairing(system: &SystemAppearance) -> bool {
+/// Whether the crew's repair, and so the timer, runs on a system: below its full hit points, and neither switched off
+/// nor disabled for a time (`held`, its bit in the view's `held_systems`). A system that is off only until it is whole,
+/// after a hit destroyed it or something had it off, is under repair.
+pub fn repairing(system: &SystemAppearance, held: bool) -> bool {
     let [now, max] = system.health;
-    now < max && (now <= Fixed::ZERO || system.enabled)
+    now < max && !held
 }
 
 /// Run `timer` on by `dt` seconds; true when it passes `period`, which it then drops back by, whole periods at a time,
@@ -136,9 +137,10 @@ fn emit_repair_sparks(
         if derelict(unit.crew) {
             continue;
         }
+        let held = view.attrs.held_systems.binary_search_by_key(id, |r| r.0).map_or(0, |i| view.attrs.held_systems[i].1);
         for (n, system) in systems.iter().enumerate() {
             let (Some(system), Some(period)) = (system, spark_period(def, n)) else { continue };
-            if !repairing(system) {
+            if !repairing(system, held & (1 << n) != 0) {
                 continue;
             }
             let timer = timers.timers.entry((*id, n as u8)).or_insert(0.0);

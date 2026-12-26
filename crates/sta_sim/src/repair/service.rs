@@ -795,7 +795,7 @@ impl Sim {
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
         for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
+            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 || self.repair_waits(db, id, n) {
                 continue;
             }
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);

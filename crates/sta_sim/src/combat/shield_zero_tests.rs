@@ -63,7 +63,7 @@ fn hit(sim: &mut Sim, id: EntityId, damage: i32) {
         rng: &mut sim.rng,
         switches: &sim.switches,
         colonies: &mut sim.colonies,
-        timed: None,
+        holds: None,
     };
     super::damage::apply(
         &mut sim.units,

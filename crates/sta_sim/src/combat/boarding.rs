@@ -759,7 +759,7 @@ impl Sim {
             let Some(t) = self.units.get_mut(target).filter(|t| alive(t)) else { return fought };
             let (Some(def), Some([now, _])) = (db.unit(t.def), t.crew) else { return fought };
             if now >= Fixed::ONE && self.subsystems.get(target).is_some_and(|r| r.derelict) {
-                let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+                let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
                 super::casualty::clear_derelict(t, def, &mut ctx);
             }
         }
@@ -806,7 +806,7 @@ impl Sim {
         }
         let (kills, survivors) = outcome(p.size, p.strength, defence, now);
         let takes = kills > now;
-        let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+        let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
         let Some(t) = self.units.get_mut(p.target) else { return false };
         // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
         let latched = kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat;

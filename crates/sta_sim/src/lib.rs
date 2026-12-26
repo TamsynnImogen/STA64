@@ -98,6 +98,7 @@ pub mod path_debug;
 mod orders_tests;
 pub mod script_reads;
 pub mod switches;
+mod system_holds;
 pub mod replay;
 pub mod repair;
 pub mod recrew;
@@ -1243,7 +1244,7 @@ impl Sim {
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
             self.step_ordnance_effects(&db);
-            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
+            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.nebula_shields, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             self.seed_first_waits(&db);
             self.hold_weapon_waits(db.profile());
             for shot in self.weapons.take_landings() {
@@ -1286,7 +1287,7 @@ impl Sim {
             }
             let hits_on_dying = self.hits_on_dying(&db, from);
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &impact_rules);
             for target in crewed_targets {
                 if self.subsystems.get(target).is_some_and(|row| row.derelict) {
@@ -1313,7 +1314,7 @@ impl Sim {
             self.step_repairs();
             self.step_passive_repair(&db);
             self.step_recycles();
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
             combat::casualty::step(&mut self.units, &db, &mut casualties);
             let mut life_support_off = nebula_holds.life_support_off;
             life_support_off.extend(self.specials.a2_disabled_units().filter(|&id| {

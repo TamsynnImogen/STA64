@@ -124,8 +124,8 @@ A damaged system throws sparks in every game profile. While a system is below it
 full hit points, one spark appears every `<system>SparkTime` seconds at one of that
 system's `<system>TargetHardpoints` nodes, picked at random. `<system>` is `engines`,
 `weapons`, `shieldGenerator`, `lifeSupport` or `sensors`. A destroyed system sparks
-too. A system that is switched off or held off by a special weapon does not, and
-neither does a craft whose crew has fallen under one.
+too, until it is whole again. A system that is switched off or disabled for a time
+does not, and neither does a craft whose crew has fallen under one.
 
 ```ini title="mymod_cruiser.odf"
 enginesTargetHardpoints = "sample_engine_left" "sample_engine_right"

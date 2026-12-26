@@ -119,7 +119,7 @@ fn a_switched_off_generator_or_a_derelict_gets_nothing_back() {
         teleport(&mut s, id, FAR);
         run(&mut s, RETURN_DELAY as u32 / 2);
         if derelict {
-            let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, timed: None };
+            let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
             crate::combat::casualty::kill_crew(s.units.get_mut(id).unwrap(), &mut ctx, Fixed::from_int(10_000));
             assert!(s.subsystems.get(id).unwrap().derelict, "the empty crew latches the derelict");
         } else {
@@ -292,7 +292,7 @@ pub(crate) fn hit(s: &mut Sim, id: EntityId, damage: i32) {
         target: id, by: id, weapon: sta_content::ContentKey::NONE, facing: 0,
         shield: Fixed::ZERO, hull: Fixed::from_int(damage), at: sta_core::Vec3::ZERO,
     }];
-    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, timed: None };
+    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
     crate::combat::damage::apply(&mut s.units, &db, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.clock, &s.specials, &[]);
 }
 
@@ -351,7 +351,7 @@ fn a_derelict_keeps_the_record_in_the_armada_two_family() {
         let (mut s, id) = world_crew(Some(profile), &[("fx_still", NEAR)], true);
         run(&mut s, 3);
         teleport(&mut s, id, FAR);
-        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, timed: None };
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
         crate::combat::casualty::kill_crew(s.units.get_mut(id).unwrap(), &mut ctx, Fixed::from_int(10_000));
         run(&mut s, 3 * RETURN_DELAY as u32);
         assert_eq!(shields(&s, id), Fixed::ZERO, "{profile:?}");

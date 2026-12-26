@@ -26,11 +26,10 @@ use sta_core::{EntityId, Fixed};
 
 use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Subsystem, SystemField};
+use crate::system_holds::SYSTEMS;
 use crate::view::UnitFlags;
 use crate::world::{Entities, EntityKind, Fnv};
 use crate::Sim;
-
-const SYSTEMS: [Subsystem; 5] = [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
 
 /// One craft's script-written system fields; the default row is never stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -201,11 +200,7 @@ impl Sim {
         }
         for (id, row) in self.craft_systems.rows() {
             for n in (0..5).filter(|&n| row.returning & (1 << n) != 0 && row.permanent & (1 << n) == 0) {
-                let timed = match SYSTEMS[n] {
-                    Subsystem::Engines => self.specials.engines_held(id, self.clock),
-                    Subsystem::Shields => self.specials.shields_held(id, self.clock),
-                    sub => self.specials.a2_held(id, sub, self.clock),
-                };
+                let timed = self.system_holds().timed(id, SYSTEMS[n], self.clock);
                 let destroyed = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
                 let Some([now, max, full]) = self.system_points(id, n) else { continue };
                 let reached = max.min(full);

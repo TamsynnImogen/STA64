@@ -1287,7 +1287,7 @@ impl Sim {
         // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
         // Armada II mine does (static executable; see `mines::aim_offset`).
         let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
-            let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some((&self.specials, self.clock)));
+            let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some(self.system_holds()));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {
             target.pos

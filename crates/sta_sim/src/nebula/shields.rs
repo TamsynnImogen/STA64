@@ -128,6 +128,21 @@ impl NebulaShields {
         self.rows.get(&id).is_some_and(|r| r.offline)
     }
 
+    /// The craft whose generator is off since a cause, ascending.
+    pub(crate) fn generators_off(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.rows.iter().filter(|(_, r)| r.offline).map(|(&id, _)| id)
+    }
+
+    /// Whether the disable timer of `id` still runs once step `step` has counted it down.
+    pub(crate) fn timer_after(&self, id: EntityId, step: Tick) -> bool {
+        self.rows.get(&id).is_some_and(|r| r.off_until > step)
+    }
+
+    /// Armada I records the pool `now` of `id`, unless it has: it takes no part in the generator's state.
+    fn hold_pool(&mut self, id: EntityId, now: Fixed) {
+        self.rows.entry(id).or_insert(Row { points: Some([now, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]), wait: 0, off_until: 0, offline: false });
+    }
+
     /// The last tick the generator's disable timer runs.
     pub(crate) fn off_until(&self, id: EntityId) -> Option<Tick> {
         self.rows.get(&id).map(|r| r.off_until)
@@ -296,7 +311,7 @@ impl Sim {
                 self.take_shields_down(db, *id);
             } else if db.unit(u.def).is_some_and(|def| crate::combat::damage::a1_health(u, def, db)) {
                 let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
-                self.nebula_shields.down(*id, [pool, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], 0, self.clock);
+                self.nebula_shields.hold_pool(*id, pool);
             }
         }
         now
@@ -320,7 +335,7 @@ impl Sim {
         for &id in &ids {
             let Some(u) = self.units.get_mut(id) else { continue };
             let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
-            self.nebula_shields.down(id, [pool, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], 0, self.clock);
+            self.nebula_shields.hold_pool(id, pool);
             u.hull[0] = crate::combat::casualty::A1_HEALTH_ZERO;
         }
         ids

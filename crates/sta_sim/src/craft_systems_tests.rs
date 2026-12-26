@@ -435,7 +435,7 @@ fn recrewing_a_derelict_leaves_a_system_with_no_hit_points_offline() {
     let mut t = sim.units.get(ship).unwrap().clone();
     let mut ctx = crate::combat::casualty::Ctx {
         upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng,
-        switches: &sim.switches, colonies: &mut sim.colonies, timed: None,
+        switches: &sim.switches, colonies: &mut sim.colonies, holds: None,
     };
     crate::combat::casualty::clear_derelict(&mut t, &def, &mut ctx);
     *sim.units.get_mut(ship).unwrap() = t;
