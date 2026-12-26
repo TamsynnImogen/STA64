@@ -774,7 +774,7 @@ mod tests {
     fn a_trader_leaves_over_an_edge_with_room_for_it() {
         for edge in (100..=450).step_by(50) {
             for (authored, held) in [(false, false), (true, false), (false, true), (true, true)] {
-                let at = leaves(edge, authored, held, &[]);
+                let at = leaves(edge, authored, held, (200, 150), &[]);
                 // The map's edge is at 800, a held ship's goal 100 inside it; without a dock of the station's own model a
                 // ship has left 150 before its goal.
                 assert!(at.x.abs().max(at.z.abs()) > Fixed::from_int(if held { 540 } else { 640 }), "{edge} from the edge, own dock {authored}, held {held}: the trader left from {:?}", at.to_f32());
@@ -782,22 +782,34 @@ mod tests {
         }
     }
 
-    /// Rocks on the map's edge cover the way out: the trader has left where it stops beside them, with and without a
-    /// dock of the station's own model.
     #[test]
     fn a_trader_leaves_beside_the_rocks_that_cover_its_way_out() {
-        let rocks = sta_content::Region {
-            kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
-            shape: sta_content::RegionShape::Sphere { centre: Vec3 { z: Fixed::from_int(-900), ..Vec3::ZERO }, radius: Fixed::from_int(200) },
-        };
+        leaves_by_rocks(false, &[(0, -900, 200)]);
+    }
+
+    /// The nearest way out of the rocks leads off the map, which holds the trader.
+    #[test]
+    fn a_held_trader_leaves_beside_rocks_near_the_edge() {
+        leaves_by_rocks(true, &[(0, -650, 120)]);
+    }
+
+    /// The way out of either rock leads into the other: the flight ends in the notch between them.
+    #[test]
+    fn a_trader_leaves_where_two_rocks_end_its_flight() {
+        leaves_by_rocks(false, &[(100, -800, 200), (-300, -800, 200)]);
+    }
+
+    /// With and without a dock of the station's own model.
+    fn leaves_by_rocks(held: bool, rocks: &[(i32, i32, i32)]) {
         for authored in [false, true] {
-            let at = leaves(600, authored, false, std::slice::from_ref(&rocks));
-            assert!(at.z < Fixed::from_int(-500) && at.z > Fixed::from_int(-700), "own dock {authored}: the trader left from {:?}", at.to_f32());
+            let at = leaves(600, authored, held, (100, 40), rocks);
+            assert!(at.z < Fixed::from_int(-400), "own dock {authored}: the trader left from {:?}", at.to_f32());
         }
     }
 
-    /// Where a visiting trader has left a station `edge` from the map's edge.
-    fn leaves(edge: i32, authored: bool, held: bool, regions: &[sta_content::Region]) -> Vec3 {
+    /// Where a visiting trader has left a station `edge` from the map's edge. The radii are the station's and the
+    /// trader's, the rocks `(x, z, radius)`.
+    fn leaves(edge: i32, authored: bool, held: bool, (port, trader): (i32, i32), rocks: &[(i32, i32, i32)]) -> Vec3 {
         let (mut sim, db, _) = scenario();
         let mut content = ContentDb::builder().profile(db.profile()).features(db.features().clone());
         for weapon in db.weapons() {
@@ -805,7 +817,7 @@ mod tests {
         }
         for unit in db.units() {
             let mut unit = unit.clone();
-            unit.radius = Fixed::from_int(match unit.odf.as_str() { "port" => 200, TRADER_ODF => 150, _ => 0 });
+            unit.radius = Fixed::from_int(match unit.odf.as_str() { "port" => port, TRADER_ODF => trader, _ => 0 });
             if authored && unit.odf == "port" {
                 unit.dock = Some(sta_content::def::LaunchPoint {
                     offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
@@ -817,7 +829,10 @@ mod tests {
         sim.content = Some(Arc::new(content.build().unwrap()));
         let port = sim.units.iter().find(|u| Some(u.def) == db.key("port")).unwrap().id;
         sim.units.get_mut(port).unwrap().pos.z = Fixed::from_int(edge - 800);
-        sim.regions.extend_from_slice(regions);
+        sim.regions.extend(rocks.iter().map(|&(x, z, radius)| sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
+            shape: sta_content::RegionShape::Sphere { centre: Vec3 { x: Fixed::from_int(x), z: Fixed::from_int(z), ..Vec3::ZERO }, radius: Fixed::from_int(radius) },
+        }));
         let trader = |sim: &Sim| sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id);
         let mut visited = false;
         for _ in 0..(120 * TICK_HZ) {

@@ -103,8 +103,6 @@ pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
     pub confinement: &'a crate::boundary::state::Confinement,
-    /// The solids ships were steered round this tick.
-    pub obstacles: &'a [crate::avoid::Obstacle],
     pub tick: u64,
     /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
     pub paused: &'a [EntityId],
@@ -758,10 +756,9 @@ impl Economy {
                 phase: None,
             });
         if let Some(Phase::Depart(goal)) = dock.phase {
-            // A goal that a solid covers, such as rocks on the map's edge, is reached where steering ends beside it.
-            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored)
-                && !crate::avoid::stopped_beside_solid_over(Some(db), step.obstacles, ship, Some(station.id), goal)
-            {
+            // The flight can end short of its goal, which rocks may cover (`Sim::steer_around`, the planner, the
+            // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself.
+            if ship.target.is_some() && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
             }
@@ -918,7 +915,10 @@ impl Economy {
         }
         trader.dock = dock.phase.map(|_| dock);
         if let Some(ship) = units.get_mut(id) {
-            ship.target = None;
+            ship.target = match dock.phase {
+                Some(Phase::Depart(goal)) => Some(goal),
+                _ => None,
+            };
             ship.speed = Fixed::ZERO;
             ship.omega = Fixed::ZERO;
             if berth.authored {
