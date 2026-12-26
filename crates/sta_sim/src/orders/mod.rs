@@ -710,7 +710,7 @@ impl Sim {
         let (players, rel, unlike) = (self.players.clone(), self.relations.clone(), self.enemy_of_all.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel).with_unlike(&unlike);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared } else { Vec::new() };
         for id in ids {
             let Some(u) = self.units.get(id) else {
                 self.scripted.remove(id);

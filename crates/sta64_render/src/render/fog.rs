@@ -243,17 +243,28 @@ impl FogGrid {
         2.0 * self.extent / ORIGINAL_CELLS
     }
 
+    /// The radius an object of this class is seen by on this map: the sim's ([`sta_sim::sensors::edge_radius`]), zero for
+    /// one its middle decides.
+    pub fn edge_radius(&self, content: &ContentDb, def: &sta_content::UnitDef) -> Fixed {
+        let side = Fixed::from_f64(self.extent as f64);
+        let (lo, hi) = (sta_sim::Vec3::ZERO, sta_sim::Vec3 { x: side, y: Fixed::ZERO, z: side });
+        sta_sim::sensors::edge_radius(content, def, (lo, hi)).unwrap_or(Fixed::ZERO)
+    }
+
     /// Is an object of `radius` at `(x, z)` in sight now? Rule (read from the executable, static;
     /// not measured; the sampled cells and contour are STA64's, so interim): the object's centre
     /// decides, except for an object whose radius is more than
     /// [`footprint_threshold`](Self::footprint_threshold), which is in sight when any cell whose
-    /// centre lies within its radius is. The original asks the cell at the centre; STA64 asks the
-    /// point itself, by the sim's rule ([`visible_at`](Self::visible_at), #2484). Off the grid: no.
+    /// corner at the smallest x and the largest z lies within its radius is, or the cell at its centre.
+    /// The original asks its cells; STA64 asks the sight discs themselves, by the sim's rule
+    /// ([`visible_at`](Self::visible_at), #2484, and [`SightDisc::reaches`]). Off the grid a small object is not in sight;
+    /// a large one is while its circle is, as in the sim.
     pub fn in_sight_within(&self, x: f32, z: f32, radius: f32) -> bool {
         if radius.partial_cmp(&self.footprint_threshold()) != Some(std::cmp::Ordering::Greater) {
             return self.visible_at(x, z);
         }
-        self.any_within(&self.visible, x, z, radius)
+        let (sx, sz, sr) = (Fixed::from_f64(x as f64), Fixed::from_f64(z as f64), Fixed::from_f64(radius as f64));
+        (self.cells_decide && self.any_within(&self.visible, x, z, radius)) || self.sight.iter().any(|d| d.reaches(sx, sz, sr))
     }
 
     /// Has any cell of the object's footprint (same rule as [`in_sight_within`](Self::in_sight_within))
@@ -268,15 +279,18 @@ impl FogGrid {
         if radius.partial_cmp(&self.footprint_threshold()) != Some(std::cmp::Ordering::Greater) {
             return self.cell_of(x, z).is_some_and(inside);
         }
+        if self.cell_of(x, z).is_some_and(inside) {
+            return true;
+        }
         let c = self.cell;
         let lo = |p: f32, o: f32| (((p - radius - o) / c).floor() as isize).max(0);
         let hi = |p: f32, o: f32, cells: usize| (((p + radius - o) / c).ceil() as isize).min(cells as isize - 1);
         let r2 = radius * radius;
         for cz in lo(z, self.min[1])..=hi(z, self.min[1], self.h) {
-            let dz = self.min[1] + (cz as f32 + 0.5) * c - z;
+            let dz = self.min[1] + (cz as f32 + 1.0) * c - z;
             for cx in lo(x, self.min[0])..=hi(x, self.min[0], self.w) {
-                let dx = self.min[0] + (cx as f32 + 0.5) * c - x;
-                if dx * dx + dz * dz <= r2 && inside(cz as usize * self.w + cx as usize) {
+                let dx = self.min[0] + cx as f32 * c - x;
+                if dx * dx + dz * dz < r2 && inside(cz as usize * self.w + cx as usize) {
                     return true;
                 }
             }
@@ -528,15 +542,16 @@ pub fn sight_discs(view: &WorldView, player: PlayerId, content: Option<&ContentD
         .collect()
 }
 
-/// Whether the ground point `(x, z)` is in `player`'s sight in `view`: the one rule (#2484), the sensor pass's own
-/// test on its discs ([`sight_discs`]). An omniscient view (no visibility data) sees everything.
-pub fn spot_in_sight(view: &WorldView, player: PlayerId, content: Option<&ContentDb>, x: Fixed, z: Fixed) -> bool {
+/// Whether any part of the circle of `radius` around `(x, z)` is in `player`'s sight in `view`, or with no radius the
+/// point itself: the one rule (#2484), the sensor pass's own test on its discs ([`sight_discs`]). An omniscient view
+/// (no visibility data) sees everything.
+pub fn circle_in_sight(view: &WorldView, player: PlayerId, content: Option<&ContentDb>, x: Fixed, z: Fixed, radius: Fixed) -> bool {
     if view.visibility.is_empty() {
         return true;
     }
     match &view.sight {
-        Some(map) => map.covers(player, x, z),
-        None => sight_discs(view, player, content).iter().any(|d| d.covers(x, z)),
+        Some(map) => map.reaches(player, x, z, radius),
+        None => sight_discs(view, player, content).iter().any(|d| d.reaches(x, z, radius)),
     }
 }
 
@@ -986,11 +1001,11 @@ mod tests {
         assert_eq!(centre, Some((704.0, 64.0)));
         assert!(g.cell_visible_for_test(x, z), "the cell's centre is in range: drawn in sight");
         assert!(!g.visible_at(x, z) && !g.in_sight_within(x, z, 0.0), "the point is past the range");
-        assert!(!spot_in_sight(&v, PlayerId(1), None, Fixed::from_f64(767.0), Fixed::from_f64(127.0)));
-        assert!(g.visible_at(704.0, 64.0) && spot_in_sight(&v, PlayerId(1), None, fx(704), fx(64)));
+        assert!(!circle_in_sight(&v, PlayerId(1), None, Fixed::from_f64(767.0), Fixed::from_f64(127.0), Fixed::ZERO));
+        assert!(g.visible_at(704.0, 64.0) && circle_in_sight(&v, PlayerId(1), None, fx(704), fx(64), Fixed::ZERO));
         // Exactly at the range is out, for the grid's point test as for the sim.
         assert!(!g.visible_at(760.0, 0.0) && g.visible_at(759.0, 0.0));
-        assert!(!spot_in_sight(&v, PlayerId(2), None, fx(0), fx(0)), "another seat's discs");
+        assert!(!circle_in_sight(&v, PlayerId(2), None, fx(0), fx(0), Fixed::ZERO), "another seat's discs");
         // Lifted fog counts the cell as in sight again (explored ground), as the original does with the fog off.
         let shown = g.lifted(true, false);
         assert!(shown.visible_at(x, z));

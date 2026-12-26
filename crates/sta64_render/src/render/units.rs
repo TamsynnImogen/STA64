@@ -372,7 +372,7 @@ pub fn sync_units(
     {
         let sim_visible: BTreeSet<EntityId> = link.real_curr().visible_to(p).into_iter().map(|u| u.id).collect();
         want.retain(|id, u| {
-            let radius = content.as_ref().and_then(|c| c.0.unit(u.def)).map_or(0.0, |d| d.radius.to_f32());
+            let radius = content.as_ref().and_then(|c| Some(fog.grid.edge_radius(&c.0, c.0.unit(u.def)?))).map_or(0.0, sta_sim::Fixed::to_f32);
             sim_visible.contains(id) || fog.grid.in_sight_within(u.pos.x.to_f32(), u.pos.z.to_f32(), radius)
         });
     }
@@ -390,7 +390,8 @@ pub fn sync_units(
             // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
             let background = def.class.0.eq_ignore_ascii_case("background_obj")
                 || crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0);
-            let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), def.radius.to_f32());
+            let radius = fog.as_deref().map_or(0.0, |f| f.grid.edge_radius(&content.0, def).to_f32());
+            let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), radius);
             if background || sight != crate::render::fog_objects::Sight::Never {
                 want.entry(u.id).or_insert(u);
                 // Out of sight a planet model is a still copy at the measured fraction of its light (#1146): the
@@ -545,7 +546,7 @@ pub fn sync_units(
 /// #2244: step the local side's memory of the stations it has seen (`render::station_copies`, rule and grade there) and
 /// turn the drawing of each station that became a copy into a still copy, taken out of the live view before the
 /// view's gone units are despawned. `want`: what is drawn this update. A spot is in sight by the sim's own rule on the
-/// same view (`fog::spot_in_sight`, #2484); with the fog lifted also on ground the lifted grid counts as in sight. In
+/// same view (`fog::circle_in_sight`, #2484); with the fog lifted also on ground the lifted grid counts as in sight. In
 /// a cutscene the memory waits and its copies are not drawn; with no local player or in the Native profile there is
 /// none.
 #[allow(clippy::too_many_arguments)]
@@ -583,15 +584,18 @@ fn keep_station_copies(
     let now: BTreeMap<EntityId, Spot> = want
         .values()
         .filter(|u| content.0.unit(u.def).is_some_and(|d| d.class.is_station()))
-        .map(|u| (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner }))
+        .map(|u| {
+            let edge = fog.zip(content.0.unit(u.def)).map_or(sta_sim::Fixed::ZERO, |(f, def)| f.grid.edge_radius(&content.0, def));
+            (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner, edge })
+        })
         .collect();
     let real = link.real_curr();
     // The fog lifted: the client is shown every unit (`SimLink::curr` is not the real view) and explored ground counts as
     // in sight, as the lifted grid has it.
     let lifted = (!Arc::ptr_eq(link.curr(), real)).then_some(fog).flatten();
-    let in_sight = |(x, z): (sta_sim::Fixed, sta_sim::Fixed)| {
-        crate::render::fog::spot_in_sight(real, player, Some(&content.0), x, z)
-            || lifted.is_some_and(|f| f.grid.visible_at(x.to_f32(), z.to_f32()))
+    let in_sight = |(x, z): (sta_sim::Fixed, sta_sim::Fixed), radius: sta_sim::Fixed| {
+        crate::render::fog::circle_in_sight(real, player, Some(&content.0), x, z, radius)
+            || lifted.is_some_and(|f| f.grid.in_sight_within(x.to_f32(), z.to_f32(), radius.to_f32()))
     };
     let step = copies.memory.step(now, in_sight);
     for id in step.dropped {

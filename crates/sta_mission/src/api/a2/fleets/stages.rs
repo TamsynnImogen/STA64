@@ -220,12 +220,13 @@ fn take_out_next_defence(t: &mut Turn<'_>, f: &mut Fleet, live: &[Live], assault
     }
 }
 
-/// A defence the fleet's team cannot see gets a spotter: the first member able to spot from the
+/// A defence whose middle is not over ground in the fleet's team's sight (read from the executable, static; a large
+/// one can be seen by its edge before that) gets a spotter: the first member able to spot from the
 /// scout, other, line, frigate and artillery lists, which cloaks (nothing happens without a
 /// cloaking device) and flies to a point inside its sensor range of the target.
 fn spot(t: &mut Turn<'_>, f: &mut Fleet, live: &[Live], target: EntityId) {
     let Some(team) = f.team else { return };
-    if sees(t, team, target) {
+    if t.c.unit(target).is_some_and(|u| t.c.view.spot_in_sight(team, u.pos)) {
         return;
     }
     if let Some((s, on)) = f.breach.spotter
@@ -250,15 +251,6 @@ fn spot(t: &mut Turn<'_>, f: &mut Fleet, live: &[Live], target: EntityId) {
     // tell whether a craft can cloak, so that step is left out.
     t.order(vec![spotter.id], |units| Order::Cloak { units, on: true });
     t.order(vec![spotter.id], |units| Order::Move { units, to, queue: false, mode: None });
-}
-
-/// Whether `team`'s sight holds `id` (everything when the view carries no visibility).
-fn sees(t: &Turn<'_>, team: sta_core::PlayerId, id: EntityId) -> bool {
-    let sight = &t.c.view.visibility;
-    if sight.is_empty() {
-        return true;
-    }
-    sight.binary_search_by_key(&team, |row| row.0).is_ok_and(|i| sight[i].1.binary_search(&id).is_ok())
 }
 
 /// The first member of the victim lists hit lately by a live craft that is no station calls the

@@ -364,11 +364,41 @@ fn a_siege_fleet_rallies_out_takes_out_the_nearest_stations_and_spots_what_it_ca
     fleet_step(&mut ai, &db, 4 * AI_STEP_TICKS, &units, &[]);
     let mut v = view(&db, 5 * AI_STEP_TICKS, &units);
     v.visibility = vec![(ME, vec![EntityId(1), EntityId(2), EntityId(3)])];
+    v.sight = Some(Default::default());
     let mut out = Vec::new();
     ai.run_fleets(&v, &mut out);
     let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
     assert!(orders.iter().any(|o| matches!(o, Order::Move { units, .. } if units == &vec![EntityId(3)])), "the non-combat ship spots: {orders:?}");
     assert!(orders.iter().any(|o| matches!(o, Order::Attack { units, target } if units == &vec![EntityId(1)] && *target == EntityId(7))), "{orders:?}");
+}
+
+/// A large station can be seen by its edge while the ground under its middle, which artillery fires at, is not in sight.
+#[test]
+fn a_siege_fleet_that_sees_only_the_edge_of_its_target_sends_a_spotter() {
+    use sta_sim::sensors::{SightDisc, SightMap};
+    for (range, spots) in [(300, true), (600, false)] {
+        let db = content(Profile::Sta2Classic);
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1, 3], at(2000, 0));
+        let x = 2000 - SIEGE_RALLY_DISTANCE;
+        let units = [(1, ME, "fx_cruiser", at(x, 0)), (3, ME, "fx_miner", at(x, 200)), (8, FOE, "fx_station", at(900, 0))];
+        let mut moved = false;
+        for step in 0..4 {
+            let mut v = view(&db, step * AI_STEP_TICKS, &units);
+            // The station itself is seen all along; the disc ends 400 short of its middle, or covers it.
+            v.visibility = vec![(ME, vec![EntityId(1), EntityId(3), EntityId(8)])];
+            v.sight = Some(SightMap {
+                own: vec![(ME, vec![SightDisc { x: Fixed::from_int(400), z: Fixed::ZERO, range: Fixed::from_int(range) }])],
+                shares: vec![(ME, vec![ME])], ..Default::default()
+            });
+            let mut out = Vec::new();
+            ai.run_fleets(&v, &mut out);
+            if stage(&ai) == Stage::Breach {
+                moved |= out.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::Move { units, .. }) if units == &vec![EntityId(3)]));
+            }
+        }
+        assert_eq!(moved, spots, "sight of {range}");
+    }
 }
 
 #[test]

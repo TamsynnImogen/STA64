@@ -228,7 +228,7 @@ impl Weapons {
             if super::effect_objects::is_effect_object(db.profile(), def) {
                 let seen = (!teams.players.is_empty() && self.object_asks_sight(tick, db, u, def)).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
-                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
+                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick, bounds).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
@@ -412,7 +412,7 @@ impl Weapons {
                 let needs_sight = point_aim.is_some() || !resupply && trigger && (!rogue || cannon_search);
                 let seen = (needs_sight && !teams.players.is_empty()).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
-                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
+                        crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick, bounds).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
@@ -472,7 +472,11 @@ impl Weapons {
                         // The target is an object, so its class is asked; an ordered point has none.
                         super::hit_roll::valid_target(db, w, t).then_some(super::fire_node::Muzzle::Centre)?
                     } else {
-                        fires_from(t)?
+                        // It fires at a point, the target's middle (its position here, the sphere's centre in the original),
+                        // and only into ground in sight. A resupply weapon asks no sight, nor does a pass run for it.
+                        let blind = trigger && !resupply && w.base.targets.location == Some(true) && rules::large_objects_are_seen_by_their_edge(db.profile())
+                            && !teams.players.is_empty() && !sight.covers(u.owner, t.pos);
+                        fires_from(t).filter(|_| !blind)?
                     })));
                 let first = targets.next();
                 let impact = if artillery {

@@ -14,6 +14,7 @@ sources:
   - crates/sta64_render/src/render/fx/stock_shield_hits/models.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/rules.rs
   - crates/sta_sim/src/combat/pd.rs
+  - crates/sta_sim/src/sensors.rs
   - crates/sta64_ui/src/ui/hud/model.rs
   - crates/sta64_ui/src/ui/hud/model/grid.rs
   - crates/sta_content/src/explosion.rs
@@ -518,6 +519,14 @@ fits to the model, `shieldPad` included, and the centre is the middle of that
 ellipsoid, not the model's origin. The same reach decides whether an ordered special takes its target, and
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
+
+The class radius also decides when a large object is seen. In Armada II, Fleet
+Operations and Native an object whose class radius is more than a 64th of the
+map's longer side is in sight, and can be attacked, as soon as any part of that
+circle is in sensor range (Native, which has no class radius, takes the radius
+of the model). A smaller object, a cloaked one, and every object in
+Armada I is seen by its middle. A weapon with `targetLocation` holds its fire
+until the middle of its target is in sight.
 
 The range an attack approach closes to is that of the craft's longest weapon
 that attacks units. Under Roots rules a weapon whose `buttonSlot` holds one

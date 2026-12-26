@@ -169,7 +169,7 @@ impl Sim {
         };
         let dip = Diplomacy::new(&self.players, &self.relations);
         let own = crate::sensors::compute_memo(
-            &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock,
+            &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds,
         ).own;
         let seen = own.iter().find(|(seat, _)| *seat == team).map_or(&[][..], |(_, ids)| ids.as_slice());
         let mut cells = BTreeMap::new();

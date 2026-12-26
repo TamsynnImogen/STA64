@@ -110,7 +110,7 @@ impl Sim {
             if player.is_player() && !self.players.is_empty() {
                 let shared = crate::sensors::compute_memo(
                     &mut self.nav.sight, &self.units, Some(db), Diplomacy::new(&self.players, &self.relations),
-                    &self.specials, &self.subsystems, self.clock,
+                    &self.specials, &self.subsystems, self.clock, self.bounds,
                 ).shared;
                 if self.wormhole_transit.is_stuffed(id)
                     || db.unit(target.def).is_some_and(EntityKind::hidden)

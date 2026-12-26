@@ -6,7 +6,7 @@
 //!
 //! - [`Sight::Visible`]: the object's centre is in sight (the original asks the cell at the centre;
 //!   STA64 asks the point by the sim's own sight rule, #2484) or, for an object whose radius is more
-//!   than two cells, any cell within its radius is ([`FogGrid::in_sight_within`]). A large object is therefore in sight as a whole as soon as one
+//!   than two cells, any part of its circle is ([`FogGrid::in_sight_within`]). A large object is therefore in sight as a whole as soon as one
 //!   cell of its footprint is, also where the rest of it lies over unexplored ground.
 //! - [`Sight::Remembered`]: not in sight now, but its footprint has been in sight at some earlier
 //!   update ([`FogGrid::explored_within`]). For an object that exists from the start and does not
@@ -586,6 +586,39 @@ mod tests {
         assert_eq!(Sight::of(&g, 100.0, 64.0, 80.0), Sight::Never, "under it the centre cell decides");
         // A bigger map has a bigger threshold.
         assert_eq!(FogGrid::new([0.0, 0.0], [32768.0, 100.0]).footprint_threshold(), 512.0);
+    }
+
+    /// The original counts a cell by its corner at the smallest x and the largest z (read from the executable, static).
+    #[test]
+    fn a_cell_counts_by_one_fixed_corner() {
+        // Cells of 128 units; the object stands on a corner of the lattice.
+        let r = 300.0;
+        for (x, z, counts) in [(310.0, -10.0, true), (-310.0, -10.0, false), (10.0, -310.0, true), (10.0, 310.0, false)] {
+            let mut g = grid();
+            g.set_cell_for_test(((x + 4096.0) / CELL) as usize, ((z + 4096.0) / CELL) as usize, false, true);
+            assert_eq!(Sight::of(&g, 0.0, 0.0, r) == Sight::Remembered, counts, "cell of ({x}, {z})");
+        }
+    }
+
+    /// The class radius decides, `shieldPad` included, not the radius ships collide by; Armada I has no such rule.
+    #[test]
+    fn the_class_radius_is_what_a_footprint_goes_by() {
+        use sta_content::{ContentDb, Profile, UnitDef};
+        let g = grid();
+        let two_cells = sta_sim::Fixed::from_f64(g.footprint_threshold() as f64);
+        for profile in Profile::ALL {
+            let mut def = UnitDef::new("t_base", "starbase");
+            def.radius = two_cells + two_cells;
+            def.build_radius = two_cells;
+            let mut wide = UnitDef::new("t_wide", "starbase");
+            wide.radius = sta_sim::Fixed::ONE;
+            wide.build_radius = two_cells + sta_sim::Fixed::ONE;
+            let db = ContentDb::builder().profile(profile).unit(def).unit(wide).build().unwrap();
+            let edge = |name: &str| g.edge_radius(&db, db.unit(db.key(name).unwrap()).unwrap());
+            assert_eq!(edge("t_base"), sta_sim::Fixed::ZERO, "{profile:?}: at the limit");
+            let want = if profile == Profile::Sta1Classic { sta_sim::Fixed::ZERO } else { two_cells + sta_sim::Fixed::ONE };
+            assert_eq!(edge("t_wide"), want, "{profile:?}: over it");
+        }
     }
 
     #[test]
