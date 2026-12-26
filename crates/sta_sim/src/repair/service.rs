@@ -65,7 +65,7 @@ pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
 }
 
 /// 0.1 crew: less missing than this does not count (S).
-const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
+pub(crate) const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 
 /// The yard queues: `(yard, ships in arrival order)`, ascending yard; and the repair ships'
 /// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`:

@@ -110,7 +110,7 @@ impl CraftSystem {
         let permanent = row.is_some_and(|r| r.permanent & (1 << self.n) != 0);
         let system = c.view.appearance.systems(u.id).and_then(|s| s[self.n]);
         // As `state_queries::system_state`: a system at zero hit points counts as offline.
-        let online = system.map_or(!held, |s| s.enabled && s.health[0] > Fixed::ZERO);
+        let online = system.map_or_else(|| super::state_queries::online_without_points(&c, u, self.n, held), |s| s.enabled && s.health[0] > Fixed::ZERO);
         let [now, max] = system.map_or([0.0; 2], |s| [s.health[0].to_f32() as f64, s.health[1].to_f32() as f64]);
         let max = row.and_then(|r| r.max[self.n]).map_or(max, f64::from);
         (online, permanent, [now, max])
