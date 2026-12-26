@@ -69,7 +69,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
-mod rules;
+pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
 pub(crate) mod research;
@@ -656,6 +656,12 @@ impl Production {
         self.deploys.get(rig).is_some()
     }
 
+    /// Where `id` is on its way to turn into a station.
+    pub(crate) fn evolution_site(&self, db: &ContentDb, units: &Entities, id: EntityId) -> Option<Vec3> {
+        let deploy = self.deploys.get(id)?;
+        db.unit(units.get(id)?.def).is_some_and(sta_content::UnitDef::is_evolver).then_some(deploy.at)
+    }
+
     /// Derived from the existing persisted weld records: no separate lock state.
     pub fn is_welding(&self, rig: EntityId) -> bool {
         self.welds.iter().any(|(_, weld)| weld.builder == rig)
@@ -693,8 +699,7 @@ impl Production {
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
         let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::obstacle(db, d.def, d.at, heading, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
+            site::reserved(db, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
             let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
@@ -819,7 +824,7 @@ impl Production {
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
-                        site::candidate(db, what, at, site::cardinal_heading(turns), depth),
+                        site::candidate(db, what, at, site::cardinal_heading(turns), depth).for_builder(db, bdef, at),
                         self.site_obstacles(db, units, |id| id == builder, regions.iter(), retained, depth),
                     )
                     .is_err()
@@ -1480,5 +1485,7 @@ mod officer_tests;
 
 #[cfg(test)]
 mod orbit_tests;
+#[cfg(test)]
+mod evolution_site_tests;
 #[cfg(test)]
 mod site_out_of_reach_tests;

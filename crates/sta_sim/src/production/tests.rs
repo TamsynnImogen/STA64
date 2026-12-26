@@ -51,7 +51,7 @@ fn game(pay_on_queue: bool) -> Sim {
     game_with_content(content(pay_on_queue))
 }
 
-fn game_with_content(content: Arc<ContentDb>) -> Sim {
+pub(super) fn game_with_content(content: Arc<ContentDb>) -> Sim {
     let seat = |id| PlayerSetup {
         id: PlayerId(id),
         team: TeamId(id),

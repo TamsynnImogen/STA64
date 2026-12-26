@@ -79,6 +79,7 @@ mod a2_support;
 mod base_sites;
 mod params;
 mod rules;
+mod station_sites;
 pub mod fleets;
 pub mod goals;
 pub mod plan;
@@ -537,6 +538,8 @@ pub struct SkirmishController {
     tech_skip_sent: Option<bool>,
     /// Fleet Operations: the bases the seat has founded (saved from state version 13).
     base_sites: base_sites::BaseSites,
+    /// The sites its search passes over for a while (Armada II family).
+    station_sites: station_sites::StationSites,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -643,6 +646,7 @@ impl SkirmishController {
             plan_cursor: PlanCursor::default(),
             tech_skip_sent: None,
             base_sites: Default::default(),
+            station_sites: Default::default(),
             strategic,
             goals,
             fleets,
@@ -1165,8 +1169,7 @@ impl SkirmishController {
                 let Some(what) = buildable(r.def).into_iter()
                     .filter(|&k| needs_site(r.def, k) && receives_dilithium(k) && affordable(k, &reserve))
                     .min_by_key(|&k| (cost_sum(&db, k), k)) else { continue };
-                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
-                self.sites_used = n + 1;
+                let Some(at) = self.take_construction_site(view, r.id, what) else { continue };
                 spend(what, &mut reserve);
                 *total.entry(what).or_default() += 1;
                 self.deploy_station(tick, out, r.id, what, at);
@@ -1300,8 +1303,7 @@ impl SkirmishController {
                 taken.push(at);
                 at
             } else {
-                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
-                self.sites_used = n + 1;
+                let Some(at) = self.take_construction_site(view, r.id, what) else { continue };
                 at
             };
             spend(what, &mut reserve);
@@ -1319,14 +1321,29 @@ impl SkirmishController {
         self.rig_jobs.insert(builder, (what, tick, at));
     }
 
+    /// [`Self::construction_site`], and note the point as used.
+    fn take_construction_site(&mut self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<Vec3> {
+        let found = self.construction_site(view, builder, what);
+        let first_ring = station_sites::SiteSearch::of(self.cfg.content.profile()).first_ring();
+        self.station_sites.searched(found.map(|(n, _)| n).filter(|&n| n < first_ring));
+        let (n, at) = found?;
+        if let Some(ring) = n.checked_sub(first_ring) {
+            self.sites_used = ring + 1;
+        }
+        Some(at)
+    }
+
     fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
         use sta_sim::production::site;
 
         let db = &self.cfg.content;
+        let search = station_sites::SiteSearch::of(db.profile());
+        // A ring's number follows the grid's.
+        let past = search.first_ring();
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
             db.profile().is_original_game()
         }) else {
-            return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
+            return Some((past + self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
         let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
         let known = || view.units.iter()
@@ -1339,8 +1356,7 @@ impl SkirmishController {
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
             .chain(self.rig_jobs.iter().filter(|(id, _)| {
                 view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
-            }).map(|(_, &(def, _, at))| site::obstacle(db, def, at, site::FORWARD, depth)
-                .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
+            }).map(|(_, &(def, _, at))| site::reserved(db, def, at, site::FORWARD, depth)))
             // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
             // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
             // such a site to everyone, so it is no extra knowledge.
@@ -1354,12 +1370,21 @@ impl SkirmishController {
             }))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();
-        // Try the next rings in the same order as the planner's old candidates.
+        // The Armada II family's own search first ([`station_sites`]), then STA64's rings, in the planner's order.
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
-        let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
+        let grid = (search == station_sites::SiteSearch::Grid).then(station_sites::cells).into_iter().flatten().enumerate()
+            .filter(|&(n, _)| !self.station_sites.rests(n))
+            .map(|(n, (x, z))| (n, Vec3 {
+                x: self.cfg.home.x + Fixed::from_int(x * station_sites::STEP), y: self.cfg.home.y,
+                z: self.cfg.home.z + Fixed::from_int(z * station_sites::STEP),
+            }));
+        let rings = (self.sites_used..self.sites_used.saturating_add(60)).map(|n| (n, self.site(n)));
+        let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
+        let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
+        let mut candidates = grid.chain(rings.map(|(n, at)| (n + past, at))).filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
-            let at = site::aligned(db, what, self.site(n));
-            site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD, depth), obstacles.iter().copied())
+            let at = site::aligned(db, what, at);
+            site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;

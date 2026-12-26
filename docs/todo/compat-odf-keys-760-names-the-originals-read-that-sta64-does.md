@@ -35,7 +35,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2 FO] mining station (1): `freighterName` (free unit when a rig finishes the station)
 - [x] [A2] mining station (1): `checkValidResourceInterval` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] fireball explosion (5): `Length`, `dbName`, `shockwave`, `shockwaveDelay`, `shockwaveMinimum` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] `nebulaType` 6 blocks station placement by the nebula model's bounding sphere in the original; STA64 tests a square from the footprint or `effectRadius` (interim).
+- [x] [A2] `nebulaType` 6 blocks station placement by the nebula model's bounding sphere in the original; STA64 tests a square from the footprint or `effectRadius` (interim). (done: the class radius, production/class-radius-sites)
 - [x] [A1 A2] shipyard (1): `buildAnimation` (sweep M3)
 - [x] [FO] shipyard (1): `alliedRepairUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] Armada I `scaleCount` on the utritium beam: confirm the reader's effect and regrade (STA64 already uses the ODF count there).
