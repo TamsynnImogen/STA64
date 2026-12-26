@@ -1,4 +1,4 @@
-# PR #0000: A shield system a craft never had is not lost
+# PR #2858: A shield system a craft never had is not lost
 
 Evidence grade: read from the executables and the Fleet Operations and Roots hooks, static. The retreat test and the
 routines that damage, disable and set up systems are the same in stock Armada II, both Fleet Operations engines and
