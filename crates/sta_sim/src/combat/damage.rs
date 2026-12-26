@@ -971,11 +971,7 @@ impl Sim {
             Subsystem::Weapons => !u.flags.contains(UnitFlags::WEAPONS_OFF),
             _ => row.off & (1 << n) == 0,
         };
-        let held = match sub {
-            Subsystem::Engines => self.specials.engines_held(id, self.clock),
-            Subsystem::Shields => self.specials.shields_held(id, self.clock),
-            _ => self.specials.a2_held(id, sub, self.clock),
-        };
+        let held = self.system_holds().offline(id, sub);
         Some((on && !held && !self.specials.stasis(id, self.clock), Fixed::from_bits(row.damage[n])))
     }
 
@@ -987,6 +983,7 @@ impl Sim {
         ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
+        ids.extend(self.nebula_shields.generators_off());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1006,16 +1003,19 @@ impl Sim {
             .collect()
     }
 
-    /// The systems a switch or a timed effect holds off, per unit, for the mission queries
+    /// The systems disabled for good, by a switch or for a time, per unit, for the mission queries
     /// `<System>Disabled` (bit `n` in [`system`] order), ascending id; units with none are not
     /// listed. The original keeps a held-off flag and a disable timer apart from the online flag
-    /// (read from the executable, static); here a switch is the off bit of a system that is not
-    /// destroyed, and a timer is a special's hold. Derived each tick: not saved or digested.
+    /// (read from the executable, static); here the flag is [`Sim::permanently_disabled`], whatever
+    /// else is true of the system, a switch is the off bit of a system that is not destroyed, and a timer is
+    /// [`crate::system_holds::SystemHolds::timed`]. Derived each tick: not saved or digested.
     pub(crate) fn held_system_rows(&self) -> Vec<(EntityId, u8)> {
         let mut ids: Vec<EntityId> = self.subsystems.to_rows().into_iter().map(|(id, _)| id).collect();
         ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
+        ids.extend(self.nebula_shields.generators_off());
+        ids.extend(self.craft_systems.ids());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1035,19 +1035,15 @@ impl Sim {
                     // Armada I mends a destroyed system passively and switches it on only when
                     // whole: until then it is still destroyed, not switched off.
                     let destroyed = hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n));
-                    let timed = match sub {
-                        Subsystem::Engines => self.specials.engines_held(id, self.clock),
-                        Subsystem::Shields => self.specials.shields_held(id, self.clock),
-                        _ => self.specials.a2_held(id, sub, self.clock),
-                    };
+                    // Asked after a step: the clock already stands at the next one.
+                    let timed = self.system_holds().timed(id, sub, self.clock.saturating_sub(1));
                     // `SystemSwitch::OnlineAndPermanent` reads the permanent-disable flag or a timed disable: a
                     // system switched off that the next update brings back (flag cleared, or a
                     // script's raw `active = false`) is not disabled (read from the executable,
                     // static).
                     let returning = self.systems_have_two_flags() && self.craft_systems.get(id).returning & (1 << n) != 0;
-                    // Nor is one that is off because the class has none, unless the flag is set.
-                    let absent = self.system_absent(id, n) && !self.permanently_disabled(id, n);
-                    if (switched && !destroyed && !returning && !absent) || timed {
+                    // Nor is one that is off because the class has none. The flag alone is enough.
+                    if (switched && !destroyed && !returning && !self.system_absent(id, n)) || timed || self.permanently_disabled(id, n) {
                         bits |= 1 << n;
                     }
                 }

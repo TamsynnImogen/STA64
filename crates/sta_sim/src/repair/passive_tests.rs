@@ -193,3 +193,20 @@ fn a_huge_repair_time_is_not_instant_at_a_yard() {
         assert!(damage(&sim, id, Subsystem::Weapons) > Fixed::from_int(4), "{profile:?}");
     }
 }
+
+/// A system a script disabled for good is never mended, so a ship with no other damage needs neither a yard nor a
+/// repair ship (the Armada II family; read from the executable, static).
+#[test]
+fn a_ship_with_only_a_permanently_disabled_system_damaged_needs_no_yard() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = game(profile);
+        let db = sim.content.clone().unwrap();
+        let needs = |sim: &Sim| [sim.needs_repair(&db, id), sim.beam_needed(&db, id, true)];
+        assert_eq!(needs(&sim), [false; 2], "{profile:?}: whole");
+        assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+        assert_eq!(needs(&sim), [true; 2], "{profile:?}: damaged");
+        assert!(sim.edit_subsystem_switch(id, Subsystem::Weapons, false));
+        assert!(sim.permanently_disabled(id, 1), "{profile:?}");
+        assert_eq!(needs(&sim), [false; 2], "{profile:?}: disabled for good");
+    }
+}

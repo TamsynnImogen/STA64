@@ -813,7 +813,8 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 
 - The fifteen `<System>Active/Disabled/Destroyed` calls (engines, weapons, shield generator, life
   support, sensors) on a live craft or station; false for anything else. Disabled reads the sim's
-  `AttrsView::held_systems` (a switch on a system that is not destroyed, or a special's timed hold).
+  `AttrsView::held_systems` (the permanent-disable flag, a switch on a system that is not
+  destroyed, or a running disable timer).
 - `Is[Un]Confirmed<Relation>(a, b)`: a's own view, or the lower of both views.
 - `IsAITeam(t)` / `IsEnabled(t)` read the host's AI hub (`MissionRuntime::attach_ai_hub`), with this
   tick's untaken switches applied; any integer, a number no seat has is not an AI team.

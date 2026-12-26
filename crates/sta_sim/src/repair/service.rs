@@ -377,7 +377,7 @@ impl Sim {
     }
 
     /// Whether the unit needs anything a yard gives (S).
-    fn needs_repair(&self, db: &ContentDb, id: EntityId) -> bool {
+    pub(super) fn needs_repair(&self, db: &ContentDb, id: EntityId) -> bool {
         let Some(u) = self.units.get(id) else { return false };
         let Some(def) = db.unit(u.def) else { return false };
         if u.hull[0] < u.hull[1] {
@@ -391,7 +391,7 @@ impl Sim {
             return true;
         }
         let row = self.subsystems.get(id).unwrap_or_default();
-        if (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && row.damage[n] > 0) {
+        if (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && self.system_needs_repair(id, n, row.damage[n])) {
             return true;
         }
         u.crew.is_some_and(|[now, max]| {
@@ -795,7 +795,7 @@ impl Sim {
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
         for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
+            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 || self.repair_waits(db, id, n) {
                 continue;
             }
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);

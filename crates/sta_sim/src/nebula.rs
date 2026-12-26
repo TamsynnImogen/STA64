@@ -567,7 +567,7 @@ impl Sim {
                     let row = self.subsystems.get(id).unwrap_or_default();
                     for n in 0..5 {
                         let hp = def.system_hit_points[n].to_bits();
-                        if row.damage[n] > 0 && row.damage[n] < hp {
+                        if row.damage[n] > 0 && row.damage[n] < hp && !self.repair_waits(db, id, n) {
                             self.yard_repair_system(id, n, e.repair * dt());
                         }
                     }
@@ -618,7 +618,7 @@ impl Sim {
                 let Some(def) = db.unit(t.def) else { break };
                 let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng).max(Fixed::ZERO) * dt();
                 let wanted = if db.unit_features(def).crew_loss_on_hit {
-                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
                     crate::combat::casualty::after_variance(t, def, db, &mut ctx, 0, d, e.crew_loss).1
                 } else {
                     let taken = d.min(t.shields.now[0]);

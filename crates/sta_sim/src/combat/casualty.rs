@@ -93,8 +93,8 @@ use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
 use super::damage::{SubsystemRow, Subsystems};
-use crate::command::Subsystem;
 use crate::switches::SwitchTable;
+use crate::system_holds::{SYSTEMS, SystemHolds};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity};
 use crate::Rng;
@@ -107,17 +107,16 @@ pub(crate) struct Ctx<'a> {
     pub switches: &'a SwitchTable,
     /// Planet population rows (SIM-30): a hit's hull damage on one costs people.
     pub colonies: &'a mut crate::colony::Colonies,
-    /// The special weapons' timed disables and the clock they run on (`None` in tests that
-    /// set none).
-    pub timed: Option<(&'a crate::specials::Specials, sta_core::Tick)>,
+    /// What has systems off for a time (`None` in tests that set nothing).
+    pub holds: Option<SystemHolds<'a>>,
 }
 
 /// The Armada II family: bit `n` set when system `n` of `id`, switched on at zero hit points,
-/// weighs in the location roll. A timed disable takes a system offline in the original, so a
-/// system it holds weighs nothing at zero hit points (read from the executable, static); with
-/// `timed` `None` no hold is looked at (a mine's aim roll, see
+/// weighs in the location roll. A timed disable, or what took the shields down, takes a system
+/// offline in the original, so it weighs nothing at zero hit points (read from the executable,
+/// static); with `holds` `None` no hold is looked at (a mine's aim roll, see
 /// `docs/todo/mission-roots-engines-final.md`). Other profiles: none weighs.
-pub(crate) fn zero_weighs(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, id: EntityId) -> u8 {
+pub(crate) fn zero_weighs(db: &ContentDb, holds: Option<SystemHolds<'_>>, id: EntityId) -> u8 {
     let one_at_zero_weighs = match db.profile() {
         // Read from the executables, static.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
@@ -129,11 +128,7 @@ pub(crate) fn zero_weighs(db: &ContentDb, timed: Option<(&crate::specials::Speci
     if !one_at_zero_weighs {
         return 0;
     }
-    (0..5).filter(|&n| !timed.is_some_and(|(s, now)| match n {
-        ENGINES => s.engines_held(id, now),
-        2 => s.shields_held(id, now),
-        _ => s.a2_held(id, [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors][n], now),
-    })).fold(0, |bits, n| bits | 1 << n)
+    (0..5).filter(|&n| !holds.is_some_and(|h| h.offline(id, SYSTEMS[n]))).fold(0, |bits, n| bits | 1 << n)
 }
 
 /// System indices follow `UnitDef::system_hit_points`.
@@ -279,14 +274,14 @@ pub(crate) fn aim_offset(db: &ContentDb, location: sta_content::target_hardpoint
 /// The Armada II family location roll when a shot is made (see the module notes): with
 /// the facing blend when `cfgFACING_WEIGHT` is above 0 and `firing` (the shooter's firing
 /// node, world space) is given.
-pub(crate) fn roll_at_fire(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, firing: Option<sta_core::Vec3>, t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> sta_content::target_hardpoints::AimLocation {
+pub(crate) fn roll_at_fire(db: &ContentDb, holds: Option<SystemHolds<'_>>, firing: Option<sta_core::Vec3>, t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> sta_content::target_hardpoints::AimLocation {
     let cfg = &db.rules().cfg;
     let weight = cfg.facing_weight.unwrap_or(Fixed::ZERO);
     let facing = firing.filter(|_| weight > Fixed::ZERO).map(|firing| Facing {
         weight: weight.min(Fixed::ONE),
         shares: facing_shares(firing, t, &def.hit_hardpoints, Fixed::from_int(cfg.facing_constant.unwrap_or(0).clamp(-1_000_000, 1_000_000) as i32)),
     });
-    spot_location(locate_with(t, def, row, facing, zero_weighs(db, timed, t.id), || rng.next_u64()))
+    spot_location(locate_with(t, def, row, facing, zero_weighs(db, holds, t.id), || rng.next_u64()))
 }
 
 /// The location roll on a given draw, with or without the facing blend (tests).
@@ -498,7 +493,7 @@ impl crate::Sim {
             rng: &mut self.rng,
             switches: &self.switches,
             colonies: &mut self.colonies,
-            timed: Some((&self.specials, self.clock)),
+            holds: Some(SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }),
         }, super::damage::system(system), Fixed::from_int(100_000));
         if latched {
             a1_empty_health(unit);
@@ -521,7 +516,7 @@ impl crate::Sim {
             rng: &mut self.rng,
             switches: &self.switches,
             colonies: &mut self.colonies,
-            timed: Some((&self.specials, self.clock)),
+            holds: Some(SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }),
         };
         set_off(unit, &mut ctx, n);
         ctx.subsystems.edit(id, |r| r.set_destroyed(n, true));
@@ -796,7 +791,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
         let crew = t.crew.map_or(Fixed::ZERO, |c| c[0]);
         let spot = match carried {
             Some(spot) => spot,
-            None => locate(t, def, &row, zero_weighs(db, ctx.timed, t.id), ctx.rng),
+            None => locate(t, def, &row, zero_weighs(db, ctx.holds, t.id), ctx.rng),
         };
         match spot {
             Spot::Hull => hull = h,
@@ -808,7 +803,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
             // INTERIM: a location rolled at fire whose system died before the hit landed. What
             // the original does then is not traced (not measured); the hit goes to the hull, and
             // the system's death costs no crew twice.
-            Spot::System(n) if carried.is_some() && system_dead(def, &row, n) && !online_at_zero(t, def, &row, n, zero_weighs(db, ctx.timed, t.id)) => hull = h,
+            Spot::System(n) if carried.is_some() && system_dead(def, &row, n) && !online_at_zero(t, def, &row, n, zero_weighs(db, ctx.holds, t.id)) => hull = h,
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;
@@ -858,7 +853,7 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
 }
 
 fn update_skipped(db: &ContentDb, ctx: &Ctx, id: EntityId) -> bool {
-    ctx.timed.is_some_and(|(specials, tick)| specials.update_skipped(db.profile(), id, tick))
+    ctx.holds.is_some_and(|h| h.specials.update_skipped(db.profile(), id, h.now))
 }
 
 /// SIM-75: the same drain for units whose life support a nebula switches off

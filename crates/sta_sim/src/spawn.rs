@@ -171,7 +171,7 @@ impl Sim {
         if !features.crew_loss_on_hit && !features.a1_compat {
             return false;
         }
-        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
         let latched = crate::combat::casualty::check_derelict(u, &mut ctx);
         if !features.a1_compat {
             return false;

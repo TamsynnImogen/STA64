@@ -34,6 +34,7 @@ sources:
   - crates/sta_sim/src/combat/weapons/
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/nebula/shields.rs
+  - crates/sta_sim/src/system_holds.rs
   - crates/sta_sim/src/repair/service.rs
   - crates/sta_sim/src/repair/retreat.rs
   - crates/sta_sim/src/repair/rules.rs
@@ -478,13 +479,17 @@ player's or a computer's:
 1. The first of them remembers the shield points the craft has and sets the
    countdown to `shieldDelay`. A later one changes neither.
 2. The generator is off until one second after the last of them (a transfer
-   counts with each pulse), and must be fully repaired to come back on.
+   counts with each pulse), and must be fully repaired to come back on. During
+   that second and the cause its system icon blinks yellow, and neither the
+   ship nor a yard, a repair ship or a nebula repairs it.
 3. The countdown runs. When it is over, the remembered points come back in one
    step. A derelict gets them once it has a crew again.
 
 The Fleet Operations cloak (`cloakingdeviceimp`) uses the same countdown with its
 own `decloakShieldDelay`, which already runs under the cloak: see
-[specials](../specials/).
+[specials](../specials/). The generator's off-time ends with the cloak (a
+damaged one stays off until it is whole), and under the cloak the ship itself
+still repairs it.
 
 With pulses one second apart the countdown runs a moment at each pulse, so after
 a long transfer the shields are back sooner than one second plus `shieldDelay`.
@@ -494,7 +499,7 @@ points are back at once. With a `shieldRate` of zero and a `shieldDelay` above
 zero they never come back by themselves. The timings and the returned
 points are measured on stock Armada II. Native follows the same rules with a
 `shieldDelay` of three seconds where none is set, but a yard does not shorten
-its countdown, and a hit at zero starts it again only with the
+its countdown, yards, repair ships and nebulae repair a generator that is off, and a hit at zero starts it again only with the
 `shield_zero_hold` [feature](../../native-features/).
 
 Armada I has one health pool instead of shields. Inside a region with

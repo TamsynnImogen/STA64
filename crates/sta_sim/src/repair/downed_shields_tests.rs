@@ -1,4 +1,5 @@
-//! What the computer player's retreat test reads while the shield generator is disabled, one scene per cause.
+//! What the computer player's retreat test and everything that asks for the shield generator's state read while the
+//! generator is disabled, one scene per cause.
 
 use std::sync::Arc;
 
@@ -115,6 +116,7 @@ fn content_with(profile: Profile, delay: i32, cloak_delay: i32, recharge: Fixed)
             u.repair.repair_facility = Some(true);
         }
         u.transport.shield_delay = Some(Fixed::from_int(delay));
+        u.system_hit_points = [Fixed::from_int(100); 5];
         u.shields.recharge = recharge;
         b = b.unit(u);
     }
@@ -596,5 +598,98 @@ fn a_nebula_stops_the_countdown_of_a_fleet_operations_cloak() {
         run(&mut s.sim, 3 * TICK_HZ);
         assert_eq!(left(&s), before, "{profile:?}");
         assert_eq!(s.measure(), Some(Fixed::from_int(40)), "{profile:?}: the first record");
+    }
+}
+
+impl Scene {
+    /// The shield generator as the panel, the model and the scripts see it: online (the first two), and disabled for a
+    /// time (the yellow icon, the scripts); and whether it weighs in a hit's location roll at zero hit points.
+    fn generator(&self) -> ([bool; 2], bool, bool) {
+        let n = crate::combat::damage::system(Subsystem::Shields);
+        let view = self.sim.view();
+        let shown = view.appearance.systems(self.craft).unwrap()[n].unwrap().enabled;
+        let held = view.attrs.held_systems.iter().any(|&(id, bits)| id == self.craft && bits & (1 << n) != 0);
+        let db = self.sim.content.as_deref().unwrap();
+        let weighs = crate::combat::casualty::zero_weighs(db, Some(self.sim.system_holds()), self.craft) & (1 << n) != 0;
+        ([self.sim.subsystem_state(self.craft, Subsystem::Shields).unwrap().0, shown], held, weighs)
+    }
+
+    fn damage(&self) -> Fixed {
+        self.sim.subsystem_state(self.craft, Subsystem::Shields).unwrap().1
+    }
+
+    /// What a yard's or repair ship's tick takes off the generator's damage now.
+    fn repaired_from_outside(&mut self) -> Fixed {
+        let db = self.sim.content.clone().unwrap();
+        let before = self.damage();
+        self.sim.repair_systems_and_hull(&db, self.craft, Fixed::ONE);
+        before - self.damage()
+    }
+}
+
+const OFF: ([bool; 2], bool, bool) = ([false; 2], true, false);
+const ON: ([bool; 2], bool, bool) = ([true; 2], false, true);
+
+/// Whatever took the shields down, everything that asks finds the generator off and disabled until its timer ends, and
+/// on after it, though the shields still wait.
+#[test]
+fn every_place_finds_the_generator_off_while_a_cause_holds_it() {
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            let mut s = scene(profile, 5, cause, 40);
+            for _ in 0..10 {
+                assert_eq!(s.generator(), OFF, "{profile:?} {cause:?}");
+                s.sim.step(&[]);
+            }
+            s.end(cause);
+            run(&mut s.sim, if cause == FleetCloak { 2 } else { TICK_HZ + 1 });
+            assert_eq!((s.generator(), s.live()), (ON, Fixed::ZERO), "{profile:?} {cause:?}: over");
+        }
+    }
+}
+
+/// A damaged generator stays off after the timer, until it is whole, but no longer counts as disabled.
+#[test]
+fn a_damaged_generator_is_off_but_not_disabled_after_the_timer() {
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            let mut s = scene(profile, 2, cause, 40);
+            assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Shields, Fixed::from_int(3)));
+            s.end(cause);
+            run(&mut s.sim, if cause == FleetCloak { 2 } else { TICK_HZ + 1 });
+            assert_eq!(s.generator(), ([false; 2], false, false), "{profile:?} {cause:?}");
+            run(&mut s.sim, 4 * TICK_HZ);
+            assert_eq!(s.generator(), ON, "{profile:?} {cause:?}: whole");
+        }
+    }
+}
+
+/// While the timer runs the craft does not mend its generator: not at all in a nebula and under a stock cloak, one step
+/// for every pulse of a transfer, and all the time under a Fleet Operations cloak, whose timer is over at that moment.
+/// A yard or a repair ship finds every timer running.
+#[test]
+fn the_generator_mends_only_while_its_timer_does_not_run() {
+    let ticks = 3 * TICK_HZ;
+    for profile in FAMILY {
+        for cause in recording(profile) {
+            let mut s = scene(profile, 2, cause, 40);
+            assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Shields, Fixed::from_int(50)));
+            assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Sensors, Fixed::from_int(50)));
+            run(&mut s.sim, ticks);
+            let sensors = s.sim.subsystem_state(s.craft, Subsystem::Sensors).unwrap().1;
+            let step = (Fixed::from_int(50) - sensors) / Fixed::from_int(ticks as i32);
+            assert!(step > Fixed::ZERO, "{profile:?} {cause:?}: the other systems mend");
+            let mended = ((Fixed::from_int(50) - s.damage()) / step + Fixed::from_f64(0.5)).to_f32() as u32;
+            let expected = match cause {
+                Nebula | StockCloak => 0,
+                Sending | Receiving => 3,
+                _ => ticks,
+            };
+            assert_eq!(mended, expected, "{profile:?} {cause:?}");
+            assert_eq!(s.repaired_from_outside(), Fixed::ZERO, "{profile:?} {cause:?}: no help from outside");
+            s.end(cause);
+            run(&mut s.sim, if cause == FleetCloak { 2 } else { TICK_HZ + 1 });
+            assert!(s.repaired_from_outside() > Fixed::ZERO, "{profile:?} {cause:?}: over");
+        }
     }
 }

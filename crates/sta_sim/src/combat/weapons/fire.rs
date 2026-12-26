@@ -28,7 +28,7 @@ impl Weapons {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let (subsystems, attrs) = (Subsystems::default(), crate::attrs::Attrs::default());
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &subsystems, &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), super::targeting::Derelicts::of(&subsystems, &attrs, &[], &[]), false, None);
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &Default::default(), &subsystems, &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), super::targeting::Derelicts::of(&subsystems, &attrs, &[], &[]), false, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -41,6 +41,7 @@ impl Weapons {
         factions: &[(PlayerId, String)],
         perception: &Table<PlayerId>,
         specials: &mut Specials,
+        shields: &crate::nebula::NebulaShields,
         subsystems: &Subsystems,
         rng: &mut Rng,
         switches: &crate::switches::SwitchTable,
@@ -244,7 +245,7 @@ impl Weapons {
                             continue;
                         }
                     };
-                    let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                    let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
                         // An object whose model names no node fires from its centre.
@@ -383,7 +384,7 @@ impl Weapons {
                     // regeneration; for the area launchers inferred). They ask for no target and search around it.
                     if super::effect_objects::worth_firing(w) {
                         // Its search asks the weapon's own range, the aura's factor included (read from the executable, static).
-                        self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                        self.fire_granted_area(area, w.range * range_factor, &Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                             damage_factor, enhancer, chant: specials.a2_chant(db, u.id, tick) },
                             affordable, progress, &planets, specials, rng, events, &mut impact_rules);
                     }
@@ -500,7 +501,7 @@ impl Weapons {
                     alerts.set_aim(u.id, t.id);
                 }
                 let chant = specials.a2_chant(db, u.id, tick);
-                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
+                let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
@@ -544,6 +545,7 @@ pub(super) struct Launch<'a> {
     pub db: &'a ContentDb,
     pub units: &'a Entities,
     pub teams: crate::relations::Diplomacy<'a>,
+    pub shields: &'a crate::nebula::NebulaShields,
     pub subsystems: &'a Subsystems,
     pub upgrades: &'a ShipUpgrades,
     pub u: &'a Entity,
@@ -676,7 +678,7 @@ impl Weapons {
     {
         use super::damage::ImpactRule;
 
-        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
+        let &Launch { tick, db, units, teams, shields, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
         let upgraded_at_hit = ShotDamage::of(db.profile()) == ShotDamage::UpgradedAtHit;
         events.push(SimEvent::Fired {
             shooter: u.id,
@@ -724,7 +726,7 @@ impl Weapons {
                 let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     .then(|| muzzle.at(u));
                 let row = subsystems.get(t.id).unwrap_or_default();
-                let at = super::casualty::roll_at_fire(db, Some((specials, tick)), firing, t, victim, &row, rng);
+                let at = super::casualty::roll_at_fire(db, Some(crate::system_holds::SystemHolds { specials, shields, now: tick }), firing, t, victim, &row, rng);
                 (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
             });
         let aim = rolled.map(|(at, _)| at);

@@ -129,10 +129,11 @@ fn the_timer_keeps_its_remainder_and_a_long_frame_raises_one_spark() {
 
 #[test]
 fn a_damaged_system_sparks_unless_switched_or_held_off_and_a_destroyed_one_does() {
-    assert!(repairing(&system(true, 40).unwrap()), "damaged");
-    assert!(!repairing(&system(true, 100).unwrap()), "whole");
-    assert!(!repairing(&system(false, 40).unwrap()), "damaged and switched off or held off");
-    assert!(repairing(&system(false, 0).unwrap()), "destroyed: its crew repairs it");
+    assert!(repairing(&system(true, 40).unwrap(), false), "damaged");
+    assert!(!repairing(&system(true, 100).unwrap(), false), "whole");
+    assert!(!repairing(&system(false, 40).unwrap(), true), "damaged and switched off or disabled for a time");
+    assert!(repairing(&system(false, 0).unwrap(), false), "destroyed: its crew repairs it");
+    assert!(repairing(&system(false, 40).unwrap(), false), "off only until it is whole");
 }
 
 #[test]
@@ -170,6 +171,11 @@ fn the_key_sets_the_rate_and_whole_off_derelict_or_nodeless_systems_draw_none() 
         [None, None, None, system(true, 40), None],
     ] {
         let mut s = scene(true, systems, None);
+        // The engines' switch, where they are off.
+        s.view.attrs.held_systems = vec![(EntityId(1), 1)];
+        if systems[0].is_some_and(|s| !s.enabled) {
+            s.systems(systems);
+        }
         assert!(s.run(2 * HZ).is_empty(), "{systems:?}");
     }
     // A derelict crew repairs nothing.

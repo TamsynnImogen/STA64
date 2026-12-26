@@ -570,7 +570,7 @@ fn script(edit: Edit) -> Command {
 fn lose_crew_to_a_hit(sim: &mut Sim, target: EntityId) {
     let unit = sim.units.get_mut(target).unwrap();
     let crew = unit.crew.expect("the frigate has a crew")[1];
-    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
+    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, holds: None };
     assert!(crate::combat::casualty::kill_crew(unit, &mut ctx, crew));
     sim.end_attacks_on_lost_crews();
 }

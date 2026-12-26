@@ -360,6 +360,24 @@ fn a_system_the_class_gives_no_hit_points_starts_offline_and_an_enable_call_leav
     }
 }
 
+/// The permanent flag says disabled whatever else is true of the system, and nobody mends it: a yard does not wait.
+#[test]
+fn a_permanently_disabled_system_reads_as_disabled_and_needs_no_repair() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship) = sim_absent(profile);
+        let damage = sta_core::Fixed::ONE.to_bits();
+        assert!(sim.system_needs_repair(ship, 1, damage) && !sim.system_needs_repair(ship, 1, 0), "{profile:?}");
+        sim.craft_systems.edit(ship, |r| r.permanent |= 1 << 1);
+        assert_eq!(sim.held_system_rows(), vec![(ship, 1 << 1)], "{profile:?}: still on");
+        sim.subsystems.edit(ship, |r| {
+            r.damage[1] = damage;
+            r.set_destroyed(1, true);
+        });
+        assert_eq!(sim.held_system_rows(), vec![(ship, 1 << 1)], "{profile:?}: destroyed");
+        assert!(!sim.system_needs_repair(ship, 1, damage), "{profile:?}");
+    }
+}
+
 /// `<System>Disabled` asks for a switch or a timed effect. A system the class never had is off, not disabled, until a
 /// script disables it.
 #[test]
@@ -435,7 +453,7 @@ fn recrewing_a_derelict_leaves_a_system_with_no_hit_points_offline() {
     let mut t = sim.units.get(ship).unwrap().clone();
     let mut ctx = crate::combat::casualty::Ctx {
         upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng,
-        switches: &sim.switches, colonies: &mut sim.colonies, timed: None,
+        switches: &sim.switches, colonies: &mut sim.colonies, holds: None,
     };
     crate::combat::casualty::clear_derelict(&mut t, &def, &mut ctx);
     *sim.units.get_mut(ship).unwrap() = t;
