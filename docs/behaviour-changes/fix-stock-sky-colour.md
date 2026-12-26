@@ -1,4 +1,4 @@
-# PR #0: Display of dark backgrounds
+# PR #2883: Display of dark backgrounds
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
