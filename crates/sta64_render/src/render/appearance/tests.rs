@@ -197,7 +197,6 @@ fn app(install: &Install, first: WorldView) -> (App, [Entity; 2], [Vec<Entity>; 
             .spawn((
                 SimEntity(EntityId(id)),
                 ModelInstance::new(ContentKey::NONE, model.clone(), 1.0, &def),
-                HullShare(1.0),
                 TeamColour(Color::WHITE),
             ))
             .id();
@@ -784,4 +783,22 @@ fn appearance_keeps_construction_decor_hidden_until_complete() {
         app.world().get::<Visibility>(nodes[0][3]),
         Some(&Visibility::Inherited)
     );
+}
+
+/// This pass writes every node of the units it styles: a node a derelict hides stays hidden, and a crew part shows
+/// only with its step.
+#[test]
+fn appearance_keeps_the_lights_of_a_derelict_and_its_crew_parts_as_its_crew_has_them() {
+    use super::super::units::{CrewState, StateNode};
+    let install = Install::new();
+    let (mut app, roots, nodes, _) = app(&install, view(0, 1, None));
+    app.world_mut().entity_mut(nodes[0][3]).insert(StateNode::Lights);
+    app.world_mut().entity_mut(nodes[0][2]).insert(StateNode::CrewPart(4));
+    for (share, lights, part) in [(1.0, true, false), (0.0, false, true), (0.2, true, false)] {
+        app.world_mut().entity_mut(roots[0]).insert(CrewState { share, derelict: share == 0.0, ..CrewState::default() });
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(view(0, 1, None)));
+        app.update();
+        let shown = |n: usize| app.world().get::<Visibility>(nodes[0][n]) != Some(&Visibility::Hidden);
+        assert_eq!((shown(3), shown(2)), (lights, part), "crew share {share}");
+    }
 }

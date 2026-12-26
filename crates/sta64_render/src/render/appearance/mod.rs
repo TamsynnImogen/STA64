@@ -7,9 +7,9 @@ mod selection;
 pub mod subsystems;
 
 use super::{
-    model_scene::{NativeNode, TeamPart},
+    model_scene::TeamPart,
     textures::LoaderParams,
-    units::{HullShare, TeamColour},
+    units::{CrewState, StateNode, SystemsOff, TeamColour, state_nodes},
 };
 use crate::app::GameSet;
 use crate::sim_link::{SimEntity, SimLink};
@@ -132,8 +132,8 @@ fn sync(
     link: Res<SimLink>,
     mounted: Res<Mounted>,
     content: Option<Res<crate::sim_link::ContentRes>>,
-    roots: Query<(Entity, &SimEntity, &ModelInstance, &HullShare, &TeamColour)>,
-    mut nodes: Query<(Entity, &ModelNode, &Name, &mut Visibility, Has<NativeNode>)>,
+    roots: Query<(Entity, &SimEntity, &ModelInstance, &TeamColour, Option<&CrewState>)>,
+    mut nodes: Query<(Entity, &ModelNode, &Name, &mut Visibility, Option<&StateNode>)>,
     mut parts: Query<
         (
             Entity,
@@ -169,7 +169,6 @@ fn sync(
         state.clear();
     }
     let catalogue = catalogue.as_ref().expect("loaded");
-    let crew_by_hull = content.as_ref().is_some_and(|c| super::units::crew_by_hull(c.0.profile()));
     let live: EntityHashSet = roots.iter().map(|r| r.0).collect();
     state.retain(|root, _| live.contains(root));
     // Only the nodes and parts of a model instance are looked up below: the scenery's (nebulae,
@@ -192,7 +191,7 @@ fn sync(
     let officer_quarters: HashMap<_, _> = link.production().iter()
         .filter_map(|row| row.officer_upgrades.map(|upgrades| (row.builder, upgrades.completed)))
         .collect();
-    for (root, sim, instance, share, team) in &roots {
+    for (root, sim, instance, team, crew) in &roots {
         let Some(unit) = view.unit(sim.0) else {
             continue;
         };
@@ -220,7 +219,7 @@ fn sync(
             suffix.map(str::to_owned),
             rgba,
         );
-        let off = super::units::systems_off_bits(&view.appearance, sim.0);
+        let off = SystemsOff(super::units::systems_off_bits(&view.appearance, sim.0));
         let state = state.entry(root).or_default();
         let material_changed = state.signature.as_ref() != Some(&signature);
         state.signature = Some(signature);
@@ -289,14 +288,13 @@ fn sync(
             state.selected[i] = plan.selected;
         }
         for entity in node_ids {
-            let Ok((_, node, name, mut visibility, native)) = nodes.get_mut(*entity) else {
+            let Ok((_, node, name, mut visibility, state_node)) = nodes.get_mut(*entity) else {
                 continue;
             };
             let construction_hidden = construction_decor.contains(*entity)
                 && unit.progress.is_some_and(|p| p < sta_core::Fixed::ONE);
             let ordinary = !construction_hidden
-                && (native
-                    || super::units::damage_node_shown(name, share.0, off, crew_by_hull).unwrap_or(true));
+                && state_nodes::shown(state_node, Some(&off), crew);
             let faction = !catalogue.is_faction_node(name)
                 || faction_name.is_some_and(|f| f.eq_ignore_ascii_case(name));
             let quarters = officer_quarters.is_none_or(|completed| {

@@ -208,6 +208,47 @@ impl Model {
             .collect()
     }
 
+    /// The `crew` node: the parts under it show one by one as the craft loses crew.
+    pub fn crew_node(&self) -> Option<usize> {
+        if self.format == SourceFormat::Gltf { return None; }
+        self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case("crew"))
+    }
+
+    /// Every node under [`Self::crew_node`], in the order the Armada II family shows them: of nodes side by side the
+    /// last in the file first, then what hangs below them. So a flat list counts from its end and a chain from its
+    /// top (both measured in Fleet Operations 4; lists that also have something below their parts follow from how
+    /// the engine links and walks its nodes, read from the Armada II executable, static).
+    pub fn crew_parts(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        // Lists still to walk, the next one last. Each node of a malformed file is visited once.
+        let mut lists: Vec<&[usize]> = self.crew_node().map(|n| self.nodes[n].children.as_slice()).into_iter().collect();
+        while let Some(list) = lists.pop() {
+            if out.len() + list.len() > self.nodes.len() { break; }
+            out.extend(list.iter().rev());
+            lists.extend(list.iter().rev().map(|&n| self.nodes[n].children.as_slice()).filter(|below| !below.is_empty()));
+        }
+        out
+    }
+
+    /// Every node under [`Self::crew_node`] with how deep below it the node hangs, from 1.
+    pub fn crew_depths(&self) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut row: Vec<usize> = self.crew_node().into_iter().collect();
+        for depth in 1..self.nodes.len() {
+            row = row.iter().flat_map(|&n| self.nodes[n].children.iter().copied()).collect();
+            if row.is_empty() { break; }
+            out.extend(row.iter().map(|&n| (n, depth)));
+        }
+        out
+    }
+
+    /// The node of the craft's running lights, hidden with all below it on a derelict: `lights`, or `light` in a file
+    /// without one. Not among the [`Self::state_nodes`]: a healthy craft shows it, as do its pictures and its build-up.
+    pub fn lights_node(&self) -> Option<usize> {
+        if self.format == SourceFormat::Gltf { return None; }
+        ["lights", "light"].iter().find_map(|want| self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(want)))
+    }
+
     /// The `damage` node. What hangs directly under it is always drawn on a craft, whatever its
     /// hull and systems (measured in Armada II, Fleet Operations 4 and Roots); only the
     /// [`Self::state_nodes`] and the `borg` node inside it have a switch of their own.
@@ -424,6 +465,36 @@ mod tests {
         let model = Model::from_sod(&sod);
         let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
         assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
+    }
+
+    /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and
+    /// what hangs below parts side by side after all of them, that of the first in the file first.
+    #[test]
+    fn crew_parts_count_from_the_last_of_a_list_and_down_a_chain() {
+        let model = |nodes: &[(&str, Option<usize>)]| {
+            let mut out: Vec<Node> = nodes
+                .iter()
+                .map(|&(name, parent)| Node { name: name.into(), parent, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Null })
+                .collect();
+            for (i, &(_, parent)) in nodes.iter().enumerate() {
+                if let Some(p) = parent {
+                    out[p].children.push(i);
+                }
+            }
+            Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes: out, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None }
+        };
+        let names = |m: &Model, parts: Vec<usize>| parts.into_iter().map(|n| m.nodes[n].name.clone()).collect::<Vec<_>>().join(" ");
+        let flat = model(&[("Crew", None), ("a", Some(0)), ("b", Some(0)), ("c", Some(0))]);
+        assert_eq!(names(&flat, flat.crew_parts()), "c b a");
+        assert_eq!(flat.crew_depths(), [(1, 1), (2, 1), (3, 1)]);
+        let chain = model(&[("crew", None), ("a", Some(0)), ("b", Some(1)), ("c", Some(2))]);
+        assert_eq!(names(&chain, chain.crew_parts()), "a b c");
+        assert_eq!(chain.crew_depths(), [(1, 1), (2, 2), (3, 3)]);
+        let mixed = model(&[("crew", None), ("a", Some(0)), ("a1", Some(1)), ("a2", Some(1)), ("a11", Some(2)), ("b", Some(0)), ("b1", Some(5)), ("other", None)]);
+        assert_eq!(names(&mixed, mixed.crew_parts()), "b a a2 a1 a11 b1");
+        assert!(model(&[("root", None)]).crew_parts().is_empty());
+        let gltf = Model { format: SourceFormat::Gltf, ..flat };
+        assert_eq!((gltf.crew_node(), gltf.lights_node()), (None, None));
     }
 
     fn glow_model(format: SourceFormat, flags: u32, lit: &[bool]) -> (Model, Mesh) {
