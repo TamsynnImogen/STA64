@@ -322,13 +322,12 @@ pub fn run(mut cfg: LaunchConfig) {
                 let maps = map::browser(&vfs, Some(launch.map_name.as_str()), browser.mount_summary.clone());
                 println!("{} maps visible", maps.maps.len());
                 let rts = sta_content::layered::cfg_h(&vfs, "RTS_CFG.h");
-                app.insert_resource(map::MapSeat(None))
-                    .insert_resource(catalogue)
+                launch.install(&mut app);
+                app.insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
                     .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
                     .insert_resource(crate::shared::mounted::Mounted(vfs))
-                    .insert_resource(maps)
-                    .insert_resource(launch);
+                    .insert_resource(maps);
             }
             Some(Err(e)) => {
                 eprintln!("--scene: {e}");
