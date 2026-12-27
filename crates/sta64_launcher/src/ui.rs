@@ -8,6 +8,8 @@ const WHITE: Color32 = Color32::from_rgb(241, 246, 255);
 const SOFT: Color32 = Color32::from_rgb(165, 181, 216);
 const ICE_BLUE: Color32 = Color32::from_rgb(118, 191, 255);
 const LAVENDER: Color32 = Color32::from_rgb(177, 174, 255);
+const GOLD: Color32 = Color32::from_rgb(255, 202, 105);
+const AMBER: Color32 = Color32::from_rgb(255, 155, 74);
 const BORDER: Color32 = Color32::from_rgb(46, 60, 94);
 const DARK: Color32 = Color32::from_rgb(12, 19, 40);
 
@@ -50,6 +52,59 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
     );
 }
 
+// Draw inside row bounds so the scroll clip never cuts off the corners.
+fn brackets(p: &Painter, response: &Response, bounds: Rect, color: Color32, length: f32) {
+    let active = response.hovered() || response.has_focus() || response.is_pointer_button_down_on();
+    let t = p
+        .ctx()
+        .animate_bool_with_time(response.id.with("brackets"), active, 0.12);
+    if t <= 0. {
+        return;
+    }
+    let press = if response.is_pointer_button_down_on() {
+        1.5
+    } else {
+        0.
+    };
+    let frame = bounds.shrink(3. * t + press);
+    let stroke = Stroke::new(1.6, color.gamma_multiply(t));
+    for (corner, dx, dy) in [
+        (frame.left_top(), 1., 1.),
+        (frame.right_top(), -1., 1.),
+        (frame.left_bottom(), 1., -1.),
+        (frame.right_bottom(), -1., -1.),
+    ] {
+        p.add(Shape::line(
+            vec![
+                corner + vec2(dx * length, 0.),
+                corner,
+                corner + vec2(0., dy * length.min(10.)),
+            ],
+            stroke,
+        ));
+    }
+}
+
+fn expanded_rail(p: &Painter, card: Rect) {
+    let x = card.left() + 2.;
+    let y = card.top() + 2.;
+    let bottom = card.bottom() - 2.;
+    let rail = Stroke::new(4., AMBER);
+    p.vline(x, y + 5.0..=bottom - 5., rail);
+    for (edge, sign) in [(y, 1.), (bottom, -1.)] {
+        p.add(Shape::line(
+            vec![
+                pos2(x, edge + sign * 5.),
+                pos2(x + 2., edge + sign * 1.),
+                pos2(x + 5., edge),
+                pos2(x + 18., edge),
+            ],
+            rail,
+        ));
+        p.hline(x + 21.0..=x + 26., edge, Stroke::new(4., GOLD));
+    }
+}
+
 fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
     let response = ui
         .interact(area, ui.next_auto_id(), Sense::click())
@@ -57,26 +112,23 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
     ui.skip_ahead_auto_ids(1);
     let p = ui.painter();
     let hover = response.hovered() || response.has_focus();
-    let (fill, color) = match (primary, hover) {
-        (true, true) => (Color32::from_rgb(181, 220, 255), DARK),
-        (true, false) => (ICE_BLUE, DARK),
-        (false, true) => (BORDER, ICE_BLUE),
-        (false, false) => (Color32::from_rgba_unmultiplied(23, 34, 60, 208), WHITE),
+    let (fill, color, edge) = if primary {
+        (if hover { AMBER } else { GOLD }, DARK, GOLD)
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(23, 34, 60, 208),
+            if hover { GOLD } else { WHITE },
+            Color32::from_rgb(61, 81, 118),
+        )
     };
     p.rect(
         area,
         BUTTON_RADIUS,
         fill,
-        Stroke::new(
-            1.,
-            if hover || primary {
-                ICE_BLUE
-            } else {
-                Color32::from_rgb(61, 81, 118)
-            },
-        ),
+        Stroke::new(1., edge),
         StrokeKind::Inside,
     );
+    brackets(p, &response, area.expand(6.), GOLD, 7.);
     p.text(
         area.center(),
         Align2::CENTER_CENTER,
@@ -314,10 +366,7 @@ impl App {
                     Sense::hover()
                 },
             );
-            let hovered = count > 0 && response.hovered();
-            let edge = if hovered || response.has_focus() {
-                ICE_BLUE
-            } else if open {
+            let edge = if open {
                 Color32::from_rgb(74, 97, 150)
             } else {
                 BORDER
@@ -344,13 +393,13 @@ impl App {
                     sw: bottom,
                     se: bottom,
                 },
-                if hovered {
-                    Color32::from_rgba_unmultiplied(35, 54, 97, 185)
-                } else {
-                    Color32::from_rgba_unmultiplied(22, 36, 68, 157)
-                },
+                Color32::from_rgba_unmultiplied(22, 36, 68, 157),
             );
             p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
+            if open {
+                expanded_rail(&p, card);
+            }
+            brackets(&p, &response, card.shrink(4.), ICE_BLUE, 16.);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -363,13 +412,7 @@ impl App {
             if count > 0 {
                 let anchor = pos2(right - 190., center.y);
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
-                text(
-                    &p,
-                    anchor,
-                    &caption,
-                    14.,
-                    if open { LAVENDER } else { SOFT },
-                );
+                text(&p, anchor, &caption, 14., if open { GOLD } else { SOFT });
                 let chevron = anchor + vec2(64., 0.);
                 let dy = if open { 2.5 } else { -2.5 };
                 p.add(Shape::line(
@@ -378,7 +421,7 @@ impl App {
                         chevron - vec2(0., dy),
                         chevron + vec2(5., dy),
                     ],
-                    Stroke::new(1.6, SOFT),
+                    Stroke::new(1.6, if open { GOLD } else { SOFT }),
                 ));
                 if response.clicked() {
                     if open {
@@ -448,13 +491,19 @@ impl App {
                         }
                     }
                     let row = Rect::from_min_max(pos2(start.x, top), pos2(right - 100., top + 46.));
-                    ui.interact(row, ui.id().with((&game.path, i)), Sense::hover())
-                        .on_hover_text(format!(
-                            "{}  {}\n{}",
-                            m.name,
-                            m.version.as_deref().unwrap_or_default(),
-                            m.folder
-                        ));
+                    let mod_response =
+                        ui.interact(row, ui.id().with((&game.path, i)), Sense::hover());
+                    let frame = Rect::from_min_max(
+                        pos2(start.x - 26., top + 2.),
+                        pos2(r.right() - 4., top + 44.),
+                    );
+                    brackets(&p, &mod_response, frame, LAVENDER, 10.);
+                    mod_response.on_hover_text(format!(
+                        "{}  {}\n{}",
+                        m.name,
+                        m.version.as_deref().unwrap_or_default(),
+                        m.folder
+                    ));
                     if control(ui, play(mid, 29.), "▶   Play", false).clicked() {
                         launch = Some(Some(i));
                     }
