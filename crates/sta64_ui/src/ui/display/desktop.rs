@@ -15,13 +15,55 @@ use crate::shared::settings::Settings;
 use super::DisplayOptions;
 use display::DisplayRequest;
 
+#[derive(Clone, Copy)]
+struct WindowedPlacement {
+    origin: [i32; 2],
+    bounds: [u32; 2],
+    client: [u32; 2],
+}
+
+impl WindowedPlacement {
+    fn fit(self, native: &winit::window::Window) -> ([i32; 2], [u32; 2]) {
+        let inner = native.inner_size();
+        let outer = native.outer_size();
+        let trim = [
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ];
+        display::placement(self.origin, self.bounds, self.client, trim)
+    }
+}
+
+struct Pending {
+    choice: DisplayRequest,
+    target: Entity,
+    since: Instant,
+    x11_placement: Option<WindowedPlacement>,
+}
+
+impl Pending {
+    fn retry_placement(
+        &mut self,
+        now: Instant,
+        connected: bool,
+        on_target: bool,
+    ) -> Option<WindowedPlacement> {
+        if !connected || on_target || now.duration_since(self.since) < Duration::from_millis(500) {
+            return None;
+        }
+        let placement = self.x11_placement.take()?;
+        self.since = now;
+        Some(placement)
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Desktop {
     entities: Vec<Entity>,
     wayland: bool,
     window: Option<Entity>,
     active: Option<Entity>,
-    pending: Option<(DisplayRequest, Entity, Instant)>,
+    pending: Option<Pending>,
     last_poll: Option<Instant>,
     last_probe: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
@@ -175,7 +217,19 @@ fn apply_native(
             .as_ref()
             .is_some_and(|h| Some(h) == current.as_ref())
     });
-    if let Some((choice, target, since)) = desktop.pending.clone() {
+    if let Some(pending) = desktop.pending.as_mut() {
+        let target = pending.target;
+        let connected = desktop.entities.contains(&target);
+        if let Some(placement) = pending.retry_placement(now, connected, actual == Some(target)) {
+            // An X11 manager can replace the pre-map position while decorating the window.
+            // Once it has settled, send one native request even if Bevy cached that position.
+            let (pos, size) = placement.fit(native);
+            native.set_outer_position(winit::dpi::PhysicalPosition::new(pos[0], pos[1]));
+            let _ = native.request_inner_size(winit::dpi::PhysicalSize::new(size[0], size[1]));
+            return;
+        }
+        let since = pending.since;
+        let choice = pending.choice.clone();
         let requested = if choice.fullscreen {
             choice.preference.exclusive.map_or(
                 display::WindowMode::Borderless,
@@ -321,6 +375,7 @@ fn apply_native(
     };
     let select = MonitorSelection::Entity(target);
     desktop.last_settings = Some(config);
+    let mut x11_placement = None;
     if fullscreen {
         if native.fullscreen().is_none() {
             let size = native.inner_size();
@@ -360,11 +415,6 @@ fn apply_native(
         }
         win.mode = WindowMode::Windowed;
         let inner = native.inner_size();
-        let outer = native.outer_size();
-        let trim = [
-            outer.width.saturating_sub(inner.width),
-            outer.height.saturating_sub(inner.height),
-        ];
         let size = settings
             .window_size
             .dimensions()
@@ -375,7 +425,12 @@ fn apply_native(
             .find_entity(target)
             .and_then(|h| super::platform::work_area(&h, desktop.wayland))
             .unwrap_or((output.id.origin, output.id.size));
-        let (pos, size) = display::placement(origin, bounds, size, trim);
+        let placement = WindowedPlacement {
+            origin,
+            bounds,
+            client: size,
+        };
+        let (pos, size) = placement.fit(native);
         // A legacy Automatic configuration leaves the initial window manager placement intact.
         if explicit.is_some()
             || lost
@@ -387,6 +442,12 @@ fn apply_native(
             win.set_maximized(false);
             if !desktop.wayland {
                 win.position = WindowPosition::At(IVec2::from_array(pos));
+                if matches!(
+                    native.display_handle().map(|h| h.as_raw()),
+                    Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
+                ) {
+                    x11_placement = Some(placement);
+                }
             }
             win.resolution.set_physical_resolution(size[0], size[1]);
         }
@@ -395,5 +456,59 @@ fn apply_native(
     options.notice = Some(
         "Some display and graphics settings may not update correctly until the game is restarted.",
     );
-    desktop.pending = Some((choice, target, now));
+    desktop.pending = Some(Pending {
+        choice,
+        target,
+        since: now,
+        x11_placement,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_x11_window_placement_retries_only_while_off_the_connected_target() {
+        let now = Instant::now();
+        let settled = now + Duration::from_secs(1);
+        let mut pending = Pending {
+            choice: DisplayRequest {
+                preference: DisplayPreference {
+                    monitor: MonitorId {
+                        device: None,
+                        name: "Virtual-1".into(),
+                        origin: [1280, 0],
+                        size: [1280, 900],
+                        ordinal: 1,
+                    },
+                    exclusive: None,
+                },
+                fullscreen: false,
+            },
+            target: Entity::PLACEHOLDER,
+            since: now,
+            x11_placement: Some(WindowedPlacement {
+                origin: [1280, 0],
+                bounds: [1280, 900],
+                client: [1024, 768],
+            }),
+        };
+        assert!(pending.retry_placement(now, true, false).is_none());
+        assert!(pending.retry_placement(settled, false, false).is_none());
+        assert!(pending.retry_placement(settled, true, true).is_none());
+        assert_eq!(
+            pending
+                .retry_placement(settled, true, false)
+                .unwrap()
+                .origin,
+            [1280, 0]
+        );
+        assert!(
+            pending
+                .retry_placement(settled + Duration::from_secs(1), true, false)
+                .is_none()
+        );
+        assert_eq!(pending.since, settled);
+    }
 }
