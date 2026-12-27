@@ -697,10 +697,9 @@ pub(crate) fn unit_def_as(
     });
     // A command-palette relay flag of the Armada II family; Armada I has no such key (read from the
     // executable, static).
-    d.attack_modes_off = !armada_one && r.flag("combat") == Some(false);
-    // The same bit gates four attack orders, and there an absent key is off (read from the
-    // executable, static); the palette patterns above stay on for an absent key (not changed here).
-    d.combat_orders_refused = profile.is_armada2() && !armada_one && r.flag("combat") != Some(true);
+    let combat_enabled = r.flag("combat");
+    d.combat_orders_refused = profile.is_armada2() && !armada_one && combat_enabled != Some(true);
+    d.attack_modes_off = d.combat_orders_refused || (!armada_one && combat_enabled == Some(false));
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -1839,6 +1838,29 @@ maxRotationSpeed = 0.5
             assert!(!read("classLabel = \"craft\"\ncombat = 1\n", profile), "{profile:?} set");
         }
         assert!(!read("classLabel = \"craft\"\n", Sta1Classic));
+    }
+
+    #[test]
+    fn attack_pattern_permission_uses_the_effective_combat_bit_for_each_profile() {
+        use crate::Profile::*;
+        let resolve = |child: &str, parent: &str| {
+            sta_odf::resolve("child.odf", &mut |path| match path {
+                "child.odf" => Some(format!("#include \"parent.odf\"\n{child}")),
+                "parent.odf" => Some(format!("classLabel = \"craft\"\n{parent}")),
+                _ => None,
+            }).unwrap()
+        };
+        for profile in crate::Profile::ALL {
+            let read = |child, parent, compat| {
+                unit_def_for_profile("probe", &resolve(child, parent), None, None, profile, compat, &mut Vec::new())
+                    .attack_modes_off
+            };
+            assert_eq!(read("", "", false), matches!(profile, Sta2Classic | Fo3 | FleetOps4 | Fo4), "{profile:?} absent");
+            assert_eq!(read("combat = 0", "", false), profile != Sta1Classic, "{profile:?} zero");
+            assert!(!read("", "combat = 1", false), "{profile:?} inherited");
+            assert_eq!(read("combat = 0", "combat = 1", false), profile != Sta1Classic, "{profile:?} override");
+            assert!(!read("combat = 0", "", true), "{profile:?} Armada I compatibility");
+        }
     }
 
     #[test]
