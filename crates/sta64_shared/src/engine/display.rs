@@ -18,6 +18,40 @@ pub struct Mode {
     pub millihertz: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMode {
+    Windowed,
+    Borderless,
+    Exclusive(Mode),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirmation {
+    Pending,
+    Applied,
+    Disconnected,
+    Rejected,
+}
+
+/// Native backends may acknowledge asynchronously or place a window elsewhere.
+pub fn confirm(
+    connected: bool,
+    on_target: bool,
+    request: WindowMode,
+    observed: WindowMode,
+    expired: bool,
+) -> Confirmation {
+    if !connected {
+        Confirmation::Disconnected
+    } else if on_target && request == observed {
+        Confirmation::Applied
+    } else if expired {
+        Confirmation::Rejected
+    } else {
+        Confirmation::Pending
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisplayPreference {
     pub monitor: MonitorId,
@@ -43,6 +77,7 @@ impl DisplayPreference {
 pub struct Output {
     pub id: MonitorId,
     pub primary: bool,
+    pub native_size: Option<[u32; 2]>,
     pub modes: Vec<Mode>,
 }
 
@@ -111,6 +146,7 @@ mod tests {
                 ordinal: 0,
             },
             primary,
+            native_size: None,
             modes: vec![],
         }
     }
@@ -135,6 +171,42 @@ mod tests {
         saved.size = [1280, 720];
         assert_eq!(locate(&[a], &saved), Some(0));
     }
+    #[test]
+    fn only_the_observed_output_resolution_and_refresh_confirm_exclusive_mode() {
+        use WindowMode::*;
+        let mode = Mode {
+            width: 1920,
+            height: 1080,
+            millihertz: 59940,
+        };
+        let asked = Exclusive(mode);
+        assert_eq!(
+            confirm(true, true, asked, asked, false),
+            Confirmation::Applied
+        );
+        assert_eq!(
+            confirm(true, false, asked, asked, false),
+            Confirmation::Pending
+        );
+        for observed in [
+            Windowed,
+            Borderless,
+            Exclusive(Mode {
+                millihertz: 60000,
+                ..mode
+            }),
+        ] {
+            assert_eq!(
+                confirm(true, true, asked, observed, true),
+                Confirmation::Rejected
+            );
+        }
+        assert_eq!(
+            confirm(false, false, asked, Windowed, false),
+            Confirmation::Disconnected
+        );
+    }
+
     #[test]
     fn placement_clamps_decorated_window_on_negative_output() {
         assert_eq!(

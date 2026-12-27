@@ -1,10 +1,16 @@
 //! Small additions to the monitor description where winit has no portable API.
 use winit::monitor::MonitorHandle;
 
+pub(super) struct Identity {
+    pub device: Option<String>,
+    pub label: String,
+    pub native_size: Option<[u32; 2]>,
+}
+
 type Area = ([i32; 2], [u32; 2]);
 
 #[cfg(target_os = "linux")]
-pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     let name = handle.name().unwrap_or_default();
     let connector = std::fs::read_dir("/sys/class/drm")
         .ok()
@@ -40,9 +46,24 @@ pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
             });
         let label =
             descriptor(252).map_or_else(|| name.clone(), |model| format!("{model} ({name})"));
-        return (device, label);
+        // EDID base block: the preferred detailed timing describes the native
+        // format if the preferred-timing flag and a pixel clock are present.
+        let t = &data[54..72];
+        let preferred = data[24] & 2 != 0 && (t[0] != 0 || t[1] != 0);
+        let width = u32::from(t[2]) + (u32::from(t[4] >> 4) << 8);
+        let height = u32::from(t[5]) + (u32::from(t[7] >> 4) << 8);
+        let native_size = (preferred && width != 0 && height != 0).then_some([width, height]);
+        return Identity {
+            device,
+            label,
+            native_size,
+        };
     }
-    (None, name)
+    Identity {
+        device: None,
+        label: name,
+        native_size: None,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -88,7 +109,7 @@ pub(super) fn work_area(handle: &MonitorHandle, wayland: bool) -> Option<Area> {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
     use winit::platform::windows::MonitorHandleExtWindows;
     let adapter = handle.native_id();
@@ -104,12 +125,17 @@ pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
         };
         let id = value(&device.DeviceID);
         let label = value(&device.DeviceString);
-        return (
-            Some(if id.is_empty() { adapter.clone() } else { id }),
-            if label.is_empty() { adapter } else { label },
-        );
+        return Identity {
+            device: (!id.is_empty()).then_some(id),
+            label: if label.is_empty() { adapter } else { label },
+            native_size: None,
+        };
     }
-    (Some(adapter.clone()), adapter)
+    Identity {
+        device: None,
+        label: adapter,
+        native_size: None,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -135,7 +161,7 @@ pub(super) fn work_area(handle: &MonitorHandle, _: bool) -> Option<Area> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     use core_foundation::{
         base::TCFType,
         string::CFString,
@@ -157,7 +183,11 @@ pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
             (!text.is_null()).then(|| CFString::wrap_under_create_rule(text).to_string())
         }
     };
-    (id, handle.name().unwrap_or_default())
+    Identity {
+        device: id,
+        label: handle.name().unwrap_or_default(),
+        native_size: None,
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -126,3 +126,17 @@ Nothing lets a player pick the interface language yet (it stays `english`; see
 [Strings](strings/)). The stock button art is looked up by file name in a way
 this handbook does not list; ask in the repository's issues if you need it.
 :::
+
+## Selecting a desktop display
+
+Open **Graphics → Display Monitor**, choose an output and mode, then press
+**Apply**. Exclusive fullscreen lists the resolutions and refresh rates of
+the selected output on backends that offer mode switching. Windowed mode
+centres and fits the window where the desktop permits. On Wayland, use the
+compositor to move a windowed game to the destination before applying.
+Borderless fullscreen can request the output directly.
+
+The player settings file records the monitor reported by the window backend.
+On a later launch the game tries that output, then the primary or first
+available display. The monitor setting belongs to the player and applies
+independently of which mod and HUD layout are loaded.
