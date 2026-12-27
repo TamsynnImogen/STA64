@@ -1,4 +1,7 @@
-use super::{Launcher, Result, library, releases, space::Space};
+use super::{
+    Launcher, Result, library, releases,
+    space::{Space, side_shade},
+};
 use eframe::egui::*;
 use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 
@@ -271,19 +274,52 @@ const FOOTER: Color32 = Color32::from_rgb(99, 72, 92);
 const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
 const SEGMENT_GAP: f32 = 5.;
 
-// Round the inside of each elbow without covering the starfield in the cutout.
-fn elbow(p: &Painter, corner: Pos2, direction: f32, color: Color32) {
+// Carry the vignette through the inside curves, then ease into the rail.
+// Horizontal strips keep the shade continuous across the entire joint.
+fn rail_backdrop(body: Rect, pixel: f32) -> Mesh {
     let mut mesh = Mesh::default();
-    mesh.colored_vertex(corner, color);
-    for i in 0..=10 {
-        let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 10.;
-        let offset = vec2(1. - angle.cos(), direction * (1. - angle.sin()));
-        mesh.colored_vertex(corner + offset * 13., color);
-        if i > 0 {
-            mesh.add_triangle(0, i, i + 1);
+    let radius = 13.;
+    let blend = (body.height() * 0.5).min(36.);
+    for (edge, direction, bar) in [(body.top(), 1., PEACH), (body.bottom(), -1., FOOTER)] {
+        let start = mesh.vertices.len() as u32;
+        for i in 0..=24 {
+            let (depth, width) = if i <= 16 {
+                let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 16.;
+                (
+                    radius * (1. - angle.cos()),
+                    TRACK_WIDTH + radius * (1. - angle.sin()),
+                )
+            } else {
+                (lerp(radius..=blend, (i - 16) as f32 / 8.), TRACK_WIDTH)
+            };
+            let t = depth / blend;
+            let mix = t * t * (3. - 2. * t);
+            let y = edge + direction * depth;
+            // Center the antialias fringe on the curve and taper it to
+            // zero at the straight, pixel-aligned edge.
+            let fringe = (pixel * 0.5).min(width - TRACK_WIDTH);
+            for x in [0., width - fringe] {
+                let shade = side_shade(x / body.width());
+                let shaded = bar.lerp_to_gamma(Color32::BLACK, shade / 255.);
+                mesh.colored_vertex(pos2(body.left() + x, y), shaded.lerp_to_gamma(TRACK, mix));
+            }
+            mesh.colored_vertex(pos2(body.left() + width + fringe, y), Color32::TRANSPARENT);
+            if i > 0 {
+                for j in [start + 3 * i, start + 3 * i + 1] {
+                    mesh.add_triangle(j - 3, j - 2, j);
+                    mesh.add_triangle(j - 2, j + 1, j);
+                }
+            }
         }
     }
-    p.add(mesh);
+    mesh.add_colored_rect(
+        Rect::from_min_max(
+            body.min + vec2(0., blend),
+            body.left_bottom() + vec2(TRACK_WIDTH, -blend),
+        ),
+        TRACK,
+    );
+    mesh
 }
 
 fn rail_label(p: &Painter, area: Rect, align: Align2, label: &str, size: f32) {
@@ -543,20 +579,7 @@ impl App {
         let p = ui.painter();
         let glass = body.with_min_x(body.left() + TRACK_WIDTH);
         self.space.frosted_backdrop(p, glass);
-        p.rect_filled(
-            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, body.height())),
-            0,
-            TRACK,
-        );
-
-        let inset = vec2(TRACK_WIDTH, 0.);
-        elbow(p, body.left_top() + inset, 1., PEACH);
-        elbow(p, body.left_bottom() + inset, -1., FOOTER);
-        p.rect_filled(
-            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, LIST_PADDING)),
-            0,
-            PEACH,
-        );
+        p.add(rail_backdrop(body, 1. / p.pixels_per_point()));
 
         let add = Rect::from_min_max(top.right_top() - vec2(152., 0.), top.max);
         let refresh = add
@@ -1003,6 +1026,26 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_rail_joins_match_the_shaded_bars_and_straight_track() {
+        let body = Rect::from_min_size(Pos2::ZERO, vec2(884., 450.));
+        let mesh = rail_backdrop(body, 1.);
+        assert!(mesh.is_valid());
+        for (edge, bar) in [(body.left_top(), PEACH), (body.left_bottom(), FOOTER)] {
+            let at_edge = mesh.vertices.iter().find(|v| v.pos == edge).unwrap();
+            assert_eq!(
+                at_edge.color,
+                bar.lerp_to_gamma(Color32::BLACK, side_shade(0.) / 255.)
+            );
+        }
+        for v in &mesh.vertices {
+            if v.pos.y >= 36. && v.pos.y <= body.bottom() - 36. {
+                assert!(v.pos.x <= TRACK_WIDTH);
+                assert!(v.color == TRACK || v.color == Color32::TRANSPARENT);
+            }
+        }
+    }
 
     #[test]
     fn launch_target_follows_identity_across_reordering_and_collapse() {

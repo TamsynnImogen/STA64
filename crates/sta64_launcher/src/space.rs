@@ -169,6 +169,11 @@ fn planet(x: f32, y: f32, index: usize, tint: [f32; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
+// Shared by the bar texture and the rail where it meets the bars.
+pub fn side_shade(u: f32) -> f32 {
+    95. * (2. * u - 1.).abs().powi(10)
+}
+
 impl Space {
     pub fn new(ctx: &Context) -> Self {
         let palette = [
@@ -188,9 +193,9 @@ impl Space {
             vignette: load(
                 "LCARS edge shade",
                 pixels([256, 64], |x, y| {
-                    let side = (x / 127.5 - 1.).abs().powi(10);
+                    let side = side_shade(x / 255.);
                     let rim = (1. - y / 63.).powi(3);
-                    Color32::from_black_alpha((95. * side + 55. * rim) as u8)
+                    Color32::from_black_alpha((side + 55. * rim) as u8)
                 }),
             ),
             halo: load(
