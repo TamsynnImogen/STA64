@@ -491,7 +491,15 @@ fn group_record_round_trips_through_snapshot_and_continues_on_same_digests() {
     assert_eq!(loaded.digest(), sim.digest());
     assert_eq!(loaded.section_digests(), sim.section_digests());
     assert_eq!(loaded.snapshot(), bytes, "save, load, save");
-    assert_eq!(loaded.group_of(a), sim.group_of(a));
+    // The derived membership index must contain each live member and neither
+    // former member of the dissolved group, even when its id is next reused.
+    for id in [a, b] {
+        assert_eq!(loaded.group_of(id).unwrap().id, sim.group_of(id).unwrap().id);
+    }
+    for id in [c, d] {
+        assert!(sim.group_of(id).is_none());
+        assert!(loaded.group_of(id).is_none());
+    }
 
     // Create a new group after load to verify group id allocation stays identical.
     let new_group_cmd = [mv(2, &[c, d], v(1500, 3000), Some(MoveMode::Formation))];
