@@ -101,38 +101,73 @@ impl LibraryRail {
             ui.ctx().request_repaint();
         }
         let p = ui.painter();
-        let x = first.left() + 3.;
-        let top = origin.max(ui.clip_rect().top());
-        let bottom = panels
-            .last()
-            .unwrap()
-            .1
-            .bottom()
-            .min(ui.clip_rect().bottom());
-        if bottom - top < 16. {
-            return;
-        }
-        let track = Stroke::new(2., Color32::from_rgb(122, 98, 80));
-        p.vline(x, top + 6.0..=bottom - 6., track);
-        for (edge, sign) in [(top + 1., 1.), (bottom - 1., -1.)] {
-            p.add(Shape::line(
-                vec![
-                    pos2(x, edge + sign * 5.),
-                    pos2(x + 2., edge + sign),
-                    pos2(x + 5., edge),
-                    pos2(x + 12., edge),
-                ],
-                track,
-            ));
-        }
+        let x = first.left() + TRACK_WIDTH / 2.;
         let start = origin + self.current.x;
         let end = origin + self.current.y;
-        let bar = Rect::from_min_max(pos2(x - 2.5, start), pos2(x + 2.5, end));
+        let bar = Rect::from_min_max(
+            pos2(first.left(), start),
+            pos2(first.left() + TRACK_WIDTH, end),
+        );
         p.rect_filled(bar, 2, AMBER);
         for y in [start + 3., end - 3.] {
-            p.rect_filled(Rect::from_center_size(pos2(x, y), vec2(5., 6.)), 2, GOLD);
+            p.rect_filled(
+                Rect::from_center_size(pos2(x, y), vec2(TRACK_WIDTH, 6.)),
+                2,
+                GOLD,
+            );
         }
     }
+}
+
+const TRACK_WIDTH: f32 = 9.;
+const TRACK: Color32 = Color32::from_rgb(151, 110, 125);
+const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
+const SEGMENT_GAP: f32 = 5.;
+
+// Round the inside of each elbow without covering the starfield in the cutout.
+fn elbow(p: &Painter, corner: Pos2, direction: f32, color: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(corner, color);
+    for i in 0..=10 {
+        let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 10.;
+        let offset = vec2(1. - angle.cos(), direction * (1. - angle.sin()));
+        mesh.colored_vertex(corner + offset * 13., color);
+        if i > 0 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+    }
+    p.add(mesh);
+}
+
+fn rail_label(p: &Painter, area: Rect, align: Align2, label: &str, size: f32) {
+    // Give the embedded proportional face extra weight without bundling another font.
+    let galley = p.layout_no_wrap(label.into(), FontId::proportional(size), DARK);
+    let pos = align.align_size_within_rect(galley.size(), area).min;
+    p.galley(pos, galley.clone(), DARK);
+    p.galley(pos + vec2(1., 0.), galley, DARK);
+}
+
+fn rail_button(
+    ui: &mut Ui,
+    area: Rect,
+    label: &str,
+    color: Color32,
+    radius: CornerRadius,
+) -> Response {
+    let response = ui
+        .interact(area, ui.id().with(label), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let fill = if response.is_pointer_button_down_on() {
+        AMBER
+    } else if response.hovered() || response.has_focus() {
+        GOLD
+    } else {
+        color
+    };
+    ui.painter().rect_filled(area, radius, fill);
+    rail_label(ui.painter(), area, Align2::CENTER_CENTER, label, 15.);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    response
 }
 
 fn panel_progress(ctx: &Context, id: Id, open: bool) -> f32 {
@@ -296,7 +331,7 @@ impl App {
     }
 
     fn header(&mut self, ui: &mut Ui, current: Option<&str>) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 161.), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 89.), Sense::hover());
         logo(ui.painter(), r.min + vec2(0., 6.));
         let button = |right: f32, y: f32, w: f32| {
             Rect::from_min_size(pos2(r.right() - right - w, r.top() + y), vec2(w, 34.))
@@ -342,21 +377,88 @@ impl App {
         {
             self.picker = true;
         }
-        text(
-            ui.painter(),
-            r.min + vec2(0., 123.),
-            "Game library",
-            28.,
-            WHITE,
+    }
+
+    // Only the rows scroll. Both ends of the bracket stay in view.
+    fn library_frame(&mut self, ui: &mut Ui) -> Rect {
+        let frame = ui.available_rect_before_wrap();
+        let top = Rect::from_min_size(frame.min, vec2(frame.width(), 42.));
+        let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., 32.), frame.max);
+        let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
+        let p = ui.painter();
+        p.rect_filled(
+            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, body.height())),
+            0,
+            TRACK,
         );
-        if control(ui, button(126., 106., 40.), "⟳", false)
+
+        let inset = vec2(TRACK_WIDTH, 0.);
+        elbow(p, body.left_top() + inset, 1., PEACH);
+        elbow(p, body.left_bottom() + inset, -1., TRACK);
+        p.rect_filled(
+            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, 10.)),
+            0,
+            PEACH,
+        );
+
+        let add = Rect::from_min_max(top.right_top() - vec2(152., 0.), top.max);
+        let refresh = add
+            .translate(vec2(-116. - SEGMENT_GAP, 0.))
+            .with_max_x(add.left() - SEGMENT_GAP);
+        let title = top.with_max_x(refresh.left() - SEGMENT_GAP);
+        p.rect_filled(
+            title,
+            CornerRadius {
+                nw: 32,
+                ..Default::default()
+            },
+            PEACH,
+        );
+        rail_label(
+            p,
+            title.shrink2(vec2(27., 0.)),
+            Align2::LEFT_CENTER,
+            "GAME LIBRARY",
+            21.,
+        );
+
+        let cap = CornerRadius {
+            ne: 20,
+            se: 20,
+            ..Default::default()
+        };
+        let games = self.data.games.len();
+        let mods: usize = self.data.games.iter().map(|g| g.mods.len()).sum();
+        let counts = format!(
+            "{games} GAME{}  ·  {mods} MOD{}",
+            if games == 1 { "" } else { "S" },
+            if mods == 1 { "" } else { "S" }
+        );
+        let count_width = p
+            .layout_no_wrap(counts.clone(), FontId::proportional(14.), DARK)
+            .size()
+            .x
+            + 30.;
+        let totals = bottom.with_min_x(bottom.right() - count_width.max(add.width()));
+        p.rect_filled(
+            bottom.with_max_x(totals.left() - SEGMENT_GAP),
+            CornerRadius {
+                sw: 26,
+                ..Default::default()
+            },
+            TRACK,
+        );
+        p.rect_filled(totals, cap, PEACH);
+        rail_label(p, totals, Align2::CENTER_CENTER, &counts, 14.);
+
+        if rail_button(ui, refresh, "⟳  REFRESH", LAVENDER, CornerRadius::ZERO)
             .on_hover_text("Rescan folders")
             .clicked()
         {
             self.message.clear();
             self.refresh(ui.ctx());
         }
-        if control(ui, button(0., 106., 118.), "+  Add folder", false).clicked()
+        if rail_button(ui, add, "+  ADD FOLDER", ICE_BLUE, cap).clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .set_title("Select a game or library folder")
                 .pick_folder()
@@ -369,14 +471,18 @@ impl App {
                 Err(e) => self.message = e.to_string(),
             }
         }
+        body.shrink2(vec2(0., 10.))
     }
 
     fn library(&mut self, ui: &mut Ui, engine: Option<&std::path::Path>) {
         if self.data.games.is_empty() {
-            ui.label(if self.scanning {
-                "Scanning folders…"
-            } else {
-                "No games found. Add a folder to get started."
+            ui.horizontal(|ui| {
+                ui.add_space(19.);
+                ui.label(if self.scanning {
+                    "Scanning folders…"
+                } else {
+                    "No games found. Add a folder to get started."
+                });
             });
         }
         let mut panels = Vec::with_capacity(self.data.games.len());
@@ -576,10 +682,6 @@ impl App {
             }
         }
         self.rail.paint(ui, &panels, hovered);
-        let mods: usize = self.data.games.iter().map(|g| g.mods.len()).sum();
-        ui.label(
-            RichText::new(format!("{} games   ·   {mods} mods", self.data.games.len())).color(SOFT),
-        );
     }
     fn versions(&mut self, ctx: &Context, current: Option<&str>) {
         let frame = Frame::new()
@@ -712,9 +814,12 @@ impl eframe::App for App {
                 if !self.message.is_empty() {
                     ui.colored_label(ICE_BLUE, &self.message);
                 }
+                let body = self.library_frame(ui);
+                let mut list = ui.new_child(UiBuilder::new().max_rect(body));
+                list.set_clip_rect(ui.clip_rect().intersect(body));
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                    .show(&mut list, |ui| {
                         self.library(ui, engine.as_ref().map(|(_, path)| path.as_path()));
                     });
             });
