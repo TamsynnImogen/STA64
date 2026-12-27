@@ -52,39 +52,31 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
     );
 }
 
-// Keep the focus rail attached to the panel's moving bottom edge. Hover
-// animates its opacity and end caps independently of the panel height.
-fn rail(p: &Painter, response: &Response, area: Rect, expansion: f32, scale: f32) {
-    let active = response.hovered() || response.has_focus() || response.is_pointer_button_down_on();
-    let hover = p
-        .ctx()
-        .animate_bool_with_time(response.id.with("rail"), active, 0.12);
-    let t = hover.max(expansion);
-    if t <= 0. {
+// Only the panel height animates. Keep the rail solid throughout the reveal.
+fn rail(p: &Painter, response: &Response, area: Rect, persistent: bool, scale: f32) {
+    if !(persistent
+        || response.hovered()
+        || response.has_focus()
+        || response.is_pointer_button_down_on())
+    {
         return;
     }
-    let press = if response.is_pointer_button_down_on() {
-        2.
-    } else {
-        0.
-    };
-    let x = area.left() + 2. * scale;
-    let inset = (2. + 8. * (1. - t) + press) * scale;
+    let inset = 2. * scale;
+    let x = area.left() + inset;
     let y = area.top() + inset;
     let bottom = area.bottom() - inset;
-    let stroke = Stroke::new(4. * scale, AMBER.gamma_multiply(t));
+    let stroke = Stroke::new(4. * scale, AMBER);
     p.vline(x, y + 5. * scale..=bottom - 5. * scale, stroke);
     for (edge, sign) in [(y, 1.), (bottom, -1.)] {
         let point = |dx: f32, dy: f32| pos2(x + dx * scale, edge + sign * dy * scale);
-        let end = 10. + 8. * t - press;
         p.add(Shape::line(
-            vec![point(0., 5.), point(2., 1.), point(5., 0.), point(end, 0.)],
+            vec![point(0., 5.), point(2., 1.), point(5., 0.), point(18., 0.)],
             stroke,
         ));
         p.hline(
-            x + (end + 3.) * scale..=x + (end + 8.) * scale,
+            x + 21. * scale..=x + 26. * scale,
             edge,
-            Stroke::new(4. * scale, GOLD.gamma_multiply(t)),
+            Stroke::new(4. * scale, GOLD),
         );
     }
 }
@@ -118,7 +110,7 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
         Stroke::new(1., edge),
         StrokeKind::Inside,
     );
-    rail(p, &response, area.expand(2.), 0., 0.55);
+    rail(p, &response, area.expand(2.), false, 0.55);
     p.text(
         area.center(),
         Align2::CENTER_CENTER,
@@ -389,7 +381,7 @@ impl App {
                 Color32::from_rgba_unmultiplied(22, 36, 68, 157),
             );
             p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
-            rail(&p, &response, r, progress, 1.);
+            rail(&p, &response, r, open || revealing, 1.);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -497,7 +489,7 @@ impl App {
                         pos2(start.x - 26., top + 2.),
                         pos2(r.right() - 4., top + 44.),
                     );
-                    rail(&p, &mod_response, frame, 0., 0.65);
+                    rail(&p, &mod_response, frame, false, 0.65);
                     mod_response.on_hover_text(format!(
                         "{}  {}\n{}",
                         m.name,
