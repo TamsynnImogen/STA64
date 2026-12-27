@@ -328,8 +328,13 @@ fn graphics_options_render_without_a_window() {
         (UVec2::new(1920, 1080), "16x9"),
         (UVec2::new(800, 600), "compact"),
         (UVec2::new(1920, 1080), "ingame"),
+        (UVec2::new(1024, 768), "1024"),
+        (UVec2::new(1280, 720), "720p"),
         (UVec2::new(1280, 960), "4x3"),
+        (UVec2::new(1920, 1200), "16x10"),
+        (UVec2::new(2560, 1440), "1440p"),
         (UVec2::new(3440, 1440), "ultrawide"),
+        (UVec2::new(3840, 2160), "uhd"),
     ] {
         capture(size, name, None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
     }
@@ -338,7 +343,7 @@ fn graphics_options_render_without_a_window() {
             .expect("graphics capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
     }
-    // Last: the in-game page at this size runs into Previous Menu (open), and the others are still checked.
+    // The smallest in-game panel has less space than the front-end page.
     capture(UVec2::new(800, 600), "ingame-compact", None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
 }
 
