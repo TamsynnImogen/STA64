@@ -1,0 +1,33 @@
+name: Mounted Armada side tests
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  game:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - name: Use the PR test profile
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Build the skirmish and lobby tests for installed-game verification
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        run: |
+          cargo test --locked --release -p sta64 --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/executables.jsonl"
+          exe=$(jq -r 'select(.target.name == "sta64" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/executables.jsonl")
+          test -x "$exe"
+          cp "$exe" sta64_tests
+          gzip -1 sta64_tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armada-side-tests
+          path: sta64_tests.gz
+          retention-days: 2
