@@ -59,6 +59,23 @@ pub struct DisplayPreference {
     pub exclusive: Option<Mode>,
 }
 
+/// One request for the window managed by the current options page.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DisplayRequest {
+    pub preference: DisplayPreference,
+    pub fullscreen: bool,
+}
+
+/// The options surface and the window adapter exchange only plain values.
+/// Only the adapter publishes available modes and the outcome of a request.
+#[derive(Default)]
+pub struct DisplayOptions {
+    pub outputs: Vec<Output>,
+    pub refresh: bool,
+    pub request: Option<DisplayRequest>,
+    pub notice: Option<&'static str>,
+}
+
 impl DisplayPreference {
     pub fn decode(value: &str) -> Option<Self> {
         let p: Self = serde_json::from_str(value).ok()?;

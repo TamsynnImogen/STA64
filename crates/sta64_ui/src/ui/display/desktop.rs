@@ -12,23 +12,16 @@ use winit::window::Fullscreen;
 
 use crate::shared::settings::Settings;
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Choice {
-    pub preference: DisplayPreference,
-    pub fullscreen: bool,
-}
+use super::DisplayOptions;
+use display::DisplayRequest;
 
 #[derive(Resource, Default)]
 pub(super) struct Desktop {
-    pub outputs: Vec<Output>,
     entities: Vec<Entity>,
-    pub wayland: bool,
-    pub refresh: bool,
-    pub request: Option<Choice>,
-    pub notice: Option<&'static str>,
+    wayland: bool,
     window: Option<Entity>,
     active: Option<Entity>,
-    pending: Option<(Choice, Entity, Instant)>,
+    pending: Option<(DisplayRequest, Entity, Instant)>,
     last_poll: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
     restore: Option<[u32; 2]>,
@@ -48,7 +41,7 @@ impl Desktop {
         handles: &WinitMonitors,
         monitors: &Query<(Entity, &Monitor)>,
         native: &winit::window::Window,
-    ) {
+    ) -> Vec<Output> {
         self.wayland = native
             .display_handle()
             .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)));
@@ -66,11 +59,15 @@ impl Desktop {
                 continue;
             }
             let pos = handle.position();
-            let mut modes: Vec<_> = handle
-                .video_modes()
-                .map(|v| mode(v.size().width, v.size().height, v.refresh_rate_millihertz()))
-                .filter(|m| m.millihertz > 0)
-                .collect();
+            let mut modes: Vec<_> = if self.wayland {
+                vec![]
+            } else {
+                handle
+                    .video_modes()
+                    .map(|v| mode(v.size().width, v.size().height, v.refresh_rate_millihertz()))
+                    .filter(|m| m.millihertz > 0)
+                    .collect()
+            };
             modes.sort_unstable();
             modes.dedup();
             let identity = super::platform::identity(&handle);
@@ -91,7 +88,9 @@ impl Desktop {
                 },
             ));
         }
-        (self.entities, self.outputs) = rows.into_iter().unzip();
+        let (entities, outputs) = rows.into_iter().unzip();
+        self.entities = entities;
+        outputs
     }
 }
 
@@ -103,6 +102,7 @@ pub(super) fn update(
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     settings: Option<ResMut<Settings>>,
     mut desktop: ResMut<Desktop>,
+    mut options: ResMut<DisplayOptions>,
 ) {
     let (Some(handles), Some(mut settings), Ok((entity, mut win))) =
         (handles, settings, windows.single_mut())
@@ -119,8 +119,8 @@ pub(super) fn update(
             &mut win,
             &mut settings,
             &mut desktop,
-            &handles,
-            &monitors,
+            &mut options,
+            (&handles, &monitors),
         );
     });
 }
@@ -131,24 +131,24 @@ fn apply_native(
     win: &mut Mut<Window>,
     settings: &mut ResMut<Settings>,
     desktop: &mut Desktop,
-    handles: &WinitMonitors,
-    monitors: &Query<(Entity, &Monitor)>,
+    options: &mut DisplayOptions,
+    (handles, monitors): (&WinitMonitors, &Query<(Entity, &Monitor)>),
 ) {
     let now = Instant::now();
     let fresh = desktop.window != Some(entity);
     let refresh = fresh
-        || desktop.refresh
-        || desktop.request.is_some()
+        || options.refresh
+        || options.request.is_some()
         || monitors.iter().count() != desktop.entities.len()
         || desktop
             .last_poll
             .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5));
     if refresh {
-        desktop.enumerate(handles, monitors, native);
-        desktop.refresh = false;
+        options.outputs = desktop.enumerate(handles, monitors, native);
+        options.refresh = false;
         desktop.last_poll = Some(now);
     }
-    if desktop.outputs.is_empty() {
+    if options.outputs.is_empty() {
         return;
     }
     if fresh {
@@ -159,7 +159,7 @@ fn apply_native(
     }
     if !refresh
         && desktop.pending.is_none()
-        && desktop.request.is_none()
+        && options.request.is_none()
         && desktop
             .active
             .is_some_and(|e| desktop.entities.contains(&e))
@@ -214,7 +214,7 @@ fn apply_native(
             desktop.active = None;
             desktop.last_settings = None;
         } else if confirmation == display::Confirmation::Rejected {
-            desktop.notice = Some("The window system did not confirm the requested display mode.");
+            options.notice = Some("The window system did not confirm the requested display mode.");
             warn!(
                 "Display change to {:?} was not confirmed",
                 choice.preference.monitor
@@ -230,7 +230,7 @@ fn apply_native(
                     _ => None,
                 };
                 settings.display = Some(DisplayPreference {
-                    monitor: desktop.outputs[index].id.clone(),
+                    monitor: options.outputs[index].id.clone(),
                     exclusive,
                 });
                 settings.fullscreen = observed != display::WindowMode::Windowed;
@@ -251,7 +251,7 @@ fn apply_native(
             return;
         }
     }
-    let explicit = desktop.request.take();
+    let explicit = options.request.take();
     let lost = desktop
         .active
         .is_some_and(|e| !desktop.entities.contains(&e));
@@ -267,35 +267,35 @@ fn apply_native(
         .as_ref()
         .map(|c| &c.preference)
         .or(settings.display.as_ref());
-    let matched = saved.and_then(|p| display::locate(&desktop.outputs, &p.monitor));
+    let matched = saved.and_then(|p| display::locate(&options.outputs, &p.monitor));
     if explicit.is_some() && matched.is_none() {
-        desktop.notice = Some("The selected monitor is no longer available.");
+        options.notice = Some("The selected monitor is no longer available.");
         return;
     }
     let index = matched
-        .or_else(|| display::preferred(&desktop.outputs, None))
+        .or_else(|| display::preferred(&options.outputs, None))
         .expect("nonempty outputs");
     if lost || saved.is_some() && matched.is_none() {
         warn!(
             "Saved or active monitor disconnected; selecting {:?}",
-            desktop.outputs[index].id
+            options.outputs[index].id
         );
     }
     let target = desktop.entities[index];
-    let output = desktop.outputs[index].clone();
+    let output = options.outputs[index].clone();
     let fullscreen = explicit
         .as_ref()
         .map_or(settings.fullscreen, |c| c.fullscreen);
     let mut exclusive = saved.and_then(|p| p.exclusive);
     if exclusive.is_some_and(|m| !output.modes.contains(&m) || desktop.wayland) {
         if explicit.is_some() {
-            desktop.notice = Some("The selected display mode is unavailable.");
+            options.notice = Some("The selected display mode is unavailable.");
             return;
         }
         warn!("Saved exclusive mode unavailable; using the desktop mode");
         exclusive = None;
     }
-    let choice = Choice {
+    let choice = DisplayRequest {
         preference: DisplayPreference {
             monitor: output.id.clone(),
             exclusive,
@@ -327,7 +327,7 @@ fn apply_native(
                 })
                 .copied()
             else {
-                desktop.notice = Some("The selected display mode is unavailable.");
+                options.notice = Some("The selected display mode is unavailable.");
                 return;
             };
             win.mode = WindowMode::Fullscreen(select, VideoModeSelection::Specific(video));
@@ -336,7 +336,7 @@ fn apply_native(
         }
     } else {
         if desktop.wayland && explicit.is_some() && actual != Some(target) {
-            desktop.notice = Some(
+            options.notice = Some(
                 "Move the window to the selected monitor using your compositor, then apply again.",
             );
             return;
@@ -375,7 +375,7 @@ fn apply_native(
         }
     }
     desktop.active = Some(target);
-    desktop.notice = Some(
+    options.notice = Some(
         "Some display and graphics settings may not update correctly until the game is restarted.",
     );
     desktop.pending = Some((choice, target, now));
