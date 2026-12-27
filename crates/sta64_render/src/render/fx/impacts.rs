@@ -700,6 +700,10 @@ impl ShieldHull {
         (self.centre, self.axes)
     }
 
+    pub(crate) fn from_geometry(shape: sta_content::def::ShieldGeometry) -> Self {
+        Self { centre: to_bevy(shape.centre.to_f32()), axes: Vec3::from(shape.axes.to_f32()) }
+    }
+
     pub(crate) fn from_model(model: &Model, (lo, hi): ([f32; 3], [f32; 3])) -> Option<Self> {
         let points = model.nodes.iter().enumerate().filter_map(|(i, node)| {
             let mesh = node.mesh()?;

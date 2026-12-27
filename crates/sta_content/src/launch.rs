@@ -96,9 +96,9 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     // Armada I's ordnance hits the ellipsoid; every Armada II family engine also collides by it
     // (byte-identical routines in Roots, read from the executable; assumed for the packed Fleet
     // Operations 3.x and Evolution engines).
-    let stock_shields = profile.is_original_game();
+    let mesh_shields = profile == Profile::Sta1Classic;
     let mut geometry = BTreeMap::new();
-    let mut classes: BTreeMap<(String, u32, u32), Fixed> = BTreeMap::new();
+    let mut classes = BTreeMap::new();
     let mut table: Option<a2fmt::spr::SpriteTable> = None;
     let mut warnings = Vec::new();
     for u in units {
@@ -111,8 +111,8 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
         }
         let (c, bounds, shield) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
             ModelSod::Sod(s) => {
-                let bounds = (repair_bounds || stock_shields).then(|| crate::repair_geometry::hull_bounds(&s)).flatten();
-                let shield = bounds.filter(|_| stock_shields).and_then(|b| {
+                let bounds = (repair_bounds || mesh_shields).then(|| crate::repair_geometry::hull_bounds(&s)).flatten();
+                let shield = bounds.filter(|_| mesh_shields).and_then(|b| {
                     Ellipsoid::fit(b.min.to_f32(), b.max.to_f32(), s.model_vertices())
                 });
                 (Some(bounding_circle(&s)), bounds.filter(|_| repair_bounds), shield)
@@ -143,31 +143,13 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             _ => {}
         }
         if profile.is_armada2() {
-            u.build_radius = build_radius(vfs, u, &mut classes, &mut table);
+            let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
+            (u.build_radius, u.shield_geometry) = *classes.entry((key.clone(), scale.to_bits(), pad.to_bits())).or_insert_with(|| {
+                crate::model_sphere::of_def(u, &mut |model| read_sod(vfs, model), &mut crate::model_sphere::Loaded { vfs, table: &mut table })
+            });
         }
     }
     warnings
-}
-
-/// The engine's class radius of `u` (Armada II family; read from the executables, static, the same routine
-/// in stock, Fleet Operations 3.x, Evolution and Roots): the model's class sphere radius ([`crate::model_sphere`], the largest
-/// shield-ellipsoid radius, sprite nodes included), which `classes` keeps per model, scale and
-/// `shieldPad`. Roots' `collisionRadius` sets only the object radius its AI-agent test reads, which
-/// the exit never reads, and the other engines read no size from it.
-fn build_radius(
-    vfs: &sta_vfs::Vfs,
-    u: &UnitDef,
-    classes: &mut BTreeMap<(String, u32, u32), Fixed>,
-    table: &mut Option<a2fmt::spr::SpriteTable>,
-) -> Fixed {
-    let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
-    let key = (u.model.trim().to_ascii_lowercase(), u.scale.to_f32().to_bits(), pad.to_bits());
-    if let Some(r) = classes.get(&key) {
-        return *r;
-    }
-    let r = crate::model_sphere::of_def(u, &mut |model| read_sod(vfs, model), &mut crate::model_sphere::Loaded { vfs, table });
-    classes.insert(key, r);
-    r
 }
 
 /// Node a producer launches from when `buildHardpoint` is absent in the Armada II family
