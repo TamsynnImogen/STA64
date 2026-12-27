@@ -3,6 +3,7 @@ use eframe::egui::*;
 
 pub struct Space {
     sky: TextureHandle,
+    elapsed: f64,
     planets: Vec<TextureHandle>,
 }
 
@@ -51,8 +52,12 @@ fn texture(
     ctx.load_texture(name, image, TextureOptions::LINEAR)
 }
 
+fn horizon(x: f32, y: f32) -> f32 {
+    (x - 1050.).hypot(y - 940.) - 850.
+}
+
 fn sky(x: f32, y: f32) -> Color32 {
-    let d = (x - 1050.).hypot(y - 940.) - 850.;
+    let d = horizon(x, y);
     let fade = ((400. - y) / 220.).clamp(0., 1.);
     let sun = (-((x - 760.) / 200.).powi(2)).exp();
     let glow = (-d.abs() / 46.).exp() * (0.4 + sun);
@@ -131,6 +136,7 @@ impl Space {
             [245., 193., 113.],
         ];
         Self {
+            elapsed: 0.,
             sky: texture(ctx, "sky", [1200, 400], sky),
             planets: palette
                 .into_iter()
@@ -147,7 +153,14 @@ impl Space {
             Color32::WHITE,
         );
     }
-    pub fn paint(&self, p: &Painter, bounds: Rect) {
+    pub fn paint(&mut self, p: &Painter, bounds: Rect) {
+        let (focused, dt) = p.ctx().input(|i| (i.focused, i.unstable_dt));
+        if focused {
+            // Avoid jumping forward on the first frame after a fullscreen game.
+            self.elapsed += f64::from(dt.min(0.1));
+            p.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+        }
         p.rect_filled(bounds, 0, Color32::from_rgb(6, 11, 23));
         let header = Rect::from_min_size(bounds.min, vec2(bounds.width(), 320.));
         p.image(
@@ -156,15 +169,48 @@ impl Space {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
-        self.planet(p, pos2(bounds.center().x - 25., bounds.top() + 57.), 2, 53.);
-        for i in 0..450 {
-            let x = (0.5 + noise(i as f32, 23.)) * bounds.width();
-            let y = 250. + (0.5 + noise(i as f32, 34.)) * bounds.height();
+        // Faint distant stars are baked into the nebula. Two closer layers
+        // move at different speeds, fading out at the planet's horizon.
+        for i in 0..650 {
+            let near = i % 4 == 0;
+            let x = drift(
+                0.5 + noise(i as f32, 23.),
+                bounds.width(),
+                self.elapsed,
+                near,
+            );
+            let y = (0.5 + noise(i as f32, 34.)) * bounds.height();
+            let visibility = if y < 320. {
+                let d = horizon(x * 1200. / bounds.width(), y * 1.25);
+                (d / 36.)
+                    .clamp(0., 1.)
+                    .max(((y - 220.) / 100.).clamp(0., 1.))
+            } else {
+                1.
+            };
+            let alpha = (55 + i % 97) as f32 * visibility;
             p.circle_filled(
                 bounds.min + vec2(x, y),
-                0.45 + (i % 5) as f32 * 0.13,
-                Color32::from_white_alpha(55 + (i % 97) as u8),
+                if near { 0.94 } else { 0.57 },
+                Color32::from_white_alpha(alpha as u8),
             );
         }
+    }
+}
+
+fn drift(seed: f32, width: f32, seconds: f64, near: bool) -> f32 {
+    let speed = if near { 1.6 } else { 0.55 };
+    (f64::from(seed * width) + seconds * speed).rem_euclid(f64::from(width.max(1.))) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stars_drift_at_different_depths_and_wrap() {
+        assert_eq!(drift(0.5, 100., 10., false), 55.5);
+        assert_eq!(drift(0.5, 100., 10., true), 66.);
+        assert_eq!(drift(0.5, 100., 50., true), 30.);
     }
 }
