@@ -193,6 +193,12 @@ fn micro_drain_score(combat: &Situation<'_>) -> Fixed {
 /// whatever its target. A shot that costs nothing beats every other special ([`score_ratio`]); one without
 /// damage, or one that gives energy, has no score.
 fn damage_per_energy(weapon: &WeaponDef) -> Option<Fixed> {
+    // Fleet Operations populates status_match for every parsed launcher, including its
+    // inherited button place. A nonpositive place denotes a placeholder (#2674).
+    let placement = &weapon.status_match;
+    if !placement.weapon_type.is_empty() && placement.button_slot <= 0 {
+        return None;
+    }
     if weapon.energy_cost < Fixed::ZERO {
         return None;
     }
