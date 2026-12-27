@@ -17,17 +17,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - name: Build the skirmish and lobby tests for installed-game verification
+      - name: Test desktop placement and build the windowed client
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
-          cargo test --locked --release -p sta64 --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/executables.jsonl"
-          exe=$(jq -r 'select(.target.name == "sta64" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/executables.jsonl")
-          test -x "$exe"
-          cp "$exe" sta64_tests
-          gzip -1 sta64_tests
+          cargo test --locked --release -p sta64_ui --lib pending_x11_window_placement_retries_only_while_off_the_connected_target
+          cargo build --locked --release -p sta64 --bin sta64
+          gzip -1 -c target/release/sta64 > sta64.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: armada-side-tests
-          path: sta64_tests.gz
+          name: placement-client
+          path: sta64.gz
           retention-days: 2
