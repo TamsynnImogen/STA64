@@ -173,3 +173,36 @@ cargo run -p sta_fpq --release --example fpq -- "$FO/Data/ODF.fpq" extract /tmp/
 python3 tools/data_inventory.py --game "A1=$A1" --game "A2=$A2" --game "FO=$FO/Data,/tmp/fpq"
 python3 tools/odf_data.py render    # then compare the key table with the one before
 ```
+
+## Fleet Operations and extension behaviours
+
+`python3 tools/extension_inventory.py` counts the feature rows by compatibility
+state. Pass `--json` to export the joined records, references, configuration
+grades and subsystem coverage. Each Fleet Operations row links its behavioural
+evidence and STA64 path. Rows also identify shared engine or mission-loader
+rules when their behaviour matters to an installed mod. The separate subsystem
+index covers the 29 areas identified in the versioned 4.0 research project.
+An area with no row is an open investigation. A map symbol alone does not
+establish a game feature. Runtime, sound, editor, startup and multiplayer
+behaviour still need independent comparisons where the linked evidence ends.
+[Hook research inventory](https://github.com/TamsynnImogen/FleetOps/tree/58f3c85fe923a459968a7902f6c12331981c5a66/systems)
+
+The configuration and asset records retain their existing A1, A2, FO3, FO4 and
+Roots grades. The behaviour table names Evolution explicitly when the evidence
+is for the Evolution hook. A mod with 4.0 assets running inside Roots counts
+as a Roots host. A distinct 4.0 executable needs independently attributable
+evidence. Native support appears where the record establishes it. An omitted
+profile has no grade for that row. A2FOExtensions is an optional set of
+capabilities layered on the selected profile. ODF keys, CFG keys, rendering
+format features and research leads have separate identities and do not add
+votes to the behaviour counts. [Profile rules](../behaviour-changes/fix-roots-host-profile.md)
+
+The extension export joins the 89 published source rows and the 92 guide
+rows by stable ID. It retains the earlier grade and its source path beside
+the guide grade. Seven entries describe native equivalents and seven describe
+obsolete host facilities. Both roll up to “Obsolete or unnecessary in STA64”,
+with their original distinctions preserved in the export. On published
+A2FOExtensions 7eaa2c7 all 48 module directories other than the shared refit
+helper have a source-matrix entry. A source path proves inventory coverage
+only. The field and chapter indices still contain open behavioural questions.
+[Extension tracker and source index](../A2FO_COMPATIBILITY.md)
