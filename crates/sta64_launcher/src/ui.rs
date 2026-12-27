@@ -119,6 +119,22 @@ impl LibraryRail {
     }
 }
 
+const GAME_HEIGHT: f32 = 68.;
+const MOD_HEIGHT: f32 = 46.;
+const TITLE_HEIGHT: f32 = 42.;
+const TOTALS_HEIGHT: f32 = 32.;
+const LIST_PADDING: f32 = 10.;
+
+// Size to the opening layout (first game expanded). Live expansion must not
+// move the footer. Reserve one row for an empty library or a scan in progress.
+fn library_height(window: f32, games: usize, first_mods: usize, gap: f32) -> f32 {
+    let rows = games.max(1) as f32 * GAME_HEIGHT
+        + games.saturating_sub(1) as f32 * gap
+        + first_mods as f32 * MOD_HEIGHT;
+    let height = TITLE_HEIGHT + TOTALS_HEIGHT + 2. * LIST_PADDING + rows;
+    height.min((window * 0.72).round())
+}
+
 const TRACK_WIDTH: f32 = 9.;
 const TRACK: Color32 = Color32::from_rgb(151, 110, 125);
 const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
@@ -380,10 +396,18 @@ impl App {
     }
 
     // Only the rows scroll. Both ends of the bracket stay in view.
-    fn library_frame(&mut self, ui: &mut Ui) -> Rect {
-        let frame = ui.available_rect_before_wrap();
-        let top = Rect::from_min_size(frame.min, vec2(frame.width(), 42.));
-        let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., 32.), frame.max);
+    fn library_frame(&mut self, ui: &mut Ui, window_height: f32) -> Rect {
+        let games = self.data.games.len();
+        let height = library_height(
+            window_height,
+            games,
+            self.data.games.first().map_or(0, |game| game.mods.len()),
+            ui.spacing().item_spacing.y,
+        );
+        let available = ui.available_rect_before_wrap();
+        let frame = available.with_max_y(available.bottom().min(available.top() + height));
+        let top = Rect::from_min_size(frame.min, vec2(frame.width(), TITLE_HEIGHT));
+        let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., TOTALS_HEIGHT), frame.max);
         let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
         let p = ui.painter();
         p.rect_filled(
@@ -396,7 +420,7 @@ impl App {
         elbow(p, body.left_top() + inset, 1., PEACH);
         elbow(p, body.left_bottom() + inset, -1., TRACK);
         p.rect_filled(
-            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, 10.)),
+            Rect::from_min_size(body.min, vec2(TRACK_WIDTH, LIST_PADDING)),
             0,
             PEACH,
         );
@@ -427,7 +451,6 @@ impl App {
             se: 20,
             ..Default::default()
         };
-        let games = self.data.games.len();
         let mods: usize = self.data.games.iter().map(|g| g.mods.len()).sum();
         let counts = format!(
             "{games} GAME{}  ·  {mods} MOD{}",
@@ -471,7 +494,7 @@ impl App {
                 Err(e) => self.message = e.to_string(),
             }
         }
-        body.shrink2(vec2(0., 10.))
+        body.shrink2(vec2(0., LIST_PADDING))
     }
 
     fn library(&mut self, ui: &mut Ui, engine: Option<&std::path::Path>) {
@@ -495,8 +518,7 @@ impl App {
             let open = count > 0 && self.expanded.contains(&game.path);
             let id = ui.id().with(&game.path);
             let progress = panel_progress(ui.ctx(), id, open);
-            let row_height = 68.;
-            let height = row_height + count as f32 * 46. * progress;
+            let height = GAME_HEIGHT + count as f32 * MOD_HEIGHT * progress;
             let (bounds, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
             panels.push((id, bounds));
@@ -506,9 +528,9 @@ impl App {
                 continue;
             }
             let p = ui.painter().clone();
-            let center = r.min + vec2(44., row_height / 2.);
+            let center = r.min + vec2(44., GAME_HEIGHT / 2.);
             let right = r.right() - 18.;
-            let card = Rect::from_min_size(r.min, vec2(r.width(), row_height));
+            let card = Rect::from_min_size(r.min, vec2(r.width(), GAME_HEIGHT));
             let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
             let response = ui.interact(hit, id, Sense::click());
             if ui.rect_contains_pointer(r) || response.has_focus() {
@@ -527,7 +549,7 @@ impl App {
                 }
                 ui.ctx().request_repaint();
             }
-            let revealing = r.height() > row_height;
+            let revealing = r.height() > GAME_HEIGHT;
             let edge = if revealing {
                 Color32::from_rgb(74, 97, 150)
             } else {
@@ -602,7 +624,7 @@ impl App {
                     if top >= r.bottom() {
                         break;
                     }
-                    let mid = top + 23.;
+                    let mid = top + MOD_HEIGHT / 2.;
                     p.hline(
                         if i == 0 { r.left() + 4. } else { start.x }..=if i == 0 {
                             r.right() - 1.
@@ -616,7 +638,7 @@ impl App {
                     p.line_segment([pos2(center.x, top), joint], line);
                     p.line_segment([joint, joint + vec2(23., 0.)], line);
                     if i + 1 < count {
-                        p.line_segment([joint, joint + vec2(0., 23.)], line);
+                        p.line_segment([joint, joint + vec2(0., MOD_HEIGHT / 2.)], line);
                     }
                     let origin = pos2(start.x, mid);
                     let icon = origin - vec2(2., 0.);
@@ -648,7 +670,10 @@ impl App {
                             text(&label, version_pos, v, 12., SOFT);
                         }
                     }
-                    let row = Rect::from_min_max(pos2(start.x, top), pos2(right - 100., top + 46.));
+                    let row = Rect::from_min_max(
+                        pos2(start.x, top),
+                        pos2(right - 100., top + MOD_HEIGHT),
+                    );
                     let mod_response =
                         ui.interact(row, ui.id().with((&game.path, i)), Sense::hover());
                     mod_response.on_hover_text(format!(
@@ -660,7 +685,7 @@ impl App {
                     if control(ui, play(mid, 29.), "▶   Play", false).clicked() && open {
                         launch = Some(Some(i));
                     }
-                    top += 46.;
+                    top += MOD_HEIGHT;
                 }
             }
             if let Some(selected) = launch {
@@ -814,7 +839,7 @@ impl eframe::App for App {
                 if !self.message.is_empty() {
                     ui.colored_label(ICE_BLUE, &self.message);
                 }
-                let body = self.library_frame(ui);
+                let body = self.library_frame(ui, bounds.height());
                 let mut list = ui.new_child(UiBuilder::new().max_rect(body));
                 list.set_clip_rect(ui.clip_rect().intersect(body));
                 ScrollArea::vertical()
@@ -832,6 +857,15 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_fits_short_lists_and_caps_overflow() {
+        assert_eq!(library_height(790., 0, 0, 9.), 162.);
+        assert_eq!(library_height(790., 1, 0, 9.), 162.);
+        assert_eq!(library_height(790., 3, 4, 9.), 500.);
+        assert_eq!(library_height(790., 8, 4, 9.), 569.);
+        assert_eq!(library_height(460., 3, 4, 9.), 331.);
+    }
 
     #[test]
     fn rail_tracks_both_edges_and_retargets_from_current_position() {
