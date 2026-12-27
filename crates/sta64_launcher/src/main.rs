@@ -74,16 +74,44 @@ impl Launcher {
     }
 }
 
-fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
+fn native_options(wayland: bool) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([940., 790.])
             .with_min_inner_size([660., 460.]),
         ..Default::default()
     };
+    // A fullscreen game can suppress Wayland frame callbacks indefinitely.
+    // Waiting for one in EGL swap_buffers also blocks compositor pings.
+    // egui already schedules redraws on demand.
+    if wayland {
+        options.glow_options.vsync = false;
+    }
+    options
+}
+
+fn main() -> eframe::Result {
+    let wayland = cfg!(target_os = "linux")
+        && (env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty())
+            || env::var_os("WAYLAND_SOCKET").is_some());
+    let options = native_options(wayland);
     eframe::run_native(
         "STA64 Launcher",
         options,
         Box::new(|cc| Ok(Box::new(ui::App::new(&cc.egui_ctx, Launcher::new()?)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_wayland_opts_out_of_blocking_frame_waits() {
+        assert!(!native_options(true).glow_options.vsync);
+        assert_eq!(
+            native_options(false).glow_options.vsync,
+            eframe::NativeOptions::default().glow_options.vsync
+        );
+    }
 }
