@@ -1,4 +1,4 @@
-# PR #TBD: Keep volley impacts separate and place explosions on the shield
+# PR #2926: Keep volley impacts separate and place explosions on the shield
 
 Evidence grade: read from the executable, static, for the shield crossing and direction (#2601). The client estimates the last flight segment from the available shot samples.
 
