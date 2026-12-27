@@ -171,7 +171,7 @@ fn paint(
                 id.name.clone()
             };
             let mut s = trf(
-                "Monitor {0} — {1} ({2}×{3})",
+                "Monitor {0} - {1} ({2} x {3})",
                 &[
                     &(i + 1).to_string(),
                     &name,
@@ -180,7 +180,7 @@ fn paint(
                 ],
             );
             if o.primary {
-                s.push_str(" — ");
+                s.push_str(" - ");
                 s.push_str(&tr("Primary"));
             }
             s
@@ -192,7 +192,7 @@ fn paint(
         for &m in &outputs[i].modes {
             modes.push((true, Some(m)));
             labels.push(trf(
-                "Exclusive fullscreen — {0}×{1} at {2} Hz",
+                "Exclusive fullscreen - {0} x {1} at {2} Hz",
                 &[
                     &m.width.to_string(),
                     &m.height.to_string(),
@@ -207,7 +207,7 @@ fn paint(
             f == draft.choice.fullscreen && (!f || m == draft.choice.preference.exclusive)
         })
         .unwrap_or(0);
-    let width = 360.;
+    let width = 550.;
     let overlay = Node {
         position_type: PositionType::Absolute,
         left: Val::Px(0.),
@@ -219,7 +219,7 @@ fn paint(
         ..default()
     };
     let dialog = Node {
-        width: Val::Px(400.),
+        width: Val::Px(width + 40.),
         max_width: Val::Percent(100.),
         flex_direction: FlexDirection::Column,
         padding: UiRect::all(Val::Px(14.)),

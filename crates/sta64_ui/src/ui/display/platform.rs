@@ -108,6 +108,41 @@ pub(super) fn work_area(handle: &MonitorHandle, wayland: bool) -> Option<Area> {
     })
 }
 
+/// Query the window-manager property because winit's X11 fullscreen getter returns
+/// the last request even on an X server without a window manager.
+#[cfg(target_os = "linux")]
+pub(super) fn wm_fullscreen(window: &winit::window::Window) -> Option<bool> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    let id = match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
+        RawWindowHandle::Xcb(h) => h.window.get(),
+        _ => return None,
+    };
+    let (conn, _) = x11rb::connect(None).ok()?;
+    let atom = |name: &[u8]| Some(conn.intern_atom(true, name).ok()?.reply().ok()?.atom);
+    let state = atom(b"_NET_WM_STATE")?;
+    let fullscreen = atom(b"_NET_WM_STATE_FULLSCREEN")?;
+    if state == 0 || fullscreen == 0 {
+        return Some(false);
+    }
+    let reply = conn
+        .get_property(false, id, state, AtomEnum::ATOM, 0, 128)
+        .ok()?
+        .reply()
+        .ok()?;
+    Some(
+        reply
+            .value32()
+            .is_some_and(|mut values| values.any(|v| v == fullscreen)),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn wm_fullscreen(_: &winit::window::Window) -> Option<bool> {
+    None
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};

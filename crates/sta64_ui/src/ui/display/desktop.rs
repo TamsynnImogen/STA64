@@ -23,6 +23,7 @@ pub(super) struct Desktop {
     active: Option<Entity>,
     pending: Option<(DisplayRequest, Entity, Instant)>,
     last_poll: Option<Instant>,
+    last_probe: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
     restore: Option<[u32; 2]>,
 }
@@ -183,7 +184,15 @@ fn apply_native(
         } else {
             display::WindowMode::Windowed
         };
-        let observed = match native.fullscreen() {
+        if !refresh
+            && desktop
+                .last_probe
+                .is_some_and(|at| now.duration_since(at) < Duration::from_millis(120))
+        {
+            return;
+        }
+        desktop.last_probe = Some(now);
+        let reported = match native.fullscreen() {
             Some(Fullscreen::Exclusive(v)) => display::WindowMode::Exclusive(mode(
                 v.size().width,
                 v.size().height,
@@ -192,6 +201,14 @@ fn apply_native(
             Some(Fullscreen::Borderless(_)) => display::WindowMode::Borderless,
             None => display::WindowMode::Windowed,
         };
+        let surface = native.inner_size();
+        let bounds = current.as_ref().map_or(surface, |output| output.size());
+        let observed = display::observed_mode(
+            reported,
+            [surface.width, surface.height],
+            [bounds.width, bounds.height],
+            super::platform::wm_fullscreen(native),
+        );
         let confirmation = display::confirm(
             desktop.entities.contains(&target),
             actual == Some(target),
@@ -238,14 +255,14 @@ fn apply_native(
             desktop.pending = None;
             desktop.last_settings = Some((settings.fullscreen, settings.window_size));
             // Resynchronise Bevy's request with the window's actual mode.
-            win.mode = match native.fullscreen() {
-                Some(Fullscreen::Borderless(_)) => {
+            win.mode = match observed {
+                display::WindowMode::Borderless => {
                     WindowMode::BorderlessFullscreen(MonitorSelection::Current)
                 }
-                Some(Fullscreen::Exclusive(_)) => {
+                display::WindowMode::Exclusive(_) => {
                     WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current)
                 }
-                None => WindowMode::Windowed,
+                display::WindowMode::Windowed => WindowMode::Windowed,
             };
         } else {
             return;
