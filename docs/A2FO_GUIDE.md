@@ -128,3 +128,26 @@ is still required before calling any of these inventories exhaustive.
   Millennium Project, the Borg Incursion variants, Fleet Operations 4,
   Roots and KA2 AE 1.6 (#2306). Those checks did not establish original
   engine parity, long-run economy or Windows behaviour.
+
+### Published source and local revision review
+
+The published extension snapshot remains 7eaa2c7. Its 48 module directories
+each have a source matrix row. The remaining directory, `refit_common`,
+contains shared helpers. The upstream Rust census also tracks implementation
+units in the core, renderer, media, mission runtime and host adapters. Its
+receipts explicitly leave manual acceptance open. Its 151 migration units and
+the guide's 92 behaviour rows count different things.
+[Source census](https://github.com/TamsynnImogen/A2FOExtensions/blob/7eaa2c76d3a7cd287a8f36940ad62c273cfabb76/rust/expanded_migration_inventory.json)
+
+The locally available 4ee2095 revision changes fire-arc startup when the
+optional hover preview is unavailable. For rows 42 and 43, check firing
+eligibility headlessly and preview rendering separately. STA64's simulation
+already evaluates arcs without a renderer. Original-host preview comparison
+remains open. Row 45 also has simulated saturation and restoration tests.
+The same check on the extension host is outstanding. [Scalar interception](behaviour-changes/fix-2294-scalar-defence.md)
+
+Rows 39 and 81 have active implementation and acceptance work in #2917 and
+#2914. Quad shield art and desktop output selection each have a fallback with
+its own observable result. Row 91 still requires an instance-specific shield
+capacity edit to survive live simulation and a reopen. The map reader accepting
+unequal pairs alone does not meet that requirement.
