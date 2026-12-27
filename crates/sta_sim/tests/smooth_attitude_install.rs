@@ -1,7 +1,7 @@
 //! Install-gated (`STA64_TEST_A2_STOCK_INSTALL`): every stock Armada II smooth craft whose physics
-//! file sets the pitch keys climbs to a point above it by its pitch servo, banks in the turn,
+//! file sets the pitch keys and which has engines climbs to a point above it by its pitch servo, banks in the turn,
 //! arrives at the point's height, and flies the same across a snapshot. Nothing from the install
-//! is pinned here.
+//! is pinned here. Craft explicitly authored without engines must remain still.
 
 use std::{path::Path, sync::Arc};
 
@@ -24,6 +24,7 @@ fn stock_smooth_craft_pitch_bank_and_arrive_at_height() {
         .map(|d| d.key)
         .collect();
     assert!(!pitched.is_empty(), "stock smooth craft set the pitch keys");
+    let mut powered = 0;
     for key in pitched {
         let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "test".into(), control: Control::Human };
         let mut sim = Sim::from_setup(&GameSetup {
@@ -52,9 +53,17 @@ fn stock_smooth_craft_pitch_bank_and_arrive_at_height() {
         }
         let name = &db.unit(key).unwrap().odf;
         let u = sim.unit(ship).unwrap();
+        if db.unit(key).unwrap().systems_absent & 1 != 0 {
+            assert_eq!(sim.subsystem_state(ship, sta_sim::command::Subsystem::Engines).map(|s| s.0), Some(false), "{name}: absent engines stay offline");
+            assert_eq!(u.pos, start, "{name}: an engineless craft must stay at its starting position");
+            assert!(!climbed && !banked, "{name}: an engineless craft must stay level");
+            continue;
+        }
+        powered += 1;
         assert!(climbed, "{name}: pitched up");
         let turns = db.unit(key).unwrap().movement.attitude.unwrap().roll_coupling != Fixed::ZERO;
         assert_eq!(banked, turns, "{name}: banks only with a coupling");
         assert!((u.pos.y - goal.y).abs() < Fixed::from_int(10), "{name}: at height {}", u.pos.y.to_f32());
     }
+    assert!(powered > 0, "the install exercised powered smooth flight");
 }
