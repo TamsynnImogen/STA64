@@ -3,6 +3,10 @@ use eframe::egui::*;
 
 pub struct Space {
     sky: TextureHandle,
+    blurred_sky: TextureHandle,
+    header: Rect,
+    halo: TextureHandle,
+    stars: Vec<(Pos2, f32, u8)>,
     elapsed: f64,
     planets: Vec<TextureHandle>,
 }
@@ -36,12 +40,7 @@ fn clouds(x: f32, y: f32) -> f32 {
     total
 }
 
-fn texture(
-    ctx: &Context,
-    name: &str,
-    size: [usize; 2],
-    pixel: impl Fn(f32, f32) -> Color32,
-) -> TextureHandle {
+fn pixels(size: [usize; 2], pixel: impl Fn(f32, f32) -> Color32) -> ColorImage {
     let [w, h] = size;
     let mut image = ColorImage::filled(size, Color32::TRANSPARENT);
     for y in 0..h {
@@ -49,7 +48,52 @@ fn texture(
             image[(x, y)] = pixel(x as f32, y as f32);
         }
     }
-    ctx.load_texture(name, image, TextureOptions::LINEAR)
+    image
+}
+
+// Downsample once, then soften the horizon with a five-tap binomial
+// filter in each direction. The result is reused across panels and frames.
+fn blur_sky(source: &ColorImage) -> ColorImage {
+    const BLOCK: usize = 4;
+    let [w, h] = source.size;
+    let mut image = pixels([w.div_ceil(BLOCK), h.div_ceil(BLOCK)], |x, y| {
+        let mut sum = [0u32; 3];
+        for j in 0..BLOCK {
+            for i in 0..BLOCK {
+                let c = source[(
+                    (x as usize * BLOCK + i).min(w - 1),
+                    (y as usize * BLOCK + j).min(h - 1),
+                )];
+                sum[0] += u32::from(c.r());
+                sum[1] += u32::from(c.g());
+                sum[2] += u32::from(c.b());
+            }
+        }
+        let [r, g, b] = sum.map(|v| (v / (BLOCK * BLOCK) as u32) as u8);
+        Color32::from_rgb(r, g, b)
+    });
+    let [width, height] = image.size;
+    for (dx, dy) in [(1, 0), (0, 1)] {
+        image = pixels(image.size, |x, y| {
+            let mut sum = [0u32; 3];
+            for (i, weight) in [1, 4, 6, 4, 1].into_iter().enumerate() {
+                let offset = i as isize - 2;
+                let col = (x as usize)
+                    .saturating_add_signed(dx * offset)
+                    .min(width - 1);
+                let row = (y as usize)
+                    .saturating_add_signed(dy * offset)
+                    .min(height - 1);
+                let c = image[(col, row)];
+                for (total, value) in sum.iter_mut().zip([c.r(), c.g(), c.b()]) {
+                    *total += weight * u32::from(value);
+                }
+            }
+            let [r, g, b] = sum.map(|v| ((v + 8) / 16) as u8);
+            Color32::from_rgb(r, g, b)
+        });
+    }
+    image
 }
 
 fn horizon(x: f32, y: f32) -> f32 {
@@ -135,13 +179,25 @@ impl Space {
             [107., 149., 252.],
             [245., 193., 113.],
         ];
+        let load = |name, image| ctx.load_texture(name, image, TextureOptions::LINEAR);
+        let background = pixels([1200, 400], sky);
         Self {
+            header: Rect::NOTHING,
+            stars: Vec::with_capacity(650),
+            halo: load(
+                "star halo",
+                pixels([16, 16], |x, y| {
+                    let d = (x - 7.5).hypot(y - 7.5);
+                    Color32::from_white_alpha((255. * (-d * d / 12.).exp()) as u8)
+                }),
+            ),
+            blurred_sky: load("blurred sky", blur_sky(&background)),
             elapsed: 0.,
-            sky: texture(ctx, "sky", [1200, 400], sky),
+            sky: load("sky", background),
             planets: palette
                 .into_iter()
                 .enumerate()
-                .map(|(i, c)| texture(ctx, "planet", [160, 160], |x, y| planet(x, y, i, c)))
+                .map(|(i, c)| load("planet", pixels([160, 160], |x, y| planet(x, y, i, c))))
                 .collect(),
         }
     }
@@ -153,6 +209,29 @@ impl Space {
             Color32::WHITE,
         );
     }
+    pub fn frosted_backdrop(&self, p: &Painter, area: Rect, radius: u8) {
+        // Keep the backdrop anchored to the window as the library scrolls.
+        // Clamping beyond the sky samples its solid navy bottom edge.
+        let uv = |pos: Pos2| ((pos - self.header.min) / self.header.size()).to_pos2();
+        p.add(
+            epaint::RectShape::filled(area, radius, Color32::WHITE).with_texture(
+                self.blurred_sky.id(),
+                Rect::from_min_max(uv(area.min), uv(area.max)),
+            ),
+        );
+        let inside = area.shrink(5.);
+        for &(center, size, alpha) in &self.stars {
+            if inside.contains(center) {
+                p.image(
+                    self.halo.id(),
+                    Rect::from_center_size(center, Vec2::splat(7. + size * 3.)),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::from_white_alpha(alpha / 4),
+                );
+            }
+        }
+    }
+
     pub fn paint(&mut self, p: &Painter, bounds: Rect) {
         let (focused, dt) = p.ctx().input(|i| (i.focused, i.unstable_dt));
         if focused {
@@ -162,15 +241,16 @@ impl Space {
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
         p.rect_filled(bounds, 0, Color32::from_rgb(6, 11, 23));
-        let header = Rect::from_min_size(bounds.min, vec2(bounds.width(), 320.));
+        self.header = Rect::from_min_size(bounds.min, vec2(bounds.width(), 320.));
         p.image(
             self.sky.id(),
-            header,
+            self.header,
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
         // Faint distant stars are baked into the nebula. Two closer layers
         // move at different speeds, fading out at the planet's horizon.
+        self.stars.clear();
         for i in 0..650 {
             let near = i % 4 == 0;
             let x = drift(
@@ -189,11 +269,10 @@ impl Space {
                 1.
             };
             let alpha = (55 + i % 97) as f32 * visibility;
-            p.circle_filled(
-                bounds.min + vec2(x, y),
-                if near { 1.05 } else { 0.62 },
-                Color32::from_white_alpha(alpha as u8),
-            );
+            let center = bounds.min + vec2(x, y);
+            let radius = if near { 1.05 } else { 0.62 };
+            self.stars.push((center, radius, alpha as u8));
+            p.circle_filled(center, radius, Color32::from_white_alpha(alpha as u8));
         }
     }
 }
@@ -206,6 +285,23 @@ fn drift(seed: f32, width: f32, seconds: f64, near: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blur_softens_an_edge_and_preserves_uniform_areas() {
+        let sky = pixels([40, 9], |x, _| {
+            if x < 20. {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            }
+        });
+        let blurred = blur_sky(&sky);
+        assert_eq!(blurred.size, [10, 3]);
+        assert_eq!(blurred[(0, 0)], Color32::BLACK);
+        assert_eq!(blurred[(9, 2)], Color32::WHITE);
+        assert!((1..128).contains(&blurred[(4, 1)].r()));
+        assert!((128..255).contains(&blurred[(5, 1)].r()));
+    }
 
     #[test]
     fn stars_drift_at_different_depths_and_wrap() {
