@@ -33,6 +33,30 @@ pub enum Confirmation {
     Rejected,
 }
 
+/// Some backends immediately echo a fullscreen request. The actual surface and,
+/// on X11, the window manager state distinguish a grant from an ignored request.
+pub fn observed_mode(
+    reported: WindowMode,
+    surface: [u32; 2],
+    desktop: [u32; 2],
+    wm_fullscreen: Option<bool>,
+) -> WindowMode {
+    let bounds = match reported {
+        WindowMode::Exclusive(mode) => [mode.width, mode.height],
+        _ => desktop,
+    };
+    let covers_output = surface
+        .into_iter()
+        .zip(bounds)
+        .all(|(a, b)| a.abs_diff(b) <= 1);
+    match (wm_fullscreen, reported, covers_output) {
+        (Some(false), _, _) => WindowMode::Windowed,
+        (Some(true), WindowMode::Windowed, _) => WindowMode::Borderless,
+        (_, WindowMode::Exclusive(_) | WindowMode::Borderless, false) => WindowMode::Windowed,
+        _ => reported,
+    }
+}
+
 /// Native backends may acknowledge asynchronously or place a window elsewhere.
 pub fn confirm(
     connected: bool,
@@ -167,6 +191,28 @@ mod tests {
             modes: vec![],
         }
     }
+    #[test]
+    fn an_echoed_fullscreen_request_requires_a_granted_surface() {
+        use WindowMode::{Borderless, Windowed};
+        let bounds = [1440, 900];
+        assert_eq!(
+            observed_mode(Borderless, [1024, 768], bounds, None),
+            Windowed
+        );
+        assert_eq!(
+            observed_mode(Borderless, bounds, bounds, Some(false)),
+            Windowed
+        );
+        assert_eq!(
+            observed_mode(Windowed, bounds, bounds, Some(true)),
+            Borderless
+        );
+        assert_eq!(
+            observed_mode(Borderless, bounds, bounds, Some(true)),
+            Borderless
+        );
+    }
+
     #[test]
     fn reorder_duplicate_names_and_disconnection() {
         let a = output(-1920, false);
