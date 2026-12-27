@@ -15,6 +15,26 @@ fn damage_scene(profile: Profile, damage: i32, energy: i32, edit: impl FnOnce(&m
     })
 }
 
+/// A Fleet Operations placeholder must not consume energy or a recharge through automatic fire.
+#[test]
+fn an_ordinary_damage_special_needs_a_positive_button_slot_to_cast_automatically() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for slot in [-1, 0, 1, 3] {
+            let (mut sim, _, casters, _) = damage_scene(profile, 50, 20, |weapon| {
+                weapon.base.special = Some(true);
+                weapon.status_match.weapon_type = "cannon".into();
+                weapon.status_match.button_slot = slot;
+            });
+            let fired = casts(&sim.step(&[]));
+            if slot > 0 {
+                assert_eq!(fired, casters, "{profile:?}, slot {slot}");
+            } else {
+                assert!(fired.is_empty(), "{profile:?}, slot {slot}: {fired:?}");
+            }
+        }
+    }
+}
+
 /// A special's effect, base damage and energy cost.
 type Mount = (A2Effect, i32, i32);
 

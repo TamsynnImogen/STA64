@@ -249,9 +249,15 @@ fn capture_with_data(
         if ingame {
             assert_eq!(app.world().resource::<OptionsTab>().0, 2);
         }
-        let controls = app.world_mut().query::<&crate::ui::options::SettingToggle>()
-            .iter(app.world()).count();
-        assert_eq!(controls, 7, "{name}: Vsync, FPS, shadows, bloom, LCARS, cinematic window, strategic icons");
+        use crate::shared::settings::SettingKey;
+        let controls: Vec<_> = app.world_mut().query::<&crate::ui::options::SettingToggle>()
+            .iter(app.world()).map(|toggle| toggle.0).collect();
+        let expected = [SettingKey::Vsync, SettingKey::ShowFps, SettingKey::Shadows, SettingKey::Bloom,
+            SettingKey::LcarsUi, SettingKey::CinematicWindow, SettingKey::StrategicIcons];
+        for key in expected {
+            assert!(controls.contains(&key), "{name}: missing graphics switch {key:?}");
+        }
+        assert_eq!(controls.len(), expected.len(), "{name}: unexpected or duplicated switch");
         let mut areas = app.world_mut().query::<(&crate::ui::options::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
         let rects: Vec<_> = areas.iter(app.world()).map(|(p, node, transform)| (*p, Rect::from_center_size(transform.translation, node.size()))).collect();
         let bounds = |part| rects.iter().find(|(p, _)| *p == part).expect("graphics region").1;

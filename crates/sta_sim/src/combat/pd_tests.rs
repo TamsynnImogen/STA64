@@ -142,6 +142,46 @@ fn pd_is_idle_without_the_feature() {
     assert_eq!(hits, [61, 61, 61]);
 }
 
+/// Removing the incoming shot must prevent damage to the target, including its shields.
+/// Compare at the same tick before a second volley, with an ordinary station as the control.
+#[test]
+fn interception_prevents_damage_and_clears_the_incoming_projectile() {
+    let remaining = |defended: bool| {
+        let mut db = sta_content::fake::db();
+        if !defended {
+            let mut builder = sta_content::ContentDb::builder().features(db.features().clone());
+            for unit in db.units() {
+                let mut unit = unit.clone();
+                if unit.odf == "fx_station" {
+                    unit.hardpoints.retain(|mount| {
+                        db.weapon(mount.weapon.key).unwrap().kind != sta_content::WeaponKind::PointDefence
+                    });
+                }
+                builder = builder.unit(unit);
+            }
+            for weapon in db.weapons() {
+                builder = builder.weapon(weapon.clone());
+            }
+            db = builder.build().unwrap();
+        }
+        let (mut sim, ships, station) = scene_with(db, 1);
+        let health = |sim: &Sim| {
+            let view = sim.view();
+            let target = view.unit(station).unwrap();
+            target.shields.iter().fold(target.hull[0], |total, facing| total + facing[0])
+        };
+        let before = health(&sim);
+        let [shots, _, hits] = run(&mut sim, ships, station, 80);
+        assert_eq!(shots.len(), 1);
+        assert_eq!(sim.weapons.shots_in_flight(), 0);
+        (before - health(&sim), hits.len())
+    };
+    let (lost, hits) = remaining(false);
+    assert_eq!(hits, 1);
+    assert!(lost > Fixed::ZERO);
+    assert_eq!(remaining(true), (Fixed::ZERO, 0));
+}
+
 /// Three cruisers against a PD station, 45 ticks in: the PD is mid-cooldown
 /// with torpedoes in flight; for the snapshot test.
 pub(crate) fn mid_saturation() -> (Sim, Arc<sta_content::ContentDb>) {
