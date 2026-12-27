@@ -9,6 +9,7 @@ const SOFT: Color32 = Color32::from_rgb(165, 181, 216);
 const ICE_BLUE: Color32 = Color32::from_rgb(118, 191, 255);
 const LAVENDER: Color32 = Color32::from_rgb(177, 174, 255);
 const GOLD: Color32 = Color32::from_rgb(255, 202, 105);
+const HOVER_CREAM: Color32 = Color32::from_rgb(207, 194, 169);
 const AMBER: Color32 = Color32::from_rgb(255, 155, 74);
 const BORDER: Color32 = Color32::from_rgb(46, 60, 94);
 const DARK: Color32 = Color32::from_rgb(12, 19, 40);
@@ -181,8 +182,8 @@ impl LibraryRail {
                 pos2(outer.right() - 3., row.top() + 3.),
                 pos2(outer.right(), row.bottom() - 3.),
             );
-            p.rect_filled(tick, 1, ICE_BLUE);
-            glow.append(rail_light(beam(tick), ICE_BLUE.gamma_multiply(0.75)));
+            p.rect_filled(tick, 1, HOVER_CREAM);
+            glow.append(rail_light(beam(tick), HOVER_CREAM.gamma_multiply(0.62)));
         }
         p.set(light, glow);
     }
