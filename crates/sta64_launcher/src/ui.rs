@@ -54,18 +54,23 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
 
 // Only the panel height animates. Keep the rail solid throughout the reveal.
 fn rail(p: &Painter, response: &Response, area: Rect, persistent: bool, scale: f32) {
-    if !(persistent
+    let active = persistent
         || response.hovered()
         || response.has_focus()
-        || response.is_pointer_button_down_on())
-    {
-        return;
-    }
+        || response.is_pointer_button_down_on();
+    let (body, tip) = if active {
+        (AMBER, GOLD)
+    } else {
+        (
+            Color32::from_rgb(128, 99, 78),
+            Color32::from_rgb(164, 139, 101),
+        )
+    };
     let inset = 2. * scale;
     let x = area.left() + inset;
     let y = area.top() + inset;
     let bottom = area.bottom() - inset;
-    let stroke = Stroke::new(4. * scale, AMBER);
+    let stroke = Stroke::new(4. * scale, body);
     p.vline(x, y + 5. * scale..=bottom - 5. * scale, stroke);
     for (edge, sign) in [(y, 1.), (bottom, -1.)] {
         let point = |dx: f32, dy: f32| pos2(x + dx * scale, edge + sign * dy * scale);
@@ -76,7 +81,7 @@ fn rail(p: &Painter, response: &Response, area: Rect, persistent: bool, scale: f
         p.hline(
             x + 21. * scale..=x + 26. * scale,
             edge,
-            Stroke::new(4. * scale, GOLD),
+            Stroke::new(4. * scale, tip),
         );
     }
 }
