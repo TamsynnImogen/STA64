@@ -24,6 +24,7 @@ pub struct App {
     engine: Option<(String, PathBuf)>,
     space: Space,
     expanded: HashSet<PathBuf>,
+    rail: LibraryRail,
     picker: bool,
     checking: bool,
     installing: bool,
@@ -52,33 +53,85 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
     );
 }
 
-// Only the panel height animates. Keep the rail solid throughout the reveal.
-fn panel_rail(p: &Painter, response: &Response, area: Rect, persistent: bool) {
-    let active = persistent
-        || response.hovered()
-        || response.has_focus()
-        || response.is_pointer_button_down_on();
-    let (body, tip) = if active {
-        (AMBER, GOLD)
-    } else {
-        (
-            Color32::from_rgb(128, 99, 78),
-            Color32::from_rgb(164, 139, 101),
-        )
-    };
-    let inset = 2.;
-    let x = area.left() + inset;
-    let y = area.top() + inset;
-    let bottom = area.bottom() - inset;
-    let stroke = Stroke::new(4., body);
-    p.vline(x, y + 5.0..=bottom - 5., stroke);
-    for (edge, sign) in [(y, 1.), (bottom, -1.)] {
-        let point = |dx: f32, dy: f32| pos2(x + dx, edge + sign * dy);
-        p.add(Shape::line(
-            vec![point(0., 5.), point(2., 1.), point(5., 0.), point(18., 0.)],
-            stroke,
-        ));
-        p.hline(x + 21.0..=x + 26., edge, Stroke::new(4., tip));
+#[derive(Default)]
+struct LibraryRail {
+    selected: Option<Id>,
+    target: Option<Id>,
+    // Top and bottom in list coordinates, independent of scrolling.
+    from: Vec2,
+    current: Vec2,
+    started: f64,
+}
+
+impl LibraryRail {
+    fn follow(&mut self, id: Id, edges: Vec2, time: f64) -> bool {
+        const TRAVEL: f64 = 0.16;
+        if self.target != Some(id) {
+            self.started = if self.target.is_none() {
+                time - TRAVEL
+            } else {
+                time
+            };
+            self.from = self.current;
+            self.target = Some(id);
+        }
+        let t = ((time - self.started) / TRAVEL).clamp(0., 1.) as f32;
+        // Interpolate only when switching games. The target edges already
+        // follow the expanding panel, so a second easing would lag behind it.
+        self.current = self.from + (edges - self.from) * (t * t * (3. - 2. * t));
+        t < 1. && self.current != edges
+    }
+
+    fn paint(&mut self, ui: &Ui, panels: &[(Id, Rect)], hovered: Option<Id>) {
+        let Some(&(_, first)) = panels.first() else {
+            return;
+        };
+        let find = |id| panels.iter().find(|(key, _)| *key == id);
+        let selected = self.selected.and_then(find);
+        if selected.is_none() {
+            self.selected = None;
+        }
+        let &(id, area) = selected
+            .or_else(|| hovered.and_then(find))
+            .or_else(|| self.target.and_then(find))
+            .unwrap_or(&panels[0]);
+        let origin = first.top();
+        let edges = vec2(area.top() - origin, area.bottom() - origin);
+        if self.follow(id, edges, ui.input(|i| i.time)) {
+            ui.ctx().request_repaint();
+        }
+        let p = ui.painter();
+        let x = first.left() + 3.;
+        let top = origin.max(ui.clip_rect().top());
+        let bottom = panels
+            .last()
+            .unwrap()
+            .1
+            .bottom()
+            .min(ui.clip_rect().bottom());
+        if bottom - top < 16. {
+            return;
+        }
+        let track = Stroke::new(2., Color32::from_rgb(122, 98, 80));
+        p.vline(x, top + 6.0..=bottom - 6., track);
+        for (edge, sign) in [(top + 1., 1.), (bottom - 1., -1.)] {
+            p.add(Shape::line(
+                vec![
+                    pos2(x, edge + sign * 5.),
+                    pos2(x + 2., edge + sign),
+                    pos2(x + 5., edge),
+                    pos2(x + 12., edge),
+                ],
+                track,
+            ));
+        }
+        let start = origin + self.current.x;
+        let end = origin + self.current.y;
+        let bar = Rect::from_min_max(pos2(x - 2.5, start), pos2(x + 2.5, end));
+        p.rect_filled(bar, 2, AMBER);
+        for y in [start + 3., end - 3.] {
+            p.rect_filled(Rect::from_center_size(pos2(x, y), vec2(5., 6.)), 2, GOLD);
+        }
     }
 }
 
@@ -165,6 +218,7 @@ impl App {
             data,
             space: Space::new(ctx),
             expanded: HashSet::new(),
+            rail: LibraryRail::default(),
             picker: false,
             checking: false,
             installing: false,
@@ -325,6 +379,11 @@ impl App {
                 "No games found. Add a folder to get started."
             });
         }
+        let mut panels = Vec::with_capacity(self.data.games.len());
+        let mut hovered = None;
+        if !self.picker && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.rail.selected = None;
+        }
         for (index, game) in self.data.games.iter().enumerate() {
             let count = game.mods.len();
             let open = count > 0 && self.expanded.contains(&game.path);
@@ -332,7 +391,11 @@ impl App {
             let progress = panel_progress(ui.ctx(), id, open);
             let row_height = 68.;
             let height = row_height + count as f32 * 46. * progress;
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+            let (bounds, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+            panels.push((id, bounds));
+            let mut r = bounds;
+            r.min.x += 19.;
             if !ui.is_rect_visible(r) {
                 continue;
             }
@@ -341,15 +404,23 @@ impl App {
             let right = r.right() - 18.;
             let card = Rect::from_min_size(r.min, vec2(r.width(), row_height));
             let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
-            let response = ui.interact(
-                hit,
-                id,
-                if count > 0 {
-                    Sense::click()
+            let response = ui.interact(hit, id, Sense::click());
+            if ui.rect_contains_pointer(r) || response.has_focus() {
+                hovered = Some(id);
+            }
+            if response.clicked() {
+                self.rail.selected = if open || self.rail.selected == Some(id) {
+                    None
                 } else {
-                    Sense::hover()
-                },
-            );
+                    Some(id)
+                };
+                if open {
+                    self.expanded.remove(&game.path);
+                } else if count > 0 {
+                    self.expanded.insert(game.path.clone());
+                }
+                ui.ctx().request_repaint();
+            }
             let revealing = r.height() > row_height;
             let edge = if revealing {
                 Color32::from_rgb(74, 97, 150)
@@ -381,7 +452,6 @@ impl App {
                 Color32::from_rgba_unmultiplied(22, 36, 68, 157),
             );
             p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
-            panel_rail(&p, &response, r, open || revealing);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -405,20 +475,10 @@ impl App {
                     ],
                     Stroke::new(1.6, if open { GOLD } else { SOFT }),
                 ));
-                if response.clicked() {
-                    ui.ctx().request_repaint();
-                    if open {
-                        self.expanded.remove(&game.path);
-                    } else {
-                        self.expanded.insert(game.path.clone());
-                    }
-                }
-                response
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(game.path.display().to_string());
-            } else {
-                response.on_hover_text(game.path.display().to_string());
             }
+            response
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(game.path.display().to_string());
             let play = |y, h| Rect::from_center_size(pos2(right - 45., y), vec2(90., h));
             let mut launch = control(ui, play(center.y, 35.), "▶   Play", index == 0)
                 .clicked()
@@ -515,6 +575,7 @@ impl App {
                 }
             }
         }
+        self.rail.paint(ui, &panels, hovered);
         let mods: usize = self.data.games.iter().map(|g| g.mods.len()).sum();
         ui.label(
             RichText::new(format!("{} games   ·   {mods} mods", self.data.games.len())).color(SOFT),
@@ -666,6 +727,24 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rail_tracks_both_edges_and_retargets_from_current_position() {
+        let mut rail = LibraryRail::default();
+        let a = Id::new("one");
+        let b = Id::new("two");
+        rail.follow(a, vec2(0., 68.), 0.);
+        rail.follow(a, vec2(0., 160.), 0.04);
+        assert_eq!(rail.current, vec2(0., 160.));
+        rail.follow(b, vec2(169., 237.), 1.);
+        rail.follow(b, vec2(169., 237.), 1.08);
+        let midway = rail.current;
+        assert!(midway.x > 0. && midway.x < 169.);
+        rail.follow(a, vec2(0., 160.), 1.08);
+        assert_eq!(rail.current, midway);
+        rail.follow(a, vec2(0., 160.), 1.3);
+        assert_eq!(rail.current, vec2(0., 160.));
+    }
 
     #[test]
     fn expanding_panel_can_reverse_without_snapping() {
