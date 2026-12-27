@@ -1,0 +1,146 @@
+//! Desktop output identity and placement, expressed in physical pixels.
+//! These describe an output for one window, independently of cameras and HUD data.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorId {
+    pub device: Option<String>,
+    pub name: String,
+    pub origin: [i32; 2],
+    pub size: [u32; 2],
+    pub ordinal: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Mode {
+    pub width: u32,
+    pub height: u32,
+    pub millihertz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayPreference {
+    pub monitor: MonitorId,
+    /// None selects the desktop mode. Used only in fullscreen.
+    pub exclusive: Option<Mode>,
+}
+
+impl DisplayPreference {
+    pub fn decode(value: &str) -> Option<Self> {
+        let p: Self = serde_json::from_str(value).ok()?;
+        (p.monitor.size.iter().all(|&n| n > 0)
+            && p.exclusive
+                .is_none_or(|m| m.width > 0 && m.height > 0 && m.millihertz > 0))
+        .then_some(p)
+    }
+
+    pub fn encode(&self) -> String {
+        serde_json::to_string(self).expect("display preference contains only strings and integers")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub id: MonitorId,
+    pub primary: bool,
+    pub modes: Vec<Mode>,
+}
+
+/// Device identity takes precedence over properties that change when docking.
+/// For indistinguishable outputs use geometry, then the last known ordinal.
+pub fn locate(outputs: &[Output], saved: &MonitorId) -> Option<usize> {
+    outputs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, out)| {
+            let id = &out.id;
+            let device = saved.device.is_some() && id.device == saved.device;
+            if !device && (id.name != saved.name || id.name.is_empty() && id.size != saved.size) {
+                return None;
+            }
+            Some((
+                (
+                    device,
+                    id.origin == saved.origin,
+                    id.size == saved.size,
+                    id.ordinal == saved.ordinal,
+                ),
+                i,
+            ))
+        })
+        .max_by_key(|(score, i)| (*score, std::cmp::Reverse(*i)))
+        .map(|(_, i)| i)
+}
+
+pub fn preferred(outputs: &[Output], saved: Option<&MonitorId>) -> Option<usize> {
+    saved
+        .and_then(|id| locate(outputs, id))
+        .or_else(|| outputs.iter().position(|o| o.primary))
+        .or_else(|| (!outputs.is_empty()).then_some(0))
+}
+
+/// Available bounds can include desktop panels if the backend has no work-area API.
+/// Reserve the measured decoration margins before centring the client area.
+pub fn placement(
+    origin: [i32; 2],
+    bounds: [u32; 2],
+    client: [u32; 2],
+    trim: [u32; 2],
+) -> ([i32; 2], [u32; 2]) {
+    let size = std::array::from_fn(|i| client[i].min(bounds[i].saturating_sub(trim[i])).max(1));
+    let pos = std::array::from_fn(|i| {
+        let margin = bounds[i].saturating_sub(size[i].saturating_add(trim[i])) / 2;
+        (i64::from(origin[i]) + i64::from(margin)).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+    });
+    (pos, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn output(x: i32, primary: bool) -> Output {
+        Output {
+            id: MonitorId {
+                device: None,
+                name: "Panel".into(),
+                origin: [x, -200],
+                size: [1920, 1080],
+                ordinal: 0,
+            },
+            primary,
+            modes: vec![],
+        }
+    }
+    #[test]
+    fn reorder_duplicate_names_and_disconnection() {
+        let a = output(-1920, false);
+        let b = output(0, true);
+        let mut saved = a.id.clone();
+        assert_eq!(locate(&[b.clone(), a.clone()], &saved), Some(1));
+        saved.name = "Disconnected".into();
+        assert_eq!(preferred(&[a.clone(), b], Some(&saved)), Some(1));
+        assert_eq!(preferred(&[a], None), Some(0));
+        assert_eq!(preferred(&[], Some(&saved)), None);
+    }
+    #[test]
+    fn stable_device_survives_name_position_resolution_and_dpi_changes() {
+        let mut a = output(0, false);
+        a.id.device = Some("stable".into());
+        let mut saved = a.id.clone();
+        saved.name = "Old".into();
+        saved.origin = [1280, 0];
+        saved.size = [1280, 720];
+        assert_eq!(locate(&[a], &saved), Some(0));
+    }
+    #[test]
+    fn placement_clamps_decorated_window_on_negative_output() {
+        assert_eq!(
+            placement([-1920, -1080], [1920, 1080], [3840, 2160], [16, 40]),
+            ([-1920, -1080], [1904, 1040])
+        );
+        assert_eq!(
+            placement([-1920, 0], [1920, 1080], [1000, 600], [0, 0]),
+            ([-1460, 240], [1000, 600])
+        );
+    }
+}

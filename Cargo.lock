@@ -6019,6 +6019,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "getrandom 0.4.3",
+ "serde",
  "serde_json",
  "sta_bzn",
  "sta_content",
@@ -6049,6 +6050,7 @@ dependencies = [
  "sta_sim",
  "sta_testkit",
  "sta_vfs",
+ "winit",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@
 
 pub(crate) mod actions;
 pub mod audio;
+pub mod display;
 pub mod lifecycle;
 pub(crate) mod pace;
 pub mod presentation;

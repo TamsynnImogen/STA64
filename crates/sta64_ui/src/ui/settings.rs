@@ -181,6 +181,8 @@ impl Stored {
                 }
                 "campaign_difficulty" => sta_content::Difficulty::from_key(value)
                     .map(|level| s.settings.campaign_difficulty = level).is_some(),
+                "display_monitor" => sta64_shared::engine::display::DisplayPreference::decode(value)
+                    .map(|p| s.settings.display = Some(p)).is_some(),
                 "window_size" => crate::shared::settings::WindowSize::from_key(value)
                     .map(|size| s.settings.window_size = size).is_some(),
                 "hud_layout" => crate::shared::settings::HudFit::from_key(value)
@@ -262,6 +264,7 @@ impl Stored {
         let _ = writeln!(t, "shadows = {}", st.shadows.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "bloom = {}", st.bloom.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "render_scale = {}", st.render_scale.key());
+        if let Some(display) = &st.display { let _ = writeln!(t, "display_monitor = {}", display.encode()); }
         let _ = writeln!(t, "window_size = {}", st.window_size.key());
         let _ = writeln!(t, "hud_layout = {}", st.hud_fit.key());
         let _ = writeln!(t, "cursor_scale = {}", st.cursor_scale);

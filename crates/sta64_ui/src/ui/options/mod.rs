@@ -199,6 +199,8 @@ pub struct SettingsControlsPlugin;
 
 impl Plugin for SettingsControlsPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        crate::ui::display::register_panel(app);
         app.init_resource::<Settings>()
             .init_resource::<crate::shared::keys::KeyBindings>()
             .init_resource::<controls::ControlsDraft>()

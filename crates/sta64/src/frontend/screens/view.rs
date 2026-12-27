@@ -621,7 +621,8 @@ fn settings(ctx: &Ctx) -> impl Bundle {
             let sizes = WindowSize::ALL.map(WindowSize::label);
             let picked = WindowSize::ALL.iter().position(|&size| size == s.window_size).unwrap_or(0);
             p.spawn((row(t.gap), children![cell(&t, 240.0, &tr("Windowed size")), (dropdown(&t, &sizes, picked, 320.0), WindowSizeSelect)]));
-            p.spawn(label(&t, &tr("Fullscreen uses the monitor resolution.")));
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            p.spawn(crate::ui::display::monitor_button(&t, &tr("Display Monitor"), 320.0));
         }
         p.spawn(row(t.gap)).with_children(|r| {
             #[cfg(not(target_os = "android"))]
