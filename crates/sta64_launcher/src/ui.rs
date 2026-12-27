@@ -3,10 +3,11 @@ use eframe::egui::*;
 use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 
 const WHITE: Color32 = Color32::from_rgb(241, 246, 255);
-const SOFT: Color32 = Color32::from_rgb(157, 178, 205);
-const MINT: Color32 = Color32::from_rgb(115, 236, 227);
-const BORDER: Color32 = Color32::from_rgb(43, 63, 88);
-const DARK: Color32 = Color32::from_rgb(12, 23, 41);
+const SOFT: Color32 = Color32::from_rgb(165, 181, 216);
+const ICE_BLUE: Color32 = Color32::from_rgb(118, 191, 255);
+const LAVENDER: Color32 = Color32::from_rgb(177, 174, 255);
+const BORDER: Color32 = Color32::from_rgb(46, 60, 94);
+const DARK: Color32 = Color32::from_rgb(12, 19, 40);
 
 enum Event {
     Releases(Result<Vec<releases::Release>>),
@@ -55,10 +56,10 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
     let p = ui.painter();
     let hover = response.hovered() || response.has_focus();
     let (fill, color) = match (primary, hover) {
-        (true, true) => (Color32::from_rgb(177, 255, 248), DARK),
-        (true, false) => (MINT, DARK),
-        (false, true) => (BORDER, MINT),
-        (false, false) => (Color32::from_rgb(20, 36, 55), WHITE),
+        (true, true) => (Color32::from_rgb(181, 220, 255), DARK),
+        (true, false) => (ICE_BLUE, DARK),
+        (false, true) => (BORDER, ICE_BLUE),
+        (false, false) => (Color32::from_rgb(23, 34, 60), WHITE),
     };
     p.rect(
         area,
@@ -67,9 +68,9 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
         Stroke::new(
             1.,
             if hover || primary {
-                MINT
+                ICE_BLUE
             } else {
-                Color32::from_rgb(55, 78, 100)
+                Color32::from_rgb(61, 81, 118)
             },
         ),
         StrokeKind::Inside,
@@ -99,7 +100,7 @@ fn logo(p: &Painter, origin: Pos2) {
     ));
     p.add(Shape::convex_polygon(
         vec![pt(18., 31.), pt(25., 26.), pt(40., 44.)],
-        MINT,
+        ICE_BLUE,
         Stroke::NONE,
     ));
     let orbit = (0..60)
@@ -108,7 +109,7 @@ fn logo(p: &Painter, origin: Pos2) {
             pt(24. + 24. * t.cos(), 23. - 11. * t.cos() + 5. * t.sin())
         })
         .collect();
-    p.add(Shape::line(orbit, Stroke::new(1.7, MINT)));
+    p.add(Shape::line(orbit, Stroke::new(1.7, LAVENDER)));
     let mark = p.text(
         pt(60., 23.),
         Align2::LEFT_CENTER,
@@ -116,7 +117,7 @@ fn logo(p: &Painter, origin: Pos2) {
         FontId::proportional(31.),
         WHITE,
     );
-    text(p, mark.right_center(), "64", 31., MINT);
+    text(p, mark.right_center(), "64", 31., ICE_BLUE);
 }
 
 impl App {
@@ -313,9 +314,9 @@ impl App {
             );
             let hovered = count > 0 && response.hovered();
             let edge = if hovered || response.has_focus() {
-                MINT
+                ICE_BLUE
             } else if open {
-                Color32::from_rgb(64, 100, 132)
+                Color32::from_rgb(74, 97, 150)
             } else {
                 BORDER
             };
@@ -329,9 +330,9 @@ impl App {
                     se: if open { 0 } else { 13 },
                 },
                 if hovered {
-                    Color32::from_rgb(24, 44, 66)
+                    Color32::from_rgb(28, 43, 79)
                 } else {
-                    Color32::from_rgb(17, 31, 51)
+                    Color32::from_rgb(17, 27, 52)
                 },
             );
             if let Some(texture) = &game.icon {
@@ -346,7 +347,13 @@ impl App {
             if count > 0 {
                 let anchor = pos2(right - 190., center.y);
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
-                text(&p, anchor, &caption, 14., if open { MINT } else { SOFT });
+                text(
+                    &p,
+                    anchor,
+                    &caption,
+                    14.,
+                    if open { LAVENDER } else { SOFT },
+                );
                 let chevron = anchor + vec2(64., 0.);
                 let dy = if open { 2.5 } else { -2.5 };
                 p.add(Shape::line(
@@ -535,7 +542,7 @@ impl App {
                                 area.left_center() + vec2(20., 0.),
                                 "Current",
                                 14.,
-                                MINT,
+                                ICE_BLUE,
                             );
                         } else if !self.installing {
                             let cached =
@@ -590,7 +597,7 @@ impl eframe::App for App {
                 ui.spacing_mut().item_spacing.y = 9.;
                 self.header(ui, version);
                 if !self.message.is_empty() {
-                    ui.colored_label(MINT, &self.message);
+                    ui.colored_label(ICE_BLUE, &self.message);
                 }
                 ScrollArea::vertical()
                     .auto_shrink([false, false])

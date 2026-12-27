@@ -191,7 +191,7 @@ impl Space {
             let alpha = (55 + i % 97) as f32 * visibility;
             p.circle_filled(
                 bounds.min + vec2(x, y),
-                if near { 0.94 } else { 0.57 },
+                if near { 1.05 } else { 0.62 },
                 Color32::from_white_alpha(alpha as u8),
             );
         }
@@ -199,7 +199,7 @@ impl Space {
 }
 
 fn drift(seed: f32, width: f32, seconds: f64, near: bool) -> f32 {
-    let speed = if near { 1.6 } else { 0.55 };
+    let speed = if near { 3.6 } else { 1.2 };
     (f64::from(seed * width) + seconds * speed).rem_euclid(f64::from(width.max(1.))) as f32
 }
 
@@ -209,8 +209,8 @@ mod tests {
 
     #[test]
     fn stars_drift_at_different_depths_and_wrap() {
-        assert_eq!(drift(0.5, 100., 10., false), 55.5);
-        assert_eq!(drift(0.5, 100., 10., true), 66.);
+        assert_eq!(drift(0.5, 100., 10., false), 62.);
+        assert_eq!(drift(0.5, 100., 10., true), 86.);
         assert_eq!(drift(0.5, 100., 50., true), 30.);
     }
 }
