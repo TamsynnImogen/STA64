@@ -230,3 +230,10 @@ the five historical key-grade columns and explicitly attributed behaviour
 rows. A module adds capabilities to its host. Host coverage is recorded
 separately from module presence. Broad “FO” data counts and rows for an
 unidentified mapped build retain their original attribution.
+
+The subsystem export includes every named operation in the 29 starting-point
+pages of the pinned research index. An operation can appear in several areas
+when a single routine is relevant to each. These names identify where to
+look for evidence. They are kept apart from the counts of graded features.
+The runtime inventory of compiler and operating-system facilities is outside
+this gameplay index. [Subsystem index](https://github.com/TamsynnImogen/FleetOps/tree/58f3c85fe923a459968a7902f6c12331981c5a66/systems)

@@ -84,6 +84,22 @@ def mounted_classes():
     return classes
 
 
+def subsystem_index(hooks, operations):
+    result = {area: dict(source=HOOK_REFERENCE + area, named_operations=[],
+                        rows=[key for key, row in hooks.items() if row["Area"] == area])
+              for area in AREAS}
+    for row in operations:
+        area = row["Area"]
+        name = row["Named operation"]
+        if area not in result or not name:
+            raise ValueError(f"invalid hook reference: {row}")
+        names = result[area]["named_operations"]
+        if name in names:
+            raise ValueError(f"duplicate reference in {area}: {name}")
+        names.append(name)
+    return result
+
+
 def host_profiles(hooks, extensions):
     """Keep source attribution explicit when a data line or a module has ambiguous ancestry."""
     profiles = {
@@ -129,8 +145,7 @@ def inventory():
     for row in odf_data.load_keys().values():
         keys.append(dict(key=row["key"], attribution=row["manual"], support=row["support"],
                          source=str(row["path"].relative_to(ROOT))))
-    areas = {area: dict(source=HOOK_REFERENCE + area, rows=[key for key, row in hooks.items()
-                  if row["Area"] == area]) for area in AREAS}
+    areas = subsystem_index(hooks, rows("data/fleetops_entry_points.csv"))
     classes = mounted_classes()
     loader_rows = indexed([{**row, "ID": row["Family"]} for row in rows("data/fleetops_loaders.csv")])
     reference = HOOK_REFERENCE.removesuffix("systems/") + "notes/clean-baseline/"
