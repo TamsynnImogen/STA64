@@ -1,0 +1,22 @@
+[package]
+name = "sta64_launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sta64-launcher"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+rfd.workspace = true
+sta_vfs.workspace = true
+serde_json.workspace = true
+semver.workspace = true
+ureq.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tar.workspace = true
+flate2.workspace = true
+zip = {workspace = true, features = ["deflate"]}
