@@ -1,4 +1,4 @@
-# First display choice from A2FOExtensions
+# PR #2922: First display choice from A2FOExtensions
 
 Evidence comes from the published extension's Game monitor selection description at revision `7eaa2c7`. A physical Windows comparison remains open in #2231.
 
