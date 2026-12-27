@@ -206,3 +206,11 @@ A2FOExtensions 7eaa2c7 all 48 module directories other than the shared refit
 helper have a source-matrix entry. A source path proves inventory coverage
 only. The field and chapter indices still contain open behavioural questions.
 [Extension tracker and source index](../A2FO_COMPATIBILITY.md)
+
+The JSON also includes the field index and project behaviour-change rows
+with their original profile text and source line. These historical records
+include changes to the same behaviour over time. Consult the latest source
+and the relevant host evidence before assigning a current compatibility
+grade. The companion local build census found distinct hook binaries with
+the same product folder names. A matching file name alone cannot identify
+a tested executable.

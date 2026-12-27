@@ -2,10 +2,12 @@
 import argparse
 import csv
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
 import asset_data
+import doc_fragments
 import odf_data
 
 
@@ -40,6 +42,28 @@ def indexed(records):
         if not key or key in result:
             raise ValueError(f"missing or duplicate ID {key!r}")
         result[key] = row
+    return result
+
+
+def recorded_rules():
+    """Historical observations, including superseded rules and independently graded profiles."""
+    result = []
+    for path in doc_fragments.fragments(doc_fragments.BEHAVIOUR_DIR):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        table = False
+        for number, line in enumerate(lines, 1):
+            if line.startswith("| key / rule |"):
+                table = True
+                continue
+            if not line.startswith("|"):
+                table = False
+            if not table or re.fullmatch(r"[ |:-]+", line):
+                continue
+            parts = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
+            if len(parts) == 5:
+                rule, profiles, before, after, evidence = parts
+                result.append(dict(rule=rule, profiles=profiles, before=before, after=after,
+                                   reason=evidence, source=f"{path.relative_to(ROOT)}:{number}"))
     return result
 
 
@@ -78,7 +102,8 @@ def inventory():
                   if row["Area"] == area]) for area in AREAS}
     return dict(counts=dict(a2fo=counts(row["status"] for row in extensions),
                             fleetops=counts(row["Status"] for row in hooks.values())),
-                extension_behaviours=extensions, fleetops_behaviours=list(hooks.values()),
+                extension_behaviours=extensions, extension_fields=rows("A2FO_FIELDS.csv"),
+                fleetops_behaviours=list(hooks.values()), recorded_rules=recorded_rules(),
                 subsystem_leads=areas, odf=keys, config=odf_data.load_cfg(), assets=asset_data.load())
 
 
