@@ -139,7 +139,7 @@ def linked_crates(metadata):
     packages = {p["id"]: p for p in metadata["packages"]}
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
     members = set(metadata["workspace_members"])
-    todo = [i for i in members if packages[i]["name"] in {"sta64", "sta_maintenance"}]
+    todo = [i for i in members if packages[i]["name"] in {"sta64", "sta_maintenance", "sta64_launcher"}]
     seen = set()
     while todo:
         node = todo.pop()
@@ -200,6 +200,11 @@ def embedded(packages):
     ofl_body = ofl[ofl.index("This Font Software is licensed"):]
     refit = read(ROOT / "crates/a2fmt/LICENSE")
     return [
+        *((f"egui bundled font: {name}", read(crate["epaint_default_fonts"] / "fonts" / file))
+          for name, file in [
+              ("Ubuntu Light", "UFL.txt"), ("Noto Emoji", "OFL.txt"),
+              ("Hack Regular", "Hack-Regular.txt"), ("Emoji Icon Font", "emoji-icon-font-mit-license.txt"),
+          ]),
         ("Lua 5.3 (compiled in; vendor/lua-src)",
          comment_block(lua / "lua-5.3.6/lua.h", "Copyright (C) 1994")),
         ("lua-src, the build of Lua (vendor/lua-src)", read(lua / "LICENSE")),
@@ -264,7 +269,11 @@ def main(argv):
     metadata = cargo_metadata()
     refused = sorted(
         f"  {p['name']} {p['version']}: {p['license']}"
-        for p in metadata["packages"] if not allowed(p["license"])
+        for p in metadata["packages"] if not allowed(
+            p["license"],
+            ALLOWED | {"OFL-1.1", "Ubuntu-font-1.0"}
+            if (p["name"], p["version"]) == ("epaint_default_fonts", "0.36.2") else ALLOWED,
+        )
     )
     if refused:
         sys.exit("licence not on the allowed list:\n" + "\n".join(refused))
