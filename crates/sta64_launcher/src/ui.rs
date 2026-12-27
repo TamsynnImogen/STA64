@@ -16,6 +16,7 @@ enum Event {
 
 pub struct App {
     data: Launcher,
+    engine: Option<(String, PathBuf)>,
     space: Space,
     expanded: HashSet<PathBuf>,
     picker: bool,
@@ -123,6 +124,7 @@ impl App {
         ctx.set_visuals(Visuals::dark());
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
+            engine: data.engine(),
             data,
             space: Space::new(ctx),
             expanded: HashSet::new(),
@@ -177,6 +179,7 @@ impl App {
                         self.expanded.insert(game.path.clone());
                     }
                     self.data.games = games;
+                    self.engine = self.data.engine();
                     self.scanning = false;
                 }
                 Event::Releases(result) => {
@@ -190,6 +193,7 @@ impl App {
                     self.installing = false;
                     match result {
                         Ok(()) => {
+                            self.engine = self.data.engine();
                             self.picker = false;
                             self.message = "STA64 is ready to play.".into();
                         }
@@ -287,15 +291,16 @@ impl App {
         for (index, game) in self.data.games.iter().enumerate() {
             let count = game.mods.len();
             let open = count > 0 && self.expanded.contains(&game.path);
-            let height = 78. + if open { count as f32 * 46. } else { 0. };
+            let row_height = 68.;
+            let height = row_height + if open { count as f32 * 46. } else { 0. };
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
             if !ui.is_rect_visible(r) {
                 continue;
             }
             let p = ui.painter().clone();
-            let center = r.min + vec2(44., 39.);
+            let center = r.min + vec2(44., row_height / 2.);
             let right = r.right() - 18.;
-            let card = Rect::from_min_size(r.min, vec2(r.width(), 78.));
+            let card = Rect::from_min_size(r.min, vec2(r.width(), row_height));
             let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
             let response = ui.interact(
                 hit,
@@ -337,14 +342,7 @@ impl App {
             let start = center + vec2(45., 0.);
             let end = right - if count > 0 { 216. } else { 115. };
             let label = p.with_clip_rect(Rect::from_min_max(r.min, pos2(end, card.bottom())));
-            text(&label, start - vec2(0., 11.), &game.name, 18., WHITE);
-            text(
-                &label,
-                start + vec2(0., 13.),
-                &game.path.display().to_string(),
-                13.,
-                SOFT,
-            );
+            text(&label, start, &game.name, 18., WHITE);
             if count > 0 {
                 let anchor = pos2(right - 190., center.y);
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
@@ -581,7 +579,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.receive();
-        let engine = self.data.engine();
+        let engine = self.engine.clone();
         let version = engine.as_ref().map(|(v, _)| v.as_str());
         let bounds = ui.max_rect();
         self.space.paint(ui.painter(), bounds);
