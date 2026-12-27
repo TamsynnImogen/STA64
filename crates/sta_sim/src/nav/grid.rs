@@ -365,17 +365,26 @@ impl Spec {
                 area.max.0.to_bits(),
                 area.max.1.to_bits(),
             );
-            for j in 0..h {
-                for i in 0..w {
-                    let (x, z) = self.centre_bits(i, j);
-                    if x < lx || x > hx || z < lz || z > hz {
-                        base[(j * w + i) as usize] = area.outside;
-                    }
+            // Every in-bounds row has the same horizontal limits. Compute its costs once.
+            let row: Vec<_> = (0..w).map(|i| {
+                let x = self.centre_bits(i, 0).0;
+                if x < lx || x > hx { area.outside } else { self.default_cost }
+            }).collect();
+            for (j, cells) in base.chunks_exact_mut(w as usize).enumerate() {
+                let z = self.centre_bits(0, j as i64).1;
+                if z < lz || z > hz {
+                    cells.fill(area.outside);
+                } else {
+                    cells.copy_from_slice(&row);
                 }
             }
         }
-        // Hazards: the dearest one covering a cell sets its cost.
-        let mut hazard = vec![None::<u32>; n];
+        // Only the first hazard may lower the default cost. Remember even an equal-cost
+        // first hit so a cheaper overlapping hazard cannot replace it.
+        if self.hazards.shared.is_empty() && self.hazards.own.is_empty() {
+            return base.into();
+        }
+        let mut covered = vec![false; n];
         for hz in self.hazards.iter() {
             let r = Spec::hazard_reach(hz);
             let (x0, z0, x1, z1) = extent(&hz.shape, r);
@@ -392,27 +401,17 @@ impl Spec {
                     };
                     if inside {
                         let k = (j * w + i) as usize;
-                        hazard[k] = Some(match (hazard[k], hz.cost) {
-                            (Some(BLOCKED), _) | (_, BLOCKED) => BLOCKED,
-                            (Some(c), d) => c.max(d),
-                            (None, d) => d,
-                        });
+                        base[k] = match (base[k], hz.cost) {
+                            (BLOCKED, _) | (_, BLOCKED) => BLOCKED,
+                            (c, d) if !covered[k] && c == self.default_cost => d,
+                            (c, d) => c.max(d),
+                        };
+                        covered[k] = true;
                     }
                 }
             }
         }
-        base
-            .iter()
-            .zip(&hazard)
-            .map(|(&b, &hz)| match hz {
-                None => b,
-                Some(BLOCKED) => BLOCKED,
-                Some(_) if b == BLOCKED => BLOCKED,
-                // Off the map and in a nebula: the dearer.
-                Some(c) if b != self.default_cost => b.max(c),
-                Some(c) => c,
-            })
-            .collect()
+        base.into()
     }
 
     /// Whether `other` differs at most in where the solids are.
@@ -1523,6 +1522,29 @@ mod build_tests {
         let hazards = Hazards { shared: Arc::from([Hazard { shape: Solid::Sphere { centre: at(900, 700), radius: Fixed::from_int(300) }, cost: nebula }]), own: Vec::new() };
         let area = Some(Area { min: (Fixed::from_int(60), Fixed::from_int(60)), max: (Fixed::from_int(1900), Fixed::from_int(1400)), outside: BLOCKED });
         Spec { origin: (0, 0), cell: 50, width: 40, height: 30, default_cost: 100, body: Fixed::from_int(body), solids, hazards, area }
+    }
+
+    #[test]
+    fn overlapping_hazards_keep_the_dearest_cost_even_when_it_equals_open_space() {
+        let mut s = spec(0, 10, 100);
+        let shape = s.hazards.shared[0].shape;
+        let centre = 14 * 40 + 18;
+        for (a, b, expected) in [(100, 30, 100), (30, 100, 100), (30, 50, 50),
+            (130, 110, 130), (BLOCKED, 110, BLOCKED), (110, BLOCKED, BLOCKED)] {
+            s.hazards.shared = Arc::from([Hazard { shape, cost: a }]);
+            s.hazards.own = vec![Hazard { shape, cost: b }];
+            let costs = s.open_costs();
+            assert_eq!(costs[centre], expected);
+            assert_eq!(costs[0], BLOCKED);
+            assert_eq!(costs[41], 100);
+        }
+        s.area.as_mut().unwrap().max.0 = Fixed::from_int(800);
+        for (outside, expected) in [(BLOCKED, BLOCKED), (120, 120), (20, 50)] {
+            s.area.as_mut().unwrap().outside = outside;
+            s.hazards.shared = Arc::from([]);
+            s.hazards.own = vec![Hazard { shape, cost: 50 }];
+            assert_eq!(s.open_costs()[centre], expected);
+        }
     }
 
     /// The components are those the search's own moves connect, numbered by their first cell.
