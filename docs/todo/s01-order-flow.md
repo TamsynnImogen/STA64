@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] Attack patterns: an absent `combat` key must count as off, as for orders (`attack_modes_off`, `sta_content/src/unit.rs`, is off only for an explicit 0). Also check: Roots' transport attack without the assault test.
+- [ ] Compare the Roots transport attack without the assault test against a running reference. The player-ordered pattern eligibility is covered in #2571.
 - [ ] Switching off a running special without a target (speed boost, area effect, sustained beam) still runs the follow-up of a cast: with `switchToAttack` on (the default) the craft gets an attack order without a target and loses its move. Give the untargeted switch-off no follow-up.
 - [x] `warpEnable` (#1769): the cancel ends the craft's orders as a stop does; the engine keeps the order and only stops the warp (the special order replaces the craft's orders and is kept out of reach: `special_order_approach`).
 - [ ] Bench, Fleet Operations: does a craft at its `maxExtraWeapons` still receive a granted extra weapon?
