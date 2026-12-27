@@ -102,3 +102,27 @@ pub fn beam_end(start: Vec3, body: &Body, ignore_shield: bool) -> Vec3 {
     }
     body.hardpoint.unwrap_or(body.centre)
 }
+
+/// First intersection of the incoming trajectory with the displayed shield.
+/// Work in the unit sphere, measuring from the closest point on the line to
+/// avoid subtracting two large squared distances for distant shots.
+pub(super) fn shield_contact(body: &Body, from: Vec3, flight: Vec3) -> Option<Vec3> {
+    if body.planet {
+        return None;
+    }
+    let (centre, rot, axes) = body.shield_frame();
+    let axes = axes * body.shield_scale;
+    if !axes.is_finite() || axes.min_element() <= 0.0 {
+        return None;
+    }
+    let p = (rot.inverse() * (from - centre)) / axes;
+    let d = ((rot.inverse() * flight) / axes).try_normalize()?;
+    let along = -p.dot(d);
+    let closest = p + along * d;
+    let half = (1.0 - closest.length_squared()).sqrt();
+    if along >= half {
+        Some(centre + rot * ((closest - half * d) * axes))
+    } else {
+        None
+    }
+}

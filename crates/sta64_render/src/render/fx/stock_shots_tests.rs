@@ -3226,3 +3226,19 @@ fn commando_team_flies_as_its_model_facing_its_flight() {
     let (first, last) = (samples.first().unwrap().2, samples.last().unwrap().2);
     assert!(last.x > first.x + 0.05, "turned after the target: {first} -> {last}");
 }
+
+#[test]
+fn a_projectile_meets_the_near_side_of_the_scaled_shield_on_its_own_line() {
+    let target = Body { shield_scale: 1.5, ..body(Vec3::new(100., 2., 30.)) };
+    let (centre, rot, axes) = target.shield_frame();
+    let axes = axes * target.shield_scale;
+    let from = centre + rot * (axes * Vec3::new(0.6, 0., 4.));
+    let flight = rot * Vec3::NEG_Z;
+    let contact = geometry::shield_contact(&target, from, flight).unwrap();
+    let expected = centre + rot * (axes * Vec3::new(0.6, 0., 0.8));
+    assert!(contact.distance(expected) < 0.001);
+    assert!(geometry::shield_contact(&target, from, -flight).is_none());
+    assert!(geometry::shield_contact(&target, centre, flight).is_none());
+    assert!(geometry::shield_contact(&target, from, rot * Vec3::X).is_none());
+    assert!(geometry::shield_contact(&Body { planet: true, ..target }, from, flight).is_none());
+}
