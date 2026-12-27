@@ -53,7 +53,7 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
 }
 
 // Only the panel height animates. Keep the rail solid throughout the reveal.
-fn rail(p: &Painter, response: &Response, area: Rect, persistent: bool, scale: f32) {
+fn panel_rail(p: &Painter, response: &Response, area: Rect, persistent: bool) {
     let active = persistent
         || response.hovered()
         || response.has_focus()
@@ -66,23 +66,19 @@ fn rail(p: &Painter, response: &Response, area: Rect, persistent: bool, scale: f
             Color32::from_rgb(164, 139, 101),
         )
     };
-    let inset = 2. * scale;
+    let inset = 2.;
     let x = area.left() + inset;
     let y = area.top() + inset;
     let bottom = area.bottom() - inset;
-    let stroke = Stroke::new(4. * scale, body);
-    p.vline(x, y + 5. * scale..=bottom - 5. * scale, stroke);
+    let stroke = Stroke::new(4., body);
+    p.vline(x, y + 5.0..=bottom - 5., stroke);
     for (edge, sign) in [(y, 1.), (bottom, -1.)] {
-        let point = |dx: f32, dy: f32| pos2(x + dx * scale, edge + sign * dy * scale);
+        let point = |dx: f32, dy: f32| pos2(x + dx, edge + sign * dy);
         p.add(Shape::line(
             vec![point(0., 5.), point(2., 1.), point(5., 0.), point(18., 0.)],
             stroke,
         ));
-        p.hline(
-            x + 21. * scale..=x + 26. * scale,
-            edge,
-            Stroke::new(4. * scale, tip),
-        );
+        p.hline(x + 21.0..=x + 26., edge, Stroke::new(4., tip));
     }
 }
 
@@ -115,7 +111,6 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
         Stroke::new(1., edge),
         StrokeKind::Inside,
     );
-    rail(p, &response, area.expand(2.), false, 0.55);
     p.text(
         area.center(),
         Align2::CENTER_CENTER,
@@ -386,7 +381,7 @@ impl App {
                 Color32::from_rgba_unmultiplied(22, 36, 68, 157),
             );
             p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
-            rail(&p, &response, r, open || revealing, 1.);
+            panel_rail(&p, &response, r, open || revealing);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -490,11 +485,6 @@ impl App {
                     let row = Rect::from_min_max(pos2(start.x, top), pos2(right - 100., top + 46.));
                     let mod_response =
                         ui.interact(row, ui.id().with((&game.path, i)), Sense::hover());
-                    let frame = Rect::from_min_max(
-                        pos2(start.x - 26., top + 2.),
-                        pos2(r.right() - 4., top + 44.),
-                    );
-                    rail(&p, &mod_response, frame, false, 0.65);
                     mod_response.on_hover_text(format!(
                         "{}  {}\n{}",
                         m.name,
