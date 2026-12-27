@@ -1,0 +1,26 @@
+Family,Source directory,Area,Inputs named by the reference
+detectorweapon,detector-weapon,detection,MarkColor MarkRadius MarkShrink MarkTime
+replaceweapon,replace-weapon,replacement,concurrentChilds ignoreTechtree isToggledOn
+resourceweapon,resource-weapon,economy,
+repairweapon,repair-weapon,repair,biomatterCost crewCost dilithiumCost eventFire latinumCost metalCost standbyTime
+ramweapon,ram-weapon,collision,successChance
+uniordnance,uni-ordnance-class,ordnance,
+unitorpedo,uni-torpedo,ordnance,
+utilityweapon,utility-weapon,toggles,isToggledOn
+unibeam,uni-beam,ordnance,missLifeTime
+ordnancedefenseweapon,ordnance-defense-weapon,interception,
+cloakdetector,cloak-detector,detection,
+fedshieldemitter,fed-shield-emitter,shields,
+shipyard,shipyard-class,production,
+race,race-enhancement,factions,
+ordnance,ordnance-class,ordnance,
+fighter,fighter,movement,
+cloakingdevicecontrol,cloaking-devices,cloak-control,
+cloakingdeviceimp,cloaking-devices,cloak-activation,
+cannonimp,cannon-imp,weapons,
+sleeperagent,sleeper-agent,special-weapons,
+agentsaboteur,agent-saboteur,special-weapons,destructionProbability ownerGainsXP
+buildyard,build-yard,production,
+researchpod,legacy-odf-classes,research,
+craft,legacy-odf-classes,craft,
+researchstation,legacy-odf-classes,research,

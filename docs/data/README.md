@@ -214,3 +214,19 @@ and the relevant host evidence before assigning a current compatibility
 grade. The companion local build census found distinct hook binaries with
 the same product folder names. A matching file name alone cannot identify
 a tested executable.
+
+The export also joins the 25 named ODF loader families in the pinned
+research checklist to the committed class census. The census covers 142
+class labels and reports how many definitions in each mounted dataset use
+them. Its source-literal flag records a string match in the engine. It
+carries no gameplay grade. The loader index links the class family to its
+individual clean research notes. Inputs in that index are names in those
+notes that also occur in the canonical key inventory. Several families have
+no names in that intersection. [Named loader checklist](https://github.com/TamsynnImogen/FleetOps/blob/58f3c85fe923a459968a7902f6c12331981c5a66/notes/ODF_RECOVERY.md)
+
+The host index separates Armada I, Armada II, Fleet Operations 3.x, Fleet
+Operations 4, Evolution, Roots, A2FOExtensions and STA64 Native. It links
+the five historical key-grade columns and explicitly attributed behaviour
+rows. A module adds capabilities to its host. Host coverage is recorded
+separately from module presence. Broad “FO” data counts and rows for an
+unidentified mapped build retain their original attribution.
