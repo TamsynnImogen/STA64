@@ -169,6 +169,22 @@ impl LibraryRail {
     }
 }
 
+// A filament heats quickly and cools more slowly. Keep press feedback
+// independent so a click can briefly brighten an already warm button.
+fn filament(response: &Response, enabled: bool) -> (f32, f32) {
+    let warm = enabled && (response.hovered() || response.has_focus());
+    let pressed = enabled && (response.is_pointer_button_down_on() || response.clicked());
+    let animate = |key, on, rise, fall| {
+        response
+            .ctx
+            .animate_bool_with_time(response.id.with(key), on, if on { rise } else { fall })
+    };
+    (
+        animate("heat", warm, 0.10, 0.25),
+        animate("pulse", pressed, 0.035, 0.16),
+    )
+}
+
 fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
     let response = ui.interact(
         area,
@@ -180,32 +196,28 @@ fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
         },
     );
     let p = ui.painter();
-    let hover = enabled && (response.hovered() || response.has_focus());
+    let (heat, pulse) = filament(&response, enabled);
     let cap = CornerRadius {
         ne: 34,
         se: 34,
         ..Default::default()
     };
-    if hover {
+    if heat > 0. {
         let shadow = epaint::Shadow {
             offset: [0, 0],
             blur: 28,
             spread: 1,
-            color: Color32::from_rgba_unmultiplied(255, 158, 53, 150),
+            color: Color32::from_rgba_unmultiplied(255, 158, 53, (150. * heat) as u8),
         };
         p.add(shadow.as_shape(area, cap));
     }
-    let fill = if !enabled {
-        SOFT
-    } else if response.is_pointer_button_down_on() {
-        AMBER
-    } else if hover {
-        Color32::from_rgb(255, 232, 161)
+    let fill = if enabled {
+        GOLD.lerp_to_gamma(Color32::from_rgb(255, 232, 161), heat)
+            .lerp_to_gamma(Color32::from_rgb(255, 248, 213), pulse)
     } else {
-        GOLD
+        SOFT
     };
     p.rect_filled(area, cap, fill);
-    rail_label(p, area, Align2::CENTER_CENTER, "▶   LAUNCH", 26.);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, "Launch"));
     enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
@@ -339,15 +351,11 @@ fn rail_button(
     let response = ui
         .interact(area, ui.id().with(label), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    let fill = if response.is_pointer_button_down_on() {
-        AMBER
-    } else if response.hovered() || response.has_focus() {
-        GOLD
-    } else {
-        color
-    };
+    let (heat, pulse) = filament(&response, true);
+    let fill = color
+        .lerp_to_gamma(GOLD, heat)
+        .lerp_to_gamma(Color32::from_rgb(255, 242, 189), pulse);
     ui.painter().rect_filled(area, radius, fill);
-    rail_label(ui.painter(), area, Align2::CENTER_CENTER, label, 15.);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     response
 }
@@ -610,14 +618,6 @@ impl App {
             },
             PEACH,
         );
-        rail_label(
-            p,
-            title.shrink2(vec2(27., 0.)),
-            Align2::LEFT_CENTER,
-            "GAME LIBRARY",
-            21.,
-        );
-
         let cap = CornerRadius {
             ne: 20,
             se: 20,
@@ -645,6 +645,28 @@ impl App {
         }
         self.space
             .vignette(ui.painter(), top, title.right(), 32, false);
+        rail_label(
+            ui.painter(),
+            title.shrink2(vec2(27., 0.)),
+            Align2::LEFT_CENTER,
+            "GAME LIBRARY",
+            21.,
+        );
+
+        rail_label(
+            ui.painter(),
+            refresh,
+            Align2::CENTER_CENTER,
+            "⟳  REFRESH",
+            15.,
+        );
+        rail_label(
+            ui.painter(),
+            add,
+            Align2::CENTER_CENTER,
+            "+  ADD FOLDER",
+            15.,
+        );
         (body.shrink2(vec2(0., LIST_PADDING)), bottom)
     }
 
@@ -857,6 +879,7 @@ impl App {
         let clicked = launch_button(ui, launch, entry.is_some());
         self.space
             .vignette(ui.painter(), bottom, info.right(), 42, true);
+        rail_label(p, launch, Align2::CENTER_CENTER, "▶   LAUNCH", 26.);
         if let Some(entry) = entry {
             let game = &self.data.games[entry.game];
             let name = entry.variant.map_or(&game.name, |i| &game.mods[i].name);

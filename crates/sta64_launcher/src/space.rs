@@ -174,6 +174,35 @@ pub fn side_shade(u: f32) -> f32 {
     95. * (2. * u - 1.).abs().powi(10)
 }
 
+// Bake the diffuse light and stationary grain once at roughly one texel
+// per point. Fade both into the existing shade at the rail joints.
+fn panel_light(x: f32, y: f32) -> Color32 {
+    let u = x / 895.;
+    let v = y / 67.;
+    let mut light = 0.;
+    for (cx, cy, intensity) in [
+        (0.12, 0.62, 1.),
+        (0.33, 0.43, 0.82),
+        (0.56, 0.58, 1.),
+        (0.76, 0.47, 0.87),
+        (0.92, 0.59, 1.),
+    ] {
+        let d = ((u - cx) / 0.112).powi(2) + ((v - cy) / 0.76).powi(2);
+        light += intensity * (-d).exp();
+    }
+    let mask = (u * 20.).min(1.);
+    let grain = noise(x, y) * 12.;
+    let shade = side_shade(u) + 55. * (1. - v).powi(3);
+    let alpha = shade + mask * (42. - 31. * light + grain);
+    let warmth = mask * 23. * light;
+    Color32::from_rgba_premultiplied(
+        warmth as u8,
+        (warmth * 0.79) as u8,
+        (warmth * 0.48) as u8,
+        alpha as u8,
+    )
+}
+
 impl Space {
     pub fn new(ctx: &Context) -> Self {
         let palette = [
@@ -190,14 +219,7 @@ impl Space {
         Self {
             header: Rect::NOTHING,
             stars: Vec::with_capacity(650),
-            vignette: load(
-                "LCARS edge shade",
-                pixels([256, 64], |x, y| {
-                    let side = side_shade(x / 255.);
-                    let rim = (1. - y / 63.).powi(3);
-                    Color32::from_black_alpha((side + 55. * rim) as u8)
-                }),
-            ),
+            vignette: load("LCARS matte glass", pixels([896, 68], panel_light)),
             halo: load(
                 "star halo",
                 pixels([16, 16], |x, y| {
@@ -357,6 +379,17 @@ fn drift(seed: f32, width: f32, seconds: f64, near: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matte_light_preserves_rail_join_and_warms_panel_center() {
+        assert_eq!(
+            panel_light(0., 63.),
+            Color32::from_black_alpha(side_shade(0.) as u8)
+        );
+        let center = panel_light(500., 36.);
+        assert!(center.r() > center.b());
+        assert!(center.a() < panel_light(500., 0.).a());
+    }
 
     #[test]
     fn blur_softens_an_edge_and_preserves_uniform_areas() {
