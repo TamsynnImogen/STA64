@@ -14,6 +14,14 @@ class ExtensionInventoryTests(unittest.TestCase):
         self.assertEqual(scopes["A2FO"]["extension_rows"], ["module"])
         self.assertEqual(scopes["Roots"]["extension_rows"], [])
 
+    def test_mounted_release_keeps_its_reserved_and_observed_profiles(self):
+        mounts = {row["release"]: row for row in inventory.release_mounts()}
+        early = mounts["Fleet Ops 3.0.5a"]
+        self.assertEqual(early["reserved_profile"], "fo3")
+        self.assertEqual(early["observed_profile"], "sta2classic")
+        self.assertIsNone(early["packages_version"])
+        self.assertEqual(mounts["Fleet Ops 3.2.7"]["detection"], "PackagesIni")
+
     def test_names_can_cross_areas_without_creating_behaviour_rows(self):
         operations = [{"Area": area, "Named operation": "same"} for area in ("ui", "sprites")]
         index = inventory.subsystem_index({"render": {"Area": "ui"}}, operations)

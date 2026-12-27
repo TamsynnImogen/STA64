@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import re
+import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -114,6 +115,20 @@ def host_profiles(hooks, extensions):
             for key, name in profiles.items()}
 
 
+def release_mounts():
+    """Join observed startup decisions to the existing release reservations."""
+    with (DATA / "asset-version-reservations.toml").open("rb") as file:
+        releases = {row["name"]: row for row in tomllib.load(file)["release"]}
+    results = []
+    for row in rows("data/fleetops_host_observations.csv"):
+        release = releases[row["Release"]]
+        results.append(dict(release=release["name"], asset_target=release["asset_version"],
+                            reserved_profile=release["profile"], observed_profile=row["Observed rules"],
+                            detection=row["Detection step"], packages_version=row["Packages version"] or None,
+                            issue=row["Verification issue"]))
+    return results
+
+
 def inventory():
     base = indexed(rows("A2FO_COMPATIBILITY.csv"))
     guide = indexed(rows("A2FO_GUIDE.csv"))
@@ -156,7 +171,7 @@ def inventory():
                             fleetops=counts(row["Status"] for row in hooks.values())),
                 extension_behaviours=extensions, extension_fields=rows("A2FO_FIELDS.csv"),
                 fleetops_behaviours=list(hooks.values()), recorded_rules=recorded_rules(),
-                host_profiles=host_profiles(hooks, extensions), mounted_classes=classes,
+                host_profiles=host_profiles(hooks, extensions), release_mounts=release_mounts(), mounted_classes=classes,
                 named_loaders=loaders, subsystem_leads=areas, odf=keys, config=odf_data.load_cfg(), assets=asset_data.load())
 
 
