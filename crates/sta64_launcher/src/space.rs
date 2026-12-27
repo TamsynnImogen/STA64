@@ -215,7 +215,8 @@ impl Space {
         let uv = |pos: Pos2| ((pos - self.header.min) / self.header.size()).to_pos2();
         // Fade the blur and the black tint together into the original sky.
         // The bracket masks the other three edges.
-        let fade = (area.width() * 0.23).min(210.);
+        // Leave dark glass under PLAY, which ends 18 points from the edge.
+        let fade = 48.;
         let opacity = |x: f32| {
             let t = ((area.right() - x) / fade).clamp(0., 1.);
             t * t * (3. - 2. * t)

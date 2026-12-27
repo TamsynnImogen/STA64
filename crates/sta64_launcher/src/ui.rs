@@ -101,11 +101,27 @@ struct Entry {
 }
 
 impl LibraryRail {
+    fn hit_area(&self, row: Rect, panel: Id, id: Id) -> Rect {
+        // Reserve the button column only where PLAY can appear.
+        if self.selected.is_some() && self.selected != Some(id) && self.selected != Some(panel) {
+            row
+        } else {
+            row.with_max_x(row.right() - 122.)
+        }
+    }
+
     fn active(&mut self, entries: &[Entry], hovered: Option<Id>) -> Option<Entry> {
         let find = |id| entries.iter().find(|e| e.id == id);
         let hover = hovered.and_then(find);
         let pinned = self.selected.and_then(find);
         self.selected = pinned.map(|e| e.id);
+        // A game pin allows previewing its children. Clicking a mod locks
+        // the launch target itself, even when hovering a sibling.
+        if let Some(entry) = pinned
+            && entry.variant.is_some()
+        {
+            return Some(*entry);
+        }
         let game = pinned
             .or(hover)
             .or_else(|| self.outer.target.and_then(find))
@@ -119,7 +135,14 @@ impl LibraryRail {
         )
     }
 
-    fn paint(&mut self, ui: &Ui, entry: Entry, origin: f32, light: layers::ShapeIdx) {
+    fn paint(
+        &mut self,
+        ui: &Ui,
+        entry: Entry,
+        preview: Option<Entry>,
+        origin: f32,
+        light: layers::ShapeIdx,
+    ) {
         let time = ui.input(|i| i.time);
         let edges = |r: Rect| vec2(r.top() - origin, r.bottom() - origin);
         let moving = self.outer.follow(entry.panel_id, edges(entry.panel), time);
@@ -144,7 +167,7 @@ impl LibraryRail {
             |r: Rect| Rect::from_min_max(r.right_top(), pos2(entry.panel.right(), r.bottom()));
         let mut glow = rail_light(beam(outer), AMBER);
         glow.append(rail_light(beam(inner), GOLD));
-        p.set(light, glow);
+
         p.rect_filled(outer, 2, AMBER);
         p.rect_filled(inner, 2, GOLD);
         p.rect_filled(
@@ -152,6 +175,16 @@ impl LibraryRail {
             2,
             Color32::from_rgb(255, 239, 177),
         );
+        if let Some(preview) = preview {
+            let row = preview.row;
+            let tick = Rect::from_min_max(
+                pos2(outer.right() - 3., row.top() + 3.),
+                pos2(outer.right(), row.bottom() - 3.),
+            );
+            p.rect_filled(tick, 1, ICE_BLUE);
+            glow.append(rail_light(beam(tick), ICE_BLUE.gamma_multiply(0.75)));
+        }
+        p.set(light, glow);
     }
 }
 
@@ -625,6 +658,7 @@ impl App {
         let light = ui.painter().add(Shape::Noop);
         let mut entries = Vec::with_capacity(self.data.games.len());
         let mut hovered = None;
+        let mut focused = None;
         if !self.picker && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.rail.selected = None;
         }
@@ -668,9 +702,12 @@ impl App {
             let center = r.min + vec2(44., GAME_HEIGHT / 2.);
             let right = r.right() - 18.;
             let card = Rect::from_min_size(r.min, vec2(r.width(), GAME_HEIGHT));
-            let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
+            let hit = self.rail.hit_area(card, id, id);
             let response = ui.interact(hit, id, Sense::click());
-            if ui.rect_contains_pointer(card) || response.has_focus() {
+            if response.has_focus() {
+                focused = Some(id);
+            }
+            if ui.rect_contains_pointer(card) {
                 hovered = Some(id);
             }
             if response.clicked() {
@@ -764,24 +801,19 @@ impl App {
                             text(&label, version_pos, v, 12., SOFT);
                         }
                     }
-                    let row = Rect::from_min_max(
-                        pos2(start.x, top),
-                        pos2(right - 100., top + MOD_HEIGHT),
-                    );
+                    let row = r.with_min_y(top).with_max_y(top + MOD_HEIGHT);
                     let mod_id = id.with(&m.path);
                     let mod_response = ui
-                        .interact(row, mod_id, Sense::click())
+                        .interact(self.rail.hit_area(row, id, mod_id), mod_id, Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
-                    if open
-                        && (ui
-                            .rect_contains_pointer(row.with_min_x(r.left()).with_max_x(r.right()))
-                            || mod_response.has_focus())
-                    {
+                    if open && mod_response.has_focus() {
+                        focused = Some(mod_id);
+                    }
+                    if open && ui.rect_contains_pointer(row) {
                         hovered = Some(mod_id);
                     }
                     if open && mod_response.clicked() {
-                        self.rail.selected = Some(id);
-                        hovered = Some(mod_id);
+                        self.rail.selected = Some(mod_id);
                     }
                     mod_response.on_hover_text(format!(
                         "{}  {}\n{}",
@@ -793,8 +825,14 @@ impl App {
                 }
             }
         }
+        let hovered = hovered.or(focused);
         if let Some(entry) = self.rail.active(&entries, hovered) {
-            self.rail.paint(ui, entry, entries[0].panel.top(), light);
+            let preview = hovered
+                .filter(|id| *id != entry.id)
+                .and_then(|id| entries.iter().find(|e| e.id == id))
+                .copied();
+            self.rail
+                .paint(ui, entry, preview, entries[0].panel.top(), light);
             if play_button(ui, entry) {
                 let game = &self.data.games[entry.game];
                 let selected = entry.variant;
@@ -970,7 +1008,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn play_follows_mod_hover_within_a_pinned_game_and_resets_on_collapse() {
+    fn mod_click_locks_play_until_reselection_or_collapse() {
         let mut rail = LibraryRail::default();
         let id = Id::new("base");
         let panel = Rect::from_min_size(Pos2::ZERO, vec2(600., GAME_HEIGHT + MOD_HEIGHT));
@@ -996,13 +1034,24 @@ mod tests {
             panel: base.row,
             ..base
         };
-        let rows = [base, child, other];
+        let sibling = Entry {
+            id: id.with("another"),
+            variant: Some(1),
+            ..child
+        };
+        let rows = [base, child, sibling, other];
         rail.selected = Some(id);
         let active = rail.active(&rows, Some(child.id)).unwrap();
         assert_eq!(active.variant, Some(0));
         rail.inner.target = Some(active.id);
         assert_eq!(rail.active(&rows, Some(other.id)).unwrap().id, child.id);
         assert_eq!(rail.active(&rows, Some(base.id)).unwrap().id, base.id);
+        rail.selected = Some(child.id);
+        for hover in [Some(sibling.id), Some(base.id), Some(other.id), None] {
+            assert_eq!(rail.active(&rows, hover).unwrap().id, child.id);
+        }
+        rail.selected = Some(sibling.id);
+        assert_eq!(rail.active(&rows, Some(child.id)).unwrap().id, sibling.id);
         assert_eq!(rail.active(&[base, other], None).unwrap().variant, None);
         rail.selected = None;
         let standalone = rail.active(&rows, Some(other.id)).unwrap();
