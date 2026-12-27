@@ -3,7 +3,7 @@
 #![allow(clippy::disallowed_methods)] // This measurement harness times Sim::step from outside the simulation.
 use sta_content::{ContentDb, MapDef, Profile, Region, RegionKind, RegionShape};
 use sta_core::{Fixed, PlayerId, TeamId, Vec3};
-use sta_sim::command::{Command, CommandKind, Order};
+use sta_sim::command::{Command, CommandKind, MoveMode, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{Sim, WorldSource};
 use std::sync::Arc;
@@ -94,7 +94,7 @@ fn main() {
                 units,
                 to: position(-x, lane),
                 queue: false,
-                mode: None,
+                mode: Some(MoveMode::Group),
             }),
         });
     }
@@ -103,6 +103,10 @@ fn main() {
         let start = Instant::now();
         sim.step(if tick == 0 { &commands } else { &[] });
         elapsed.push(start.elapsed().as_secs_f64() * 1000.0);
+        if tick == 0 && count > 1 {
+            assert!(!sim.groups().is_empty());
+            assert!(sim.groups().iter().all(|group| group.mode == MoveMode::Group));
+        }
     }
     let first = elapsed[0];
     elapsed.sort_by(f64::total_cmp);
