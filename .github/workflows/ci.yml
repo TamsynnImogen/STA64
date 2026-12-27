@@ -244,3 +244,38 @@ jobs:
           case "${{ needs.core.result }} ${{ needs.converter-staleness.result }} ${{ needs.game.result }}" in
             *failure*|*cancelled*) exit 1 ;;
           esac
+
+  mounted_artifacts:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - name: Use the PR test profile
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Check the combined workspace
+        run: cargo check --locked --workspace --all-targets
+      - name: Build Linux executables for installation-gated checks
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        run: |
+          mkdir validation
+          cargo test --locked --release -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/executables.jsonl"
+          jq -r 'select(.executable != null and .profile.test == true) | [.target.name,.executable] | @tsv' "$RUNNER_TEMP/executables.jsonl" |
+          while read -r crate executable; do cp "$executable" "validation/${crate}_tests"; done
+          test -x validation/sta64_render_tests && test -x validation/sta64_ui_tests && test -x validation/sta64_tests
+          cargo build --locked --release -p sta64 --bin sta64
+          cp target/release/sta64 validation/
+          tar czf validation.tar.gz validation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-candidate-and-tests
+          path: validation.tar.gz
+          retention-days: 3
