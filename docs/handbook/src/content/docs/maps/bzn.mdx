@@ -74,6 +74,18 @@ example `kind: "Nebula"` or `shape: {Sphere: {...}}`. The writer and reader
 round trip to an equal map. This is the format of editor-made maps.
 See [JSON5 content](../../rules/json5/).
 
+## Quad shield overrides
+
+A valid Fleet Operations extension object-editor record can set the current and maximum
+strength of each shield facing on a single four-facing craft. The order is fore, aft,
+port and starboard. Each maximum must be positive, the total must fit the supported
+shield capacity, and current strength must lie between zero and that facing’s maximum.
+
+In a native JSON5 map, `quad_shields` maps the zero-based placement index to four
+`[current, maximum]` pairs in that order. The in-game inspector exposes the four
+maxima on eligible craft. The class definition still supplies the defaults for other
+placements of the same ship.
+
 ## Reference
 
 Armada I:

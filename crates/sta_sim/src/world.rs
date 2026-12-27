@@ -152,6 +152,7 @@ pub struct Shields {
     /// Authored (unscaled) strengths. Rehydrated from content on load.
     pub(crate) facing_template: Option<[Fixed; 4]>,
     pub(crate) armour: bool,
+    pub(crate) instance_facings: bool,
 }
 
 impl Shields {
@@ -168,6 +169,7 @@ impl Shields {
             directional,
             facing_template: None,
             armour: false,
+            instance_facings: false,
         }
     }
 
@@ -190,6 +192,22 @@ impl Shields {
     pub(crate) fn configure(&mut self, def: &UnitDef, features: &Features) {
         self.facing_template = def.shield_facings.filter(|_| features.directional_shields);
         self.armour = self.facing_template.is_some() && def.shields_as_armour;
+    }
+
+    /// Only the four-pool extension layout has independently editable maxima.
+    pub fn has_quad_template(&self) -> bool {
+        self.directional && self.facing_template.is_some_and(|caps| caps.iter().all(|cap| *cap > Fixed::ZERO))
+    }
+
+    pub(crate) fn instance_template(&self) -> Option<[Fixed; 4]> {
+        self.facing_template.filter(|_| self.instance_facings)
+    }
+
+    pub(crate) fn hash_instance_facings(&self, h: &mut Fnv) {
+        if let Some(caps) = self.instance_template() {
+            h.str("quad shield capacities");
+            for cap in caps { h.fixed(cap); }
+        }
     }
 
     pub(crate) fn set_fraction(&mut self, fraction: Fixed) {
@@ -440,6 +458,7 @@ impl Entity {
         {
             h.fixed(f);
         }
+        self.shields.hash_instance_facings(h);
         h.u64(self.shields.directional as u64);
         h.u64(self.flags.0 as u64);
         match self.progress {

@@ -988,6 +988,17 @@ fn apply_inspector(
         names.set_overrides(id, name.as_deref(), plan.saved.captain.as_deref(), plan.saved.registry.as_deref());
     }
     if let (Some(doc), Some(object)) = (document, plan.object) {
+        if plan.quad_craft && doc.map.a1.is_none() && doc.map.version != sta_bzn::sol::VERSION {
+            if let Some(pools) = plan.saved.shields {
+                doc.map.craft_overrides.entry(object.entity_id).or_default().shields =
+                    Some(pools.map(|p| p.map(Fixed::to_f32)));
+            } else if let Some(record) = doc.map.craft_overrides.get_mut(&object.entity_id) {
+                record.shields = None;
+                if record.captain.is_none() && record.registry.is_none() {
+                    doc.map.craft_overrides.remove(&object.entity_id);
+                }
+            }
+        }
         if let Some(index) = index {
             doc.update_object(index, object, plan.saved);
         } else if let Some(ids) = ids {

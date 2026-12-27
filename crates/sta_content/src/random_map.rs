@@ -525,6 +525,7 @@ fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects:
         });
     }
     Map {
+        craft_overrides: Default::default(),
         version: 2167,
         binary: true,
         mission_type: "mp-regular".into(),

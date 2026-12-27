@@ -149,6 +149,7 @@ fn build(spec: &Spec) -> Result<Map, String> {
         });
     }
     Ok(Map {
+        craft_overrides: Default::default(),
         version: 2167,
         binary: true,
         mission_type: spec.mission_type.clone(),

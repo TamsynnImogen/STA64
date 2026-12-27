@@ -114,6 +114,17 @@ impl Sim {
             if let Some(state) = o.initial {
                 sim.apply_initial_state(id, state);
             }
+            if let Some(&pools) = s.map.quad_shields.get(&(index as u32))
+                && let Some(actor) = sim.units.get_mut(id)
+                && actor.kind == EntityKind::Craft && actor.shields.has_quad_template()
+                && let Some(def) = s.content.unit(key)
+            {
+                if let Some(shields) = actor.shields.edited_pools(actor.kind, def.shield_facings, pools) {
+                    actor.shields = shields;
+                } else {
+                    warnings.push(Warning::new(&o.odf, "invalid quad shield pools in map placement"));
+                }
+            }
             // A map object's own label, else its class `label` (every object of the class the
             // same; read from the executables, static, Armada I and II).
             if let Some(label) = o.label.as_ref().or(s.content.unit(key).and_then(|def| def.stats.label.as_ref())) {

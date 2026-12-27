@@ -16,6 +16,8 @@ pub struct CraftOverrides {
     pub registry: Option<String>,
     /// Forward, aft, port, starboard: [current, maximum].
     pub shields: Option<[[f32; 2]; 4]>,
+    // Preserve ANSI bytes and spare data while editing a shield record.
+    original: Vec<u8>,
 }
 
 const SIZE: usize = 1076;
@@ -78,7 +80,39 @@ fn payload(bytes: &[u8]) -> Option<CraftOverrides> {
         captain: (flags & 1 != 0).then_some(captain),
         registry: (flags & 2 != 0).then_some(registry),
         shields,
+        original: bytes.to_vec(),
     })
+}
+
+impl CraftOverrides {
+    pub(crate) fn encoded(&self) -> Option<Vec<u8>> {
+        let mut bytes = if self.original.is_empty() { vec![0; SIZE] } else { self.original.clone() };
+        bytes[..8].copy_from_slice(b"A2FOEDIT");
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&(SIZE as u32).to_le_bytes());
+        let flags = u32::from(self.captain.is_some()) | (u32::from(self.registry.is_some()) << 1)
+            | (u32::from(self.shields.is_some()) << 2);
+        bytes[16..20].copy_from_slice(&flags.to_le_bytes());
+        for (value, start) in [(&self.captain, 52), (&self.registry, 564)] {
+            let Some(value) = value else { continue };
+            let field = &mut bytes[start..start + 512];
+            let end = field.iter().position(|b| *b == 0)?;
+            if String::from_utf8_lossy(&field[..end]) != value.as_str() {
+                // Edited legacy names can be written without a code-page assumption only in ASCII.
+                if !value.is_ascii() || value.contains('\0') || value.len() >= field.len() { return None; }
+                field.fill(0);
+                field[..value.len()].copy_from_slice(value.as_bytes());
+            }
+        }
+        if let Some(pools) = self.shields {
+            for (i, [now, max]) in pools.into_iter().enumerate() {
+                bytes[20 + i*4..24 + i*4].copy_from_slice(&now.to_le_bytes());
+                bytes[36 + i*4..40 + i*4].copy_from_slice(&max.to_le_bytes());
+            }
+        }
+        payload(&bytes)?;
+        Some(bytes)
+    }
 }
 
 fn hex_payload(line: &[u8]) -> Option<CraftOverrides> {
@@ -294,6 +328,9 @@ mod tests {
         let mut binary = b"version [1] =\n2\nBinaryMode [1] =\ntrue\n".to_vec();
         binary_object(42, &bytes, &mut binary);
         assert_eq!(read(&binary)[&42], value);
+        for source in [text.as_bytes(), binary.as_slice()] {
+            assert_eq!(crate::parse(source).unwrap().craft_overrides.get(&42), Some(&value));
+        }
     }
 
     #[test]

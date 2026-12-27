@@ -19,7 +19,54 @@ const SYSTEMS: [Subsystem; 5] = [
 
 const MAX_VALUE: Fixed = Fixed::from_int(1_000_000_000);
 
+pub(crate) fn checked_capacity(caps: [Fixed; 4]) -> Option<Fixed> {
+    let total = caps.into_iter().try_fold(0_i64, |sum, cap| {
+        (cap >= Fixed::ZERO).then_some(())?;
+        sum.checked_add(cap.to_bits())
+    })?;
+    (total <= MAX_VALUE.to_bits()).then_some(Fixed::from_bits(total))
+}
+
+impl crate::world::Shields {
+    pub(crate) fn edited_pools(self, kind: EntityKind, authored: Option<[Fixed; 4]>, shields: [[Fixed; 2]; 4]) -> Option<Self> {
+        let mut shield_edit = self;
+        if !matches!(kind, EntityKind::Craft | EntityKind::Station)
+            || !shields.into_iter().all(|[now, max]| now >= Fixed::ZERO && now <= max && max <= MAX_VALUE)
+        {
+            return None;
+        }
+        let caps = shields.map(|pool| pool[1]);
+        shield_edit.max = match shield_edit.facing_template {
+            Some(_) => checked_capacity(caps)?,
+            None => caps[0],
+        };
+        if kind == EntityKind::Craft && shield_edit.has_quad_template() {
+            if caps.iter().any(|cap| *cap <= Fixed::ZERO) { return None; }
+            // Retain an existing template through current-only edits after an upgrade.
+            if caps != self.caps() {
+                shield_edit.instance_facings = Some(caps) != authored;
+                shield_edit.facing_template = Some(caps);
+            }
+        }
+        if caps != shield_edit.caps()
+            || (!shield_edit.directional && shields.iter().any(|&p| p != shields[0]))
+        {
+            return None;
+        }
+        shield_edit.now = if shield_edit.directional { shields.map(|p| p[0]) }
+            else { [shields[0][0], Fixed::ZERO, Fixed::ZERO, Fixed::ZERO] };
+        Some(shield_edit)
+    }
+}
+
 impl Sim {
+    /// Can this object represent the four imported [current, maximum] pairs?
+    pub fn accepts_shield_pools(&self, id: EntityId, pools: [[Fixed; 2]; 4]) -> bool {
+        let Some(unit) = self.units.get(id) else { return false };
+        let Some(def) = self.content.as_ref().and_then(|db| db.unit(unit.def)) else { return false };
+        unit.shields.edited_pools(unit.kind, def.shield_facings, pools).is_some()
+    }
+
     pub(crate) fn inspect_placement(&mut self, inspection: Inspection) -> Option<EntityId> {
         let Inspection {
             id,
@@ -58,21 +105,10 @@ impl Sim {
         {
             return None;
         }
-        if let Some(shields) = properties.shields {
-            let mut expected = unit.shields;
-            expected.max = if expected.facing_template.is_some() {
-                shields.iter().map(|pool| pool[1]).fold(Fixed::ZERO, |sum, cap| sum + cap)
-            } else {
-                shields[0][1]
-            };
-            if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
-                || expected.max > MAX_VALUE
-                || shields.iter().zip(expected.caps()).any(|(&p, cap)| !pair(p) || p[1] != cap)
-                || (!unit.shields.directional && shields.iter().any(|&p| p != shields[0]))
-            {
-                return None;
-            }
-        }
+        let shield_edit = match properties.shields {
+            Some(pools) => Some(unit.shields.edited_pools(unit.kind, def.shield_facings, pools)?),
+            None => None,
+        };
         if let Some(energy) = properties.energy {
             let cap = self.specials.pool(id, def)?.max;
             if energy < Fixed::ZERO
@@ -198,18 +234,8 @@ impl Sim {
                 return None;
             }
         }
-        if let Some(shields) = properties.shields {
-            let actor = next.units.get_mut(id)?;
-            actor.shields.max = if actor.shields.facing_template.is_some() {
-                shields.iter().map(|pool| pool[1]).fold(Fixed::ZERO, |sum, cap| sum + cap)
-            } else {
-                shields[0][1]
-            };
-            if actor.shields.directional {
-                actor.shields.now = shields.map(|p| p[0]);
-            } else {
-                actor.shields.now = [shields[0][0], Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
-            }
+        if let Some(shields) = shield_edit {
+            next.units.get_mut(id)?.shields = shields;
             for pool in 0..4 {
                 next.zero_shield_holds.clear_pool(id, pool);
             }
@@ -258,6 +284,58 @@ mod tests {
     use sta_core::{PlayerId, Vec3};
 
     use super::*;
+
+    #[test]
+    fn map_quad_capacities_survive_edits_healing_and_snapshot() {
+        let n = Fixed::from_int;
+        let mut craft = sta_content::UnitDef::new("quad", "craft");
+        craft.hull = n(100);
+        craft.shield_facings = Some([n(25); 4]);
+        craft.shields.max = n(100);
+        let mut features = sta_content::Features::default();
+        features.directional_shields = true;
+        let db = Arc::new(sta_content::ContentDb::builder().features(features).unit(craft).build().unwrap());
+        let mut map = MapDef::empty();
+        let placement = sta_content::MapObject { odf: "quad".into(), owner: Some(0), pos: Vec3::ZERO,
+            heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None };
+        map.objects.extend([placement.clone(), placement]);
+        let pools = [[3, 10], [2, 20], [1, 30], [0, 40]].map(|p| p.map(n));
+        map.quad_shields.insert(0, pools);
+        let setup = GameSetup { seed: 42, content: db.clone(), map: Arc::new(map), players: vec![], options: Default::default() };
+        let log = crate::replay::Replay::new(&setup);
+        let reopened = crate::replay::Replay::decode(&log.encode()).unwrap();
+        assert_eq!(reopened.map.quad_shields, setup.map.quad_shields);
+        let mut sim = Sim::from_setup(&setup);
+        let ids: Vec<_> = sim.units.iter().map(|u| u.id).collect();
+        let id = ids[0];
+        assert_eq!(sim.unit(id).unwrap().shields.view(), pools);
+        assert_eq!(sim.unit(ids[1]).unwrap().shields.view(), [[n(25); 2]; 4]);
+        let edit = |sim: &mut Sim, pools| sim.edit_placement(PlacementEdit::Inspect(Box::new(Inspection {
+            id, at: Vec3::ZERO, owner: PlayerId(0), heading: (Fixed::ZERO, Fixed::ONE),
+            label: None, name: None, properties: ObjectProperties { shields: Some(pools), ..Default::default() },
+        })));
+        let before = sim.digest();
+        for invalid in [
+            [[n(0), n(0)]; 4], [[n(3), n(2)]; 4], [[n(0), MAX_VALUE]; 4],
+        ] {
+            assert_eq!(edit(&mut sim, invalid), None);
+            assert_eq!(sim.digest(), before);
+        }
+        let mut changed = pools;
+        changed[1][1] = n(30);
+        changed[2][1] = n(20);
+        assert_eq!(edit(&mut sim, changed), Some(id));
+        assert_ne!(sim.digest(), before, "equal total, different sector limits");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.snapshot(), sim.snapshot());
+        assert_eq!(restored.unit(id).unwrap().shields.view(), changed);
+        for actor in [&mut restored, &mut sim] {
+            assert!(actor.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::Heal(id)));
+            assert_eq!(actor.unit(id).unwrap().shields.view(), changed.map(|p| [p[1]; 2]));
+            actor.step(&[]);
+        }
+        assert_eq!(sim.digest(), restored.digest());
+    }
 
     #[test]
     fn invalid_inspector_field_leaves_all_simulation_state_untouched() {

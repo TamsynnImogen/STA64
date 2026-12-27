@@ -177,7 +177,9 @@ impl Sim {
             }
             if old.shields != new.shields {
                 let initial = spawned.contains(&ship.id) && def.initial_shields.is_none() && old == Stats::default();
-                apply_shield_capacity(ship, def.shields.max * new.shields, initial);
+                let base = ship.shields.instance_template()
+                    .and_then(crate::inspector_edit::checked_capacity).unwrap_or(def.shields.max);
+                apply_shield_capacity(ship, base * new.shields, initial);
             }
             if new != Stats::default() {
                 self.ship_upgrades.0.insert(ship.id, new);
