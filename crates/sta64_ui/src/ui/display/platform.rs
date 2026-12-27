@@ -9,6 +9,56 @@ pub(super) struct Identity {
 
 type Area = ([i32; 2], [u32; 2]);
 
+/// Read active connectors from the X server. Xwayland can move a window on unplug
+/// while winit still has both monitor handles in its cached RandR enumeration.
+#[cfg(target_os = "linux")]
+pub(super) fn x11_outputs() -> Option<std::collections::BTreeMap<String, Area>> {
+    use x11rb::{
+        connection::Connection,
+        protocol::randr::{ConnectionExt, SetConfig},
+    };
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let res = conn
+        .randr_get_screen_resources_current(root)
+        .ok()?
+        .reply()
+        .ok()?;
+    let mut active = std::collections::BTreeMap::new();
+    for id in res.outputs {
+        let info = conn
+            .randr_get_output_info(id, res.config_timestamp)
+            .ok()?
+            .reply()
+            .ok()?;
+        if info.status != SetConfig::SUCCESS {
+            return None;
+        }
+        if info.crtc == 0 {
+            continue;
+        }
+        let crtc = conn
+            .randr_get_crtc_info(info.crtc, res.config_timestamp)
+            .ok()?
+            .reply()
+            .ok()?;
+        if crtc.status != SetConfig::SUCCESS {
+            return None;
+        }
+        if crtc.mode != 0 {
+            let name = String::from_utf8_lossy(&info.name).into_owned();
+            active.insert(
+                name,
+                (
+                    [i32::from(crtc.x), i32::from(crtc.y)],
+                    [u32::from(crtc.width), u32::from(crtc.height)],
+                ),
+            );
+        }
+    }
+    Some(active)
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     let name = handle.name().unwrap_or_default();

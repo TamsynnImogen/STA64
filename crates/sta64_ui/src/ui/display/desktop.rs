@@ -60,6 +60,7 @@ impl Pending {
 #[derive(Resource, Default)]
 pub(super) struct Desktop {
     entities: Vec<Entity>,
+    backend_monitor_count: usize,
     wayland: bool,
     window: Option<Entity>,
     active: Option<Entity>,
@@ -89,6 +90,8 @@ impl Desktop {
             .display_handle()
             .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)));
         let primary = native.primary_monitor();
+        #[cfg(target_os = "linux")]
+        let live = (!self.wayland).then(super::platform::x11_outputs).flatten();
         let mut rows = Vec::new();
         for (ordinal, handle) in native.available_monitors().enumerate() {
             let Some((entity, _)) = monitors
@@ -98,10 +101,20 @@ impl Desktop {
                 continue;
             };
             let size = handle.size();
-            if size.width == 0 || size.height == 0 {
+            let pos = handle.position();
+            let (origin, dimensions) = ([pos.x, pos.y], [size.width, size.height]);
+            #[cfg(target_os = "linux")]
+            let (origin, dimensions) = if let Some(live) = &live {
+                let Some(bounds) = handle.name().and_then(|name| live.get(&name)) else {
+                    continue;
+                };
+                *bounds
+            } else {
+                (origin, dimensions)
+            };
+            if dimensions.contains(&0) {
                 continue;
             }
-            let pos = handle.position();
             let mut modes: Vec<_> = if self.wayland {
                 vec![]
             } else {
@@ -117,8 +130,8 @@ impl Desktop {
             let id = MonitorId {
                 device: identity.device,
                 name: identity.label,
-                origin: [pos.x, pos.y],
-                size: [size.width, size.height],
+                origin,
+                size: dimensions,
                 ordinal,
             };
             rows.push((
@@ -179,10 +192,11 @@ fn apply_native(
 ) {
     let now = Instant::now();
     let fresh = desktop.window != Some(entity);
+    let backend_monitor_count = monitors.iter().count();
     let refresh = fresh
         || options.refresh
         || options.request.is_some()
-        || monitors.iter().count() != desktop.entities.len()
+        || backend_monitor_count != desktop.backend_monitor_count
         || desktop
             .last_poll
             .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5));
@@ -190,6 +204,7 @@ fn apply_native(
         options.outputs = desktop.enumerate(handles, monitors, native);
         options.refresh = false;
         desktop.last_poll = Some(now);
+        desktop.backend_monitor_count = backend_monitor_count;
     }
     if options.outputs.is_empty() {
         return;
@@ -216,6 +231,17 @@ fn apply_native(
             .find_entity(*e)
             .as_ref()
             .is_some_and(|h| Some(h) == current.as_ref())
+    });
+    #[cfg(target_os = "linux")]
+    let actual = actual.or_else(|| {
+        if desktop.wayland {
+            return None;
+        }
+        let pos = native.outer_position().ok()?;
+        let size = native.outer_size();
+        let index =
+            display::output_at_window(&options.outputs, [pos.x, pos.y], [size.width, size.height])?;
+        desktop.entities.get(index).copied()
     });
     if let Some(pending) = desktop.pending.as_mut() {
         let target = pending.target;
@@ -326,8 +352,20 @@ fn apply_native(
     let lost = desktop
         .active
         .is_some_and(|e| !desktop.entities.contains(&e));
+    // The manager can relocate the window before the inventory refresh. In that
+    // order the active entity survives, but the persisted output still needs fallback.
+    let saved_disconnected = refresh
+        && settings
+            .display
+            .as_ref()
+            .is_some_and(|p| display::locate(&options.outputs, &p.monitor).is_none());
     let config = (settings.fullscreen, settings.window_size);
-    if !fresh && !lost && desktop.last_settings == Some(config) && explicit.is_none() {
+    if !fresh
+        && !lost
+        && !saved_disconnected
+        && desktop.last_settings == Some(config)
+        && explicit.is_none()
+    {
         // Track a compositor or manual window move for the next hot-unplug.
         if actual.is_some() {
             desktop.active = actual;
