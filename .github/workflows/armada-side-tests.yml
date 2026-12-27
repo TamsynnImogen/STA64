@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   game:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -17,17 +18,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - name: Build the skirmish and lobby tests for installed-game verification
+      - name: Check the combined workspace
+        run: cargo check --locked --workspace --all-targets
+      - name: Build Linux executables for installation-gated checks
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
-          cargo test --locked --release -p sta64 --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/executables.jsonl"
-          exe=$(jq -r 'select(.target.name == "sta64" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/executables.jsonl")
-          test -x "$exe"
-          cp "$exe" sta64_tests
-          gzip -1 sta64_tests
+          mkdir validation
+          cargo test --locked --release -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/executables.jsonl"
+          jq -r 'select(.executable != null and .profile.test == true) | [.target.name,.executable] | @tsv' "$RUNNER_TEMP/executables.jsonl" |
+          while read -r crate executable; do cp "$executable" "validation/${crate}_tests"; done
+          test -x validation/sta64_render_tests && test -x validation/sta64_ui_tests && test -x validation/sta64_tests
+          cargo build --locked --release -p sta64 --bin sta64
+          cp target/release/sta64 validation/
+          tar czf validation.tar.gz validation
       - uses: actions/upload-artifact@v4
         with:
-          name: armada-side-tests
-          path: sta64_tests.gz
-          retention-days: 2
+          name: linux-candidate-and-tests
+          path: validation.tar.gz
+          retention-days: 3
