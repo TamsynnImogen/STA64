@@ -6039,6 +6039,7 @@ dependencies = [
  "core-foundation 0.9.4",
  "getrandom 0.4.3",
  "image",
+ "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
  "sta64_render",
  "sta64_shared",

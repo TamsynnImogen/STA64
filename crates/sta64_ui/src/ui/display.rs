@@ -32,12 +32,16 @@ struct AppliedDisplay {
     windowed_size: Option<(u32, u32)>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Resource, Default, Deref, DerefMut)]
+struct DisplayOptions(sta64_shared::engine::display::DisplayOptions);
+
 pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        app.init_resource::<desktop::Desktop>().add_systems(PostUpdate,desktop::update.after(apply_display));
+        app.init_resource::<DisplayOptions>().init_resource::<desktop::Desktop>().add_systems(PostUpdate,desktop::update.after(apply_display));
         app.init_resource::<AppliedDisplay>()
             .add_systems(PostUpdate, apply_display);
     }

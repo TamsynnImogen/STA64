@@ -183,9 +183,21 @@ pub(super) fn identity(handle: &MonitorHandle) -> Identity {
             (!text.is_null()).then(|| CFString::wrap_under_create_rule(text).to_string())
         }
     };
+    // Older macOS versions lack localizedName. The event-loop thread owns the screen access.
+    use objc2::{runtime::NSObjectProtocol, sel};
+    let label = handle
+        .ns_screen()
+        .and_then(|ptr| unsafe {
+            let screen = ptr.cast::<objc2_app_kit::NSScreen>().as_ref()?;
+            screen
+                .respondsToSelector(sel!(localizedName))
+                .then(|| screen.localizedName().to_string())
+        })
+        .or_else(|| handle.name())
+        .unwrap_or_default();
     Identity {
         device: id,
-        label: handle.name().unwrap_or_default(),
+        label,
         native_size: None,
     }
 }

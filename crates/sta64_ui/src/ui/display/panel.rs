@@ -1,5 +1,5 @@
 //! A shared display picker for stock, native and in-game graphics pages.
-use super::desktop::{Choice, Desktop};
+use super::DisplayOptions;
 use crate::shared::{
     i18n::{tr, trf},
     settings::Settings,
@@ -8,6 +8,7 @@ use crate::ui::theme::{
     ButtonClicked, DropdownChanged, FocusScope, Theme, button, dropdown, label,
 };
 use bevy::prelude::*;
+use sta64_shared::engine::display::DisplayRequest;
 use sta64_shared::engine::display::{
     DisplayPreference, Mode, MonitorId, Output, locate, preferred,
 };
@@ -34,12 +35,12 @@ pub fn monitor_button(theme: &Theme, title: &str, width: f32) -> impl Bundle {
 #[derive(Clone, PartialEq, Eq)]
 struct Draft {
     owner: Entity,
-    choice: Choice,
+    choice: DisplayRequest,
 }
 #[derive(Resource, Default)]
 struct Panel {
     draft: Option<Draft>,
-    painted: Option<(Draft, Vec<Output>, Option<&'static str>, bool)>,
+    painted: Option<(Draft, Vec<Output>, Option<&'static str>)>,
 }
 
 pub(crate) fn register(app: &mut App) {
@@ -50,7 +51,7 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (input, paint)
                 .chain()
-                .run_if(resource_exists::<Desktop>)
+                .run_if(resource_exists::<DisplayOptions>)
                 .run_if(resource_exists::<Settings>)
                 .run_if(resource_exists::<Theme>),
         );
@@ -64,7 +65,7 @@ fn input(
     actions: Query<&Action>,
     items: Query<&Items>,
     mut panel: ResMut<Panel>,
-    mut desktop: ResMut<Desktop>,
+    mut desktop: ResMut<DisplayOptions>,
     settings: Res<Settings>,
 ) {
     if panel
@@ -83,7 +84,7 @@ fn input(
             ) {
                 panel.draft = Some(Draft {
                     owner: e,
-                    choice: Choice {
+                    choice: DisplayRequest {
                         fullscreen: settings.fullscreen,
                         preference: DisplayPreference {
                             monitor: desktop.outputs[i].id.clone(),
@@ -137,17 +138,13 @@ fn paint(
     mut commands: Commands,
     theme: Res<Theme>,
     mut panel: ResMut<Panel>,
-    desktop: Res<Desktop>,
+    desktop: Res<DisplayOptions>,
     roots: Query<Entity, With<Dialog>>,
 ) {
-    let next = panel.draft.as_ref().map(|d| {
-        (
-            d.clone(),
-            desktop.outputs.clone(),
-            desktop.notice,
-            desktop.wayland,
-        )
-    });
+    let next = panel
+        .draft
+        .as_ref()
+        .map(|d| (d.clone(), desktop.outputs.clone(), desktop.notice));
     if next == panel.painted {
         return;
     }
@@ -155,7 +152,7 @@ fn paint(
     for root in &roots {
         commands.entity(root).despawn();
     }
-    let Some((draft, outputs, notice, wayland)) = &panel.painted else {
+    let Some((draft, outputs, notice)) = &panel.painted else {
         return;
     };
     if outputs.is_empty() {
@@ -191,9 +188,7 @@ fn paint(
         .collect();
     let mut modes = vec![(false, None), (true, None)];
     let mut labels = vec![tr("Windowed"), tr("Borderless fullscreen")];
-    if let Some(i) = selected
-        && !wayland
-    {
+    if let Some(i) = selected {
         for &m in &outputs[i].modes {
             modes.push((true, Some(m)));
             labels.push(trf(
@@ -281,4 +276,72 @@ fn paint(
                     });
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picking_a_third_display_changes_the_draft_until_apply() {
+        let mut app = App::new();
+        app.init_resource::<Panel>()
+            .init_resource::<DisplayOptions>()
+            .init_resource::<Settings>()
+            .add_message::<ButtonClicked>()
+            .add_message::<DropdownChanged>()
+            .add_systems(Update, input);
+        let mode = Mode {
+            width: 2560,
+            height: 1440,
+            millihertz: 144000,
+        };
+        let outputs: Vec<_> = (0..3)
+            .map(|index| Output {
+                id: MonitorId {
+                    device: Some(format!("test-{index}")),
+                    name: "Panel".into(),
+                    origin: [index * 1920, 0],
+                    size: [1920, 1080],
+                    ordinal: index as usize,
+                },
+                native_size: None,
+                primary: index == 0,
+                modes: if index == 0 { vec![mode] } else { vec![] },
+            })
+            .collect();
+        let first = DisplayPreference {
+            monitor: outputs[0].id.clone(),
+            exclusive: Some(mode),
+        };
+        let last = outputs[2].id.clone();
+        app.world_mut().resource_mut::<Settings>().display = Some(first.clone());
+        let items = Items::Outputs(outputs.iter().map(|o| o.id.clone()).collect());
+        app.world_mut().resource_mut::<DisplayOptions>().outputs = outputs;
+        let open = app.world_mut().spawn(Open).id();
+        let picker = app.world_mut().spawn(items).id();
+        let apply = app.world_mut().spawn(Action::Apply).id();
+        app.world_mut().write_message(ButtonClicked(open));
+        app.update();
+        app.world_mut().write_message(DropdownChanged {
+            entity: picker,
+            index: 2,
+        });
+        app.update();
+        assert!(app.world().resource::<DisplayOptions>().request.is_none());
+        app.world_mut().write_message(ButtonClicked(apply));
+        app.update();
+        let request = app
+            .world()
+            .resource::<DisplayOptions>()
+            .request
+            .as_ref()
+            .unwrap();
+        assert_eq!(request.preference.monitor, last);
+        assert_eq!(request.preference.exclusive, None);
+        assert_eq!(
+            app.world().resource::<Settings>().display.as_ref(),
+            Some(&first)
+        );
+    }
 }
