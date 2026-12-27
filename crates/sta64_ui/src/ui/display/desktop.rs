@@ -60,7 +60,6 @@ impl Pending {
 #[derive(Resource, Default)]
 pub(super) struct Desktop {
     entities: Vec<Entity>,
-    backend_monitor_count: usize,
     wayland: bool,
     window: Option<Entity>,
     active: Option<Entity>,
@@ -69,6 +68,7 @@ pub(super) struct Desktop {
     last_probe: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
     restore: Option<[u32; 2]>,
+    backend_monitor_count: usize,
 }
 
 fn mode(w: u32, h: u32, hz: u32) -> Mode {
@@ -89,9 +89,9 @@ impl Desktop {
         self.wayland = native
             .display_handle()
             .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)));
-        let primary = native.primary_monitor();
         #[cfg(target_os = "linux")]
         let live = (!self.wayland).then(super::platform::x11_outputs).flatten();
+        let primary = native.primary_monitor();
         let mut rows = Vec::new();
         for (ordinal, handle) in native.available_monitors().enumerate() {
             let Some((entity, _)) = monitors
