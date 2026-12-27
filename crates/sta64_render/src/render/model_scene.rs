@@ -1204,7 +1204,11 @@ mod tests {
         use bevy::image::CompressedImageFormats;
         let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default", "opaque", "alphathreshold"]))
             .expect("the written SOD parses");
-        let model = Model::from_sod(&sod);
+        let mut model = Model::from_sod(&sod);
+        // A second half under a reflected transform, sharing the first half's texture.
+        let wing = model.nodes.iter().position(|n| n.name == "part1").unwrap();
+        model.nodes[wing].transform.m[0] = -1.0;
+        model.nodes[wing].transform.m[9] = -4.0;
         let vfs = sta_vfs::Vfs::default();
         let sprites = SpriteTable::default();
         let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
@@ -1226,10 +1230,17 @@ mod tests {
         queue.apply(&mut world);
         let view = crate::render::hulls::HullView::default();
         let mut cut = std::collections::BTreeMap::new();
-        let mut q = world.query::<(&crate::render::appearance::ModelPart, &MeshMaterial3d<StandardMaterial>, &crate::render::hulls::HullPart)>();
-        for (part, material, hull) in q.iter(&world) {
+        let mut q = world.query::<(&crate::render::appearance::ModelPart, &MeshMaterial3d<StandardMaterial>, &crate::render::hulls::HullPart, &Mesh3d, &ChildOf)>();
+        for (part, material, hull, mesh, parent) in q.iter(&world) {
             let material = materials.get(&material.0).expect("spawned material");
             let params = crate::render::hulls::hull_material(material, hull, &view).params;
+            let mesh = meshes.get(&mesh.0).expect("submitted submesh");
+            assert_eq!(mesh.count_vertices(), 3, "one complete face per half");
+            if part.node == wing {
+                let node = world.get::<Transform>(parent.parent()).expect("reflected node transform");
+                assert_eq!(node.transform_point(Vec3::X), Vec3::new(-5.0, 0.0, 0.0));
+                assert_eq!(material.alpha_mode, AlphaMode::Opaque);
+            }
             cut.insert(model.nodes[part.node].name.clone(), params.cut.x);
         }
         assert_eq!(cut.get("part0"), Some(&0.0), "a default mesh must not cut by texture alpha: {cut:?}");
