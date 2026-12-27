@@ -224,13 +224,30 @@ impl Document {
         map.objects = placements;
         // Canonical BZN output cannot retain records outside Map. An
         // unchanged copy (including after undo) can keep the entire source.
-        if sta_bzn::parse(&self.source).is_ok_and(|original| original == map) {
-            return Ok(self.source.to_vec());
+        if let Ok(mut original) = sta_bzn::parse(&self.source) {
+            if original == map {
+                return Ok(self.source.to_vec());
+            }
+            original.craft_overrides.clone_from(&map.craft_overrides);
+            if original == map
+                && let Some(bytes) = sta_bzn::object_editor_ext::patch_existing(&self.source, &map.craft_overrides)
+            {
+                return Ok(bytes);
+            }
         }
         let bytes = sta_bzn::write::write(&map).map_err(|error| error.to_string())?;
         let parsed = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
         if parsed.objects != map.objects {
             return Err("saved map placements did not round trip".into());
+        }
+        for object in &map.objects {
+            if let Some(expected) = map.craft_overrides.get(&object.entity_id)
+                && !parsed.craft_overrides.get(&object.entity_id).is_some_and(|actual|
+                    actual.shields == expected.shields && actual.captain == expected.captain
+                        && actual.registry == expected.registry)
+            {
+                return Err(format!("saved editor record for object {} did not round trip", object.entity_id));
+            }
         }
         Ok(bytes)
     }

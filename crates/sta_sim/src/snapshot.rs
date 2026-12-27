@@ -1970,7 +1970,11 @@ impl Sim {
                 return Err(corrupt("quad shield capacity rows"));
             }
             rows
-        } else if rest.is_empty() { Vec::new() } else { return Err(corrupt("trailing bytes")); };
+        } else if rest.is_empty() {
+            Vec::new()
+        } else {
+            return Err(SnapshotError::Corrupt("trailing bytes".into()));
+        };
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
         }
