@@ -127,6 +127,31 @@ mod tests {
         (window.resolution.physical_width(), window.resolution.physical_height())
     }
 
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn changing_the_window_keeps_the_same_selection_and_commands() {
+        use crate::ui::hud::{HudFeed, Page, model::grid};
+        use sta_sim::{EntityId, WorldSource};
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder()
+            .unit(sta_content::UnitDef::new("probe", "craft")).build().unwrap());
+        let source = sta_sim::fake::ScriptedSource::from_json5(
+            r#"{units:[{id:1,def:"probe",owner:0,hull:100,rails:[{at:0,pos:{x:0,y:0,z:0}}]}]}"#, &content).unwrap();
+        let feed = HudFeed { view: source.view(), selected: vec![EntityId(1)], content: Some(content), ..default() };
+        let view = feed.view.clone();
+        let buttons = grid(&feed, Page::Top);
+        assert!(!buttons.is_empty());
+        let mut app = app();
+        window(&mut app, 1360, 768);
+        app.insert_resource(feed).insert_resource(Settings::default());
+        app.update();
+        app.world_mut().resource_mut::<Settings>().fullscreen = true;
+        app.update();
+        let after = app.world().resource::<HudFeed>();
+        assert!(std::sync::Arc::ptr_eq(&view, &after.view));
+        assert_eq!(after.selected, [EntityId(1)]);
+        assert_eq!(grid(after, Page::Top), buttons);
+    }
+
     #[test]
     fn absent_settings_or_window_and_replaced_window_are_safe() {
         let mut app = app();

@@ -73,10 +73,10 @@ impl Desktop {
                 .collect();
             modes.sort_unstable();
             modes.dedup();
-            let (device, name) = super::platform::identity(&handle);
+            let identity = super::platform::identity(&handle);
             let id = MonitorId {
-                device,
-                name,
+                device: identity.device,
+                name: identity.label,
                 origin: [pos.x, pos.y],
                 size: [size.width, size.height],
                 ordinal,
@@ -85,6 +85,7 @@ impl Desktop {
                 entity,
                 Output {
                     id,
+                    native_size: identity.native_size,
                     primary: primary.as_ref() == Some(&handle),
                     modes,
                 },
@@ -135,14 +136,14 @@ fn apply_native(
 ) {
     let now = Instant::now();
     let fresh = desktop.window != Some(entity);
-    if fresh
+    let refresh = fresh
         || desktop.refresh
         || desktop.request.is_some()
         || monitors.iter().count() != desktop.entities.len()
         || desktop
             .last_poll
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
-    {
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5));
+    if refresh {
         desktop.enumerate(handles, monitors, native);
         desktop.refresh = false;
         desktop.last_poll = Some(now);
@@ -156,7 +157,7 @@ fn apply_native(
         desktop.pending = None;
         desktop.last_settings = None;
     }
-    if !fresh
+    if !refresh
         && desktop.pending.is_none()
         && desktop.request.is_none()
         && desktop
@@ -174,18 +175,31 @@ fn apply_native(
             .is_some_and(|h| Some(h) == current.as_ref())
     });
     if let Some((choice, target, since)) = desktop.pending.clone() {
-        let matches_mode = match (
-            native.fullscreen(),
-            choice.fullscreen,
-            choice.preference.exclusive,
-        ) {
-            (None, false, _) | (Some(Fullscreen::Borderless(_)), true, None) => true,
-            (Some(Fullscreen::Exclusive(v)), true, Some(m)) => {
-                mode(v.size().width, v.size().height, v.refresh_rate_millihertz()) == m
-            }
-            _ => false,
+        let requested = if choice.fullscreen {
+            choice.preference.exclusive.map_or(
+                display::WindowMode::Borderless,
+                display::WindowMode::Exclusive,
+            )
+        } else {
+            display::WindowMode::Windowed
         };
-        if actual == Some(target) && matches_mode {
+        let observed = match native.fullscreen() {
+            Some(Fullscreen::Exclusive(v)) => display::WindowMode::Exclusive(mode(
+                v.size().width,
+                v.size().height,
+                v.refresh_rate_millihertz(),
+            )),
+            Some(Fullscreen::Borderless(_)) => display::WindowMode::Borderless,
+            None => display::WindowMode::Windowed,
+        };
+        let confirmation = display::confirm(
+            desktop.entities.contains(&target),
+            actual == Some(target),
+            requested,
+            observed,
+            now.duration_since(since) >= Duration::from_secs(4),
+        );
+        if confirmation == display::Confirmation::Applied {
             if settings.display.as_ref() != Some(&choice.preference)
                 || settings.fullscreen != choice.fullscreen
             {
@@ -195,11 +209,11 @@ fn apply_native(
             desktop.active = actual;
             desktop.last_settings = Some((settings.fullscreen, settings.window_size));
             desktop.pending = None;
-        } else if !desktop.entities.contains(&target) {
+        } else if confirmation == display::Confirmation::Disconnected {
             desktop.pending = None;
             desktop.active = None;
             desktop.last_settings = None;
-        } else if now.duration_since(since) > Duration::from_secs(4) {
+        } else if confirmation == display::Confirmation::Rejected {
             desktop.notice = Some("The window system did not confirm the requested display mode.");
             warn!(
                 "Display change to {:?} was not confirmed",
@@ -211,19 +225,15 @@ fn apply_native(
             {
                 // A compositor may place a window on another output or reject an exclusive mode.
                 // Save the state it actually granted, including after a disconnected-output fallback.
-                let exclusive = match native.fullscreen() {
-                    Some(Fullscreen::Exclusive(v)) => Some(mode(
-                        v.size().width,
-                        v.size().height,
-                        v.refresh_rate_millihertz(),
-                    )),
+                let exclusive = match observed {
+                    display::WindowMode::Exclusive(m) => Some(m),
                     _ => None,
                 };
                 settings.display = Some(DisplayPreference {
                     monitor: desktop.outputs[index].id.clone(),
                     exclusive,
                 });
-                settings.fullscreen = native.fullscreen().is_some();
+                settings.fullscreen = observed != display::WindowMode::Windowed;
             }
             desktop.pending = None;
             desktop.last_settings = Some((settings.fullscreen, settings.window_size));
@@ -247,6 +257,10 @@ fn apply_native(
         .is_some_and(|e| !desktop.entities.contains(&e));
     let config = (settings.fullscreen, settings.window_size);
     if !fresh && !lost && desktop.last_settings == Some(config) && explicit.is_none() {
+        // Track a compositor or manual window move for the next hot-unplug.
+        if actual.is_some() {
+            desktop.active = actual;
+        }
         return;
     }
     let saved = explicit

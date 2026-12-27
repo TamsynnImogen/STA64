@@ -51,6 +51,7 @@ pub(crate) fn register(app: &mut App) {
             (input, paint)
                 .chain()
                 .run_if(resource_exists::<Desktop>)
+                .run_if(resource_exists::<Settings>)
                 .run_if(resource_exists::<Theme>),
         );
 }
@@ -166,6 +167,7 @@ fn paint(
         .enumerate()
         .map(|(i, o)| {
             let id = &o.id;
+            let size = o.native_size.unwrap_or(id.size);
             let name = if id.name.is_empty() {
                 tr("Unknown display")
             } else {
@@ -176,8 +178,8 @@ fn paint(
                 &[
                     &(i + 1).to_string(),
                     &name,
-                    &id.size[0].to_string(),
-                    &id.size[1].to_string(),
+                    &size[0].to_string(),
+                    &size[1].to_string(),
                 ],
             );
             if o.primary {
