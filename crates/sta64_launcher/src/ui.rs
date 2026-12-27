@@ -82,7 +82,13 @@ impl LibraryRail {
         t < 1. && self.current != edges
     }
 
-    fn paint(&mut self, ui: &Ui, panels: &[(Id, Rect)], hovered: Option<Id>) {
+    fn paint(
+        &mut self,
+        ui: &Ui,
+        panels: &[(Id, Rect)],
+        hovered: Option<Id>,
+        light: layers::ShapeIdx,
+    ) {
         let Some(&(_, first)) = panels.first() else {
             return;
         };
@@ -108,6 +114,8 @@ impl LibraryRail {
             pos2(first.left(), start),
             pos2(first.left() + TRACK_WIDTH, end),
         );
+        let beam = Rect::from_min_max(bar.right_top(), pos2(first.right(), end));
+        p.set(light, rail_light(beam));
         p.rect_filled(bar, 2, AMBER);
         for y in [start + 3., end - 3.] {
             p.rect_filled(
@@ -117,6 +125,44 @@ impl LibraryRail {
             );
         }
     }
+}
+
+// A warm pool of light falls off quickly near the rail and feathers at
+// both ends. Use the animated bar bounds so the light travels with it.
+fn rail_light(area: Rect) -> Mesh {
+    let mut mesh = Mesh::default();
+    let stops = [
+        (0., 108),
+        (0.025, 68),
+        (0.10, 39),
+        (0.32, 21),
+        (0.75, 8),
+        (1., 0),
+    ];
+    let stride = stops.len() as u32;
+    for (row, (y, strength)) in [
+        (area.top() - 4., 0.),
+        (area.top() + 3., 0.65),
+        (area.top() + 15., 1.),
+        (area.bottom() - 15., 1.),
+        (area.bottom() - 3., 0.65),
+        (area.bottom() + 4., 0.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (col, (x, alpha)) in stops.into_iter().enumerate() {
+            let color =
+                Color32::from_rgba_unmultiplied(255, 151, 62, (alpha as f32 * strength) as u8);
+            mesh.colored_vertex(pos2(area.left() + x * area.width(), y), color);
+            if row > 0 && col > 0 {
+                let i = row as u32 * stride + col as u32;
+                mesh.add_triangle(i - stride - 1, i - stride, i);
+                mesh.add_triangle(i - stride - 1, i, i - 1);
+            }
+        }
+    }
+    mesh
 }
 
 const GAME_HEIGHT: f32 = 68.;
@@ -410,6 +456,9 @@ impl App {
         let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., TOTALS_HEIGHT), frame.max);
         let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
         let p = ui.painter();
+        let glass = body.with_min_x(body.left() + TRACK_WIDTH);
+        self.space.frosted_backdrop(p, glass, 0);
+        p.rect_filled(glass, 0, Color32::from_black_alpha(172));
         p.rect_filled(
             Rect::from_min_size(body.min, vec2(TRACK_WIDTH, body.height())),
             0,
@@ -508,6 +557,8 @@ impl App {
                 });
             });
         }
+        // Resolve hover after layout, but paint its light underneath all rows.
+        let light = ui.painter().add(Shape::Noop);
         let mut panels = Vec::with_capacity(self.data.games.len());
         let mut hovered = None;
         if !self.picker && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -550,36 +601,6 @@ impl App {
                 ui.ctx().request_repaint();
             }
             let revealing = r.height() > GAME_HEIGHT;
-            let edge = if revealing {
-                Color32::from_rgb(74, 97, 150)
-            } else {
-                BORDER
-            };
-            self.space.frosted_backdrop(&p, r, PANEL_RADIUS);
-            if revealing {
-                p.rect_filled(
-                    Rect::from_min_max(card.left_bottom(), r.max),
-                    CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: PANEL_RADIUS,
-                        se: PANEL_RADIUS,
-                    },
-                    Color32::from_rgba_unmultiplied(14, 21, 44, 158),
-                );
-            }
-            let bottom = if revealing { 0 } else { PANEL_RADIUS };
-            p.rect_filled(
-                card,
-                CornerRadius {
-                    nw: PANEL_RADIUS,
-                    ne: PANEL_RADIUS,
-                    sw: bottom,
-                    se: bottom,
-                },
-                Color32::from_rgba_unmultiplied(22, 36, 68, 157),
-            );
-            p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -619,21 +640,12 @@ impl App {
                 let ui = &mut mods;
                 let p = ui.painter().clone();
                 let mut top = card.bottom();
-                let line = Stroke::new(1., BORDER);
+                let line = Stroke::new(1., Color32::from_rgba_unmultiplied(161, 181, 222, 90));
                 for (i, m) in game.mods.iter().enumerate() {
                     if top >= r.bottom() {
                         break;
                     }
                     let mid = top + MOD_HEIGHT / 2.;
-                    p.hline(
-                        if i == 0 { r.left() + 4. } else { start.x }..=if i == 0 {
-                            r.right() - 1.
-                        } else {
-                            right
-                        },
-                        top,
-                        line,
-                    );
                     let joint = pos2(center.x, mid);
                     p.line_segment([pos2(center.x, top), joint], line);
                     p.line_segment([joint, joint + vec2(23., 0.)], line);
@@ -706,7 +718,7 @@ impl App {
                 }
             }
         }
-        self.rail.paint(ui, &panels, hovered);
+        self.rail.paint(ui, &panels, hovered, light);
     }
     fn versions(&mut self, ctx: &Context, current: Option<&str>) {
         let frame = Frame::new()
@@ -857,6 +869,32 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_fades_away_from_the_rail_and_stays_clear_of_adjacent_games() {
+        for height in [GAME_HEIGHT, GAME_HEIGHT + 4. * MOD_HEIGHT] {
+            let area = Rect::from_min_size(pos2(32., 120.), vec2(600., height));
+            let mesh = rail_light(area);
+            assert!(mesh.is_valid());
+            let alpha_at = |point| {
+                mesh.vertices
+                    .iter()
+                    .find(|v| v.pos == point)
+                    .unwrap()
+                    .color
+                    .a()
+            };
+            for y in [area.top() + 15., area.bottom() - 15.] {
+                assert!(alpha_at(pos2(area.left(), y)) > 0);
+                assert_eq!(alpha_at(pos2(area.right(), y)), 0);
+            }
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| v.color.a() == 0 || area.contains(v.pos))
+            );
+        }
+    }
 
     #[test]
     fn library_fits_short_lists_and_caps_overflow() {
