@@ -488,3 +488,22 @@ fn hull_spark_follows_the_interpolated_pose_and_releases_its_slot() {
     assert!(flares(&mut app, FlareKind::HullHit).is_empty());
     assert_eq!(app.world().resource::<NodeParticles>().live(id), 0);
 }
+
+#[test]
+fn an_unmatched_hit_in_a_volley_does_not_borrow_the_first_projectiles_node() {
+    let fired = "{ at: 10, event: { Fired: { shooter: 1, weapon: TORP, hardpoint: 0, target: { Entity: 4 } } } },";
+    let events = format!("{fired}{}{}", hit(14, 4, 0, 10), hit(14, 4, 0, 10));
+    let mut app = run_scene(Some(RenderProfile::Stock), true, &events, 22, |app, frame| {
+        if frame == 0 {
+            model(app, 4, &[("hull_a", Vec3::X * 5.0)], None);
+        }
+    });
+    let sparks = flares(&mut app, FlareKind::HullHit);
+    let mut radii: Vec<_> = sparks.iter().map(|spark| match spark.anchor {
+        Anchor::Frame(local) => local.length(),
+        _ => panic!("a spark follows its target"),
+    }).collect();
+    radii.sort_by(f32::total_cmp);
+    assert_eq!(radii.len(), 2);
+    assert!((radii[0] - 5.0).abs() < 0.01 && (radii[1] - 10.0).abs() < 0.01, "{radii:?}");
+}

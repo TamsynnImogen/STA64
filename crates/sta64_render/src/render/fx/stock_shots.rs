@@ -507,48 +507,70 @@ pub(super) fn update_shots(
     mut caps: ResMut<ShieldCapQueue>,
     fractions: Res<BeamFractions>,
     mut points: ResMut<super::stock_hull_hits::HullHitPoints>,
+    mut contacts: ResMut<super::stock_hull_hits::ShieldContacts>,
     mut q: Query<(Entity, &mut StockShot)>,
     (mut explosions, mut built): (Option<ResMut<super::stock_explosions::ExplosionQueue>>, MessageWriter<super::stock_explosions::BeamImpactBuilt>),
 ) {
     let alpha = clock.alpha();
     let now_ticks = clock.now() * TICK_HZ as f64;
     points.0.clear();
+    contacts.0.clear();
     let mut hull_hits = Vec::new();
-    let mut matched: Vec<Entity> = Vec::new();
+    let mut arrivals = None;
     // The earliest matching shot in flight has arrived (one hit takes one shot: a shot already matched this frame is
     // not matched again).
-    for ev in msgs.read().map(|m| &m.0) {
-        if let SimEvent::Hit { target, by, weapon, hull, .. } = ev {
+    for (SimMsg(ev), message) in msgs.read_with_id() {
+        if let SimEvent::Hit { target, by, weapon, hull, shield, .. } = ev {
             if hull.to_f32() > 0.0 {
-                hull_hits.push((*by, *weapon, *target));
+                hull_hits.push((message, *by, *weapon, *target));
             }
-            // A flown shot bound to a row is matched by its row: the shot that hit is the one whose row is gone from this
-            // view (a later torpedo may arrive first, so the earliest fired is not the one). Only a shot with no row
-            // (not flown, or not yet bound) is matched as before, the earliest fired.
-            let same = |e: &Entity, s: &StockShot| {
-                !matched.contains(e)
-                    && s.path != ShotPath::Ribbon
-                    && !matches!(s.model_flight, ModelFlight::Fixed { .. })
-                    && s.shooter == *by
-                    && s.weapon == *weapon
-                    && s.target == Target::Entity(*target)
-            };
-            let hit = q
-                .iter()
-                .filter(|(e, s)| same(e, s) && s.bound.is_some_and(|id| link.real_curr().shot_row(id).is_none()))
-                .min_by_key(|(_, s)| s.fired)
-                .or_else(|| q.iter().filter(|(e, s)| same(e, s) && s.bound.is_none()).min_by_key(|(_, s)| s.fired))
-                .map(|(e, _)| e);
-            if let Some(e) = hit {
-                matched.push(e);
+            // Index once on the first hit. A missing simulation row takes precedence over
+            // an unbound shot. Stable order preserves the query order for equal firing ticks.
+            let index = arrivals.get_or_insert_with(|| {
+                let mut index = BTreeMap::new();
+                for (e, s) in &q {
+                    let Target::Entity(target) = s.target else { continue };
+                    if s.path == ShotPath::Ribbon || matches!(s.model_flight, ModelFlight::Fixed { .. })
+                        || s.bound.is_some_and(|id| link.real_curr().shot_row(id).is_some())
+                    {
+                        continue;
+                    }
+                    index.entry((s.shooter, s.weapon, target)).or_insert_with(Vec::new)
+                        .push((s.bound.is_none(), s.fired, e));
+                }
+                for shots in index.values_mut() {
+                    shots.sort_by_key(|&(unbound, fired, _)| (unbound, fired));
+                    shots.reverse();
+                }
+                index
+            });
+            if let Some((_, _, e)) = index.get_mut(&(*by, *weapon, *target)).and_then(Vec::pop) {
                 // A projectile that took damage past the shields struck the hull node it was aimed at (the target
                 // hardpoint chosen for the shot, the centre where the model has none; read from the executable, static;
                 // the choice per shot is INTERIM): the hull-hit spark is drawn there (`stock_hull_hits`).
-                if hull.to_f32() > 0.0
-                    && let Ok((_, s)) = q.get(e)
+                if let Ok((_, s)) = q.get(e)
                     && let Some(body) = ctx.body(&link, *target, alpha, &offsets, s.target_node)
                 {
-                    points.0.push((*by, *weapon, *target, s.aim(&body)));
+                    if hull.to_f32() > 0.0 {
+                        points.0.insert(message, s.aim(&body));
+                    }
+                    // The view may already include later hits that emptied the shield.
+                    // spawn_impacts selects the explosion using this hit's own sample.
+                    if shield.to_f32() > 0.0 && !s.ignore_shield && !body.planet {
+                        let previous = s.bound.and_then(|id| link.prev().shot_row(id));
+                        let (from, flight) = if let Some(row) = previous {
+                            (to_bevy(row.pos.to_f32()), Vec3::new(row.heading.0.to_f32(), row.heading_y.to_f32(), -row.heading.1.to_f32()))
+                        } else if let Geom::Model { c, dir } = s.geom {
+                            (c, dir)
+                        } else {
+                            (s.muzzle, s.aim(&body) - s.muzzle)
+                        };
+                        if let Some(dir) = flight.try_normalize()
+                            && let Some(at) = geometry::shield_contact(&body, from, dir)
+                        {
+                            contacts.0.insert(message, (at, dir));
+                        }
+                    }
                 }
                 cmds.entity(e).try_despawn();
             }
@@ -906,14 +928,20 @@ pub(super) fn update_shots(
         }
     }
     // Where each beam's hull hit struck: its end on the hull (the hull-hit spark is drawn there, `stock_hull_hits`).
-    for (by, weapon, target) in hull_hits {
-        let end = q
-            .iter()
-            .filter(|(_, s)| s.path == ShotPath::Ribbon && s.shooter == by && s.weapon == weapon && s.target == Target::Entity(target))
-            .max_by_key(|(_, s)| s.fired)
-            .and_then(|(_, s)| s.hull_end());
-        if let Some(end) = end {
-            points.0.push((by, weapon, target, end));
+    if !hull_hits.is_empty() {
+        let mut beams = BTreeMap::new();
+        for (_, s) in &q {
+            if s.path == ShotPath::Ribbon && let Target::Entity(target) = s.target {
+                let key = (s.shooter, s.weapon, target);
+                if beams.get(&key).is_none_or(|(tick, _)| s.fired >= *tick) {
+                    beams.insert(key, (s.fired, s.hull_end()));
+                }
+            }
+        }
+        for (message, by, weapon, target) in hull_hits {
+            if let Some((_, Some(end))) = beams.get(&(by, weapon, target)) {
+                points.0.entry(message).or_insert(*end);
+            }
         }
     }
 }
@@ -1312,7 +1340,7 @@ impl Plugin for StockShotsPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
-        app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
+        app.init_resource::<super::stock_hull_hits::ShieldContacts>().init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
         app.add_message::<super::stock_explosions::BeamImpactBuilt>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
         app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::TransporterSlots>();

@@ -48,7 +48,8 @@ use std::collections::BTreeMap;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ};
+use bevy::ecs::message::MessageId;
+use sta_sim::{EntityId, SimEvent, TICK_HZ};
 
 use super::stock_flares::{self, Anchor, Flare, FlareKind, NodeParticles};
 use super::stock_shots::ShotSprites;
@@ -122,18 +123,13 @@ pub(super) fn raise_hit_spark(
     store.spawn(cmds, spark(FlareKind::HullHit, object, name, radius, local, born));
 }
 
-/// Where each beam's or projectile's hull hit of this frame struck, as the stock shot drawing knows it: `(shooter, weapon, target,
-/// world point)`. Written by `stock_shots::update_shots`, read by `impacts::spawn_impacts` (which runs after it);
-/// emptied at the start of every `update_shots`.
+/// A volley can deliver multiple hits with identical shooter, weapon and target.
 #[derive(Resource, Default, Debug)]
-pub struct HullHitPoints(pub Vec<(EntityId, ContentKey, EntityId, Vec3)>);
+pub struct HullHitPoints(pub BTreeMap<MessageId<SimMsg>, Vec3>);
 
-impl HullHitPoints {
-    /// Where the beam of `by` with `weapon` struck `target` this frame, if the stock beam drawing says.
-    pub fn of(&self, by: EntityId, weapon: ContentKey, target: EntityId) -> Option<Vec3> {
-        self.0.iter().find(|r| r.0 == by && r.1 == weapon && r.2 == target).map(|r| r.3)
-    }
-}
+/// Contact and incoming direction for the shield explosion of a matched projectile.
+#[derive(Resource, Default)]
+pub(super) struct ShieldContacts(pub BTreeMap<MessageId<SimMsg>, (Vec3, Vec3)>);
 
 /// A random point inside the unit sphere from three random numbers in `[0, 1)`.
 fn point_in_sphere(a: f32, b: f32, c: f32) -> Vec3 {

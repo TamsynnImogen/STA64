@@ -191,7 +191,7 @@ impl Plugin for ImpactFxPlugin {
 /// explosion with `rootNode` set at the target's root, in the target's frame; a hull explosion at the shot's aimed
 /// node on the target (`node`; the event's place when the drawing gives none); a torpedo's shield explosion at the
 /// torpedo where it struck, along its flight (the caller passes no node and the flight as `dir`; INTERIM: the
-/// flight is taken from the shooter to the hit).
+/// shooter-to-hit direction is the fallback without a matched crossing).
 pub(super) fn impact_place(def: &sta_content::ExplosionDef, root: Vec3, heading: Vec3, node: Option<Vec3>, at: Vec3, dir: Vec3) -> (Vec3, Vec3) {
     if def.rumble.is_some_and(|r| r.at_root()) {
         return (root, heading);
@@ -301,6 +301,7 @@ fn track(
 type ImpactContext<'w, 's> = (
     Local<'s, bool>, Option<Res<'w, SimLink>>, Option<Res<'w, HitShields>>,
     Option<Res<'w, crate::render::mining::VisualOffsets>>,
+    Option<Res<'w, super::stock_hull_hits::ShieldContacts>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -320,7 +321,7 @@ pub(super) fn spawn_impacts(
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
     // One parameter: the system is at Bevy's limit of sixteen.
-    (mut logged, link, hit_shields, offsets): ImpactContext<'_, '_>,
+    (mut logged, link, hit_shields, offsets, contacts): ImpactContext<'_, '_>,
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -426,9 +427,14 @@ pub(super) fn spawn_impacts(
                     let impact = gun.impact_explosion(raised)?;
                     let definition = db.explosions().explosion(impact)?;
                     let radius = gun.impact_radius();
-                    let node = if raised { None } else { points.as_ref().and_then(|p| p.of(*by, *weapon, *target)) };
+                    let node = if raised { None } else { points.as_ref().and_then(|p| p.0.get(&id).copied()) };
                     let flight = seen.0.get(by).map(|shooter| at - shooter.pos).and_then(Vec3::try_normalize).unwrap_or(dir);
-                    let (spot, facing) = impact_place(definition, s.pos, s.heading, node, at, if raised { flight } else { dir });
+                    let (at, direction) = if raised {
+                        contacts.as_ref().and_then(|c| c.0.get(&id).copied()).unwrap_or((at, flight))
+                    } else {
+                        (at, dir)
+                    };
+                    let (spot, facing) = impact_place(definition, s.pos, s.heading, node, at, direction);
                     let mut request = super::stock_explosions::with_definition(db, definition, *target, spot, facing, radius, clock.now() * TICK_HZ as f64)?;
                     let frame = link.as_deref().and_then(|link| super::stock_flares::unit_frame(link, *target, clock.alpha(), super::weapons::shifted(&offsets, *target)));
                     request.follow = impact_follow(definition, *target, frame.as_ref(), spot);
@@ -450,7 +456,7 @@ pub(super) fn spawn_impacts(
                     {
                         // Where the stock beam drawing says its end on the hull is; else the event's place (the target's
                         // centre). INTERIM against the original's hit node.
-                        let node = points.as_ref().and_then(|p| p.of(*by, *weapon, *target));
+                        let node = points.as_ref().and_then(|p| p.0.get(&id).copied());
                         let Some(frame) = link.as_deref().and_then(|link| super::stock_flares::unit_frame(
                             link, *target, clock.alpha(), super::weapons::shifted(&offsets, *target),
                         )) else { continue };
