@@ -53,13 +53,10 @@ synthetic tests. The inspector exposes one shared maximum, while the
 record accepts unequal maxima. Follow existing #1205 for safe write-back,
 same-class craft independence, malformed data and old-map round trips.
 
-The 92 rows contain 85 applicable behaviours and seven host-only entries.
-Fourteen await manual verification (16.5%) and seven have equivalent
-native paths (8.2%). Together that is 21 implementation candidates
-(24.7%). Another 54 are partial (63.5%) and 10 missing (11.8%).
-None has full acceptance across all applicable paths and profiles.
-These are feature counts for this inventory, with no weighting for
-runtime use. A successful parse or replay alone cannot establish parity.
+Run `python3 tools/extension_inventory.py` for the current count in each
+compatibility state. The export keeps original-host verification, native
+equivalents and obsolete host facilities distinguishable. Each feature carries
+its evidence and outstanding comparisons in the CSV. [Inventory method](data/README.md)
 
 ## Guide boundaries and differences
 
@@ -146,8 +143,9 @@ already evaluates arcs without a renderer. Original-host preview comparison
 remains open. Row 45 also has simulated saturation and restoration tests.
 The same check on the extension host is outstanding. [Scalar interception](behaviour-changes/fix-2294-scalar-defence.md)
 
-Rows 39 and 81 have active implementation and acceptance work in #2917 and
-#2914. Quad shield art and desktop output selection each have a fallback with
-its own observable result. Row 91 still requires an instance-specific shield
-capacity edit to survive live simulation and a reopen. The map reader accepting
-unequal pairs alone does not meet that requirement.
+Row 39 tracks four-facing shield artwork (#2917). Row 81 tracks desktop
+output selection and migration of the extension's saved Windows adapter
+(#2914 and #2922). Row 91 tracks instance-specific maxima through live
+simulation, healing, snapshot restoration and reopening an edited map
+(#2921). Each implementation has a separate original-host comparison in
+the corresponding tracker.
