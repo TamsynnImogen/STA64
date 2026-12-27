@@ -6036,8 +6036,10 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "chrono",
+ "core-foundation 0.9.4",
  "getrandom 0.4.3",
  "image",
+ "objc2-app-kit 0.2.2",
  "sta64_render",
  "sta64_shared",
  "sta_assets",
@@ -6050,7 +6052,9 @@ dependencies = [
  "sta_sim",
  "sta_testkit",
  "sta_vfs",
+ "windows-sys 0.61.2",
  "winit",
+ "x11rb",
 ]
 
 [[package]]

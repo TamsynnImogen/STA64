@@ -75,6 +75,7 @@ fn input(
     }
     for &ButtonClicked(e) in clicks.read() {
         if open.contains(e) {
+            desktop.refresh = true;
             if let Some(i) = preferred(
                 &desktop.outputs,
                 settings.display.as_ref().map(|p| &p.monitor),
@@ -210,18 +211,72 @@ fn paint(
         })
         .unwrap_or(0);
     let width = 360.;
-    commands.spawn((Dialog,FocusScope,GlobalZIndex(900),bevy::ui::FocusPolicy::Block,
-        BackgroundColor(Color::srgba(0.,0.,0.,0.85)),Node{position_type:PositionType::Absolute,left:Val::Px(0.),top:Val::Px(0.),
-            width:Val::Percent(100.),height:Val::Percent(100.),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()}))
-        .with_children(|r| {r.spawn((BackgroundColor(theme.panel),Node{width:Val::Px(400.),max_width:Val::Percent(100.),
-            flex_direction:FlexDirection::Column,padding:UiRect::all(Val::Px(14.)),row_gap:Val::Px(8.),..default()})).with_children(|p|{
-            p.spawn(label(&theme,&tr("Display Monitor")));
-            p.spawn((dropdown(&theme,&names.iter().map(String::as_str).collect::<Vec<_>>(),selected.unwrap_or(0),width),Items::Outputs(outputs.iter().map(|o|o.id.clone()).collect())));
-            p.spawn(label(&theme,&tr("Display mode")));
-            p.spawn((dropdown(&theme,&labels.iter().map(String::as_str).collect::<Vec<_>>(),picked,width),Items::Modes(modes)));
-            p.spawn(label(&theme,&tr(notice.unwrap_or("Some display and graphics settings may not update correctly until the game is restarted."))));
-            p.spawn(Node{column_gap:Val::Px(8.),..default()}).with_children(|row|{
-                row.spawn((button(&theme,&tr("Apply"),140.),Action::Apply));row.spawn((button(&theme,&tr("Close"),140.),Action::Cancel));
-            });
-        });});
+    let overlay = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.),
+        top: Val::Px(0.),
+        width: Val::Percent(100.),
+        height: Val::Percent(100.),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    let dialog = Node {
+        width: Val::Px(400.),
+        max_width: Val::Percent(100.),
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::all(Val::Px(14.)),
+        row_gap: Val::Px(8.),
+        ..default()
+    };
+    let warning = tr(notice.unwrap_or(
+        "Some display and graphics settings may not update correctly until the game is restarted.",
+    ));
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let labels: Vec<_> = labels.iter().map(String::as_str).collect();
+    commands
+        .spawn((
+            Dialog,
+            FocusScope,
+            GlobalZIndex(900),
+            bevy::ui::FocusPolicy::Block,
+            BackgroundColor(Color::srgba(0., 0., 0., 0.85)),
+            overlay,
+        ))
+        .with_children(|root| {
+            root.spawn((BackgroundColor(theme.panel), dialog))
+                .with_children(|p| {
+                    p.spawn(label(&theme, &tr("Display Monitor")));
+                    p.spawn((
+                        dropdown(&theme, &names, selected.unwrap_or(0), width),
+                        Items::Outputs(outputs.iter().map(|o| o.id.clone()).collect()),
+                    ));
+                    p.spawn(label(&theme, &tr("Display mode")));
+                    p.spawn((
+                        dropdown(&theme, &labels, picked, width),
+                        Items::Modes(modes),
+                    ));
+                    use crate::render::sprite_font::{
+                        FontRole, SpriteTextStyle, sprite_text_styled,
+                    };
+                    p.spawn(sprite_text_styled(
+                        warning,
+                        theme.text_size,
+                        theme.text,
+                        SpriteTextStyle::role(FontRole::Medium)
+                            .with_scalable(theme.scalable_text)
+                            .wrapped(width),
+                    ));
+                    p.spawn(Node {
+                        column_gap: Val::Px(8.),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        if selected.is_some() {
+                            row.spawn((button(&theme, &tr("Apply"), 140.), Action::Apply));
+                        }
+                        row.spawn((button(&theme, &tr("Close"), 140.), Action::Cancel));
+                    });
+                });
+        });
 }

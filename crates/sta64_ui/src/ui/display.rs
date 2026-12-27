@@ -3,6 +3,8 @@
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod desktop;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod platform;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod panel;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use panel::monitor_button;
@@ -61,13 +63,12 @@ fn apply_display(
     }
 
     // Android's native window owns its mode and resolution. VSync remains configurable.
+    #[cfg(any(target_os = "linux",target_os = "macos",target_os = "windows"))]
+    let unmanaged = backend.is_none();
+    #[cfg(not(any(target_os = "android",target_os = "linux",target_os = "macos",target_os = "windows")))]
+    let unmanaged = true;
     #[cfg(not(target_os = "android"))]
-    if {
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        { backend.is_none() }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-        { true }
-    } {
+    if unmanaged {
         let mode_changed = old.is_none_or(|previous| previous.fullscreen != values.fullscreen);
         let size_changed = old.is_none_or(|previous| previous.size != values.size);
         if mode_changed {

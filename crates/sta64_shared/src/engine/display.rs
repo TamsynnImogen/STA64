@@ -54,6 +54,9 @@ pub fn locate(outputs: &[Output], saved: &MonitorId) -> Option<usize> {
         .enumerate()
         .filter_map(|(i, out)| {
             let id = &out.id;
+            if saved.device.is_some() && id.device.is_some() && saved.device != id.device {
+                return None;
+            }
             let device = saved.device.is_some() && id.device == saved.device;
             if !device && (id.name != saved.name || id.name.is_empty() && id.size != saved.size) {
                 return None;

@@ -23,6 +23,7 @@ pub(super) struct Desktop {
     pub outputs: Vec<Output>,
     entities: Vec<Entity>,
     pub wayland: bool,
+    pub refresh: bool,
     pub request: Option<Choice>,
     pub notice: Option<&'static str>,
     window: Option<Entity>,
@@ -31,24 +32,6 @@ pub(super) struct Desktop {
     last_poll: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
     restore: Option<[u32; 2]>,
-}
-
-fn device_id(handle: &winit::monitor::MonitorHandle) -> Option<String> {
-    #[cfg(target_os = "windows")]
-    {
-        use winit::platform::windows::MonitorHandleExtWindows;
-        Some(handle.native_id())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use winit::platform::macos::MonitorHandleExtMacOS;
-        Some(format!("cg-{}", handle.native_id()))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = handle;
-        None
-    } // RandR XIDs and Wayland global IDs are session-local.
 }
 
 fn mode(w: u32, h: u32, hz: u32) -> Mode {
@@ -90,9 +73,10 @@ impl Desktop {
                 .collect();
             modes.sort_unstable();
             modes.dedup();
+            let (device, name) = super::platform::identity(&handle);
             let id = MonitorId {
-                device: device_id(&handle),
-                name: handle.name().unwrap_or_default(),
+                device,
+                name,
                 origin: [pos.x, pos.y],
                 size: [size.width, size.height],
                 ordinal,
@@ -143,8 +127,8 @@ pub(super) fn update(
 fn apply_native(
     native: &winit::window::Window,
     entity: Entity,
-    win: &mut Window,
-    settings: &mut Settings,
+    win: &mut Mut<Window>,
+    settings: &mut ResMut<Settings>,
     desktop: &mut Desktop,
     handles: &WinitMonitors,
     monitors: &Query<(Entity, &Monitor)>,
@@ -152,12 +136,15 @@ fn apply_native(
     let now = Instant::now();
     let fresh = desktop.window != Some(entity);
     if fresh
+        || desktop.refresh
         || desktop.request.is_some()
+        || monitors.iter().count() != desktop.entities.len()
         || desktop
             .last_poll
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500))
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
     {
         desktop.enumerate(handles, monitors, native);
+        desktop.refresh = false;
         desktop.last_poll = Some(now);
     }
     if desktop.outputs.is_empty() {
@@ -168,6 +155,16 @@ fn apply_native(
         desktop.active = None;
         desktop.pending = None;
         desktop.last_settings = None;
+    }
+    if !fresh
+        && desktop.pending.is_none()
+        && desktop.request.is_none()
+        && desktop
+            .active
+            .is_some_and(|e| desktop.entities.contains(&e))
+        && desktop.last_settings == Some((settings.fullscreen, settings.window_size))
+    {
+        return;
     }
     let current = native.current_monitor();
     let actual = desktop.entities.iter().copied().find(|e| {
@@ -209,6 +206,25 @@ fn apply_native(
                 choice.preference.monitor
             );
             desktop.active = actual;
+            if let Some(index) =
+                actual.and_then(|e| desktop.entities.iter().position(|&id| id == e))
+            {
+                // A compositor may place a window on another output or reject an exclusive mode.
+                // Save the state it actually granted, including after a disconnected-output fallback.
+                let exclusive = match native.fullscreen() {
+                    Some(Fullscreen::Exclusive(v)) => Some(mode(
+                        v.size().width,
+                        v.size().height,
+                        v.refresh_rate_millihertz(),
+                    )),
+                    _ => None,
+                };
+                settings.display = Some(DisplayPreference {
+                    monitor: desktop.outputs[index].id.clone(),
+                    exclusive,
+                });
+                settings.fullscreen = native.fullscreen().is_some();
+            }
             desktop.pending = None;
             desktop.last_settings = Some((settings.fullscreen, settings.window_size));
             // Resynchronise Bevy's request with the window's actual mode.
@@ -324,7 +340,11 @@ fn apply_native(
             .map(|(w, h)| [w, h])
             .or_else(|| native.fullscreen().and(desktop.restore))
             .unwrap_or([inner.width, inner.height]);
-        let (pos, size) = display::placement(output.id.origin, output.id.size, size, trim);
+        let (origin, bounds) = handles
+            .find_entity(target)
+            .and_then(|h| super::platform::work_area(&h, desktop.wayland))
+            .unwrap_or((output.id.origin, output.id.size));
+        let (pos, size) = display::placement(origin, bounds, size, trim);
         // A legacy Automatic configuration leaves the initial window manager placement intact.
         if explicit.is_some()
             || lost

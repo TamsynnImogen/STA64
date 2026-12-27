@@ -1,0 +1,182 @@
+//! Small additions to the monitor description where winit has no portable API.
+use winit::monitor::MonitorHandle;
+
+type Area = ([i32; 2], [u32; 2]);
+
+#[cfg(target_os = "linux")]
+pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+    let name = handle.name().unwrap_or_default();
+    let connector = std::fs::read_dir("/sys/class/drm")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|s| s.split_once('-'))
+                .is_some_and(|(_, port)| port == name)
+        });
+    let edid = connector.and_then(|c| std::fs::read(c.path().join("edid")).ok());
+    if let Some(data) = edid.as_deref().filter(|b| {
+        b.len() >= 128
+            && b[..8] == [0, 255, 255, 255, 255, 255, 255, 0]
+            && b[..128].iter().fold(0u8, |a, b| a.wrapping_add(*b)) == 0
+    }) {
+        let product = u32::from_be_bytes(data[8..12].try_into().unwrap());
+        let serial = u32::from_le_bytes(data[12..16].try_into().unwrap());
+        let descriptor = |tag| {
+            data[54..126]
+                .chunks_exact(18)
+                .find(|b| b[..4] == [0, 0, 0, tag])
+                .and_then(|b| std::str::from_utf8(&b[5..18]).ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_graphic() || c == b' '))
+        };
+        let device = descriptor(255)
+            .map(|s| format!("edid:{product:x}:{s}"))
+            .or_else(|| {
+                (serial != 0 && serial != u32::MAX).then(|| format!("edid:{product:x}:{serial:x}"))
+            });
+        let label =
+            descriptor(252).map_or_else(|| name.clone(), |model| format!("{model} ({name})"));
+        return (device, label);
+    }
+    (None, name)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn work_area(handle: &MonitorHandle, wayland: bool) -> Option<Area> {
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{AtomEnum, ConnectionExt},
+    };
+    if wayland {
+        return None;
+    }
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let property = |name: &[u8], offset, len| {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        if atom == 0 {
+            return None;
+        }
+        let reply = conn
+            .get_property(false, root, atom, AtomEnum::CARDINAL, offset, len)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value32()?.collect::<Vec<_>>())
+    };
+    let desktop = *property(b"_NET_CURRENT_DESKTOP", 0, 1)?.first()?;
+    let a = property(b"_NET_WORKAREA", desktop.checked_mul(4)?, 4)?;
+    let &[x, y, w, h] = a.as_slice() else {
+        return None;
+    };
+    let p = handle.position();
+    let s = handle.size();
+    let left = i64::from(x as i32).max(i64::from(p.x));
+    let top = i64::from(y as i32).max(i64::from(p.y));
+    let right = (i64::from(x as i32) + i64::from(w)).min(i64::from(p.x) + i64::from(s.width));
+    let bottom = (i64::from(y as i32) + i64::from(h)).min(i64::from(p.y) + i64::from(s.height));
+    (right > left && bottom > top).then(|| {
+        (
+            [left as i32, top as i32],
+            [(right - left) as u32, (bottom - top) as u32],
+        )
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    use winit::platform::windows::MonitorHandleExtWindows;
+    let adapter = handle.native_id();
+    let wide: Vec<_> = adapter.encode_utf16().chain(Some(0)).collect();
+    let mut device = DISPLAY_DEVICEW {
+        cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    // Both buffers are valid for the call. EDD_GET_DEVICE_INTERFACE_NAME requests a device path.
+    if unsafe { EnumDisplayDevicesW(wide.as_ptr(), 0, &mut device, 1) } != 0 {
+        let value = |s: &[u16]| {
+            String::from_utf16_lossy(&s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())])
+        };
+        let id = value(&device.DeviceID);
+        let label = value(&device.DeviceString);
+        return (
+            Some(if id.is_empty() { adapter.clone() } else { id }),
+            if label.is_empty() { adapter } else { label },
+        );
+    }
+    (Some(adapter.clone()), adapter)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn work_area(handle: &MonitorHandle, _: bool) -> Option<Area> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    use winit::platform::windows::MonitorHandleExtWindows;
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // GetMonitorInfoW writes the sized output structure for this live monitor handle.
+    if unsafe { GetMonitorInfoW(handle.hmonitor() as _, &mut info) } == 0 {
+        return None;
+    }
+    let r = info.rcWork;
+    Some((
+        [r.left, r.top],
+        [
+            r.right.checked_sub(r.left)?.try_into().ok()?,
+            r.bottom.checked_sub(r.top)?.try_into().ok()?,
+        ],
+    ))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn identity(handle: &MonitorHandle) -> (Option<String>, String) {
+    use core_foundation::{
+        base::TCFType,
+        string::CFString,
+        uuid::{CFUUID, CFUUIDCreateString, CFUUIDRef},
+    };
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> CFUUIDRef;
+    }
+    // These Create functions return retained objects. TCFType releases both on return.
+    let id = unsafe {
+        let ptr = CGDisplayCreateUUIDFromDisplayID(handle.native_id());
+        if ptr.is_null() {
+            None
+        } else {
+            let uuid = CFUUID::wrap_under_create_rule(ptr);
+            let text = CFUUIDCreateString(std::ptr::null(), uuid.as_concrete_TypeRef());
+            (!text.is_null()).then(|| CFString::wrap_under_create_rule(text).to_string())
+        }
+    };
+    (id, handle.name().unwrap_or_default())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn work_area(handle: &MonitorHandle, _: bool) -> Option<Area> {
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    // Winit supplies a live NSScreen for this output. Called on the event-loop thread.
+    let screen = unsafe { (handle.ns_screen()? as *const objc2_app_kit::NSScreen).as_ref()? };
+    let frame = screen.frame();
+    let area = screen.visibleFrame();
+    let p = handle.position();
+    let scale = handle.scale_factor();
+    let x = ((area.origin.x - frame.origin.x) * scale).round() as i32;
+    let y = ((frame.origin.y + frame.size.height - area.origin.y - area.size.height) * scale)
+        .round() as i32;
+    Some((
+        [p.x.saturating_add(x), p.y.saturating_add(y)],
+        [
+            (area.size.width * scale).round() as u32,
+            (area.size.height * scale).round() as u32,
+        ],
+    ))
+}
