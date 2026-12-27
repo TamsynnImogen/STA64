@@ -431,8 +431,8 @@ fn build_instant_action(map: MapDef, content: Arc<ContentDb>, races: &sta_conten
 /// the only ones queued). `map` is the map view's own BZN conversion (`MapObjects=`
 /// already applied by the caller), not a second one.
 fn build_scene_sim(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Races, launch: &crate::game::scene_launch::SceneLaunch) -> Result<SimSide, String> {
-    let teams: std::collections::BTreeSet<u8> = launch.scene.objects.iter().filter(|o| o.team > 0).map(|o| o.team as u8).collect();
-    let local_team = *teams.iter().min().ok_or("the scene has no [Object.*] with a Team > 0 to play")?;
+    let teams = launch.teams();
+    let local_team = *teams.first().ok_or("the scene has no [Object.*] with a Team > 0 to play")?;
     let race_of = |team: u8| -> String {
         launch
             .scene
@@ -2625,11 +2625,15 @@ mod tests {
             [Object.b]\nOdf=fx_frigate\nTeam=1\nX=50\nY=0\nZ=0\nAttack=a\n";
         let scene = sta_bench::parse::SceneFile::parse(text).unwrap();
         let launch = crate::game::scene_launch::SceneLaunch { scene, map_name: "x".into() };
-        let side = build_scene_sim(MapDef::empty(), content, &races, &launch).unwrap();
+        let mut app = App::new();
+        launch.install(&mut app);
+        let launch = app.world().resource::<crate::game::scene_launch::SceneLaunch>();
+        let side = build_scene_sim(MapDef::empty(), content, &races, launch).unwrap();
 
         assert_eq!(side.setup.players.len(), 2);
         let local = side.setup.players.iter().find(|p| p.control == Control::Human).expect("a local seat");
         assert_eq!(local.id, PlayerId(1), "the lowest Team= plays");
+        assert_eq!(app.world().resource::<MapSeat>().0.map(PlayerId), Some(local.id), "input and HUD must own the human player’s ships");
         assert_eq!(local.race, "fx", "the local seat's race comes from its own objects' ODF");
         assert_eq!(side.setup.players.iter().find(|p| p.id == PlayerId(2)).unwrap().control, Control::Idle);
         assert_eq!(side.sim.view().units.len(), 2, "the scene's two objects are in the sim");
