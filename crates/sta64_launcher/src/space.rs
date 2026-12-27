@@ -6,6 +6,7 @@ pub struct Space {
     blurred_sky: TextureHandle,
     header: Rect,
     halo: TextureHandle,
+    vignette: TextureHandle,
     stars: Vec<(Pos2, f32, u8)>,
     elapsed: f64,
     planets: Vec<TextureHandle>,
@@ -184,6 +185,14 @@ impl Space {
         Self {
             header: Rect::NOTHING,
             stars: Vec::with_capacity(650),
+            vignette: load(
+                "LCARS edge shade",
+                pixels([256, 64], |x, y| {
+                    let side = (x / 127.5 - 1.).abs().powi(10);
+                    let rim = (1. - y / 63.).powi(3);
+                    Color32::from_black_alpha((95. * side + 55. * rim) as u8)
+                }),
+            ),
             halo: load(
                 "star halo",
                 pixels([16, 16], |x, y| {
@@ -209,13 +218,46 @@ impl Space {
             Color32::WHITE,
         );
     }
+    // Map one continuous shade across the bar with its darkest edge facing out.
+    pub fn vignette(&self, p: &Painter, area: Rect, split: f32, radius: u8, bottom: bool) {
+        let (y0, y1) = if bottom { (1., 0.) } else { (0., 1.) };
+        let left = if bottom {
+            CornerRadius {
+                sw: radius,
+                ..Default::default()
+            }
+        } else {
+            CornerRadius {
+                nw: radius,
+                ..Default::default()
+            }
+        };
+        let cap = (area.height() / 2.) as u8;
+        let right = CornerRadius {
+            ne: cap,
+            se: cap,
+            ..Default::default()
+        };
+        for (rect, corners) in [
+            (area.with_max_x(split), left),
+            (area.with_min_x(split), right),
+        ] {
+            let u = |x| (x - area.left()) / area.width();
+            let uv = Rect::from_min_max(pos2(u(rect.left()), y0), pos2(u(rect.right()), y1));
+            p.add(
+                epaint::RectShape::filled(rect, corners, Color32::WHITE)
+                    .with_texture(self.vignette.id(), uv),
+            );
+        }
+    }
+
     pub fn frosted_backdrop(&self, p: &Painter, area: Rect) {
         // Keep the backdrop anchored to the window as the library scrolls.
         // Clamping beyond the sky samples its solid navy bottom edge.
         let uv = |pos: Pos2| ((pos - self.header.min) / self.header.size()).to_pos2();
         // Fade the blur and the black tint together into the original sky.
         // The bracket masks the other three edges.
-        // Leave dark glass under PLAY, which ends 18 points from the edge.
+        // Keep the glass dark behind the labels.
         let fade = 48.;
         let opacity = |x: f32| {
             let t = ((area.right() - x) / fade).clamp(0., 1.);

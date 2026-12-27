@@ -102,38 +102,15 @@ struct Entry {
 }
 
 impl LibraryRail {
-    fn hit_area(&self, row: Rect, panel: Id, id: Id) -> Rect {
-        // Reserve the button column only where PLAY can appear.
-        if self.selected.is_some() && self.selected != Some(id) && self.selected != Some(panel) {
-            row
-        } else {
-            row.with_max_x(row.right() - 122.)
-        }
-    }
-
-    fn active(&mut self, entries: &[Entry], hovered: Option<Id>) -> Option<Entry> {
-        let find = |id| entries.iter().find(|e| e.id == id);
-        let hover = hovered.and_then(find);
-        let pinned = self.selected.and_then(find);
-        self.selected = pinned.map(|e| e.id);
-        // A game pin allows previewing its children. Clicking a mod locks
-        // the launch target itself, even when hovering a sibling.
-        if let Some(entry) = pinned
-            && entry.variant.is_some()
-        {
-            return Some(*entry);
-        }
-        let game = pinned
-            .or(hover)
-            .or_else(|| self.outer.target.and_then(find))
-            .or(entries.first())?;
-        let same_game = |e: &&Entry| e.panel_id == game.panel_id;
-        Some(
-            *hover
-                .filter(same_game)
-                .or_else(|| self.inner.target.and_then(find).filter(same_game))
-                .unwrap_or(game),
-        )
+    // The pointer crosses other entries on its way to the footer. Only a
+    // click changes the launch target, including when a whole game is selected.
+    fn active(&mut self, entries: &[Entry]) -> Option<Entry> {
+        let entry = entries
+            .iter()
+            .find(|e| Some(e.id) == self.selected)
+            .or(entries.first());
+        self.selected = entry.map(|e| e.id);
+        entry.copied()
     }
 
     fn paint(
@@ -189,37 +166,45 @@ impl LibraryRail {
     }
 }
 
-fn play_button(ui: &mut Ui, entry: Entry) -> bool {
-    let area = Rect::from_center_size(entry.row.right_center() - vec2(63., 0.), vec2(90., 32.));
-    if !ui.is_rect_visible(area) {
-        return false;
-    }
-    let response = ui
-        .interact(area, entry.id.with("play"), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
+fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
+    let response = ui.interact(
+        area,
+        ui.id().with("launch"),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let p = ui.painter();
-    let hover = response.hovered() || response.has_focus();
+    let hover = enabled && (response.hovered() || response.has_focus());
+    let cap = CornerRadius {
+        ne: 34,
+        se: 34,
+        ..Default::default()
+    };
     if hover {
         let shadow = epaint::Shadow {
             offset: [0, 0],
-            blur: 26,
-            spread: 2,
-            color: Color32::from_rgba_unmultiplied(255, 158, 53, 175),
+            blur: 28,
+            spread: 1,
+            color: Color32::from_rgba_unmultiplied(255, 158, 53, 150),
         };
-        p.add(shadow.as_shape(area, BUTTON_RADIUS));
+        p.add(shadow.as_shape(area, cap));
     }
-    p.rect_filled(
-        area,
-        BUTTON_RADIUS,
-        if hover {
-            Color32::from_rgb(255, 229, 153)
-        } else {
-            GOLD
-        },
-    );
-    rail_label(p, area, Align2::CENTER_CENTER, "▶   PLAY", 15.);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Play"));
-    response.clicked()
+    let fill = if !enabled {
+        SOFT
+    } else if response.is_pointer_button_down_on() {
+        AMBER
+    } else if hover {
+        Color32::from_rgb(255, 232, 161)
+    } else {
+        GOLD
+    };
+    p.rect_filled(area, cap, fill);
+    rail_label(p, area, Align2::CENTER_CENTER, "▶   LAUNCH", 26.);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, "Launch"));
+    enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 // A warm pool of light falls off quickly near the rail and feathers at
@@ -264,10 +249,10 @@ fn rail_light(area: Rect, tint: Color32) -> Mesh {
     mesh
 }
 
-const GAME_HEIGHT: f32 = 68.;
-const MOD_HEIGHT: f32 = 46.;
+const GAME_HEIGHT: f32 = 64.;
+const MOD_HEIGHT: f32 = 41.;
 const TITLE_HEIGHT: f32 = 42.;
-const TOTALS_HEIGHT: f32 = 32.;
+const FOOTER_HEIGHT: f32 = 68.;
 const LIST_PADDING: f32 = 10.;
 
 // Size to the opening layout (first game expanded). Live expansion must not
@@ -276,12 +261,13 @@ fn library_height(window: f32, games: usize, first_mods: usize, gap: f32) -> f32
     let rows = games.max(1) as f32 * GAME_HEIGHT
         + games.saturating_sub(1) as f32 * gap
         + first_mods as f32 * MOD_HEIGHT;
-    let height = TITLE_HEIGHT + TOTALS_HEIGHT + 2. * LIST_PADDING + rows;
+    let height = TITLE_HEIGHT + FOOTER_HEIGHT + 2. * LIST_PADDING + rows;
     height.min((window * 0.72).round())
 }
 
 const TRACK_WIDTH: f32 = 9.;
 const TRACK: Color32 = Color32::from_rgb(151, 110, 125);
+const FOOTER: Color32 = Color32::from_rgb(99, 72, 92);
 const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
 const SEGMENT_GAP: f32 = 5.;
 
@@ -541,7 +527,7 @@ impl App {
     }
 
     // Only the rows scroll. Both ends of the bracket stay in view.
-    fn library_frame(&mut self, ui: &mut Ui, window_height: f32) -> Rect {
+    fn library_frame(&mut self, ui: &mut Ui, window_height: f32) -> (Rect, Rect) {
         let games = self.data.games.len();
         let height = library_height(
             window_height,
@@ -552,7 +538,7 @@ impl App {
         let available = ui.available_rect_before_wrap();
         let frame = available.with_max_y(available.bottom().min(available.top() + height));
         let top = Rect::from_min_size(frame.min, vec2(frame.width(), TITLE_HEIGHT));
-        let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., TOTALS_HEIGHT), frame.max);
+        let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., FOOTER_HEIGHT), frame.max);
         let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
         let p = ui.painter();
         let glass = body.with_min_x(body.left() + TRACK_WIDTH);
@@ -565,7 +551,7 @@ impl App {
 
         let inset = vec2(TRACK_WIDTH, 0.);
         elbow(p, body.left_top() + inset, 1., PEACH);
-        elbow(p, body.left_bottom() + inset, -1., TRACK);
+        elbow(p, body.left_bottom() + inset, -1., FOOTER);
         p.rect_filled(
             Rect::from_min_size(body.min, vec2(TRACK_WIDTH, LIST_PADDING)),
             0,
@@ -598,29 +584,6 @@ impl App {
             se: 20,
             ..Default::default()
         };
-        let mods: usize = self.data.games.iter().map(|g| g.mods.len()).sum();
-        let counts = format!(
-            "{games} GAME{}  ·  {mods} MOD{}",
-            if games == 1 { "" } else { "S" },
-            if mods == 1 { "" } else { "S" }
-        );
-        let count_width = p
-            .layout_no_wrap(counts.clone(), FontId::proportional(14.), DARK)
-            .size()
-            .x
-            + 30.;
-        let totals = bottom.with_min_x(bottom.right() - count_width.max(add.width()));
-        p.rect_filled(
-            bottom.with_max_x(totals.left() - SEGMENT_GAP),
-            CornerRadius {
-                sw: 26,
-                ..Default::default()
-            },
-            TRACK,
-        );
-        p.rect_filled(totals, cap, PEACH);
-        rail_label(p, totals, Align2::CENTER_CENTER, &counts, 14.);
-
         if rail_button(ui, refresh, "⟳  REFRESH", LAVENDER, CornerRadius::ZERO)
             .on_hover_text("Rescan folders")
             .clicked()
@@ -641,10 +604,12 @@ impl App {
                 Err(e) => self.message = e.to_string(),
             }
         }
-        body.shrink2(vec2(0., LIST_PADDING))
+        self.space
+            .vignette(ui.painter(), top, title.right(), 32, false);
+        (body.shrink2(vec2(0., LIST_PADDING)), bottom)
     }
 
-    fn library(&mut self, ui: &mut Ui, engine: Option<&std::path::Path>) {
+    fn library(&mut self, ui: &mut Ui) -> Option<Entry> {
         if self.data.games.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(19.);
@@ -703,8 +668,7 @@ impl App {
             let center = r.min + vec2(44., GAME_HEIGHT / 2.);
             let right = r.right() - 18.;
             let card = Rect::from_min_size(r.min, vec2(r.width(), GAME_HEIGHT));
-            let hit = self.rail.hit_area(card, id, id);
-            let response = ui.interact(hit, id, Sense::click());
+            let response = ui.interact(card, id, Sense::click());
             if response.has_focus() {
                 focused = Some(id);
             }
@@ -712,11 +676,7 @@ impl App {
                 hovered = Some(id);
             }
             if response.clicked() {
-                self.rail.selected = if open || self.rail.selected == Some(id) {
-                    None
-                } else {
-                    Some(id)
-                };
+                self.rail.selected = Some(id);
                 if open {
                     self.expanded.remove(&game.path);
                 } else if count > 0 {
@@ -731,11 +691,11 @@ impl App {
                 self.space.planet(&p, center, index, 66.);
             }
             let start = center + vec2(45., 0.);
-            let end = right - if count > 0 { 216. } else { 115. };
+            let end = right - if count > 0 { 106. } else { 0. };
             let label = p.with_clip_rect(Rect::from_min_max(r.min, pos2(end, card.bottom())));
             text(&label, start, &game.name, 18., WHITE);
             if count > 0 {
-                let anchor = pos2(right - 190., center.y);
+                let anchor = pos2(right - 80., center.y);
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
                 text(&p, anchor, &caption, 14., if open { GOLD } else { SOFT });
                 let chevron = anchor + vec2(64., 0.);
@@ -789,7 +749,7 @@ impl App {
                         p.add(Shape::line(points, Stroke::new(1.3, SOFT)));
                     }
                     let label =
-                        p.with_clip_rect(Rect::from_min_max(r.min, pos2(right - 108., r.bottom())));
+                        p.with_clip_rect(Rect::from_min_max(r.min, pos2(right, r.bottom())));
                     let name_pos = origin + vec2(18., 0.);
                     text(&label, name_pos, &m.name, 15., WHITE);
                     if let Some(v) = &m.version {
@@ -805,7 +765,7 @@ impl App {
                     let row = r.with_min_y(top).with_max_y(top + MOD_HEIGHT);
                     let mod_id = id.with(&m.path);
                     let mod_response = ui
-                        .interact(self.rail.hit_area(row, id, mod_id), mod_id, Sense::click())
+                        .interact(row, mod_id, Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if open && mod_response.has_focus() {
                         focused = Some(mod_id);
@@ -827,34 +787,65 @@ impl App {
             }
         }
         let hovered = hovered.or(focused);
-        if let Some(entry) = self.rail.active(&entries, hovered) {
-            let preview = hovered
-                .filter(|id| *id != entry.id)
-                .and_then(|id| entries.iter().find(|e| e.id == id))
-                .copied();
-            self.rail
-                .paint(ui, entry, preview, entries[0].panel.top(), light);
-            if play_button(ui, entry) {
-                let game = &self.data.games[entry.game];
-                let selected = entry.variant;
-                if let Some(path) = engine {
-                    match library::command(path, game, selected)
-                        .and_then(|mut cmd| Ok(cmd.spawn()?))
-                    {
-                        Ok(mut child) => {
-                            thread::spawn(move || {
-                                let _ = child.wait();
-                            });
-                            self.message.clear();
-                        }
-                        Err(e) => self.message = format!("Could not start STA64. {e}"),
+        let entry = self.rail.active(&entries)?;
+        let preview = hovered
+            .filter(|id| *id != entry.id)
+            .and_then(|id| entries.iter().find(|e| e.id == id))
+            .copied();
+        self.rail
+            .paint(ui, entry, preview, entries[0].panel.top(), light);
+        Some(entry)
+    }
+
+    fn footer(
+        &mut self,
+        ui: &mut Ui,
+        bottom: Rect,
+        entry: Option<Entry>,
+        engine: Option<&std::path::Path>,
+    ) {
+        let launch = bottom.with_min_x(bottom.right() - 246.);
+        let info = bottom.with_max_x(launch.left() - SEGMENT_GAP);
+        let p = ui.painter();
+        p.rect_filled(
+            info,
+            CornerRadius {
+                sw: 42,
+                ..Default::default()
+            },
+            FOOTER,
+        );
+        let clicked = launch_button(ui, launch, entry.is_some());
+        self.space
+            .vignette(ui.painter(), bottom, info.right(), 42, true);
+        if let Some(entry) = entry {
+            let game = &self.data.games[entry.game];
+            let name = entry.variant.map_or(&game.name, |i| &game.mods[i].name);
+            let label = p.with_clip_rect(info.shrink2(vec2(18., 0.)));
+            let origin = info.left_center() + vec2(32., 0.);
+            text(&label, origin - vec2(0., 12.), "SELECTED", 13., GOLD);
+            text(&label, origin + vec2(0., 9.), name, 19., WHITE);
+            if !clicked {
+                return;
+            }
+            if let Some(path) = engine {
+                match library::command(path, game, entry.variant)
+                    .and_then(|mut cmd| Ok(cmd.spawn()?))
+                {
+                    Ok(mut child) => {
+                        thread::spawn(move || {
+                            let _ = child.wait();
+                        });
+                        self.message.clear();
                     }
-                } else {
-                    self.picker = true
+                    Err(e) => self.message = format!("Could not start STA64. {e}"),
                 }
+            } else {
+                self.picker = true
             }
         }
     }
+
     fn versions(&mut self, ctx: &Context, current: Option<&str>) {
         let frame = Frame::new()
             .fill(DARK)
@@ -986,17 +977,22 @@ impl eframe::App for App {
                 if !self.message.is_empty() {
                     ui.colored_label(ICE_BLUE, &self.message);
                 }
-                let body = self.library_frame(ui, bounds.height());
+                let (body, bottom) = self.library_frame(ui, bounds.height());
                 let mut list = ui.new_child(UiBuilder::new().max_rect(body));
                 list.set_clip_rect(ui.clip_rect().intersect(body));
                 // Keep the open glass edge soft until the pointer reaches the scrollbar.
                 list.spacing_mut().scroll.active_handle_opacity = 0.22;
                 list.spacing_mut().scroll.active_background_opacity = 0.;
-                ScrollArea::vertical()
+                let entry = ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(&mut list, |ui| {
-                        self.library(ui, engine.as_ref().map(|(_, path)| path.as_path()));
-                    });
+                    .show(&mut list, |ui| self.library(ui))
+                    .inner;
+                self.footer(
+                    ui,
+                    bottom,
+                    entry,
+                    engine.as_ref().map(|(_, path)| path.as_path()),
+                );
             });
         if self.picker {
             self.versions(ui.ctx(), version);
@@ -1009,7 +1005,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mod_click_locks_play_until_reselection_or_collapse() {
+    fn launch_target_follows_identity_across_reordering_and_collapse() {
         let mut rail = LibraryRail::default();
         let id = Id::new("base");
         let panel = Rect::from_min_size(Pos2::ZERO, vec2(600., GAME_HEIGHT + MOD_HEIGHT));
@@ -1041,23 +1037,16 @@ mod tests {
             ..child
         };
         let rows = [base, child, sibling, other];
-        rail.selected = Some(id);
-        let active = rail.active(&rows, Some(child.id)).unwrap();
-        assert_eq!(active.variant, Some(0));
-        rail.inner.target = Some(active.id);
-        assert_eq!(rail.active(&rows, Some(other.id)).unwrap().id, child.id);
-        assert_eq!(rail.active(&rows, Some(base.id)).unwrap().id, base.id);
+        assert_eq!(rail.active(&rows).unwrap().id, id);
         rail.selected = Some(child.id);
-        for hover in [Some(sibling.id), Some(base.id), Some(other.id), None] {
-            assert_eq!(rail.active(&rows, hover).unwrap().id, child.id);
-        }
+        assert_eq!(rail.active(&rows).unwrap().variant, Some(0));
+        assert_eq!(rail.active(&[other, base, child]).unwrap().id, child.id);
         rail.selected = Some(sibling.id);
-        assert_eq!(rail.active(&rows, Some(child.id)).unwrap().id, sibling.id);
-        assert_eq!(rail.active(&[base, other], None).unwrap().variant, None);
-        rail.selected = None;
-        let standalone = rail.active(&rows, Some(other.id)).unwrap();
-        assert_eq!(standalone.game, 1);
-        assert_eq!(standalone.row, standalone.panel);
+        assert_eq!(rail.active(&rows).unwrap().variant, Some(1));
+        assert_eq!(rail.active(&[base, other]).unwrap().id, id);
+        rail.selected = Some(other.id);
+        assert_eq!(rail.active(&rows).unwrap().game, 1);
+        assert!(rail.active(&[]).is_none());
     }
 
     #[test]
@@ -1088,9 +1077,9 @@ mod tests {
 
     #[test]
     fn library_fits_short_lists_and_caps_overflow() {
-        assert_eq!(library_height(790., 0, 0, 9.), 162.);
-        assert_eq!(library_height(790., 1, 0, 9.), 162.);
-        assert_eq!(library_height(790., 3, 4, 9.), 500.);
+        assert_eq!(library_height(790., 0, 0, 9.), 194.);
+        assert_eq!(library_height(790., 1, 0, 9.), 194.);
+        assert_eq!(library_height(790., 3, 4, 9.), 504.);
         assert_eq!(library_height(790., 8, 4, 9.), 569.);
         assert_eq!(library_height(460., 3, 4, 9.), 331.);
     }
