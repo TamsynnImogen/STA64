@@ -6055,6 +6055,7 @@ dependencies = [
  "sta_vfs",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
  "x11rb",
 ]
 
