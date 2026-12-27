@@ -332,6 +332,8 @@ pub(crate) struct GroupsRec {
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
     groups: Vec<Group>,
+    /// Derived from the authoritative member lists. Group ids survive removals from the vector.
+    membership: Table<GroupId>,
     /// The points on each craft's way that lie in a group move's file (ADR 0011 G5): kept by
     /// craft, because one whose group dissolves still flies them (`Sim::leave_stalled_files`).
     filed: Table<Vec<Vec3>>,
@@ -364,7 +366,7 @@ impl Groups {
 
     /// The group `id` currently belongs to, if any.
     pub fn of_entity(&self, id: EntityId) -> Option<&Group> {
-        self.groups.iter().find(|g| g.contains(id))
+        self.get(*self.membership.get(id)?)
     }
 
     /// Active group members' resolved move modes, ascending by [`EntityId`].
@@ -454,6 +456,9 @@ impl Groups {
     pub(crate) fn leave(&mut self, ids: &[EntityId], units: &Entities, db: Option<&ContentDb>) -> Vec<(EntityId, Vec3)> {
         let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
         let mut takeovers = Vec::new();
+        for &id in ids {
+            self.membership.remove(id);
+        }
         self.groups.retain_mut(|g| {
             let before = g.members.len();
             g.members.retain(|m| !ids.contains(&m.entity));
@@ -528,6 +533,8 @@ impl Groups {
         }
         let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
         let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");
+        self.membership.remove(old);
+        self.membership.insert(new, group.id);
         group.members[index].entity = new;
         group.members.sort_unstable_by_key(|member| member.entity);
         if group.leader == old {
@@ -549,7 +556,7 @@ impl Groups {
     }
 
     pub(crate) fn to_rec(&self) -> GroupsRec {
-        let Groups { groups: _ /* below */, filed: _ /* a record of its own */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
+        let Groups { groups: _ /* below */, membership: _ /* derived */, filed: _ /* a record of its own */, warned_relative_to_ship: _ /* only a line in the log */ } = self;
         GroupsRec {
             version: 2,
             groups: self.groups.clone(),
@@ -638,7 +645,7 @@ impl Groups {
             return Err("unknown groups record version");
         }
         let has_formations = content.is_some_and(|db| !db.formations().is_empty());
-        let mut seen_entities = BTreeSet::new();
+        let mut membership = Table::new();
         let mut prev_id: Option<GroupId> = None;
         for g in &rec.groups {
             if g.id.0 == 0 {
@@ -682,7 +689,7 @@ impl Groups {
                 if units.get(m.entity).is_none() {
                     return Err("group member does not exist");
                 }
-                if !seen_entities.insert(m.entity) {
+                if membership.insert(m.entity, g.id).is_some() {
                     return Err("entity belongs to more than one group");
                 }
                 if !seen_slots.insert(m.slot) {
@@ -696,7 +703,7 @@ impl Groups {
                 return Err("group leader is not a member");
             }
         }
-        Ok(Groups { groups: rec.groups, filed: Table::default(), warned_relative_to_ship: false })
+        Ok(Groups { groups: rec.groups, membership, filed: Table::default(), warned_relative_to_ship: false })
     }
 
     /// The points in files ([`Groups::filed`]) of a snapshot.
@@ -1495,6 +1502,9 @@ impl Sim {
                     files,
                 };
                 group.recompute_pace(&self.units);
+                for member in &group.members {
+                    self.groups.membership.insert(member.entity, group.id);
+                }
                 self.groups.groups.push(group);
             }
         }
@@ -1683,7 +1693,11 @@ impl Sim {
                 let g = &mut self.groups.groups[i];
                 let before = g.members.len();
                 g.members.retain(|m| {
-                    self.units.get(m.entity).is_some() && !self.dying.contains(m.entity)
+                    let alive = self.units.get(m.entity).is_some() && !self.dying.contains(m.entity);
+                    if !alive {
+                        self.groups.membership.remove(m.entity);
+                    }
+                    alive
                 });
                 if g.members.len() != before {
                     changed = true;
@@ -1717,6 +1731,9 @@ impl Sim {
             };
             if dissolved {
                 let g = self.groups.groups.remove(i);
+                for member in &g.members {
+                    self.groups.membership.remove(member.entity);
+                }
                 // With nobody under way their orders have ended, and no new one is given.
                 if g.mode == MoveMode::Formation && !all_idle {
                     ended.push(g);

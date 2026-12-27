@@ -1932,3 +1932,10 @@ mod warp_routing_tests;
 mod time_tests;
 #[cfg(test)]
 mod cloak_tests;
+
+impl Sim {
+    /// Cumulative grid constructions and fresh search fields for performance diagnostics.
+    pub fn navigation_build_counts(&self) -> (u64, u64) {
+        (self.nav.builds, self.nav.searches)
+    }
+}
