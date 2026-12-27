@@ -16,4 +16,4 @@ Related: #2217.
 - [ ] DDS normal maps in BC5 (ATI2) are not decoded, and DXT5nm (red kept in alpha) is read channel by channel without unswizzling; both are common exports of normal map tools.
 - [ ] The level files of a normal map (a DDS's own levels, a TGA's numbered files) are dropped and generated from the largest level; the original uses them.
 - [ ] The relief on hulls is still weaker than in a picture of the original (Roots, one mod hull; by eye and by a fit of the texture, light and map unknown). Cause not established; candidates: the specular plugin's highlight through the normal map, the sharpening of the diffuse texture, a different light. Compare the same hull, map and heading with each of them on and off.
-- [ ] The GPU test `graphics_options_render_without_a_window` (skipped in CI) expects six switches on the graphics options page, but the page has seven: update the count, and name the switches instead of counting them.
+- [x] The graphics GPU capture checks each of the seven expected switches by name (#2904).

@@ -167,6 +167,23 @@ pub fn bloom(s: &Settings, info: &GraphicsInfo) -> bool {
 
 /// Populate a Graphics tab. The caller owns its tabs and outer panel.
 pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f32) {
+    // At the minimum window size the in-game panel has 600 logical pixels
+    // between its margins. Keep the two columns readable above the Back button.
+    let compact;
+    let t = if width <= 640.0 {
+        compact = Theme {
+            text_size: t.text_size.min(15.0),
+            small_size: t.small_size.min(13.0),
+            row_h: t.row_h.min(25.0),
+            button_h: t.button_h.min(32.0),
+            list_row_h: t.list_row_h.min(21.0),
+            gap: t.gap.min(6.0),
+            ..t.clone()
+        };
+        &compact
+    } else {
+        t
+    };
     let half = ((width - t.gap).max(0.0) / 2.0).max(1.0);
     let wide = width >= 900.0;
     #[cfg(not(target_os = "android"))]
@@ -296,15 +313,15 @@ pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f
                     checkbox(t, &tr("Show FPS"), s.show_fps),
                     SettingToggle(SettingKey::ShowFps),
                 ));
+                col.spawn((
+                    checkbox(t, &tr("Bloom"), bloom(s, info)),
+                    SettingToggle(SettingKey::Bloom),
+                ));
             });
             r.spawn(column(if wide { t.gap } else { 0.0 })).with_children(|col| {
                 col.spawn((
                     checkbox(t, &tr("Shadows"), shadows(s, info)),
                     SettingToggle(SettingKey::Shadows),
-                ));
-                col.spawn((
-                    checkbox(t, &tr("Bloom"), bloom(s, info)),
-                    SettingToggle(SettingKey::Bloom),
                 ));
                 col.spawn((
                     checkbox(t, &tr("LCARS interface"), s.lcars_ui),

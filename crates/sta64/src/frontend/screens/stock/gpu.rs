@@ -249,9 +249,15 @@ fn capture_with_data(
         if ingame {
             assert_eq!(app.world().resource::<OptionsTab>().0, 2);
         }
-        let controls = app.world_mut().query::<&crate::ui::options::SettingToggle>()
-            .iter(app.world()).count();
-        assert_eq!(controls, 7, "{name}: Vsync, FPS, shadows, bloom, LCARS, cinematic window, strategic icons");
+        use crate::shared::settings::SettingKey;
+        let controls: Vec<_> = app.world_mut().query::<&crate::ui::options::SettingToggle>()
+            .iter(app.world()).map(|toggle| toggle.0).collect();
+        let expected = [SettingKey::Vsync, SettingKey::ShowFps, SettingKey::Shadows, SettingKey::Bloom,
+            SettingKey::LcarsUi, SettingKey::CinematicWindow, SettingKey::StrategicIcons];
+        for key in expected {
+            assert!(controls.contains(&key), "{name}: missing graphics switch {key:?}");
+        }
+        assert_eq!(controls.len(), expected.len(), "{name}: unexpected or duplicated switch");
         let mut areas = app.world_mut().query::<(&crate::ui::options::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
         let rects: Vec<_> = areas.iter(app.world()).map(|(p, node, transform)| (*p, Rect::from_center_size(transform.translation, node.size()))).collect();
         let bounds = |part| rects.iter().find(|(p, _)| *p == part).expect("graphics region").1;
@@ -328,8 +334,13 @@ fn graphics_options_render_without_a_window() {
         (UVec2::new(1920, 1080), "16x9"),
         (UVec2::new(800, 600), "compact"),
         (UVec2::new(1920, 1080), "ingame"),
+        (UVec2::new(1024, 768), "1024"),
+        (UVec2::new(1280, 720), "720p"),
         (UVec2::new(1280, 960), "4x3"),
+        (UVec2::new(1920, 1200), "16x10"),
+        (UVec2::new(2560, 1440), "1440p"),
         (UVec2::new(3440, 1440), "ultrawide"),
+        (UVec2::new(3840, 2160), "uhd"),
     ] {
         capture(size, name, None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
     }
@@ -338,7 +349,7 @@ fn graphics_options_render_without_a_window() {
             .expect("graphics capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
     }
-    // Last: the in-game page at this size runs into Previous Menu (open), and the others are still checked.
+    // The smallest in-game panel has less space than the front-end page.
     capture(UVec2::new(800, 600), "ingame-compact", None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
 }
 
