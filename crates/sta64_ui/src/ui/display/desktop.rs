@@ -101,8 +101,6 @@ impl Desktop {
         self.wayland = native
             .display_handle()
             .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)));
-        #[cfg(target_os = "linux")]
-        let live = (!self.wayland).then(super::platform::x11_outputs).flatten();
         let primary = native.primary_monitor();
         let mut rows = Vec::new();
         for (ordinal, handle) in native.available_monitors().enumerate() {
@@ -114,17 +112,7 @@ impl Desktop {
             };
             let size = handle.size();
             let pos = handle.position();
-            let (origin, dimensions) = ([pos.x, pos.y], [size.width, size.height]);
-            #[cfg(target_os = "linux")]
-            let (origin, dimensions) = if let Some(live) = &live {
-                let Some(bounds) = handle.name().and_then(|name| live.get(&name)) else {
-                    continue;
-                };
-                *bounds
-            } else {
-                (origin, dimensions)
-            };
-            if dimensions.contains(&0) {
+            if size.width == 0 || size.height == 0 {
                 continue;
             }
             let mut modes: Vec<_> = if self.wayland {
@@ -142,8 +130,8 @@ impl Desktop {
             let id = MonitorId {
                 device: identity.device,
                 name: identity.label,
-                origin,
-                size: dimensions,
+                origin: [pos.x, pos.y],
+                size: [size.width, size.height],
                 ordinal,
             };
             rows.push((
@@ -204,6 +192,10 @@ fn apply_native(
 ) {
     let now = Instant::now();
     let fresh = desktop.window != Some(entity);
+    #[cfg(target_os = "linux")]
+    if fresh {
+        super::platform::enable_monitor_events(native);
+    }
     let backend_monitor_count = monitors.iter().count();
     let refresh = fresh
         || options.refresh
