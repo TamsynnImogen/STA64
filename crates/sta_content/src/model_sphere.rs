@@ -30,8 +30,7 @@
 //! - A model that cannot be found is replaced by the engine's fallback model of that name,
 //!   [`FALLBACK_MODEL`], at the same scale. If neither loads, the radius stays zero.
 //!
-//! The shield bubble and shield hits use the same ellipsoid in the original; STA64 fits theirs
-//! separately ([`crate::launch`], the renderer's shield hull) from the mesh vertices alone.
+//! The Armada II family uses the same fitted ellipsoid for class radius, shield contact and rendering.
 
 use a2fmt::math::{Ellipsoid, Matrix34};
 use a2fmt::sod::{NodeKind, Sod};
@@ -83,7 +82,7 @@ impl SphereTables for Loaded<'_> {
 /// entry by id.
 pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, tables: &mut dyn SphereTables) -> f32 {
     let (points, mesh) = points(sod, scale, tables);
-    shield_radius(&points, &mesh, shield_pad)
+    shield_fit(&points, &mesh, shield_pad).map_or(0.0, longest_axis)
 }
 
 /// The height of the class sphere's centre of `sod` at `scale` above the model origin: the centre
@@ -145,11 +144,11 @@ fn points(sod: &Sod, scale: f32, tables: &mut dyn SphereTables) -> (Vec<[f32; 3]
     (points, mesh_points)
 }
 
-/// The largest radius of the engine's shield ellipsoid of `points` (module docs): the box's half
+/// The engine's shield ellipsoid of `points` (module docs): the box's half
 /// extents times the square root of three, or, with mesh vertices and a box with depth on every
 /// axis, the box-shaped ellipsoid that just holds them grown by `shield_pad`.
-fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32 {
-    let Some(first) = points.first() else { return 0.0 };
+fn shield_fit(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> Option<Ellipsoid> {
+    let first = points.first()?;
     let (mut lo, mut hi) = (*first, *first);
     for p in points {
         for k in 0..3 {
@@ -162,31 +161,45 @@ fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32
     // A flat box gives the engine an infinite scale on that axis, every vertex a NaN distance and
     // so no fit and no pad (read from the executable, static).
     if (0..3).all(|k| hi[k] > lo[k]) && let Some(fitted) = Ellipsoid::fit(lo, hi, mesh.iter().copied()) {
-        return fitted.scaled(1.0, shield_pad).axes.into_iter().fold(0.0, f32::max);
+        return Some(fitted.scaled(1.0, shield_pad));
     }
-    (0..3).map(|k| 3.0f32.sqrt() * (hi[k] - lo[k]) / 2.0).fold(0.0, f32::max)
+    Some(Ellipsoid {
+        centre: std::array::from_fn(|k| (lo[k] + hi[k]) / 2.0),
+        axes: std::array::from_fn(|k| 3.0f32.sqrt() * (hi[k] - lo[k]) / 2.0),
+    })
+}
+
+fn longest_axis(shape: Ellipsoid) -> f32 {
+    shape.axes.into_iter().fold(0.0, f32::max)
 }
 
 /// The class sphere radius of `def`'s model: its own model, else [`FALLBACK_MODEL`] at the same scale,
 /// else zero. A model that exists only as a render replacement (glTF/GLB/M3D) with no readable
 /// SOD has no counterpart in the original: STA64's own stand-in for it is the collision radius
 /// ([`UnitDef::radius`], itself a fallback for such models).
-pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, tables: &mut dyn SphereTables) -> Fixed {
+pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, tables: &mut dyn SphereTables) -> (Fixed, Option<crate::def::ShieldGeometry>) {
     let scale = def.scale.to_f32();
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let key = def.model.trim().to_ascii_lowercase();
     let key = key.trim_end_matches(".sod");
     let sod = match if key.is_empty() { ModelSod::Missing } else { read(key) } {
         ModelSod::Sod(s) => Some(s),
-        ModelSod::RenderOnly => return def.radius,
+        ModelSod::RenderOnly => return (def.radius, None),
         ModelSod::Missing => match read(FALLBACK_MODEL) {
             ModelSod::Sod(s) => Some(s),
             _ => None,
         },
     };
     let pad = def.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
-    let r = sod.map_or(0.0, |s| radius(&s, scale, pad, tables));
-    Fixed::from_f64(if r.is_finite() { f64::from(r) } else { 0.0 })
+    let Some(sod) = sod else { return (Fixed::ZERO, None) };
+    let (all, mesh) = points(&sod, scale, tables);
+    let Some(shape) = shield_fit(&all, &mesh, pad) else { return (Fixed::ZERO, None) };
+    let r = longest_axis(shape);
+    let radius = Fixed::from_f64(if r.is_finite() { f64::from(r) } else { 0.0 });
+    let axes = sta_core::Vec3::from_f32(shape.axes);
+    let geometry = (axes.x > Fixed::ZERO && axes.y > Fixed::ZERO && axes.z > Fixed::ZERO)
+        .then(|| crate::def::ShieldGeometry { centre: sta_core::Vec3::from_f32(shape.centre), axes });
+    (radius, geometry)
 }
 
 /// Whether the minimap reads `def`'s sphere: it has a `mapSprite` key.
@@ -203,7 +216,7 @@ pub fn attach<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDe
         if !wanted(u) {
             continue;
         }
-        u.sphere_radius = of_def(u, &mut |key| crate::launch::read_sod(vfs, key), &mut Loaded { vfs, table: &mut table });
+        u.sphere_radius = of_def(u, &mut |key| crate::launch::read_sod(vfs, key), &mut Loaded { vfs, table: &mut table }).0;
     }
 }
 
@@ -428,6 +441,25 @@ mod tests {
         d
     }
 
+    #[test]
+    fn simulated_shield_uses_the_scaled_asymmetric_box_and_padded_axes() {
+        let mut d = def("test_ship", 2.0);
+        d.stats.shield_pad = Some(Fixed::from_int(7));
+        let mut read = |_: &str| ModelSod::Sod(Box::new(sod(vec![
+            node("root", None, [999.0; 3], NodeKind::Null),
+            node("hull", Some(0), [0.0; 3], cube(5.0)),
+            node("glowa_1", Some(0), [20.0, 0.0, 5.0], NodeKind::Sprite),
+        ])));
+        let (radius, shape) = of_def(&d, &mut read, &mut sprites);
+        let shape = shape.unwrap();
+        // Mesh spans -10..10. The billboard extends the box to x=50 and y=+-20.
+        assert_eq!(shape.centre.to_f32(), [20.0, 0.0, 0.0]);
+        let [x, y, z] = shape.axes.to_f32();
+        assert!(near(x, 30.0 * 1.5 + 7.0));
+        assert!(near(y, x * 2.0 / 3.0) && near(z, x / 3.0));
+        assert_eq!(radius, shape.axes.x);
+    }
+
     /// A missing model reads the fallback model at the same scale (a small cube: a footprint well
     /// under a texel on any but the smallest map); a model with no points, or no fallback either,
     /// gives zero; a render-only model takes the collision radius (STA64's own). `shieldPad` comes
@@ -441,7 +473,7 @@ mod tests {
             _ => ModelSod::Missing,
         };
         let cube_r = 3.0f32.sqrt();
-        let got = |d: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod| of_def(d, read, &mut sprites).to_f32();
+        let got = |d: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod| of_def(d, read, &mut sprites).0.to_f32();
         let fallback = got(&def("lt_gone", 4.0), &mut with_default);
         assert!(near(fallback, 4.0 * cube_r + PAD));
         // The footprint's side in texels is the radius times 128 over the map's extent.
@@ -468,15 +500,15 @@ mod tests {
         let vfs = found.mount().expect("the install mounts");
         let (index, _) = crate::OdfIndex::build(&vfs);
         let (db, _) = crate::ContentDb::load(&vfs, &index).unwrap();
-        let table = sta_assets::load_sprite_table(&vfs);
-        let mut sprite_node = |id: &str| table.sprite_node(id).map(|s| (s.size, s.billboard));
+        let mut table = None;
+        let mut tables = Loaded { vfs: &vfs, table: &mut table };
         let mut checked = 0;
         for u in db.units().filter(|u| wanted(u)) {
             let key = u.model.trim().to_ascii_lowercase();
             let ModelSod::Sod(sod) = crate::launch::read_sod(&vfs, key.trim_end_matches(".sod")) else { continue };
             let scale = if u.scale.to_f32() > 0.0 { u.scale.to_f32() } else { 1.0 };
             let pad = u.stats.shield_pad.map_or(PAD, Fixed::to_f32);
-            let (all, mesh) = points(&sod, scale, &mut sprite_node);
+            let (all, mesh) = points(&sod, scale, &mut tables);
             let got = u.sphere_radius.to_f32();
             let tol = 1e-3 * got.max(1.0) + 0.01;
             if all.is_empty() {
@@ -493,6 +525,14 @@ mod tests {
             let fit = if flat { 0.0 } else { mesh.iter().map(|v| (0..3).map(|k| ((v[k] - c[k]) / half[k]).powi(2)).sum::<f32>()).fold(0.0, f32::max) };
             let want = if fit > 0.0 { fit.sqrt() * largest + pad } else { 3.0f32.sqrt() * largest };
             assert!((got - want).abs() <= tol, "{}: {got}, its points give {want}", u.odf);
+            if db.profile().is_armada2() && !flat && want > 0.0 {
+                let shape = u.shield_geometry.expect("a volumetric model supplies its shield");
+                let axes = shape.axes.to_f32();
+                for k in 0..3 {
+                    assert!((shape.centre.to_f32()[k] - c[k]).abs() <= tol, "{}: centre {k}", u.odf);
+                    assert!((axes[k] - want * half[k] / largest).abs() <= tol, "{}: axis {k}", u.odf);
+                }
+            }
             checked += 1;
         }
         eprintln!("{} + {}: {checked} map-sprite models checked", found.root_string(), found.mod_string());

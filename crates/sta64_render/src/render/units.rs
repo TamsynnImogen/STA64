@@ -775,11 +775,23 @@ pub fn attach_models(
         if override_model.is_none() && let Some(drawn) = DrawnScale::for_unit(&content.0, def, &model, model_scale) {
             commands.entity(e).insert(drawn);
         }
-        if override_model.is_none() && let Some(shield) = shield {
+        if override_model.is_none() {
+            use sta_content::Profile;
             let pad = def.stats.shield_pad.map(sta_sim::Fixed::to_f32);
-            let profile = content.0.profile();
-            let default_padding = profile.is_original_game();
-            commands.entity(e).insert(shield.placed(model_scale, pad, default_padding));
+            let fitted = match content.0.profile() {
+                Profile::Native => shield.map(|s| s.placed(model_scale, pad, false)),
+                Profile::Sta1Classic => shield.map(|s| s.placed(model_scale, pad, true)),
+                Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+                    def.shield_geometry.map(ShieldHull::from_geometry).or_else(|| {
+                        // A render replacement may have no SOD to supply a simulation shape.
+                        if model.format == sta_assets::model::SourceFormat::Sod { None }
+                        else { shield.map(|s| s.placed(model_scale, pad, true)) }
+                    })
+                }
+            };
+            if let Some(hull) = fitted {
+                commands.entity(e).insert(hull);
+            }
         }
         let radius = bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5).unwrap_or(if def.resource.is_some() { 0.0 } else { 20.0 }) * model_scale;
         let centre = bounds.map(|(lo, hi)| crate::render::strategic::centre_for_bounds(lo, hi, model_scale)).unwrap_or_default();
