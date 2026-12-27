@@ -47,6 +47,8 @@ impl Desktop {
             .display_handle()
             .is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)));
         let primary = native.primary_monitor();
+        #[cfg(windows)]
+        let mut target_details = super::platform::windows_targets::active();
         let mut rows = Vec::new();
         for (ordinal, handle) in native.available_monitors().enumerate() {
             let Some((entity, _)) = monitors
@@ -72,6 +74,14 @@ impl Desktop {
             modes.sort_unstable();
             modes.dedup();
             let identity = super::platform::identity(&handle);
+            #[cfg(windows)]
+            let identity = match target_details
+                .remove(&handle.name().unwrap_or_default())
+                .flatten()
+            {
+                Some(details) => details.enrich(identity),
+                None => identity,
+            };
             let id = MonitorId {
                 device: identity.device,
                 name: identity.label,
