@@ -18,6 +18,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 struct Launcher {
     root: PathBuf,
     folders: Vec<PathBuf>,
+    hidden: std::collections::BTreeSet<PathBuf>,
     games: Vec<library::Game>,
     releases: Vec<releases::Release>,
     local: Option<PathBuf>,
@@ -45,7 +46,13 @@ impl Launcher {
             .canonicalize()
             .ok()
             .filter(|p| p.is_file());
+        let hidden = match fs::read(root.join("hidden.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(e) => return Err(e.into()),
+        };
         Ok(Self {
+            hidden,
             root,
             folders,
             games: vec![],

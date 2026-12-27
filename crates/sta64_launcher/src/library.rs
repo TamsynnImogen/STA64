@@ -128,6 +128,79 @@ pub fn add(path: &Path, extra: &mut Vec<PathBuf>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+impl Launcher {
+    pub fn update_hidden(
+        &mut self,
+        edit: impl FnOnce(&mut std::collections::BTreeSet<PathBuf>),
+    ) -> Result<()> {
+        let mut hidden = self.hidden.clone();
+        edit(&mut hidden);
+        if hidden != self.hidden {
+            fs::create_dir_all(&self.root)?;
+            let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+            serde_json::to_writer(&mut file, &hidden)?;
+            file.persist(self.root.join("hidden.json"))?;
+            self.hidden = hidden;
+        }
+        Ok(())
+    }
+
+    pub fn filter_library(&mut self) {
+        self.games.retain(|g| !self.hidden.contains(&g.path));
+        for g in &mut self.games {
+            g.mods.retain(|m| !self.hidden.contains(&m.path));
+        }
+    }
+}
+
+// Matches the desktop engine's platform::diagnostics_dir.
+pub fn logs_dir() -> PathBuf {
+    let var = |k| env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("STA64_DATA_DIR")
+        .unwrap_or_else(|| {
+            var("XDG_DATA_HOME")
+                .or_else(|| {
+                    if cfg!(windows) {
+                        var("LOCALAPPDATA")
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    var("HOME").or_else(|| var("USERPROFILE")).map(|h| {
+                        h.join(if cfg!(windows) {
+                            "AppData/Local"
+                        } else if cfg!(target_os = "macos") {
+                            "Library/Application Support"
+                        } else {
+                            ".local/share"
+                        })
+                    })
+                })
+                .unwrap_or_else(env::temp_dir)
+                .join("sta64")
+        })
+        .join("logs")
+}
+
+pub fn open_folder(path: &Path) -> Result<()> {
+    if !path.is_dir() {
+        return Err(format!("Folder unavailable: {}", path.display()).into());
+    }
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let status = Command::new(opener).arg(path).status()?;
+    if !cfg!(windows) && !status.success() {
+        return Err(format!("Could not open {}", path.display()).into());
+    }
+    Ok(())
+}
+
 pub fn command(engine: &Path, game: &Game, selected: Option<usize>) -> Result<Command> {
     let mut cmd = Command::new(engine);
     cmd.current_dir(engine.parent().ok_or("Missing executable directory")?)

@@ -17,8 +17,8 @@ against the GitHub asset metadata before extracting the game and maintenance
 executables. This trusts the GitHub release publisher. The launcher keeps its
 own copies under `~/.sta64-launcher` and changes its selection only after
 installation succeeds. Existing installs and the maintenance tool's signed
-update channel are separate. The launcher itself is built and distributed
-separately.
+update channel are separate. Each desktop release includes the launcher beside the game executable.
+On macOS, the launcher is inside `STA64.app/Contents/MacOS/`.
 
 Before a release is selected, the launcher can use a sibling STA64 binary
 from the same build. A release folder name supplies its version when available.

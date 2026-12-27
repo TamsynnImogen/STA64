@@ -89,7 +89,7 @@ jobs:
           STA64_UPDATE_KEY: ${{ vars.STA64_UPDATE_KEY }}
           STA64_UPDATE_URL: ${{ vars.STA64_UPDATE_URL }}
           STA64_REPORT_URL: ${{ vars.STA64_REPORT_URL }}
-        run: cargo build --locked --release -p sta64 -p sta_maintenance
+        run: cargo build --locked --release -p sta64 -p sta_maintenance -p sta64_launcher
       - name: Prepare unsigned update payload for offline signing
         if: runner.os != 'macOS'
         run: python tools/maintenance/publish.py package target/release ${{ matrix.os }}-${{ matrix.arch }} dist/update-${{ matrix.os }}-${{ matrix.arch }}.zip
@@ -136,6 +136,8 @@ jobs:
               executable=("$install_dir/STA64.app/Contents/MacOS/sta64")
               ;;
           esac
+          launcher="$(dirname "${executable[0]}")/sta64-launcher"
+          if [[ "$PLATFORM" == windows ]]; then test -s "$launcher.exe"; else test -x "$launcher"; fi
           cd "$install_dir"
           test "$(cat "$(dirname "${executable[0]}")/BUILD-COMMIT")" = "$STA64_PACKAGE_COMMIT"
           "${executable[0]}" --sim-only --scene "$scene" --ticks 300

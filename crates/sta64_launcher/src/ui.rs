@@ -7,20 +7,55 @@ use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 
 const BUTTON_RADIUS: u8 = 4;
 const PANEL_RADIUS: u8 = 7;
-const WHITE: Color32 = Color32::from_rgb(241, 246, 255);
-const SOFT: Color32 = Color32::from_rgb(165, 181, 216);
-const ICE_BLUE: Color32 = Color32::from_rgb(118, 191, 255);
-const LAVENDER: Color32 = Color32::from_rgb(177, 174, 255);
+const IVORY: Color32 = Color32::from_rgb(249, 242, 226);
+const SOFT: Color32 = Color32::from_rgb(194, 182, 170);
+const CHAMPAGNE: Color32 = Color32::from_rgb(229, 202, 158);
+const MAUVE: Color32 = Color32::from_rgb(195, 164, 183);
 const GOLD: Color32 = Color32::from_rgb(255, 202, 105);
 const HOVER_CREAM: Color32 = Color32::from_rgb(207, 194, 169);
 const AMBER: Color32 = Color32::from_rgb(255, 155, 74);
-const BORDER: Color32 = Color32::from_rgb(46, 60, 94);
-const DARK: Color32 = Color32::from_rgb(12, 19, 40);
+const BORDER: Color32 = Color32::from_rgb(98, 73, 84);
+const DARK: Color32 = Color32::from_rgb(32, 24, 29);
 
 enum Event {
+    FolderOpened(Result<()>),
+    GameExited(std::io::Result<std::process::ExitStatus>),
     Releases(Result<Vec<releases::Release>>),
     Installed(Result<()>),
     Scanned(Vec<library::Game>),
+}
+
+enum LibraryAction {
+    Open(PathBuf),
+    Hide(PathBuf),
+}
+
+fn entry_menu(response: &Response, path: &std::path::Path, action: &mut Option<LibraryAction>) {
+    response.context_menu(|ui| {
+        if ui.button("Open folder").clicked() {
+            *action = Some(LibraryAction::Open(path.into()));
+            ui.close();
+        }
+        let logs = library::logs_dir();
+        if ui
+            .add_enabled(logs.is_dir(), Button::new("Open logs"))
+            .on_disabled_hover_text("No STA64 session logs yet")
+            .on_hover_text("Open the shared STA64 session logs folder")
+            .clicked()
+        {
+            *action = Some(LibraryAction::Open(logs));
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .button("Remove from launcher")
+            .on_hover_text("Hide this entry. Its files stay on disk.")
+            .clicked()
+        {
+            *action = Some(LibraryAction::Hide(path.into()));
+            ui.close();
+        }
+    });
 }
 
 pub struct App {
@@ -33,6 +68,7 @@ pub struct App {
     checking: bool,
     installing: bool,
     scanning: bool,
+    launched: Option<std::time::Instant>,
     message: String,
     error: String,
     tx: mpsc::Sender<Event>,
@@ -133,7 +169,7 @@ impl LibraryRail {
         let p = ui.painter();
         let bar = |v: Vec2| {
             Rect::from_min_max(
-                pos2(entry.panel.left(), origin + v.x),
+                pos2(entry.panel.left() + TRACK_WIDTH - 4., origin + v.x),
                 pos2(entry.panel.left() + TRACK_WIDTH, origin + v.y),
             )
         };
@@ -143,23 +179,29 @@ impl LibraryRail {
         let y = (origin + self.inner.current.x)
             .min(outer.bottom() - height)
             .max(outer.top());
-        let inner = Rect::from_min_size(pos2(outer.left(), y), vec2(TRACK_WIDTH, height));
+        let inner = Rect::from_min_size(pos2(outer.left(), y), vec2(outer.width(), height));
         let beam =
             |r: Rect| Rect::from_min_max(r.right_top(), pos2(entry.panel.right(), r.bottom()));
         let mut glow = rail_light(beam(outer), AMBER);
         glow.append(rail_light(beam(inner), GOLD));
 
-        p.rect_filled(outer, 2, AMBER);
+        // The narrow shadow under the violet lip recesses the lamp into the frame.
+        p.rect_filled(
+            outer.translate(vec2(-1., 0.)),
+            1,
+            Color32::from_rgb(63, 39, 43),
+        );
+        p.rect_filled(outer, 1, AMBER);
         p.rect_filled(inner, 2, GOLD);
         p.rect_filled(
-            inner.shrink2(vec2(2., 3.)),
+            inner.shrink2(vec2(0., 3.)).with_min_x(inner.right() - 1.5),
             2,
             Color32::from_rgb(255, 239, 177),
         );
         if let Some(preview) = preview {
             let row = preview.row;
             let tick = Rect::from_min_max(
-                pos2(outer.right() - 3., row.top() + 3.),
+                pos2(outer.right() - 2., row.top() + 3.),
                 pos2(outer.right(), row.bottom() - 3.),
             );
             p.rect_filled(tick, 1, HOVER_CREAM);
@@ -185,7 +227,7 @@ fn filament(response: &Response, enabled: bool) -> (f32, f32) {
     )
 }
 
-fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
+fn launch_button(ui: &Ui, area: Rect, enabled: bool, running: bool, label: &str) -> bool {
     let response = ui.interact(
         area,
         ui.id().with("launch"),
@@ -197,6 +239,7 @@ fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
     );
     let p = ui.painter();
     let (heat, pulse) = filament(&response, enabled);
+    let heat = if running { 1. } else { heat };
     let cap = CornerRadius {
         ne: 34,
         se: 34,
@@ -211,14 +254,14 @@ fn launch_button(ui: &Ui, area: Rect, enabled: bool) -> bool {
         };
         p.add(shadow.as_shape(area, cap));
     }
-    let fill = if enabled {
+    let fill = if enabled || running {
         GOLD.lerp_to_gamma(Color32::from_rgb(255, 232, 161), heat)
             .lerp_to_gamma(Color32::from_rgb(255, 248, 213), pulse)
     } else {
         SOFT
     };
     p.rect_filled(area, cap, fill);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, "Launch"));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
     enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
@@ -281,7 +324,7 @@ fn library_height(window: f32, games: usize, first_mods: usize, gap: f32) -> f32
 }
 
 const TRACK_WIDTH: f32 = 9.;
-const VIOLET: Color32 = Color32::from_rgb(99, 72, 92);
+const VIOLET: Color32 = Color32::from_rgb(109, 74, 88);
 const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
 const SEGMENT_GAP: f32 = 5.;
 
@@ -374,12 +417,24 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
     let p = ui.painter();
     let hover = response.hovered() || response.has_focus();
     let (fill, color, edge) = if primary {
-        (if hover { AMBER } else { GOLD }, DARK, GOLD)
+        (
+            if hover {
+                GOLD
+            } else {
+                Color32::from_rgb(219, 170, 127)
+            },
+            DARK,
+            PEACH,
+        )
     } else {
         (
-            Color32::from_rgba_unmultiplied(23, 34, 60, 208),
-            if hover { GOLD } else { WHITE },
-            Color32::from_rgb(61, 81, 118),
+            Color32::from_rgba_unmultiplied(48, 34, 45, 237),
+            if hover {
+                GOLD
+            } else {
+                Color32::from_rgb(244, 227, 203)
+            },
+            Color32::from_rgb(132, 99, 112),
         )
     };
     p.rect(
@@ -404,17 +459,17 @@ fn logo(p: &Painter, origin: Pos2) {
     let pt = |x, y| origin + vec2(x, y);
     p.add(Shape::convex_polygon(
         vec![pt(2., 43.), pt(25., 1.), pt(25., 22.)],
-        WHITE,
+        IVORY,
         Stroke::NONE,
     ));
     p.add(Shape::convex_polygon(
         vec![pt(25., 1.), pt(25., 22.), pt(39., 33.)],
-        WHITE,
+        IVORY,
         Stroke::NONE,
     ));
     p.add(Shape::convex_polygon(
         vec![pt(18., 31.), pt(25., 26.), pt(40., 44.)],
-        ICE_BLUE,
+        CHAMPAGNE,
         Stroke::NONE,
     ));
     let orbit = (0..60)
@@ -423,20 +478,36 @@ fn logo(p: &Painter, origin: Pos2) {
             pt(24. + 24. * t.cos(), 23. - 11. * t.cos() + 5. * t.sin())
         })
         .collect();
-    p.add(Shape::line(orbit, Stroke::new(1.7, LAVENDER)));
+    p.add(Shape::line(
+        orbit,
+        Stroke::new(1.7, Color32::from_rgb(178, 153, 175)),
+    ));
     let mark = p.text(
         pt(60., 23.),
         Align2::LEFT_CENTER,
         "STA",
         FontId::proportional(31.),
-        WHITE,
+        IVORY,
     );
-    text(p, mark.right_center(), "64", 31., ICE_BLUE);
+    text(p, mark.right_center(), "64", 31., CHAMPAGNE);
 }
 
 impl App {
     pub fn new(ctx: &Context, data: Launcher) -> Self {
-        ctx.set_visuals(Visuals::dark());
+        let mut visuals = Visuals::dark();
+        visuals.override_text_color = Some(IVORY);
+        visuals.window_fill = DARK;
+        visuals.panel_fill = DARK;
+        visuals.extreme_bg_color = Color32::from_rgb(23, 18, 20);
+        visuals.selection.bg_fill = VIOLET;
+        visuals.selection.stroke.color = GOLD;
+        visuals.hyperlink_color = CHAMPAGNE;
+        visuals.widgets.inactive.weak_bg_fill = BORDER;
+        visuals.widgets.hovered.weak_bg_fill = VIOLET;
+        visuals.widgets.active.weak_bg_fill = VIOLET;
+        visuals.widgets.hovered.bg_stroke.color = CHAMPAGNE;
+        visuals.widgets.active.bg_stroke.color = GOLD;
+        ctx.set_visuals(visuals);
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
             engine: data.engine(),
@@ -447,6 +518,7 @@ impl App {
             picker: false,
             checking: false,
             installing: false,
+            launched: None,
             scanning: false,
             message: String::new(),
             error: String::new(),
@@ -470,6 +542,15 @@ impl App {
         self.error.clear();
         self.run(ctx, || Event::Releases(releases::fetch()));
     }
+    fn start_install(&mut self, ctx: &Context, release: releases::Release) {
+        self.installing = true;
+        self.error.clear();
+        self.message.clear();
+        let root = self.data.root.clone();
+        self.run(ctx, move || {
+            Event::Installed(releases::install(&release, &root))
+        });
+    }
     fn refresh(&mut self, ctx: &Context) {
         if self.scanning {
             return;
@@ -488,13 +569,18 @@ impl App {
     fn receive(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::FolderOpened(result) => {
+                    if let Err(e) = result {
+                        self.message = e.to_string();
+                    }
+                }
                 Event::Scanned(games) => {
-                    if self.data.games.is_empty()
-                        && let Some(game) = games.first()
-                    {
+                    let was_empty = self.data.games.is_empty();
+                    self.data.games = games;
+                    self.data.filter_library();
+                    if was_empty && let Some(game) = self.data.games.first() {
                         self.expanded.insert(game.path.clone());
                     }
-                    self.data.games = games;
                     self.engine = self.data.engine();
                     self.scanning = false;
                 }
@@ -505,15 +591,23 @@ impl App {
                         Err(e) => self.error = format!("Could not load GitHub releases. {e}"),
                     }
                 }
+                Event::GameExited(status) => {
+                    self.launched = None;
+                    if let Err(e) = status {
+                        self.message = format!("Could not monitor STA64. {e}");
+                    }
+                }
                 Event::Installed(result) => {
                     self.installing = false;
                     match result {
                         Ok(()) => {
                             self.engine = self.data.engine();
                             self.picker = false;
-                            self.message = "STA64 is ready to play.".into();
                         }
-                        Err(e) => self.error = format!("Install failed. {e}"),
+                        Err(e) => {
+                            self.error = format!("Install failed. {e}");
+                            self.message.clone_from(&self.error);
+                        }
                     }
                 }
             }
@@ -534,25 +628,53 @@ impl App {
                 .first()
                 .is_some_and(|r| releases::newer(&r.version, v)),
         };
-        let version = current.map_or("STA64 versions".to_string(), |v| format!("STA64  v{v}"));
+        let version = current.map_or_else(|| "Versions".to_owned(), |v| format!("v{v}"));
+        let font = FontId::proportional(13.);
         let width = ui
             .painter()
-            .layout_no_wrap(version.clone(), FontId::proportional(14.), WHITE)
+            .layout_no_wrap(version.clone(), font.clone(), SOFT)
             .size()
             .x
-            + 32.;
-        if control(
-            ui,
-            button(if update { 97. } else { 0. }, 12., width),
-            &version,
-            false,
-        )
-        .on_hover_text("Choose a GitHub release")
-        .clicked()
-        {
+            + 8.;
+        let area = button(
+            if self.installing {
+                116.
+            } else if update {
+                98.
+            } else {
+                0.
+            },
+            12.,
+            width,
+        );
+        let link = ui
+            .interact(area, ui.id().with("version-link"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Choose a STA64 release");
+        link.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &version));
+        ui.painter().text(
+            area.right_center(),
+            Align2::RIGHT_CENTER,
+            version,
+            font,
+            if link.hovered() || link.has_focus() {
+                GOLD
+            } else {
+                HOVER_CREAM
+            },
+        );
+        if link.clicked() {
             self.picker = true;
         }
-        if update
+        if self.installing {
+            ui.painter().text(
+                button(0., 12., 108.).right_center(),
+                Align2::RIGHT_CENTER,
+                "Installing…",
+                FontId::proportional(14.),
+                HOVER_CREAM,
+            );
+        } else if update
             && control(
                 ui,
                 button(0., 12., 89.),
@@ -564,8 +686,9 @@ impl App {
                 true,
             )
             .clicked()
+            && let Some(release) = self.data.releases.first().cloned()
         {
-            self.picker = true;
+            self.start_install(ui.ctx(), release);
         }
     }
 
@@ -623,19 +746,32 @@ impl App {
             se: 20,
             ..Default::default()
         };
-        if rail_button(ui, refresh, "⟳  REFRESH", LAVENDER, CornerRadius::ZERO)
+        if rail_button(ui, refresh, "⟳  REFRESH", MAUVE, CornerRadius::ZERO)
             .on_hover_text("Rescan folders")
             .clicked()
         {
             self.message.clear();
             self.refresh(ui.ctx());
         }
-        if rail_button(ui, add, "+  ADD FOLDER", ICE_BLUE, cap).clicked()
+        if rail_button(
+            ui,
+            add,
+            "+  ADD FOLDER",
+            Color32::from_rgb(208, 161, 161),
+            cap,
+        )
+        .clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .set_title("Select a game or library folder")
                 .pick_folder()
         {
-            match library::add(&path, &mut self.data.folders, &self.data.root) {
+            match path.canonicalize().map_err(Into::into).and_then(|path| {
+                if !self.data.hidden.contains(&path) {
+                    library::add(&path, &mut self.data.folders, &self.data.root)?;
+                }
+                self.data
+                    .update_hidden(|hidden| hidden.retain(|p| !p.starts_with(&path)))
+            }) {
                 Ok(()) => {
                     self.message.clear();
                     self.refresh(ui.ctx());
@@ -683,6 +819,7 @@ impl App {
         }
         // Resolve hover after layout, but paint its light underneath all rows.
         let light = ui.painter().add(Shape::Noop);
+        let mut action = None;
         let mut entries = Vec::with_capacity(self.data.games.len());
         let mut hovered = None;
         let mut focused = None;
@@ -730,6 +867,7 @@ impl App {
             let right = r.right() - 18.;
             let card = Rect::from_min_size(r.min, vec2(r.width(), GAME_HEIGHT));
             let response = ui.interact(card, id, Sense::click());
+            entry_menu(&response, &game.path, &mut action);
             if response.has_focus() {
                 focused = Some(id);
             }
@@ -754,7 +892,7 @@ impl App {
             let start = center + vec2(45., 0.);
             let end = right - if count > 0 { 106. } else { 0. };
             let label = p.with_clip_rect(Rect::from_min_max(r.min, pos2(end, card.bottom())));
-            text(&label, start, &game.name, 18., WHITE);
+            text(&label, start, &game.name, 18., IVORY);
             if count > 0 {
                 let anchor = pos2(right - 80., center.y);
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
@@ -781,7 +919,7 @@ impl App {
                 let ui = &mut mods;
                 let p = ui.painter().clone();
                 let mut top = card.bottom();
-                let line = Stroke::new(1., Color32::from_rgba_unmultiplied(161, 181, 222, 90));
+                let line = Stroke::new(1., Color32::from_rgba_unmultiplied(200, 185, 164, 90));
                 for (i, m) in game.mods.iter().enumerate() {
                     if top >= r.bottom() {
                         break;
@@ -812,10 +950,10 @@ impl App {
                     let label =
                         p.with_clip_rect(Rect::from_min_max(r.min, pos2(right, r.bottom())));
                     let name_pos = origin + vec2(18., 0.);
-                    text(&label, name_pos, &m.name, 15., WHITE);
+                    text(&label, name_pos, &m.name, 15., IVORY);
                     if let Some(v) = &m.version {
                         let width = label
-                            .layout_no_wrap(m.name.clone(), FontId::proportional(15.), WHITE)
+                            .layout_no_wrap(m.name.clone(), FontId::proportional(15.), IVORY)
                             .size()
                             .x;
                         let version_pos = name_pos + vec2(width + 12., 0.);
@@ -828,6 +966,9 @@ impl App {
                     let mod_response = ui
                         .interact(row, mod_id, Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
+                    if open {
+                        entry_menu(&mod_response, &m.path, &mut action);
+                    }
                     if open && mod_response.has_focus() {
                         focused = Some(mod_id);
                     }
@@ -846,6 +987,24 @@ impl App {
                     top += MOD_HEIGHT;
                 }
             }
+        }
+        match action {
+            Some(LibraryAction::Open(path)) => self.run(ui.ctx(), move || {
+                Event::FolderOpened(library::open_folder(&path))
+            }),
+            Some(LibraryAction::Hide(path)) => {
+                match self.data.update_hidden(|hidden| {
+                    hidden.insert(path);
+                }) {
+                    Ok(()) => {
+                        self.data.filter_library();
+                        ui.ctx().request_repaint();
+                        return None;
+                    }
+                    Err(e) => self.message = format!("Could not remove entry: {e}"),
+                }
+            }
+            None => {}
         }
         let hovered = hovered.or(focused);
         let entry = self.rail.active(&entries)?;
@@ -876,17 +1035,23 @@ impl App {
             },
             VIOLET,
         );
-        let clicked = launch_button(ui, launch, entry.is_some());
+        let running = self.launched.is_some();
+        let label = match self.launched {
+            Some(t) if t.elapsed().as_secs_f32() < 1.5 => "LAUNCHING…",
+            Some(_) => "IN FLIGHT",
+            None => "▶   LAUNCH",
+        };
+        let clicked = launch_button(ui, launch, entry.is_some() && !running, running, label);
         self.space
             .vignette(ui.painter(), bottom, info.right(), 42, true);
-        rail_label(p, launch, Align2::CENTER_CENTER, "▶   LAUNCH", 26.);
+        rail_label(p, launch, Align2::CENTER_CENTER, label, 26.);
         if let Some(entry) = entry {
             let game = &self.data.games[entry.game];
             let name = entry.variant.map_or(&game.name, |i| &game.mods[i].name);
             let label = p.with_clip_rect(info.shrink2(vec2(18., 0.)));
             let origin = info.left_center() + vec2(32., 0.);
             text(&label, origin - vec2(0., 12.), "SELECTED", 13., GOLD);
-            text(&label, origin + vec2(0., 9.), name, 19., WHITE);
+            text(&label, origin + vec2(0., 9.), name, 19., IVORY);
             if !clicked {
                 return;
             }
@@ -895,9 +1060,9 @@ impl App {
                     .and_then(|mut cmd| Ok(cmd.spawn()?))
                 {
                     Ok(mut child) => {
-                        thread::spawn(move || {
-                            let _ = child.wait();
-                        });
+                        self.launched = Some(std::time::Instant::now());
+                        self.run(ui.ctx(), move || Event::GameExited(child.wait()));
+                        ui.ctx().request_repaint();
                         self.message.clear();
                     }
                     Err(e) => self.message = format!("Could not start STA64. {e}"),
@@ -920,12 +1085,12 @@ impl App {
                 ui.set_width(410.);
                 ui.spacing_mut().item_spacing.y = 12.;
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("STA64 versions").size(23.).color(WHITE));
+                    ui.heading(RichText::new("STA64 versions").size(23.).color(IVORY));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add_sized(
                                 [64., 28.],
-                                Button::new(RichText::new("Close").color(WHITE))
+                                Button::new(RichText::new("Close").color(IVORY))
                                     .fill(BORDER)
                                     .corner_radius(BUTTON_RADIUS),
                             )
@@ -940,7 +1105,7 @@ impl App {
                         .color(SOFT),
                 );
                 if self.checking {
-                    ui.spinner();
+                    ui.add(Spinner::new().color(CHAMPAGNE));
                 } else if self.data.releases.is_empty() {
                     if self.error.is_empty() {
                         ui.label("No compatible releases found.");
@@ -963,7 +1128,7 @@ impl App {
                                 if i == 0 { "   ·   Latest" } else { "" }
                             ),
                             16.,
-                            WHITE,
+                            IVORY,
                         );
                         text(
                             ui.painter(),
@@ -982,7 +1147,7 @@ impl App {
                                 area.left_center() + vec2(20., 0.),
                                 "Current",
                                 14.,
-                                ICE_BLUE,
+                                CHAMPAGNE,
                             );
                         } else if !self.installing {
                             let cached =
@@ -997,25 +1162,20 @@ impl App {
                                 "Install"
                             };
                             if control(ui, area, label, i == 0).clicked() {
-                                self.installing = true;
-                                self.error.clear();
-                                let root = self.data.root.clone();
-                                let release = release.clone();
-                                self.run(ctx, move || {
-                                    Event::Installed(releases::install(&release, &root))
-                                });
+                                self.start_install(ctx, release.clone());
+                                break;
                             }
                         }
                     }
                 });
                 if self.installing {
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        ui.add(Spinner::new().color(CHAMPAGNE));
                         ui.label("Downloading and verifying STA64…");
                     });
                 }
                 if !self.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, &self.error);
+                    ui.colored_label(Color32::from_rgb(253, 166, 145), &self.error);
                 }
             });
         if modal.should_close() {
@@ -1029,7 +1189,8 @@ impl eframe::App for App {
         let engine = self.engine.clone();
         let version = engine.as_ref().map(|(v, _)| v.as_str());
         let bounds = ui.max_rect();
-        self.space.paint(ui.painter(), bounds);
+        self.space
+            .paint(ui.painter(), bounds, self.launched.is_some());
         let inset = ((bounds.width() - 920.) * 0.5).max(28.) as i8;
         CentralPanel::default()
             .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 20)))
@@ -1037,7 +1198,7 @@ impl eframe::App for App {
                 ui.spacing_mut().item_spacing.y = 9.;
                 self.header(ui, version);
                 if !self.message.is_empty() {
-                    ui.colored_label(ICE_BLUE, &self.message);
+                    ui.colored_label(CHAMPAGNE, &self.message);
                 }
                 let (body, bottom) = self.library_frame(ui, bounds.height());
                 let mut list = ui.new_child(UiBuilder::new().max_rect(body));

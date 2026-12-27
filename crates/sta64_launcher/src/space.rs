@@ -9,6 +9,7 @@ pub struct Space {
     vignette: TextureHandle,
     stars: Vec<(Pos2, f32, u8)>,
     elapsed: f64,
+    warp: f32,
     planets: Vec<TextureHandle>,
 }
 
@@ -124,13 +125,16 @@ fn sky(x: f32, y: f32) -> Color32 {
     } else {
         0.
     };
+    // Keep the nebula close to the planet while preserving its thin sunlit rim.
+    let upper_glow = (1. - ((y - 60.) / 240.).clamp(0., 1.)).powi(2);
     let channel = |base: f32, m: f32, l: f32, g: f32, r: f32| {
-        (base + (mist * m + land * l + glow * g + rim * r + stars) * fade) as u8
+        (base + (mist * m + land * l + glow * g * upper_glow + rim * r + stars) * fade)
+            .clamp(0., 255.) as u8
     };
     Color32::from_rgb(
-        channel(6., 38., 45., 24., 92.),
-        channel(11., 30., 94., 92., 175.),
-        channel(23., 92., 135., 149., 200.),
+        channel(1., 17., 43., 27., 64. + 80. * sun),
+        channel(1., 10., 25., 14., 39. + 86. * sun),
+        channel(1., 18., 34., 19., 56. + 60. * sun),
     )
 }
 
@@ -229,6 +233,7 @@ impl Space {
             ),
             blurred_sky: load("blurred sky", blur_sky(&background)),
             elapsed: 0.,
+            warp: 0.,
             sky: load("sky", background),
             planets: palette
                 .into_iter()
@@ -297,7 +302,12 @@ impl Space {
             } else {
                 area.right() - fade * (13 - i) as f32 / 12.
             };
-            let color = Color32::from_rgba_unmultiplied(83, 83, 83, (255. * opacity(x)) as u8);
+            let color = Color32::from_rgba_unmultiplied(
+                83,
+                83,
+                83,
+                (255. * opacity(x) * (1. - 0.84 * self.warp)) as u8,
+            );
             for y in [area.top(), area.bottom()] {
                 let pos = pos2(x, y);
                 mesh.vertices.push(epaint::Vertex {
@@ -326,7 +336,10 @@ impl Space {
         }
     }
 
-    pub fn paint(&mut self, p: &Painter, bounds: Rect) {
+    pub fn paint(&mut self, p: &Painter, bounds: Rect, running: bool) {
+        self.warp = p
+            .ctx()
+            .animate_bool_with_time(Id::new("warp-flight"), running, 0.9);
         let (focused, dt) = p.ctx().input(|i| (i.focused, i.unstable_dt));
         if focused {
             // Avoid jumping forward on the first frame after a fullscreen game.
@@ -334,14 +347,31 @@ impl Space {
             p.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
-        p.rect_filled(bounds, 0, Color32::from_rgb(6, 11, 23));
+        p.rect_filled(bounds, 0, Color32::BLACK);
         self.header = Rect::from_min_size(bounds.min, vec2(bounds.width(), 320.));
         p.image(
             self.sky.id(),
             self.header,
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
+            Color32::from_white_alpha((255. * (1. - self.warp)) as u8),
         );
+        if self.warp > 0. {
+            let origin = bounds.center_top() + vec2(0., bounds.height() * 0.34);
+            for i in 0..340 {
+                let ray = Vec2::angled(i as f32 * 2.399963);
+                let phase =
+                    (noise(i as f32, 13.) + 0.5 + (self.elapsed * 0.46).fract() as f32).fract();
+                let radius = bounds.size() * ray * phase.powi(3);
+                let head = origin + radius;
+                let tail = head - radius * (0.23 * self.warp);
+                let alpha = (205. * self.warp * phase.powi(2)) as u8;
+                let [r, g, b] = [[255, 218, 180], [209, 188, 216], [245, 236, 227]][i % 3];
+                p.line_segment(
+                    [tail, head],
+                    Stroke::new(0.7 + phase, Color32::from_rgba_unmultiplied(r, g, b, alpha)),
+                );
+            }
+        }
         // Faint distant stars are baked into the nebula. Two closer layers
         // move at different speeds, fading out at the planet's horizon.
         self.stars.clear();
@@ -362,7 +392,7 @@ impl Space {
             } else {
                 1.
             };
-            let alpha = (55 + i % 97) as f32 * visibility;
+            let alpha = (55 + i % 97) as f32 * visibility * (1. - self.warp);
             let center = bounds.min + vec2(x, y);
             let radius = if near { 1.05 } else { 0.62 };
             self.stars.push((center, radius, alpha as u8));
