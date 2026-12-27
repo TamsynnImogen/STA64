@@ -52,57 +52,47 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
     );
 }
 
-// Draw inside row bounds so the scroll clip never cuts off the corners.
-fn brackets(p: &Painter, response: &Response, bounds: Rect, color: Color32, length: f32) {
+// Keep the focus rail attached to the panel's moving bottom edge. Hover
+// animates its opacity and end caps independently of the panel height.
+fn rail(p: &Painter, response: &Response, area: Rect, expansion: f32, scale: f32) {
     let active = response.hovered() || response.has_focus() || response.is_pointer_button_down_on();
-    let t = p
+    let hover = p
         .ctx()
-        .animate_bool_with_time(response.id.with("brackets"), active, 0.12);
+        .animate_bool_with_time(response.id.with("rail"), active, 0.12);
+    let t = hover.max(expansion);
     if t <= 0. {
         return;
     }
     let press = if response.is_pointer_button_down_on() {
-        1.5
+        2.
     } else {
         0.
     };
-    let frame = bounds.shrink(3. * t + press);
-    let stroke = Stroke::new(1.6, color.gamma_multiply(t));
-    for (corner, dx, dy) in [
-        (frame.left_top(), 1., 1.),
-        (frame.right_top(), -1., 1.),
-        (frame.left_bottom(), 1., -1.),
-        (frame.right_bottom(), -1., -1.),
-    ] {
+    let x = area.left() + 2. * scale;
+    let inset = (2. + 8. * (1. - t) + press) * scale;
+    let y = area.top() + inset;
+    let bottom = area.bottom() - inset;
+    let stroke = Stroke::new(4. * scale, AMBER.gamma_multiply(t));
+    p.vline(x, y + 5. * scale..=bottom - 5. * scale, stroke);
+    for (edge, sign) in [(y, 1.), (bottom, -1.)] {
+        let point = |dx: f32, dy: f32| pos2(x + dx * scale, edge + sign * dy * scale);
+        let end = 10. + 8. * t - press;
         p.add(Shape::line(
-            vec![
-                corner + vec2(dx * length, 0.),
-                corner,
-                corner + vec2(0., dy * length.min(10.)),
-            ],
+            vec![point(0., 5.), point(2., 1.), point(5., 0.), point(end, 0.)],
             stroke,
         ));
+        p.hline(
+            x + (end + 3.) * scale..=x + (end + 8.) * scale,
+            edge,
+            Stroke::new(4. * scale, GOLD.gamma_multiply(t)),
+        );
     }
 }
 
-fn expanded_rail(p: &Painter, card: Rect) {
-    let x = card.left() + 2.;
-    let y = card.top() + 2.;
-    let bottom = card.bottom() - 2.;
-    let rail = Stroke::new(4., AMBER);
-    p.vline(x, y + 5.0..=bottom - 5., rail);
-    for (edge, sign) in [(y, 1.), (bottom, -1.)] {
-        p.add(Shape::line(
-            vec![
-                pos2(x, edge + sign * 5.),
-                pos2(x + 2., edge + sign * 1.),
-                pos2(x + 5., edge),
-                pos2(x + 18., edge),
-            ],
-            rail,
-        ));
-        p.hline(x + 21.0..=x + 26., edge, Stroke::new(4., GOLD));
-    }
+fn panel_progress(ctx: &Context, id: Id, open: bool) -> f32 {
+    let t = ctx.animate_bool_with_time(id.with("expand"), open, 0.24);
+    // Symmetric easing keeps the height continuous when direction reverses.
+    t * t * (3. - 2. * t)
 }
 
 fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
@@ -128,7 +118,7 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
         Stroke::new(1., edge),
         StrokeKind::Inside,
     );
-    brackets(p, &response, area.expand(6.), GOLD, 7.);
+    rail(p, &response, area.expand(2.), 0., 0.55);
     p.text(
         area.center(),
         Align2::CENTER_CENTER,
@@ -346,8 +336,10 @@ impl App {
         for (index, game) in self.data.games.iter().enumerate() {
             let count = game.mods.len();
             let open = count > 0 && self.expanded.contains(&game.path);
+            let id = ui.id().with(&game.path);
+            let progress = panel_progress(ui.ctx(), id, open);
             let row_height = 68.;
-            let height = row_height + if open { count as f32 * 46. } else { 0. };
+            let height = row_height + count as f32 * 46. * progress;
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
             if !ui.is_rect_visible(r) {
                 continue;
@@ -359,20 +351,21 @@ impl App {
             let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
             let response = ui.interact(
                 hit,
-                ui.id().with(&game.path),
+                id,
                 if count > 0 {
                     Sense::click()
                 } else {
                     Sense::hover()
                 },
             );
-            let edge = if open {
+            let revealing = r.height() > row_height;
+            let edge = if revealing {
                 Color32::from_rgb(74, 97, 150)
             } else {
                 BORDER
             };
             self.space.frosted_backdrop(&p, r, PANEL_RADIUS);
-            if open {
+            if revealing {
                 p.rect_filled(
                     Rect::from_min_max(card.left_bottom(), r.max),
                     CornerRadius {
@@ -384,7 +377,7 @@ impl App {
                     Color32::from_rgba_unmultiplied(14, 21, 44, 158),
                 );
             }
-            let bottom = if open { 0 } else { PANEL_RADIUS };
+            let bottom = if revealing { 0 } else { PANEL_RADIUS };
             p.rect_filled(
                 card,
                 CornerRadius {
@@ -396,10 +389,7 @@ impl App {
                 Color32::from_rgba_unmultiplied(22, 36, 68, 157),
             );
             p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
-            if open {
-                expanded_rail(&p, card);
-            }
-            brackets(&p, &response, card.shrink(4.), ICE_BLUE, 16.);
+            rail(&p, &response, r, progress, 1.);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -414,7 +404,7 @@ impl App {
                 let caption = format!("{count} mod{}", if count == 1 { "" } else { "s" });
                 text(&p, anchor, &caption, 14., if open { GOLD } else { SOFT });
                 let chevron = anchor + vec2(64., 0.);
-                let dy = if open { 2.5 } else { -2.5 };
+                let dy = 5. * progress - 2.5;
                 p.add(Shape::line(
                     vec![
                         chevron + vec2(-5., dy),
@@ -424,6 +414,7 @@ impl App {
                     Stroke::new(1.6, if open { GOLD } else { SOFT }),
                 ));
                 if response.clicked() {
+                    ui.ctx().request_repaint();
                     if open {
                         self.expanded.remove(&game.path);
                     } else {
@@ -440,13 +431,22 @@ impl App {
             let mut launch = control(ui, play(center.y, 35.), "▶   Play", index == 0)
                 .clicked()
                 .then_some(None);
-            if open {
+            if revealing {
+                // Both the painter and hit testing must stop at the reveal edge.
+                let clip = Rect::from_min_max(card.left_bottom(), r.max - vec2(0., 1.));
+                let mut mods = ui.new_child(UiBuilder::new().id(id.with("mods")).max_rect(clip));
+                mods.set_clip_rect(ui.clip_rect().intersect(clip));
+                let ui = &mut mods;
+                let p = ui.painter().clone();
                 let mut top = card.bottom();
                 let line = Stroke::new(1., BORDER);
                 for (i, m) in game.mods.iter().enumerate() {
+                    if top >= r.bottom() {
+                        break;
+                    }
                     let mid = top + 23.;
                     p.hline(
-                        if i == 0 { r.left() + 1. } else { start.x }..=if i == 0 {
+                        if i == 0 { r.left() + 4. } else { start.x }..=if i == 0 {
                             r.right() - 1.
                         } else {
                             right
@@ -497,14 +497,14 @@ impl App {
                         pos2(start.x - 26., top + 2.),
                         pos2(r.right() - 4., top + 44.),
                     );
-                    brackets(&p, &mod_response, frame, LAVENDER, 10.);
+                    rail(&p, &mod_response, frame, 0., 0.65);
                     mod_response.on_hover_text(format!(
                         "{}  {}\n{}",
                         m.name,
                         m.version.as_deref().unwrap_or_default(),
                         m.folder
                     ));
-                    if control(ui, play(mid, 29.), "▶   Play", false).clicked() {
+                    if control(ui, play(mid, 29.), "▶   Play", false).clicked() && open {
                         launch = Some(Some(i));
                     }
                     top += 46.;
@@ -673,5 +673,39 @@ impl eframe::App for App {
         if self.picker {
             self.versions(ui.ctx(), version);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expanding_panel_can_reverse_without_snapping() {
+        let ctx = Context::default();
+        let sample = |frame: u32, open| {
+            let input = RawInput {
+                time: Some(f64::from(frame) / 60.),
+                ..Default::default()
+            };
+            let mut progress = 0.;
+            let mut output = ctx.run_ui(input, |ui| {
+                progress = panel_progress(ui.ctx(), Id::new("example"), open);
+            });
+            output.textures_delta.clear();
+            progress
+        };
+        assert_eq!(sample(0, false), 0.);
+        for frame in 1..6 {
+            sample(frame, true);
+        }
+        let partial = sample(6, true);
+        assert!(partial > 0. && partial < 1.);
+        let reversing = sample(7, false);
+        assert!(reversing > 0. && reversing < partial);
+        for frame in 8..24 {
+            sample(frame, false);
+        }
+        assert_eq!(sample(24, false), 0.);
     }
 }
