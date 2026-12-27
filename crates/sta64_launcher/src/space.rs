@@ -209,16 +209,40 @@ impl Space {
             Color32::WHITE,
         );
     }
-    pub fn frosted_backdrop(&self, p: &Painter, area: Rect, radius: u8) {
+    pub fn frosted_backdrop(&self, p: &Painter, area: Rect) {
         // Keep the backdrop anchored to the window as the library scrolls.
         // Clamping beyond the sky samples its solid navy bottom edge.
         let uv = |pos: Pos2| ((pos - self.header.min) / self.header.size()).to_pos2();
-        p.add(
-            epaint::RectShape::filled(area, radius, Color32::WHITE).with_texture(
-                self.blurred_sky.id(),
-                Rect::from_min_max(uv(area.min), uv(area.max)),
-            ),
-        );
+        // Fade the blur and the black tint together into the original sky.
+        // The bracket masks the other three edges.
+        let fade = (area.width() * 0.23).min(210.);
+        let opacity = |x: f32| {
+            let t = ((area.right() - x) / fade).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let mut mesh = Mesh::with_texture(self.blurred_sky.id());
+        for i in 0..=13 {
+            let x = if i == 0 {
+                area.left()
+            } else {
+                area.right() - fade * (13 - i) as f32 / 12.
+            };
+            let color = Color32::from_rgba_unmultiplied(83, 83, 83, (255. * opacity(x)) as u8);
+            for y in [area.top(), area.bottom()] {
+                let pos = pos2(x, y);
+                mesh.vertices.push(epaint::Vertex {
+                    pos,
+                    uv: uv(pos),
+                    color,
+                });
+            }
+            if i > 0 {
+                let j = 2 * i;
+                mesh.add_triangle(j - 2, j, j + 1);
+                mesh.add_triangle(j - 2, j + 1, j - 1);
+            }
+        }
+        p.add(mesh);
         let inside = area.shrink(5.);
         for &(center, size, alpha) in &self.stars {
             if inside.contains(center) {
@@ -226,7 +250,7 @@ impl Space {
                     self.halo.id(),
                     Rect::from_center_size(center, Vec2::splat(7. + size * 3.)),
                     Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                    Color32::from_white_alpha(alpha / 4),
+                    Color32::from_white_alpha((alpha as f32 * opacity(center.x) / 12.) as u8),
                 );
             }
         }

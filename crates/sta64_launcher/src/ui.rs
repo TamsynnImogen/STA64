@@ -56,6 +56,12 @@ fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
 #[derive(Default)]
 struct LibraryRail {
     selected: Option<Id>,
+    outer: Segment,
+    inner: Segment,
+}
+
+#[derive(Default)]
+struct Segment {
     target: Option<Id>,
     // Top and bottom in list coordinates, independent of scrolling.
     from: Vec2,
@@ -63,7 +69,7 @@ struct LibraryRail {
     started: f64,
 }
 
-impl LibraryRail {
+impl Segment {
     fn follow(&mut self, id: Id, edges: Vec2, time: f64) -> bool {
         const TRAVEL: f64 = 0.16;
         if self.target != Some(id) {
@@ -76,60 +82,115 @@ impl LibraryRail {
             self.target = Some(id);
         }
         let t = ((time - self.started) / TRAVEL).clamp(0., 1.) as f32;
-        // Interpolate only when switching games. The target edges already
+        // Interpolate only when switching targets. The target edges already
         // follow the expanding panel, so a second easing would lag behind it.
         self.current = self.from + (edges - self.from) * (t * t * (3. - 2. * t));
         t < 1. && self.current != edges
     }
+}
 
-    fn paint(
-        &mut self,
-        ui: &Ui,
-        panels: &[(Id, Rect)],
-        hovered: Option<Id>,
-        light: layers::ShapeIdx,
-    ) {
-        let Some(&(_, first)) = panels.first() else {
-            return;
-        };
-        let find = |id| panels.iter().find(|(key, _)| *key == id);
-        let selected = self.selected.and_then(find);
-        if selected.is_none() {
-            self.selected = None;
-        }
-        let &(id, area) = selected
-            .or_else(|| hovered.and_then(find))
-            .or_else(|| self.target.and_then(find))
-            .unwrap_or(&panels[0]);
-        let origin = first.top();
-        let edges = vec2(area.top() - origin, area.bottom() - origin);
-        if self.follow(id, edges, ui.input(|i| i.time)) {
+// The game and its children share a panel, but each has its own launch target.
+#[derive(Clone, Copy)]
+struct Entry {
+    game: usize,
+    variant: Option<usize>,
+    panel_id: Id,
+    id: Id,
+    panel: Rect,
+    row: Rect,
+}
+
+impl LibraryRail {
+    fn active(&mut self, entries: &[Entry], hovered: Option<Id>) -> Option<Entry> {
+        let find = |id| entries.iter().find(|e| e.id == id);
+        let hover = hovered.and_then(find);
+        let pinned = self.selected.and_then(find);
+        self.selected = pinned.map(|e| e.id);
+        let game = pinned
+            .or(hover)
+            .or_else(|| self.outer.target.and_then(find))
+            .or(entries.first())?;
+        let same_game = |e: &&Entry| e.panel_id == game.panel_id;
+        Some(
+            *hover
+                .filter(same_game)
+                .or_else(|| self.inner.target.and_then(find).filter(same_game))
+                .unwrap_or(game),
+        )
+    }
+
+    fn paint(&mut self, ui: &Ui, entry: Entry, origin: f32, light: layers::ShapeIdx) {
+        let time = ui.input(|i| i.time);
+        let edges = |r: Rect| vec2(r.top() - origin, r.bottom() - origin);
+        let moving = self.outer.follow(entry.panel_id, edges(entry.panel), time);
+        if self.inner.follow(entry.id, edges(entry.row), time) || moving {
             ui.ctx().request_repaint();
         }
         let p = ui.painter();
-        let x = first.left() + TRACK_WIDTH / 2.;
-        let start = origin + self.current.x;
-        let end = origin + self.current.y;
-        let bar = Rect::from_min_max(
-            pos2(first.left(), start),
-            pos2(first.left() + TRACK_WIDTH, end),
+        let bar = |v: Vec2| {
+            Rect::from_min_max(
+                pos2(entry.panel.left(), origin + v.x),
+                pos2(entry.panel.left() + TRACK_WIDTH, origin + v.y),
+            )
+        };
+        let outer = bar(self.outer.current);
+        // Keep the brighter segment inside the moving parent on rapid reversals.
+        let height = (self.inner.current.y - self.inner.current.x).min(outer.height());
+        let y = (origin + self.inner.current.x)
+            .min(outer.bottom() - height)
+            .max(outer.top());
+        let inner = Rect::from_min_size(pos2(outer.left(), y), vec2(TRACK_WIDTH, height));
+        let beam =
+            |r: Rect| Rect::from_min_max(r.right_top(), pos2(entry.panel.right(), r.bottom()));
+        let mut glow = rail_light(beam(outer), AMBER);
+        glow.append(rail_light(beam(inner), GOLD));
+        p.set(light, glow);
+        p.rect_filled(outer, 2, AMBER);
+        p.rect_filled(inner, 2, GOLD);
+        p.rect_filled(
+            inner.shrink2(vec2(2., 3.)),
+            2,
+            Color32::from_rgb(255, 239, 177),
         );
-        let beam = Rect::from_min_max(bar.right_top(), pos2(first.right(), end));
-        p.set(light, rail_light(beam));
-        p.rect_filled(bar, 2, AMBER);
-        for y in [start + 3., end - 3.] {
-            p.rect_filled(
-                Rect::from_center_size(pos2(x, y), vec2(TRACK_WIDTH, 6.)),
-                2,
-                GOLD,
-            );
-        }
     }
+}
+
+fn play_button(ui: &mut Ui, entry: Entry) -> bool {
+    let area = Rect::from_center_size(entry.row.right_center() - vec2(63., 0.), vec2(90., 32.));
+    if !ui.is_rect_visible(area) {
+        return false;
+    }
+    let response = ui
+        .interact(area, entry.id.with("play"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter();
+    let hover = response.hovered() || response.has_focus();
+    if hover {
+        let shadow = epaint::Shadow {
+            offset: [0, 0],
+            blur: 26,
+            spread: 2,
+            color: Color32::from_rgba_unmultiplied(255, 158, 53, 175),
+        };
+        p.add(shadow.as_shape(area, BUTTON_RADIUS));
+    }
+    p.rect_filled(
+        area,
+        BUTTON_RADIUS,
+        if hover {
+            Color32::from_rgb(255, 229, 153)
+        } else {
+            GOLD
+        },
+    );
+    rail_label(p, area, Align2::CENTER_CENTER, "▶   PLAY", 15.);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Play"));
+    response.clicked()
 }
 
 // A warm pool of light falls off quickly near the rail and feathers at
 // both ends. Use the animated bar bounds so the light travels with it.
-fn rail_light(area: Rect) -> Mesh {
+fn rail_light(area: Rect, tint: Color32) -> Mesh {
     let mut mesh = Mesh::default();
     let stops = [
         (0., 108),
@@ -152,8 +213,12 @@ fn rail_light(area: Rect) -> Mesh {
     .enumerate()
     {
         for (col, (x, alpha)) in stops.into_iter().enumerate() {
-            let color =
-                Color32::from_rgba_unmultiplied(255, 151, 62, (alpha as f32 * strength) as u8);
+            let color = Color32::from_rgba_unmultiplied(
+                tint.r(),
+                tint.g(),
+                tint.b(),
+                (alpha as f32 * strength) as u8,
+            );
             mesh.colored_vertex(pos2(area.left() + x * area.width(), y), color);
             if row > 0 && col > 0 {
                 let i = row as u32 * stride + col as u32;
@@ -457,8 +522,7 @@ impl App {
         let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
         let p = ui.painter();
         let glass = body.with_min_x(body.left() + TRACK_WIDTH);
-        self.space.frosted_backdrop(p, glass, 0);
-        p.rect_filled(glass, 0, Color32::from_black_alpha(172));
+        self.space.frosted_backdrop(p, glass);
         p.rect_filled(
             Rect::from_min_size(body.min, vec2(TRACK_WIDTH, body.height())),
             0,
@@ -559,7 +623,7 @@ impl App {
         }
         // Resolve hover after layout, but paint its light underneath all rows.
         let light = ui.painter().add(Shape::Noop);
-        let mut panels = Vec::with_capacity(self.data.games.len());
+        let mut entries = Vec::with_capacity(self.data.games.len());
         let mut hovered = None;
         if !self.picker && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.rail.selected = None;
@@ -572,7 +636,29 @@ impl App {
             let height = GAME_HEIGHT + count as f32 * MOD_HEIGHT * progress;
             let (bounds, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-            panels.push((id, bounds));
+            let header = Entry {
+                game: index,
+                variant: None,
+                panel_id: id,
+                id,
+                panel: bounds,
+                row: bounds.with_max_y(bounds.top() + GAME_HEIGHT),
+            };
+            entries.push(header);
+            if open {
+                for (i, m) in game.mods.iter().enumerate() {
+                    let top = header.row.bottom() + i as f32 * MOD_HEIGHT;
+                    if top + MOD_HEIGHT > bounds.bottom() + 0.01 {
+                        break;
+                    }
+                    entries.push(Entry {
+                        variant: Some(i),
+                        id: id.with(&m.path),
+                        row: bounds.with_min_y(top).with_max_y(top + MOD_HEIGHT),
+                        ..header
+                    });
+                }
+            }
             let mut r = bounds;
             r.min.x += 19.;
             if !ui.is_rect_visible(r) {
@@ -584,7 +670,7 @@ impl App {
             let card = Rect::from_min_size(r.min, vec2(r.width(), GAME_HEIGHT));
             let hit = Rect::from_min_max(r.min, pos2(right - 104., card.bottom()));
             let response = ui.interact(hit, id, Sense::click());
-            if ui.rect_contains_pointer(r) || response.has_focus() {
+            if ui.rect_contains_pointer(card) || response.has_focus() {
                 hovered = Some(id);
             }
             if response.clicked() {
@@ -628,10 +714,6 @@ impl App {
             response
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(game.path.display().to_string());
-            let play = |y, h| Rect::from_center_size(pos2(right - 45., y), vec2(90., h));
-            let mut launch = control(ui, play(center.y, 35.), "▶   Play", index == 0)
-                .clicked()
-                .then_some(None);
             if revealing {
                 // Both the painter and hit testing must stop at the reveal edge.
                 let clip = Rect::from_min_max(card.left_bottom(), r.max - vec2(0., 1.));
@@ -686,21 +768,36 @@ impl App {
                         pos2(start.x, top),
                         pos2(right - 100., top + MOD_HEIGHT),
                     );
-                    let mod_response =
-                        ui.interact(row, ui.id().with((&game.path, i)), Sense::hover());
+                    let mod_id = id.with(&m.path);
+                    let mod_response = ui
+                        .interact(row, mod_id, Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if open
+                        && (ui
+                            .rect_contains_pointer(row.with_min_x(r.left()).with_max_x(r.right()))
+                            || mod_response.has_focus())
+                    {
+                        hovered = Some(mod_id);
+                    }
+                    if open && mod_response.clicked() {
+                        self.rail.selected = Some(id);
+                        hovered = Some(mod_id);
+                    }
                     mod_response.on_hover_text(format!(
                         "{}  {}\n{}",
                         m.name,
                         m.version.as_deref().unwrap_or_default(),
                         m.folder
                     ));
-                    if control(ui, play(mid, 29.), "▶   Play", false).clicked() && open {
-                        launch = Some(Some(i));
-                    }
                     top += MOD_HEIGHT;
                 }
             }
-            if let Some(selected) = launch {
+        }
+        if let Some(entry) = self.rail.active(&entries, hovered) {
+            self.rail.paint(ui, entry, entries[0].panel.top(), light);
+            if play_button(ui, entry) {
+                let game = &self.data.games[entry.game];
+                let selected = entry.variant;
                 if let Some(path) = engine {
                     match library::command(path, game, selected)
                         .and_then(|mut cmd| Ok(cmd.spawn()?))
@@ -718,7 +815,6 @@ impl App {
                 }
             }
         }
-        self.rail.paint(ui, &panels, hovered, light);
     }
     fn versions(&mut self, ctx: &Context, current: Option<&str>) {
         let frame = Frame::new()
@@ -854,6 +950,9 @@ impl eframe::App for App {
                 let body = self.library_frame(ui, bounds.height());
                 let mut list = ui.new_child(UiBuilder::new().max_rect(body));
                 list.set_clip_rect(ui.clip_rect().intersect(body));
+                // Keep the open glass edge soft until the pointer reaches the scrollbar.
+                list.spacing_mut().scroll.active_handle_opacity = 0.22;
+                list.spacing_mut().scroll.active_background_opacity = 0.;
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(&mut list, |ui| {
@@ -871,10 +970,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn play_follows_mod_hover_within_a_pinned_game_and_resets_on_collapse() {
+        let mut rail = LibraryRail::default();
+        let id = Id::new("base");
+        let panel = Rect::from_min_size(Pos2::ZERO, vec2(600., GAME_HEIGHT + MOD_HEIGHT));
+        let base = Entry {
+            game: 0,
+            variant: None,
+            panel_id: id,
+            id,
+            panel,
+            row: panel.with_max_y(GAME_HEIGHT),
+        };
+        let child = Entry {
+            variant: Some(0),
+            id: id.with("mod"),
+            row: panel.with_min_y(GAME_HEIGHT),
+            ..base
+        };
+        let other_id = Id::new("standalone");
+        let other = Entry {
+            game: 1,
+            id: other_id,
+            panel_id: other_id,
+            panel: base.row,
+            ..base
+        };
+        let rows = [base, child, other];
+        rail.selected = Some(id);
+        let active = rail.active(&rows, Some(child.id)).unwrap();
+        assert_eq!(active.variant, Some(0));
+        rail.inner.target = Some(active.id);
+        assert_eq!(rail.active(&rows, Some(other.id)).unwrap().id, child.id);
+        assert_eq!(rail.active(&rows, Some(base.id)).unwrap().id, base.id);
+        assert_eq!(rail.active(&[base, other], None).unwrap().variant, None);
+        rail.selected = None;
+        let standalone = rail.active(&rows, Some(other.id)).unwrap();
+        assert_eq!(standalone.game, 1);
+        assert_eq!(standalone.row, standalone.panel);
+    }
+
+    #[test]
     fn light_fades_away_from_the_rail_and_stays_clear_of_adjacent_games() {
         for height in [GAME_HEIGHT, GAME_HEIGHT + 4. * MOD_HEIGHT] {
             let area = Rect::from_min_size(pos2(32., 120.), vec2(600., height));
-            let mesh = rail_light(area);
+            let mesh = rail_light(area, AMBER);
             assert!(mesh.is_valid());
             let alpha_at = |point| {
                 mesh.vertices
@@ -907,7 +1047,7 @@ mod tests {
 
     #[test]
     fn rail_tracks_both_edges_and_retargets_from_current_position() {
-        let mut rail = LibraryRail::default();
+        let mut rail = Segment::default();
         let a = Id::new("one");
         let b = Id::new("two");
         rail.follow(a, vec2(0., 68.), 0.);
