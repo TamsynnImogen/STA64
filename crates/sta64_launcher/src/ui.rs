@@ -2,6 +2,8 @@ use super::{Launcher, Result, library, releases, space::Space};
 use eframe::egui::*;
 use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 
+const BUTTON_RADIUS: u8 = 4;
+const PANEL_RADIUS: u8 = 7;
 const WHITE: Color32 = Color32::from_rgb(241, 246, 255);
 const SOFT: Color32 = Color32::from_rgb(165, 181, 216);
 const ICE_BLUE: Color32 = Color32::from_rgb(118, 191, 255);
@@ -59,11 +61,11 @@ fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
         (true, true) => (Color32::from_rgb(181, 220, 255), DARK),
         (true, false) => (ICE_BLUE, DARK),
         (false, true) => (BORDER, ICE_BLUE),
-        (false, false) => (Color32::from_rgb(23, 34, 60), WHITE),
+        (false, false) => (Color32::from_rgba_unmultiplied(23, 34, 60, 208), WHITE),
     };
     p.rect(
         area,
-        8,
+        BUTTON_RADIUS,
         fill,
         Stroke::new(
             1.,
@@ -320,21 +322,35 @@ impl App {
             } else {
                 BORDER
             };
-            p.rect(r, 14, DARK, Stroke::new(1., edge), StrokeKind::Inside);
+            self.space.frosted_backdrop(&p, r, PANEL_RADIUS);
+            if open {
+                p.rect_filled(
+                    Rect::from_min_max(card.left_bottom(), r.max),
+                    CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: PANEL_RADIUS,
+                        se: PANEL_RADIUS,
+                    },
+                    Color32::from_rgba_unmultiplied(14, 21, 44, 158),
+                );
+            }
+            let bottom = if open { 0 } else { PANEL_RADIUS };
             p.rect_filled(
-                card.shrink(1.),
+                card,
                 CornerRadius {
-                    nw: 13,
-                    ne: 13,
-                    sw: if open { 0 } else { 13 },
-                    se: if open { 0 } else { 13 },
+                    nw: PANEL_RADIUS,
+                    ne: PANEL_RADIUS,
+                    sw: bottom,
+                    se: bottom,
                 },
                 if hovered {
-                    Color32::from_rgb(28, 43, 79)
+                    Color32::from_rgba_unmultiplied(35, 54, 97, 185)
                 } else {
-                    Color32::from_rgb(17, 27, 52)
+                    Color32::from_rgba_unmultiplied(22, 36, 68, 157)
                 },
             );
+            p.rect_stroke(r, PANEL_RADIUS, Stroke::new(1., edge), StrokeKind::Inside);
             if let Some(texture) = &game.icon {
                 artwork(&p, texture, center, 48.);
             } else {
@@ -472,7 +488,7 @@ impl App {
         let frame = Frame::new()
             .fill(DARK)
             .stroke(Stroke::new(1., BORDER))
-            .corner_radius(17)
+            .corner_radius(PANEL_RADIUS)
             .inner_margin(24);
         let modal = Modal::new(Id::new("versions"))
             .frame(frame)
@@ -487,7 +503,7 @@ impl App {
                                 [64., 28.],
                                 Button::new(RichText::new("Close").color(WHITE))
                                     .fill(BORDER)
-                                    .corner_radius(7),
+                                    .corner_radius(BUTTON_RADIUS),
                             )
                             .clicked()
                         {
