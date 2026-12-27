@@ -1,15 +1,18 @@
 use super::*;
 use sta_vfs::{install_data_dir, mods::list_mods};
 
-#[derive(Debug)]
 pub struct Game {
+    pub icon: Option<eframe::egui::TextureHandle>,
     pub path: PathBuf,
     pub name: String,
     pub mods: Vec<Mod>,
 }
 
-#[derive(Debug)]
 pub struct Mod {
+    pub icon: Option<eframe::egui::TextureHandle>,
+    pub icon_name: Option<String>,
+    pub standalone: bool,
+    pub path: PathBuf,
     pub folder: String,
     pub name: String,
     pub version: Option<String>,
@@ -51,6 +54,10 @@ fn discover(root: &Path, depth: usize, games: &mut Vec<Game>) {
                 items
                     .into_iter()
                     .map(|m| Mod {
+                        icon: None,
+                        icon_name: m.icon,
+                        path: m.path,
+                        standalone: m.standalone,
                         name: if m.name.is_empty() {
                             m.folder.clone()
                         } else {
@@ -63,6 +70,7 @@ fn discover(root: &Path, depth: usize, games: &mut Vec<Game>) {
             })
             .unwrap_or_default();
         games.push(Game {
+            icon: None,
             name: name.to_string_lossy().into_owned(),
             path,
             mods,

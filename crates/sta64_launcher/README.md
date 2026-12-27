@@ -27,3 +27,9 @@ For a separate local build, set `STA64_BIN` to the executable and
 asked for their version, so the launcher never probes them. To try the
 launcher with isolated preferences and downloads, set `STA64_LAUNCHER_HOME`
 to a new directory.
+
+The library reads loose ICO files declared in host and mod metadata. A game
+without a host icon can inherit the icon of its sole standalone mod. Next it
+tries GOG game icons and Windows launcher resources, then a planet. Mods
+without an icon keep their cube. Installation artwork stays on the local
+machine and is loaded again on rescan.

@@ -35,6 +35,17 @@ fn text(p: &Painter, pos: Pos2, s: &str, size: f32, color: Color32) {
     p.galley(pos - vec2(0., galley.size().y / 2.), galley, color);
 }
 
+fn artwork(p: &Painter, texture: &TextureHandle, center: Pos2, size: f32) {
+    let dims = texture.size_vec2();
+    let area = Rect::from_center_size(center, dims * (size / dims.max_elem()));
+    p.image(
+        texture.id(),
+        area,
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+}
+
 fn control(ui: &mut Ui, area: Rect, label: &str, primary: bool) -> Response {
     let response = ui
         .interact(area, ui.next_auto_id(), Sense::click())
@@ -147,7 +158,14 @@ impl App {
         }
         self.scanning = true;
         let folders = self.data.folders.clone();
-        self.run(ctx, move || Event::Scanned(library::scan(&folders)));
+        let textures = ctx.clone();
+        self.run(ctx, move || {
+            let mut games = library::scan(&folders);
+            for game in &mut games {
+                crate::icons::load(&textures, game);
+            }
+            Event::Scanned(games)
+        });
     }
     fn receive(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
@@ -311,7 +329,11 @@ impl App {
                     Color32::from_rgb(17, 31, 51)
                 },
             );
-            self.space.planet(&p, center, index, 66.);
+            if let Some(texture) = &game.icon {
+                artwork(&p, texture, center, 48.);
+            } else {
+                self.space.planet(&p, center, index, 66.);
+            }
             let start = center + vec2(45., 0.);
             let end = right - if count > 0 { 216. } else { 115. };
             let label = p.with_clip_rect(Rect::from_min_max(r.min, pos2(end, card.bottom())));
@@ -376,16 +398,20 @@ impl App {
                     }
                     let origin = pos2(start.x, mid);
                     let icon = origin - vec2(2., 0.);
-                    let mut points = vec![];
-                    for k in 0..=6 {
-                        let pt = icon
-                            + Vec2::angled(std::f32::consts::TAU * (k as f32 / 6. + 0.25)) * 8.;
-                        points.push(pt);
-                        if k % 2 == 0 {
-                            p.line_segment([icon, pt], Stroke::new(1.3, SOFT));
+                    if let Some(texture) = &m.icon {
+                        artwork(&p, texture, icon, 24.);
+                    } else {
+                        let mut points = vec![];
+                        for k in 0..=6 {
+                            let pt = icon
+                                + Vec2::angled(std::f32::consts::TAU * (k as f32 / 6. + 0.25)) * 8.;
+                            points.push(pt);
+                            if k % 2 == 0 {
+                                p.line_segment([icon, pt], Stroke::new(1.3, SOFT));
+                            }
                         }
+                        p.add(Shape::line(points, Stroke::new(1.3, SOFT)));
                     }
-                    p.add(Shape::line(points, Stroke::new(1.3, SOFT)));
                     let label =
                         p.with_clip_rect(Rect::from_min_max(r.min, pos2(right - 108., r.bottom())));
                     let name_pos = origin + vec2(18., 0.);
