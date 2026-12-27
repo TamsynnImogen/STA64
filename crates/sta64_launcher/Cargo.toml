@@ -9,6 +9,8 @@ name = "sta64-launcher"
 path = "src/main.rs"
 
 [dependencies]
+ico.workspace = true
+pelite.workspace = true
 eframe.workspace = true
 rfd.workspace = true
 sta_vfs.workspace = true

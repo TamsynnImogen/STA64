@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod icons;
 mod library;
 mod releases;
 mod space;
