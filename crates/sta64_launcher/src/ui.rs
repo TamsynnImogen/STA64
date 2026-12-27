@@ -269,8 +269,7 @@ fn library_height(window: f32, games: usize, first_mods: usize, gap: f32) -> f32
 }
 
 const TRACK_WIDTH: f32 = 9.;
-const TRACK: Color32 = Color32::from_rgb(151, 110, 125);
-const FOOTER: Color32 = Color32::from_rgb(99, 72, 92);
+const VIOLET: Color32 = Color32::from_rgb(99, 72, 92);
 const PEACH: Color32 = Color32::from_rgb(246, 173, 112);
 const SEGMENT_GAP: f32 = 5.;
 
@@ -280,7 +279,7 @@ fn rail_backdrop(body: Rect, pixel: f32) -> Mesh {
     let mut mesh = Mesh::default();
     let radius = 13.;
     let blend = (body.height() * 0.5).min(36.);
-    for (edge, direction, bar) in [(body.top(), 1., PEACH), (body.bottom(), -1., FOOTER)] {
+    for (edge, direction, bar) in [(body.top(), 1., PEACH), (body.bottom(), -1., VIOLET)] {
         let start = mesh.vertices.len() as u32;
         for i in 0..=24 {
             let (depth, width) = if i <= 16 {
@@ -301,7 +300,7 @@ fn rail_backdrop(body: Rect, pixel: f32) -> Mesh {
             for x in [0., width - fringe] {
                 let shade = side_shade(x / body.width());
                 let shaded = bar.lerp_to_gamma(Color32::BLACK, shade / 255.);
-                mesh.colored_vertex(pos2(body.left() + x, y), shaded.lerp_to_gamma(TRACK, mix));
+                mesh.colored_vertex(pos2(body.left() + x, y), shaded.lerp_to_gamma(VIOLET, mix));
             }
             mesh.colored_vertex(pos2(body.left() + width + fringe, y), Color32::TRANSPARENT);
             if i > 0 {
@@ -317,7 +316,7 @@ fn rail_backdrop(body: Rect, pixel: f32) -> Mesh {
             body.min + vec2(0., blend),
             body.left_bottom() + vec2(TRACK_WIDTH, -blend),
         ),
-        TRACK,
+        VIOLET,
     );
     mesh
 }
@@ -577,6 +576,23 @@ impl App {
         let bottom = Rect::from_min_max(frame.left_bottom() - vec2(0., FOOTER_HEIGHT), frame.max);
         let body = Rect::from_min_max(top.left_bottom(), bottom.right_top());
         let p = ui.painter();
+        // Feather the black backing around the entire frame, including the
+        // open right edge, while keeping the frosted texture inside the bars.
+        let shadow = epaint::Shadow {
+            offset: [0, 3],
+            blur: 32,
+            spread: 3,
+            color: Color32::from_black_alpha(165),
+        };
+        p.add(shadow.as_shape(
+            frame,
+            CornerRadius {
+                nw: 32,
+                ne: 21,
+                sw: 42,
+                se: 34,
+            },
+        ));
         let glass = body.with_min_x(body.left() + TRACK_WIDTH);
         self.space.frosted_backdrop(p, glass);
         p.add(rail_backdrop(body, 1. / p.pixels_per_point()));
@@ -836,7 +852,7 @@ impl App {
                 sw: 42,
                 ..Default::default()
             },
-            FOOTER,
+            VIOLET,
         );
         let clicked = launch_button(ui, launch, entry.is_some());
         self.space
@@ -1032,7 +1048,7 @@ mod tests {
         let body = Rect::from_min_size(Pos2::ZERO, vec2(884., 450.));
         let mesh = rail_backdrop(body, 1.);
         assert!(mesh.is_valid());
-        for (edge, bar) in [(body.left_top(), PEACH), (body.left_bottom(), FOOTER)] {
+        for (edge, bar) in [(body.left_top(), PEACH), (body.left_bottom(), VIOLET)] {
             let at_edge = mesh.vertices.iter().find(|v| v.pos == edge).unwrap();
             assert_eq!(
                 at_edge.color,
@@ -1042,7 +1058,7 @@ mod tests {
         for v in &mesh.vertices {
             if v.pos.y >= 36. && v.pos.y <= body.bottom() - 36. {
                 assert!(v.pos.x <= TRACK_WIDTH);
-                assert!(v.color == TRACK || v.color == Color32::TRANSPARENT);
+                assert!(v.color == VIOLET || v.color == Color32::TRANSPARENT);
             }
         }
     }
