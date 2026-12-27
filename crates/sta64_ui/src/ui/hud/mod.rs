@@ -331,7 +331,7 @@ impl Plugin for HudPlugin {
                     ghost::update_ghost.run_if(crate::shared::run::menu_closed),
                     crate::render::ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
-                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::update, crate::render::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
+                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::select_quad_art, stock::shield_ring::update, crate::render::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
                 )
                     .chain()
                     .in_set(GameSet::Ui)

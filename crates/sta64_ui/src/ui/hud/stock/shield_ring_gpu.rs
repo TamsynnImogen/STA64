@@ -1,7 +1,7 @@
 //! Windowless check using asymmetric synthetic masks. Each bright mark
 //! must land in the correct sector even after the painter changes tint.
 use super::*;
-use crate::render::gui_sprites::{GuiSkin, GuiSprites, paint};
+use crate::render::gui_sprites::{GuiSprites, paint};
 use bevy::camera::RenderTarget;
 use bevy::render::RenderPlugin;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -13,19 +13,30 @@ use std::{fs, sync::{Arc, Mutex}};
 
 #[test]
 fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
+    render_sectors(false);
+}
+
+#[test]
+fn compact_quad_uses_whole_frames_and_mirrors_the_bottom_and_right() {
+    render_sectors(true);
+}
+
+fn render_sectors(compact: bool) {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 for sector rendering");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("sta64-sectors-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sta64-sectors-{compact}-{}", std::process::id()));
     let data = dir.join("Data");
     fs::create_dir_all(data.join("sprites")).unwrap();
     fs::create_dir_all(data.join("textures/rgb")).unwrap();
     let mut table = String::new();
-    for name in ["dstc", "dsts", "dsh", "dshs", "dsb", "dsr", "dsf", "dsl"] {
+    for name in ["dsq", "dsqs", "dstc", "dsts", "dsh", "dshs", "dsb", "dsr", "dsf", "dsl"] {
         // The frame occupies the right half of its sheet, so sampling the sheet
         // instead of the resolved frame fails too.
         table.push_str(&format!("{name} {name} 16 0 16 16\n"));
+        // A declared side frame with a missing texture forces four legacy frames.
+        if name == "dsqs" && !compact { continue; }
         let mut tga = vec![0u8; 18];
         tga[2] = 2;
         tga[12] = 32;
@@ -36,6 +47,8 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
             tga.extend_from_slice(&[0; 16 * 4]);
             for x in 0..16 {
                 let lit = match name {
+                    "dsq" => y < 4 && (4..12).contains(&x),
+                    "dsqs" => x < 4 && (4..12).contains(&y),
                     "dsb" => y < 3 && (3..13).contains(&x),
                     "dsf" => y >= 13 && (3..13).contains(&x),
                     "dsl" => x < 3 && (3..13).contains(&y),
@@ -69,7 +82,7 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
         .insert_resource(HudFeed { view, ..default() })
         .init_resource::<GuiSkin>()
         .init_resource::<GuiSprites>()
-        .add_systems(Update, (update, paint, orient).chain());
+        .add_systems(Update, (select_quad_art, update, paint, orient).chain());
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(Image::new_target_texture(
         640, 128, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None,
     ));
@@ -99,13 +112,25 @@ fn mounted_sector_masks_are_mirrored_on_the_correct_axes() {
     let image = frame.lock().unwrap().take().expect("sector capture").try_into_dynamic().unwrap().to_rgba8();
     if let Some(out) = std::env::var_os("STA64_GPU_OUT") {
         fs::create_dir_all(&out).unwrap();
-        image.save(std::path::Path::new(&out).join("sectors.png")).unwrap();
+        image.save(std::path::Path::new(&out).join(if compact { "sectors-compact.png" } else { "sectors.png" })).unwrap();
     }
     fs::remove_dir_all(dir).unwrap();
     for (x, y) in [(64, 8), (8, 118), (120, 118), (192, 120), (136, 10), (248, 10),
-        (320, 16), (320, 112), (400, 64), (496, 64), (544, 15), (607, 15), (544, 114), (607, 114),
-        (524, 32), (524, 95), (628, 32), (628, 95)] {
+        (320, 16), (320, 112), (400, 64), (496, 64)] {
         assert!(image.get_pixel(x, y)[1] > 180, "expected a charged sector at {x},{y}");
+    }
+    let charged = if compact {
+        &[(576, 2), (576, 125), (514, 64), (637, 64)][..]
+    } else {
+        &[(544, 15), (607, 15), (544, 114), (607, 114), (524, 32), (524, 95), (628, 32), (628, 95)]
+    };
+    for &(x, y) in charged {
+        assert!(image.get_pixel(x, y)[1] > 180, "quad {compact} expected a charged pixel at {x},{y}");
+    }
+    if compact {
+        for (x, y) in [(576, 17), (576, 110), (529, 64), (622, 64)] {
+            assert!(image.get_pixel(x, y)[1] < 10, "quad mirror at {x},{y}");
+        }
     }
     for (x, y) in [(64, 120), (192, 8), (272, 64), (448, 16), (576, 64)] {
         assert!(image.get_pixel(x, y)[1] < 10, "unexpected sector at {x},{y}");

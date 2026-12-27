@@ -7,7 +7,7 @@ use sta_sim::{EntityId, Fixed};
 use super::{info::{chosen_rect, node}, layout::StockLayout};
 use super::super::{layout::R, model::HudFeed};
 use crate::ui::notices::Tooltip;
-use crate::render::gui_sprites::GuiImage;
+use crate::render::gui_sprites::{GuiImage, GuiSkin, without_art};
 use crate::shared::i18n::Strings;
 use crate::shared::mounted::Mounted;
 
@@ -91,7 +91,47 @@ impl Layout {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui::hud) struct Mirror(bool, bool);
 
-pub(in crate::ui::hud) fn orient(mut images: Query<(&Mirror, &mut ImageNode), Changed<ImageNode>>) {
+#[derive(Component)]
+pub(in crate::ui::hud) struct QuadArt {
+    slot: usize,
+    original_region: Rect,
+}
+
+/// The compact artwork is an optional pair. If either resolved frame cannot
+/// be drawn, all four edges use the original four canvases.
+pub(in crate::ui::hud) fn select_quad_art(
+    mounted: Option<Res<Mounted>>, skin: Option<Res<GuiSkin>>,
+    mut available: Local<Option<bool>>,
+    mut quads: Query<(Ref<QuadArt>, &mut GuiImage, &mut Mirror)>,
+) {
+    let changed = mounted.as_ref().is_some_and(|m| m.is_changed())
+        || skin.as_ref().is_some_and(|s| s.is_changed()) || mounted.is_none();
+    if changed { *available = None; }
+    if quads.is_empty() { return; }
+    let compact = *available.get_or_insert_with(|| mounted.as_ref().is_some_and(|m| {
+        let missing = without_art(&m.0, skin.as_ref().and_then(|s| s.table.as_deref()),
+            skin.as_ref().is_some_and(|s| s.override_global), &[vec!["dsq".into()], vec!["dsqs".into()]]);
+        missing == [false, false]
+    }));
+    for (quad, mut image, mut mirror) in &mut quads {
+        if !changed && !quad.is_added() { continue; }
+        let slot = quad.slot;
+        let (name, region, orientation) = if compact {
+            (if slot.is_multiple_of(2) { "dsq" } else { "dsqs" }, None, Mirror(slot == 1, slot == 2))
+        } else {
+            (SPRITES[slot], Some(quad.original_region), Mirror(false, false))
+        };
+        if image.names[0] != name || image.region != region {
+            image.names[0] = name.into();
+            image.region = region;
+        }
+        mirror.set_if_neq(orientation);
+    }
+}
+
+type OrientationChanged = Or<(Changed<ImageNode>, Changed<Mirror>)>;
+
+pub(in crate::ui::hud) fn orient(mut images: Query<(&Mirror, &mut ImageNode), OrientationChanged>) {
     for (&Mirror(x, y), mut image) in &mut images {
         if image.flip_x != x { image.flip_x = x; }
         if image.flip_y != y { image.flip_y = y; }
@@ -198,7 +238,12 @@ pub(super) fn spawn(
         let fill = commands.spawn((
             ChildOf(clip), node(R::new(0., 0., area.w, area.h)), picture(), Pickable::IGNORE,
         )).id();
-        if mirror != Mirror(false, false) {
+        if kind == Layout::Quad {
+            let original_region = Rect::from_corners(Vec2::new(x, y) / 128., Vec2::new(x + w, y + h) / 128.);
+            for id in [track, fill] {
+                commands.entity(id).insert((QuadArt { slot, original_region }, mirror));
+            }
+        } else if mirror != Mirror(false, false) {
             commands.entity(track).insert(mirror);
             commands.entity(fill).insert(mirror);
         }
