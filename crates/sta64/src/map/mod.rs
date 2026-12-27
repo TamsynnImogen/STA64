@@ -1390,7 +1390,7 @@ fn rebuild(
         }).collect();
         match crate::editor::Document::new(path, bytes, map.clone()) {
             Ok(document) => {
-                if authoring && let Err(e) = document.restore_properties(&mut sim, &ids, &mut instance_names, content.features().directional_shields) {
+                if authoring && let Err(e) = document.restore_properties(&mut sim, &ids, &mut instance_names) {
                     browser.info = format!("{header}\n{e}");
                     return;
                 }

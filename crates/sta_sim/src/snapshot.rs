@@ -741,7 +741,7 @@ impl EntityRec {
             attitude: _,
         } = stats;
         // The template and the armour rule are read from the definition again.
-        let Shields { now, max, directional, facing_template: _, armour: _ } = shields;
+        let Shields { now, max, directional, facing_template: _, armour: _, instance_facings: _ } = shields;
         EntityRec {
             id,
             kind: kind as u8,
@@ -817,6 +817,7 @@ impl EntityRec {
                 now: self.shields_now,
                 max: self.shields_max,
                 facing_template: None,
+                instance_facings: false,
                 armour: false,
                 directional: self.shields_directional,
             },
@@ -1077,6 +1078,12 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
+        let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
+            Some((unit.id, unit.shields.instance_template()?))).collect();
+        if !quad_overrides.is_empty() {
+            out.extend_from_slice(b"QCAP");
+            out.extend(postcard::to_allocvec(&quad_overrides).expect("snapshot serialises"));
+        }
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1957,7 +1964,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
-        if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
+        let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
+            let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+            if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
+                return Err(corrupt("quad shield capacity rows"));
+            }
+            rows
+        } else if rest.is_empty() { Vec::new() } else { return Err(corrupt("trailing bytes")); };
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
         }
@@ -2033,6 +2046,17 @@ impl Sim {
                     unit.stats.attitude = def.movement.attitude;
                 }
             }
+        }
+        for (id, caps) in quad_overrides {
+            let unit = units.get_mut(id).ok_or_else(|| corrupt("quad shield capacity owner"))?;
+            if unit.kind != EntityKind::Craft || !unit.shields.has_quad_template()
+                || caps.iter().any(|cap| *cap <= Fixed::ZERO)
+                || crate::inspector_edit::checked_capacity(caps).is_none()
+            {
+                return Err(corrupt("invalid quad shield capacities"));
+            }
+            unit.shields.instance_facings = true;
+            unit.shields.facing_template = Some(caps);
         }
         // LUA-31: the scripted warp speeds over the definitions' values.
         if warp_override_rows.windows(2).any(|pair| pair[0].0 >= pair[1].0) {

@@ -31,6 +31,7 @@ pub(super) struct Row {
 
 const POS: [&str; 3] = ["x", "y", "z"];
 const ANGLE: [&str; 3] = ["yaw", "pitch", "roll"];
+const MAX_FACING: [&str; 4] = ["max_fore", "max_aft", "max_port", "max_starboard"];
 const FACING: [&str; 4] = ["fore", "aft", "port", "starboard"];
 // In simulation slot order. The property grid puts Shield first.
 const SYSTEMS: [&str; 5] = ["engines", "weapons", "shield generator", "life support", "sensors"];
@@ -227,18 +228,27 @@ pub(super) fn rows(
     name_section.row(&mut rows, "DisplayName", identity_key("name"), name);
 
     if def.shields.max > Fixed::ZERO || unit.shields[0][1] > Fixed::ZERO {
-        if db.features().directional_shields {
+        if db.unit_features(def).directional_shields {
             let shields = craft.group("Directional shields");
             for ((key, label), shield) in FACING.into_iter().zip(["Fore", "Aft", "Port", "Starboard"]).zip(unit.shields) {
                 shields.row(&mut rows, label, Some(key), fixed_text(shield[0]));
             }
-            shields.row(&mut rows, "Maximum per facing", Some("max_shields"), fixed_text(unit.shields[0][1]));
+            if EntityKind::of_def(def) == EntityKind::Craft
+                && def.shield_facings.is_some_and(|caps| caps.iter().all(|cap| *cap > Fixed::ZERO))
+            {
+                for ((key, label), shield) in MAX_FACING.into_iter()
+                    .zip(["Fore maximum", "Aft maximum", "Port maximum", "Starboard maximum"]).zip(unit.shields) {
+                    shields.row(&mut rows, label, Some(key), fixed_text(shield[1]));
+                }
+            } else {
+                shields.row(&mut rows, "Maximum per facing", Some("max_shields"), fixed_text(unit.shields[0][1]));
+            }
         } else {
             craft.row(&mut rows, "curShields", Some("shields"), fixed_text(unit.shields[0][0]));
             craft.row(&mut rows, "maxShields", Some("max_shields"), fixed_text(unit.shields[0][1]));
         }
         if extras.and_then(|properties| properties.shields)
-            .is_some_and(|faces| faces.iter().any(|face| face[1] != faces[0][1]))
+            .is_some_and(|faces| faces.iter().zip(unit.shields).any(|(face, live)| face[1] != live[1]))
         {
             craft.row(&mut rows, "Imported unequal capacities", None, "Preserved in map data");
         }
@@ -306,6 +316,7 @@ pub(super) struct Plan {
     pub edit: Inspection,
     pub object: Option<MapObject>,
     pub saved: ObjectProperties,
+    pub quad_craft: bool,
     pub changed: bool,
 }
 
@@ -429,7 +440,7 @@ pub(super) fn plan(
     }
 
     if restore {
-        let default = sta_sim::world::Entity::from_def(def, db.features(), owner, at, heading);
+        let default = sta_sim::world::Entity::from_def(def, db.unit_features(def), owner, at, heading);
         live.hull = (def.hull > Fixed::ZERO || unit.hull[1] > Fixed::ZERO).then_some(default.hull);
         live.shields = (def.shields.max > Fixed::ZERO || unit.shields[0][1] > Fixed::ZERO).then(|| default.shields.view());
         live.crew = default.crew;
@@ -462,11 +473,12 @@ pub(super) fn plan(
             live.crew = Some(as_pair(read_fixed("crew", crew[0])?, read_fixed("max_crew", crew[1])?, "Crew")?);
             saved.crew = live.crew;
         }
-        if changed("max_shields").is_some() || changed("shields").is_some() || FACING.iter().any(|key| changed(key).is_some()) {
-            let max = read_fixed("max_shields", unit.shields[0][1])?;
+        if changed("max_shields").is_some() || changed("shields").is_some() || FACING.iter().chain(&MAX_FACING).any(|key| changed(key).is_some()) {
+            let common = changed_fixed("max_shields")?;
             let mut faces = unit.shields;
-            for (side, face) in FACING.into_iter().zip(&mut faces) {
-                let key = if db.features().directional_shields { side } else { "shields" };
+            for ((side, maximum), face) in FACING.into_iter().zip(MAX_FACING).zip(&mut faces) {
+                let key = if db.unit_features(def).directional_shields { side } else { "shields" };
+                let max = read_fixed(maximum, common.unwrap_or(face[1]))?;
                 *face = as_pair(read_fixed(key, face[0])?, max, "Shields")?;
             }
             live.shields = Some(faces);
@@ -566,6 +578,8 @@ pub(super) fn plan(
         edit,
         object,
         saved,
+        quad_craft: EntityKind::of_def(def) == EntityKind::Craft && db.unit_features(def).directional_shields
+            && def.shield_facings.is_some_and(|caps| caps.iter().all(|cap| *cap > Fixed::ZERO)),
         changed,
     })
 }

@@ -127,6 +127,8 @@ pub struct Map {
     /// the entry-0 position (the map's centre).
     pub start_locs: Vec<StartLoc>,
     pub objects: Vec<MapObject>,
+    /// Valid, unambiguous A2FOEDIT records keyed by the authored entity ID.
+    pub craft_overrides: std::collections::BTreeMap<i32, object_editor_ext::CraftOverrides>,
     /// Armada I only: the map's team table's two palette entry numbers per team, `[hull, map]`, team 0 first
     /// (nine teams: neutral, then 1 to 8), numbered as STA64's `ARMADA_ONE_PALETTE_NAMES` lists the palette
     /// keys. Empty when the map has no such table, and for every other game. Presentation data only.
@@ -163,6 +165,9 @@ pub fn parse(data: &[u8]) -> Result<Map, BznError> {
     } else {
         parse_text(&String::from_utf8_lossy(data))
     };
+    if data.windows(8).any(|v| v == b"A2FOEDIT" || v == b"a2fo_obj") {
+        map.craft_overrides = object_editor_ext::read(data);
+    }
     map.version = version;
     map.binary = binary;
     Ok(map)

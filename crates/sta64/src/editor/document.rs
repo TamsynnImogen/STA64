@@ -29,7 +29,7 @@ impl Document {
                 return Err("SOL map does not match its source bytes".into());
             }
         }
-        let mut properties: BTreeMap<_, _> = sta_bzn::object_editor_ext::read(&bytes)
+        let mut properties: BTreeMap<_, _> = map.craft_overrides.clone()
             .into_iter()
             .map(|(id, values)| (id, ObjectProperties {
                 captain: values.captain,
@@ -89,7 +89,6 @@ impl Document {
         sim: &mut sta_sim::Sim,
         ids: &BTreeMap<sta_sim::EntityId, usize>,
         names: &mut crate::shared::instance_names::InstanceNames,
-        directional: bool,
     ) -> Result<(), String> {
         use sta_sim::{WorldSource, source::{Inspection, PlacementEdit}};
 
@@ -100,11 +99,8 @@ impl Document {
             names.set_overrides(id, Some(&object.instance_name), authored.and_then(|p| p.captain.as_deref()),
                 authored.and_then(|p| p.registry.as_deref()));
             let Some(mut properties) = authored.cloned() else { continue };
-            // The raw A2FO record survives in the document. The simulation
-            // can currently restore only a common maximum across facings.
-            if properties.shields.is_some_and(|faces| faces.iter().any(|face| {
-                face[1] != faces[0][1] || (!directional && *face != faces[0])
-            })) {
+            // An unsupported layout may still be written back losslessly.
+            if properties.shields.is_some_and(|faces| !sim.accepts_shield_pools(id, faces)) {
                 properties.shields = None;
             }
             let edit = PlacementEdit::Inspect(Box::new(Inspection {
