@@ -133,7 +133,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
     let profile =
         crate::ui::profile::resolve_profile(Some(&vfs), Default::default(), &Default::default());
     let cfg = match profile {
-        UiProfile::Armada2 | UiProfile::FleetOps => crate::ui::hud::gui_sheet::federation_sheet(&vfs, SIZE),
+        UiProfile::Armada2 | UiProfile::FleetOps => crate::ui::hud::gui_sheet::capture_sheet(&vfs, SIZE),
         UiProfile::Armada1 => {
             sta_testkit::skip("not for Armada I: its panels have no cards by unit kind");
             return;

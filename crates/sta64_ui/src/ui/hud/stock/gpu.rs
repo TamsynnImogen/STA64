@@ -55,9 +55,7 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
     let (index, _) = sta_content::OdfIndex::build(vfs);
     let (db, _) = ContentDb::load(vfs, &index).expect("installed content");
     let (races, _) = sta_content::Races::load(vfs, &index);
-    let race = races.get_playable("federation")
-        .or_else(|| races.get_playable("unitedfederation"))
-        .or_else(|| races.playable().first().copied()).expect("playable capture faction");
+    let race = crate::ui::hud::gui_sheet::capture_race(&races);
     let mut map = sta_content::fake::two_bases();
     map.objects.clear();
     let db = Arc::new(db);
@@ -281,7 +279,7 @@ fn env_fit() -> crate::shared::settings::HudFit {
 }
 
 fn capture_authored(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, label: &str, options: GameOptions, hover: HoverCapture) {
-    let cfg = crate::ui::hud::gui_sheet::federation_sheet(&vfs, size);
+    let cfg = crate::ui::hud::gui_sheet::capture_sheet(&vfs, size);
     capture_one(vfs, profile, size, &cfg, label, options, hover);
 }
 
@@ -627,45 +625,6 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             resolved_rig_layers += usize::from(resolved.is_some());
         }
         assert!(resolved_rig_layers > 0, "{label}: selected rig wireframe did not resolve");
-    }
-
-    if let HoverCapture::Group(count) = hover_mode {
-        let ids = app.world().resource::<HudFeed>().selected.clone();
-        let rendered: Vec<_> = app.world_mut().query::<(Entity, &super::super::panels::GroupTile)>()
-            .iter(app.world()).map(|(entity,tile)| (entity,tile.0)).collect();
-        let (compact, slot_limit) = stock.info_group_slots(bar_variant);
-        let visible_count = count.min(slot_limit);
-        assert_eq!(rendered.len(), visible_count, "{label}: active sheet's group slots render");
-        if profile == UiProfile::Armada2 {
-            let bars = app.world_mut().query::<&super::info::StockBar>().iter(app.world())
-                .filter(|bar| matches!(bar, super::info::StockBar::GroupNativeHealth(..))).count();
-            assert_eq!(bars, visible_count, "{label}: tiles use the stock health gauge");
-        }
-        let origin = stock.info_origin(bar_variant);
-        for (index, id) in ids.iter().take(visible_count).enumerate() {
-            let entity = rendered.iter().find(|(_, tile_id)| tile_id == id).unwrap().0;
-            let name = app.world().resource::<HudFeed>().name(app.world().resource::<HudFeed>().view.unit(*id).unwrap());
-            let mut texts = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &Node, &crate::render::sprite_font::SpriteTextStyle, &ChildOf)>();
-            let labels: Vec<_> = texts.iter(app.world()).filter(|(_,_,_,parent)|
-                app.world().get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == entity)).collect();
-            let rect = stock.at(origin, &format!("infoMultiShipName_{index}"));
-            if compact || (profile == UiProfile::Armada2 && rect.is_none()) {
-                assert!(labels.is_empty(), "{label}: compact tile {index} must not show its ship name");
-                assert_eq!(app.world().get::<crate::ui::notices::Tooltip>(entity).unwrap().short, name);
-                continue;
-            }
-            assert_eq!(labels.len(), 1, "{label}: one normal caption in slot {index}");
-            let (text,node,style,_) = labels[0];
-            assert_eq!(text.text,name);
-            let rect = rect.expect("installed group name area");
-            let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
-            let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
-            assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
-            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
-            assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
-            assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
-            eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
-        }
     }
 
     // Every placed stock text sits in its rectangle by the rule (the line box centred or left by
@@ -1079,6 +1038,46 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             .save(std::path::Path::new(&dir).join(format!("stock-{label}{}.png", if env_fit() == crate::shared::settings::HudFit::Stretched { "-stretched" } else { "" })))
             .unwrap();
     }
+    // Keep the actual frame when an installed mod fails a group-caption assertion.
+    if let HoverCapture::Group(count) = hover_mode {
+        let ids = app.world().resource::<HudFeed>().selected.clone();
+        let rendered: Vec<_> = app.world_mut().query::<(Entity, &super::super::panels::GroupTile)>()
+            .iter(app.world()).map(|(entity,tile)| (entity,tile.0)).collect();
+        let (compact, slot_limit) = stock.info_group_slots(bar_variant);
+        let visible_count = count.min(slot_limit);
+        assert_eq!(rendered.len(), visible_count, "{label}: active sheet's group slots render");
+        if profile == UiProfile::Armada2 {
+            let bars = app.world_mut().query::<&super::info::StockBar>().iter(app.world())
+                .filter(|bar| matches!(bar, super::info::StockBar::GroupNativeHealth(..))).count();
+            assert_eq!(bars, visible_count, "{label}: tiles use the stock health gauge");
+        }
+        let origin = stock.info_origin(bar_variant);
+        for (index, id) in ids.iter().take(visible_count).enumerate() {
+            let entity = rendered.iter().find(|(_, tile_id)| tile_id == id).unwrap().0;
+            let name = app.world().resource::<HudFeed>().name(app.world().resource::<HudFeed>().view.unit(*id).unwrap());
+            let mut texts = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &Node, &crate::render::sprite_font::SpriteTextStyle, &ChildOf)>();
+            let labels: Vec<_> = texts.iter(app.world()).filter(|(_,_,_,parent)|
+                app.world().get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == entity)).collect();
+            let rect = stock.at(origin, &format!("infoMultiShipName_{index}"));
+            if compact || (profile == UiProfile::Armada2 && rect.is_none()) {
+                assert!(labels.is_empty(), "{label}: compact tile {index} must not show its ship name");
+                assert_eq!(app.world().get::<crate::ui::notices::Tooltip>(entity).unwrap().short, name);
+                continue;
+            }
+            assert_eq!(labels.len(), 1, "{label}: one normal caption in slot {index}");
+            let (text,node,style,_) = labels[0];
+            assert_eq!(text.text,name);
+            let rect = rect.expect("installed group name area");
+            let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
+            let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
+            assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
+            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
+            assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
+            eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
+        }
+    }
+
     // Classic has no colour overrides. Guard the visible green/cyan/yellow
     // numerals in the real framebuffer, rather than just checking ECS state.
     if profile == UiProfile::Armada2 {

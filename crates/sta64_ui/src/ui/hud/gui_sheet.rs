@@ -110,21 +110,27 @@ pub fn closest_gui(
         .map(|(name, layout, _)| (name, layout))
 }
 
+/// Match the playable faction used to seed the installed HUD captures.
 #[cfg(test)]
-pub(crate) fn federation_sheet(vfs: &sta_vfs::Vfs, size: UVec2) -> String {
+pub(crate) fn capture_race(races: &sta_content::Races) -> &sta_content::RaceDef {
+    races.get_playable("federation")
+        .or_else(|| races.get_playable("unitedfederation"))
+        .or_else(|| races.playable().first().copied())
+        .expect("playable capture faction")
+}
+
+#[cfg(test)]
+pub(crate) fn capture_sheet(vfs: &sta_vfs::Vfs, size: UVec2) -> String {
     let (index, _) = sta_content::OdfIndex::build(vfs);
     let (races, _) = sta_content::Races::load(vfs, &index);
-    let race = races
-        .get_playable("federation")
-        .or_else(|| races.get("federation"))
-        .expect("fixture requires the Federation race");
+    let race = capture_race(&races);
     let interface = race
         .interface
         .as_deref()
-        .expect("Federation race must declare an interface");
+        .expect("capture race must declare an interface");
     let candidates = mounted_gui_candidates(vfs, interface);
     let (name, _) = closest_gui(&candidates, size.x as f32 / size.y as f32).unwrap_or_else(|| {
-        panic!("no mounted HUD sheet for Federation interface {interface} at {size:?}")
+        panic!("no mounted HUD sheet for capture interface {interface} at {size:?}")
     });
     name.to_owned()
 }
@@ -138,8 +144,8 @@ mod tests {
     fn mounted_federation_uses_its_own_sheet_family_at_each_aspect() {
         let root =
             std::env::temp_dir().join(format!("sta64_federation_sheet_{}", std::process::id()));
-        let misc = root.join("misc");
-        let odf = root.join("odf/system");
+        let misc = root.join("Data/misc");
+        let odf = root.join("Data/odf/system");
         fs::create_dir_all(&misc).unwrap();
         fs::create_dir_all(&odf).unwrap();
         fs::write(
@@ -168,9 +174,9 @@ mod tests {
         )
         .unwrap();
         let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
-        assert_eq!(federation_sheet(&vfs, UVec2::new(800, 600)), "captains.cfg");
+        assert_eq!(capture_sheet(&vfs, UVec2::new(800, 600)), "captains.cfg");
         assert_eq!(
-            federation_sheet(&vfs, UVec2::new(3440, 1440)),
+            capture_sheet(&vfs, UVec2::new(3440, 1440)),
             "captains16x9.cfg"
         );
         fs::remove_dir_all(root).unwrap();

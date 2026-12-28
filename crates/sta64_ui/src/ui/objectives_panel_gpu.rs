@@ -51,7 +51,7 @@ fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_esta
     match (std::env::var("STA64_TEST_ROOTS_INSTALL"), roots_mod.as_deref()) {
         (Ok(root), Some(m)) => {
             let vfs = sta_vfs::Vfs::mount_install(Path::new(&root), Some(m)).expect("the mod mounts");
-            let sheet = crate::ui::hud::gui_sheet::federation_sheet;
+            let sheet = crate::ui::hud::gui_sheet::capture_sheet;
             let (narrow, wide) = (sheet(&vfs, UVec2::new(800, 600)), sheet(&vfs, UVec2::new(1920, 1080)));
             installs.push((format!("roots mod {m}"), vfs, narrow, wide, true));
         }
