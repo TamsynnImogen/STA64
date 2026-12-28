@@ -49,8 +49,7 @@ shield presentations. They apply to Fleet Operations content carrying
 A2FOCraftIdentity overrides. See A2FOExtensions
 `docs/native-object-editor-properties.md` and
 `modules/A2FOCraftIdentity/object_editor_state.hpp`. The read path has
-synthetic tests. The inspector exposes one shared maximum, while the
-record accepts unequal maxima. Follow existing #1205 for safe write-back,
+synthetic tests. The inspector edits four maxima on eligible quad craft. Synthetic coverage follows the pools through map conversion, combat healing and snapshots. Follow existing #1205 for safe write-back,
 same-class craft independence, malformed data and old-map round trips.
 
 Run `python3 tools/extension_inventory.py` for the current count in each

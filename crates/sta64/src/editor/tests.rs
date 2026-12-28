@@ -598,7 +598,64 @@ fn inspector_shield_switch_preserves_authored_pools_on_reopen() {
 
     let (mut reopened, reopened_id) = spawn();
     let mut names = crate::shared::instance_names::InstanceNames::default();
-    doc.restore_properties(&mut reopened, &BTreeMap::from([(reopened_id, index)]), &mut names, false).unwrap();
+    doc.restore_properties(&mut reopened, &BTreeMap::from([(reopened_id, index)]), &mut names).unwrap();
+    assert_eq!(reopened.view().unit(reopened_id).unwrap().shields, shields);
+}
+
+#[test]
+fn quad_capacity_edits_reopen_in_binary_text_and_live_simulation() {
+    let mut ship = sta_content::UnitDef::new("test_ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.shields.max = Fixed::from_int(200);
+    ship.shield_facings = Some([Fixed::from_int(50); 4]);
+    ship.system_hit_points[2] = Fixed::from_int(40);
+    let mut features = sta_content::Features::default();
+    features.directional_shields = true;
+    let content = Arc::new(sta_content::ContentDb::builder().features(features).unit(ship).build().unwrap());
+    let setup = GameSetup {
+        seed: 1,
+        players: Vec::new(),
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: content.clone(),
+        options: GameOptions::default(),
+    };
+    let spawn = || {
+        let mut sim = Sim::from_setup(&setup);
+        let id = sim.spawn_def(
+            content.key("test_ship").unwrap(),
+            PlayerId(0),
+            SimVec3::ZERO,
+            (Fixed::ZERO, Fixed::ONE),
+        ).unwrap();
+        (sim, id)
+    };
+    let (sim, id) = spawn();
+    let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
+    let map = sta_bzn::Map { version: 3013, size: [1000.0, 100.0, 1000.0], ..default() };
+    let bytes = sta_bzn::write::write(&map).unwrap();
+    let mut doc = Document::new("bzn/test.bzn".into(), bytes, map).unwrap();
+    let index = doc.push("test_ship", 1, [0.0; 3], [0.0, 1.0]).unwrap();
+    let mut authored = AuthoredIds(BTreeMap::from([(id, index)]));
+    let content = ContentRes(content.clone());
+    for (key, value) in [("max_port", "80"), ("port", "35"), ("max_aft", "60")] {
+        assert!(apply_inspector(id, &mut link, &content, None, Some(&mut doc), Some(&mut authored),
+            None, &BTreeMap::from([(key, value)]), false, &default()).unwrap());
+    }
+    let shields = link.real_curr().unit(id).unwrap().shields;
+    assert_eq!(shields.map(|p| p[1]), [50, 60, 80, 50].map(Fixed::from_int));
+    assert_eq!(shields[2][0], Fixed::from_int(35));
+    for binary in [false, true] {
+        doc.map.binary = binary;
+        let bytes = doc.bytes().unwrap();
+        let parsed = sta_bzn::parse(&bytes).unwrap();
+        let map = sta_content::MapDef::from_bzn(&parsed, &content.0).0;
+        let game = Sim::from_setup(&GameSetup { map: Arc::new(map), ..setup.clone() });
+        assert_eq!(game.view().units[0].shields, shields);
+    }
+
+    let (mut reopened, reopened_id) = spawn();
+    let mut names = crate::shared::instance_names::InstanceNames::default();
+    doc.restore_properties(&mut reopened, &BTreeMap::from([(reopened_id, index)]), &mut names).unwrap();
     assert_eq!(reopened.view().unit(reopened_id).unwrap().shields, shields);
 }
 

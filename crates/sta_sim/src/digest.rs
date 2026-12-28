@@ -247,6 +247,7 @@ impl Sim {
             for f in e.hull.into_iter().chain(e.shields.now).chain([e.shields.max]) {
                 h.fixed(f);
             }
+            e.shields.hash_instance_facings(&mut h);
             h.u64(e.shields.directional as u64);
             h.u64(e.flags.0 as u64);
             match e.crew {

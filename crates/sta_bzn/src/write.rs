@@ -49,6 +49,8 @@ pub enum WriteError {
     },
     #[error("object {index} has no ODF name")]
     EmptyOdf { index: usize },
+    #[error("invalid object-editor record for entity {0}")]
+    ObjectEditor(i32),
     #[error("{0} is not a finite number")]
     NotFinite(&'static str),
     #[error("a text map holds at most two scripts, this one has {0}")]
@@ -269,6 +271,9 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         } else if let Some(handle) = o.a2_class_handle {
             r.i32(handle);
         }
+        if let Some(value) = map.craft_overrides.get(&o.entity_id) {
+            r.rec(0, &value.encoded().ok_or(WriteError::ObjectEditor(o.entity_id))?);
+        }
     }
     // The path list ends the file (see `crate::paths`); the pointer word is 0.
     r.i32(map.paths.len() as i32);
@@ -412,6 +417,14 @@ fn text(map: &Map) -> Result<String, WriteError> {
     out.push_str(&format!("raceName = {}\r\n", map.race));
     for o in &map.objects {
         text_object(&mut out, o);
+        if let Some(value) = map.craft_overrides.get(&o.entity_id) {
+            use std::fmt::Write;
+            out.push_str("a2fo_objectEditor = ");
+            for byte in value.encoded().ok_or(WriteError::ObjectEditor(o.entity_id))? {
+                write!(out, "{byte:02X}").expect("writing a string");
+            }
+            out.push_str("\r\n");
+        }
     }
     out.push_str(&format!("[AiPaths]\r\ncount [1] =\r\n{}\r\n", map.paths.len()));
     for p in &map.paths {
@@ -552,6 +565,7 @@ mod tests {
             race: race.into(),
         };
         Map {
+            craft_overrides: Default::default(),
             version: 3013,
             binary,
             mission_type: "mp".into(),

@@ -68,6 +68,9 @@ pub struct MapDef {
     /// The names the map file gives its other objects, one entry per named object in file order.
     #[serde(default)]
     pub object_names: Vec<ObjectName>,
+    /// Native or imported A2FOEDIT [current, maximum] by placement index, in fore/aft/port/starboard order.
+    #[serde(default)]
+    pub quad_shields: std::collections::BTreeMap<u32, [[Fixed; 2]; 4]>,
     /// The labels of mission-addressable regions, in map order. Armada I
     /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
@@ -736,6 +739,12 @@ impl MapDef {
                     } else if let (false, Ok(object)) = (o.instance_name.is_empty(), u32::try_from(map.objects.len())) {
                         map.object_names.push(ObjectName { object, name: object_name(o) });
                     }
+                    if let Some(pools) = m.craft_overrides.get(&o.entity_id).and_then(|v| v.shields)
+                        && let Ok(slot) = u32::try_from(map.objects.len())
+                        && pools.iter().flatten().all(|v| v.is_finite() && (0.0..=1.0e9).contains(v))
+                    {
+                        map.quad_shields.insert(slot, pools.map(|pair| pair.map(|n| Fixed::from_f64(f64::from(n)))));
+                    }
                     placed[index] = Some(map.objects.len());
                     map.objects.push(MapObject {
                         odf: placed_odf,
@@ -812,6 +821,7 @@ impl MapDef {
             wormhole_links: Vec::new(),
             wormhole_names: Vec::new(),
             object_names: Vec::new(),
+            quad_shields: Default::default(),
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),

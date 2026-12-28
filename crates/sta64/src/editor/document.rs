@@ -29,7 +29,7 @@ impl Document {
                 return Err("SOL map does not match its source bytes".into());
             }
         }
-        let mut properties: BTreeMap<_, _> = sta_bzn::object_editor_ext::read(&bytes)
+        let mut properties: BTreeMap<_, _> = map.craft_overrides.clone()
             .into_iter()
             .map(|(id, values)| (id, ObjectProperties {
                 captain: values.captain,
@@ -89,7 +89,6 @@ impl Document {
         sim: &mut sta_sim::Sim,
         ids: &BTreeMap<sta_sim::EntityId, usize>,
         names: &mut crate::shared::instance_names::InstanceNames,
-        directional: bool,
     ) -> Result<(), String> {
         use sta_sim::{WorldSource, source::{Inspection, PlacementEdit}};
 
@@ -100,11 +99,8 @@ impl Document {
             names.set_overrides(id, Some(&object.instance_name), authored.and_then(|p| p.captain.as_deref()),
                 authored.and_then(|p| p.registry.as_deref()));
             let Some(mut properties) = authored.cloned() else { continue };
-            // The raw A2FO record survives in the document. The simulation
-            // can currently restore only a common maximum across facings.
-            if properties.shields.is_some_and(|faces| faces.iter().any(|face| {
-                face[1] != faces[0][1] || (!directional && *face != faces[0])
-            })) {
+            // An unsupported layout may still be written back losslessly.
+            if properties.shields.is_some_and(|faces| !sim.accepts_shield_pools(id, faces)) {
                 properties.shields = None;
             }
             let edit = PlacementEdit::Inspect(Box::new(Inspection {
@@ -228,13 +224,30 @@ impl Document {
         map.objects = placements;
         // Canonical BZN output cannot retain records outside Map. An
         // unchanged copy (including after undo) can keep the entire source.
-        if sta_bzn::parse(&self.source).is_ok_and(|original| original == map) {
-            return Ok(self.source.to_vec());
+        if let Ok(mut original) = sta_bzn::parse(&self.source) {
+            if original == map {
+                return Ok(self.source.to_vec());
+            }
+            original.craft_overrides.clone_from(&map.craft_overrides);
+            if original == map
+                && let Some(bytes) = sta_bzn::object_editor_ext::patch_existing(&self.source, &map.craft_overrides)
+            {
+                return Ok(bytes);
+            }
         }
         let bytes = sta_bzn::write::write(&map).map_err(|error| error.to_string())?;
         let parsed = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
         if parsed.objects != map.objects {
             return Err("saved map placements did not round trip".into());
+        }
+        for object in &map.objects {
+            if let Some(expected) = map.craft_overrides.get(&object.entity_id)
+                && !parsed.craft_overrides.get(&object.entity_id).is_some_and(|actual|
+                    actual.shields == expected.shields && actual.captain == expected.captain
+                        && actual.registry == expected.registry)
+            {
+                return Err(format!("saved editor record for object {} did not round trip", object.entity_id));
+            }
         }
         Ok(bytes)
     }
