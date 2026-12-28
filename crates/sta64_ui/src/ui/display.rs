@@ -2,6 +2,10 @@
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod desktop;
+#[cfg(windows)]
+pub use desktop::read_extension_monitor;
+#[cfg(any(windows, test))]
+mod legacy;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod platform;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

@@ -254,6 +254,10 @@ pub fn run(mut cfg: LaunchConfig) {
             }),
             ..default()
         }));
+        #[cfg(windows)]
+        if let Some(root) = cfg.install_root.as_deref() {
+            ui::display::read_extension_monitor(&mut app, root);
+        }
         shutdown::install(&mut app);
     }
     app.insert_resource(render::sprites::SpriteTables(std::sync::Arc::new(table)))
