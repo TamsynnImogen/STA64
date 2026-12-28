@@ -79,7 +79,7 @@ ID,Feature,Issue,PDF pages,Topic,Behaviour and boundaries,Status,Evidence since 
 78,Mission data and runtime,#2296,"368–488, 591–594",Mission runtime,"Custom BZN required. Validate objectives, launch and MMM callbacks separately from listing. No independent custom campaign progression guaranteed.",Partially implemented,
 79,Shell and loading presentation,#2224,"496–497, 502, 591–594",Shell and loading,Test native shell asset lookup and custom mission menu backdrops. A visible card does not verify launch.,Partially implemented,
 80,Framed and full screen,#2231,496–497,Display,Check framed and full screen playback and aspect ratio. Directory reference only.,Superseded by an equivalent native implementation,
-81,Monitor placement,#2231,496–497,Display devices,Source-specific device option. Physical multi-display test outstanding.,Partially implemented,
+81,Monitor placement,#2231,496–497,Display devices,Use the saved Win32 device on first launch. STA64 owns its subsequently confirmed preference.,Implemented but requires manual verification,Native display management and A2FORenderer.ini import. Linux surface acknowledgement and virtual hotplug tested. Verify migration and unplug on physical Windows.
 82,MP4 overrides and Bink fallback,#2297,497,Video dispatch,"Validate replacement resolution, fallback and synchronized audio against supported streams. Codec details require source checks.",Implemented but requires manual verification,
 83,WebM and Matroska,#2297,497,Video dispatch,WebM and MKV named in directory. Test both video and audio. File extension alone is insufficient.,Missing,
 84,Legacy crash mailer,#2276,—,Source only,Host-specific crash relay outside native gameplay.,Not applicable to STA64,

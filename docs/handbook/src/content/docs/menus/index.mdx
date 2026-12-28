@@ -140,3 +140,7 @@ The player settings file records the monitor reported by the window backend.
 On a later launch the game tries that output, then the primary or first
 available display. The monitor setting belongs to the player and applies
 independently of which mod and HUD layout are loaded.
+
+On Windows, the first launch can also read `[Display] GameMonitorDevice` from
+the installation's `Data/A2FORenderer.ini`. An existing STA64 monitor preference
+takes precedence. Subsequent changes are saved in STA64's settings.

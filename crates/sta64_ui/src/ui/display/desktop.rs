@@ -18,6 +18,7 @@ use display::DisplayRequest;
 #[derive(Resource, Default)]
 pub(super) struct Desktop {
     entities: Vec<Entity>,
+    legacy_adapter: Option<String>,
     wayland: bool,
     window: Option<Entity>,
     active: Option<Entity>,
@@ -26,6 +27,15 @@ pub(super) struct Desktop {
     last_probe: Option<Instant>,
     last_settings: Option<(bool, crate::shared::settings::WindowSize)>,
     restore: Option<[u32; 2]>,
+}
+
+/// First-run input supplied by A2FOExtensions. Only STA64 owns its settings file.
+#[cfg(windows)]
+pub fn read_extension_monitor(app: &mut App, root: &std::path::Path) {
+    if let Some(name) = super::legacy::adapter(root) {
+        app.world_mut().init_resource::<Desktop>();
+        app.world_mut().resource_mut::<Desktop>().legacy_adapter = Some(name);
+    }
 }
 
 fn mode(w: u32, h: u32, hz: u32) -> Mode {
@@ -289,7 +299,22 @@ fn apply_native(
         options.notice = Some("The selected monitor is no longer available.");
         return;
     }
+    let legacy = if fresh && saved.is_none() {
+        desktop.legacy_adapter.as_deref().and_then(|adapter| {
+            let found = desktop.entities.iter().position(|entity| {
+                handles.find_entity(*entity).and_then(|h| h.name())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(adapter))
+            });
+            if found.is_none() {
+                warn!("A2FOExtensions display {adapter:?} is unavailable; selecting the default output");
+            }
+            found
+        })
+    } else {
+        None
+    };
     let index = matched
+        .or(legacy)
         .or_else(|| display::preferred(&options.outputs, None))
         .expect("nonempty outputs");
     if lost || saved.is_some() && matched.is_none() {
