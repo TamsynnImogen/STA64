@@ -1130,7 +1130,7 @@ impl App {
                             .add_enabled(!self.installing, Button::new("Use bundled engine"))
                             .clicked()
                     {
-                        match std::fs::remove_file(self.data.root.join("active")) {
+                        match self.data.select_bundled() {
                             Ok(()) => {
                                 self.engine = self.data.engine();
                                 self.picker = false;
