@@ -97,6 +97,28 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
     (feed, sim)
 }
 
+/// Place and select the actual mounted unit whose systems art the capture checks.
+fn selected_unit_feed(vfs: &sta_vfs::Vfs, name: &str) -> HudFeed {
+    let (mut feed, mut sim) = feed_and_sim(vfs, GameOptions::default(), 0);
+    let key = feed.content.as_ref().unwrap().key(name).unwrap_or_else(|| panic!("missing installed {name}"));
+    sim.step(&[sta_sim::command::Command {
+        player: PlayerId::SCRIPT,
+        seq: 1,
+        kind: sta_sim::command::CommandKind::Edit(sta_sim::command::Edit::Spawn {
+            odf: key,
+            player: feed.player,
+            pos: sta_sim::Vec3::from_f32([500.0, 0.0, 500.0]),
+            heading: (Fixed::ONE, Fixed::ZERO),
+        }),
+    }]);
+    feed.view = sim.view();
+    let unit = feed.view.units.iter().find(|u| u.owner == feed.player && u.def == key)
+        .unwrap_or_else(|| panic!("failed to place installed {name}"));
+    feed.selected = vec![unit.id];
+    feed.production = sim.production_view();
+    feed
+}
+
 fn classic_start_feed(vfs: &sta_vfs::Vfs, map_name: &str, selected_odf: &str) -> HudFeed {
     let (index, _) = sta_content::OdfIndex::build(vfs);
     let (db, _) = ContentDb::load(vfs, &index).expect("installed content");
@@ -240,7 +262,7 @@ fn sizes(default: &[UVec2]) -> Vec<UVec2> {
 }
 
 #[derive(Clone, Copy)]
-enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, WeaponIcons }
+enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, Outpost, WeaponIcons }
 
 /// Independent installed-data expectation: current crew is compared with its
 /// actual live capacity, not crewCost. Resolve authored palette/thresholds.
@@ -299,6 +321,8 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     let mut hud_feed = match hover_mode {
         HoverCapture::ClassicStart(map, odf) => classic_start_feed(&vfs, map, odf),
         HoverCapture::ActiveConstruction(product, _) => active_fconst_feed(&vfs, product),
+        HoverCapture::Outpost => selected_unit_feed(&vfs, "fed_outposty"),
+        HoverCapture::WeaponIcons => selected_unit_feed(&vfs, "fed_intrepidy"),
         _ => feed(&vfs, options, group_count),
     };
     // ExternalFeed bypasses the live HUD system which supplies this table.
@@ -324,13 +348,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         }
         HoverCapture::Low => { hud_feed.selected.clear(); Some(original) },
         HoverCapture::Avatar => { hud_feed.selected.clear(); None },
-        HoverCapture::WeaponIcons => {
-            let def = hud_feed.content.as_ref().unwrap().key("fed_intrepidy").expect("FO4 Intrepid");
-            let mut view = (*hud_feed.view).clone();
-            view.units.iter_mut().find(|u| u.id == original).unwrap().def = def;
-            hud_feed.view = Arc::new(view);
-            None
-        }
+        HoverCapture::Outpost | HoverCapture::WeaponIcons => None,
         // UI-38: the start unit's view row (same id, so it stays visible) with a colony ship's definition.
         HoverCapture::ColonyShip => {
             let Some(def) = hud_feed.content.as_ref().unwrap().key("fcolony") else {
@@ -530,10 +548,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         return;
     }
 
-    if profile == UiProfile::FleetOps
-        && sta_testkit::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() == Some("FO4")
-        && matches!(hover_mode, HoverCapture::Selected | HoverCapture::SelectedHover)
-    {
+    if matches!(hover_mode, HoverCapture::Outpost) {
         let count = app.world_mut().query::<(&GuiImage, &ImageNode)>().iter(app.world())
             .filter(|(sprite, image)| sprite.names.iter().any(|name| name == "fed_outpost_si") && image.rect.is_some())
             .count();
@@ -995,25 +1010,23 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert!(app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world())
             .any(|words| words.text.contains(&cost.to_string())), "{label}: price text reached the rendered tooltip");
     }
-    let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
-    let output = Arc::clone(&frames);
+    // Readback is asynchronous. An unloaded CPU can issue dozens of updates before
+    // the GPU has delivered one image, especially after several mounted captures.
+    let (send, receive) = std::sync::mpsc::channel();
     app.world_mut()
         .spawn(Screenshot::image(target))
         .observe(move |shot: On<ScreenshotCaptured>| {
-            output.lock().unwrap().push(shot.image.clone());
+            send.send(shot.image.clone()).expect("HUD capture receiver");
         });
-    for _ in 0..60 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let shot = loop {
         app.update();
-        if !frames.lock().unwrap().is_empty() {
-            break;
+        if let Ok(image) = receive.try_recv() {
+            break image;
         }
-    }
-    let shot = frames
-        .lock()
-        .unwrap()
-        .first()
-        .cloned()
-        .unwrap_or_else(|| panic!("{label}: no GPU capture"));
+        assert!(std::time::Instant::now() < deadline, "{label}: no GPU capture within five seconds");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
     let dynamic = shot.try_into_dynamic().expect("GPU image conversion");
     let rgba = dynamic.to_rgba8();
     if has_info_bar && hover.is_some() && crew_tint == Some(Color::srgb(1.0, 0.0, 0.0)) {
@@ -1192,13 +1205,36 @@ fn installed_stock_hud_renders_on_gpu() {
             vfs, profile, UVec2::new(1280, 720),
             "fo4-hover-selected-16x9", GameOptions::default(), HoverCapture::SelectedHover,
         );
-        if active_mod.as_deref() == Some("FO4") {
-            for (mode, label) in [(HoverCapture::Avatar, "fo4-start-avatar"), (HoverCapture::WeaponIcons, "fo4-intrepid-system-icons")] {
-                let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-                capture_authored(vfs, profile, UVec2::new(1920, 1080), label, GameOptions::default(), mode);
-            }
-        }
     }
+}
+
+fn capture_mounted_fo4(mode: HoverCapture, label: &str) {
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
+    let Some(install) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    if !matches!(install.active_mod.as_deref(), Some("FO4" | "Fleet Ops 4.0")) {
+        sta_testkit::skip("this HUD fixture needs the Fleet Operations 4 mod");
+        return;
+    }
+    let (profile, _) = stock_sheet(&install).expect("installed FO4 stock sheet");
+    let vfs = sta_vfs::Vfs::mount_install(&install.root, install.active_mod.as_deref()).unwrap();
+    capture_authored(vfs, profile, UVec2::new(1920, 1080), label, GameOptions::default(), mode);
+}
+
+#[test]
+fn mounted_fo4_avatar_portraits_render_on_gpu() {
+    capture_mounted_fo4(HoverCapture::Avatar, "fo4-start-avatar");
+}
+
+#[test]
+fn mounted_fo4_outpost_system_icon_renders_on_gpu() {
+    capture_mounted_fo4(HoverCapture::Outpost, "fo4-outpost-system-icons");
+}
+
+#[test]
+fn mounted_fo4_intrepid_weapon_icons_render_on_gpu() {
+    capture_mounted_fo4(HoverCapture::WeaponIcons, "fo4-intrepid-system-icons");
 }
 
 /// Windowless Armada II construction-ship build page with a priced station tooltip open.

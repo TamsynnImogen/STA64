@@ -441,7 +441,7 @@ fn installed_sta2_classic_personnel_respects_race_cfg() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let root = found.root.clone();
     let mode = found.mod_string();
-    if mode != "STA2 Classic" {
+    if !matches!(mode.as_str(), "STA2 Classic" | "STA2 Classic Mod") {
         sta_testkit::skip("set STA64_TEST_ROOTS_MOD=STA2 Classic (this test needs that mod)");
         return;
     }
