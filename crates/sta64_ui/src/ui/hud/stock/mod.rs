@@ -5,6 +5,7 @@ pub(in crate::ui::hud) mod commands;
 pub(in crate::ui::hud) mod drift;
 mod info;
 pub(super) mod shield_ring;
+pub(super) mod shield_values;
 mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
 pub(super) mod range_rings;
