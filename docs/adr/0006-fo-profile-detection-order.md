@@ -205,3 +205,14 @@ the number is lower than the install's.
 from the original for every mod that is not updated. Letting the install decide
 for every number: mods could no longer choose STA64's or a classic profile by
 `AssetVersion`.
+
+## Amendment proposed 2026-12-28 — Early Fleet Operations host titles
+
+After the package-version check, a host lacking both base INIs may select Fo3
+when its release title identifies Fleet Operations 3.0 or 3.1 and the first
+displayed title of its base credits independently identifies Fleet Operations.
+Only the host's FOreadme.txt and Data/Credits.txt participate. An explicit
+host declaration or the existing later-loader signature precludes this fallback.
+Preview and beta titles remain outside this rule. Detection reports the file
+and version that decided. This identifies the lineage and makes no decision
+about introduction dates for individual rules.

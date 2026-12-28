@@ -575,3 +575,42 @@ fn without_any_new_data_the_old_heuristics_decide_as_before() {
     let d = t.detect(None);
     assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::HostBaseInfo), "a base naming FO is still Roots");
 }
+
+#[test]
+fn early_host_identity_needs_both_independent_titles() {
+    let t = Tmp::new();
+    t.file("Data/credits.TXT", "@font=9\nStock fixture\nFleet Operations\n");
+    t.file("FoReadme.txt", "___\r\nFleet Operations Version 3.1.2 - fixture\r\n");
+    assert_eq!(t.detect(None).profile, Profile::Sta2Classic);
+    t.file("Data/credits.TXT", "@font=9\nFleet Operations\n");
+    for title in ["3.0 PR", "Beta 2", "4.0", "3.1.bad", "3.10", "3.1.2.3"] {
+        t.file("FoReadme.txt", format!("Fleet Operations Version {title} - fixture\n"));
+        assert_eq!(t.detect(None).profile, Profile::Sta2Classic, "{title}");
+    }
+    for title in ["3.0", "3.0.7", "3.1.5"] {
+        t.file("FoReadme.txt", format!("\u{feff}___\r\nFleet Operations Version {title} - fixture\r\n"));
+        let d = t.detect(None);
+        assert_eq!(d.profile, Profile::Fo3, "{title}");
+        assert!(d.file.unwrap().ends_with("FoReadme.txt"));
+        assert!(d.detail.contains(title));
+    }
+    t.file("Data/packages.ini", "[FleetOps]\nVersion=4.0\n");
+    assert_ne!(t.detect(None).profile, Profile::Fo3);
+}
+
+#[test]
+fn early_host_identity_preserves_mod_and_host_precedence() {
+    let t = Tmp::new();
+    t.file("FOreadme.txt", "Fleet Operations Version 3.0 - fixture");
+    t.file("Data/Credits.txt", "Fleet Operations");
+    mod_with(&t, "Parent", "[mod]\nName=Parent\nstandalone=1");
+    mod_with(&t, "Child", "[mod]\nParentMod=Parent");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Fo3);
+    mod_with(&t, "Parent", "[mod]\nstandalone=1\nProfile=native");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Native);
+    mod_with(&t, "Child", "[mod]\nParentMod=Parent\nAssetVersion=20000");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Sta2Classic);
+    t.file("Data/info.ini", ROOTS_BASE);
+    mod_with(&t, "Child", "[mod]\nstandalone=1\nAssetVersion=30205");
+    assert_eq!(t.detect(Some("Child")).profile, Profile::Fo4);
+}

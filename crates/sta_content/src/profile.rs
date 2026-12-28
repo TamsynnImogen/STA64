@@ -29,6 +29,9 @@
 //!    `info.ini`) selects [`Profile::Fo3`] (CON-44, D5); the Roots install's
 //!    own file says 4.0.0 and selects nothing by itself; it only identifies a
 //!    Roots host for step 1.
+//!    An early 3.0/3.1 host without either base INI can identify itself by matching
+//!    release and credits titles before the generic layout heuristics.
+//!
 //! 5. **Fleet Operations heuristics.** Any layer whose `info.ini` `Name`
 //!    contains `fleet op`/`fleetop`/`fo4`/`fo 4`, including `Data`; a non-Data
 //!    layer's folder name with that signature; or the existing
@@ -578,6 +581,10 @@ impl Profile {
         {
             return (Profile::Fo3, DetectStep::PackagesIni, Some(p), format!("[FleetOps] Version = {v}"));
         }
+        if let Some((file, version)) = host_data.and_then(early_fo3_host) {
+            return (Profile::Fo3, DetectStep::HostReleaseTitle, Some(file),
+                format!("host release title {version} and Fleet Operations title in Data/Credits.txt"));
+        }
         // Fleet Operations heuristics, then stock Armada II or Native.
         let mut has_data = false;
         for (l, info) in layers.iter().zip(infos) {
@@ -629,6 +636,8 @@ pub enum DetectStep {
     HostBaseInfo,
     /// `[FleetOps] Version=3.x` in the host `Data/packages.ini`.
     PackagesIni,
+    /// Matching early Fleet Operations release and base credits titles.
+    HostReleaseTitle,
     /// The existing layout, name and folder heuristics, and the fallbacks.
     Heuristic,
 }
@@ -669,6 +678,43 @@ impl std::fmt::Display for Detection {
 fn read_fleetops_version(data: &Path) -> Option<String> {
     let ini = read_ini_named(data, "packages.ini")?;
     ini.get("fleetops", "version").filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned)
+}
+
+/// The early retail releases have neither host INI. Read only the headers:
+/// later references to a game in release notes and acknowledgements are common.
+fn early_fo3_host(data: &Path) -> Option<(PathBuf, String)> {
+    use std::io::Read;
+    fn header(path: &Path) -> Option<String> {
+        if !path.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path).ok()?.take(1024).read_to_end(&mut bytes).ok()?;
+        Some(crate::strings::decode_text(&bytes))
+    }
+
+    let root = data.parent()?;
+    if find_ci(data, "packages.ini").is_some() || find_ci(data, "info.ini").is_some()
+        || host_explicit_profile(data).is_some() || has_child(root, "mmm_loader.dll", false)
+    {
+        return None;
+    }
+    let file = find_ci(root, "FOreadme.txt")?;
+    let readme = header(&file)?;
+    let title = readme.trim_start_matches('\u{feff}').lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.bytes().all(|b| b == b'_'))?;
+    let version = title.strip_prefix("Fleet Operations Version ")?.split_once(" - ")?.0;
+    let mut numbers = version.split('.');
+    if numbers.next() != Some("3") || !matches!(numbers.next(), Some("0" | "1"))
+        || numbers.next().is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+        || numbers.next().is_some()
+    {
+        return None;
+    }
+    let credits = header(&find_ci(data, "Credits.txt")?)?;
+    let game = credits.trim_start_matches('\u{feff}').lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('@'))?;
+    game.eq_ignore_ascii_case("Fleet Operations").then(|| (file, version.to_owned()))
 }
 
 /// The major number of a `[FleetOps] Version=` text (`3.2.7` gives 3).

@@ -18,7 +18,8 @@ class ExtensionInventoryTests(unittest.TestCase):
         mounts = {row["release"]: row for row in inventory.release_mounts()}
         early = mounts["Fleet Ops 3.0.5a"]
         self.assertEqual(early["reserved_profile"], "fo3")
-        self.assertEqual(early["observed_profile"], "sta2classic")
+        self.assertEqual(early["observed_profile"], "fo3")
+        self.assertEqual(early["detection"], "HostReleaseTitle")
         self.assertIsNone(early["packages_version"])
         self.assertEqual(mounts["Fleet Ops 3.2.7"]["detection"], "PackagesIni")
 
