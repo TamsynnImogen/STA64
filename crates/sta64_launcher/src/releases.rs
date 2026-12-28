@@ -92,7 +92,16 @@ pub fn fetch() -> Result<Vec<Release>> {
     let bytes = get(
         &format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
         8 * 1024 * 1024,
-    )?;
+    )
+    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+        match e.downcast_ref::<ureq::Error>() {
+            Some(ureq::Error::StatusCode(401 | 403 | 404)) => {
+                "The release catalogue is private or unavailable. You can use an installed engine."
+                    .into()
+            }
+            _ => e,
+        }
+    })?;
     let mut releases: Vec<_> = serde_json::from_slice::<Vec<Value>>(&bytes)?
         .iter()
         .filter_map(parse)
@@ -117,6 +126,31 @@ pub fn managed(root: &Path, version: &str) -> Option<PathBuf> {
     let dir = root.join(version);
     let executable = binary(&dir);
     executable.is_file().then_some(executable)
+}
+
+/// Installed versions remain selectable when release discovery is unavailable.
+pub fn installed(root: &Path) -> Vec<Version> {
+    let mut versions: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            let version = Version::parse(name).ok()?;
+            binary(&entry.path()).is_file().then_some(version)
+        })
+        .collect();
+    versions.sort_unstable_by(|a, b| b.cmp(a));
+    versions
+}
+
+pub fn select_installed(root: &Path, version: &str) -> Result<()> {
+    managed(root, version).ok_or("The installed engine is no longer available.")?;
+    let mut selection = tempfile::NamedTempFile::new_in(root)?;
+    selection.write_all(version.as_bytes())?;
+    selection.persist(root.join("active"))?;
+    Ok(())
 }
 
 fn extract(bytes: Vec<u8>, stage: &Path) -> Result<()> {
@@ -185,10 +219,7 @@ pub fn install(release: &Release, root: &Path) -> Result<()> {
         extract(bytes, stage.path())?;
         fs::rename(stage.path(), root.join(&release.version))?;
     }
-    let mut selection = tempfile::NamedTempFile::new_in(root)?;
-    selection.write_all(release.version.as_bytes())?;
-    selection.persist(root.join("active"))?;
-    Ok(())
+    select_installed(root, &release.version)
 }
 
 #[cfg(test)]
@@ -235,6 +266,27 @@ mod tests {
         assert_eq!(fs::read(binary(dir.path())).unwrap(), b"test");
         assert!(dir.path().join("sta64-maintenance").is_file());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn offline_selection_uses_complete_local_versions_and_preserves_the_last_choice_on_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for name in ["1.0.9", "1.0.10", "broken", "1.0.11"] {
+            let dir = root.join(name);
+            fs::create_dir(&dir).unwrap();
+            if name != "1.0.11" {
+                fs::write(binary(&dir), b"test").unwrap();
+            }
+        }
+        let listing: Vec<_> = installed(root).iter().map(ToString::to_string).collect();
+        assert_eq!(listing, ["1.0.10", "1.0.9"]);
+        for version in listing {
+            select_installed(root, &version).unwrap();
+            assert_eq!(fs::read_to_string(root.join("active")).unwrap(), version);
+        }
+        assert!(select_installed(root, "1.0.11").is_err());
+        assert_eq!(fs::read_to_string(root.join("active")).unwrap(), "1.0.9");
     }
 
     #[test]
