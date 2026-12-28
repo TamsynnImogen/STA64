@@ -1,4 +1,4 @@
-# PR #0: Detect early Fleet Operations hosts
+# PR #2931: Detect early Fleet Operations hosts
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
