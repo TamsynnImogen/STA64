@@ -214,3 +214,34 @@ and the relevant host evidence before assigning a current compatibility
 grade. The companion local build census found distinct hook binaries with
 the same product folder names. A matching file name alone cannot identify
 a tested executable.
+
+The export also joins the 25 named ODF loader families in the pinned
+research checklist to the committed class census. The census covers 142
+class labels and reports how many definitions in each mounted dataset use
+them. Its source-literal flag records a string match in the engine. It
+carries no gameplay grade. The loader index links the class family to its
+individual clean research notes. Inputs in that index are names in those
+notes that also occur in the canonical key inventory. Several families have
+no names in that intersection. [Named loader checklist](https://github.com/TamsynnImogen/FleetOps/blob/58f3c85fe923a459968a7902f6c12331981c5a66/notes/ODF_RECOVERY.md)
+
+The host index separates Armada I, Armada II, Fleet Operations 3.x, Fleet
+Operations 4, Evolution, Roots, A2FOExtensions and STA64 Native. It links
+the five historical key-grade columns and explicitly attributed behaviour
+rows. A module adds capabilities to its host. Host coverage is recorded
+separately from module presence. Broad “FO” data counts and rows for an
+unidentified mapped build retain their original attribution.
+
+The subsystem export includes every named operation in the 29 starting-point
+pages of the pinned research index. An operation can appear in several areas
+when a single routine is relevant to each. These names identify where to
+look for evidence. They are kept apart from the counts of graded features.
+The runtime inventory of compiler and operating-system facilities is outside
+this gameplay index. [Subsystem index](https://github.com/TamsynnImogen/FleetOps/tree/58f3c85fe923a459968a7902f6c12331981c5a66/systems)
+
+The `release_mounts` export compares eight unmodified Fleet Operations 3.x
+releases with their entries in the existing asset-version reservation table.
+The five tested installs up to 3.1.5 selected Armada II rules through the
+layout heuristic. The three tested 3.2.x installs selected FO3 from
+`Data/packages.ini`. A reserved asset target documents the release family;
+the observed profile identifies the rules exercised by STA64. These records
+describe startup, separately from original-engine gameplay. [Detection evidence](https://github.com/TamsynnImogen/STA64/issues/2923)
