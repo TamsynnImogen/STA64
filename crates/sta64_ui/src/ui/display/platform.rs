@@ -12,6 +12,22 @@ pub(super) struct Identity {
 
 type Area = ([i32; 2], [u32; 2]);
 
+/// Winit subscribes to RandR with XCB but receives events through Xlib.
+/// Opening the extension on that same Display installs its Xlib event decoder.
+#[cfg(target_os = "linux")]
+pub(super) fn enable_monitor_events(window: &winit::window::Window) {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    let Ok(RawDisplayHandle::Xlib(handle)) = window.display_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let (Some(display), Ok(randr)) = (handle.display, x11_dl::xrandr::Xrandr::open()) else {
+        return;
+    };
+    let (mut event, mut error) = (0, 0);
+    // The raw Display belongs to this live winit window on its event-loop thread.
+    unsafe { (randr.XRRQueryExtension)(display.as_ptr().cast(), &mut event, &mut error) };
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     let name = handle.name().unwrap_or_default();
