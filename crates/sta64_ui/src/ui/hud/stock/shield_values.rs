@@ -68,6 +68,7 @@ pub(super) fn spawn(
 ) {
     let normal = layout
         .colour("directionalShieldValueColor")
+        .or_else(|| layout.colour("infoTextColor"))
         .unwrap_or(theme.text);
     let palette = [
         normal,
@@ -197,6 +198,15 @@ mod tests {
                 h: 128,
             },
         );
+        gui.colours.insert(
+            "infoTextColor".into(),
+            sta_content::gui_cfg::Colour {
+                r: 0.12,
+                g: 0.34,
+                b: 0.56,
+                a: 1.,
+            },
+        );
         let layout = StockLayout::new(&gui, Vec2::splat(128.));
         let db = sta_content::ContentDb::builder()
             .unit(sta_content::UnitDef::new("probe", "craft"))
@@ -237,6 +247,13 @@ mod tests {
             out
         }
         assert_eq!(texts(&mut app), ["2/8", "4/5", "0/9", ""]);
+        for (_, text) in app
+            .world_mut()
+            .query::<(&FacingLabel, &SpriteText)>()
+            .iter(app.world())
+        {
+            assert_eq!(text.color, layout.colour("infoTextColor").unwrap());
+        }
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[0].shields[0] =
             [7, 12].map(Fixed::from_int);
         app.update();
