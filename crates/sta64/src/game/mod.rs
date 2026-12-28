@@ -38,6 +38,8 @@ use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 use crate::app::{LaunchConfig, Opponent};
 use crate::shared::outcome::{MatchOutcome, Verdict, verdict};
 use crate::sim_link::SimLink;
+use crate::ui::hud::gui_sheet::{closest_gui, mounted_gui_candidates};
+#[cfg(test)]
 use crate::ui::hud::gui_sheet::{gui_layout, gui_names};
 use crate::shared::notices::{Notice, Severity};
 
@@ -177,17 +179,6 @@ pub struct GuiCandidates {
     layouts: Vec<(String, sta_content::GuiLayout)>,
 }
 
-fn closest_gui(layouts: &[(String, sta_content::GuiLayout)], aspect: f32) -> Option<(&str, &sta_content::GuiLayout)> {
-    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 16.0 / 9.0 };
-    layouts.iter()
-        .filter_map(|(name, layout)| {
-            let (w, h) = layout.canvas;
-            (w > 0 && h > 0).then_some((name.as_str(), layout, (w as f32 / h as f32 - aspect).abs()))
-        })
-        .min_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(name, layout, _)| (name, layout))
-}
-
 /// Point the HUD and the music at the local race, when the match is (re)built.
 pub fn apply_race(
     race: Option<Res<LocalRace>>,
@@ -232,17 +223,10 @@ pub fn apply_race(
     {
         candidates.source = source.cloned();
         candidates.mounted = vfs.is_some();
-        candidates.layouts.clear();
-        if let (Some(vfs), Some(cfg)) = (&vfs, source) {
-            for name in gui_names(cfg) {
-                let basename = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-                if vfs.0.read(&format!("misc/{basename}")).is_some()
-                    && let Some(layout) = gui_layout(&vfs.0, &name)
-                {
-                    candidates.layouts.push((name, layout));
-                }
-            }
-        }
+        candidates.layouts = match (&vfs, source) {
+            (Some(vfs), Some(cfg)) => mounted_gui_candidates(&vfs.0, cfg),
+            _ => Vec::new(),
+        };
     }
     if let Some(mut hud) = hud {
         let chosen = closest_gui(&candidates.layouts, hud.aspect);

@@ -43,17 +43,22 @@ fn mount(var: &str) -> Option<sta_vfs::Vfs> {
 #[test]
 fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_established() {
     let roots_mod = std::env::var("STA64_TEST_ROOTS_MOD").ok();
-    let mut installs: Vec<(String, sta_vfs::Vfs, &str, &str, bool)> = Vec::new();
+    let mut installs: Vec<(String, sta_vfs::Vfs, String, String, bool)> = Vec::new();
     for (label, var, _, cfg43, cfg169, expect) in GAMES {
         let Some(vfs) = mount(var) else { continue };
-        installs.push((label.to_owned(), vfs, cfg43, cfg169, expect));
+        installs.push((label.to_owned(), vfs, cfg43.to_owned(), cfg169.to_owned(), expect));
     }
     match (std::env::var("STA64_TEST_ROOTS_INSTALL"), roots_mod.as_deref()) {
-        (Ok(root), Some(m)) => installs.push((format!("roots mod {m}"), sta_vfs::Vfs::mount_install(Path::new(&root), Some(m)).expect("the mod mounts"), "gui_federation4x3.cfg", "gui_federation16x9.cfg", true)),
+        (Ok(root), Some(m)) => {
+            let vfs = sta_vfs::Vfs::mount_install(Path::new(&root), Some(m)).expect("the mod mounts");
+            let sheet = crate::ui::hud::gui_sheet::federation_sheet;
+            let (narrow, wide) = (sheet(&vfs, UVec2::new(800, 600)), sheet(&vfs, UVec2::new(1920, 1080)));
+            installs.push((format!("roots mod {m}"), vfs, narrow, wide, true));
+        }
         _ => eprintln!("SKIP the mod: set STA64_TEST_ROOTS_INSTALL and STA64_TEST_ROOTS_MOD"),
     }
     for (label, vfs, cfg43, cfg169, expect) in installs {
-        for cfg in [cfg43, cfg169] {
+        for cfg in [cfg43.as_str(), cfg169.as_str()] {
             let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
             let mut images = Assets::<Image>::default();
             let mut cache = GuiSprites::default();

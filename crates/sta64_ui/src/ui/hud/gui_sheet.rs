@@ -68,3 +68,111 @@ pub fn gui_names(name: &str) -> Vec<String> {
     names.extend(ASPECTS.map(|suffix| format!("{stem}{suffix}.cfg")));
     names
 }
+
+/// Load the available aspect variants of a race's authored interface.
+pub fn mounted_gui_candidates(
+    vfs: &sta_vfs::Vfs,
+    interface: &str,
+) -> Vec<(String, sta_content::GuiLayout)> {
+    let mut layouts = Vec::new();
+    for name in gui_names(interface) {
+        let basename = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+        if vfs.read(&format!("misc/{basename}")).is_some()
+            && let Some(layout) = gui_layout(vfs, &name)
+        {
+            layouts.push((name, layout));
+        }
+    }
+    layouts
+}
+
+/// Choose the sheet with the closest authored canvas ratio to the presentation target.
+pub fn closest_gui(
+    layouts: &[(String, sta_content::GuiLayout)],
+    aspect: f32,
+) -> Option<(&str, &sta_content::GuiLayout)> {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
+    layouts
+        .iter()
+        .filter_map(|(name, layout)| {
+            let (w, h) = layout.canvas;
+            (w > 0 && h > 0).then_some((
+                name.as_str(),
+                layout,
+                (w as f32 / h as f32 - aspect).abs(),
+            ))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(name, layout, _)| (name, layout))
+}
+
+#[cfg(test)]
+pub(crate) fn federation_sheet(vfs: &sta_vfs::Vfs, size: UVec2) -> String {
+    let (index, _) = sta_content::OdfIndex::build(vfs);
+    let (races, _) = sta_content::Races::load(vfs, &index);
+    let race = races
+        .get_playable("federation")
+        .or_else(|| races.get("federation"))
+        .expect("fixture requires the Federation race");
+    let interface = race
+        .interface
+        .as_deref()
+        .expect("Federation race must declare an interface");
+    let candidates = mounted_gui_candidates(vfs, interface);
+    let (name, _) = closest_gui(&candidates, size.x as f32 / size.y as f32).unwrap_or_else(|| {
+        panic!("no mounted HUD sheet for Federation interface {interface} at {size:?}")
+    });
+    name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn mounted_federation_uses_its_own_sheet_family_at_each_aspect() {
+        let root =
+            std::env::temp_dir().join(format!("sta64_federation_sheet_{}", std::process::id()));
+        let misc = root.join("misc");
+        let odf = root.join("odf/system");
+        fs::create_dir_all(&misc).unwrap();
+        fs::create_dir_all(&odf).unwrap();
+        fs::write(
+            odf.join("races.odf"),
+            "numberOfRaces=1\nrace0=\"federation.odf\"\n",
+        )
+        .unwrap();
+        fs::write(
+            odf.join("federation.odf"),
+            "name=\"federation\"\ninstantActionSlot=1\ninterfaceConfiguration=\"captains.cfg\"\n",
+        )
+        .unwrap();
+        fs::write(
+            misc.join("captains.cfg"),
+            "screenWidth=800\nscreenHeight=600\n",
+        )
+        .unwrap();
+        fs::write(
+            misc.join("captains16x9.cfg"),
+            "screenWidth=1600\nscreenHeight=900\n",
+        )
+        .unwrap();
+        fs::write(
+            misc.join("gui_federation16x9.cfg"),
+            "screenWidth=1600\nscreenHeight=900\n",
+        )
+        .unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        assert_eq!(federation_sheet(&vfs, UVec2::new(800, 600)), "captains.cfg");
+        assert_eq!(
+            federation_sheet(&vfs, UVec2::new(3440, 1440)),
+            "captains16x9.cfg"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
