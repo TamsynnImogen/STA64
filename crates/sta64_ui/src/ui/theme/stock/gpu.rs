@@ -58,8 +58,12 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     for _ in 0..8 {
         app.update();
     }
-    if app.get_sub_app(bevy::render::RenderApp).is_none() {
-        eprintln!("SKIP {label}: no render app");
+    // Pipelined rendering hands the sub-app to its render thread. Its adapter
+    // remains available in the main world after the first update.
+    if !app.world().contains_resource::<bevy::render::renderer::RenderAdapterInfo>()
+        && app.get_sub_app(bevy::render::RenderApp).is_none()
+    {
+        eprintln!("SKIP {label}: no render adapter");
         return;
     }
     if open_dropdown {
@@ -93,6 +97,9 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     let lit = rgba.pixels().filter(|p| p[0] > 20 || p[1] > 20 || p[2] > 20).count();
     eprintln!("{label}: {lit} non-black pixels");
     assert!(lit > 2000, "{label}: the gallery did not visibly render");
+    let backdrop = rgba.get_pixel(0, 0);
+    let detail = rgba.pixels().filter(|p| (0..3).any(|i| p[i].abs_diff(backdrop[i]) > 8)).count();
+    assert!(detail > 2000, "{label}: only {detail} pixels differ from the background");
 }
 
 #[test]
