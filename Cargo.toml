@@ -25,6 +25,7 @@ members = [
     "crates/sta64_shared",
     "crates/sta64_ui",
     "crates/sta_maintenance",
+    "crates/sta64_launcher",
 ]
 # `cargo run` (and bare `cargo build`/`cargo test`) target the game; use
 # `-p <crate>` or `--workspace` for the others.
@@ -96,6 +97,14 @@ sysinfo = { version = "0.39", default-features = false, features = ["system", "d
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_unlit"] }
 base64 = "=0.23.1"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+ico = "0.6"
+pelite = { version = "0.10", default-features = false, features = ["std"] }
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.18"
+tar = "0.4"
+flate2 = "1"
+tempfile = "3"
 
 # Mission Lua is reproducible from one Lua state to the next (#1300): the Lua 5.3 that mlua
 # builds ("vendored" feature) comes from this patched copy. See vendor/lua-src/STA64-PATCH.md.

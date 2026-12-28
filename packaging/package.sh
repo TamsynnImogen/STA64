@@ -62,7 +62,8 @@ case "$os" in
 linux)
     d="$stage/$name"; mkdir -p "$d"
     cp "$(dirname "$bin")/sta64-maintenance" "$d/sta64-maintenance"
-    chmod +x "$d/sta64-maintenance"
+    cp "$(dirname "$bin")/sta64-launcher" "$d/sta64-launcher"
+    chmod +x "$d/sta64-maintenance" "$d/sta64-launcher"
     cp "$bin" "$d/sta64"; chmod +x "$d/sta64"; strip "$d/sta64" 2>/dev/null || true
     cp "$root/packaging/linux/sta64.desktop" "$d/"
     cp "$root/assets/icons/STA64.png" "$d/sta64.png"
@@ -74,6 +75,7 @@ linux)
 windows)
     d="$stage/$name"; mkdir -p "$d"
     cp "$(dirname "$bin")/sta64-maintenance.exe" "$d/sta64-maintenance.exe"
+    cp "$(dirname "$bin")/sta64-launcher.exe" "$d/sta64-launcher.exe"
     cp "$bin" "$d/sta64.exe"
     copy_tester_docs "$d"
     copy_mcp "$d"
@@ -83,6 +85,8 @@ windows)
 macos)
     app="$stage/STA64.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$bin" "$app/Contents/MacOS/sta64"; chmod +x "$app/Contents/MacOS/sta64"
+    cp "$(dirname "$bin")/sta64-launcher" "$app/Contents/MacOS/sta64-launcher"
+    chmod +x "$app/Contents/MacOS/sta64-launcher"
     sed "s/@VERSION@/$ver/g" "$root/packaging/macos/Info.plist" > "$app/Contents/Info.plist"
     iconset="$stage/STA64.iconset"; mkdir -p "$iconset"
     for s in 16 32 128 256 512; do
