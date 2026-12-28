@@ -240,8 +240,8 @@ this gameplay index. [Subsystem index](https://github.com/TamsynnImogen/FleetOps
 
 The `release_mounts` export compares eight unmodified Fleet Operations 3.x
 releases with their entries in the existing asset-version reservation table.
-The five tested installs up to 3.1.5 selected Armada II rules through the
-layout heuristic. The three tested 3.2.x installs selected FO3 from
+The five tested installs up to 3.1.5 now select FO3 from the host release
+and credits titles. Older builds selected Armada II on the same installs. The three tested 3.2.x installs selected FO3 from
 `Data/packages.ini`. A reserved asset target documents the release family;
 the observed profile identifies the rules exercised by STA64. These records
 describe startup, separately from original-engine gameplay. [Detection evidence](https://github.com/TamsynnImogen/STA64/issues/2923)

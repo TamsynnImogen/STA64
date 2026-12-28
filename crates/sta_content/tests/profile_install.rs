@@ -117,3 +117,13 @@ fn other_installs_keep_their_profile_and_the_fake_hash_is_unchanged() {
         assert_eq!(detect(&root, None).profile, Profile::Fo4);
     }
 }
+
+#[test]
+fn early_fleet_operations_releases_use_host_titles() {
+    let Some(paths) = std::env::var_os("STA64_TEST_FO3_EARLY") else { return };
+    for root in std::env::split_paths(&paths) {
+        let d = detect(&root, None);
+        assert_eq!(d.profile, Profile::Fo3);
+        assert!(d.file.unwrap().file_name().unwrap().eq_ignore_ascii_case("FOreadme.txt"));
+    }
+}
