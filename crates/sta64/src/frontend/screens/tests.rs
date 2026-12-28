@@ -156,7 +156,7 @@ fn every_screen_is_reached_by_state_and_replaces_the_last() {
         (Screen::Setup, "Instant action", 2 * 2 + 8 + 11),
         (Screen::MapSelect, "Select map", 2),
         (Screen::MapEditorPicker, "Map editor", 3),
-        (Screen::Settings, "Options", 1),
+        (Screen::Settings, "Options", 1 + usize::from(cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")))),
         (Screen::ModSelect, "Mods", 5 + usize::from(cfg!(target_os = "linux"))),
     ];
     for (s, title, buttons) in want {
@@ -165,6 +165,9 @@ fn every_screen_is_reached_by_state_and_replaces_the_last() {
         assert_eq!(roots(&mut app), [s], "one root, the screen's");
         assert!(has_text(&mut app, title), "{s:?} title");
         assert_eq!(count::<UiButton>(&mut app), buttons, "{s:?} buttons");
+        if s == Screen::Settings && cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
+            assert!(has_text(&mut app, "Display Monitor"));
+        }
     }
     go(&mut app, Screen::Main);
     assert_eq!(roots(&mut app), [Screen::Main]);

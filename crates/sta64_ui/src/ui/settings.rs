@@ -181,6 +181,8 @@ impl Stored {
                 }
                 "campaign_difficulty" => sta_content::Difficulty::from_key(value)
                     .map(|level| s.settings.campaign_difficulty = level).is_some(),
+                "display_monitor" => sta64_shared::engine::display::DisplayPreference::decode(value)
+                    .map(|p| s.settings.display = Some(p)).is_some(),
                 "window_size" => crate::shared::settings::WindowSize::from_key(value)
                     .map(|size| s.settings.window_size = size).is_some(),
                 "hud_layout" => crate::shared::settings::HudFit::from_key(value)
@@ -262,6 +264,7 @@ impl Stored {
         let _ = writeln!(t, "shadows = {}", st.shadows.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "bloom = {}", st.bloom.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "render_scale = {}", st.render_scale.key());
+        if let Some(display) = &st.display { let _ = writeln!(t, "display_monitor = {}", display.encode()); }
         let _ = writeln!(t, "window_size = {}", st.window_size.key());
         let _ = writeln!(t, "hud_layout = {}", st.hud_fit.key());
         let _ = writeln!(t, "cursor_scale = {}", st.cursor_scale);
@@ -619,6 +622,24 @@ mod tests {
 
     /// Team Colors of Fleet Operations 4 and Roots: off without a file and in a file from before it existed; written,
     /// read back, and never touching another game's colours.
+    #[test]
+    fn monitor_preference_round_trips_without_affecting_older_settings() {
+        use sta64_shared::engine::display::{DisplayPreference, Mode, MonitorId};
+        let (mut old, _) = Stored::parse("version = 2\nvsync = false\n");
+        assert!(old.settings.display.is_none() && !old.settings.vsync);
+        let (malformed, warnings) = Stored::parse("display_monitor = {}\nvsync = false\n");
+        assert!(malformed.settings.display.is_none() && !malformed.settings.vsync);
+        assert!(warnings.iter().any(|w| w.contains("display_monitor")));
+        let preference = DisplayPreference {
+            monitor: MonitorId { device: Some("path#A=B".into()), name: "Panel".into(), origin: [-1920, 0], size: [1920, 1080], ordinal: 2 },
+            exclusive: Some(Mode { width: 1280, height: 720, millihertz: 59940 }),
+        };
+        old.settings.display = Some(preference.clone());
+        let (restored, warnings) = Stored::parse(&old.to_text());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(restored.settings.display, Some(preference));
+    }
+
     #[test]
     fn team_colors_default_off_and_round_trip() {
         use crate::render::team_colour_option::hidden;

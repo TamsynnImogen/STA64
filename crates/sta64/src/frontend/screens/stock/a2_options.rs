@@ -300,6 +300,9 @@ fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
         [90.0, 457.0, 330.0, 24.0],
         graphics::value(t, &trf("Renderer: {0}", &[&info.renderer])),
     );
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    at(p, scale, [90.0, 483.0, 330.0, 26.0], crate::ui::display::monitor_button(&compact, &tr("Display Monitor"), 330.0 * scale));
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     at(
         p,
         scale,

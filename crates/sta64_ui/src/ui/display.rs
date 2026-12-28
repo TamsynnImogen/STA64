@@ -1,5 +1,15 @@
 //! Applies the saved display choices to the primary window.
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod desktop;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod platform;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod panel;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use panel::monitor_button;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub(crate) use panel::register as register_panel;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 #[cfg(not(target_os = "android"))]
@@ -22,16 +32,23 @@ struct AppliedDisplay {
     windowed_size: Option<(u32, u32)>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Resource, Default, Deref, DerefMut)]
+struct DisplayOptions(sta64_shared::engine::display::DisplayOptions);
+
 pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        app.init_resource::<DisplayOptions>().init_resource::<desktop::Desktop>().add_systems(PostUpdate,desktop::update.after(apply_display));
         app.init_resource::<AppliedDisplay>()
             .add_systems(PostUpdate, apply_display);
     }
 }
 
 fn apply_display(
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))] backend: Option<Res<bevy::winit::WinitMonitors>>,
     settings: Option<Res<Settings>>,
     mut state: ResMut<AppliedDisplay>,
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
@@ -50,8 +67,12 @@ fn apply_display(
     }
 
     // Android's native window owns its mode and resolution. VSync remains configurable.
+    #[cfg(any(target_os = "linux",target_os = "macos",target_os = "windows"))]
+    let unmanaged = backend.is_none();
+    #[cfg(not(any(target_os = "android",target_os = "linux",target_os = "macos",target_os = "windows")))]
+    let unmanaged = true;
     #[cfg(not(target_os = "android"))]
-    {
+    if unmanaged {
         let mode_changed = old.is_none_or(|previous| previous.fullscreen != values.fullscreen);
         let size_changed = old.is_none_or(|previous| previous.size != values.size);
         if mode_changed {
@@ -108,6 +129,31 @@ mod tests {
     fn size(app: &App, entity: Entity) -> (u32, u32) {
         let window = app.world().get::<Window>(entity).unwrap();
         (window.resolution.physical_width(), window.resolution.physical_height())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn changing_the_window_keeps_the_same_selection_and_commands() {
+        use crate::ui::hud::{HudFeed, Page, model::grid};
+        use sta_sim::{EntityId, WorldSource};
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder()
+            .unit(sta_content::UnitDef::new("probe", "craft")).build().unwrap());
+        let source = sta_sim::fake::ScriptedSource::from_json5(
+            r#"{units:[{id:1,def:"probe",owner:0,hull:100,rails:[{at:0,pos:{x:0,y:0,z:0}}]}]}"#, &content).unwrap();
+        let feed = HudFeed { view: source.view(), selected: vec![EntityId(1)], content: Some(content), ..default() };
+        let view = feed.view.clone();
+        let buttons = grid(&feed, Page::Top);
+        assert!(!buttons.is_empty());
+        let mut app = app();
+        window(&mut app, 1360, 768);
+        app.insert_resource(feed).insert_resource(Settings::default());
+        app.update();
+        app.world_mut().resource_mut::<Settings>().fullscreen = true;
+        app.update();
+        let after = app.world().resource::<HudFeed>();
+        assert!(std::sync::Arc::ptr_eq(&view, &after.view));
+        assert_eq!(after.selected, [EntityId(1)]);
+        assert_eq!(grid(after, Page::Top), buttons);
     }
 
     #[test]

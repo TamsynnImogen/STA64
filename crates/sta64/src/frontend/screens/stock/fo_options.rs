@@ -254,6 +254,9 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         (graphics::GraphicsPart::RenderScale, graphics::render_scale(&compact, s, 255.0 * scale.x)),
     );
 
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    at(p,scale,[288.0,252.0,310.0,28.0],crate::ui::display::monitor_button(&compact, &tr("Display Monitor"), 310.0*scale.x));
+
     // Two checkbox columns matching TGraphicOptionsForm (left x=372, right x=660, y=324/360/396/432).
     #[cfg(not(target_os = "android"))]
     at(

@@ -265,7 +265,7 @@ pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f
         });
 
         #[cfg(not(target_os = "android"))]
-        c.spawn(caption(t, &tr("Windowed resolution; fullscreen uses the current monitor.")));
+        c.spawn(caption(t, &tr("Windowed resolution")));
         if let Some(post_aa) = &info.post_aa {
             c.spawn(caption(t, &trf("{0} post-processing AA overrides MSAA.", &[post_aa])));
         }
@@ -287,6 +287,9 @@ pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f
             ));
         });
         info_row(c, t, GraphicsPart::Renderer, &tr("Renderer"), &info.renderer);
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        c.spawn((GraphicsPart::Monitor,crate::ui::display::monitor_button(t, &tr("Display Monitor"), half)));
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         info_row(c, t, GraphicsPart::Monitor, &tr("Game monitor"), &info.monitor);
 
         c.spawn((
