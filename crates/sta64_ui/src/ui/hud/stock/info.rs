@@ -43,31 +43,19 @@ pub(in crate::ui::hud) fn magazine_caption(feed: &HudFeed, key: &str, fallback: 
 }
 
 fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> {
-    let [now, max] = feed.view.ammunition.stores_for(id)?[slot];
-    if max <= Fixed::ZERO { return None; }
+    use sta64_shared::engine::ammunition_readout::{AmmunitionValue, readout};
+    let pool = feed.view.ammunition.stores_for(id)?[slot];
     let def = feed.def(feed.view.unit(id)?)?;
     let prefix = sta_content::ammunition::PREFIXES[slot];
     let key = def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]);
     let icon = def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0);
-    let value = match def.raw.f32(&format!("{prefix}ValueDisplayMode")) {
-        Some(1.0) => format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32),
-        Some(2.0) if now >= max => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
-        Some(2.0) => {
-            let store = def.ammunition.stores[slot];
-            use sta_content::ammunition::Recharge;
-            let ready = store.recharge == Recharge::Automatic || store.recharge == Recharge::Resupply
-                && feed.view.ammunition.supplied.binary_search(&id).is_ok();
-            if ready && store.rate > Fixed::ZERO {
-                let seconds = (max - now).to_bits() as u64;
-                format!("{}s", seconds.div_ceil(store.rate.to_bits() as u64))
-            } else if store.recharge == Recharge::Resupply {
-                magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply")
-            } else {
-                format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32)
-            }
-        }
-        Some(3.0) => String::new(),
-        _ => format!("{}%", i128::from(now.to_bits()) * 100 / i128::from(max.to_bits())),
+    let mode = def.raw.f32(&format!("{prefix}ValueDisplayMode"));
+    let supplied = feed.view.ammunition.supplied.binary_search(&id).is_ok();
+    let value = match readout(mode, pool, def.ammunition.stores[slot], supplied)? {
+        AmmunitionValue::Text(text) => text,
+        AmmunitionValue::Ready => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
+        AmmunitionValue::Waiting => magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply"),
+        AmmunitionValue::Bar => String::new(),
     };
     if icon { return Some(value); }
     let label = magazine_caption(feed, key, key);
