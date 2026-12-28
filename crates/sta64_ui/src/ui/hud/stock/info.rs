@@ -905,6 +905,11 @@ fn spawn_single(
     identity::spawn(commands, root, layout, theme, origin, single, construction_rig);
     if single.own && let Some(def) = def && def.shield_facings.is_some() {
         super::shield_ring::spawn(commands, root, layout, origin, builder, single.id, def);
+        if let Some(unit) = unit.filter(|_| EntityKind::of_def(def) == EntityKind::Craft)
+            && let Some(mode) = sta64_shared::engine::shield_readout::ShieldValueMode::from_setting(def.raw.f32("directionalShieldValueDisplayMode"))
+        {
+            super::shield_values::spawn(commands, root, layout, origin, builder, theme, unit, mode);
+        }
     }
     if single.own && let Some(values) = feed.view.ammunition.stores_for(single.id) {
         const AREAS: [&str; 3] = ["infoSinglePhotonTorpedoesTextArea", "infoSingleQuantumTorpedoesTextArea", "infoSingleShuttleCraftTextArea"];

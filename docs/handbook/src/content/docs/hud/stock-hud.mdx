@@ -872,3 +872,15 @@ In `ART_CFG.h`, `directionalShieldDisplayMode` 1 drains each segment and
 `directionalShieldPortPosition` and `directionalShieldStarboardPosition`
 to a distinct number from 0 to 3, clockwise from the top. This leaves
 combat directions unchanged.
+
+On a directional-shield craft, `directionalShieldValueDisplayMode = 1`
+shows each active facing’s rounded percentage as a number. Use `2` for
+current/maximum or `0` to hide the numbers. The readout uses that particular
+ship’s live capacities. The ring and its display mode are independent.
+
+Set `infoSingleDirectionalShieldsForwardValueTextArea`, substituting
+`Aft`, `Port` or `Starboard` for the other facings, to place a label in
+the GUI. Missing rectangles use positions within the directional-shield
+graphic. Set `directionalShieldValueColor`, `directionalShieldValueLowColor`
+and `directionalShieldValueCriticalColor` to colour the text at normal,
+half and quarter strength.
