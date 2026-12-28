@@ -4,6 +4,7 @@
 //! resource registration and frame scheduling stay with their adapters.
 
 pub(crate) mod actions;
+pub mod ammunition_readout;
 pub mod audio;
 pub mod display;
 pub mod lifecycle;

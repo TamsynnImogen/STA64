@@ -376,7 +376,7 @@ when the status colour changes.
 
 The ready and waiting states look up `GUI_SD_SPE_READY` and
 `GUI_SD_AMMO_WAITING` in the same order. Their English fallbacks are
-“Ready” and “Resupply”.
+“Ready” and “Resupply”. A percentage rounds to the nearest whole percent. In recharge mode a store at 99.99% capacity displays its ready caption. A store that can recharge shows the remaining whole seconds rounded up, for example `3 s`. A store that cannot currently recharge shows its waiting caption.
 
 ### Tooltips
 
