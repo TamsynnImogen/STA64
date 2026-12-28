@@ -9,3 +9,4 @@ pub mod display;
 pub mod lifecycle;
 pub(crate) mod pace;
 pub mod presentation;
+pub mod shield_readout;
