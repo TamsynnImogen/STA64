@@ -129,6 +129,12 @@ this handbook does not list; ask in the repository's issues if you need it.
 
 ## Selecting a desktop display
 
+For an identifiable Windows target, the picker can show its friendly name and
+driver-preferred dimensions. A macOS panel can supply its native pixel size even
+when the desktop uses different logical dimensions. If a driver omits this detail
+or multiple Windows panels share one desktop output, the picker shows the desktop
+description. [Windows preferred mode](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_preferred_mode) · [Apple display mode flags](https://developer.apple.com/documentation/coregraphics/cgdisplaymode/ioflags)
+
 Open **Graphics → Display Monitor**, choose an output and mode, then press
 **Apply**. Exclusive fullscreen lists the resolutions and refresh rates of
 the selected output on backends that offer mode switching. Windowed mode
