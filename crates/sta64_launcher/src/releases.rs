@@ -203,9 +203,17 @@ fn extract(bytes: Vec<u8>, stage: &Path) -> Result<()> {
 }
 
 pub fn install(release: &Release, root: &Path) -> Result<()> {
+    install_with(release, root, || get(&release.url, LIMIT))
+}
+
+fn install_with(
+    release: &Release,
+    root: &Path,
+    download: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<()> {
     fs::create_dir_all(root)?;
     if managed(root, &release.version).is_none() {
-        let bytes = get(&release.url, LIMIT)?;
+        let bytes = download()?;
         if bytes.len() as u64 != release.size
             || Sha256::digest(&bytes)
                 .iter()
@@ -287,6 +295,29 @@ mod tests {
         }
         assert!(select_installed(root, "1.0.11").is_err());
         assert_eq!(fs::read_to_string(root.join("active")).unwrap(), "1.0.9");
+    }
+
+    #[test]
+    fn interrupted_and_invalid_packages_preserve_the_installed_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("1.0.1")).unwrap();
+        fs::write(binary(&root.join("1.0.1")), b"existing").unwrap();
+        select_installed(root, "1.0.1").unwrap();
+        let bytes = b"damaged archive".to_vec();
+        let release = Release {
+            version: "1.0.2".into(),
+            date: String::new(),
+            size: bytes.len() as u64,
+            url: String::new(),
+            digest: "9c1ffd3f4bf237c91310fe2a7eb26d5be1687bb63948a9cabb960b2eeb6a916b".into(),
+        };
+        assert!(install_with(&release, root, || Err("interrupted".into())).is_err());
+        assert!(install_with(&release, root, || Ok(vec![0; bytes.len()])).is_err());
+        assert!(install_with(&release, root, || Ok(bytes)).is_err());
+        assert_eq!(fs::read_to_string(root.join("active")).unwrap(), "1.0.1");
+        assert_eq!(fs::read(binary(&root.join("1.0.1"))).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
     }
 
     #[test]
