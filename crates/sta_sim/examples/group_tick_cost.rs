@@ -69,6 +69,7 @@ fn main() {
     };
     let mut sim = Sim::from_setup(&setup);
     let mut commands = Vec::new();
+    let mut waiting = Vec::with_capacity(count);
     for group in 0..count.div_ceil(12) {
         let lane = -6200 + group as i32 % 20 * 640;
         let x = -5600 - group as i32 / 20 * 800;
@@ -82,10 +83,11 @@ fn main() {
                     "fx_frigate"
                 })
                 .unwrap();
-            units.push(
-                sim.spawn_def(key, player, at, (Fixed::ONE, Fixed::ZERO))
-                    .unwrap(),
-            );
+            let id = sim
+                .spawn_def(key, player, at, (Fixed::ONE, Fixed::ZERO))
+                .unwrap();
+            units.push(id);
+            waiting.push((id, at));
         }
         commands.push(Command {
             player,
@@ -99,13 +101,26 @@ fn main() {
         });
     }
     let mut elapsed = Vec::with_capacity(ticks);
+    let mut first_move = None;
+    let mut last_move = None;
     for tick in 0..ticks {
         let start = Instant::now();
         sim.step(if tick == 0 { &commands } else { &[] });
         elapsed.push(start.elapsed().as_secs_f64() * 1000.0);
+        // Outside the measured step. A queued order alone does not establish movement.
+        let previous = waiting.len();
+        waiting.retain(|&(id, start)| sim.unit(id).expect("ordered craft").pos == start);
+        if waiting.len() < previous {
+            first_move.get_or_insert(tick + 1);
+            last_move = Some(tick + 1);
+        }
         if tick == 0 && count > 1 {
             assert!(!sim.groups().is_empty());
-            assert!(sim.groups().iter().all(|group| group.mode == MoveMode::Group));
+            assert!(
+                sim.groups()
+                    .iter()
+                    .all(|group| group.mode == MoveMode::Group)
+            );
         }
     }
     let first = elapsed[0];
@@ -118,6 +133,11 @@ fn main() {
         elapsed[(95 * ticks).div_ceil(100) - 1],
         elapsed[ticks - 1],
         sim.digest()
+    );
+    println!(
+        "moved={}/{} first_motion_tick={first_move:?} last_observed_motion_tick={last_move:?}",
+        count - waiting.len(),
+        count
     );
     assert!(
         grids > 0 && searches > 0,
