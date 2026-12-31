@@ -1109,19 +1109,23 @@ fn the_availability_check_does_no_file_io_per_frame() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A saved memory no update took in does not outlive the match it was loaded for.
+/// A saved memory or log no update took in does not outlive the match it was loaded for.
 #[test]
-fn a_saved_fog_memory_not_yet_taken_in_is_cleared_on_leaving_the_match() {
+fn a_saved_fog_memory_or_log_not_yet_taken_in_is_cleared_on_leaving_the_match() {
     let dir = temp_dir("fogclear");
     let data = armed();
     let mut a = app(&dir, true);
     start(&mut a, setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal);
     let grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
     a.world_mut().resource_mut::<FogMemory>().import = Some(grid.export_explored());
+    let mut log = crate::ui::admirals_log::AdmiralsLog::default();
+    log.load(Some(record::tests::log()));
+    a.insert_resource(log);
     a.world_mut().write_message(LeaveMatch);
     settle(&mut a, 6);
     assert_eq!(state(&a), AppState::FrontEnd);
     assert!(a.world().resource::<FogMemory>().import.is_none());
+    assert_eq!(a.world().resource::<crate::ui::admirals_log::AdmiralsLog>().saved(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

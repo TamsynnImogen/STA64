@@ -555,8 +555,7 @@ impl Report {
         let mut strength: BTreeMap<PlayerId, u64> = self.players.keys().map(|&id| (id, 0)).collect();
         for unit in &view.units {
             let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
-            // Planets and moons are no craft.
-            if let Some(def) = db.unit(unit.def).filter(|d| EntityKind::of_def(d) != EntityKind::Resource) {
+            if let Some(def) = db.unit(unit.def).filter(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station)) {
                 let cost: f32 = def.build.cost.iter().take(4).map(|c| c.to_f32().max(0.0)).sum();
                 *strength.entry(unit.owner).or_default() += cost as u64;
             }
@@ -565,22 +564,7 @@ impl Report {
             seat.fleet[group].active += 1;
             seat.classes.entry(unit.def).or_default().active += 1;
             self.name_def(db, unit.def);
-            // A ship the log never saw built stood in the world already. In a loaded match its row says
-            // under whose entry it goes, and how it came.
-            // One whose entry has ended may still be in the world for a moment.
-            if !self.holders.contains_key(&unit.id) {
-                let row = row_of(view, unit.id);
-                if self.ships.get(&EntryId::first(row.map_or(unit.id, |row| row.log_id))).is_some_and(|s| s.end.is_some()) { continue; }
-                match row {
-                    Some(row) => self.join(db, row),
-                    None => {
-                        // The engine counts the built ships from the entries, so one that came with the map or a
-                        // script counts too (read from the executable, static).
-                        self.count_built(unit.owner, unit.def, group, view.tick);
-                        self.track(db, unit, false, view.tick);
-                    }
-                }
-            }
+            self.meet(view, db, unit);
         }
         // A ship that leaves the world without a `Destroyed` was recycled, unless another took its place
         // or it was nobody's (`observe` lets go of those).
@@ -634,6 +618,8 @@ impl Report {
         // Ships that others took the place of. Those that are gone afterwards end neither recycled nor
         // lost: a replacement writes nothing to their entries (read from the hooks, static).
         let mut replaced = self.take_rows(view, db);
+        // The new owners of the ships boarders took in this tick, where that changes lists.
+        let mut taken = BTreeMap::new();
         for event in events {
             let entry = match *event {
                 SimEvent::BuildStarted { builder, what } => {
@@ -656,9 +642,13 @@ impl Report {
                     }
                     let Some(group) = bucket(db, unit.def) else { continue };
                     if !self.players.contains_key(&unit.owner) { continue; }
-                    self.count_built(unit.owner, unit.def, group, view.tick);
-                    self.name_def(db, unit.def);
-                    self.track(db, unit, true, view.tick);
+                    if let Some(ship) = self.holders.get(&id).and_then(|h| self.ships.get_mut(&h.entry)) {
+                        // It has its entry, so it is counted.
+                        ship.built = true;
+                    } else {
+                        self.count_built(unit.owner, unit.def, group, view.tick);
+                        self.track(db, unit, true, view.tick);
+                    }
                     Entry { tick: view.tick, owner: unit.owner, attacker: None, def: unit.def, kind: EntryKind::Build }
                 }
                 SimEvent::Transformed { ref old, ref new, how } => {
@@ -699,6 +689,7 @@ impl Report {
                 SimEvent::Boarded { id, by, ref race } => {
                     if rules.taken_changes_lists && let Some(def) = def_of(before, view, id) {
                         self.taken(db, id, def, by, race, view.tick);
+                        taken.insert(id, by);
                     }
                     continue;
                 }
@@ -716,6 +707,7 @@ impl Report {
                     // A replacement lost in the tick it came is in neither view, only in its row.
                     let Some((owner, def)) = before.unit(id).map(|u| (u.owner, u.def))
                         .or_else(|| row_of(view, id).map(|row| (row.owner, row.definition))) else { continue };
+                    let owner = taken.get(&id).copied().unwrap_or(owner);
                     let listed = self.listed_class(id).unwrap_or(def);
                     let Some(group) = bucket(db, listed) else { continue };
                     let Some(seat) = self.players.get_mut(&owner) else { continue };
@@ -759,6 +751,10 @@ impl Report {
                 _ => continue,
             };
             self.push(db, entry);
+        }
+        // A ship that came without being built, as a script's or a free miner, has its entry from this tick on.
+        for event in events {
+            if let SimEvent::Spawned { id } = *event && let Some(unit) = view.unit(id) { self.meet(view, db, unit); }
         }
         for id in replaced {
             if view.unit(id).is_none() { self.holders.remove(&id); }
@@ -814,6 +810,28 @@ impl Report {
         for race in self.players.values().map(|s| s.race.as_str()).filter(|r| !r.is_empty()) {
             if !self.labels.contains_key(race) {
                 self.labels.insert(race.to_owned(), db.race_log_labels(race).cloned().unwrap_or_default());
+            }
+        }
+    }
+
+    /// Opens the entry of a finished ship the log does not know yet: it stood in the world already, or came without being
+    /// built. The engine counts the built ships from the entries, so it counts too (read from the executable, static). In a
+    /// loaded match its row says under whose entry it goes, and how it came.
+    fn meet(&mut self, view: &WorldView, db: &ContentDb, unit: &UnitView) {
+        let Some(group) = bucket(db, unit.def) else { return };
+        if !self.players.contains_key(&unit.owner) || self.holders.contains_key(&unit.id)
+            || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some_and(|p| p < Fixed::ONE)
+        {
+            return;
+        }
+        let row = row_of(view, unit.id);
+        // One whose entry has ended may still be in the world for a moment.
+        if self.ships.get(&EntryId::first(row.map_or(unit.id, |row| row.log_id))).is_some_and(|s| s.end.is_some()) { return; }
+        match row {
+            Some(row) => self.join(db, row),
+            None => {
+                self.count_built(unit.owner, unit.def, group, view.tick);
+                self.track(db, unit, false, view.tick);
             }
         }
     }

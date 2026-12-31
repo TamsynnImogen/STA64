@@ -270,11 +270,14 @@ fn cache_facts(mut commands: Commands, env: Env<'_>, link: Option<ResMut<SimLink
     commands.insert_resource(MatchFacts { map: env.find_map(&active.setup.map.name, &active.setup.content), controller });
 }
 
-fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>) {
+fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>, log: Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>) {
     commands.remove_resource::<MatchFacts>();
-    // A saved memory no update took in belongs to the match that is over.
+    // A saved memory or log no update took in belongs to the match that is over.
     if let Some(mut f) = fog {
         f.import = None;
+    }
+    if let Some(mut log) = log {
+        log.load(None);
     }
 }
 

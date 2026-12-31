@@ -1396,10 +1396,58 @@ fn the_running_log_takes_in_the_loaded_one() {
     let saved = log.saved().expect("a log runs");
     log.current = Some(Report::new(&view, &db, "Loaded".into(), PlayerId(0), None, None));
     log.load(Some(saved.clone()));
+    // A tick of the world the save replaced is not the loaded log's.
+    let old = |tick| Arc::new(WorldView { tick, ..WorldView::clone(&view) });
+    app.world_mut().resource_mut::<SteppedTicks>().0.push(crate::sim_link::SteppedTick { before: old(900), after: old(901), events: Vec::new() });
+    let log = app.world().resource::<AdmiralsLog>();
     assert_eq!(log.saved(), Some(saved), "a save right after the load has it too");
     for _ in 0..3 { app.update(); }
     let tick = app.world().resource::<SimLink>().real_curr().tick;
     assert!(tick > view.tick);
     let text = app.world().resource::<AdmiralsLog>().current.as_ref().unwrap().text();
     assert!(text.contains(&format!("{} gathered", tick * (tick + 1) / 2)), "{text}");
+}
+
+/// Taken and destroyed in one tick, a ship is its new owner's loss, like the entry that ends.
+#[test]
+fn a_ship_taken_and_destroyed_in_one_tick_is_the_new_owners_loss() {
+    let (db, mut report, before, world) = records();
+    let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+    report.observe(&before, &after, &[SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, killed(3, 1)], &db);
+    report.refresh(&after, &db, false);
+    let lost = |report: &Report, id| report.build_rows(PlayerId(id), SortKey::Built).iter().map(|r| r.lost).sum::<u32>();
+    assert_eq!((lost(&report, 0), lost(&report, 1)), (0, 1));
+    assert_eq!(entries(&report)[1].2, "taken");
+    assert!(matches!(report.ships(PlayerId(1), 0)[1].end, Some((1, ShipEnd::Destroyed(Some(_))))));
+}
+
+/// A ship that comes without being built has its entry at once, and one that is lost before the next sample is listed;
+/// what is still in the world after its end opens no second entry.
+#[test]
+fn a_ship_that_was_never_built_is_listed_in_the_tick_it_comes() {
+    let (db, mut report, before, world) = records();
+    let mut units = before.units.clone();
+    units.push(ship_view(&db, 5, 0));
+    let came = world(1, units);
+    report.observe(&before, &came, &[SimEvent::Spawned { id: EntityId(5) }], &db);
+    assert_eq!(report.ships(PlayerId(0), 0).len(), 4);
+    let lost = WorldView { tick: 2, ..came.clone() };
+    report.observe(&came, &lost, &[killed(5, 2)], &db);
+    report.refresh(&lost, &db, false);
+    assert_eq!(entries(&report).iter().map(|e| e.2).collect::<Vec<_>>(), ["open", "open", "open", "destroyed"]);
+    assert_eq!(report.build_rows(PlayerId(0), SortKey::Built)[0].built, 4);
+}
+
+/// Boarders take a ship and it becomes another class for its new owner in the same tick: the new entry goes on.
+#[test]
+fn a_taken_ship_that_changes_class_goes_on_under_its_new_entry() {
+    let (db, mut report, before, world) = records();
+    let after = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 6, 1), ship_view(&db, 4, 0)]);
+    report.observe(&before, &after, &[
+        SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, SimEvent::Spawned { id: EntityId(6) }, replaced(3, 6),
+    ], &db);
+    report.refresh(&after, &db, false);
+    assert_eq!(entries(&report)[1].2, "taken");
+    let list = report.ships(PlayerId(1), 0);
+    assert_eq!(list.iter().map(|s| (s.origin, s.end.is_some())).collect::<Vec<_>>(), [(LogOrigin::Built, false), (LogOrigin::Taken, false)]);
 }
