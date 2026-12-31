@@ -523,7 +523,8 @@ impl Sim {
         self.ranks.remove(id);
         self.retreat_spots.remove(id);
         self.over_stations.remove(id);
-        self.fleet_ops4.remove(id, self.clock);
+        self.fleet_ops4.remove(id);
+        self.forget_carrier(id);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
         self.confinement.remove(id);
