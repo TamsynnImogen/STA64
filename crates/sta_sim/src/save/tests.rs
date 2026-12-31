@@ -628,13 +628,14 @@ fn a_save_keeps_the_cost_and_computer_sliders_and_a_header_that_disagrees_is_ref
 }
 
 /// A save keeps the campaign difficulty in its header and its snapshot; a header that says another
-/// level than the snapshot is refused; Armada I, which has no difficulty factor on mining, ignores
-/// the field.
+/// level than the snapshot is refused. Armada I has no factor on mining, but one on damage; STA64's own profile has
+/// none and ignores the field.
 #[test]
 fn a_save_keeps_the_campaign_difficulty_and_a_header_that_disagrees_is_refused() {
     use sta_content::Difficulty;
     let map = Arc::new(sta_content::MapDef::empty());
-    for (profile, counts) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta1Classic, false)] {
+    use sta_content::Profile;
+    for (profile, mining, damage) in [(Profile::Fo4, true, true), (Profile::Sta1Classic, false, true), (Profile::Native, false, false)] {
         let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
         let setup = GameSetup {
             seed: 3,
@@ -657,9 +658,10 @@ fn a_save_keeps_the_campaign_difficulty_and_a_header_that_disagrees_is_refused()
         let load = |bytes: &[u8]| load(bytes, Arc::clone(&content), Some(MapSource { hash: 7, map: Arc::clone(&map) }));
         let back = load(&bytes).expect("the save loads");
         assert_eq!(back.header.options.campaign_difficulty, Some(Difficulty::Easy), "{profile:?}");
-        assert_eq!(back.sim.economy.mining_difficulty_rows().is_empty(), !counts, "{profile:?}");
+        assert_eq!(back.sim.economy.mining_difficulty_rows().is_empty(), !mining, "{profile:?}");
+        assert_eq!(back.sim.subsystems.difficulty_rows().is_empty(), !damage, "{profile:?}");
         let lied = forge(&bytes, |h, _| h.options.campaign_difficulty = Some(Difficulty::Hard));
-        if counts {
+        if damage {
             assert!(matches!(load(&lied), Err(SaveError::Invalid(why)) if why.contains("campaign difficulty")), "{profile:?}");
         } else {
             assert!(load(&lied).is_ok(), "{profile:?}: the field is ignored");

@@ -625,6 +625,7 @@ impl Sim {
                     .filter(|t| affected(t) && !self.specials.invincible(Some(db), t, self.clock)) else { break };
                 let Some(def) = db.unit(t.def) else { break };
                 let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng).max(Fixed::ZERO) * dt();
+                let d = self.subsystems.difficulty_scaled(t.owner, t.kind, d);
                 let wanted = if db.unit_features(def).crew_loss_on_hit {
                     let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, holds: Some(crate::system_holds::SystemHolds { specials: &self.specials, shields: &self.nebula_shields, now: self.clock }) };
                     crate::combat::casualty::after_variance(t, def, db, &mut ctx, 0, d, e.crew_loss).1

@@ -421,6 +421,7 @@ pub(crate) fn apply(
                 && !specials.passes_ordnance(target)
                 && !specials.invincible(Some(db), t, tick)
         }) {
+            let damage = ctx.subsystems.difficulty_scaled(t.owner, t.kind, damage);
             let pool = if t.shields.directional {
                 usize::from(facing).min(3)
             } else {
@@ -660,11 +661,14 @@ pub struct Subsystems {
     /// The units that became derelicts since [`Self::take_lost_crews`]. Emptied after the setup, after every order
     /// and at the end of the tick, so it is not saved.
     lost_crews: Vec<EntityId>,
+    /// The campaign level's factor on the damage each human seat's units take ([`super::difficulty`]). Here because
+    /// every way damage reaches a unit already has this table.
+    pub(super) difficulty: super::difficulty::Rows,
 }
 
 impl Subsystems {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.a1_remainders.is_empty()
+        self.rows.is_empty() && self.a1_remainders.is_empty() && self.difficulty.is_empty()
     }
 
     pub fn get(&self, id: EntityId) -> Option<SubsystemRow> {
@@ -737,6 +741,7 @@ impl Subsystems {
             rows,
             a1_remainders: _, // `a1_remainder_rows`
             lost_crews: _,    // empty between ticks
+            difficulty: _,    // `difficulty_rows`
         } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
@@ -747,7 +752,7 @@ impl Subsystems {
         // is set only while its system has damage left to mend.
         let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
         let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default(), lost_crews: Vec::new() })
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, ..Self::default() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
@@ -785,6 +790,7 @@ impl Subsystems {
                 h.fixed(*amount);
             }
         }
+        self.hash_difficulty(h);
     }
 }
 

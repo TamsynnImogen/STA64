@@ -1088,6 +1088,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(match_switches).expect("snapshot serialises"));
         // Appended in the development format: the death shockwaves and the units' last attackers.
         out.extend(postcard::to_allocvec(&death_rings.rec()).expect("snapshot serialises"));
+        // Appended in the development format: the campaign level's factors on damage (`combat::difficulty`).
+        out.extend(postcard::to_allocvec(subsystems.difficulty_rows()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2006,6 +2008,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the campaign level's factors on damage (`combat::difficulty`).
+        let (damage_difficulty, rest): (crate::combat::difficulty::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2319,6 +2327,7 @@ impl Sim {
         let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
         subsystems.restore_a1_remainders(a1_remainders, &units, content.as_deref())
             .ok_or_else(|| corrupt("Armada I fractional damage rows"))?;
+        subsystems.restore_difficulty(damage_difficulty, content.as_deref()).ok_or_else(|| corrupt("campaign damage factors"))?;
         if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
             return Err(SnapshotError::Corrupt("subsystem entity is not a craft or station".into()));
         }

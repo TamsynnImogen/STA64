@@ -105,6 +105,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the escorts through a gate before their ward or carrier
     0, 0, // the match options that are off
     0, 0, // the death shockwaves and the units' last attackers
+    0, // the campaign level's factors on damage
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
