@@ -305,7 +305,7 @@ mod tests {
         assert!(sim.unit(id).unwrap().speed > Fixed::ZERO, "plain move is at impulse");
         assert!(sim.view().warp_rows.is_empty(), "plain move has no warp phase");
         sim.step(&[Command { player: PlayerId(0), seq: 1,
-            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false }),
+            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false, mode: None }),
         }]);
         assert!(sim.view().warp_rows.is_empty(), "accelerating at impulse before warp entry");
         let mut seen = Vec::new();

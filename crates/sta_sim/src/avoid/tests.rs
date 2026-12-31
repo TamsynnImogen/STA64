@@ -662,7 +662,7 @@ fn warp_to(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
     sim.step(&[Command {
         player: PlayerId(1),
         seq: 0,
-        kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false }),
+        kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false, mode: None }),
     }]);
 }
 

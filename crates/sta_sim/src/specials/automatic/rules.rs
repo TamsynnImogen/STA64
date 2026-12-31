@@ -15,6 +15,19 @@ pub(super) fn scores_damage_specials(profile: Profile) -> bool {
     }
 }
 
+/// A special at an enemy scores only with the enemy within its `range`, centre to centre, though the shot itself reaches
+/// from surface to surface. A launcher with a score of its own does not ask.
+pub(super) fn enemy_special_asks_centre_reach(profile: Profile) -> bool {
+    match profile {
+        // The computer's choice does not run here.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// How the choice scores switching a point defence laser on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PointDefenceScore {

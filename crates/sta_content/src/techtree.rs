@@ -702,16 +702,14 @@ impl TechTree {
         self.availability_with_fleet_cap(db, odf, state, ai, true)
     }
 
-    /// The AI's runtime build gate. Armada II AIPs can skip the technology check
-    /// when choosing their requested units (read from the executable, static).
-    /// The caller still enforces the producer's build list and the order's cost.
-    pub fn allows_ai_build(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, plan_race: Option<&str>) -> bool {
-        self.availability_for_builder(db, odf, builder, state, true).is_available()
-            || plan_race.is_some_and(|race| {
-                let name = stem(odf);
-                !name.starts_with("edit_") && db.instant_action_skips_tech(race, &name)
-                    && self.capacity_available_for(db, &name, state, true)
-            })
+    /// The AI's runtime build gate. `skips_tech`: the plan the computer player works by at this moment
+    /// skips the technology check for the units it asks for (read from the executable, static). The
+    /// caller still enforces the producer's build list and the order's cost.
+    pub fn allows_ai_build(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, skips_tech: bool) -> bool {
+        self.availability_for_builder(db, odf, builder, state, true).is_available() || skips_tech && {
+            let name = stem(odf);
+            !name.starts_with("edit_") && self.capacity_available_for(db, &name, state, true)
+        }
     }
 
     /// The replacement tech test, with capacity handled separately against

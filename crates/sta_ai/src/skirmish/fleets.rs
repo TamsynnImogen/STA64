@@ -16,9 +16,14 @@
 //! attack goals an attack fleet, defend and resource goals a defend fleet, explore goals an
 //! explore fleet. The fleet's destination is the goal's cell centre at a height drawn between a
 //! quarter and three quarters of the map's height (one draw from the controller's stream), kept
-//! on the map. An escort goal makes no fleet: its ships leave their fleets and guard the escorted
-//! craft. The ships carry the goal's kind until the scheduler next releases them (the distress
-//! answer reads it).
+//! on the map. An escort goal makes no fleet: its ships leave their fleets and fly to where the
+//! escorted craft is each time the goal is carried out. The ships carry the goal's kind until the
+//! scheduler next releases them (the distress answer reads it).
+//!
+//! Every fleet flies in formation: siege fleets in the engine's formation 1, the others in 2 (the content's
+//! formation file of that number; without one, 2 is the built-in X and 1 the ships' own). The engines also form
+//! some fleets up where they stand, on arrival or when a ship joins an idle strike force; STA64 has no order for
+//! that and gives none.
 //!
 //! # The fleets, every AI step
 //!
@@ -76,7 +81,8 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Controller as UnitController, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 use sta_sim::SimEvent;
-use sta_sim::command::{Command, Order};
+use sta_sim::attrs::RepairJob;
+use sta_sim::command::{AlertState, Command, MoveMode, Order};
 use sta_sim::view::{Relation, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
 
@@ -193,6 +199,14 @@ pub enum FleetKind {
 }
 
 impl FleetKind {
+    /// The engine's number of the formation the fleet flies in (read from the executable, static).
+    fn formation(self) -> i32 {
+        match self {
+            FleetKind::Siege => 1,
+            FleetKind::Attack | FleetKind::Defend | FleetKind::Explore => 2,
+        }
+    }
+
     /// The fleet a carried-out goal of `kind` makes; none for escort goals.
     pub fn for_goal(kind: GoalKind) -> Option<FleetKind> {
         match kind {
@@ -468,14 +482,18 @@ impl Step<'_> {
         self.acts.push(Act { units: kept, order, key });
     }
 
-    /// The fleet's ships go to `to`, at warp where far (`warp`), else by an ordinary move.
+    /// The fleet's ships go to `to` in the formation of its kind, at warp where far (`warp`), else by an ordinary
+    /// move.
     fn send(&mut self, fleet: &Fleet, to: Vec3, warp: bool) {
         let units = fleet.ships.clone();
+        if units.len() > 1 && let Some(kind) = sta_sim::group::engine_formation_kind(self.db, fleet.kind.formation()) {
+            self.act(units.clone(), Order::Formation { units: units.clone(), kind }, None);
+        }
         let key = Some(OrderKey::Move(to.x.to_bits(), to.z.to_bits()));
         let order = if warp {
-            Order::MoveWarp { units: units.clone(), to, queue: false }
+            Order::MoveWarp { units: units.clone(), to, queue: false, mode: Some(MoveMode::Formation) }
         } else {
-            Order::move_to(units.clone(), to, false)
+            Order::Move { units: units.clone(), to, queue: false, mode: Some(MoveMode::Formation) }
         };
         self.act(units, order, key);
     }
@@ -720,6 +738,8 @@ fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], vi
     let units: Vec<EntityId> = defenders.iter().copied().filter(|&d| {
         s.view.unit(d).is_some_and(|u| {
             !u.flags.contains(UnitFlags::DYING)
+                // One repairing another craft stays at it.
+                && !s.view.attrs.order_rows.iter().any(|r| r.unit == d && r.repair == RepairJob::RepairingOther)
                 // Movement autonomy off keeps a craft out (the engines' test).
                 && u.autonomy.is_none_or(|[movement, _]| movement != 0)
         })
@@ -767,12 +787,14 @@ fn explore_fleet(fleet: &mut Fleet, s: &mut Step) {
 fn with_units(order: Order, units: Vec<EntityId>) -> Order {
     match order {
         Order::Move { to, queue, mode, .. } => Order::Move { units, to, queue, mode },
-        Order::MoveWarp { to, queue, .. } => Order::MoveWarp { units, to, queue },
+        Order::MoveWarp { to, queue, mode, .. } => Order::MoveWarp { units, to, queue, mode },
+        Order::Formation { kind, .. } => Order::Formation { units, kind },
         Order::Attack { target, .. } => Order::Attack { units, target },
         Order::AttackAny { .. } => Order::AttackAny { units },
         Order::Scout { .. } => Order::Scout { units },
         Order::SearchAndDestroy { .. } => Order::SearchAndDestroy { units },
-        Order::Guard { ward, .. } => Order::Guard { units, ward },
+        Order::Cloak { on, .. } => Order::Cloak { units, on },
+        Order::Alert { level, .. } => Order::Alert { units, level },
         other => other,
     }
 }
@@ -899,8 +921,8 @@ fn take_out_next(fleet: &mut Fleet, ships: &[EntityId], s: &mut Step) {
 /// Send a spotter toward `target` when the team does not see the ground under its middle (read from the
 /// executable, static), which artillery fires at; a large target can be seen before that: the first live ship of the
 /// fleet's scouts, then its non-combat, combat, fleet-defence and artillery ships, to the point
-/// its sensor range less [`SIEGE_SPOTTING_BUFFER`] short of the target. The engines also cloak a
-/// spotter that can; STA64 does not (interim).
+/// its sensor range less [`SIEGE_SPOTTING_BUFFER`] short of the target. A spotter that can cloaks for it and goes to
+/// green alert.
 fn spot(fleet: &mut Fleet, target: EntityId, s: &mut Step) {
     if s.pos(target).is_some_and(|at| s.view.spot_in_sight(s.seat, at)) {
         return;
@@ -914,6 +936,10 @@ fn spot(fleet: &mut Fleet, target: EntityId, s: &mut Step) {
     let range = s.def(ship).map_or(Fixed::ZERO, |d| d.sensor) - Fixed::from_int(SIEGE_SPOTTING_BUFFER);
     let to = toward(at, from, range);
     fleet.spotter = Some((ship, target));
+    if s.def(ship).is_some_and(|d| sta_sim::specials::cloak_def(s.db, d).is_some()) {
+        s.act(vec![ship], Order::Cloak { units: vec![ship], on: true }, None);
+        s.act(vec![ship], Order::Alert { units: vec![ship], level: AlertState::Green }, None);
+    }
     s.act(vec![ship], Order::move_to(vec![ship], to, false), Some(OrderKey::Move(to.x.to_bits(), to.z.to_bits())));
 }
 
@@ -1040,7 +1066,7 @@ impl SkirmishController {
         if let Some(to) = follow {
             let units = vec![id];
             let key = Some(OrderKey::Move(to.x.to_bits(), to.z.to_bits()));
-            self.issue(view.tick, out, units.clone(), Order::MoveWarp { units, to, queue: false }, key, None);
+            self.issue(view.tick, out, units.clone(), Order::MoveWarp { units, to, queue: false, mode: None }, key, None);
         }
     }
 
@@ -1080,12 +1106,11 @@ impl SkirmishController {
                     for &ship in &e.ships {
                         fleets.leave(ship);
                     }
-                    // The engines give each ship a plain go-to on the escorted craft; STA64's guard
-                    // order follows and defends it (interim).
-                    if let Some(ward) = e.escorted.filter(|&w| s.live(w)) {
-                        let units: Vec<EntityId> =
-                            e.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&OrderKey::Escort(ward))).collect();
-                        s.act(units.clone(), Order::Guard { units, ward }, Some(OrderKey::Escort(ward)));
+                    // A plain go-to on the escorted craft, not a guard order (read from the executable, static).
+                    if let Some(to) = e.escorted.filter(|&w| s.live(w)).and_then(|w| s.pos(w)) {
+                        let key = OrderKey::Move(to.x.to_bits(), to.z.to_bits());
+                        let units: Vec<EntityId> = e.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&key)).collect();
+                        s.act(units.clone(), Order::move_to(units, to, false), Some(key));
                     }
                     continue;
                 };

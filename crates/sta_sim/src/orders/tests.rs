@@ -404,7 +404,7 @@ fn a_warp_move_warps_on_a_long_leg_a_plain_move_does_not() {
         let (mut sim, db) = game(Profile::Sta2Classic);
         let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
         let o = if warp {
-            Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false }
+            Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None }
         } else {
             Order::Move { units: vec![s], to: v(0, 6000), queue: false, mode: None }
         };
@@ -429,7 +429,7 @@ fn a_warp_move_drops_out_before_turning_and_reenters_once_when_aligned() {
 
     let (mut sim, db) = game_ramped();
     let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
-    let move_warp = |seq, to| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue: false });
+    let move_warp = |seq, to| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue: false, mode: None });
     run(&mut sim, vec![move_warp(0, v(0, 5000))], 4 * HZ);
     assert_eq!(sim.approach_warp.phase(ship), Some(IN_WARP));
     let impulse = sim.unit(ship).unwrap().stats.max_speed;
@@ -484,7 +484,7 @@ fn a_warp_move_brakes_when_avoidance_plans_a_turn() {
     let (mut sim, db) = game_ramped();
     let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let goal = v(0, 6000);
-    let start = order(1, 0, Order::MoveWarp { units: vec![ship], to: goal, queue: false });
+    let start = order(1, 0, Order::MoveWarp { units: vec![ship], to: goal, queue: false, mode: None });
     run(&mut sim, vec![start], 4 * HZ);
     assert_eq!(sim.approach_warp.phase(ship), Some(IN_WARP));
 
@@ -704,7 +704,7 @@ fn legs(sim: &Sim, id: EntityId) -> Vec<Vec3> {
 fn a_queued_warp_move_keeps_the_earlier_legs_and_appends() {
     let (mut sim, db) = game(Profile::Sta2Classic);
     let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
-    let warp = |seq, to, queue| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue });
+    let warp = |seq, to, queue| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue, mode: None });
     let (a, b, c) = (v(0, 5000), v(3000, 5000), v(3000, 0));
 
     // An idle craft starts for a queued leg at once.
@@ -757,7 +757,7 @@ fn a_queued_warp_move_behind_a_plain_move_keeps_that_move() {
     let (a, b) = (v(0, 5000), v(3000, 5000));
     run(&mut sim, vec![order(1, 0, Order::Move { units: vec![ship], to: a, queue: false, mode: None })], HZ);
     assert!(!sim.scripted.is_warp(ship));
-    sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: b, queue: true })]);
+    sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: b, queue: true, mode: None })]);
     assert_eq!(legs(&sim, ship), [a, b]);
     assert!(sim.scripted.is_warp(ship));
 }
@@ -774,7 +774,7 @@ fn a_replay_with_queued_warp_moves_is_stable() {
     let mut recorder = Recorder::with_interval(&setup, 1);
     recorder.step(&[edit(0, Edit::Spawn { odf: db.key("st_seer").unwrap(), player: PlayerId(1), pos: v(0, 0), heading: AHEAD })]);
     let ship = recorder.sim().units.iter().next().unwrap().id;
-    let warp = |seq, to, queue| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue });
+    let warp = |seq, to, queue| order(1, seq, Order::MoveWarp { units: vec![ship], to, queue, mode: None });
     let (a, b, c) = (v(0, 5000), v(3000, 5000), v(3000, 0));
     recorder.step(&[warp(0, a, false)]);
     for (i, to) in [b, c].into_iter().enumerate() {
@@ -805,7 +805,7 @@ fn a_queued_warp_move_restarts_the_stuck_order_watch() {
     let first = born(&sim).expect("a moving craft is watched");
     let ordered_at = sim.tick;
     assert!(first < ordered_at);
-    sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: v(3000, 5000), queue: true })]);
+    sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: v(3000, 5000), queue: true, mode: None })]);
     assert!(born(&sim).is_none_or(|b| b >= ordered_at), "the row of the leg before is gone: {:?}", born(&sim));
 }
 
@@ -842,7 +842,7 @@ fn armada_one_stand_down_holds_a_red_alert_ship_until_a_new_order() {
     assert_eq!(restored.scripted.job(ship), Some(&Job::StandDown));
 
     let mut queued = restored.clone();
-    run(&mut queued, vec![order(1, 4, Order::MoveWarp { units, to: v(0, 1500), queue: true })], 1);
+    run(&mut queued, vec![order(1, 4, Order::MoveWarp { units, to: v(0, 1500), queue: true, mode: None })], 1);
     assert_eq!(queued.scripted.job(ship), Some(&Job::Warp));
 
     let events = run(&mut restored, vec![attack], 3 * HZ);

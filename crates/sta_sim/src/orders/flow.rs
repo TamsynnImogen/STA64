@@ -13,8 +13,7 @@
 //!   attack order on it, any other special an attack order without a target (taken by a craft
 //!   with the COMBAT type bit and a regular weapon). With the key
 //!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order.
-//!   A computer player fires its specials without an order; STA64 gives its targeted ones the
-//!   follow-up all the same.
+//!   A special a craft fires by its own choice is no order: it leaves the craft's orders as they are.
 //!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
 //!   ram is the craft's own run at its target, which any later order ends in STA64.
 //!

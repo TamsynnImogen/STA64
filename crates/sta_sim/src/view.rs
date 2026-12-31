@@ -667,6 +667,17 @@ impl WorldView {
         self.attrs.special_forces.binary_search(&id).is_ok()
     }
 
+    /// Whether the craft has something to do: it is under way, attacks, repairs or is repaired, or colonises a planet.
+    pub fn is_busy(&self, id: EntityId) -> bool {
+        let attrs = &self.attrs;
+        attrs.under_way.binary_search(&id).is_ok()
+            || attrs.order_rows.binary_search_by_key(&id, |row| row.unit).is_ok_and(|i| {
+                let row = &attrs.order_rows[i];
+                row.attack.is_some() || row.repair != crate::attrs::RepairJob::None
+            })
+            || self.mission_cargo.colony_ship(id).is_some()
+    }
+
     /// Whether the craft is currently queued for or undergoing yard repair (derived from `attrs.order_rows`).
     pub fn is_getting_repaired(&self, id: EntityId) -> bool {
         self.attrs

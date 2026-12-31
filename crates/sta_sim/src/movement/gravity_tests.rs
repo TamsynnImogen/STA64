@@ -110,6 +110,7 @@ fn move_warp(sim: &mut Sim, craft: EntityId, to: Vec3) {
                 units: vec![craft],
                 to,
                 queue: false,
+                mode: None,
             }),
         }],
     );

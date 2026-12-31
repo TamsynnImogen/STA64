@@ -298,7 +298,7 @@ pub(crate) fn ground_order(g: &Ground, to: Vec3, out: &mut OrderOut) {
         }
     }
     let mode = group_move_mode(content, units.len(), mode_flip);
-    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
+    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift, mode: None } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
     out.queue.0.push(CommandKind::Order(order));
     out.issued.push(OrderIssued { units, kind: OrderKind::Move, to: Some(to) });
 }
@@ -805,7 +805,7 @@ mod tests {
         let (mut app, [a, ..]) = radar_app();
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, -3000.0), SEC, true, &[]);
         let to = SimVec3::from_f32([2000.0, 0.0, -3000.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: false, mode: None })]);
         assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a]));
         assert_eq!(app.world().resource::<OrderTargets>().0.get(&a), Some(&to));
     }
@@ -821,7 +821,7 @@ mod tests {
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::AltRight]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: false, mode: None })]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true, mode: None })]);
         assert_eq!((msgs.len(), msgs[0].kind), (1, OrderKind::Move));
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft, KeyCode::AltLeft]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: true, mode: None })]);
@@ -884,7 +884,7 @@ mod tests {
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
-            let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
+            let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false, mode: None } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp speed {speed:?}");
         }
     }
@@ -937,7 +937,7 @@ mod tests {
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
-            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to: plain, queue: false, mode: None } };
+            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false, mode: None } } else { Order::Move { units: vec![a], to: plain, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "minimap: content {content:?} mission {mission} match option off {match_off}");
             // The main view's Alt click on open ground.
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
@@ -973,7 +973,7 @@ mod tests {
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true } } else { Order::Move { units: vec![a], to: plain, queue: true, mode: None } };
+            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true, mode: None } } else { Order::Move { units: vec![a], to: plain, queue: true, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp on: {warp_on}");
         }
     }
@@ -1077,13 +1077,13 @@ mod tests {
         app.insert_resource(Selection(vec![a, b]));
         let to = SimVec3::from_f32([1000.0, 0.0, 1000.0]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false, mode: None })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
         let plain = SimVec3::from_f32([1000.0, middle(&app), 1000.0]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to: plain, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true, mode: None })]);
     }
 
     /// End to end on the fake sim with authored formation files: the one order of a selection forms a group, and the

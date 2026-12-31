@@ -213,16 +213,19 @@ pub struct Sim {
     /// Seats from the game setup, ascending id; in the digest.
     players: Vec<(PlayerId, TeamId)>,
     /// The seats whose setup said `Control::Ai` or `Control::RemoteAi`,
-    /// ascending (SIM-09: the tech gate applies an AI plan's skipped technology
-    /// check and a cap file's AI exemption to them; passive economy and start helpers read it too).
+    /// ascending (SIM-09: the tech gate applies a cap file's AI exemption to them; passive economy and start helpers read it too).
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
-    /// The computer seats (AI or idle) whose current AI plan lets the Fleet Operations 4.0
-    /// replacement admission skip its tech test, ascending: each seat's computer player reports it
-    /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
+    /// The computer seats (AI or idle) whose current AI plan skips the tech test for their builds and, in
+    /// Fleet Operations 4.0, for replacements, ascending: each seat's computer player reports it
+    /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`tech`, `replacement`). Saved; in the
     /// digest once any exists.
     plan_skips_tech: Vec<PlayerId>,
+    /// The level of each computer seat, ascending ([`ai_handicap::levels_of`]): the chance its craft cloak by
+    /// (`specials::computer_cloak`). Saved. Fixed by the setup, which every peer and replay shares, so leaving it
+    /// out of the digest hides no desync.
+    ai_levels: ai_handicap::Levels,
     /// The base site each computer player last worked at (`warpIn`), as its planner reports it
     /// ([`command::CommandKind::BaseSite`]). Saved; in the digest once any exists.
     base_sites: base_sites::BaseSites,
@@ -418,6 +421,7 @@ impl Sim {
             factions: &self.appearance_factions,
             victory: &self.victory,
             ai_seats: &self.ai_seats,
+            plan_skips_tech: &self.plan_skips_tech,
         }
     }
 
@@ -432,6 +436,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             plan_skips_tech: Vec::new(),
+            ai_levels: Vec::new(),
             base_sites: Default::default(),
             script_order: false,
             mine_cast: false,
@@ -594,6 +599,7 @@ impl Sim {
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
+            self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
         }
@@ -653,7 +659,7 @@ impl Sim {
                 return self.ai_seats.contains(&c.player) && self.economy.set_resource_plan(c.player, *plan);
             }
             CommandKind::PlanSkipsTech(skips) => {
-                // Only a computer player's plan bypasses the replacement tech test (`replacement`):
+                // Only a computer player's plan bypasses the tech test (`tech`, `replacement`):
                 // a skirmish AI seat or a seat no human drives (a scripted mission's own computer
                 // seats are idle seats here). A human seat is refused.
                 return self.setup_computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
@@ -663,6 +669,8 @@ impl Sim {
             CommandKind::MapPass => return self.report_map_pass(c.player),
             // Only a computer player keeps craft from its planner (`switches`).
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
+            // Only a computer player blows its own craft up like this (`spawn`).
+            CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -1199,6 +1207,7 @@ impl Sim {
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            self.step_computer_cloaks(&db, &cloak_enhanced);
             self.decloak_attackers(&db, &cloak_enhanced);
             self.time_recloaks(&db);
             let unresearched = self.unresearched_cloaks(&db);
@@ -1371,6 +1380,7 @@ impl Sim {
                 factions: &self.appearance_factions,
                 victory: &self.victory,
                 ai_seats: &self.ai_seats,
+                plan_skips_tech: &self.plan_skips_tech,
             };
             let combat_band = self.combat_band();
             let completed = self.production.step(
@@ -1608,7 +1618,7 @@ impl Sim {
         }).unwrap_or_default();
         let effect_bar_rows = self.content.as_deref().map(|db| self.specials.effect_bar_rows(db, self.clock)).unwrap_or_default();
         let ai_retreating = self.flying_to_retreat_spots();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, launching_yards: self.repairs.launching_yards(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, launching_yards: self.repairs.launching_yards(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
         if let Some(db) = self.content.as_deref() {
             view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
         }

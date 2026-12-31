@@ -22,7 +22,7 @@ impl Trace {
             let (Order::Move {
                 units, queue, to, ..
             }
-            | Order::MoveWarp { units, queue, to }) = order
+            | Order::MoveWarp { units, queue, to, .. }) = order
             else {
                 continue;
             };

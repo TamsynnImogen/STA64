@@ -11,8 +11,9 @@
 //!   `MAP_EDGE_BUFFER` on every side, at a height in the middle half of the map's, and must not
 //!   lie inside a blocked part of the pathing grid (up to [`POINT_TRIES`] draws; the last stands).
 //!   Other scouts keep the unexplored-ground search (`orders` module docs).
-//! - **Flight.** A scout that is not at red alert, was hit by an enemy within the last second and
-//!   is not already fleeing flies to its flee point once; reaching it (or stalling, or a new point)
+//! - **Flight.** A scout that is not at red alert, was hit by an enemy within the last second or has
+//!   an armed enemy near that it could fight (within the larger of its `rangeScan` and its weapon
+//!   range, stations too) and is not already fleeing flies to its flee point once; reaching it (or stalling, or a new point)
 //!   ends the flight. The flee point is next to the nearest own shipyard or starbase that is not
 //!   derelict (on the line from it to the scout, [`YARD_CLEARANCE`] times both class radii from its
 //!   centre), or the scout's own position without one. A computer player's scout takes the first
@@ -22,6 +23,9 @@
 //!   such), and the search answers a distance of one, which also leaves the
 //!   least-threatened explored cell (its third candidate) no chance once such a nebula exists.
 //!   The nebula's position is its drawn centre (a mission may move it).
+//! - **Nebulae.** A person's scout leaves out every point in a nebula that does damage or switches
+//!   shields off, near its start and over the whole map; a computer player's does not look
+//!   ([`ScoutCaution`]).
 //!
 //! No computer player sets an alert, so its craft (red by default) do not flee unless a script
 //! or a class's `defaultGreenAlert` set another level.
@@ -29,7 +33,9 @@
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
+use super::rules::ScoutCaution;
 use crate::Sim;
+use crate::combat::targeting;
 use crate::command::{AlertState, ScoutPlan};
 use crate::world::{EntityKind, Fnv};
 
@@ -41,7 +47,7 @@ pub(super) const ARRIVAL: Fixed = Fixed::from_int(100);
 const STALL_SECONDS: u64 = 6;
 /// Random map points tried before the last one stands (an engine constant; read from the
 /// executable, static).
-const POINT_TRIES: usize = 100;
+pub(super) const POINT_TRIES: usize = 100;
 /// The flee point's distance from the yard's centre, in the two class radii summed (an engine
 /// constant, 1.2; read from the executable, static).
 const YARD_CLEARANCE: Fixed = Fixed::from_bits(5_153_960_755);
@@ -181,11 +187,35 @@ impl Sim {
         point
     }
 
-    /// Whether `id` (at `owner`'s orders) starts to flee this step, and where to.
-    pub(super) fn scout_flight(&self, id: EntityId, pos: Vec3, owner: PlayerId, watch: ScoutWatch) -> Option<Vec3> {
+    /// Whether `id` (at `owner`'s orders) starts to flee this step, and where to. `seen`: the units its owner sees,
+    /// `None` without seats.
+    pub(super) fn scout_flight(&self, id: EntityId, pos: Vec3, owner: PlayerId, watch: ScoutWatch, seen: Option<&[EntityId]>) -> Option<Vec3> {
+        if !self.a2_scouting() || watch.fleeing || self.alert_of(id) == AlertState::Red {
+            return None;
+        }
         let hit = self.alerts.since_hit(id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
-        (self.a2_scouting() && !watch.fleeing && hit && self.alert_of(id) != AlertState::Red)
-            .then(|| self.scout_flee_point(id, pos, owner))
+        (hit || self.armed_enemy_near(id, seen)).then(|| self.scout_flee_point(id, pos, owner))
+    }
+
+    /// Whether an enemy with a regular weapon that `id` sees and may fight is within the larger of its `rangeScan` and
+    /// its weapon range, centre to centre, where the game's scouts mind one.
+    fn armed_enemy_near(&self, id: EntityId, seen: Option<&[EntityId]>) -> bool {
+        let Some((db, u)) = self.content.as_deref().zip(self.units.get(id)) else { return false };
+        let Some(def) = db.unit(u.def).filter(|_| ScoutCaution::of(db.profile()).flees_an_armed_enemy) else { return false };
+        let reach = def.sensor.max(crate::movement::approach::attack_range(db, def).unwrap_or(Fixed::ZERO));
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        self.units.iter().any(|t| {
+            distance_squared(u.pos, t.pos) <= square(reach)
+                && db.unit(t.def).is_some_and(|def| crate::combat::weapons::armed(db, def))
+                && targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+                && !self.nebula_hides(db, u, t)
+        })
+    }
+
+    /// Whether `owner`'s scouts leave a point in a harmful nebula out ([`ScoutCaution`]).
+    pub(super) fn scouts_mind_nebulae(&self, owner: PlayerId) -> bool {
+        self.content.as_deref().is_some_and(|db| ScoutCaution::of(db.profile()).persons_avoid_harmful_nebulae) && !self.a2_computer_seat(owner)
     }
 
     fn scout_flee_point(&self, id: EntityId, pos: Vec3, owner: PlayerId) -> Vec3 {

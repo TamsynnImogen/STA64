@@ -1168,7 +1168,7 @@ impl Sim {
                 flights.push((new, at));
             } else if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
-                self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
+                self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false, mode: None });
             } else if let Some(carried) = &carried {
                 self.carry_orders(source.owner, new, carried);
             } else if let Some((attack, course)) = &native_carry && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
