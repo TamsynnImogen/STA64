@@ -1,4 +1,4 @@
-# PR #0: Restore Armada I button artwork with the default material
+# PR #2939: Restore Armada I button artwork with the default material
 
 Evidence grade: read from the executable, static.
 
