@@ -50,7 +50,7 @@ pub struct ContentDb {
     /// What may be built given what is owned (CON-06); `None` allows
     /// everything, as the fakes do.
     tech: Option<Arc<TechTree>>,
-    instant_action: Arc<BTreeMap<String, crate::aip::InstantActionPlan>>,
+    instant_action: Arc<BTreeMap<String, crate::Aip>>,
     /// The Armada II family's base plan, laid under every plan file by the computer player
     /// (host-side only: not digested).
     base_plan: Option<Arc<crate::Aip>>,
@@ -113,7 +113,10 @@ impl ContentDb {
 
     /// The initial Instant Action build plan mounted for this race, if any.
     pub fn instant_action_aip(&self, race: &str) -> Option<&crate::Aip> {
-        self.instant_action_plan(race).map(|plan| &plan.aip)
+        self.instant_action.get(race).or_else(|| {
+            race.bytes().any(|b| b.is_ascii_uppercase()).then(|| race.to_ascii_lowercase())
+                .and_then(|name| self.instant_action.get(&name))
+        })
     }
 
     /// The Armada II family's base plan: the engines lay it under every plan file and load it into
@@ -157,17 +160,6 @@ impl ContentDb {
     pub fn reads_threat_peak(&self) -> bool {
         self.profile.is_armada2() && self.weapons().any(|w| w.base.targets.ai_location == Some(true)
             && w.a1_special.is_some_and(|s| s.kind == crate::A1SpecialKind::Stasis))
-    }
-
-    pub(crate) fn instant_action_skips_tech(&self, race: &str, odf: &str) -> bool {
-        self.instant_action_plan(race).is_some_and(|plan| plan.unchecked.contains(odf))
-    }
-
-    fn instant_action_plan(&self, race: &str) -> Option<&crate::aip::InstantActionPlan> {
-        self.instant_action.get(race).or_else(|| {
-            race.bytes().any(|b| b.is_ascii_uppercase()).then(|| race.to_ascii_lowercase())
-                .and_then(|name| self.instant_action.get(&name))
-        })
     }
 
     /// The group-movement rules of this content's profile (CON-59, ADR 0011 G12).
@@ -249,11 +241,11 @@ impl ContentDb {
         self
     }
 
-    /// This database with `aip` as `race`'s Instant Action plan, as the mounted plan file would give it
-    /// (its build list is not marked as unchecked), with the digest recomputed.
+    /// This database with `aip` as `race`'s Instant Action plan, as the mounted plan file would give it,
+    /// with the digest recomputed.
     pub fn with_instant_action_aip(mut self, race: &str, aip: crate::Aip) -> Self {
         let mut plans = (*self.instant_action).clone();
-        plans.insert(race.to_owned(), crate::aip::InstantActionPlan { aip, unchecked: Default::default() });
+        plans.insert(race.to_owned(), aip);
         self.instant_action = Arc::new(plans);
         self.digest = digest_of(&self);
         self
@@ -3095,13 +3087,6 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         }
     }
     out.push(DigestEntry::new("content:tech-tree", if db.tech.is_some() { "gated" } else { "none" }));
-    if era >= ContentEra::PreStockArtillery && db.tech.is_some() {
-        for (race, plan) in db.instant_action.iter().filter(|(_, plan)| !plan.unchecked.is_empty()) {
-            let mut entry = Canon::new();
-            entry.list("units", plan.unchecked.iter().map(|unit| quoted(unit)));
-            out.push(DigestEntry::new(digest::key("ai:unchecked-tech:", race), entry.finish()));
-        }
-    }
     // Only for explosions that set these keys, so every other content keeps its digest.
     for (explosion, unit) in db.sim_explosions.objects.iter().filter(|_| era == ContentEra::Current) {
         let unit = db.name(*unit).unwrap_or("-");
@@ -3428,11 +3413,11 @@ mod tests {
         }
     }
 
-    /// The replacement's computer-player tech skip follows the plan the seat holds during the
-    /// match, which its computer player reports to the sim (`sta_sim` replacement), so a race's
-    /// Instant Action plan does not move the digest for it.
+    /// A computer player's tech skip, for builds and replacements, follows the plan the seat holds
+    /// during the match, which its computer player reports to the sim, so a race's Instant Action
+    /// plan does not move the digest for it.
     #[test]
-    fn the_race_plans_tech_switch_is_not_digested_for_the_replacement() {
+    fn the_race_plans_tech_switch_is_not_digested() {
         let tree = || crate::TechTree::parse("tree.xml", "<techtree></techtree>").0;
         let plan = |check: i32| crate::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
         for profile in [Profile::Fo4, Profile::FleetOps4] {

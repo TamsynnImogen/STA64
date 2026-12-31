@@ -399,7 +399,6 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
         + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
         + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
         + postcard::to_allocvec(&ai.base_sites).unwrap().len()
-        + postcard::to_allocvec(&ai.station_sites).unwrap().len()
         + postcard::to_allocvec(&ai.seen_stations).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
@@ -418,13 +417,13 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     assert_eq!(fresh.posture(), &Posture::default());
 }
 
-/// Fleet Operations 4.0: a skirmish seat's computer player tells the sim whether the plan it holds
-/// now skips the replacement tech test, as its stance loads plans over the setup plan: each plan
+/// Armada II family: a skirmish seat's computer player tells the sim whether the plan it holds
+/// now skips the tech test, as its stance loads plans over the setup plan: each plan
 /// that sets `checkTechnologyAvailable` decides it, one that leaves it out keeps it. The state is
-/// saved. Roots' hook does not ask, so Roots sends nothing.
+/// saved. Armada I's plans have no such key, so it sends nothing.
 #[test]
 fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = content(profile);
         let mut db = (*db).clone();
         for (name, check) in [(files::AGGRESSIVE, 1), (files::DEFENSIVE, 0)] {
@@ -441,7 +440,7 @@ fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
             out.into_iter().map(|c| c.kind).collect::<Vec<_>>()
         };
         let expect = |skips: Option<bool>| -> Vec<CommandKind> {
-            if profile == Profile::FleetOps4 { skips.map(CommandKind::PlanSkipsTech).into_iter().collect() } else { Vec::new() }
+            skips.map(CommandKind::PlanSkipsTech).into_iter().collect()
         };
         // Aggressive: its personality checks.
         assert_eq!(switches(&mut ai, 0, 500, 500), expect(None), "{profile:?}: the setup plan checked nothing yet: no report");
@@ -454,7 +453,7 @@ fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
         // A restored seat knows what it last reported.
         let mut restored = controller(&db, Difficulty::Normal, true);
         restored.restore_state(&saved).unwrap();
-        assert_eq!(restored.tech_skip_sent, if profile == Profile::FleetOps4 { Some(true) } else { None });
+        assert_eq!(restored.tech_skip_sent, Some(true), "{profile:?}");
         assert_eq!(switches(&mut restored, sum(2), 300, 500), expect(None), "{profile:?}");
     }
 }

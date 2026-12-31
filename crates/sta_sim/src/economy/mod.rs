@@ -65,6 +65,7 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 pub const RESOURCES: usize = 4;
 
 mod ai_priority;
+pub use ai_priority::{WantedResource, base_resource};
 mod beam_window;
 pub(crate) use beam_window::{BeamRow, mining_difficulty, mining_difficulty_of};
 pub(crate) use ai_priority::PlanRows;

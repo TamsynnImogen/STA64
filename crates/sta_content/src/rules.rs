@@ -1265,6 +1265,10 @@ pub struct CfgRules {
     /// `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK` (float): see
     /// [`min_move_distance_for_cloak`](CfgRules::min_move_distance_for_cloak).
     pub min_move_for_cloak: Option<Fixed>,
+    /// `cfgPLANET_BASE_BUILD_BUFFER` (float): see [`planet_base_distance`](CfgRules::planet_base_distance).
+    pub planet_base_build_buffer: Option<Fixed>,
+    /// `cfgRESOURCE_LATINUM_SPACING` (float): see [`resource_base_spacing`](CfgRules::resource_base_spacing).
+    pub resource_latinum_spacing: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1362,8 +1366,27 @@ impl CfgRules {
         self.min_move_for_cloak.unwrap_or(Self::DEFAULT_MIN_MOVE_FOR_CLOAK)
     }
 
+    /// The engine's `cfgPLANET_BASE_BUILD_BUFFER` when the header does not set it (read from the stock Armada II
+    /// executable, static; taken over for the rest of the family).
+    pub const DEFAULT_PLANET_BASE_BUILD_BUFFER: Fixed = Fixed::from_int(800);
+    /// The engine's `cfgRESOURCE_LATINUM_SPACING` when the header does not set it (as
+    /// [`DEFAULT_PLANET_BASE_BUILD_BUFFER`](CfgRules::DEFAULT_PLANET_BASE_BUILD_BUFFER)).
+    pub const DEFAULT_RESOURCE_LATINUM_SPACING: Fixed = Fixed::from_int(500);
+
+    /// How far from a planet's surface a computer player founds a base beside it: `cfgPLANET_BASE_BUILD_BUFFER`,
+    /// else the engine's own.
+    pub fn planet_base_distance(&self) -> Fixed {
+        self.planet_base_build_buffer.unwrap_or(Self::DEFAULT_PLANET_BASE_BUILD_BUFFER)
+    }
+
+    /// A computer player founds no base at a resource nearer than this to what another of its bases was founded at:
+    /// `cfgRESOURCE_LATINUM_SPACING`, else the engine's own.
+    pub fn resource_base_spacing(&self) -> Fixed {
+        self.resource_latinum_spacing.unwrap_or(Self::DEFAULT_RESOURCE_LATINUM_SPACING)
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 24] = [
+    pub const KEYS: [&'static str; 26] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1388,11 +1411,13 @@ impl CfgRules {
         "MEDIUM_AI_CLOAK_PERCENT",
         "HARD_AI_CLOAK_PERCENT",
         "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
+        "cfgPLANET_BASE_BUILD_BUFFER",
+        "cfgRESOURCE_LATINUM_SPACING",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 24] {
+    fn texts(&self) -> [String; 26] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1420,6 +1445,8 @@ impl CfgRules {
             real(self.medium_ai_cloak_percent),
             real(self.hard_ai_cloak_percent),
             real(self.min_move_for_cloak),
+            real(self.planet_base_build_buffer),
+            real(self.resource_latinum_spacing),
         ]
     }
 
@@ -1455,6 +1482,8 @@ impl CfgRules {
         let medium_ai_cloak_percent = real("MEDIUM_AI_CLOAK_PERCENT");
         let hard_ai_cloak_percent = real("HARD_AI_CLOAK_PERCENT");
         let min_move_for_cloak = real("cfg_MIN_MOVE_DISTANCE_FOR_CLOAK");
+        let planet_base_build_buffer = real("cfgPLANET_BASE_BUILD_BUFFER");
+        let resource_latinum_spacing = real("cfgRESOURCE_LATINUM_SPACING");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1490,6 +1519,8 @@ impl CfgRules {
             medium_ai_cloak_percent,
             hard_ai_cloak_percent,
             min_move_for_cloak,
+            planet_base_build_buffer,
+            resource_latinum_spacing,
         }
     }
 }
@@ -3408,6 +3439,16 @@ mod cfg_tests {
     }
 
     #[test]
+    fn the_base_distances_are_read_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header("float cfgPLANET_BASE_BUILD_BUFFER = 123.0;\nfloat cfgRESOURCE_LATINUM_SPACING = 45;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((r.cfg.planet_base_distance(), r.cfg.resource_base_spacing()), (Fixed::from_int(123), Fixed::from_int(45)));
+        let none = Rules::from_header("").0.cfg;
+        assert_eq!(none.planet_base_distance(), CfgRules::DEFAULT_PLANET_BASE_BUILD_BUFFER);
+        assert_eq!(none.resource_base_spacing(), CfgRules::DEFAULT_RESOURCE_LATINUM_SPACING);
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3444,6 +3485,8 @@ mod cfg_tests {
         rules.cfg.medium_ai_cloak_percent = Some(Fixed::ONE);
         rules.cfg.hard_ai_cloak_percent = Some(Fixed::ONE);
         rules.cfg.min_move_for_cloak = Some(Fixed::ONE);
+        rules.cfg.planet_base_build_buffer = Some(Fixed::ONE);
+        rules.cfg.resource_latinum_spacing = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);

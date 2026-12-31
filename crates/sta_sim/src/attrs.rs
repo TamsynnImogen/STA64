@@ -115,6 +115,10 @@ pub struct AttrsView {
     /// (`Sim::order_rows`); not saved.
     #[serde(default)]
     pub order_rows: Vec<OrderRow>,
+    /// Craft under way to a point, ascending id: under an order or to their yard's rally point, however fast they are
+    /// just now. Derived each tick (`Sim::under_way`); not saved.
+    #[serde(default)]
+    pub under_way: Vec<EntityId>,
 }
 
 /// One craft's row in [`AttrsView::order_rows`].
@@ -216,6 +220,7 @@ impl Attrs {
             build_time_factor: None,
             move_modes: Vec::new(),
             order_rows: Vec::new(),
+            under_way: Vec::new(),
             group_targets: Vec::new(),
             latinum_traded: Vec::new(),
             attack_modes: Vec::new(),
