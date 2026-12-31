@@ -26,6 +26,8 @@ fn content_decloaking(profile: Profile, class: Option<i32>, decloaks: bool) -> A
     let mut b = sta_content::ContentDb::builder().profile(profile).features(features);
     for mut w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
         w.cloak_when_built = w.odf == "fx_cloak_plain";
+        // As the originals' cloaking devices do.
+        w.base.cloak_enable = (w.odf == "fx_cloak_plain").then_some(true).or(w.base.cloak_enable);
         b = b.weapon(w);
     }
     for mut u in fake.units().cloned().chain(units).chain(stock_units) {
@@ -140,12 +142,14 @@ fn roots_fire_from_cloak_class_is_held_while_engaging_and_disengaging() {
 
 /// #1739 `attack_decloaks` (measured on stock Armada II): an attack order given to a fully cloaked
 /// craft starts its decloak at once; one given while engaging decloaks it on the tick after the
-/// engage completes. Roots' fire-from-cloak class keeps its cloak; without the switch nothing
+/// engage completes. The device's own `cloakEnable` does not keep the cloak. Roots' fire-from-cloak class keeps its cloak; without the switch nothing
 /// decloaks.
 #[test]
 fn an_attack_order_decloaks_a_cloaked_craft_except_the_roots_fire_from_cloak_class() {
     for (profile, class, decloaks) in [
         (Profile::Sta2Classic, None, true),
+        (Profile::Fo3, None, true),
+        (Profile::FleetOps4, None, true),
         (Profile::Fo4, Some(5), true),
         (Profile::Fo4, Some(FIRES_FROM_CLOAK), false),
     ] {

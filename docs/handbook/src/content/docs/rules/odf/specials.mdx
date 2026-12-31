@@ -704,8 +704,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
   once, and a ship that took one while engaging disengages as soon as the
-  engage completes. A ship inside an allied cloak aura or with a `cloakEnable`
-  weapon stays cloaked. `sta1classic` and `native` leave the cloak alone (Armada
+  engage completes. A ship inside an allied cloak aura stays cloaked; a
+  `cloakEnable` weapon aboard makes no difference. `sta1classic` and `native` leave the cloak alone (Armada
   I decloaks only near its target; not implemented yet).
 - The state change says itself once, when the engage is accepted and when a
   disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice

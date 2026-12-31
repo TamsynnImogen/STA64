@@ -1500,10 +1500,13 @@ impl crate::Sim {
     /// static): each tick, a fully cloaked craft holding an attack order starts to disengage. An
     /// order given to a cloaked craft decloaks it at once, and a craft that took one while
     /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
-    /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
-    /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
-    /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks only in Roots
-    /// ([`cloak_rules::a_free_attack_decloaks`]). A held special order decloaks its craft the same way
+    /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), the Fleet Operations
+    /// cloak whose weapons stay on (`disableWeapons` 0), and Roots' fire-from-cloak class. The engine
+    /// asks `cloakEnable` of the special the order fires only, never of the other weapons aboard: the
+    /// cloaking device itself sets it (read from the executables, static). An attack without a target
+    /// decloaks only in Roots ([`cloak_rules::a_free_attack_decloaks`]); a computer player's attack
+    /// fleets get that order when they arrive, so elsewhere they stay cloaked beside the enemy (read
+    /// from the executable, static). While a craft holds a special order, that order decides
     /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
@@ -1513,11 +1516,8 @@ impl crate::Sim {
             .filter(|(id, state)| **state == CloakState::Cloaked && enhanced.binary_search(id).is_err())
             .map(|(id, _)| id)
             .filter(|&id| self.held_special_decloaks(db, id)
-                || if self.attacks_without_a_target(id) {
-                    cloak_rules::a_free_attack_decloaks(db.profile())
-                } else {
-                    self.weapons.attack_of(id).is_some()
-                })
+                .unwrap_or_else(|| self.weapons.attack_of(id).is_some()
+                    && (!self.attacks_without_a_target(id) || cloak_rules::a_free_attack_decloaks(db.profile()))))
             .filter(|&id| !self.fights_from_cloak(db, id))
             .collect();
         if !ids.is_empty() {
@@ -1529,11 +1529,8 @@ impl crate::Sim {
     fn fights_from_cloak(&self, db: &ContentDb, id: EntityId) -> bool {
         let Some(unit) = self.units.get(id) else { return true };
         let Some(def) = db.unit(unit.def) else { return true };
-        // A commanded special asks its own weapon's key only ([`Sim::held_special_decloaks`]).
-        let cloak_fire = !self.held_special_decloaks(db, id) && def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key))
-            .any(crate::combat::hit_roll::fires_from_cloak);
         let open_fleet_cloak = self.specials.effective_cloak(db, unit).is_some_and(|c| c.fleet && !c.disable_weapons);
-        cloak_fire || open_fleet_cloak || fires_from_full_cloak(db, def)
+        open_fleet_cloak || fires_from_full_cloak(db, def)
     }
 }
 
