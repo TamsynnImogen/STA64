@@ -114,6 +114,8 @@ impl Sim {
             self.retreat_spots.take(id, RetreatSpot { site, at: pos, start, parked: true });
         } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
             self.weapons.stop_attack(&self.units, owner, &[id]);
+            // As on the trip to a yard ([`Sim::apply_repair`]): a group must not follow its leader home.
+            self.leave_group(id);
             self.retreat_spots.take(id, RetreatSpot { site, at: to, start, parked: false });
         }
     }
