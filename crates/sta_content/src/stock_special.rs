@@ -443,10 +443,10 @@ const BIO_PULSE_MAIN_DELAY_SECONDS: f64 = 1.0;
 const BIO_PULSE_RATE_DEFAULT: f64 = 100.0;
 
 /// `assimilationTime` of a tech assimilation beam whose ODF has none, in seconds (read from the executable, static).
-const ASSIMILATION_SECONDS: f64 = 5.0;
+pub(crate) const ASSIMILATION_SECONDS: f64 = 5.0;
 
 /// `duration` of a drones weapon whose ODF has none, in seconds (read from the executable, static).
-const DRONES_SECONDS: f64 = 15.0;
+pub(crate) const DRONES_SECONDS: f64 = 15.0;
 
 /// The explosion the repulsion wave builds by this fixed name when it fires (Armada I and the
 /// Armada II family alike; read from the executables, static).

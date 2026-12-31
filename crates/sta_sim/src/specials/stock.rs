@@ -1641,12 +1641,17 @@ fn field_fraction(tick: Tick, started: Tick, until: Tick, growth: Tick, shrink: 
     ratio(tick.saturating_sub(started), growth).min(ratio(until.saturating_sub(tick), shrink))
 }
 
-/// The drones' damage of one tick: `damageBase` and half of `damageVariance`, without a draw, ten times a second (read
-/// from the executable, static; the Fleet Operations engines and hooks and Roots leave the routine alone).
+/// Drones: how often a second their damage counts (read from the executable, static).
+pub(in crate::specials) const DRONE_HITS_PER_SECOND: i32 = 10;
+/// Drones: `damageVariance` is divided by this and added (read from the executable, static).
+pub(in crate::specials) const DRONE_VARIANCE_DIVISOR: i32 = 2;
+
+/// The drones' damage of one tick: `damageBase` and a fixed share of `damageVariance`, without a draw, times a fixed
+/// factor per second (read from the executable, static; the Fleet Operations engines and hooks and Roots leave the
+/// routine alone).
 fn drone_damage(damage: Fixed, variance: Fixed) -> Fixed {
-    const PER_SECOND: i32 = 10;
     // Divided first: the largest value a file may give stays in range.
-    (damage + variance / Fixed::from_int(2)) / Fixed::from_int(TICK_HZ as i32) * Fixed::from_int(PER_SECOND)
+    (damage + variance / Fixed::from_int(DRONE_VARIANCE_DIVISOR)) / Fixed::from_int(TICK_HZ as i32) * Fixed::from_int(DRONE_HITS_PER_SECOND)
 }
 
 fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {

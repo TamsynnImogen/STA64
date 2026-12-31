@@ -2663,22 +2663,23 @@ mod look_tests {
             let law = crate::OrdnanceCrewLoss { hull: Fixed::from_f64(0.5), ..Default::default() };
             assert_eq!(drones.against("tug"), (Fixed::from_int(3), Fixed::from_int(2), law));
             assert_eq!(drones.against("hulk"), (Fixed::from_int(9), Fixed::from_int(2), law));
-            assert_eq!(read(profile, "").a2_special.unwrap().duration, sta_core::seconds_to_ticks(15.0), "{profile:?}: the engine's own time");
+            assert_eq!(read(profile, "").a2_special.unwrap().duration, sta_core::seconds_to_ticks(crate::stock_special::DRONES_SECONDS), "{profile:?}: the engine's own time");
         }
         assert!(read(crate::Profile::Sta1Classic, "").drones.is_none(), "Armada I has no such class");
     }
 
     #[test]
     fn specials_without_their_keys_take_the_engine_defaults() {
-        use crate::stock_special::{Beam, StockSpecial};
+        use super::specials::{CHAIN_PULSAR_HITS, SELF_DESTRUCT_RADIUS, SELF_DESTRUCT_SECONDS};
+        use crate::stock_special::{ASSIMILATION_SECONDS, Beam, StockSpecial};
         for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
             let (_, destruct) = special_for(profile, "classLabel = \"selfdestruct\"\nspecial = 1\n", "classLabel = \"phaser\"\n");
-            assert_eq!((destruct.effect, destruct.duration), (A2Effect::SelfDestruct(Fixed::from_int(200)), sta_core::seconds_to_ticks(5.0)));
+            assert_eq!((destruct.effect, destruct.duration), (A2Effect::SelfDestruct(Fixed::from_f64(SELF_DESTRUCT_RADIUS)), sta_core::seconds_to_ticks(SELF_DESTRUCT_SECONDS)));
             let (_, set) = special_for(profile, "classLabel = \"selfdestruct\"\nspecial = 1\nradius = 0\ntimer = 0\n", "classLabel = \"phaser\"\n");
             assert_eq!((set.effect, set.duration), (A2Effect::SelfDestruct(Fixed::ZERO), 0), "zero is a value");
             let (_, beam) = special_for(profile, "classLabel = \"toggleweapon\"\nspecial = 1\n", "classLabel = \"tech_assim_beam\"\n");
             let A2Effect::Stock(StockSpecial::Beam { effect: Beam::TechAssimilation { time }, .. }) = beam.effect else { panic!("{beam:?}") };
-            assert_eq!(time, sta_core::seconds_to_ticks(5.0));
+            assert_eq!(time, sta_core::seconds_to_ticks(ASSIMILATION_SECONDS));
         }
         for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo4] {
             let limit = |keys: &str| {
@@ -2686,7 +2687,7 @@ mod look_tests {
                 let shot = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"chainpulsar\"\n{keys}"))).unwrap();
                 weapon_def_for_profile("w", &gun, Some(&shot), profile, false, &mut Vec::new()).0.a1_special.unwrap().limit
             };
-            assert_eq!((limit(""), limit("maxHits = 0\n")), (6, 0), "{profile:?}");
+            assert_eq!((limit(""), limit("maxHits = 0\n")), (CHAIN_PULSAR_HITS, 0), "{profile:?}");
         }
     }
 

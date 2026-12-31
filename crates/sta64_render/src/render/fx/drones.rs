@@ -29,11 +29,11 @@ use crate::render::fog::FogState;
 use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
 
-/// Units a second.
+/// The drones' speed, units a second (read from the executable, static).
 const SPEED: f32 = 80.0;
-/// The least radius of the sphere they keep to.
+/// The least radius of the sphere they keep to (read from the executable, static).
 const MIN_SPHERE: f32 = 15.0;
-/// How far above its ship's own sphere the place lies that they leave by.
+/// How far above its ship's own sphere the place lies that they leave by (read from the executable, static).
 const CLEARANCE: f32 = 10.0;
 
 /// A ship the drones fly from or to: its place and attitude, and its bounding radius.

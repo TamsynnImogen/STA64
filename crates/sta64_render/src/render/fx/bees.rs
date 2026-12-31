@@ -21,9 +21,9 @@ const RIG_CLOSURE: f32 = 1.0;
 /// `timeWelding` and `weldingBeamWidth` when the ODF has none (every game; read from the executables, static).
 const RIG_WELDING: f32 = 0.5;
 const RIG_BEAM_WIDTH: f32 = 1.0;
-/// `numDrones` when the ODF has none, and the seconds a drone works at one place, which no key sets (Armada II family;
-/// read from the executable, static).
+/// `numDrones` when the ODF has none (Armada II family; read from the executable, static).
 const DRONE_COUNT: i64 = 5;
+/// The seconds a drone works at one place, which no key sets (Armada II family; read from the executable, static).
 const DRONE_WELDING: f32 = 1.0;
 /// STA64's own timing defaults for a Native construction ship that leaves them out.
 const NATIVE_TAKEOFF: f32 = 2.0;
@@ -406,8 +406,8 @@ mod tests {
     #[test]
     fn a_drones_weapon_reads_the_rigs_look_keys_and_its_own_count() {
         let plain = drone_spec(&odf("wpnName = \"x\"\nnumberOfWorkerBees = 9\nanimateBees = 1\n"));
-        assert_eq!((plain.count, plain.model.as_deref(), plain.sprite.as_deref()), (5, Some(RIG_BEE_MODEL), Some("phaser")));
-        assert_eq!((plain.width, plain.animated, plain.welding), (RIG_BEAM_WIDTH, false, 1.0));
+        assert_eq!((plain.count, plain.model.as_deref(), plain.sprite.as_deref()), (DRONE_COUNT as u8, Some(RIG_BEE_MODEL), Some("phaser")));
+        assert_eq!((plain.width, plain.animated, plain.welding), (RIG_BEAM_WIDTH, false, DRONE_WELDING));
         let set = drone_spec(&odf("numDrones = 3\nworkerBeeName = \"wisp\"\nweldingBeamSprite = \"arc\"\nweldingBeamWidth = 4\n"));
         assert_eq!((set.count, set.model.as_deref(), set.sprite.as_deref(), set.width), (3, Some("wisp"), Some("arc"), 4.0));
         assert_eq!(drone_spec(&odf("numDrones = 0\n")).count, 0);

@@ -83,13 +83,13 @@ pub(super) const AREA_LAUNCHER_TARGETS: u32 = 20;
 /// with it in every game (read from the executables, static).
 const TRACTOR_TOW_DISTANCE: f64 = 60.0;
 
-/// `radius` and `timer` (seconds) of an Armada II family self-destruct whose ODF has none (read from the executable,
-/// static). Armada I's are not read; STA64 takes none there.
-const SELF_DESTRUCT_RADIUS: f64 = 200.0;
-const SELF_DESTRUCT_SECONDS: f64 = 5.0;
+/// `radius` of an Armada II family self-destruct whose ODF has none (read from the executable, static).
+pub(super) const SELF_DESTRUCT_RADIUS: f64 = 200.0;
+/// `timer` of the same, in seconds (read from the executable, static). Armada I's two are not read: STA64 takes zero.
+pub(super) const SELF_DESTRUCT_SECONDS: f64 = 5.0;
 
 /// `maxHits` of a chain pulsar whose ODF has none, in every game (read from the executables, static).
-const CHAIN_PULSAR_HITS: u32 = 6;
+pub(super) const CHAIN_PULSAR_HITS: u32 = 6;
 
 /// A regeneration weapon's `regenModifier`: hull and shield points a second.
 pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {

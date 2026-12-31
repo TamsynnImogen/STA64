@@ -2064,16 +2064,17 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     assert!(drones(Profile::Sta1Classic, "cloud_hide").1 > 0, "Armada I has no nebulaType");
 }
 
-/// Drones hurt their target every tick by its class's `damageBase` and half its `damageVariance`, ten times a second and
-/// without a draw. The hull takes it, never a system; the hit names nobody, and drones sent later hurt beside the first.
+/// Drones hurt their target every tick by its class's `damageBase` and a share of its `damageVariance`, without a
+/// draw. The hull takes it, never a system; the hit names nobody, and drones sent later hurt beside the first.
 #[test]
 fn drones_hurt_by_the_targets_class_every_tick_and_each_flight_on_its_own() {
+    use super::a2::stock::{DRONE_HITS_PER_SECOND, DRONE_VARIANCE_DIVISOR};
     use crate::specials::StatusKind;
     use sta_content::def::{BlastRows, ClassDamage};
     use sta_content::stock_special::StockSpecial;
     use sta_core::{ContentKey, TICK_HZ};
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for (class, points) in [("soft", 4), ("hard", 13)] {
+        for (class, base) in [("soft", 3), ("hard", 12)] {
             let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
             drones.a2_special.as_mut().unwrap().duration = 40;
             drones.drones = Some(Box::new(ClassDamage {
@@ -2090,7 +2091,7 @@ fn drones_hurt_by_the_targets_class_every_tick_and_each_flight_on_its_own() {
             let mut sim = setup(db);
             let caster = spawn(&mut sim, "caster", 0, 0);
             let target = spawn(&mut sim, class, 1, 40);
-            let per_tick = fixed(points) / fixed(TICK_HZ as i32) * fixed(10);
+            let per_tick = (fixed(base) + fixed(2) / fixed(DRONE_VARIANCE_DIVISOR)) / fixed(TICK_HZ as i32) * fixed(DRONE_HITS_PER_SECOND);
             let hits = |events: &[SimEvent]| events.iter().filter_map(|e| match *e {
                 SimEvent::Hit { target: t, by, weapon, hull, .. } if t == target => Some((by, weapon, hull)),
                 _ => None,
