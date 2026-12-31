@@ -574,6 +574,7 @@ impl Sim {
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);
+        self.last_races.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
         // A construction site goes with its builder, whatever took that: the originals delete the placeholder

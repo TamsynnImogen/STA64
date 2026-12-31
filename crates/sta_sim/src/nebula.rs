@@ -575,7 +575,7 @@ impl Sim {
                     let row = self.subsystems.get(id).unwrap_or_default();
                     for n in 0..5 {
                         let hp = def.system_hit_points[n].to_bits();
-                        if row.damage[n] > 0 && row.damage[n] < hp && !self.repair_waits(db, id, n) {
+                        if self.unmended(id, n, &row) && row.damage[n] < hp && !self.repair_waits(db, id, n) {
                             self.yard_repair_system(id, n, e.repair * dt());
                         }
                     }

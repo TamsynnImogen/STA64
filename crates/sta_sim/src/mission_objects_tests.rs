@@ -1,4 +1,4 @@
-//! Engine fields missions write that no STA64 rule reads yet (#2028 batch R3 part 2): kept,
+//! Engine fields missions write (#2028 batch R3 part 2): kept,
 //! saved, hashed once written and dropped with their unit. Invented names and values.
 
 use sta_content::{ContentDb, MapDef, UnitDef};
@@ -59,6 +59,30 @@ fn script_written_objects_are_kept_saved_and_hashed() {
     // Cut byte-exact at the engine's 127 bytes: the 64th two-byte character keeps its first byte.
     assert_eq!(o.gate_name(gate), Some(&"é".repeat(70).as_bytes()[..GATE_NAME_BYTES]));
     assert_eq!((o.holding_beams(ring), o.nebula_build(cloud), o.nebula_build(gate)), (3, Some(true), None));
+}
+
+/// The engine asks a nebula's building switch only as it registers the new nebula's ground: a script's later
+/// write is read back and moves no building site (read from the executable, static).
+#[test]
+fn a_written_building_switch_changes_no_building_site() {
+    use crate::production::site::{obstacle, FORWARD};
+    let mut nebula = UnitDef::new("t_cloud", "nebula_obj");
+    nebula.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(100), damage: Fixed::ZERO, lifetime: 300, storm: None });
+    nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: false, cost_authoritative: false });
+    let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Fo4).unit(nebula).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let key = db.key("t_cloud").unwrap();
+    let cloud = sim.spawn_def(key, PlayerId(0), Vec3::ZERO, FORWARD).unwrap();
+    let held = |sim: &Sim| {
+        sim.production.site_obstacles(&db, &sim.units, |_| false, std::iter::empty(), &[], sta_content::MapDepth::Normal)
+    };
+    let before = held(&sim);
+    assert_eq!(before, [obstacle(&db, key, Vec3::ZERO, FORWARD, sta_content::MapDepth::Normal).unwrap()]);
+    assert!(before[0].grid.is_some(), "its class lets no one build inside");
+    assert!(write(&mut sim, PlayerId::SCRIPT, cloud, ScriptObjectWrite::AllowConstruction(true)));
+    assert_eq!(sim.view().mission_objects.nebula_build(cloud), Some(true), "read back");
+    assert_eq!(held(&sim), before, "the ground stays taken");
 }
 
 #[test]
@@ -143,6 +167,7 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.match_switches()).unwrap());
     after.extend(postcard::to_allocvec(&sim.death_rings.rec()).unwrap());
     after.extend(postcard::to_allocvec(&(sim.production.memory_rec(), sim.economy.trade_exit_rows())).unwrap());
+    after.extend(postcard::to_allocvec(&sim.last_races.rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later records are last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before them").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());
