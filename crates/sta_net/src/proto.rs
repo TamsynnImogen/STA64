@@ -164,8 +164,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
 /// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
-/// 119 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
-pub const PROTOCOL_VERSION: u16 = 119;
+/// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
+pub const PROTOCOL_VERSION: u16 = 120;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
