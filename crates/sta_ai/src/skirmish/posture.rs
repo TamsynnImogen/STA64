@@ -241,7 +241,7 @@ impl SkirmishController {
         self.posture.all_out.retain(|&ship| view.unit(ship).is_some_and(|u| u.owner == seat));
         self.seen_stations.retain(|&id| view.unit(id).is_some());
         self.seen_stations.extend(view.visible_to(seat).into_iter().filter(|u| {
-            u.owner != seat && self.cfg.content.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station)
+            super::finished(u) && u.owner != seat && self.cfg.content.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station)
         }).map(|u| u.id));
         let step = view.clock / AI_STEP_TICKS;
         if step.is_multiple_of(STRENGTH_STEPS) || self.posture.strengths.is_empty() {

@@ -346,6 +346,7 @@ fn an_all_out_attack_passes_over_a_station_under_construction() {
         let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
         assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
         assert!(orders.iter().all(|o| matches!(o, Order::Attack { .. }) == built), "{built}: {orders:?}");
+        assert_eq!(ai.seen_stations.contains(&EntityId(12)), built, "a site seen is no station seen");
     }
 }
 
