@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::PrimitiveTopology;
 use sta_assets::a2fmt::spr::SpriteTable;
 use sta_assets::spr_anim::{SpriteBlend, sprite_blend};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 fn mirror(p: [f32; 3]) -> [f32; 3] {
@@ -509,8 +509,9 @@ pub fn starfield(
     spawn_batches(commands, meshes, materials, loader, batches, parent)
 }
 
-/// The stars to draw, by their texture and how it blends.
-type Batches = HashMap<(String, SpriteBlend), Batch>;
+/// The stars to draw, by their texture and how it blends. Ordered, so batches at one place are spawned, and with it
+/// drawn, in the same order in every run (it shows where an `alpha` batch lies among additive ones).
+type Batches = BTreeMap<(String, SpriteBlend), Batch>;
 
 /// The quads of one star texture, ready to become one mesh.
 #[derive(Default)]

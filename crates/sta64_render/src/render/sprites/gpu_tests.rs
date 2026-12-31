@@ -120,11 +120,12 @@ fn demoted(app: &App, nodes: &[Entity]) -> usize {
     nodes.iter().filter(|&&e| app.world().get::<MeshMaterial3d<StandardMaterial>>(e).is_some()).count()
 }
 
-/// How the camera's instances are drawn. Inside one indirect batch Bevy's `mesh_preprocess.wesl`
-/// (bevy_pbr 0.20.1) hands out the instance places with an atomic counter, so the GPU decides their
-/// order, and the two paths cut their batches in different places. Additive sprites drawn in another
-/// order give the same picture up to the rounding of the target. Drawn directly, every instance has
-/// its place in the sorted phase.
+/// How the camera's instances are drawn. Drawn indirectly, the two paths' frames can differ by rounding
+/// where additive sprites overlap; drawn directly they are equal. The likely mechanism: inside one
+/// indirect batch Bevy's `mesh_preprocess.wesl` (bevy_pbr 0.20.1) hands out the instance places with an
+/// atomic counter, so the GPU decides their order, the two paths cut their batches in different places,
+/// and additive sprites in another order round differently. Direct drawing also turns off GPU culling
+/// and multi-draw, so the order was not tested on its own.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Drawing {
     /// `NoIndirectDrawing`: the order is the phase's, so equal paths give equal bytes.
@@ -385,8 +386,8 @@ fn nodes_are_drawn_byte_equal_to_the_reference_path_on_gpu_from_four_cameras() {
     eprintln!("sprite material ran {mode}: every frame of the four cameras byte-equal to the reference");
 }
 
-/// The same comparison drawn as the game draws: only the order inside a batch may differ ([`Drawing`]),
-/// which moves a channel by a rounding step or two and never more.
+/// The same comparison drawn as the game draws: a channel may differ by a rounding step or two
+/// ([`Drawing`]), never more.
 #[test]
 fn nodes_drawn_indirectly_differ_from_the_reference_path_by_rounding_only_on_gpu() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
@@ -398,10 +399,14 @@ fn nodes_drawn_indirectly_differ_from_the_reference_path_by_rounding_only_on_gpu
         let Some(old) = series(Path::Reference, camera, Drawing::Indirect) else { return };
         let Some(new) = series(Path::New, camera, Drawing::Indirect) else { return };
         for (n, (a, b)) in old.iter().zip(&new).enumerate() {
-            let most = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
-            assert!(a.len() == b.len() && most <= 2, "{camera:?} frame {n}: {}", describe(a, b));
+            assert!(a.len() == b.len() && !beyond_rounding(a, b), "{camera:?} frame {n}: {}", describe(a, b));
         }
     }
+}
+
+/// Whether a channel differs by more than the two levels indirect drawing may cost.
+fn beyond_rounding(a: &[u8], b: &[u8]) -> bool {
+    a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 2)
 }
 
 // --- #1237: the parity mark only for boards a view sees ---------------------------------------------
@@ -858,4 +863,10 @@ fn a_path_that_writes_one_frame_late_is_not_byte_equal_to_the_reference_on_gpu()
     let differing = old.iter().zip(&late).filter(|(a, b)| a != b).count();
     eprintln!("late path: {differing} of {} frames differ", old.len());
     assert!(differing >= old.len() / 2, "only {differing} frames differ: the harness cannot see a one-frame lag");
+    // The limit of the indirect comparison catches the same fault.
+    let Some(old) = series(Path::Reference, Camera::Stock, Drawing::Indirect) else { return };
+    let Some(late) = series(Path::Late, Camera::Stock, Drawing::Indirect) else { return };
+    let beyond = old.iter().zip(&late).filter(|(a, b)| beyond_rounding(a, b)).count();
+    eprintln!("late path, drawn indirectly: {beyond} of {} frames differ by more than rounding", old.len());
+    assert!(beyond >= old.len() / 2, "only {beyond} frames differ by more than rounding");
 }
