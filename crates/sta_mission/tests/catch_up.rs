@@ -144,3 +144,18 @@ fn a_loaded_match_forgets_the_team_text_and_a_second_load_repeats_it() {
     }, |_| {}, || true);
     assert!(without.is_err(), "a script that keeps the text writes other commands");
 }
+
+/// A trace is read only under the version number its layout was written with: the other layout and a number
+/// this build does not know are refused, never read as something else.
+#[test]
+fn a_trace_under_another_version_number_is_refused() {
+    let mut trace = catch_up::Trace::default();
+    let plain = trace.save().unwrap();
+    trace.record_load(4);
+    let loaded = trace.save().unwrap();
+    assert_eq!((plain.version, loaded.version), (2, 3));
+    assert_eq!(catch_up::Trace::read(loaded.version, &loaded.data).unwrap(), trace);
+    assert!(catch_up::Trace::read(plain.version, &loaded.data).is_err(), "a loaded match's trace as a plain one");
+    assert!(catch_up::Trace::read(loaded.version, &plain.data).is_err(), "a plain trace as a loaded match's");
+    assert!(catch_up::Trace::read(4, &loaded.data).unwrap_err().contains("unsupported mission trace version"));
+}
