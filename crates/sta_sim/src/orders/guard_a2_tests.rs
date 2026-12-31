@@ -316,23 +316,28 @@ fn a_guard_answers_who_hit_its_ward_last() {
     }
 }
 
-/// Its order does not run out while it waits for the ward or for the craft on its station to go.
+/// It cannot get to the target it has: it rests instead of pressing on, keeps its order, and takes its place once
+/// that is free.
 #[test]
-fn a_held_guard_with_a_target_out_of_reach_keeps_its_order() {
+fn a_held_guard_that_makes_no_headway_rests_until_its_place_is_free() {
     let (mut sim, db) = scene(Profile::Sta2Classic);
     let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
     let guard = spawn(&mut sim, &db, "st_target", 1, v(500, 0));
     let s = spacing(&sim);
-    spawn(&mut sim, &db, "st_target", 2, Vec3 { x: s, y: Fixed::ZERO, z: Fixed::ZERO });
+    let other = spawn(&mut sim, &db, "st_target", 2, Vec3 { x: s, y: Fixed::ZERO, z: Fixed::ZERO });
     run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
+    sim.set_target(guard, Some(v(900, 0)));
     for _ in 0..90 * HZ {
-        // It cannot get to the target it has.
-        let u = sim.unit_mut(guard).unwrap();
-        (u.target, u.pos) = (Some(v(900, 0)), v(500, 0));
+        sim.unit_mut(guard).unwrap().pos = v(500, 0);
         let out = WorldSource::step(&mut sim, &[]);
         assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { id } if *id == guard)));
     }
+    assert!(sim.unit(guard).unwrap().target.is_none(), "it presses on");
     assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+    sim.despawn_removed(other);
+    run(&mut sim, vec![], 1);
+    let to = sim.unit(guard).unwrap().target.expect("on its way again");
+    assert!(flat(to, v(0, 0)) < s + n(5) && to.x > Fixed::ZERO, "{to:?}");
 }
 
 /// A guard ahead of its place beside a ward on its way is slowed to a share of the ward's speed, one behind it is not.
