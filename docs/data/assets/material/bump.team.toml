@@ -4,6 +4,6 @@ code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/sr
 
 [support]
 status = "yes"
-note = "In the Stock look; the Refit look still tints them."
+note = "In the Stock look; the Refit look still tints them. Solid groups; an additive or blended group of such a mesh keeps the team colour (read from the executables, static)."
 ignored = ["A1"]
 verified = { A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

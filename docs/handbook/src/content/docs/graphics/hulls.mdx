@@ -98,7 +98,10 @@ In Stock a bump-mapped hull has a light of its own, as in the original games:
 - A lighting material of model 0 is lit like the others.
 - The texture's alpha cuts nothing out.
 
-All of this holds for a flat bump map too.
+All of this holds for a flat bump map too. Only solid groups are drawn this way:
+an `additive`, `alpha`, `atmosphere` or `translucent` group of the same mesh has
+no relief and is lit like any other hull, with ambient light and team colour. On
+a glowing mesh every group counts as solid.
 
 ### Specular and emissive maps
 
@@ -227,6 +230,10 @@ itself hides the check box in both versions. While it is off:
   texture folders is replaced by it: for `myship.tga`, add `myship_ntc.tga` (or
   `.dds`; the original Fleet Operations 3 reads only the `.tga`) with the colour
   painted in.
+
+In Stock, turning the option on does not colour the solid team groups of a mesh
+with a bump texture; they always show their material's `diffuse` colour (see
+[SOD bump maps](#sod-bump-maps)).
 
 The minimap, race icons, selection marks and the set-up screen's swatches keep
 their colours. Mission scripts can still set a player's colour; hulls show it

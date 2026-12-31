@@ -389,6 +389,8 @@ impl Material for HullMaterial {
 /// The even light of STA64's own scenes without a map (the model viewer, the menu scene), in the Stock look: the scene's
 /// ambient light there, on parts drawn with relief too, so that no side of a model is black. The original games have
 /// neither scene (their menus open on pictures). A scene without a map that does not insert it has no ambient light.
+/// A match never takes it: its map view spawns its lights (`MapLightSource`) when it opens and keeps them, whether or
+/// not the map names any.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct NeutralLight(pub f32);
 
@@ -694,7 +696,8 @@ pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart, view: &Hull
 /// normal map and the team colour (the base colour) carried over.
 pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> HullMaterial {
     let bump = m.normal_map_texture.is_some();
-    let mapped_dot3 = part.mapped_bump && bump && !view.armada_one;
+    // An additive or blended group is drawn like one of a mesh without a bump map (read from the executables, static).
+    let mapped_dot3 = part.mapped_bump && bump && !view.armada_one && part.drawn_blend(m) == HullBlend::Solid;
     // A part the Stock look draws with relief shows its own material and no team colour (measured on Armada II, Fleet
     // Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
     let part = &if view.team_hidden || (view.stock && mapped_dot3) { part.without_team() } else { *part };
@@ -724,7 +727,10 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         ..default()
     };
     if view.stock {
-        crate::render::stock::hulls::apply_material(&mut params, part, view.armada_one);
+        if !mapped_dot3 {
+            params.cut.y = 0.0;
+        }
+        crate::render::stock::hulls::apply_material(&mut params, part);
         params.nmod.y = part.drawn_blend(m).code();
         params.nmod.w = view.texture_bias;
     }

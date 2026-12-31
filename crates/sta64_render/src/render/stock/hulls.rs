@@ -86,14 +86,10 @@ pub(crate) fn texture_bias(profile: sta_content::Profile) -> f32 {
 
 /// Writes the stock look into a hull material's parameters (a part with no lighting
 /// material, e.g. a glTF, takes the engine's default white one; an M3D's material carries
-/// no ambient colour).
-pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::render::hulls::HullPart, armada_one: bool) {
+/// no ambient colour). A bump strength left in `p.cut.y` is a part drawn with relief: `hull_material` clears it on every
+/// other part and gives such a part its own material in place of the team's.
+pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::render::hulls::HullPart) {
     let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2 });
-    // Relief comes from a SOD's bump map, and Armada I has none; `hull_material` already gated the strength on a usable
-    // normal map and gave such a part its own material in place of the team's.
-    if !part.mapped_bump || armada_one {
-        p.cut.y = 0.0;
-    }
     let relief = p.cut.y > 0.0;
     p.nmod.z = f32::from(u8::from(relief));
     p.mamb = Vec3::from(l.ambient).extend(1.0);
@@ -115,8 +111,9 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::re
     p.misc = Vec4::new(1.0, 1.0, l.power.max(1.0), 1.0);
     p.rim = Vec4::ZERO;
     p.cut.z = 1.0;
-    // Lighting model 0 is drawn flat in its diffuse colour, except with relief: there it is lit like model 2.
-    let model = if relief && l.model == 0 { 2 } else { l.model };
+    // Lighting model 0 is drawn flat in its diffuse colour, except with relief: there every model takes the map's lights
+    // and the point lights as model 2 does (read from the executables, static).
+    let model = if relief { 2 } else { l.model };
     p.cut.w = if model == 0 { 1.0 } else { 0.0 };
     // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
     p.nmod.x = f32::from(model);
@@ -246,13 +243,33 @@ mod tests {
             let relief = hull_material(&bumped, &part, &view(false)).params;
             assert_eq!((relief.cut.y > 0.0, relief.nmod.z, relief.cut.w), (true, 1.0, 0.0), "model {model}");
             assert_eq!((relief.mdif, relief.tint.w), (Vec4::new(0.9, 0.8, 0.7, 0.0), 0.0), "its own diffuse colour, no team group");
-            assert!(relief.nmod.x > 0.0, "the point lights reach it");
+            assert_eq!(relief.nmod.x, 2.0, "the point lights reach every model alike");
             let one = hull_material(&bumped, &part, &view(true)).params;
             assert_eq!((one.cut.y, one.nmod.z, one.cut.w > 0.0, one.mdif.w > 0.0), (0.0, 0.0, model == 0, team_face), "Armada I");
             assert_eq!(hull_material(&bumped, &part, &HullView::default()).params.tint.w > 0.0, team_face, "the Refit look keeps the team colour");
             let undeclared = hull_material(&bumped, &HullPart { mapped_bump: false, ..part }, &view(false)).params;
             assert_eq!((undeclared.cut.y, undeclared.nmod.z), (0.0, 0.0), "no relief, an ordinary hull");
             assert_eq!(hull_material(&StandardMaterial::default(), &part, &view(false)).params.nmod.z, 0.0, "no usable map");
+        }
+    }
+
+    /// An additive or blended group of a bump-mapped mesh is an ordinary hull: ambient light, team colour, model 0 flat.
+    /// A glowing mesh's group is drawn solid whatever blend it names, and keeps the relief.
+    #[test]
+    fn an_additive_or_blended_part_of_a_bump_mapped_mesh_is_an_ordinary_hull() {
+        for (alpha_mode, blend) in [(AlphaMode::Add, HullBlend::Add), (AlphaMode::Blend, HullBlend::Alpha)] {
+            let bumped = StandardMaterial { normal_map_texture: Some(Handle::default()), alpha_mode, ..default() };
+            for model in [0, 1] {
+                let part = HullPart { stock: Some(StockLight { model, ..lit() }), mapped_bump: true, blend, ..default() };
+                let p = hull_material(&bumped, &part, &view(false)).params;
+                assert_eq!((p.cut.y, p.nmod.z, p.cut.w > 0.0, p.nmod.x), (0.0, 0.0, model == 0, f32::from(model)), "{blend:?} model {model}");
+                assert_eq!(p.mamb, Vec4::new(0.5, 0.5, 0.5, 1.0), "{blend:?}: its own ambient colour");
+                let team = hull_material(&bumped, &HullPart { team: true, team_face: true, ..part }, &view(false)).params;
+                assert!(team.mdif.w > 0.0 && team.tint.w > 0.0, "{blend:?}: the team colour");
+            }
+            let solid = StandardMaterial { alpha_mode: AlphaMode::Opaque, ..bumped };
+            let part = HullPart { stock: Some(lit()), mapped_bump: true, blend, ..default() };
+            assert_eq!(hull_material(&solid, &part, &view(false)).params.nmod.z, 1.0, "{blend:?} drawn solid");
         }
     }
 
@@ -320,7 +337,7 @@ mod tests {
     #[test]
     fn a_part_without_a_material_gets_the_engine_default() {
         let mut p = crate::render::hulls::HullParams::default();
-        apply_material(&mut p, &HullPart::default(), false);
+        apply_material(&mut p, &HullPart::default());
         assert_eq!(p.mdif, Vec4::new(1.0, 1.0, 1.0, 0.0));
         assert_eq!(p.mamb.w, 1.0);
     }
