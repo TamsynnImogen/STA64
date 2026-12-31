@@ -457,33 +457,22 @@ impl Sim {
     }
 
     /// Whether `ship`, in a yard's line, has nowhere to go for now: it is on the dock motion, or it is not the first
-    /// and has come to its place behind those ahead, or as near to it as they let it (it touches one that waits too).
-    /// The first in line, and every ship still on its way, is on a move like any other: the stuck-order watch
-    /// ([`crate::watchdog`]) sees to it.
+    /// and as near to its place as the other ships in the line let it be. They take up room there, most of all where
+    /// the map's edge puts several places on one point. The first in line, and every ship still on its way, is on a
+    /// move like any other: the stuck-order watch ([`crate::watchdog`]) sees to it.
     pub(crate) fn waits_at_yard(&self, ship: EntityId) -> bool {
         if self.repairs.guided(ship) {
             return true;
         }
-        let Some(yard) = self.repairs.yard_of(ship) else { return false };
-        let within = |a: crate::Vec3, b: crate::Vec3, reach: Fixed| {
-            crate::group::dist_sq_xz(a, b) <= u128::from(reach.to_bits().unsigned_abs()).pow(2)
-        };
-        let mut waiting: Vec<(crate::Vec3, Fixed)> = Vec::new();
-        for (n, &id) in self.repairs.queue(yard).iter().enumerate() {
-            let Some(u) = self.units.get(id) else { continue };
-            let radius = self.full_radius(u.def);
-            // A tenth over the radii: craft held apart rest a little off each other.
-            let touches = |&(at, r): &(crate::Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
-            let waits = self.repairs.guided(id)
-                || n > 0 && (u.target.is_none_or(|place| within(u.pos, place, entry_reach(u))) || waiting.iter().any(touches));
-            if id == ship {
-                return waits;
-            }
-            if waits {
-                waiting.push((u.pos, radius));
-            }
+        let (Some(yard), Some(u)) = (self.repairs.yard_of(ship), self.units.get(ship)) else { return false };
+        let line = self.repairs.queue(yard);
+        if line.first() == Some(&ship) {
+            return false;
         }
-        false
+        let Some(place) = u.target else { return true };
+        let others = line.iter().filter(|&&id| id != ship).filter_map(|&id| self.units.get(id));
+        let reach = others.fold(entry_reach(u), |reach, other| reach + self.full_radius(other.def));
+        crate::group::dist_sq_xz(u.pos, place) <= u128::from(reach.to_bits().unsigned_abs()).pow(2)
     }
 
     /// The stuck-order watch ended the order of `ship`: a repair trip leaves the yard's line, which would set its goal

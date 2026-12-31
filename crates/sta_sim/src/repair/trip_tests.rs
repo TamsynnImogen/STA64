@@ -16,8 +16,9 @@ fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-/// A yard with a berth and a cruiser whose shields never recharge and whose hull takes `rate` per point to mend.
-fn content(profile: Profile, rate: f64) -> Arc<ContentDb> {
+/// A yard with a berth and a cruiser of `radius` whose shields never recharge and whose hull takes `rate` per point to
+/// mend.
+fn content(profile: Profile, radius: i32, rate: f64) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let boarding = RaceBoarding { retreat_strength: Fixed::from_f64(0.3), ..RaceBoarding::default() };
     let rules = fake.rules().clone().with_race_boarding(vec![("fx".into(), boarding)]);
@@ -33,7 +34,7 @@ fn content(profile: Profile, rate: f64) -> Arc<ContentDb> {
                 u.radius = Fixed::from_int(120);
             }
             "fx_cruiser" => {
-                u.radius = Fixed::from_int(60);
+                u.radius = Fixed::from_int(radius);
                 u.hull = Fixed::from_int(100);
                 u.shields.max = Fixed::from_int(200);
                 u.shields.recharge = Fixed::ZERO;
@@ -95,7 +96,7 @@ const LIMIT: u32 = 400;
 #[test]
 fn a_players_ship_that_cannot_get_to_its_yard_leaves_the_line_and_is_reported() {
     for profile in Profile::ALL {
-        let mut sim = game(content(profile, 2.0), Control::Human, ring(), None);
+        let mut sim = game(content(profile, 60, 2.0), Control::Human, ring(), None);
         let yard = put(&mut sim, "fx_yard", Vec3::ZERO);
         let ship = put(&mut sim, "fx_cruiser", v(2200, 0));
         // Nothing but a yard brings the shields back; the hull mends on the way in some games.
@@ -122,7 +123,7 @@ const RETREATING: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::F
 #[test]
 fn a_computers_ship_does_not_come_back_to_a_yard_it_did_not_get_to() {
     for profile in RETREATING {
-        let content = content(profile, 2.0);
+        let content = content(profile, 60, 2.0);
         let mut sim = game(Arc::clone(&content), Control::Ai(String::new()), ring(), None);
         let yard = put(&mut sim, "fx_yard", Vec3::ZERO);
         let ship = put(&mut sim, "fx_cruiser", v(2200, 0));
@@ -169,16 +170,17 @@ fn a_computers_ship_does_not_come_back_to_a_yard_it_did_not_get_to() {
     }
 }
 
-/// The first ship's repair takes minutes: those behind it wait, also where the map's edge leaves no room for the line.
+/// The first ship's repair takes minutes: those behind it wait, also where the map's edge leaves no room for the line
+/// and puts the places of very large ships on one point, so that they push each other about.
 #[test]
 fn ships_waiting_behind_a_long_repair_keep_their_places() {
-    let edge = |z: i32| (Vec3 { y: Fixed::from_int(-500), ..v(-3000, z) }, Vec3 { y: Fixed::from_int(500), ..v(3000, 3000) });
+    let edge = |z: i32| Some((Vec3 { y: Fixed::from_int(-600), ..v(-8000, z) }, Vec3 { y: Fixed::from_int(600), ..v(8000, 8000) }));
     for profile in Profile::ALL {
-        for bounds in [None, Some(edge(-600))] {
-            let case = format!("{profile:?}, at the edge {}", bounds.is_some());
-            let mut sim = game(content(profile, 0.002), Control::Human, Vec::new(), bounds);
+        for (count, radius, bounds) in [(5, 60, None), (5, 60, edge(-600)), (9, 240, edge(-900))] {
+            let case = format!("{profile:?}, {count} ships of {radius}, at the edge {}", bounds.is_some());
+            let mut sim = game(content(profile, radius, 0.002), Control::Human, Vec::new(), bounds);
             let yard = put(&mut sim, "fx_yard", Vec3::ZERO);
-            let ships: Vec<EntityId> = (0..5).map(|i| put(&mut sim, "fx_cruiser", v(700 + i * 150, -400))).collect();
+            let ships: Vec<EntityId> = (0..count).map(|i| put(&mut sim, "fx_cruiser", v(700 + i % 3 * radius * 5 / 2, i / 3 * radius * 5 / 2 - 400))).collect();
             for &ship in &ships {
                 sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(40);
             }
