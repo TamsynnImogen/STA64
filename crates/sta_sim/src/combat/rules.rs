@@ -431,8 +431,7 @@ pub(crate) fn closing_in_for_a_special_fires_at_the_own_pick(profile: Profile) -
     match profile {
         Profile::Fo4 => true, // S
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // S
-        // Not read; no special order of a player makes the craft close in there.
-        Profile::Sta1Classic => false,
+        Profile::Sta1Classic => false, // ?; not asked there
         Profile::Native => false, // ours
     }
 }

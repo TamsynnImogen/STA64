@@ -198,7 +198,7 @@ impl Sim {
         };
         keep.sort_unstable();
         keep.dedup();
-        let everyone = self.players.iter().filter_map(|(seat, _)| bit(*seat)).fold(0, |all, b| all | b);
+        let everyone = self.players.iter().filter_map(|(seat, _)| bit(*seat)).fold(0u32, |all, b| all | b);
         let it = &mut self.invalid_targets;
         it.keep = keep;
         it.hidden = hidden.to_vec();
