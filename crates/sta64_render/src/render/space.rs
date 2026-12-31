@@ -152,12 +152,33 @@ fn star_index_limits(cfg: Option<&sta_assets::cfg_h::CfgH>) -> [i64; 3] {
 }
 
 /// The `ART_CFG.h` count key of an Armada I layer (index into [`STAR_PREFIXES`]) in detail row `level`
-/// (`DETAIL_<level>_STARFIELD_<BACKGROUND|MEDIUM|CLOSE>_STAR_COUNT`). The original reads the row of the
-/// current detail level (read from the executable, static); STA64 reads [`STAR_DETAIL_LEVEL`]'s
-/// (INTERIM, until a detail setting selects the row).
+/// (`DETAIL_<level>_STARFIELD_<BACKGROUND|MEDIUM|CLOSE>_STAR_COUNT`).
 fn a1_star_count_key(layer: usize, level: u8) -> String {
-    const LAYERS: [&str; 3] = ["BACKGROUND", "MEDIUM", "CLOSE"];
-    format!("DETAIL_{level}_STARFIELD_{}_STAR_COUNT", LAYERS[layer.min(2)])
+    format!("DETAIL_{level}_STARFIELD_{}_STAR_COUNT", LAYER_NAMES[layer.min(2)])
+}
+
+/// The layers' names in `ART_CFG.h` keys, in [`STAR_PREFIXES`] order.
+const LAYER_NAMES: [&str; 3] = ["BACKGROUND", "MEDIUM", "CLOSE"];
+
+/// Armada I's entries at detail row `level`. Rule (read from the executable, static): each layer takes its count from
+/// the row of the current detail level, and each of its stars picks one of the layer's sprites at random: an index
+/// below `STARFIELD_<BACKGROUND|MEDIUM|CLOSE>_STAR_NUM_REPRESENTATIONS` (missing or below one: only `.0`, STA64's own
+/// guard). The picks are STA64's own random numbers, the same in every match.
+fn a1_star_entries(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> Vec<(String, u32, f32)> {
+    let Some(cfg) = cfg else { return Vec::new() };
+    let mut rng = Lcg(0x5354_4152);
+    let mut entries = Vec::new();
+    for (layer, prefix) in STAR_PREFIXES.iter().enumerate() {
+        let count = cfg.i64(&a1_star_count_key(layer, level)).unwrap_or(0);
+        let sprites = cfg.i64(&format!("STARFIELD_{}_STAR_NUM_REPRESENTATIONS", LAYER_NAMES[layer])).unwrap_or(1).max(1);
+        let mut picks = std::collections::BTreeMap::<i64, u32>::new();
+        for _ in 0..count {
+            let pick = (f64::from(rng.next()) * sprites as f64) as i64;
+            *picks.entry(pick.min(sprites - 1)).or_default() += 1;
+        }
+        entries.extend(picks.into_iter().map(|(i, n)| (format!("{prefix}.{i}"), n, 1.0)));
+    }
+    entries
 }
 
 /// The starfield's `(sprite, count, scale)` entries for `profile`.
@@ -168,8 +189,8 @@ fn a1_star_count_key(layer: usize, level: u8) -> String {
 /// of `ART_CFG.h`; every other key of that ODF is not a star entry. The sprite is the entry's
 /// key name.
 ///
-/// Armada I (rule: read from the executable, static): no starfield ODF is read. Each layer
-/// takes its count from `ART_CFG.h` and draws its one representation (`<prefix>.0`, scale 1).
+/// Armada I (rule: read from the executable, static): no starfield ODF is read; the entries come from
+/// `ART_CFG.h` ([`a1_star_entries`]), here those of the middle detail row.
 ///
 /// The count rule is [`counted`], the per-layer sizes [`layer_sizings`], applied by the caller.
 pub fn star_entries(
@@ -178,15 +199,7 @@ pub fn star_entries(
     cfg: Option<&sta_assets::cfg_h::CfgH>,
 ) -> Option<Vec<(String, u32, f32)>> {
     if profile == sta_content::Profile::Sta1Classic {
-        let entries = STAR_PREFIXES
-            .iter()
-            .enumerate()
-            .filter_map(|(layer, p)| {
-                let n = cfg?.i64(&a1_star_count_key(layer, STAR_DETAIL_LEVEL))?;
-                (n > 0).then(|| (format!("{p}.0"), n as u32, 1.0))
-            })
-            .collect();
-        return Some(entries);
+        return Some(a1_star_entries(cfg, STAR_DETAIL_LEVEL));
     }
     let odf = odf?;
     let mut entries = Vec::new();
@@ -202,9 +215,9 @@ pub fn star_entries(
 }
 
 /// The default detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the
-/// middle row (2). In the Armada II family, [`star_detail_level`] takes the player's
+/// middle row (2). In the original games, [`star_detail_level`] takes the player's
 /// five-step `graphics_detail` setting (`0..=4`, `None` = the middle step) as the `ART_CFG.h`
-/// row itself; Armada I and Native keep this middle row.
+/// row itself; Native keeps this middle row.
 pub const STAR_DETAIL_LEVEL: u8 = 2;
 
 /// Map the player's five-step `graphics_detail` setting to the `ART_CFG.h` starfield detail row:
@@ -222,17 +235,21 @@ pub fn star_detail_level(graphics_detail: Option<u8>) -> u8 {
 /// `DISTANCE_VARIATION`, `MAX_SIZE` and `SIZE_VARIATION` in the detail row; a star stands in the
 /// shell `[distance - variation, distance]` and is `size - rand * variation` across times its scale.
 ///
-/// An entry the row lacks (a mod's `ART_CFG.h` without it) is taken from the same layer's entry
-/// in the nearest other detail row the file has, else from [`OWN_STAR_SIZING`].
-pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarSizing; 3] {
-    let names = ["BACKGROUND", "MEDIUM", "CLOSE"];
+/// An entry the row lacks (a mod's `ART_CFG.h` without it) is the game's [`missing_entry`]; where a game has none,
+/// the same layer's entry in the nearest other detail row the file has, else [`OWN_STAR_SIZING`]'s. Without any
+/// `ART_CFG.h` every game takes [`OWN_STAR_SIZING`].
+pub fn layer_sizings(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarSizing; 3] {
     std::array::from_fn(|i| {
         let d = OWN_STAR_SIZING;
         let Some(c) = cfg else { return d };
         let f = |k: &str, v: f32| {
+            let key = |l: u8| format!("DETAIL_{l}_STARFIELD_{}_STAR_{k}", LAYER_NAMES[i]);
+            if let Some(missing) = missing_entry(profile) {
+                return c.f32(&key(level)).unwrap_or(missing);
+            }
             let mut levels: Vec<u8> = (0..=STAR_DETAIL_ROWS).collect();
             levels.sort_by_key(|l| (l.abs_diff(level), *l));
-            levels.into_iter().find_map(|l| c.f32(&format!("DETAIL_{l}_STARFIELD_{}_STAR_{k}", names[i]))).unwrap_or(v)
+            levels.into_iter().find_map(|l| c.f32(&key(l))).unwrap_or(v)
         };
         StarSizing {
             size: f("MAX_SIZE", d.size),
@@ -241,6 +258,19 @@ pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarS
             distance_variation: f("DISTANCE_VARIATION", d.distance_variation),
         }
     })
+}
+
+/// What a detail-row entry the mounted `ART_CFG.h` lacks reads as; `None`: STA64's own stand-ins.
+fn missing_entry(profile: sta_content::Profile) -> Option<f32> {
+    use sta_content::Profile;
+    match profile {
+        // The config reader's answer for a missing key; the engine has no defaults of its own for these (read from the
+        // executable, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(-1.0),
+        // Not read: interim.
+        Profile::Sta1Classic => None,
+        Profile::Native => None,
+    }
 }
 
 /// The highest detail row [`layer_sizings`] looks in for an entry its own row lacks.
@@ -260,11 +290,15 @@ pub struct StarCountRule {
 
 impl StarCountRule {
     /// `DETAIL_<n>_STARFIELD_MIN_STAR_COUNT`, `..._MAX_STAR_COUNT` and `..._STAR_COUNT_SCALE`;
-    /// `None` when the row has none of them (the ODF's counts stand).
-    pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> Option<StarCountRule> {
+    /// an entry the row lacks is the game's [`missing_entry`], so a row without any draws no star. Where a game has
+    /// none, or without any `ART_CFG.h`: `None` when the row has none of them (the ODF's counts stand).
+    pub fn from_cfg(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> Option<StarCountRule> {
         let c = cfg?;
         let get = |k: &str| c.f32(&format!("DETAIL_{level}_STARFIELD_{k}"));
         let (min, max, scale) = (get("MIN_STAR_COUNT"), get("MAX_STAR_COUNT"), get("STAR_COUNT_SCALE"));
+        if let Some(missing) = missing_entry(profile) {
+            return Some(StarCountRule { min: min.unwrap_or(missing), max: max.unwrap_or(missing), scale: scale.unwrap_or(missing) });
+        }
         if min.is_none() && max.is_none() && scale.is_none() {
             return None;
         }
@@ -293,9 +327,9 @@ pub fn counted(entries: Vec<(String, u32, f32)>, rule: Option<StarCountRule>) ->
     entries.into_iter().zip(rule.apply(&counts)).map(|((n, _, s), c)| (n, c, s)).collect()
 }
 
-/// The entries a Stock-look sky draws at detail row `level`. Armada I draws each layer's
-/// `ART_CFG.h` count as it is (read from the executable, static); the Armada II family cuts the
-/// ODF's counts by the chosen detail row ([`StarCountRule`]).
+/// The entries a Stock-look sky draws at detail row `level`. Armada I reads each layer's count from that row of
+/// `ART_CFG.h` ([`a1_star_entries`]), whatever `entries` holds; the Armada II family cuts the ODF's counts by the row
+/// ([`StarCountRule`]).
 pub fn stock_counts(
     profile: sta_content::Profile,
     entries: Vec<(String, u32, f32)>,
@@ -303,9 +337,9 @@ pub fn stock_counts(
     level: u8,
 ) -> Vec<(String, u32, f32)> {
     if profile == sta_content::Profile::Sta1Classic {
-        return entries;
+        return a1_star_entries(cfg, level);
     }
-    counted(entries, StarCountRule::from_cfg(cfg, level))
+    counted(entries, StarCountRule::from_cfg(profile, cfg, level))
 }
 
 /// The layer (index into [`STAR_PREFIXES`]) an entry's sprite name belongs to.
@@ -333,14 +367,18 @@ pub struct ShellStar {
 /// `[-D, D]^3` until its distance from the centre lies in `[D - DV, D]` (D and DV are its layer's
 /// distance and variation) and is `(MAX_SIZE - rand * SIZE_VARIATION) * scale` across, facing the
 /// centre with a random roll. Its quad has its corners at plus and minus that size, so the quad's
-/// edge is twice the size (`half` is the size). The random numbers are STA64's own sequence from `seed` (render-only).
+/// edge is twice the size (`half` is the size); a size below zero swaps the corners, which shows the same star. The random numbers are STA64's own sequence from `seed` (render-only).
 pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], seed: u64) -> Vec<ShellStar> {
     let mut rng = Lcg(seed);
     let mut out = Vec::new();
     for (entry, (name, count, scale)) in entries.iter().enumerate() {
         let l = layers[layer_of(name)];
-        // A row a mod wrote with no thickness (variation 0) or a distance below zero would never
-        // accept a draw: such a shell is taken as its outer radius, and the draws are bounded.
+        // No draw fits a distance below zero, and the engine would never finish placing the layer: it has no stars.
+        if l.distance < 0.0 {
+            continue;
+        }
+        // A row a mod wrote with no thickness (variation 0) would almost never accept a draw: such a shell is taken
+        // as its outer radius, and the draws are bounded.
         let outer = if l.distance.is_finite() { l.distance.max(0.0) } else { 0.0 };
         let inner = if l.distance_variation.is_finite() { (outer - l.distance_variation.max(0.0)).clamp(0.0, outer) } else { 0.0 };
         for _ in 0..*count {
@@ -356,7 +394,7 @@ pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], see
                 last = p;
             }
             let offset = offset.unwrap_or_else(|| last.normalize_or(Vec3::Z) * outer);
-            let size = (l.size - rng.next() * l.size_variation).max(0.0) * scale;
+            let size = ((l.size - rng.next() * l.size_variation) * scale).abs();
             out.push(ShellStar { entry, offset, half: size, roll: rng.next() * 2.0 * PI });
         }
     }
@@ -725,22 +763,44 @@ mod tests {
             "int DETAIL_0_STARFIELD_MIN_STAR_COUNT = 5;\nint DETAIL_0_STARFIELD_MAX_STAR_COUNT = 7;\nfloat DETAIL_0_STARFIELD_STAR_COUNT_SCALE = 0.25;\n\
              int DETAIL_2_STARFIELD_MAX_STAR_COUNT = 40;\n",
         );
-        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 0), Some(StarCountRule { min: 5.0, max: 7.0, scale: 0.25 }));
-        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 2), Some(StarCountRule { min: 0.0, max: 40.0, scale: 1.0 }));
-        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 1), None);
-        assert_eq!(StarCountRule::from_cfg(None, 2), None);
+        for profile in FAMILY {
+            let rule = |level| StarCountRule::from_cfg(profile, Some(&cfg), level);
+            assert_eq!(rule(0), Some(StarCountRule { min: 5.0, max: 7.0, scale: 0.25 }), "{profile:?}");
+            assert_eq!(rule(2), Some(StarCountRule { min: -1.0, max: 40.0, scale: -1.0 }), "{profile:?}: minus one for a missing entry");
+            assert_eq!(rule(1), Some(StarCountRule { min: -1.0, max: -1.0, scale: -1.0 }), "{profile:?}");
+            assert_eq!(StarCountRule::from_cfg(profile, None, 2), None, "{profile:?}: no file");
+        }
+        let own = |level| StarCountRule::from_cfg(sta_content::Profile::Native, Some(&cfg), level);
+        assert_eq!(own(2), Some(StarCountRule { min: 0.0, max: 40.0, scale: 1.0 }));
+        assert_eq!(own(1), None);
     }
 
-    /// The Armada II family cuts the ODF's counts; Armada I draws its layer counts as they are.
+    const FAMILY: [sta_content::Profile; 4] =
+        [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+    /// The Armada II family draws no stars from a file without the detail row's entries.
+    #[test]
+    fn a_row_without_count_entries_draws_no_star_in_the_armada_two_family() {
+        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_BSTAR = 2;\n");
+        let entries = vec![("bstar.0".to_owned(), 90, 1.0), ("bstar.1".to_owned(), 1, 1.0)];
+        for profile in FAMILY {
+            let left: u32 = stock_counts(profile, entries.clone(), Some(&cfg), 2).iter().map(|e| e.1).sum();
+            assert_eq!(left, 0, "{profile:?}");
+        }
+        assert_eq!(stock_counts(sta_content::Profile::Native, entries.clone(), Some(&cfg), 2), entries);
+    }
+
+    /// The Armada II family cuts the ODF's counts by the row's rule; Armada I draws its own layer counts as they are.
     #[test]
     fn only_the_armada_two_family_cuts_the_counts() {
         let cfg = sta_assets::cfg_h::CfgH::parse(
-            "int DETAIL_2_STARFIELD_MIN_STAR_COUNT = 10;\nint DETAIL_2_STARFIELD_MAX_STAR_COUNT = 20;\nfloat DETAIL_2_STARFIELD_STAR_COUNT_SCALE = 1.0;\n",
+            "int DETAIL_2_STARFIELD_MIN_STAR_COUNT = 10;\nint DETAIL_2_STARFIELD_MAX_STAR_COUNT = 20;\nfloat DETAIL_2_STARFIELD_STAR_COUNT_SCALE = 1.0;\n\
+             int DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT = 90;\nint DETAIL_2_STARFIELD_CLOSE_STAR_COUNT = 10;\n",
         );
         let entries = vec![("bstar.0".to_owned(), 90, 1.0), ("cstar.0".to_owned(), 10, 1.0)];
         let a2 = stock_counts(sta_content::Profile::Sta2Classic, entries.clone(), Some(&cfg), STAR_DETAIL_LEVEL);
         assert_eq!(a2.iter().map(|e| e.1).collect::<Vec<_>>(), [18, 2]);
-        let a1 = stock_counts(sta_content::Profile::Sta1Classic, entries.clone(), Some(&cfg), STAR_DETAIL_LEVEL);
+        let a1 = stock_counts(sta_content::Profile::Sta1Classic, Vec::new(), Some(&cfg), STAR_DETAIL_LEVEL);
         assert_eq!(a1, entries, "Armada I: one `.0` representation per layer, counts and scale untouched");
         assert!(a1.iter().all(|e| e.0.ends_with(".0") && e.2 == 1.0));
     }
@@ -788,16 +848,43 @@ mod tests {
             assert_eq!(low.iter().map(|e| e.1).collect::<Vec<_>>(), [8, 3], "{profile:?} low");
             assert_eq!(med.iter().map(|e| e.1).collect::<Vec<_>>(), [30, 10], "{profile:?} med");
             assert_eq!(high.iter().map(|e| e.1).collect::<Vec<_>>(), [60, 20], "{profile:?} high");
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(0)))[0].size, 12.0);
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(None))[0].size, 24.0);
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(4)))[0].size, 36.0);
+            assert_eq!(layer_sizings(profile, Some(&cfg), star_detail_level(Some(0)))[0].size, 12.0);
+            assert_eq!(layer_sizings(profile, Some(&cfg), star_detail_level(None))[0].size, 24.0);
+            assert_eq!(layer_sizings(profile, Some(&cfg), star_detail_level(Some(4)))[0].size, 36.0);
             // Step 2 is the middle row, the same as an unset setting.
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 24.0);
+            assert_eq!(layer_sizings(profile, Some(&cfg), star_detail_level(Some(2)))[0].size, 24.0);
             assert_eq!(stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2))), med);
         }
-        // Armada I leaves its counts untouched regardless of detail row.
-        let a1_entries = vec![("bstar.0".to_owned(), 60, 1.0)];
-        assert_eq!(stock_counts(sta_content::Profile::Sta1Classic, a1_entries.clone(), Some(&cfg), 0), a1_entries);
+    }
+
+    /// Armada I takes the layer counts of the chosen detail row.
+    #[test]
+    fn armada_one_counts_follow_the_detail_row() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_0_STARFIELD_BACKGROUND_STAR_COUNT = 6;\nint DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT = 60;\nint DETAIL_4_STARFIELD_MEDIUM_STAR_COUNT = 90;\n",
+        );
+        let a1 = sta_content::Profile::Sta1Classic;
+        let built = star_entries(a1, None, Some(&cfg)).unwrap();
+        assert_eq!(built, [("bstar.0".to_owned(), 60, 1.0)]);
+        assert_eq!(stock_counts(a1, built.clone(), Some(&cfg), 0), [("bstar.0".to_owned(), 6, 1.0)]);
+        assert_eq!(stock_counts(a1, built.clone(), Some(&cfg), 4), [("mstar.0".to_owned(), 90, 1.0)]);
+        assert!(stock_counts(a1, built, Some(&cfg), 3).is_empty());
+    }
+
+    /// Armada I spreads a layer's stars over its sprites; the layer's count stays.
+    #[test]
+    fn armada_one_stars_pick_among_the_layers_representations() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT = 50;\nint DETAIL_2_STARFIELD_MEDIUM_STAR_COUNT = 300;\nint DETAIL_2_STARFIELD_CLOSE_STAR_COUNT = 40;\n\
+             int STARFIELD_MEDIUM_STAR_NUM_REPRESENTATIONS = 3;\nint STARFIELD_CLOSE_STAR_NUM_REPRESENTATIONS = 0;\n",
+        );
+        let entries = star_entries(sta_content::Profile::Sta1Classic, None, Some(&cfg)).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, ["bstar.0", "mstar.0", "mstar.1", "mstar.2", "cstar.0"]);
+        assert_eq!((entries[0].1, entries[4].1), (50, 40));
+        let medium = &entries[1..4];
+        assert_eq!(medium.iter().map(|e| e.1).sum::<u32>(), 300);
+        assert!(medium.iter().all(|e| (60..140).contains(&e.1) && e.2 == 1.0), "{medium:?}");
     }
 
     #[test]
@@ -807,16 +894,28 @@ mod tests {
              float DETAIL_2_STARFIELD_MEDIUM_STAR_DISTANCE_VARIATION = 500.0;\nfloat DETAIL_2_STARFIELD_CLOSE_STAR_MAX_SIZE = 90.0;\n\
              float DETAIL_2_STARFIELD_CLOSE_STAR_SIZE_VARIATION = 9.0;\n",
         );
-        let l = layer_sizings(Some(&cfg), 2);
+        let l = layer_sizings(sta_content::Profile::Sta2Classic, Some(&cfg), 2);
         assert_eq!(l[0].size, 10.0);
         assert_eq!((l[1].distance, l[1].distance_variation), (3000.0, 500.0));
         assert_eq!((l[2].size, l[2].size_variation), (90.0, 9.0));
         assert_ne!(l[0], l[1]);
         assert_ne!(l[1], l[2]);
-        assert_eq!(layer_sizings(None, 2)[2].size, layer_sizings(None, 0)[2].size);
+        assert_eq!(l[2].distance, -1.0, "minus one for a missing entry");
     }
 
-    /// An entry the row lacks comes from the same layer's nearest other row, else STA64's own values.
+    /// An entry the row lacks is minus one in the Armada II family, also where another row has it.
+    #[test]
+    fn a_missing_row_entry_is_minus_one_in_the_armada_two_family() {
+        let cfg = sta_assets::cfg_h::CfgH::parse("float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;\n");
+        for profile in FAMILY {
+            let l = layer_sizings(profile, Some(&cfg), 2);
+            assert_eq!(l, [StarSizing { size: -1.0, size_variation: -1.0, distance: -1.0, distance_variation: -1.0 }; 3], "{profile:?}");
+            assert_eq!(layer_sizings(profile, Some(&cfg), 3)[1].size, 33.0, "{profile:?}");
+            assert_eq!(layer_sizings(profile, None, 2), [OWN_STAR_SIZING; 3], "{profile:?}: no file");
+        }
+    }
+
+    /// Armada I and Native: an entry the row lacks comes from the same layer's nearest other row, else STA64's own values.
     #[test]
     fn a_missing_row_entry_comes_from_the_nearest_row_else_our_own() {
         let cfg = sta_assets::cfg_h::CfgH::parse(
@@ -825,12 +924,14 @@ float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;
              float DETAIL_4_STARFIELD_CLOSE_STAR_MAX_DISTANCE = 4444.0;
 ",
         );
-        let l = layer_sizings(Some(&cfg), 2);
-        assert_eq!(l[1].size, 33.0, "row 3 is nearer row 2 than row 0");
-        assert_eq!(l[2].distance, 4444.0);
-        assert_eq!(l[0], OWN_STAR_SIZING);
-        assert_eq!(l[1].size_variation, OWN_STAR_SIZING.size_variation);
-        assert_eq!(layer_sizings(None, 2), [OWN_STAR_SIZING; 3]);
+        for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+            let l = layer_sizings(profile, Some(&cfg), 2);
+            assert_eq!(l[1].size, 33.0, "row 3 is nearer row 2 than row 0");
+            assert_eq!(l[2].distance, 4444.0);
+            assert_eq!(l[0], OWN_STAR_SIZING);
+            assert_eq!(l[1].size_variation, OWN_STAR_SIZING.size_variation);
+            assert_eq!(layer_sizings(profile, None, 2), [OWN_STAR_SIZING; 3]);
+        }
     }
 
     /// A layer without its index limit keeps the engine's own for that layer; it never borrows another layer's.
@@ -885,24 +986,33 @@ float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;
         assert!(stars.iter().all(|s| (s.half * 2.0 - 60.0).abs() < 1e-3), "{:?}", stars[0]);
     }
 
-    /// A layer without thickness, or with a distance below zero, still places every star (no endless draw).
+    /// A layer without thickness still places every star (no endless draw); one with a distance below zero has none.
     #[test]
     fn a_shell_without_thickness_still_places_its_stars() {
         let thin = StarSizing { size: 10.0, size_variation: 0.0, distance: 3000.0, distance_variation: 0.0 };
         let below = StarSizing { size: 10.0, size_variation: 0.0, distance: -50.0, distance_variation: 9.0 };
         let entries = [("bstar.0".to_owned(), 40, 1.0), ("mstar.0".to_owned(), 40, 1.0)];
         let stars = shell_stars(&entries, &[thin, below, thin], 4);
-        assert_eq!(stars.len(), 80);
-        for s in &stars[..40] {
+        assert_eq!(stars.len(), 40);
+        for s in &stars {
+            assert_eq!(s.entry, 0);
             assert!((s.offset.length() - 3000.0).abs() < 0.5, "{}", s.offset.length());
         }
-        assert!(stars[40..].iter().all(|s| s.offset == Vec3::ZERO));
+    }
+
+    /// A size below zero swaps the quad's corners: the star is drawn as large as its absolute size.
+    #[test]
+    fn a_size_below_zero_draws_a_star_of_its_absolute_size() {
+        let layer = StarSizing { size: -1.0, size_variation: -1.0, distance: 3000.0, distance_variation: 500.0 };
+        let stars = shell_stars(&[("bstar.0".to_owned(), 40, 3.0)], &[layer; 3], 4);
+        assert!(stars.iter().all(|s| (0.0..=3.0).contains(&s.half)));
+        assert!(stars.iter().any(|s| s.half > 1.0));
     }
 
     /// The shell is fixed in the world, so a camera that moves sees the near stars move against the far ones.
     #[test]
     fn the_shell_gives_parallax() {
-        let layers = layer_sizings(None, 2);
+        let layers = [OWN_STAR_SIZING; 3];
         let entries = [("bstar.0".to_owned(), 200, 1.0)];
         let stars = shell_stars(&entries, &layers, 3);
         let centre = Vec3::new(500.0, 0.0, -300.0);
