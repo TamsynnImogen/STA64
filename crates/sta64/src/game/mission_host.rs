@@ -417,6 +417,15 @@ pub(crate) fn share_nebula_spins(handle: Option<Res<MissionHandle>>, spins: Opti
     }
 }
 
+/// The background and stars a mission's script chose are asked for as the match begins: a load runs the script
+/// again before the client listens, and no presentation event carries the choice then.
+fn share_starfield(handle: Option<Res<MissionHandle>>, mut messages: MessageWriter<SimMsg>) {
+    let Some(handle) = handle else { return };
+    for call in handle.with(|rt| rt.starfield()) {
+        messages.write(SimMsg(SimEvent::Present(call)));
+    }
+}
+
 /// The sim of a launched mission starts stepping (or, back at the front end, is not held for ever).
 fn release_sim(mut commands: Commands) {
     commands.remove_resource::<crate::sim_link::SimHeld>();
@@ -786,7 +795,7 @@ impl Plugin for MissionHostPlugin {
             .add_message::<ScriptReply>()
             .add_message::<SimMsg>()
             .add_message::<Notice>()
-            .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
+            .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, share_starfield, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
             // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
             .add_systems(Update, share_nebula_spins.before_weak(GameSet::Ui))
@@ -824,6 +833,32 @@ impl Plugin for MissionHostPlugin {
 mod spin_tests {
     use super::*;
     use crate::render::stock::nebula_light::ScriptNebulaSpins;
+
+    /// The last choice of stars and a later background of its own are asked for again, in order.
+    #[test]
+    fn a_beginning_match_asks_for_the_background_its_script_chose() {
+        let source = "A2.Starfield_Load_New_Background_Geometry('one', 'stars_one'); \
+                      A2.Starfield_Load_Background_Geometry('two'); \
+                      A2.Starfield_Load_New_Background_Geometry('three', 'stars_three'); \
+                      A2.Starfield_Load_Background_Geometry('four'); \
+                      A2.Starfield_Load_Background_Geometry('five')";
+        let rt = MissionRuntime::from_source_with("invented.lua", "", 1, sta_mission::api::MissionConfig::default());
+        rt.eval::<()>(source).unwrap();
+        let mut app = App::new();
+        app.add_message::<SimMsg>().insert_resource(handle(rt)).add_systems(Update, share_starfield);
+        app.update();
+        let sent: Vec<Vec<sta_sim::present::Arg>> = app
+            .world_mut()
+            .resource_mut::<Messages<SimMsg>>()
+            .drain()
+            .filter_map(|SimMsg(event)| match event {
+                SimEvent::Present(sta_sim::present::Presentation::Call { args, .. }) => Some(args),
+                _ => None,
+            })
+            .collect();
+        let text = |s: &str| sta_sim::present::Arg::Text(s.into());
+        assert_eq!(sent, [vec![text("three"), text("stars_three")], vec![text("five")]]);
+    }
 
     fn handle(rt: MissionRuntime) -> MissionHandle {
         MissionHandle {

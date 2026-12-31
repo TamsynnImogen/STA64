@@ -60,7 +60,7 @@ pub(super) fn apply_script_background(
         match (name.as_str(), args.as_slice()) {
             ("A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) => Some(background),
             // The new-background form (the Roots loader's `Map:loadStarfield(model, odf)` with an ODF) loads
-            // the same geometry; what the engine takes from the ODF is not read (interim: nothing).
+            // the same geometry; its ODF names the stars (`stars::apply_script_stars`).
             ("A2.Starfield_Load_New_Background_Geometry", [Arg::Text(background), Arg::Text(_)]) => Some(background),
             _ => None,
         }

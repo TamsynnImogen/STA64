@@ -532,6 +532,9 @@ pub(crate) struct Ctx {
     pub(crate) sight: script_sight::Store,
     /// What scripts wrote on handles of the map's nebulae ([`map_nebula`]).
     pub(crate) map_nebulae: map_nebula::Store,
+    /// The background calls that still count: the last that named a starfield ODF, then a later one that
+    /// named the model alone ([`Ctx::note_starfield`]).
+    pub(crate) starfield: Vec<sta_sim::present::Presentation>,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -648,6 +651,7 @@ impl Ctx {
             pass_events: Vec::new(),
             sight: script_sight::Store::default(),
             map_nebulae: map_nebula::Store::default(),
+            starfield: Vec::new(),
         }
     }
 
@@ -714,6 +718,7 @@ impl Ctx {
         };
         if let CommandKind::Edit(Edit::Present(p)) = &kind {
             self.cine.observe(p, self.view.tick, &self.paths);
+            self.note_starfield(p);
         }
         self.commands.push(Command { player, seq, kind });
         Ok(seq)
@@ -723,6 +728,20 @@ impl Ctx {
     pub fn present_later(&mut self, seconds: f64, p: sta_sim::present::Presentation) {
         let due = self.view.tick + (seconds.max(0.0) * f64::from(sta_core::TICK_HZ)).round() as u64;
         self.delayed.push((due, p));
+    }
+
+    /// Keep a script's choice of background and stars, which the original saves (read from the executable,
+    /// static): the client asks for it when a loaded match begins, as no presentation repeats it.
+    fn note_starfield(&mut self, p: &sta_sim::present::Presentation) {
+        let sta_sim::present::Presentation::Call { name, args } = p else { return };
+        match name.as_str() {
+            "A2.Starfield_Load_New_Background_Geometry" => self.starfield.clear(),
+            "A2.Starfield_Load_Background_Geometry" => self.starfield.retain(|kept| {
+                matches!(kept, sta_sim::present::Presentation::Call { args: a, .. } if a.len() > args.len())
+            }),
+            _ => return,
+        }
+        self.starfield.push(p.clone());
     }
 
     /// Queue the delayed presentations that are due at the current view tick, in request order.

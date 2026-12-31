@@ -763,6 +763,12 @@ impl MissionRuntime {
         self.inner.ctx.borrow().absent_paths.iter().map(|(k, v)| (k.clone(), *v)).collect()
     }
 
+    /// The background and star calls of the script that still count, in call order: a client that begins a
+    /// loaded match presents them again.
+    pub fn starfield(&self) -> Vec<sta_sim::present::Presentation> {
+        self.ctx.borrow().starfield.clone()
+    }
+
     /// The spin weights the script set on nebulae, by the nebula's handle id (a script-made unit or a map
     /// nebula, `sta_sim::present::map_region_of`), as the mission keeps them; a loaded game's caught-up
     /// runtime answers them too, so the client can draw them again.
