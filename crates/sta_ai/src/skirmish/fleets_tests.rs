@@ -36,6 +36,11 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     content_with(profile, |_| {})
 }
 
+/// [`content`] with invented formation files.
+fn content_with_formations(profile: Profile) -> Arc<ContentDb> {
+    Arc::new((*content(profile)).clone().with_formations(sta_content::fake::formations()))
+}
+
 /// [`content`] with `edit` applied to every unit definition.
 fn content_with(profile: Profile, edit: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
@@ -144,7 +149,7 @@ fn stage(ai: &SkirmishController) -> Stage {
 #[test]
 fn an_attack_fleet_waits_moves_in_fights_and_stands_down() {
     for (profile, wait) in [(Profile::Sta2Classic, ATTACK_RALLY_WAIT), (Profile::Fo3, ATTACK_RALLY_WAIT), (Profile::Fo4, 0)] {
-        let db = content(profile);
+        let db = content_with_formations(profile);
         let mut ai = controller(&db, "", false);
         let dest = at(2000, 0);
         found(&mut ai, FleetKind::Attack, &[1, 2, 3, 4, 5], dest);
@@ -422,14 +427,14 @@ fn a_siege_fleets_spotter_cloaks_when_it_can() {
 }
 
 /// The formation a fleet flies in is the content's file of the engine's number: 1 for a siege, 2 for the others;
-/// content without formation files gets no formation order. A
-/// ship on its own takes none.
+/// content without formation files gets no formation order.
+/// A ship on its own takes none.
 #[test]
 fn a_fleet_flies_in_the_formation_of_its_kind() {
     let numbers = [FleetKind::Siege, FleetKind::Attack, FleetKind::Defend, FleetKind::Explore].map(FleetKind::formation);
     assert_eq!(numbers, [1, 2, 2, 2]);
     let without_files = content(Profile::Sta2Classic);
-    let with_files = Arc::new((*without_files).clone().with_formations(sta_content::fake::formations()));
+    let with_files = content_with_formations(Profile::Sta2Classic);
     for (db, ships, formed) in [(&with_files, &[1u32][..], false), (&with_files, &[1, 2], true), (&without_files, &[1, 2], false)] {
         let mut ai = controller(db, "", false);
         found(&mut ai, FleetKind::Defend, ships, at(0, 0));
