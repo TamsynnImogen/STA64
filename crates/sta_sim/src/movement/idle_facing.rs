@@ -6,6 +6,8 @@
 //! order of its player replaces the turning at once, and a craft on hold fire (green) holds its heading as well.
 //!
 //! Left as they are:
+//! - a craft that still moves: one under way keeps its course while it fires (measured), so the turn waits until
+//!   it stands;
 //! - a member of a group that is still under way: its followers' places turn with the leader's heading, so a
 //!   turning leader would swing the formation round (STA64's own reason);
 //! - a craft with an artillery weapon, one whose class holds its heading (`turnToFire = 0`) and one fully under a

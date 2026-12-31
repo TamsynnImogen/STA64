@@ -25,4 +25,4 @@ Scene: construction Seed=3
 16. Run until tick 1677
 17. Run 1 ticks
 18. Run until tick 3900
-19. Expect digest at tick 3900 is "fab233dd2f5ed51b"
+19. Expect digest at tick 3900 is "199294fe0e3d3432"

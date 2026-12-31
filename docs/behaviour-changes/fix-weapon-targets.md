@@ -4,7 +4,7 @@ Evidence grade: read from the executables and the Fleet Operations hooks, static
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| idle craft and its best target (`attackPower`) | Sta2Classic, Fo3, FleetOps4 | keeps its heading | turns to that enemy where it stands, also out of weapon reach; not at green alert, not while its group is under way | the original's idle routine turns the craft |
+| idle craft and its best target (`attackPower`) | Sta2Classic, Fo3, FleetOps4 | keeps its heading | turns to that enemy where it stands, also out of weapon reach; not at green alert, not while it still moves or its group is under way | the original's idle routine turns the craft |
 | `forceInvalidateTarget` on an ordered special | Sta2Classic, Fo3, FleetOps4, Fo4 | marks its target when the cast takes | marks it as soon as the cast is tried, also when no shot leaves | the original marks after every try |
 | an idle craft's own attack on an enemy that gets marked | Sta2Classic, Fo3, FleetOps4, Fo4 | stays on it and holds its fire | goes over to another enemy, if there is one; an ordered attack stays | the original's idle craft picks again on every update |
 | an idle craft's answer to a marked attacker | Sta2Classic, Fo3, FleetOps4, Fo4 | attacks it without a shot | one volley goes out first, and it stays on that enemy | the answer is an attack order in the original, and an order clears the mark |
