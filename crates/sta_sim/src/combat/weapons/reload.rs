@@ -201,10 +201,14 @@ impl Weapons {
             let Some(def) = units.get(id).and_then(|unit| db.unit(unit.def)) else { continue };
             for (i, (mount, hardpoint)) in mounts.iter().zip(&def.hardpoints).enumerate() {
                 let (Ok(index), Some(w)) = (u8::try_from(i), db.weapon(hardpoint.weapon.key)) else { continue };
+                let left = mount.ready.saturating_sub(tick);
+                if left == 0 {
+                    continue;
+                }
                 let delay = fleet_ops_cycle(db, w).map_or(w.refire, |cycle| {
                     self.cannon_cycles.get(&(id, index)).map_or(cycle.delays[0], |progress| progress.last_delay(cycle))
                 });
-                rows.extend(WeaponWait::of(id, i, w, mount.ready.saturating_sub(tick), delay, self.crew_factor(db, w, id)));
+                rows.extend(WeaponWait::of(id, i, w, left, delay, self.crew_factor(db, w, id)));
             }
         }
         rows

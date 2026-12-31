@@ -339,7 +339,7 @@ pub(in crate::ui::hud) fn update_tint(
     let seen = seen(&feed, unit.id);
     for (mut icon, ..) in &mut icons {
         let withheld = db.weapon(icon.weapon)
-            .is_some_and(|w| w.base.special == Some(true) && !super::commands::possible(db, w, false, &feed.view, def, unit.id));
+            .is_some_and(|w| w.base.special == Some(true) && !super::super::commands::possible(db, w, false, &feed.view, def, unit.id));
         if icon.withheld != withheld {
             icon.withheld = withheld;
         }

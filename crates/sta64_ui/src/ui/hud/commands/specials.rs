@@ -64,7 +64,7 @@ fn place_special(taken: &mut [bool], slot: i64) -> Option<usize> {
 /// Whether the owner's technology tree lets a special weapon have a button ([`TreeGate`]). A weapon the craft was
 /// granted at run time (`granted`, an assimilated technology) skips the test. No tree, or no merged lists: no gate
 /// (read from the executables and the hooks, static).
-pub(in crate::ui::hud) fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
+pub(crate) fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
     let (Some(rules), Some(tree)) = (MergedLists::of(db.profile()), db.tech_tree().filter(|_| !granted)) else { return true };
     match rules.tree {
         TreeGate::Possible => tree.possible(&weapon.odf),
@@ -1039,6 +1039,9 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
                 assert_eq!(offered(&feed), (true, true, profile.is_armada2()), "{profile:?} {kind:?}: ready");
                 Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
                 assert_eq!(offered(&feed), (false, false, false), "{profile:?} {kind:?}: recharging");
+                // Where the button shows its recharge it keeps its look; the pick stays shut.
+                feed.weapon_waits = vec![sta_sim::combat::weapons::WeaponWait { unit: EntityId(1), mount: 0, left: 5, whole: 10 }];
+                assert_eq!(offered(&feed), (profile.is_fleet_ops4_family(), false, false), "{profile:?} {kind:?}: filling");
             }
         }
     }
