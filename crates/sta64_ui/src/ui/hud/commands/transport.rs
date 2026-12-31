@@ -88,7 +88,7 @@ pub fn in_transport_range(feed: &HudFeed, ids: Vec<EntityId>, target: EntityId) 
     })).collect()
 }
 
-/// Ready carriers for the selected transport command, those with `assault` for a transport attack.
+/// Ready carriers for the selected transport command, those the capture command is offered to for a transport attack.
 pub fn transporters(feed: &HudFeed, ids: &[EntityId], attack: bool) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| {

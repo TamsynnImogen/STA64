@@ -850,9 +850,12 @@ The capture command orders it. A plain attack becomes one as well:
 - Under Fleet Operations and Roots a computer's craft boards only a target with less crew than half its own maximum,
   and a human's craft that picked the target itself only one with less crew than its own maximum. A player's order
   is not weighed.
-- The palette offers the capture command for `assault = 1` only. In Roots any craft with `combat = 1` carries out
-  the order if it comes otherwise, and the plain transport order of a craft with `weldingAnimSpeed = 0` becomes a
-  transport attack when it cannot start, for example because the enemy's shields are up.
+- The palette offers the capture command for `assault = 1`, and in Roots for now also for a craft with
+  `weldingAnimSpeed = 0`. In Roots any craft with `combat = 1` carries out the order, and the plain transport order
+  of a craft with `weldingAnimSpeed = 0` becomes a transport attack when it cannot start, for example because the
+  enemy's shields are up.
+- To have a craft with `assault = 1` simply destroy its target, set its special weapon autonomy to low before the
+  attack order.
 
 ## Captures by boarding
 

@@ -13,7 +13,7 @@
 //! range, more own crew than the floor) it beams parties over instead, and neither fires nor
 //! manoeuvres ([`Sim::step_transport_attacks`]). It has no red status stop: it goes on to the crew floor.
 //! - A craft with `ASSAULT` takes the order; in Roots any craft does that may attack at all. The palette offers
-//!   it for `ASSAULT` alone ([`attack_offered`]).
+//!   it for `ASSAULT`, and in Roots for now for `weldingAnimSpeed` 0 as well ([`attack_offered`]).
 //! - A plain attack of a craft with `ASSAULT` becomes one, by who commands it and its special
 //!   weapon autonomy ([`TransportAttack`]).
 //! - On a target it was not ordered at, a human's craft boards at high special weapon autonomy, at
@@ -315,10 +315,12 @@ fn attack_capable(db: &ContentDb, d: &UnitDef) -> bool {
     TransportAttack::of(db.profile()).is_some_and(|rules| d.transport.assault || !rules.order_needs_assault) && !d.combat_orders_refused
 }
 
-/// Whether the palette offers a craft of this class the transport attack: with `ASSAULT` only, also in Roots, which
-/// takes the order without it (read from the executables, static).
+/// Whether the palette offers a craft of this class the transport attack: with `ASSAULT` (read from the executables,
+/// static). Interim, Roots: also a class with `weldingAnimSpeed` 0, as STA64 offered it before. Roots itself was read
+/// to offer the command by `ASSAULT` alone, which none of its classes sets, but that was not seen in the running game
+/// (`docs/todo/fix-transport-attack.md`); the order is taken from such a craft either way.
 pub fn attack_offered(db: &ContentDb, d: &UnitDef) -> bool {
-    d.transport.assault && attack_capable(db, d)
+    (d.transport.assault || attacks_by_weld(db, d)) && attack_capable(db, d)
 }
 
 /// Roots: the class whose plain transport order may become a transport attack.
