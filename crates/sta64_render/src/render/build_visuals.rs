@@ -15,7 +15,8 @@ use crate::render::construction::{ConstructionEdges, ConstructionPart, Construct
 use crate::render::fx::quad::{self, FxQuadMaterial, Look};
 use crate::render::fx::specials::UnitFade;
 use crate::render::overlays::ModelBounds;
-use crate::render::units::{NeedsModel, TeamColour, cinematic_reveal, drawn_units, to_bevy};
+use crate::engine::presentation::drawn_units;
+use crate::render::units::{NeedsModel, TeamColour, cinematic_reveal, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::render::unbuild::{self, Leaves};
 use crate::sim_link::{ContentRes, SimEntity, SimLink, SimMsg};
