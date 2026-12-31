@@ -547,6 +547,42 @@ impl Transporter {
     }
 }
 
+/// How the transport attack goes: an attack that boards its target as soon as that can be boarded
+/// ([`super::boarding`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransportAttack {
+    /// A plain attack order of a human's craft with `ASSAULT` becomes one, unless its special weapon autonomy is low.
+    pub humans_convert: bool,
+    /// One of a computer's craft becomes one at low special weapon autonomy too, and not only above it.
+    pub computers_convert_at_low: bool,
+    /// Whether the crews are compared before a boarding: a computer boards a crew of under half its own maximum only,
+    /// a human's craft that chose the target itself one of under its whole maximum.
+    pub compares_crews: bool,
+}
+
+impl TransportAttack {
+    /// `None` for a game without a transport attack.
+    pub(crate) fn of(profile: Profile) -> Option<Self> {
+        match profile {
+            // S
+            Profile::Sta2Classic => Some(Self { humans_convert: true, computers_convert_at_low: true, compares_crews: false }),
+            // S: the executable's conversion, the hooks' comparison.
+            Profile::Fo3 | Profile::FleetOps4 => Some(Self { humans_convert: true, computers_convert_at_low: true, compares_crews: true }),
+            // S
+            Profile::Fo4 => Some(Self { humans_convert: false, computers_convert_at_low: false, compares_crews: true }),
+            // S: it has no such command.
+            Profile::Sta1Classic => None,
+            // ours, not chosen
+            Profile::Native => None,
+        }
+    }
+
+    /// Whether a plain attack order of a craft with `ASSAULT` becomes a transport attack.
+    pub(crate) fn converts(&self, computer: bool, special_autonomy: u8) -> bool {
+        if computer { self.computers_convert_at_low || special_autonomy > 0 } else { self.humans_convert && special_autonomy > 0 }
+    }
+}
+
 /// Whether a starbase taken by fighting boarders shows its new owner for a while what its old one sees.
 pub(crate) fn captured_starbase_shares_its_sight(profile: Profile) -> bool {
     match profile {

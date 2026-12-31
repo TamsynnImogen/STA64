@@ -1263,6 +1263,7 @@ impl Sim {
                 held.extend(self.wormhole_transit.transits.keys().copied());
             }
             held.extend(nebula_holds.held.iter().copied());
+            held.extend(self.step_transport_attacks(&db));
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
             self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });

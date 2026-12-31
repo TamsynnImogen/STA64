@@ -320,6 +320,11 @@ impl Watchdog {
         self.own_picks.iter().filter(|(id, _)| self.answers.get(*id).is_none()).map(|(id, enemy)| (id, *enemy))
     }
 
+    /// Whether `id` attacks `enemy` of its own accord, and not by an order.
+    pub(crate) fn is_own_pick(&self, id: EntityId, enemy: EntityId) -> bool {
+        self.own_picks.get(id) == Some(&enemy)
+    }
+
     /// Drop the given-up enemies `over` says so of.
     fn lift(&mut self, over: impl Fn(EntityId, &GivenUp) -> bool) {
         let mut empty = Vec::new();
