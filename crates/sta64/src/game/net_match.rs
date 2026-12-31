@@ -315,11 +315,13 @@ impl NetShared {
     }
 
     /// The waiting box at `now`: `None` while the match runs, has ended or is stopped by a
-    /// desync, and while the wait is shorter than [`NetOptions::stall_after`].
+    /// desync, and while the wait is shorter than [`NetOptions::stall_after`]. A desync that
+    /// was repaired is over: the match waits for seats again as before it.
     pub fn waiting(&self, now: Instant) -> Option<Waiting> {
         let (since, seats) = self.stall.as_ref()?;
         let waited = now.saturating_duration_since(*since);
-        if self.ending.is_some() || self.desync.is_some() || waited < self.opts.stall_after {
+        let stopped = self.desync.as_ref().is_some_and(|d| d.stage != DesyncStage::Repaired);
+        if self.ending.is_some() || stopped || waited < self.opts.stall_after {
             return None;
         }
         let seats = seats.iter().map(|&seat| WaitedFor { seat, may_drop: self.may_drop(seat, now) }).collect();
@@ -446,6 +448,13 @@ impl NetGame {
         self.lock().on_resync_event(e);
     }
 
+    /// Tests: the match has waited for `seats` since `since`, as a step that found the next
+    /// turn incomplete records it.
+    #[cfg(test)]
+    pub(super) fn set_stall(&self, since: Instant, seats: Vec<PlayerId>) {
+        self.lock().stall = Some((since, seats));
+    }
+
     /// The connection's handle (tests cut or kick through it).
     pub fn control(&self) -> NetControl {
         self.lock().control.clone()
@@ -504,6 +513,10 @@ impl CommandRouter for PeerRouter {
                 None
             }
             StepOutcome::Halted => {
+                // A desync stop is not a wait for a seat: the time it takes must not count
+                // against whoever the match waits for first when it plays on (the host's
+                // drop button goes by that time).
+                s.stall = None;
                 // The first halt writes the report, before any repair changes the sim.
                 s.note_desync();
                 None

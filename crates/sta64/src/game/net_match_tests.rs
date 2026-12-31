@@ -653,6 +653,44 @@ fn a_match_the_host_does_not_repair_in_time_ends_with_the_reason() {
 }
 
 #[test]
+fn a_wait_from_before_a_desync_stop_does_not_count_when_the_match_plays_on() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("stale-wait"));
+    // The host repairs nobody: the match stays stopped for as long as the test looks at it.
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3600), ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the host is stopped", |a| game(&a[0]).read(|s| s.desync.is_some()));
+    // The host was waiting for the guest's record when the stop came.
+    game(&apps[0]).set_stall(Instant::now(), vec![PlayerId(1)]);
+    // The stop takes that wait away: whoever is waited for after it is waited for from then,
+    // and the host's drop button goes by that time.
+    until(&mut apps, "the stop ends the wait", |a| game(&a[0]).read(|s| s.stall.is_none()));
+    assert!(offers(&apps[0]).is_empty());
+}
+
+#[test]
+fn after_a_repaired_desync_a_frozen_client_is_waited_for_and_can_be_dropped() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("repaired-then-frozen"));
+    let o = NetOptions { limits: Some(ResyncLimits { min_attempt_interval: Duration::from_millis(1), bytes_per_sec: 100_000_000, burst_bytes: 100_000_000, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the desync is repaired on the host", |a| game(&a[0]).read(|s| s.desync.as_ref().is_some_and(|d| d.stage == DesyncStage::Repaired)) && game(&a[0]).tick() > 400);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 90);
+    // Seat 2's game freezes. The repaired desync is over: the box and the host's button come
+    // as in a match that never went out of step.
+    let frozen = apps.pop().unwrap();
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())] && status_has(&a[0], "Waiting for Data"));
+    assert!(game(&apps[0]).drop_waited_for(PlayerId(2)));
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    frozen.world();
+}
+
+#[test]
 fn a_host_that_will_not_repair_ends_the_match_for_everyone_with_the_reason() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("unrepaired"));
