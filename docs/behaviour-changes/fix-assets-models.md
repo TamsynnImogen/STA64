@@ -1,4 +1,4 @@
-# PR #0000: Assimilated look, resting model tracks and the originals' model reading rules
+# PR #2984: Assimilated look, resting model tracks and the originals' model reading rules
 
 Evidence grade: read from the executable, static (Armada I and Armada II; the Fleet Operations games and Roots run Armada II's routines here).
 

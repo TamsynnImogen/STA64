@@ -1,4 +1,4 @@
-# Model format sweep: assimilated look, resting tracks, reader rules (fix/assets-models)
+# Model format sweep: assimilated look, resting tracks, reader rules (PR #2984)
 
 ## Follow-ups
 
