@@ -361,6 +361,11 @@ so on) at random, as many as `STARFIELD_BACKGROUND_STAR_NUM_REPRESENTATIONS`
 In the Armada II family a mission script can name another starfield ODF
 during the match (`Map:loadStarfield(model, odf)`).
 
+A star blends as its sprite's `@tmaterial` says, like any other sprite (see
+[Sprites and particles on a model](../../../graphics/models/#sprites-and-particles-on-a-model)):
+an `additive` star sheet adds its whole colour, whatever its alpha channel
+holds.
+
 The three layers (`bstar`, `mstar`, `cstar`) each have their own size and
 distance rows in `ART_CFG.h`. The stars stand in a shell about the map centre,
 fixed in the world, so they shift against each other as the camera moves across

@@ -339,9 +339,8 @@ pub(crate) enum OrdnanceDefence {
 impl OrdnanceDefence {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
-            Profile::FleetOps4 => Self::OwnScan, // S
+            Profile::Fo3 | Profile::FleetOps4 => Self::OwnScan, // S
             Profile::Fo4 => Self::OwnScanWithATimer, // S
-            Profile::Fo3 => Self::AsPointDefence, // interim: closed, `docs/todo/sweep-1-weapon-targets.md`
             Profile::Sta1Classic | Profile::Sta2Classic => Self::AsPointDefence, // no such class
             Profile::Native => Self::AsPointDefence, // ours, not chosen
         }

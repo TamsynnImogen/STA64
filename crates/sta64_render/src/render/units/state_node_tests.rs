@@ -76,8 +76,14 @@ struct Bench {
 
 impl Bench {
     fn new(profile: Profile, race: &str, yellow: &[(&str, f64)], model: Model) -> Bench {
-        let mut def = sta_content::UnitDef::new("t_craft", "starbase");
+        Bench::of_class(profile, "craft", 100, race, yellow, model)
+    }
+
+    /// Over a class with this `classLabel` and `crewCost`.
+    fn of_class(profile: Profile, class: &str, crew_cost: i32, race: &str, yellow: &[(&str, f64)], model: Model) -> Bench {
+        let mut def = sta_content::UnitDef::new("t_craft", class);
         def.model = "t_model".into();
+        def.crew = Fixed::from_int(crew_cost);
         def.race = race.into();
         let rows = yellow.iter().map(|&(race, y)| (race.to_owned(), RaceRepair { crew_yellow_status: Some(Fixed::from_f64(y)), ..RaceRepair::default() })).collect();
         let db = sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap().with_rules(Rules::default().with_race_repairs(rows));
@@ -193,6 +199,46 @@ fn armada_one_shows_each_crew_part_one_step_later() {
     let mut chain = Bench::new(Profile::Sta1Classic, "race", &[], with_crew(5, true));
     for &(percent, _, n) in STEPS.iter().chain(STEPS.iter().rev()) {
         assert_eq!(chain.parts(percent), (1..=n).collect::<Vec<_>>(), "at {percent}");
+    }
+}
+
+/// In the Armada II family a starbase shows its first part only at a much smaller crew share, in the same fifths;
+/// other stations, and starbases elsewhere, follow the race's value.
+#[test]
+fn a_starbase_counts_against_a_part_of_the_race_value() {
+    let bench = |profile, class| Bench::of_class(profile, class, 100, "race", &[], with_crew(5, true));
+    for profile in FAMILY {
+        let mut base = bench(profile, "starbase");
+        for (percent, n) in [(49.0, 0), (9.6, 0), (9.4, 1), (7.7, 1), (7.5, 2), (5.6, 3), (3.7, 4), (1.8, 5), (0.0, 5)] {
+            assert_eq!(base.parts(percent), (1..=n).collect::<Vec<_>>(), "{profile:?} at {percent}");
+        }
+        assert_eq!(bench(profile, "shipyard").parts(49.0), [1], "{profile:?}: another station");
+    }
+    assert_eq!(bench(Profile::Sta1Classic, "starbase").parts(39.0), [1]);
+    assert_eq!(bench(Profile::Native, "starbase").parts(49.0), [1]);
+}
+
+/// A class with `crewCost` 0 but crew places counts as fully crewed in the Armada II family, and by its crew elsewhere.
+#[test]
+fn a_class_without_crew_cost_shows_no_crew_part_in_the_armada_two_family() {
+    let bench = |profile| Bench::of_class(profile, "craft", 0, "race", &[], with_crew(5, true));
+    for profile in FAMILY {
+        assert_eq!(bench(profile).parts(5.0), [0usize; 0], "{profile:?}");
+    }
+    assert_eq!(bench(Profile::Sta1Classic).parts(35.0), [1]);
+    assert_eq!(bench(Profile::Native).parts(45.0), [1]);
+}
+
+/// Armada I switches the `crew` node itself as the first part; the Armada II family leaves it shown.
+#[test]
+fn armada_one_hides_the_crew_node_itself_above_the_race_value() {
+    for (profile, above) in [(Profile::Sta1Classic, false), (Profile::Sta2Classic, true)] {
+        let mut bench = Bench::new(profile, "race", &[], with_crew(5, true));
+        for (percent, shown) in [(51.0, above), (49.0, true)] {
+            bench.show(Some([percent, 100.0]));
+            let crew = bench.node("crew");
+            assert_eq!(bench.visible(crew), shown, "{profile:?} at {percent}");
+        }
     }
 }
 

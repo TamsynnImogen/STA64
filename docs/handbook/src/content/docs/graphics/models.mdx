@@ -265,6 +265,15 @@ Armada I counts the `crew` node itself as the first part. There everything appea
 one step later (below 40, 30, 20 and 10 %) and a fifth part never does. With
 `crewYellowStatus = 0` no part appears until the crew is gone, then all do.
 
+In Armada II, Fleet Operations and Roots there are two exceptions, both fixed in
+the engine:
+
+- A class with `classLabel = "starbase"` counts against a much smaller share of
+  crew than `crewYellowStatus`, in fifths as well. Its parts come up only when the
+  crew is nearly gone. Other stations follow the race's value.
+- A class with `crewCost = 0` counts as fully crewed for these parts, whatever its
+  `maximumCrew`, so they never appear.
+
 A ship is derelict when it has crew places and less than one crew member left.
 Everything under `lights` is then hidden, sprites and meshes, until it has crew
 again. Night-side glow in the hull texture is no part of this and stays on. A
@@ -287,8 +296,8 @@ system nodes were measured on a ship for all five systems in Armada II, for engi
 and weapons in Fleet Operations 4 and for engines in Roots, and for all five on a
 derelict in Armada I and Fleet Operations 4. `lights` and the crew parts, side by
 side and in a chain, were measured in Fleet Operations 4, a chain also in Armada I;
-the mixed order and a `crewYellowStatus` of 0 are read from the Armada II
-executable. The rest, and Fleet Operations 3, is read from the executables or
+the mixed order, a `crewYellowStatus` of 0 and the two exceptions are read from the
+Armada II executable. The rest, and Fleet Operations 3, is read from the executables or
 inferred from the shared engine.
 
 glTF models have none of these rules: every node is drawn.

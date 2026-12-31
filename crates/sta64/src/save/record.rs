@@ -240,14 +240,14 @@ fn copy_json(c: &CopyRecord) -> Value {
         "turn": c.rotation.to_array(),
         "hull": c.hull,
         "systems": c.systems,
-        "crew": [c.crew.share, c.crew.yellow],
+        "crew": [c.crew.share, c.crew.threshold],
         "derelict": c.crew.derelict,
     })
 }
 
 fn copy_of(v: &Value) -> Option<CopyRecord> {
     let fixed = |v: &Value| v.as_i64().map(Fixed::from_bits);
-    let [share, yellow] = floats(&v["crew"])?;
+    let [share, _] = floats(&v["crew"])?;
     let turn = Quat::from_array(floats(&v["turn"])?);
     Some(CopyRecord {
         id: id_of(&v["id"])?,
@@ -262,7 +262,7 @@ fn copy_of(v: &Value) -> Option<CopyRecord> {
         rotation: turn.is_normalized().then_some(turn)?,
         hull: float(&v["hull"])?,
         systems: u8::try_from(v["systems"].as_u64()?).ok()?,
-        crew: CrewState { share, yellow, derelict: v["derelict"].as_bool()? },
+        crew: CrewState { share, threshold: v["crew"][1].as_f64()?, derelict: v["derelict"].as_bool()? },
     })
 }
 
@@ -348,7 +348,7 @@ pub(super) mod tests {
             rotation: Quat::from_rotation_y(0.8),
             hull: 0.6,
             systems: 0b101,
-            crew: CrewState { share: 0.3, yellow: 0.45, derelict: false },
+            crew: CrewState { share: 0.3, threshold: 0.45, derelict: false },
         }
     }
 

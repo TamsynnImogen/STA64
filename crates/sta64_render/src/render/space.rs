@@ -23,7 +23,8 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use bevy::render::render_resource::PrimitiveTopology;
 use sta_assets::a2fmt::spr::SpriteTable;
-use std::collections::HashMap;
+use sta_assets::spr_anim::{SpriteBlend, sprite_blend};
+use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 fn mirror(p: [f32; 3]) -> [f32; 3] {
@@ -428,12 +429,12 @@ pub fn starfield_shell(
     parent: Entity,
 ) -> usize {
     let drawn: Vec<(String, u32, f32)> = entries.iter().filter(|e| table.sprite(&e.0).is_some()).cloned().collect();
-    let mut batches: HashMap<String, Batch> = HashMap::new();
+    let mut batches = Batches::new();
     for s in shell_stars(&drawn, layers, seed) {
         let Some(sprite) = table.sprite(&drawn[s.entry].0) else { continue };
         let uv = sta_assets::spr_anim::sprite_uv(table, sprite, 0.0);
         let at = Vec3::from(mirror(s.offset.to_array()));
-        let b = batches.entry(sprite.texture.to_ascii_lowercase()).or_default();
+        let b = batches.entry((sprite.texture.to_ascii_lowercase(), sprite_blend(&sprite.material))).or_default();
         b.quad(uv, -at.normalize_or(Vec3::Z), s.roll, at, s.half);
     }
     spawn_batches(commands, meshes, materials, loader, batches, parent)
@@ -526,7 +527,7 @@ pub fn starfield(
     radius: f32,
     parent: Entity,
 ) -> usize {
-    let mut batches: HashMap<String, Batch> = HashMap::new();
+    let mut batches = Batches::new();
     // Entries whose sprite the table lacks are not drawn. A sheet-sized sprite is a tile
     // of many 1 to 2 texel stars, which the sky shows at about a texel a pixel (see
     // [`TILE_GAIN`]); a sprite of one star keeps the ODF's size.
@@ -540,11 +541,15 @@ pub fn starfield(
     for q in star_quads(&drawn, sizing, 0x5741_3634) {
         let Some(sprite) = table.sprite(&drawn[q.entry].0) else { continue };
         let uv = sta_assets::spr_anim::sprite_uv(table, sprite, 0.0);
-        let b = batches.entry(sprite.texture.to_ascii_lowercase()).or_default();
+        let b = batches.entry((sprite.texture.to_ascii_lowercase(), sprite_blend(&sprite.material))).or_default();
         b.quad(uv, q.dir, q.roll, q.dir * radius, radius * q.half_tan);
     }
     spawn_batches(commands, meshes, materials, loader, batches, parent)
 }
+
+/// The stars to draw, by their texture and how it blends. Ordered, so batches at one place are spawned, and with it
+/// drawn, in the same order in every run (it shows where an `alpha` batch lies among additive ones).
+type Batches = BTreeMap<(String, SpriteBlend), Batch>;
 
 /// The quads of one star texture, ready to become one mesh.
 #[derive(Default)]
@@ -573,20 +578,21 @@ impl Batch {
     }
 }
 
-/// One additive mesh per star texture under `parent`; returns the stars drawn.
+/// One mesh per star texture under `parent`, which blends as its sprite is named, like any other sprite (the original
+/// looks a star up in the same sprite tables; read from the executable, static). Returns the stars drawn.
 fn spawn_batches(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     loader: &mut Loader,
-    batches: HashMap<String, Batch>,
+    batches: Batches,
     parent: Entity,
 ) -> usize {
     let mut drawn_stars = 0;
-    for (texture, b) in batches {
-        // A texture that cannot be found or decoded is not drawn: the additive material of an
+    for ((texture, blend), b) in batches {
+        // A texture that cannot be found or decoded is not drawn: the material of an
         // untextured quad is an opaque white square, never a star.
-        let Some(tex) = loader.colour(&texture, false) else {
+        let Some(tex) = loader.sprite(&texture, blend) else {
             warn!("starfield: texture {texture:?} not found or not readable; its {} stars are not drawn", b.pos.len() / 4);
             continue;
         };
@@ -599,7 +605,7 @@ fn spawn_batches(
             .with_inserted_indices(Indices::U32(b.idx));
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(unlit(Some(tex), AlphaMode::Add))),
+            MeshMaterial3d(materials.add(unlit(Some(tex), crate::render::sprites::alpha_mode(blend)))),
             Transform::IDENTITY,
             ChildOf(parent),
             bevy::camera::visibility::NoFrustumCulling,
@@ -689,6 +695,48 @@ mod tests {
         assert_eq!(n, 0, "no star is counted as drawn");
         assert_eq!(world.query::<&Mesh3d>().iter(&world).count(), 0, "no untextured quad is spawned");
         assert!(materials.is_empty());
+    }
+
+    /// An additive star adds its whole colour whatever its picture's alpha holds, in both looks; an `alpha` one keeps it.
+    #[test]
+    fn stars_blend_as_their_sprites_are_named() {
+        let dir = std::env::temp_dir().join(format!("sta64-star-blend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Data/textures/rgb")).unwrap();
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 4, 4, 32, 8);
+        tga.extend([120, 90, 60, 1].repeat(16));
+        std::fs::write(dir.join("Data/textures/rgb/faint.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let table = SpriteTable::load("sprites.spr", |_| {
+            Some(b"sprite_table\n@reference=4\n@tmaterial=additive\nbstar.0 faint 0 0 4 4\n@tmaterial=alpha\nbstar.1 faint 0 0 4 4\n".to_vec())
+        });
+        let entries = [("bstar.0".to_owned(), 3, 1.0), ("bstar.1".to_owned(), 2, 1.0)];
+        for shell in [true, false] {
+            let mut world = World::new();
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let parent = world.spawn_empty().id();
+            let mut commands = world.commands();
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE };
+            let n = if shell {
+                starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &table, &entries, &[StarSizing::default(); 3], 1, parent)
+            } else {
+                starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &table, &entries, &StarSizing::default(), 1000.0, parent)
+            };
+            world.flush();
+            assert_eq!(n, 5);
+            let mut drawn: Vec<(bool, [u8; 4])> = materials
+                .iter()
+                .map(|(_, m)| {
+                    let picture = images.get(m.base_color_texture.as_ref().unwrap()).unwrap();
+                    (m.alpha_mode == AlphaMode::Add, picture.data.as_ref().unwrap()[..4].try_into().unwrap())
+                })
+                .collect();
+            drawn.sort();
+            assert_eq!(drawn, [(false, [60, 90, 120, 1]), (true, [60, 90, 120, 255])], "shell {shell}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
