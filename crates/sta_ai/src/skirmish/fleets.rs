@@ -1195,23 +1195,30 @@ impl SkirmishController {
 
 /// A ship that an order called off its repair trip keeps the trip's mark: it does not leave for repair again and no
 /// goal takes it ([`WorldView::is_trip_marked`]). In the engines it stays so for the rest of the match once its fleet
-/// gives no more orders. STA64's own, an accepted difference: such a ship with nothing to do, whose fleet has ended (a
-/// fleet that is no strike force, stands idle and has nowhere to go) or which is in no fleet, leaves the fleet and is
-/// ordered to a yard. The order ends the mark, whether or not a yard takes the ship, so the goals take it again and it
-/// can leave for repair as before.
+/// gives no more orders. STA64's own, an accepted difference: such a ship with nothing to do, whose fleet has ended
+/// ([`ended`]) or which is in no fleet, leaves the fleet and is ordered to a yard. The order ends the mark, whether or
+/// not a yard takes the ship, so the goals take it again and it can leave for repair as before.
 fn give_back(fleets: &mut Fleets, s: &mut Step) {
-    let ended = |f: &Fleet| f.strike.is_none() && f.stage == Stage::Idle && f.dest.is_none();
     let back: Vec<EntityId> = s.view.trip_marked.iter().copied().filter(|&ship| {
         s.view.unit(ship).is_some_and(|u| u.owner == s.seat && !u.flags.contains(UnitFlags::DYING))
             && !s.view.is_retreating(ship)
             && !s.view.is_busy(ship)
             && !fleets.strike_members.contains(&ship)
-            && fleets.fleet_of(ship).is_none_or(ended)
+            && fleets.fleet_of(ship).is_none_or(|fleet| ended(fleet, &*s))
     }).collect();
     for ship in back {
         fleets.leave(ship);
         s.acts.push(Act { units: vec![ship], order: Order::Repair { units: vec![ship], yard: None }, key: None });
     }
+}
+
+/// Whether `fleet` has ended for [`give_back`]: it is no strike force, and it stands idle with nowhere to go (an attack
+/// fleet after its attack), or every live ship left in it carries the mark of a repair trip (the goals have taken its
+/// other ships for new fleets and can take none of these).
+fn ended(fleet: &Fleet, s: &Step) -> bool {
+    fleet.strike.is_none()
+        && (fleet.stage == Stage::Idle && fleet.dest.is_none()
+            || fleet.ships.iter().all(|&ship| !s.live(ship) || s.view.is_trip_marked(ship)))
 }
 
 /// Whether a committed strike force sent at `priority` is sent again to a goal of priority `raw`:

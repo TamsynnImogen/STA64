@@ -531,8 +531,9 @@ fn a_fleets_orders_reach_a_ship_on_its_way_to_repair() {
 }
 
 /// STA64's own, an accepted difference: a ship that carries the mark of a repair trip and has nothing to do, whose
-/// fleet has ended or which is in none, leaves the fleet and is ordered to a yard, which ends the mark. The engines
-/// leave it where it stands for the rest of the match.
+/// fleet has ended (it stands idle with nowhere to go, or only marked ships are left in it) or which is in none,
+/// leaves the fleet and is ordered to a yard, which ends the mark. The engines leave it where it stands for the rest
+/// of the match.
 #[test]
 fn a_marked_ship_whose_fleet_has_ended_is_sent_to_a_yard() {
     use sta_sim::attrs::OrderRow;
@@ -567,7 +568,10 @@ fn a_marked_ship_whose_fleet_has_ended_is_sent_to_a_yard() {
         assert_eq!(run(ended, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: its fleet has ended");
         assert_eq!(run(None, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: in no fleet");
         assert_eq!(run(Some((Some(at(1000, 0)), false)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: a fleet at work");
+        let both_marked = |v: &mut WorldView| v.trip_marked = vec![EntityId(1), EntityId(2)];
+        assert_eq!(run(Some((Some(at(1000, 0)), false)), &both_marked), (vec![vec![EntityId(1)], vec![EntityId(2)]], true), "{profile:?}: only marked ships are left");
         assert_eq!(run(Some((None, true)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: an idle strike force");
+        assert_eq!(run(Some((Some(at(1000, 0)), true)), &both_marked), (none.clone(), false), "{profile:?}: a strike force of marked ships");
         assert_eq!(run(ended, &|v: &mut WorldView| v.trip_marked.clear()), (none.clone(), false), "{profile:?}: no mark");
         assert_eq!(run(ended, &|v: &mut WorldView| v.attrs.under_way = vec![EntityId(2)]), (none.clone(), false), "{profile:?}: under way");
         let on_its_trip = |v: &mut WorldView| {
