@@ -62,8 +62,9 @@ pub(super) fn press(
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::shared::keys::KeyBindings>>,
-    (menu, scene, profile, windows, capture, doubles, withheld): (
+    (menu, mission_window, scene, profile, windows, capture, doubles, withheld): (
         Option<Res<crate::shared::run::InGameMenu>>,
+        Option<Res<crate::shared::run::MissionWindow>>,
         Option<Res<crate::shared::run::MenuSceneOpen>>,
         Option<Res<crate::shared::ui_profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -97,7 +98,8 @@ pub(super) fn press(
     }
     use crate::shared::keys::Action;
     let command_profile = feed.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
-    let hotkeys = (scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open))
+    let nothing_over = crate::shared::run::menu_closed(menu, mission_window);
+    let hotkeys = (scene.is_none() && nothing_over)
         .then_some(keys.as_deref().zip(bindings.as_deref())).flatten();
     // One of STA64's own keys that presses an item of the selected producers gives only that (`build_hotkeys`).
     let builds = |action: Action| build_keys.as_deref().zip(bindings.as_deref()).is_some_and(|(build, bindings)| build.take(action, bindings, command_profile));
@@ -403,7 +405,7 @@ pub(super) fn press(
         }
     }
     if (command_profile == sta_content::Profile::Sta1Classic || profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1))
-        && scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open)
+        && scene.is_none() && nothing_over
         && let Some(keys) = keys.as_deref()
     {
         let hotkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];

@@ -10,8 +10,7 @@ use crate::game::mission_host::MissionHandle;
 use crate::game::net_match::NetGame;
 use crate::shared::text_entry::{ChatTarget, CheatInput, game_input_free, TextEntryKeys};
 use crate::sim_link::SimLink;
-use crate::shared::run::InGameMenu;
-use crate::ui::presentation::ObjectivesView;
+use crate::shared::run::{InGameMenu, MissionWindow};
 use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{KitFocus, Theme, kit_text};
 
@@ -62,7 +61,7 @@ pub(crate) fn handle_input(
     state: Option<Res<State<crate::app::AppState>>>,
     lifecycle: Option<Res<crate::shared::run::LifecycleGate>>,
     mission: Option<Res<MissionHandle>>,
-    objectives: Option<Res<ObjectivesView>>,
+    window: Option<Res<MissionWindow>>,
 ) {
     input.blocked_this_frame = false;
     let in_match = link.is_some()
@@ -70,7 +69,8 @@ pub(crate) fn handle_input(
         && (flow.is_none() || state.is_some_and(|s| *s.get() == crate::app::AppState::InGame))
         && lifecycle.is_none_or(|gate| gate.is_foreground());
     let entry_allowed = mission.is_none_or(|mission| mission.with(sta_mission::runtime::MissionRuntime::chat_input_allowed))
-        && objectives.is_none_or(|view| !view.visible);
+        // The mission's window (objectives, briefing or a message) takes Enter itself.
+        && !window.is_some_and(|window| window.0);
     if !in_match || menu.is_some_and(|menu| menu.open) {
         input.quarantined.clear();
         if !in_match {
@@ -315,14 +315,14 @@ mod tests {
     }
 
     #[test]
-    fn an_open_objectives_panel_receives_enter_without_opening_entry() {
+    fn the_missions_window_receives_enter_without_opening_entry() {
         let (mut app, window) = app();
-        app.world_mut().insert_resource(ObjectivesView { visible: true, ..default() });
+        app.world_mut().insert_resource(MissionWindow(true));
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
         press(&mut app, window, KeyCode::Enter, None);
         assert!(!app.world().resource::<CheatInput>().open);
         assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
-        app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+        app.world_mut().resource_mut::<MissionWindow>().0 = false;
         press(&mut app, window, KeyCode::Enter, None);
         assert!(app.world().resource::<CheatInput>().open);
     }
