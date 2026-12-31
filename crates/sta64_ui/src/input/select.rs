@@ -615,6 +615,7 @@ fn bulk_centre(link: &SimLink, ids: &[EntityId]) -> Option<Vec3> {
 /// waypoint key are dropped. The selection goes where the game clears it ([`SelectRules::cutscene_clears`]),
 /// without a [`SelectionChanged`], which would play a voice; elsewhere it is kept, inert. Runs on the start
 /// edge only.
+#[allow(clippy::too_many_arguments)]
 pub fn cancel_on_cutscene_start(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut was: Local<bool>,
