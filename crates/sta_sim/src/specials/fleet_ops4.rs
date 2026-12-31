@@ -225,6 +225,11 @@ impl super::Specials {
         }
     }
 
+    /// Whether `id` is on a ram's run.
+    pub(crate) fn is_ramming(&self, id: EntityId) -> bool {
+        self.a2.effects.iter().any(|e| e.source == id && matches!(e.status, A2Status::Fleet(Status::Ramming(_))))
+    }
+
     pub(crate) fn has_fleet_ram(&self) -> bool {
         self.a2.effects.iter().any(|e| matches!(e.status, A2Status::Fleet(Status::Ramming(_))))
     }

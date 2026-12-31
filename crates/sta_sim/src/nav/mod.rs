@@ -1586,8 +1586,15 @@ impl Sim {
                 // reach of its site; the watch has it look again.
                 Plan::Stop => {
                     u.target = None;
-                    if !waits && u.speed <= Fixed::from_int(AT_REST) && self.production.is_deploying(id) {
-                        self.nav.short_of_site.push(id);
+                    if waits {
+                        continue;
+                    }
+                    if self.production.is_deploying(id) {
+                        if u.speed <= Fixed::from_int(AT_REST) {
+                            self.nav.short_of_site.push(id);
+                        }
+                    } else if !within(p, t, crate::watchdog::SHORT_OF_GOAL) && self.flies_a_move(id) && !self.follows_in_formation(id) {
+                        self.events.push(crate::SimEvent::OrderFellShort { id });
                     }
                 }
             }

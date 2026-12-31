@@ -278,6 +278,46 @@ fn out_of_range_the_repair_ship_approaches_and_does_not_repair_yet() {
     assert!(w.hull(ship) > Fixed::from_int(600), "once near, the beam repairs");
 }
 
+/// A patient in a closed ring of fields: the repair ship's own step aims it again and again, and the player is not told
+/// each time. A move of the same ship to the same place ends, and is told once.
+#[test]
+fn a_repair_ship_that_cannot_get_to_its_patient_does_not_say_so_again_and_again() {
+    // Twelve fields of 300 on a ring of 900 round (0, 3000): no way in.
+    const RING: [(i32, i32); 12] = [
+        (0, 900), (450, 779), (779, 450), (900, 0), (779, -450), (450, -779),
+        (0, -900), (-450, -779), (-779, -450), (-900, 0), (-779, 450), (-450, 779),
+    ];
+    let mut map = sta_content::MapDef::empty();
+    map.regions = RING.iter().map(|&(x, z)| sta_content::Region {
+        kind: sta_content::RegionKind::AsteroidField,
+        odf: "fx_asteroids".into(),
+        shape: sta_content::RegionShape::Sphere { centre: v(x, 3000 + z), radius: Fixed::from_int(300) },
+    }).collect();
+    let map = Arc::new(map);
+    let d = db_on(None);
+    for repairs in [true, false] {
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::clone(&map), content: Arc::clone(&d), players: vec![seat(1), seat(2)], options: GameOptions::default() });
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let rship = sim.spawn_def(d.key("fx_rship").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+        let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 3000), ahead).unwrap();
+        sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+        let order = if repairs {
+            Order::Repair { units: vec![rship], yard: Some(ship) }
+        } else {
+            Order::Move { units: vec![rship], to: v(0, 3000), queue: false, mode: None }
+        };
+        let mut events = sim.step(&[Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(order) }]).events;
+        assert!(!rejected(&events), "repairs {repairs}");
+        for _ in 0..4000 {
+            events.extend(sim.step(&[]).events);
+        }
+        assert_eq!(sim.repairs.beam_of(rship).is_some(), repairs, "the repair order stands");
+        let told = events.iter().filter(|e| matches!(e, SimEvent::OrderFellShort { .. })).count();
+        assert_eq!(told, usize::from(!repairs), "repairs {repairs}");
+    }
+}
+
 #[test]
 fn enemies_whole_ships_and_itself_are_refused() {
     let mut w = world(150);

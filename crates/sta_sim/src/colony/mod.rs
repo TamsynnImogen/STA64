@@ -312,6 +312,11 @@ impl Colonies {
         self.ships.contains_key(&ship)
     }
 
+    /// Whether `ship` is descending to the planet it settled.
+    pub(crate) fn is_landing(&self, ship: EntityId) -> bool {
+        self.flights.is_landing(ship)
+    }
+
     /// Each landing colony ship's drawn scale, in entity order (`AppearanceView::landing_scales`).
     pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
         self.flights.landing_scales()
