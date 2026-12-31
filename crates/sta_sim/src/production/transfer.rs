@@ -55,7 +55,7 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -86,7 +86,7 @@ impl Production {
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
             if prepaid {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
             plan.children.push(child);
         }
@@ -146,7 +146,7 @@ impl Production {
             };
             plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
             if refundable {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         Some(())

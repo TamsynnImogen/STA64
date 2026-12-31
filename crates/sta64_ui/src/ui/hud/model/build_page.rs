@@ -58,7 +58,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         }
         // What the player pays, as the sim charges it.
         let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
-        let poor = sta_sim::production::afford::resource_short(&feed.view, feed.player, u).is_some();
+        let poor = sta_sim::production::afford::resource_short(db, &feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
             None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
             Some(Availability::Locked { hidden: true, .. }) => return None,
@@ -228,7 +228,7 @@ pub(in crate::ui::hud) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Ve
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
             let site = needs_site(feed, b, &it.odf);
-            let (crew, officers) = definition.map_or((0.0, 0.0), |d| (d.crew.to_f32(), d.build.officers.to_f32()));
+            let (crew, officers) = definition.map_or((0.0, 0.0), |d| (paid_crew(feed, d), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
                 Some(w) => format!("{}. Cost: {cost}", w),
@@ -422,8 +422,8 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
     let biomatter = if feed.alternative_biomatter() { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
-    // The resource costs are the user team's, from the same getters a build is charged by; crew and
-    // officers are the class's own (read from the executable, static).
+    // The resource and crew costs are the user team's, from the same getters a build is charged by;
+    // officers are the class's own (read from the executable and the hooks, static).
     let paid = feed.view.build_cost(feed.player, &def.build.cost);
     let slot = |slot: usize, key: &'static str| CostPart {
         key: key.into(),
@@ -452,7 +452,7 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
         slot(2, "GUI_CP_METAL_RES"),
         slot(1, "GUI_CP_LATINUM_RES"),
         slot(3, biomatter),
-        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32(), shown: cost_shown },
+        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: paid_crew(feed, def), shown: cost_shown },
         officer_part,
     ];
     if mode == BuildTimeTooltip::BuildTime {
@@ -503,6 +503,12 @@ fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, m
 pub(super) fn cost_text(cost: &[f32], names: &ResourceModel) -> String {
     let parts: Vec<String> = cost.iter().enumerate().filter(|(_, c)| **c > 0.0).map(|(i, c)| format!("{} {}", *c as i64, names.name(i))).collect();
     if parts.is_empty() { "free".into() } else { parts.join(", ") }
+}
+
+/// The crew the player's team pays for a build of `def`: its class's `crewCost`, or none when the team's race pays no
+/// crew (`usesCrew`).
+fn paid_crew(feed: &HudFeed, def: &sta_content::UnitDef) -> f32 {
+    if feed.view.uses_crew(feed.player) { def.crew.to_f32() } else { 0.0 }
 }
 
 pub(super) fn build_cost_text(cost: &[f32], names: &ResourceModel, crew: f32, officers: f32) -> String {

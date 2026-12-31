@@ -2444,6 +2444,7 @@ mod tests {
                     unused: vec![unused, false, false, false],
                     factor: None,
                     unit_cost: factor.map(f32::to_bits),
+                    crew_free: false,
                 }];
                 let label = format!("{profile:?}: {factor:?}, unused {unused}, stock {stock}");
                 let items = build_items(&f, builder(&f).unwrap());
@@ -2452,6 +2453,15 @@ mod tests {
                 assert_eq!(item.cost, [price], "{label}");
                 assert_eq!(build_tip_parts(&f, what, &[]).unwrap().cost[0].amount, price, "{label}");
                 assert_eq!(ghost::affordable(&f, &armed), pays, "{label}");
+            }
+            // A race that pays no crew (`usesCrew = 0`) reads no crew cost.
+            let class = f.content.as_ref().unwrap().unit(what).unwrap().crew.to_f32();
+            assert!(class > 0.0);
+            for (crew_free, crew) in [(false, class), (true, 0.0)] {
+                Arc::make_mut(&mut f.view).cost_rules[0].crew_free = crew_free;
+                let tip = build_tip_parts(&f, what, &[]).unwrap();
+                let part = tip.cost.iter().find(|part| part.key == "GUI_CP_CREW_RES").unwrap();
+                assert_eq!(part.amount, crew, "{profile:?}: crew free {crew_free}");
             }
         }
     }

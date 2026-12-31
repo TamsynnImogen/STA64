@@ -1006,9 +1006,11 @@ impl SkirmishController {
 
         // What is held back: each resource, the team crew and the officers. The Armada II family's builds take
         // the built class's `crewCost` from the team crew with the other costs, and start only when
-        // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
+        // the crew covers it, even a cost of 0 (read from the executables and hooks, static). A race
+        // whose builds take no crew counts 0.
         let seat = self.cfg.player;
-        let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
+        let uses_crew = view.uses_crew(seat);
+        let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(if uses_crew { d.crew } else { Fixed::ZERO });
         let mut reserve = Reserve { stock: vec![Fixed::ZERO; me.resources.len().max(4)], crew: Fixed::ZERO, officers: Fixed::ZERO };
         let add = |reserve: &mut Reserve, d: &sta_content::UnitDef| {
             for (i, &c) in view.build_cost(seat, &d.build.cost).iter().enumerate() {

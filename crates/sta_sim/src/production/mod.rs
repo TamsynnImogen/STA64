@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
+use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules, PriceTest};
 use crate::command::{BuildQueueId, TeamOp};
 use crate::economy::Economy;
 use crate::event::SimEvent;
@@ -336,8 +336,8 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.crew_of(p));
-    afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
+    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.uses_crew(p), eco.crew_of(p));
+    afford::first_short(PriceTest::of_build(db.profile()), &eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -346,14 +346,15 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
+    let stock = eco.stock_of(p);
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let ok = eco.spend(p, i as u8, c);
+            let ok = eco.spend(p, i as u8, self::rules::taken(stock[i], c));
             debug_assert!(ok);
         }
     }
     let charge = BuildCrewRules::of(db.profile()).charge;
-    let crew = charge.of_build(d);
+    let crew = charge.of_build(d, eco.uses_crew(p));
     match charge {
         CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg()), TeamOp::CrewAddA2),
         CrewCharge::OfficerQuartersOnly => {
@@ -370,10 +371,11 @@ impl Production {
     pub(crate) fn start_shortfall(&self, units: &Entities, db: &ContentDb, eco: &Economy, p: PlayerId, def: ContentKey) -> Option<afford::Shortfall> {
         let d = db.unit(def)?;
         afford::start_shortfall(
+            PriceTest::of_build(db.profile()),
             &eco.stock_of(p),
             &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
-            afford::crew_short(db, d, eco.crew_of(p)),
+            afford::crew_short(db, d, eco.uses_crew(p), eco.crew_of(p)),
         )
     }
 }
@@ -400,7 +402,7 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
         }
     }
     let rules = BuildCrewRules::of(db.profile());
-    let crew = rules.charge.of_build(d);
+    let crew = rules.charge.of_build(d, eco.uses_crew(p));
     match rules.refund.op() {
         Some(op) => add_build_crew(eco, db, units, p, crew, op),
         None => officer_upgrades::credit_crew(eco, p, crew),

@@ -6,7 +6,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_
 
 use super::{Effect, Shot, Status as A2Status};
 use crate::combat::weapons::CannonProgress;
-use crate::production::afford::{Shortfall, start_shortfall};
+use crate::production::{afford::{Shortfall, start_shortfall}, rules::{PriceTest, taken}};
 use crate::{Sim, SimEvent, command::{Subsystem, Target}, relations::Diplomacy, view::UnitFlags, world::{Entity, EntityKind}};
 
 const DISABLE: [Subsystem; 5] = [Subsystem::Weapons, Subsystem::Engines, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
@@ -286,14 +286,14 @@ impl Sim {
 
     /// Takes what an activation costs, or names the first thing the team lacks and takes nothing. The hooks' refusal
     /// says that lack's advisor line (read from the hooks, static); its test order is taken to be the build start's.
-    pub(super) fn pay_fleet_special(&mut self, player: PlayerId, ability: FleetSpecial) -> Result<(), Shortfall> {
+    pub(super) fn pay_fleet_special(&mut self, db: &ContentDb, player: PlayerId, ability: FleetSpecial) -> Result<(), Shortfall> {
         if ability.cost == [Fixed::ZERO; 4] && ability.crew_cost == Fixed::ZERO { return Ok(()); }
         let cost = self.economy.scaled_cost(player, &ability.cost);
         let Ok(mut stock): Result<[Fixed; 4], _> = self.economy.stock_of(player).try_into() else { return Err(Shortfall::Resource(0)) };
         let crew = self.economy.crew_of(player).unwrap_or(Fixed::ZERO);
-        if let Some(lack) = start_shortfall(&stock, &cost, false, crew < ability.crew_cost) { return Err(lack); }
+        if let Some(lack) = start_shortfall(PriceTest::of_weapon(db.profile()), &stock, &cost, false, crew < ability.crew_cost) { return Err(lack); }
         for (available, cost) in stock.iter_mut().zip(cost) {
-            *available = Fixed::from_bits(available.to_bits().saturating_sub(cost.to_bits()));
+            *available = Fixed::from_bits(available.to_bits().saturating_sub(taken(*available, cost).to_bits()));
         }
         self.economy.set_stock(player, stock);
         if ability.crew_cost != Fixed::ZERO {

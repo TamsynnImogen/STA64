@@ -10,6 +10,7 @@
 //!
 //! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
 
+use sta_content::resources::DILITHIUM;
 use sta_content::{Profile, UnitDef};
 use sta_core::Fixed;
 
@@ -54,17 +55,19 @@ pub(super) enum CrewCharge {
 }
 
 impl CrewCharge {
-    /// The crew a build of `def` takes, and what a refund owes.
-    pub fn of_build(self, def: &UnitDef) -> Fixed {
+    /// The crew a build of `def` takes, and what a refund owes. `uses_crew`: the team's race pays crew at all
+    /// ([`crate::economy::Economy::uses_crew`]).
+    pub fn of_build(self, def: &UnitDef, uses_crew: bool) -> Fixed {
         match self {
+            _ if !uses_crew => Fixed::ZERO,
             CrewCharge::OfficerQuartersOnly => super::officer_upgrades::crew_cost(def),
             CrewCharge::WholeCrewCost => def.crew,
         }
     }
 
     /// Whether a team holding `pool` (`None`: no crew pool) may start a build of `def`.
-    pub fn admits(self, def: &UnitDef, pool: Option<Fixed>) -> bool {
-        let crew = self.of_build(def);
+    pub fn admits(self, def: &UnitDef, uses_crew: bool, pool: Option<Fixed>) -> bool {
+        let crew = self.of_build(def, uses_crew);
         match self {
             CrewCharge::OfficerQuartersOnly => crew == Fixed::ZERO || pool.is_some_and(|pool| pool >= crew),
             CrewCharge::WholeCrewCost => pool.is_none_or(|pool| pool >= crew),
@@ -94,6 +97,54 @@ impl BuildCrewRules {
             Profile::Native => &Self::NATIVE,
         }
     }
+}
+
+// Resources.
+
+/// How a price is compared with what the team holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PriceTest {
+    /// The team must hold the whole price.
+    Exact,
+    /// Half a unit of dilithium may be missing; paying then leaves none. The other resources are compared exactly.
+    HalfDilithiumMayMiss,
+}
+
+impl PriceTest {
+    /// The start of a build.
+    pub fn of_build(profile: Profile) -> PriceTest {
+        match profile {
+            Profile::Sta1Classic => PriceTest::Exact, // ?
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => PriceTest::HalfDilithiumMayMiss, // S
+            Profile::Native => PriceTest::Exact, // ours
+        }
+    }
+
+    /// A weapon that costs the team resources. Read for the replacement weapons; the other hook weapons are taken to
+    /// ask the same routine.
+    pub fn of_weapon(profile: Profile) -> PriceTest {
+        match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic => PriceTest::Exact, // not reached: no such weapon
+            Profile::Fo3 => PriceTest::Exact, // ?
+            Profile::FleetOps4 | Profile::Fo4 => PriceTest::HalfDilithiumMayMiss, // S
+            Profile::Native => PriceTest::Exact, // ours
+        }
+    }
+
+    /// Whether a team with `have` of `resource` cannot pay `cost` of it.
+    pub fn lacks(self, resource: usize, have: Fixed, cost: Fixed) -> bool {
+        const HALF: i64 = Fixed::ONE.to_bits() / 2;
+        let spare = match self {
+            PriceTest::HalfDilithiumMayMiss if resource == DILITHIUM => HALF,
+            PriceTest::HalfDilithiumMayMiss | PriceTest::Exact => 0,
+        };
+        cost > Fixed::ZERO && have.to_bits().saturating_add(spare) < cost.to_bits()
+    }
+}
+
+/// What a team holding `have` gives for `cost` once [`PriceTest::lacks`] passed it: never more than it holds.
+pub(crate) fn taken(have: Fixed, cost: Fixed) -> Fixed {
+    cost.min(have.max(Fixed::ZERO))
 }
 
 // A ship leaving the yard that built it.

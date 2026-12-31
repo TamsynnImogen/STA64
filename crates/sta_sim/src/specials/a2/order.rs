@@ -303,7 +303,7 @@ impl Sim {
             {
                 return Some(false);
             }
-            if let Err(shortage) = self.pay_fleet_special(caster.owner, ability) {
+            if let Err(shortage) = self.pay_fleet_special(db, caster.owner, ability) {
                 if asks.says_lack {
                     self.events.push(SimEvent::StartRefused { by: id, shortage });
                 }

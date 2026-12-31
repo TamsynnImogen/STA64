@@ -713,6 +713,12 @@ impl WorldView {
         scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
     }
 
+    /// Whether `player`'s builds take crew from the team:
+    /// [`Economy::uses_crew`](crate::economy::Economy::uses_crew) as the view carries it.
+    pub fn uses_crew(&self, player: PlayerId) -> bool {
+        !self.cost_rules.binary_search_by_key(&player, |r| r.player).is_ok_and(|i| self.cost_rules[i].crew_free)
+    }
+
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
         self.players.binary_search_by_key(&id, |p| p.id).ok().map(|i| &self.players[i])
     }
@@ -865,6 +871,9 @@ pub struct CostRule {
     /// The match's unit cost modifier, `f32` bits; `None` for one.
     #[serde(default)]
     pub unit_cost: Option<u32>,
+    /// The seat's race pays no crew for a build ([`WorldView::uses_crew`]).
+    #[serde(default)]
+    pub crew_free: bool,
 }
 
 /// One player.

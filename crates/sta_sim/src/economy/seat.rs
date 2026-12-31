@@ -90,6 +90,11 @@ impl Economy {
         self.seat_rule(player).latinum_scale
     }
 
+    /// Whether `player`'s builds take crew from the team (the race's `usesCrew`).
+    pub fn uses_crew(&self, player: PlayerId) -> bool {
+        !self.seat_rule(player).crew_free
+    }
+
     /// `cost` per resource id as `player` pays it: nothing for a resource the
     /// seat race does not use (`uses<resource> = 0`), and the latinum factor.
     pub fn scaled_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
@@ -110,6 +115,7 @@ impl Economy {
                     unused: rule.unused.to_vec(),
                     factor,
                     unit_cost,
+                    crew_free: rule.crew_free,
                 })
             })
             .collect()

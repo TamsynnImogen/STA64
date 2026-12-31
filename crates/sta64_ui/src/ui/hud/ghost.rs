@@ -330,8 +330,8 @@ pub fn affordable(feed: &HudFeed, armed: &Armed) -> bool {
     let Some(def) = db.unit(armed.what) else {
         return true;
     };
-    sta_sim::production::afford::resource_short(&feed.view, feed.player, def).is_none()
-        && !sta_sim::production::afford::crew_short(db, def, p.crew)
+    sta_sim::production::afford::resource_short(db, &feed.view, feed.player, def).is_none()
+        && !sta_sim::production::afford::crew_short(db, def, feed.view.uses_crew(feed.player), p.crew)
 }
 
 
