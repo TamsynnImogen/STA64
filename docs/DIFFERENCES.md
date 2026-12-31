@@ -114,6 +114,7 @@ What this page is not:
 | A mining station whose weapon has no `lifeSpan` adds up its endless shots from the moment the station is finished. | Armada II family | Counts them from the start of the match, up to a limit. | No shipped station lacks the key. | Cedric, 2026-12-24 |
 | A cargo ship with an `m_maxResource` of zero or less makes empty runs. | Armada II family | Treats it as a ship that does not trade. | No shipped data does this. | Cedric, 2026-12-24 |
 | A ship recycled without naming a yard weighs the yards by the costs its own side pays (read from the executable, static). | Fleet Operations, Roots | In Fleet Operations 3.x, and elsewhere for a unit with recycling amounts of its own, it weighs them by the listed costs. What is paid back is right. | It matters only with a handicap and yards that pay back different shares. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A research station's `buildItem#Provided` item that is no pod or attached yard of the station, or finds no free slot there, is granted from whatever lies past the station's slot list (read from the executable, static). | Fleet Operations 3.x and 4, Roots | Grants nothing for such an item. | What lies past the list has no meaning to follow, and no shipped station does this. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Computer players
 
