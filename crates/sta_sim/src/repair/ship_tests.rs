@@ -464,3 +464,165 @@ fn a_script_repair_target_gives_one_update_of_beam_work_without_the_checks() {
     assert_eq!(w.hull(w.foe), after, "once only");
     assert!(rejected(&w.sim.step(&[edit(w.ship, w.foe)]).events), "a cruiser is no repair ship");
 }
+
+/// The Armada II family's repair ships repair stations as they do ships: by order, on their own and by a script, a
+/// repair yard too. A whole yard takes the repair ship in, an unfinished station is not repaired.
+#[test]
+fn the_armada_two_familys_repair_ships_repair_stations() {
+    use sta_content::Profile;
+    for profile in Profile::ALL {
+        let family = profile.is_armada2();
+        for facility in [false, true] {
+            let what = format!("{profile:?}, a repair yard: {facility}");
+            let base = db_on(Some(profile));
+            let mut b = ContentDb::builder().profile(profile).features(profile.features());
+            for w in base.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for mut u in base.units().cloned() {
+                if u.odf == "fx_yard" {
+                    u.hull = Fixed::from_int(1000);
+                    u.stats.health_rate = Some(Fixed::from_int(2));
+                    u.repair.repair_facility = Some(facility);
+                }
+                b = b.unit(u);
+            }
+            let d = Arc::new(b.build().unwrap());
+            // The ship of the scene is far off and whole.
+            let mut w = world_with(Arc::clone(&d), 9000);
+            let whole = w.sim.unit(w.ship).unwrap().hull[1];
+            w.sim.units.get_mut(w.ship).unwrap().hull[0] = whole;
+            let yard = w.sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 170), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            w.sim.units.get_mut(yard).unwrap().hull[0] = Fixed::from_int(500);
+
+            let click = |w: &W| crate::context::context_order(Some(&d), &w.sim.view(), PlayerId(1), &[w.rship], yard);
+            assert_eq!(matches!(click(&w), Some(Order::Repair { .. })), family, "{what}: a right-click");
+            let refused = rejected(&w.order(vec![w.rship], yard));
+            assert_eq!(refused, !family, "{what}");
+            assert_eq!(w.sim.repairs().beam_of(w.rship), family.then_some(yard), "{what}");
+            if !family {
+                continue;
+            }
+            assert_eq!(crate::context::takers(Some(&d), &w.sim.view(), &Order::Repair { units: vec![w.rship], yard: Some(yard) }), [w.rship], "{what}");
+            let before = w.hull(yard);
+            w.run(TICK_HZ);
+            // 50 a second from the beam and 2 from its own regeneration.
+            assert!(w.hull(yard) - before > Fixed::from_int(45), "{what}: {:?}", w.hull(yard) - before);
+
+            // On its own.
+            w.sim.repairs.end(w.rship);
+            w.sim.autonomy.set_for_test(w.rship, [2, 1]);
+            w.sim.units.get_mut(yard).unwrap().hull[0] = Fixed::from_int(500);
+            w.run(4 * TICK_HZ + 1);
+            assert_eq!(w.sim.repairs().beam_of(w.rship), Some(yard), "{what}: on its own");
+
+            // Not while it is being built.
+            w.sim.units.get_mut(yard).unwrap().progress = Some(Fixed::from_f64(0.5));
+            w.run(1);
+            assert_eq!(w.sim.repairs().beam_of(w.rship), None, "{what}: unfinished");
+            w.sim.units.get_mut(yard).unwrap().progress = None;
+
+            // A whole yard repairs the repair ship.
+            w.sim.autonomy.set_for_test(w.rship, [0, 0]);
+            w.sim.units.get_mut(yard).unwrap().hull[0] = Fixed::from_int(1000);
+            w.sim.units.get_mut(w.rship).unwrap().hull[0] = Fixed::from_int(600);
+            w.order(vec![w.rship], yard);
+            assert_eq!((w.sim.repairs().beam_of(w.rship), w.sim.repairs().yard_of(w.rship)), (None, facility.then_some(yard)), "{what}: whole");
+        }
+    }
+}
+
+/// A class without `repairRate` repairs at the engine's 0.2 in the Armada II family.
+#[test]
+fn a_repair_ship_without_a_repair_rate_repairs_at_the_engines_default() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(db_with(Some(profile), |u| u.repair.repair_rate = None), 150);
+        assert!(!rejected(&w.order(vec![w.rship], w.ship)));
+        // The enemy's cruiser, damaged alike, shows what the hull regenerates by itself.
+        let (ship, foe) = (w.hull(w.ship), w.hull(w.foe));
+        w.run(TICK_HZ);
+        let gained = ((w.hull(w.ship) - ship) - (w.hull(w.foe) - foe)).to_f32();
+        assert!((gained - 40.0).abs() < 1.0_f32, "{profile:?}: 100 x healthRate 2 x 0.2 a second, got {gained}");
+    }
+}
+
+/// Roots: a repair ship lowered from high to medium autonomy on its way to a target it found itself stops there.
+#[test]
+fn a_roots_repair_ship_lowered_to_medium_autonomy_stops_closing_in() {
+    let mut w = world_on(Some(sta_content::Profile::Fo4), 1500);
+    w.sim.autonomy.set_for_test(w.rship, [2, 1]);
+    w.run(4 * TICK_HZ + TICK_HZ);
+    assert!(w.sim.unit(w.rship).unwrap().target.is_some(), "closing in");
+    w.sim.autonomy.set_for_test(w.rship, [1, 1]);
+    w.run(1);
+    assert_eq!(w.sim.repairs().beam_of(w.rship), Some(w.ship), "it keeps the target");
+    assert_eq!(w.sim.unit(w.rship).unwrap().target, None, "and moves no further");
+}
+
+/// A target at rest it gets no nearer to: the order ends, and the idle search leaves that target out until another order.
+#[test]
+fn a_repair_ship_that_gets_no_nearer_is_free_again_and_leaves_the_target_out() {
+    let mut w = world(1000);
+    let (rship, ship) = (w.rship, w.ship);
+    w.order(vec![rship], ship);
+    let at = w.sim.unit(rship).unwrap().pos;
+    let held = |w: &mut W, ticks: u64| {
+        for _ in 0..ticks {
+            let u = w.sim.units.get_mut(rship).unwrap();
+            (u.pos, u.speed) = (at, Fixed::ZERO);
+            w.sim.step(&[]);
+        }
+    };
+    held(&mut w, 30 * u64::from(TICK_HZ));
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "it keeps trying for a while");
+    held(&mut w, 60 * u64::from(TICK_HZ));
+    assert_eq!((w.sim.repairs().beam_of(rship), w.sim.unit(rship).unwrap().target), (None, None));
+
+    w.sim.autonomy.set_for_test(rship, [2, 1]);
+    held(&mut w, 10 * u64::from(TICK_HZ));
+    assert_eq!(w.sim.repairs().beam_of(rship), None, "not again on its own");
+    let mut copy = Sim::from_snapshot(&w.sim.snapshot(), w.sim.content.clone()).unwrap();
+    for _ in 0..10 * TICK_HZ {
+        copy.step(&[]);
+    }
+    assert_eq!(copy.repairs().beam_of(rship), None, "after a load neither");
+    w.order(vec![rship], ship);
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "an order tries again");
+    w.sim.repairs.end(rship);
+    w.sim.set_target(rship, None);
+    // In range it is repaired as any other.
+    w.sim.units.get_mut(ship).unwrap().pos = v(0, 150);
+    w.run(10 * TICK_HZ);
+    assert!(w.hull(ship) > Fixed::from_int(700));
+}
+
+/// A station whose outline is much longer than its class radius: the ship beams it from the outline's edge, farther off
+/// than the beam's range by the class radii.
+#[test]
+fn a_long_station_is_repaired_from_the_edge_of_its_outline() {
+    let profile = sta_content::Profile::Sta2Classic;
+    let base = db_with(Some(profile), |r| r.radius = Fixed::from_int(60));
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for mut u in base.units().cloned() {
+        if u.odf == "fx_yard" {
+            u.hull = Fixed::from_int(1000);
+            u.stats.health_rate = Some(Fixed::from_int(2));
+            u.radius = Fixed::from_int(100);
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([150.0, 80.0, 600.0]) });
+        }
+        b = b.unit(u);
+    }
+    let d = Arc::new(b.build().unwrap());
+    let mut w = world_with(Arc::clone(&d), 9000);
+    let yard = w.sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 1200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    w.sim.units.get_mut(yard).unwrap().hull[0] = Fixed::from_int(500);
+    w.order(vec![w.rship], yard);
+    w.run(60 * TICK_HZ);
+    // Its own regeneration is 2 a second, the beam 50.
+    assert_eq!(w.hull(yard), Fixed::from_int(1000));
+    assert_eq!(w.sim.repairs().beam_of(w.rship), None, "done");
+}

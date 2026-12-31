@@ -933,10 +933,11 @@ impl Sim {
     /// SIM-40: a yard takes `healed` damage points off system `n`. A system a hit destroyed
     /// ([`SubsystemRow::destroyed`], Armada I and the Armada II family) is switched back on when
     /// its last damage point is mended, as the originals re-enable a repaired system at full hit
-    /// points (Armada I measured, the Armada II family read from the executables, static); one a
-    /// script switched off stays off there. Any other system that was dead and lives again is
-    /// switched back on with its first mended point (Native, and a dead system without the
-    /// latch). A derelict unit stays off. A system with the permanent-disable flag (Roots) is
+    /// points (Armada I measured, the Armada II family read from the executables, static). One that is off
+    /// for another reason stays off in Armada I; in the Armada II family it comes back on the next step
+    /// once it is whole, unless a timer or a script holds it ([`Sim::step_craft_systems`]; read from the
+    /// executable, static). In STA64's own profile a dead system is switched back on with its first
+    /// mended point. A derelict unit stays off. A system with the permanent-disable flag (Roots) is
     /// neither mended nor switched on: every repair of the Armada II family skips it (read from
     /// the executable, static).
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
@@ -954,10 +955,14 @@ impl Sim {
         if after.damage[n] == 0 && after.destroyed(n) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
         }
-        if !back || after.derelict {
+        if after.derelict {
             return;
         }
-        self.set_system_on(id, n, true);
+        if back {
+            self.set_system_on(id, n, true);
+        } else if before.damage[n] > 0 && after.damage[n] == 0 && self.systems_have_two_flags() {
+            self.mark_returning(id, n);
+        }
     }
 
     /// Whether the system is switched on (by `Disable<System>`), and its damage

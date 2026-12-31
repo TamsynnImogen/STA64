@@ -14,7 +14,8 @@
 //!   ([`super::downed_shields`]): a craft in a nebula, under a cloak or at a transfer stays unless its shields were all
 //!   but gone, one under a script's switch, or in stock Armada II a timed effect, always leaves. A generator lost to damage or
 //!   one the class never had changes nothing. So a class without shield points has a shield ratio of zero
-//!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio.
+//!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio. Armada I's craft have one pool,
+//!   which STA64 keeps in the hull: its ratio counts ([`RetreatMeasure::OnePool`]).
 //! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
 //!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
@@ -170,11 +171,12 @@ impl Sim {
             };
 
             let downed = if keeps_downed_shields { self.downed_shield_measure(u.id) } else { None };
-            let measure = downed.unwrap_or_else(|| if rules.measured_by == RetreatMeasure::LargerPool && u.shields.max <= u.hull[1] {
-                hull_ratio(u)
-            } else {
-                shield_ratio(u)
-            });
+            let by_hull = match rules.measured_by {
+                RetreatMeasure::Shields => false,
+                RetreatMeasure::OnePool => u.shields.max <= Fixed::ZERO,
+                RetreatMeasure::LargerPool => u.shields.max <= u.hull[1],
+            };
+            let measure = downed.unwrap_or_else(|| if by_hull { hull_ratio(u) } else { shield_ratio(u) });
             let under_attack = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < UNDER_ATTACK_TICKS);
             let shield_trigger = measure < retreat_strength && (!attacking || under_attack);
 

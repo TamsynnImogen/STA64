@@ -139,8 +139,13 @@ impl NebulaShields {
     }
 
     /// Armada I records the pool `now` of `id`, unless it has: it takes no part in the generator's state.
-    fn hold_pool(&mut self, id: EntityId, now: Fixed) {
+    pub(crate) fn hold_pool(&mut self, id: EntityId, now: Fixed) {
         self.rows.entry(id).or_insert(Row { points: Some([now, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]), wait: 0, off_until: 0, offline: false });
+    }
+
+    /// Whether Armada I holds the pool of `id` at zero ([`Self::hold_pool`]).
+    pub(crate) fn pool_held(&self, id: EntityId) -> bool {
+        self.rows.get(&id).is_some_and(|r| r.points.is_some() && r.off_until == 0)
     }
 
     /// The last tick the generator's disable timer runs.

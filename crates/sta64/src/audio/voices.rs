@@ -926,8 +926,8 @@ fn run_voices(
         // A tender assisting a friendly ship is giving service. A yard is
         // irrelevant to that acknowledgement. The sim still judges beam eligibility.
         // A tender's repair-other order says `eventRepairTargetShip`, or `eventRepairTargetStation` when the target
-        // is a station (the class's station flag; read from the executable, static). A station it could dock at for
-        // its own repairs is the yard repair instead.
+        // is a station (the class's station flag; read from the executable, static), a damaged repair yard too. A
+        // whole yard it could dock at is for its own repairs instead.
         let assisting = match o.kind {
             OrderKind::RepairAt(target)
                 if profile.is_armada2()
@@ -940,7 +940,7 @@ fn run_voices(
                         && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
                 }).and_then(|u| db.unit(u.def)).and_then(|d| match sta_sim::world::EntityKind::of_def(d) {
                     sta_sim::world::EntityKind::Craft => Some(VoiceTopic::RepairTargetShip),
-                    sta_sim::world::EntityKind::Station if !sta_sim::context::repair_yard_for(db, view, me, target) => {
+                    sta_sim::world::EntityKind::Station if sta_sim::context::looks_damaged(db, view, target) || !sta_sim::context::repair_yard_for(db, view, me, target) => {
                         Some(VoiceTopic::RepairTargetStation)
                     }
                     _ => None,
@@ -1352,11 +1352,14 @@ mod tests {
                 };
                 assert_eq!(r.frame(), [expected], "{profile:?} {speaker} -> {target}");
             }
-            // A repair yard the tender may dock at is its own repair (`eventRepair`, which it does not author), not
-            // the station line.
-            let mut r = rig_as(&world.replace("def: \"base\"", "def: \"yard\""), profile);
-            r.order(&[3], OrderKind::RepairAt(EntityId(4)));
-            assert_eq!(r.frame(), Vec::<String>::new(), "{profile:?}: tender -> own yard");
+            // A damaged repair yard is repaired. A whole one is for the tender's own repair (`eventRepair`, which it
+            // does not author).
+            let yard = world.replace("def: \"base\"", "def: \"yard\"");
+            for (yard, line) in [(yard.clone(), profile.is_armada2().then_some("HelpStation")), (yard.replace("hull_now: 63", "hull_now: 84"), None)] {
+                let mut r = rig_as(&yard, profile);
+                r.order(&[3], OrderKind::RepairAt(EntityId(4)));
+                assert_eq!(r.frame(), Vec::from_iter(line.map(String::from)), "{profile:?}: tender -> own yard");
+            }
         }
     }
 

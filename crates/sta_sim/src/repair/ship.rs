@@ -4,15 +4,20 @@
 //! - *Who (D, S).* A unit whose class label is `repairship` (stock `classLabel = "RepairShip"`).
 //! - *Order (S).* The same repair order as a yard repair (`Order::Repair` with a target): given
 //!   to a repair ship and naming a ship that is not a yard it could dock at, the repair ship
-//!   repairs that ship. The target must be a live ship (not a station: ours, as the original's
-//!   test is a craft method), not the repair ship itself, of an allied player (confirmed
-//!   allies, the own player included), and need repair: hull or a system (not shields or
-//!   crew, which the beam does not restore).
+//!   repairs that ship. The target must be a live ship, by game also a finished station
+//!   (`repairs_stations` in [`RepairShipRules`]), not the repair ship itself, of an allied player
+//!   (confirmed allies, the own player included), and need repair: hull or a system (not shields or
+//!   crew, which the beam does not restore). A repair yard is a station like any other there: a
+//!   repair ship ordered to a damaged one repairs it, and goes to a whole one for its own repair (ours).
 //! - *Approach (S).* More than [`BEAM_APPROACH`] apart (surface to surface) the repair ship
 //!   moves to [`BEAM_APPROACH`] off the target's surface on its own side; nearer, it holds.
 //! - *Beam (S, D).* While the surface gap is under the range of its first weapon (stock
 //!   `gRepairBeam`, `range = 200`), each tick it does a yard's systems and hull work times its
 //!   `repairRate` (stock 0.25): [`Sim::repair_systems_and_hull`](crate::Sim).
+//! - *Out of reach (ours).* Ships go round solids here. A station also counts as in range once the repair
+//!   ship is as near as steering brings it ([`has_reached_station`]). A target at rest it gets no nearer to
+//!   (the stuck-order watch, [`crate::watchdog`]) ends the order, and the search leaves that target out as an
+//!   idle attacker does an enemy it could not get at.
 //! - *End (S).* A target that no longer qualifies (repaired, dead, gone, no longer allied)
 //!   ends the order and the repair ship stops. Any other order ends it too. Roots' test has no
 //!   range check (read from the Roots hook, static): a target out of range is kept.
@@ -47,7 +52,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use super::rules::RepairShipRules;
 use super::service::alive;
 use crate::Sim;
-use crate::avoid::{object_centre, surface_gap};
+use crate::avoid::{has_reached_station, object_centre, surface_gap};
 use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
@@ -58,13 +63,19 @@ pub const AUTO_REPAIR_SECS: u32 = 4;
 /// Surface gap a repair ship closes to before it holds (S).
 pub const BEAM_APPROACH: Fixed = Fixed::from_bits(50 << 32);
 
+/// The range of the beam of a repair ship's class (its first weapon), `None` for any other class.
+pub(crate) fn beam_range(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Fixed> {
+    (def.class.0 == "repairship").then(|| def.hardpoints.first().and_then(|hp| db.weapon(hp.weapon.key)).map_or(Fixed::ZERO, |w| w.range))
+}
+
 impl Sim {
     /// A live repair ship and its `repairRate` and beam range.
     fn repair_ship(&self, db: &ContentDb, id: EntityId) -> Option<(Fixed, Fixed)> {
         let u = self.units.get(id).filter(|u| alive(u) && u.kind == EntityKind::Craft)?;
-        let def = db.unit(u.def).filter(|d| d.class.0 == "repairship")?;
-        let range = def.hardpoints.first().and_then(|hp| db.weapon(hp.weapon.key)).map_or(Fixed::ZERO, |w| w.range);
-        Some((def.repair.repair_rate.unwrap_or(Fixed::ZERO), range))
+        let def = db.unit(u.def)?;
+        let range = beam_range(db, def)?;
+        let absent = RepairShipRules::of(db.profile()).absent_rate;
+        Some((def.repair.repair_rate.unwrap_or(absent), range))
     }
 
     /// Whether the repair ship's beam also restores shields (`repairsShields = 1`).
@@ -83,12 +94,22 @@ impl Sim {
             || (shields && u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max))
     }
 
+    /// Whether `target` is of a kind repair ships work on.
+    fn beam_kind(&self, db: &ContentDb, target: EntityId) -> bool {
+        self.units.get(target).is_some_and(|t| match t.kind {
+            EntityKind::Craft => true,
+            // STA64's construction drives an unfinished station's hull.
+            EntityKind::Station => RepairShipRules::of(db.profile()).repairs_stations && !t.is_unfinished(),
+            _ => false,
+        })
+    }
+
     /// Whether `ship` may beam `target` now.
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
             && (RepairShipRules::of(db.profile()).beams_while_cloaked || !s.flags.contains(UnitFlags::CLOAKED))
-            && t.kind == EntityKind::Craft
+            && self.beam_kind(db, target)
             // FO hooks: a target class with `canRepairshipRepair = 0` is never beamed (S; the
             // loader reads the key only where a game does).
             && db.unit(t.def).is_none_or(|d| d.repair.can_repairship_repair != Some(false))
@@ -97,13 +118,14 @@ impl Sim {
             && self.beam_needed(db, target, self.beam_shields(db, ship))
     }
 
-    /// `Order::Repair` naming `target`: the repair ships among `units` that may beam it (and for
-    /// which it is not a yard) take it as their beam target. Returns them.
+    /// `Order::Repair` naming `target`: the repair ships among `units` that may beam it (and, where they
+    /// repair no stations, for which it is not a yard) take it as their beam target. Returns them.
     pub(super) fn assign_beams(&mut self, db: &ContentDb, player: PlayerId, units: &[EntityId], target: EntityId) -> Vec<EntityId> {
         let mut taken = Vec::new();
+        let yards_too = RepairShipRules::of(db.profile()).repairs_stations;
         for &id in units {
             let Some(owner) = self.units.get(id).map(|u| u.owner) else { continue };
-            if (player.is_player() && owner != player) || self.repair_ship(db, id).is_none() || self.repair_yard_ok(db, target, owner) || !self.carries_out_repair_order(db, id) || !self.beam_target_ok(db, id, target) {
+            if (player.is_player() && owner != player) || self.repair_ship(db, id).is_none() || (!yards_too && self.repair_yard_ok(db, target, owner)) || !self.carries_out_repair_order(db, id) || !self.beam_target_ok(db, id, target) {
                 continue;
             }
             self.repairs.set_beam(id, target, false);
@@ -135,7 +157,7 @@ impl Sim {
                 && self.repair_ship(db, id).is_some()
                 && !self.carries_out_repair_order(db, id)
                 && self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| !crate::controller::refuses_orders(db, def))
-                && self.units.get(target).is_some_and(|t| t.kind == EntityKind::Craft)
+                && self.beam_kind(db, target)
                 && self.units.get(id).is_some_and(|u| !self.repair_yard_ok(db, target, u.owner))
         })
     }
@@ -177,7 +199,7 @@ impl Sim {
             let reach = db.unit(u.def).map_or(Fixed::ZERO, |d| d.sensor);
             let mut best: Option<(bool, EntityId)> = None;
             for t in self.units.iter() {
-                if !self.beam_target_ok(&db, ship, t.id) {
+                if !self.beam_target_ok(&db, ship, t.id) || self.watchdog.given_up(ship, t.id) {
                     continue;
                 }
                 if surface_gap(&db, u, t) >= reach {
@@ -196,13 +218,13 @@ impl Sim {
     }
 
     /// [`crate::command::Edit::RepairTarget`]: one update's beam work from the live repair ship
-    /// `ship` on the live craft `target`. The engine's one-shot repair pointer, which a script can
+    /// `ship` on the live craft `target`, or station where repair ships work on those. The engine's one-shot repair pointer, which a script can
     /// write directly, skips the order's checks: no range, alliance or need test (read from the
     /// executable, static). The order and its target are left as they are.
     pub(crate) fn script_repair_pulse(&mut self, ship: EntityId, target: EntityId) -> bool {
         let Some(db) = self.content.clone() else { return false };
         let Some((rate, _)) = self.repair_ship(&db, ship) else { return false };
-        if !self.units.get(target).is_some_and(|t| t.kind == EntityKind::Craft && alive(t)) {
+        if !self.units.get(target).is_some_and(|t| alive(t)) || !self.beam_kind(&db, target) {
             return false;
         }
         self.repair_systems_and_hull(&db, target, rate);
@@ -231,22 +253,30 @@ impl Sim {
             let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let (sr, tr) = (radius(s), radius(t));
             let gap = surface_gap(db, s, t);
-            if gap > BEAM_APPROACH {
-                // The target is kept out of range (read from the Roots executable and hook, static).
-                let holds = unflagged
-                    && RepairShipRules::of(db.profile()).searches_in_place_at_medium_autonomy
-                    && self.autonomy.levels(ship)[0] == 1;
-                if !holds {
-                    let centre = object_centre(db, s);
-                    let to = approach_point(object_centre(db, t), centre, sr + tr + BEAM_APPROACH);
-                    // Steering brings the craft's model origin to its goal.
-                    let to = Vec3 { x: to.x + s.pos.x - centre.x, y: t.pos.y, z: to.z + s.pos.z - centre.z };
-                    self.set_target(ship, Some(to));
-                }
-            } else {
-                self.set_target(ship, None);
+            // As near to a station as steering brings it.
+            let at_edge = gap >= range && range > Fixed::ZERO && t.kind == EntityKind::Station && has_reached_station(db, s, t, range);
+            let in_reach = gap < range || at_edge;
+            // The target is kept out of range (read from the Roots executable and hook, static).
+            let waits = unflagged
+                && RepairShipRules::of(db.profile()).searches_in_place_at_medium_autonomy
+                && self.autonomy.levels(ship)[0] == 1;
+            // One in a fight moves without a goal.
+            let rests = t.target.is_none() && t.speed <= Fixed::ONE;
+            let closes_in = (!in_reach && !waits && rests).then_some(target);
+            // Where it waits it may have been closing in when its autonomy was lowered.
+            let to = (gap > BEAM_APPROACH && !waits && !at_edge).then(|| {
+                let centre = object_centre(db, s);
+                let to = approach_point(object_centre(db, t), centre, sr + tr + BEAM_APPROACH);
+                // Steering brings the craft's model origin to its goal.
+                Vec3 { x: to.x + s.pos.x - centre.x, y: t.pos.y, z: to.z + s.pos.z - centre.z }
+            });
+            self.set_target(ship, to);
+            self.watchdog.note_closing(ship, closes_in, self.clock);
+            if in_reach {
+                // It works from here, whether or not it gets any nearer.
+                self.watchdog.excuse(ship, self.clock);
             }
-            if gap < range && rate > Fixed::ZERO {
+            if in_reach && rate > Fixed::ZERO {
                 self.repair_systems_and_hull(db, target, rate);
                 if self.beam_shields(db, ship) {
                     self.restore_shields(db, target, rate);
