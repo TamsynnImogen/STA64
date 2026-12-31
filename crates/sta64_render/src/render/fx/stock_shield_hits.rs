@@ -44,7 +44,8 @@
 //!   ([`shield_collision_scale`]; read from the hook and executable, static); the key also moves where a beam ends, and
 //!   the cap's pole follows that end radially. The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
-//!   (`ShotCfg::shield_hit_scale`; read from the executable, static).
+//!   (`ShotCfg::shield_hit_scale`; read from the executable, static), and with it the shields-down bands and the
+//!   special bubbles, which go through the same draw ([`shield_shell_scale`]; read from the hooks, static).
 //! - **Authored directional shields** (#2423): ordinary hits follow the impacted
 //!   sector. The effect ends when the sector empties, even while another sector
 //!   remains charged. See `shield_sectors` for the resolved-weapon rule.

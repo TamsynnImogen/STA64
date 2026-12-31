@@ -91,7 +91,10 @@ fn a_ring_without_its_keys_takes_the_engine_defaults() {
     let (_, k) = ring_state(&bare, 30.0, 5.4).unwrap();
     assert!((k - (120.0 - 108.0) / 24.0).abs() < 1e-4, "outer edge at 108: linear, got {k}");
     assert!(ring_state(&bare, 30.0, 6.01).is_none(), "past the end: removed");
-    assert!((ring_tint(&bare, 1.0) - Vec4::new(0.5, 0.5, 0.5, 1.0)).abs().max_element() < 1e-4, "mid grey");
+    // Mid grey by default, times the gain the ring shares with the shield-hit cap.
+    assert!((ring_tint(&bare, 1.0) - Vec4::new(1.0, 1.0, 1.0, 1.0)).abs().max_element() < 1e-4, "mid grey times the gain");
+    assert!((ring_tint(&bare, 0.5) - Vec4::new(0.5, 0.5, 0.5, 1.0)).abs().max_element() < 1e-4, "the fade multiplies after the gain");
+    assert_eq!(RING_GAIN, crate::render::fx::stock_shield_hits::GAIN);
     assert!(!bare.texture_name().is_empty() && !bare_explosion().model_name().is_empty(), "a default texture and model are named");
 }
 

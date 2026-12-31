@@ -47,9 +47,9 @@
 //!   the unit's radius times `radiusFactor`, fading linearly to nothing from `fadeFactor` of that distance
 //!   (read from the executable, static). INTERIM at its end: a measurement found the ring still clearly lit
 //!   when it is removed, so either the fade or the radius used differs from this reading (not resolved). It is
-//!   the texture `texture` names times `color`, added; the gain on the colour was measured above one, its
-//!   factor not separated (INTERIM: one). Whether scene light touches the ring is not measured (INTERIM: it
-//!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
+//!   the texture `texture` names times `color` times [`RING_GAIN`], added: the ring has the shield-hit cap's unlit
+//!   material, so scene light does not touch it and it takes the cap's gain (read from the executable, static; its
+//!   own frames measured above one). The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). A key the shockwave ODF leaves out takes the engine's default (read from the
 //!   executable, static: `ShockwaveDef`'s accessors). The radius used is [`death_radius`]; the measurements differ
 //!   from the model's own.
@@ -79,8 +79,11 @@ use crate::render::sprites::{Billboard, SpriteTables};
 pub const SPIN_PER_FRAME: f32 = 0.01;
 /// The ring's height above and below its plane for the two crossed bands (read from the executable, static).
 pub const CROSSED_HEIGHT: f32 = 2.0;
-/// The gain on the ring's colour: measured above one, the factor not separated (INTERIM: one).
-pub const RING_GAIN: f32 = 1.0;
+/// The gain on the ring's colour: the shield-hit cap's (`stock_shield_hits::GAIN`, measured on Armada II's frames). The
+/// ring is built with the cap's unlit material (black ambient and specular, diffuse = `color`), so scene light does
+/// not touch it and it takes the same gain (read from the executable, static; the ring's own frames measured above
+/// one, the factor not separated).
+pub const RING_GAIN: f32 = super::stock_shield_hits::GAIN;
 
 /// The radius of the self-destruct that removed unit `id` (of definition `def`) when the removal names `by` as its
 /// killer: the launcher's `radius`, when `by` is the unit itself and `view` (the one before the removal) has the unit's
