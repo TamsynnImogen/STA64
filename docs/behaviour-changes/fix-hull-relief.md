@@ -1,4 +1,4 @@
-# PR #NNNN: bump-mapped hulls show their relief, hull textures are sharper in Fleet Operations and Roots
+# PR #2959: bump-mapped hulls show their relief, hull textures are sharper in Fleet Operations and Roots
 
 Evidence grade: measured for stock Armada II, Fleet Operations 4 and Roots; read from the executable, static, for Fleet
 Operations 3. All rows apply to the Stock look; Armada I has no bump maps and does not change.

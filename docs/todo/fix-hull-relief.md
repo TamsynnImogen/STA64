@@ -1,4 +1,4 @@
-# Bump-mapped hulls show their relief, hull textures are sharper in Fleet Operations and Roots (PR #NNNN)
+# Bump-mapped hulls show their relief, hull textures are sharper in Fleet Operations and Roots (PR #2959)
 
 ## Needs your check
 
