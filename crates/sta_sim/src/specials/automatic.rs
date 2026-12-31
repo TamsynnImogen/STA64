@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Profile, UnitDef};
+use sta_content::{A2Target, ContentDb, Profile, UnitDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::combat::targeting::{self, Derelicts};
@@ -236,6 +236,11 @@ impl Sim {
         }
     }
 
+    /// Whether an attack of `id` on a unit or at a point is under way.
+    fn attacks(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some() || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }))
+    }
+
     fn eligible_automatic_caster(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
         // The Armada II family's computer player chooses specials under a cloak too, through the
         // craft's ability to fire, which lets only `cloakEnable` weapons through in every cloak
@@ -271,6 +276,13 @@ impl Sim {
             || matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)))
         {
             return false;
+        }
+        // The starbase controller's idle routine chooses whatever the station's autonomy (read from the executable,
+        // static); which stations it lets choose is [`Sim::idle_station_casts`].
+        if crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase
+            && self.computer_seat(unit.owner) && !self.attacks(unit.id)
+        {
+            return true;
         }
         let max = self.specials.max_energy(unit.id, def);
         let energy = self.specials.energy_of(unit.id).unwrap_or(max);
@@ -413,10 +425,22 @@ impl Sim {
             self.ready_automatic_a2(db, unit, def, weapon, cast.slot)
         };
         if ready && !self.cease_fire_holds(weapon) {
+            // A point weapon aimed at a unit is cast at the unit's place, and its shot follows the unit.
+            let (target, followed) = match cast.target {
+                Target::Entity(id) if weapon.a2_special.is_some_and(|rule| rule.target == A2Target::Point) => {
+                    let Some(at) = self.units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).map(|unit| unit.pos) else { return };
+                    (Target::Point(at), Some(id))
+                }
+                target => (target, None),
+            };
+            let before = self.specials.a2.shots_flying();
             // An automatic cast of the Armada II family fires at its point with no distance test.
             let reach = if db.profile().is_armada2() { super::a1::Reach::Any } else { super::a1::Reach::Range };
-            let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, cast.target)
-                .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, cast.target, reach));
+            let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, target)
+                .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, target, reach));
+            if let Some(unit) = followed {
+                self.specials.a2.follow_from(before, unit);
+            }
         }
     }
 
@@ -490,8 +514,7 @@ impl Sim {
             } else {
                 Fixed::from_int(750)
             };
-            let attacking = self.weapons.attack_of(id).is_some()
-                || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }));
+            let attacking = self.attacks(id);
             // The idle-station rule is the starbase controller's idle routine, whatever the class
             // label (#2400, `controller`).
             let starbase = crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase;

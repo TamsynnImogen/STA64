@@ -199,7 +199,7 @@ impl Sim {
     }
 
     /// Whether `caster`'s owner has researched `weapon`; an assimilated weapon needs no research.
-    pub(super) fn a2_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
+    pub(in crate::specials) fn a2_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
         self.specials.assimilated(caster.id).any(|key| key == weapon.key)
             || a1::researched_in_world(db, &self.units, dip, caster, weapon)
     }

@@ -2359,6 +2359,7 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                 let called_strikes = |ai: &SkirmishController| ai.fleets().map_or(0, |f| f.fleets().iter()
                     .filter(|f| f.strike == Some(fleets::Strike { committed: true, priority: None }) && f.dest.is_some()).count());
                 let strikes_before = called_strikes(ai);
+                forced[i] += usize::from(ai.forced_now(view.clock));
                 ai.think_as(&view, &events, &mut out, Think::Full);
                 let from = out.len();
                 ai.answer_distress(&view, &events, &mut out);
@@ -2367,7 +2368,6 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                     answers[i] += out[from..].iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Attack { .. }))).count();
                     strike_answers[i] += called_strikes(ai).saturating_sub(strikes_before);
                 }
-                forced[i] += usize::from(ai.forced_pass);
                 if let Some(stance) = ai.posture().stance {
                     stances[i].insert(format!("{stance:?}"));
                 }
@@ -2385,6 +2385,11 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                 sim.winners(), stances[i], ai.posture().loaded.len(), ai.posture().loaded, calls[i], answers[i], strike_answers[i], forced[i], ai.posture().all_out.len());
         }
         assert!(seats.iter().all(|ai| !ai.posture().loaded.is_empty()), "{profile:?}: every seat loads its stance's plans");
+        // A normal seat chooses its stance by its strength from the first step on, and leaves the easy one alone.
+        assert!(!stances[0].is_empty() && !stances[0].contains("Easy"), "{profile:?}: {:?}", stances[0]);
+        for i in 0..2 {
+            assert!(forced[i] <= calls[i], "{profile:?} seat {i}: a forced pass answers a call");
+        }
         assert!(calls.iter().sum::<usize>() > 0, "{profile:?}: attacked seats call for help");
         assert!(answers.iter().sum::<usize>() + strike_answers.iter().sum::<usize>() > 0, "{profile:?}: calls are answered");
         assert_eq!(rejected, 0, "{profile:?}: every order is accepted");

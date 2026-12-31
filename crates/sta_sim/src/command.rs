@@ -83,6 +83,10 @@ pub enum CommandKind {
     /// changes. Its planner sends it in the Armada II family (read from the executable, static). Only a computer player's own
     /// craft; in a network game only the host may send it (`sta_net` authorizes). Appended tag 11.
     Reserve(EntityId),
+    /// A computer player blows up one of its craft that cannot join its all-out attack, as the engines do (stock
+    /// Armada II and Fleet Operations; read from the executable, static). Only a computer player's own craft; in a
+    /// network game only the host may send it (`sta_net` authorizes). Appended tag 12.
+    Scuttle(EntityId),
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1260,6 +1264,12 @@ mod tests {
     fn reserve_appends_command_tag_11() {
         assert_eq!(postcard::to_allocvec(&CommandKind::Reserve(EntityId(3))).unwrap(), [11, 3]);
         assert_eq!(CommandKind::Reserve(EntityId(3)).order(), None);
+    }
+
+    #[test]
+    fn scuttle_appends_command_tag_12() {
+        assert_eq!(postcard::to_allocvec(&CommandKind::Scuttle(EntityId(3))).unwrap(), [12, 3]);
+        assert_eq!(CommandKind::Scuttle(EntityId(3)).order(), None);
     }
 
     #[test]

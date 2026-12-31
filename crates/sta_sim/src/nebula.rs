@@ -399,6 +399,14 @@ impl Sim {
         !signed_kinds(covering).is_empty()
     }
 
+    /// Whether a nebula over `at` does damage or switches shields off.
+    pub(crate) fn harmful_nebula_at(&self, at: Vec3) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        let (origin, end) = self.bounds.map_or((Vec3::ZERO, None), |(lo, hi)| (lo, Some(hi)));
+        let covering = self.nebula_fields(db).filter(|f| covers(at, origin, end, f.centre, f.radius)).map(|f| (f.key, f.sign)).collect();
+        signed_kinds(covering).into_iter().filter_map(|key| effects(db, key)).any(|e| e.damage != Fixed::ZERO || e.disable_shields)
+    }
+
     /// Who is in which kind of nebula, from the current positions.
     pub(crate) fn nebula_contents(&mut self) -> Inside {
         let Some(db) = self.content.clone() else { return Inside::default() };
