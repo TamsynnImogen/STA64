@@ -169,7 +169,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 122 appends `Order::StopKeepingQueue`, tag 40, a stop that leaves a producer its builds.
 /// 123 appends the match options `GameOptions::ferengi` and `auto_special_weapons` and the third
 /// level of `StartingResources`.
-pub const PROTOCOL_VERSION: u16 = 123;
+/// 125 appends `Edit::AddWeapon`, tag 82, a weapon a mission script adds to a craft.
+pub const PROTOCOL_VERSION: u16 = 125;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2451,7 +2452,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 123);
+        assert_eq!(PROTOCOL_VERSION, 125);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
