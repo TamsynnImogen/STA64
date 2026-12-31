@@ -1,4 +1,4 @@
-# PR #0: Font files that include another size are read
+# PR #2974: Font files that include another size are read
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
