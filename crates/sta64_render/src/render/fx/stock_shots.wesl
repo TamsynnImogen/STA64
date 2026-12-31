@@ -44,8 +44,8 @@ fn from_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-@fragment
-fn fragment(in: FragIn) -> @location(0) vec4<f32> {
+// What the frame takes in light: the colour times its coverage, and the coverage (0 for an additive drawing).
+fn shade(in: FragIn) -> vec4<f32> {
     if k.flags.y > 1.5 && k.flags.y < 2.5 {
         // Axial falloff is proportional to the squared chord distance from the cap's pole.
         let radial = sqrt(max(0.0, 1.0 - in.color.r));
@@ -98,4 +98,20 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
         return vec4<f32>(emission * texel.a, texel.a);
     }
     return vec4<f32>(emission, 0.0);
+}
+
+// In the stored layer (`stored_layer.rs`) the same drawing as the stored number of its colour, so that the layer
+// adds and blends as the original engines do. One drawing on black is the same picture either way.
+@if(STORED_OUT)
+@fragment
+fn fragment(in: FragIn) -> @location(0) vec4<f32> {
+    let c = shade(in);
+    let cover = max(c.a, 1.0e-6);
+    return vec4<f32>(select(to_srgb(c.rgb), to_srgb(c.rgb / cover) * c.a, c.a > 0.0), c.a);
+}
+
+@if(!STORED_OUT)
+@fragment
+fn fragment(in: FragIn) -> @location(0) vec4<f32> {
+    return shade(in);
 }

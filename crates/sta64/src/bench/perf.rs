@@ -63,6 +63,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("action-msaa4", "with `action`: the action cameras multisampled 4x, as before the fix (default now: off)"),
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
+    ("stored-layer", "trial (#2949): the Stock look's shots and explosions drawn through the stored layer (`stored_layer.rs`)"),
 ];
 
 /// The names in a variant (`a+b`), each a toggle or `base`.
@@ -325,6 +326,7 @@ fn apply_variant(
     quality: Option<ResMut<crate::render::quality::RenderQuality>>,
     switches: Option<ResMut<crate::render::quality::PerfSwitches>>,
     render_scale: Option<ResMut<crate::shared::settings::RenderScale>>,
+    stored_layer: Option<ResMut<crate::render::stored_layer::StoredLayerSwitch>>,
     mut commands: Commands,
     action: Option<Res<crate::render::action_camera::ActionBench>>,
     mut action_cams: Query<&mut Msaa, Or<(With<crate::shared::camera::ActionCamera>, With<crate::render::action_camera::ActionSky>)>>,
@@ -383,6 +385,13 @@ fn apply_variant(
             *s = want;
         }
     }
+    if let Some(mut l) = stored_layer {
+        // The environment's switch holds for every variant; the toggle adds the layer to one.
+        let want = crate::render::stored_layer::StoredLayerSwitch(on("stored-layer") || crate::render::stored_layer::requested());
+        if *l != want {
+            *l = want;
+        }
+    }
     if let Some(mut w) = switches {
         let want = crate::render::quality::PerfSwitches { freeze_rock_materials: on("freeze-rocks"), freeze_hull_materials: on("freeze-hulls") };
         if *w != want {
@@ -407,7 +416,7 @@ fn apply_variant(
 /// from the scene's pose, so it does not drift), as a player panning does: what is keyed to
 /// the camera's movement (rock materials, shadow fit, culling) is exercised.
 #[allow(clippy::type_complexity)]
-fn sweep(run: Res<PerfRun>, mut cameras: Query<(&mut Transform, &Camera), (With<Camera3d>, Without<crate::shared::camera::BackgroundCamera>)>) {
+fn sweep(run: Res<PerfRun>, mut cameras: Query<(&mut Transform, &Camera), (With<Camera3d>, Without<crate::shared::camera::BackgroundCamera>, Without<crate::shared::camera::StoredLayerCamera>)>) {
     if run.opts.camera != "sweep" {
         return;
     }

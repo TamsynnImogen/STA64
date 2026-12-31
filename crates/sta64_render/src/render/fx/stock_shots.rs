@@ -1082,9 +1082,15 @@ impl Material for StockShotMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         additive_state(descriptor);
+        // In the stored layer's picture the shader writes stored numbers (`stored_layer.rs`).
+        if crate::render::stored_layer::stored_out(key.mesh_key.target_format())
+            && let Some(f) = descriptor.fragment.as_mut()
+        {
+            f.shader_defs.push("STORED_OUT".into());
+        }
         Ok(())
     }
 }

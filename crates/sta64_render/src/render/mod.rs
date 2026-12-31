@@ -50,6 +50,7 @@ pub mod space;
 pub mod spin;
 pub mod station_copies;
 pub mod stock;
+pub mod stored_layer;
 pub mod stock_font;
 pub mod sprite_font;
 pub mod sprites;

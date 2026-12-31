@@ -85,7 +85,8 @@ type Cameras<'w, 's> = Query<
         Has<crate::shared::camera::BackgroundCamera>,
         Has<crate::shared::camera::ActionCamera>,
     ),
-    With<Camera3d>,
+    // The stored layer's camera draws over its scene camera's picture, halo included (`stored_layer.rs`).
+    (With<Camera3d>, Without<crate::shared::camera::StoredLayerCamera>),
 >;
 
 fn extract(

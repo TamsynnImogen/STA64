@@ -762,6 +762,7 @@ impl Plugin for MapPlugin {
             .add_plugins(crate::render::planet::PlanetPlugin)
             .add_plugins(crate::render::quality::QualityPlugin)
             .add_plugins(crate::render::render_scale::RenderScalePlugin)
+            .add_plugins(crate::render::stored_layer::StoredLayerPlugin)
             .add_plugins(crate::render::rock::RockPlugin)
             .add_plugins(crate::render::nebula::NebulaPlugin)
             // ADR 0009: the sprite nodes' shared look materials and colour slots; adopts every sprite node.

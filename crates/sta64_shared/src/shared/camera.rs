@@ -38,6 +38,13 @@ pub struct LoadingCamera;
 #[derive(Component)]
 pub struct StillCamera;
 
+/// The stored layer's camera of the scene camera `scene` (`render::stored_layer`): it draws the see-through things
+/// of the Stock look over that camera's picture, from the same place. Not a [`MainCamera`].
+#[derive(Component, Clone, Copy, Debug)]
+pub struct StoredLayerCamera {
+    pub scene: Entity,
+}
+
 /// The main (scene) camera, for queries that want the one camera the player moves.
 pub type MainCamera = (
     With<Camera3d>,
@@ -45,6 +52,7 @@ pub type MainCamera = (
     Without<ActionCamera>,
     Without<BridgeCamera>,
     Without<LoadingCamera>,
+    Without<StoredLayerCamera>,
 );
 
 /// The far plane of the cameras that draw the map.

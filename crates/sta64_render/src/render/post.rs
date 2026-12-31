@@ -148,7 +148,7 @@ fn cycle_preset(keys: crate::shared::keys::FunctionKeys, mut fx: ResMut<PostFx>)
 #[derive(Component)]
 struct BackgroundLook(Tonemapping, DebandDither);
 
-fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: Option<&crate::render::profile::ProfileEffects>) -> bool {
+pub(crate) fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: Option<&crate::render::profile::ProfileEffects>) -> bool {
     use crate::render::profile::{Effect, RenderProfile};
     matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, Effect::Post) == RenderProfile::Stock)
 }

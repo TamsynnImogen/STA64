@@ -1072,7 +1072,7 @@ spread (min-max) to read it against, and the difference from `base`. Toggles: `n
 `no-planets`, `no-nebula`, `no-sky`, `no-shadows`, `no-fog`, `std-hulls` (Bevy's PBR instead of the
 hull shader), `msaa-off`, `msaa-2`, `no-prepass`, `neb-steps8`, `neb-steps12`, `neb-full` / `neb-half` / `neb-quarter` (the nebula march's resolution, RND-34), `scale-75` / `scale-50` (the 3D view drawn at that share of the frame's size and scaled up, `render/render_scale.rs`, #1141), and the measurement-only
 `freeze-rocks` / `freeze-hulls` (materials not rewritten when the camera or a rock moves, which
-shows what those writes cost). The quality settings are `render/quality.rs`' `RenderQuality`
+shows what those writes cost). `stored-layer` is the trial of #2949 (`render/stored_layer.rs`): the Stock look's shots and explosions drawn through the stored layer; `STA64_STORED_LAYER=1` does the same for headless frames. The quality settings are `render/quality.rs`' `RenderQuality`
 (`STA64_SHADOWS=0`, `STA64_MSAA=1|2|4`, `STA64_NEBULA_SCALE=1|2|4`, `STA64_NEBULA_STEPS=4..32`), and the render scale is `RenderScale` (`STA64_RENDER_SCALE=auto|100|75|50`; the frame's image has scale factor 1, so `auto` is full size). Record the machine with every number:
 the report carries the load average at the start and end and the competing processes (other `sta64`
 runs, compilers); on a loaded machine trust the differences, not the absolutes, and run again when

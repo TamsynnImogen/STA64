@@ -171,8 +171,8 @@ pub const REFIT_EFFECTS: &[(Effect, &str, &[&str])] = &[
 /// under both looks and are not part of the preserved Refit-derived effects. The selection bubble's
 /// follows the UI profile (the Armada II look, `overlays::armada2_look`), not this render profile.
 /// `sprites/sprite.wesl` (Bevy's forward fragment shader with one added multiply, ADR 0009) draws the
-/// sprite nodes under both looks.
-pub const SHARED_SHADERS: &[&str] = &["fx/persistent_shields.wesl", "fx/stock_shots.wesl", "hulls/emissive_blur.wesl", "overlays/bubble.wesl", "sprites/sprite.wesl"];
+/// sprite nodes under both looks. `stored_layer.wesl` is the composite of the stored layer's trial (#2949).
+pub const SHARED_SHADERS: &[&str] = &["fx/persistent_shields.wesl", "fx/stock_shots.wesl", "hulls/emissive_blur.wesl", "overlays/bubble.wesl", "sprites/sprite.wesl", "stored_layer.wesl"];
 
 /// Which effects have a stock implementation registered.
 #[derive(Resource, Default, Debug)]
