@@ -224,7 +224,7 @@ impl Sim {
     pub(crate) fn script_repair_pulse(&mut self, ship: EntityId, target: EntityId) -> bool {
         let Some(db) = self.content.clone() else { return false };
         let Some((rate, _)) = self.repair_ship(&db, ship) else { return false };
-        if !self.units.get(target).is_some_and(|t| alive(t)) || !self.beam_kind(&db, target) {
+        if !self.units.get(target).is_some_and(alive) || !self.beam_kind(&db, target) {
             return false;
         }
         self.repair_systems_and_hull(&db, target, rate);
