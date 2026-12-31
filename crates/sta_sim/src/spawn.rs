@@ -548,7 +548,8 @@ impl Sim {
         if !self.specials.a2.has_ring_of(id) {
             self.death_rings.forget(id);
         }
-        self.fleet_ops4.remove(id, self.clock);
+        self.fleet_ops4.remove(id);
+        self.forget_carrier(id);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
         self.confinement.remove(id);
