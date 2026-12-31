@@ -30,7 +30,7 @@ fn sized_db(profile: Profile, gate: i32, own: i32) -> Arc<ContentDb> {
 fn a_gate_beyond_the_edge_takes_in_the_craft_it_reaches_from_there() {
     let gate = (8192 + 200, 0);
     for profile in A2_FAMILY {
-        for (own, count, goes_in) in [(90, 1, true), (90, 9, true), (5, 1, false)] {
+        for (own, count, goes_in) in [(90, 1, true), (90, 9, true), (5, 1, false), (5, 9, false)] {
             let tag = format!("{profile:?}, {count} of radius {own}");
             let d = sized_db(profile, 80, own);
             let (mut sim, a, b) = world_of(&d, &[gate, (-3000, 0)], &[]);
@@ -49,6 +49,15 @@ fn a_gate_beyond_the_edge_takes_in_the_craft_it_reaches_from_there() {
             through.sort_unstable();
             assert_eq!(through, if goes_in { ids.clone() } else { Vec::new() }, "{tag}");
             assert!(ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()), "{tag}: at rest");
+            if !goes_in {
+                // The nine had one goal at the edge: no two rest on one spot.
+                for (i, &one) in ids.iter().enumerate() {
+                    for &other in &ids[i + 1..] {
+                        let gap = super::super::flat_distance(sim.unit(one).unwrap().pos, sim.unit(other).unwrap().pos);
+                        assert!(gap >= Fixed::from_int(own), "{tag}: {one:?} and {other:?} rest {gap:?} apart");
+                    }
+                }
+            }
         }
     }
 }

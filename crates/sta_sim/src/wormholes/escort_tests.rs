@@ -121,6 +121,74 @@ fn a_guard_the_gate_refuses_ends_its_order() {
     }
 }
 
+/// The gate goes while the guards fly to it, by either end and as the only pair: they guard on. Before: they ended as
+/// idle craft beside the lost gate.
+#[test]
+fn guards_guard_on_when_the_gate_goes() {
+    for profile in A2_FAMILY {
+        for end in 0..2 {
+            let d = db_of(profile, false);
+            let (mut sim, ward, guards) = escort(&d, "fx_cruiser");
+            let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
+            sim.step(&[guard(1, guards.clone(), ward)]);
+            sim.step(&[move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+            assert!(guards.iter().all(|&id| sim.wormhole_transit.going_into(id).is_some()), "{profile:?}: on their way");
+            sim.despawn_removed(gates[end]);
+            assert!(step_through(&mut sim, HZ * 30).is_empty(), "{profile:?}, end {end}");
+            for &id in &guards {
+                assert_eq!(ward_of(&sim, id), Some(ward), "{profile:?}, end {end}");
+                assert!(apart(&sim, id, ward) < 600.0, "{profile:?}, end {end}");
+            }
+        }
+    }
+}
+
+/// The same with the guards in the entry queue already.
+#[test]
+fn guards_in_the_queue_guard_on_when_the_gate_goes() {
+    let d = db_of(Profile::Sta2Classic, false);
+    let (mut sim, ward, guards) = escort(&d, "fx_cruiser");
+    let gate = label_id(&sim, "G0");
+    sim.step(&[guard(1, guards.clone(), ward)]);
+    sim.step(&[move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+    for _ in 0..HZ * 30 {
+        if guards.iter().any(|&id| sim.wormhole_transit.in_transit(id)) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(guards.iter().any(|&id| sim.wormhole_transit.in_transit(id)));
+    sim.despawn_removed(gate);
+    sim.step(&[]);
+    assert!(guards.iter().all(|&id| ward_of(&sim, id) == Some(ward)));
+}
+
+/// A guard told again while it dives in keeps the note that it is through, and does not fly back.
+#[test]
+fn a_guard_ordered_again_in_the_queue_goes_through_once() {
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, ward, other) = world_of(&d, &[NEAR, FAR], &[]);
+        sim.despawn_removed(ward);
+        sim.despawn_removed(other);
+        let cruiser = d.key("fx_cruiser").unwrap();
+        let h = (Fixed::ONE, Fixed::ZERO);
+        let ward = sim.spawn_def(cruiser, PlayerId(1), v(-3500, 0), h).unwrap();
+        let first = sim.spawn_def(cruiser, PlayerId(1), v(700, 0), h).unwrap();
+        sim.step(&[guard(1, vec![first], ward), move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+        for _ in 0..HZ * 15 {
+            if sim.wormhole_transit.in_transit(first) {
+                break;
+            }
+            sim.step(&[]);
+        }
+        assert!(sim.wormhole_transit.in_transit(first), "{profile:?}");
+        sim.step(&[guard(3, vec![first], ward)]);
+        assert_eq!(step_through(&mut sim, HZ * 90), [first, ward], "{profile:?}");
+        assert_eq!(ward_of(&sim, first), Some(ward), "{profile:?}");
+    }
+}
+
 /// The ward changes its mind: its guards turn back with it instead of flying on into the gate.
 #[test]
 fn guards_turn_back_with_a_ward_that_no_longer_goes_in() {

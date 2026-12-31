@@ -35,7 +35,8 @@
 //!   and does not take it again. STA64's own: a guard ordered while its ward is in the queue already
 //!   goes in too (the original's waits until the ward is out), and one whose ward turned away turns back.
 //!   A fighter of the Fleet Operations hooks goes in once its carrier is in a gate's queue, without the
-//!   entry check (read from the hooks of 3.x, 4 and Roots, static).
+//!   entry check (read from the hooks of 4 and Roots, static). The 3.x hook asks it, which comes to the
+//!   same: the gate has let in the carrier, of the same team.
 //! - **Chases and routes.** Armada I also sends a craft through (#1481; read from the executable, static,
 //!   and measured): an attacker whose target is carried through a gate takes it after the target
 //!   when its team's travel switch is on, the target is more than [`CHASE_FAR`] away and the way
@@ -443,12 +444,13 @@ impl Sim {
         self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
         self.step_transits(goers, pairs, true);
         self.step_stuffed_craft(pairs);
-        self.step_ring_exits(&transwarp);
+        self.step_ring_exits(&transwarp, goers);
     }
 
-    fn step_ring_exits(&mut self, goers: &[(EntityId, EntityId, EntityId)]) {
+    /// `through`: the goers of the temporary gates; `goers`: all of the tick.
+    fn step_ring_exits(&mut self, through: &[(EntityId, EntityId, EntityId)], goers: &[(EntityId, EntityId, EntityId)]) {
         let reach = Fixed::from_int(GATE_REACH);
-        for &(id, gate, partner) in goers {
+        for &(id, gate, partner) in through {
             let (Some(g), Some(p)) = (self.units.get(gate), self.units.get(partner)) else { continue };
             let (gate_pos, exit) = (g.pos, p.pos);
             let Some(u) = self.units.get(id) else { continue };
@@ -467,11 +469,29 @@ impl Sim {
                 u.omega = Fixed::ZERO;
             }
             self.movement.clear_waypoints(id);
-            if let Some(post) = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post)
+            let post = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post);
+            self.note_ahead(id, gate, post, goers);
+            if let Some(post) = post
                 && let Some(owner) = self.units.get(id).map(|ship| ship.owner)
             {
                 self.resume_wormhole_order(id, owner, post);
             }
+        }
+    }
+
+    /// `id`, carrying `post`, went through `gate`: noted when it is an escort whose leader is still bound for that gate.
+    fn note_ahead(&mut self, id: EntityId, gate: EntityId, post: Option<Post>, goers: &[(EntityId, EntityId, EntityId)]) {
+        let leader = match post {
+            Some(Post::Follow(ward)) => Some(ward),
+            Some(_) => None,
+            // A guard told again while in the queue has its order already.
+            None => match self.scripted.job(id) {
+                Some(crate::orders::Job::Guard { ward, .. }) => Some(*ward),
+                _ => self.fleet_ops4.carrier_of(id),
+            },
+        };
+        if leader.is_some_and(|leader| self.gate_ahead_of(self.current_ward(leader), goers) == Some(gate)) {
+            self.wormhole_transit.ahead.insert(id, gate);
         }
     }
 
@@ -527,7 +547,43 @@ impl Sim {
         }
         if self.wormhole_transit.pending.is_empty() { return; }
         let flying: Vec<(EntityId, EntityId)> = goers.iter().map(|&(id, gate, _)| (id, gate)).collect();
-        self.wormhole_transit.pending.retain(|&id, p| flying.contains(&(id, p.gate)));
+        let mut lost = Vec::new();
+        self.wormhole_transit.pending.retain(|&id, p| {
+            let flies = flying.contains(&(id, p.gate));
+            if !flies && a2 && let Some(post @ Post::Follow(_)) = p.post {
+                lost.push((id, post));
+            }
+            flies
+        });
+        for (id, post) in lost {
+            self.resume_escort(id, post);
+        }
+    }
+
+    /// The guard `id` does not go through the gate it was sent to: it guards on from where it is, or stops when its
+    /// ward is gone.
+    fn resume_escort(&mut self, id: EntityId, post: Post) {
+        self.wormhole_transit.pending.remove(&id);
+        let Some(owner) = self.units.get(id).map(|u| u.owner) else { return };
+        self.set_target(id, None);
+        self.resume_wormhole_order(id, owner, post);
+    }
+
+    /// Guards sent to a gate that leads nowhere any more or does not let them in guard on (Armada II family). One the
+    /// gate shuts out ends its order by the entry check when its ward still goes there.
+    fn resume_escorts_of_lost_gates(&mut self) {
+        if !self.a2_gate_transit() || self.wormhole_transit.pending.is_empty() {
+            return;
+        }
+        let pairs = self.gate_pairs();
+        let lost: Vec<(EntityId, Post)> = self.wormhole_transit.pending.iter().filter_map(|(&id, p)| {
+            let post = p.post.filter(|post| matches!(post, Post::Follow(_)))?;
+            let open = pairs.iter().any(|pair| pair.0 == p.gate) && self.units.get(id).is_some_and(|u| self.gate_lets_in(p.gate, u.owner));
+            (!open).then_some((id, post))
+        }).collect();
+        for (id, post) in lost {
+            self.resume_escort(id, post);
+        }
     }
 
     /// Advance every craft in a queue along its spline; transport at the end of the
@@ -540,6 +596,7 @@ impl Sim {
         let ids: Vec<EntityId> = self.wormhole_transit.transits.keys().copied().collect();
         let mut carried = Vec::new();
         let mut released = Vec::new();
+        let mut escorts = Vec::new();
         for id in ids {
             let Some(mut tr) = self.wormhole_transit.transits.get(&id).copied() else { continue };
             let Some(u) = self.units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)) else {
@@ -556,7 +613,10 @@ impl Sim {
                 if let Some(u) = self.units.get_mut(id) {
                     u.pos.y = tr.plane;
                 }
-                released.push((id, tr.centre));
+                match tr.post {
+                    Some(post @ Post::Follow(_)) if a2 => escorts.push((id, post)),
+                    _ => released.push((id, tr.centre)),
+                }
                 continue;
             };
             let params = self.gate_params(tr.gate);
@@ -589,13 +649,8 @@ impl Sim {
                     (centre, Spline::exit(centre, front, tr.plane), heading)
                 };
                 self.events.push(crate::SimEvent::WormholeTransported { craft: id, from: tr.gate, to: partner });
-                let leader = match tr.post {
-                    Some(Post::Follow(ward)) => Some(ward),
-                    Some(_) => None,
-                    None => self.fleet_ops4.carrier_of(id),
-                };
-                if a2 && leader.is_some_and(|leader| self.gate_ahead_of(leader, goers) == Some(tr.gate)) {
-                    self.wormhole_transit.ahead.insert(id, tr.gate);
+                if a2 {
+                    self.note_ahead(id, tr.gate, tr.post, goers);
                 }
                 tr = Transit { gate: partner, phase: Phase::Exiting, t: Fixed::ZERO, spline, centre, heading, ..tr };
                 (centre, None)
@@ -625,6 +680,9 @@ impl Sim {
                 self.leave_exit_queue(id, owner, post);
             }
         }
+        for (id, post) in escorts {
+            self.resume_escort(id, post);
+        }
         while let Some(&(_, at)) = released.first() {
             let (here, elsewhere): (Vec<_>, Vec<_>) = released.into_iter().partition(|r| flat_distance(r.1, at) == Fixed::ZERO);
             self.spread_at_lost_gate(at, &here.iter().map(|r| r.0).collect::<Vec<_>>());
@@ -641,6 +699,8 @@ impl Sim {
     /// rule). One craft alone keeps what it has, and so do those the gate still lets in. A craft on a warp move
     /// stays on it.
     fn spread_at_lost_gate(&mut self, at: Vec3, released: &[EntityId]) {
+        // First, for they go to no place at the gate.
+        self.resume_escorts_of_lost_gates();
         let mut parties: BTreeMap<sta_core::PlayerId, (Vec3, Vec<EntityId>)> = BTreeMap::new();
         for u in self.units.iter() {
             let goal = match u.target {
@@ -908,6 +968,7 @@ impl Sim {
         if !a1 {
             self.turn_back_from_gates(pairs, &goers);
         }
+        let temporary: BTreeSet<EntityId> = self.specials.a2.federation.gate_ends().collect();
         let mut through = Vec::new();
         let mut refused = Vec::new();
         for &(id, ward) in &guards {
@@ -925,8 +986,9 @@ impl Sim {
             }
         }
         for &(id, carrier) in &fighters {
-            let queued = self.wormhole_transit.transits.get(&carrier).filter(|tr| tr.phase == Phase::Entering);
-            let Some(gate) = queued.map(|tr| tr.gate) else { continue };
+            // A temporary gate has no queue: there the fighter goes as soon as its carrier is on its way to it.
+            let queued = self.wormhole_transit.transits.get(&carrier).filter(|tr| tr.phase == Phase::Entering).map(|tr| tr.gate);
+            let Some(gate) = queued.or_else(|| self.gate_ahead_of(carrier, &goers).filter(|gate| temporary.contains(gate))) else { continue };
             let on_its_way = self.wormhole_transit.pending.contains_key(&id) || self.wormhole_transit.in_transit(id) || self.wormhole_transit.ahead.get(&id) == Some(&gate);
             if !on_its_way && self.units.get(id).is_some_and(|u| u.mobile() && self.gate_in_reach(u, gate)) {
                 through.push((id, gate, None));
@@ -951,25 +1013,31 @@ impl Sim {
         }
     }
 
-    /// Guards on their way into a gate whose ward no longer goes there guard on from where they are, unless the ward is
+    /// Escorts on their way into a gate whose leader no longer goes there turn back to it, unless the leader is
     /// through: nearer to the far gate than to this one. STA64's own; the original's fly on into the gate.
     fn turn_back_from_gates(&mut self, pairs: &[(EntityId, EntityId)], goers: &[(EntityId, EntityId, EntityId)]) {
-        let back: Vec<(EntityId, sta_core::PlayerId, Post)> = self.wormhole_transit.pending.iter().filter_map(|(&id, pending)| {
-            let Some(Post::Follow(ward)) = pending.post else { return None };
-            let ward = self.current_ward(ward);
-            let owner = self.units.get(id)?.owner;
+        let back: Vec<(EntityId, Option<Post>)> = self.wormhole_transit.pending.iter().filter_map(|(&id, pending)| {
+            let ward = match pending.post {
+                Some(Post::Follow(ward)) => self.current_ward(ward),
+                Some(_) => return None,
+                // Only fighters are sent without an order to go on with.
+                None => self.fleet_ops4.carrier_of(id).unwrap_or(EntityId::NONE),
+            };
             let turned = self.units.get(ward).is_none_or(|w| {
                 let far = pairs.iter().find(|p| p.0 == pending.gate).and_then(|p| self.units.get(p.1));
                 let through = far.zip(self.units.get(pending.gate)).is_some_and(|(far, near)| flat_distance(w.pos, far.pos) < flat_distance(w.pos, near.pos));
                 self.gate_ahead_of(ward, goers) != Some(pending.gate) && !through
             });
-            turned.then_some((id, owner, Post::Follow(ward)))
+            turned.then_some((id, pending.post.map(|_| Post::Follow(ward))))
         }).collect();
-        for (id, owner, post) in back {
-            self.wormhole_transit.pending.remove(&id);
-            // Refused when the ward is gone: the guard stops.
-            self.set_target(id, None);
-            self.resume_wormhole_order(id, owner, post);
+        for (id, post) in back {
+            match post {
+                Some(post) => self.resume_escort(id, post),
+                None => {
+                    self.wormhole_transit.pending.remove(&id);
+                    self.set_target(id, None);
+                }
+            }
         }
     }
 
@@ -1078,7 +1146,15 @@ impl Sim {
             }
             false
         });
-        self.wormhole_transit.pending.retain(|_, pending| pending.gate != id);
+        let a2 = self.a2_gate_transit();
+        let mut escorts = Vec::new();
+        self.wormhole_transit.pending.retain(|&ship, pending| {
+            if pending.gate != id { return true; }
+            if a2 && let Some(post @ Post::Follow(_)) = pending.post {
+                escorts.push((ship, post));
+            }
+            false
+        });
         if gate.is_some() {
             self.forget_emptied_queues(&[]);
         }
@@ -1088,9 +1164,15 @@ impl Sim {
             if let Some(u) = self.units.get_mut(ship) {
                 u.pos.y = tr.plane;
             }
-            released.push(ship);
+            match tr.post {
+                Some(post @ Post::Follow(_)) if a2 => escorts.push((ship, post)),
+                _ => released.push(ship),
+            }
             false
         });
+        for (ship, post) in escorts {
+            self.resume_escort(ship, post);
+        }
         if let Some(at) = gate {
             self.spread_at_lost_gate(at, &released);
             // The gates left without a partner by it.
