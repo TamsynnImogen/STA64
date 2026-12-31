@@ -21,6 +21,9 @@
 //! Armada I and Native keep the setup's kind (their rules for the flag are not read here); the
 //! edit is refused there. Saved (a development-format record) and in the digest once any exists.
 //!
+//! The setup's kind itself changes in one case, in every game: a computer player takes over the
+//! seat of a player who left a network match ([`Sim::computer_takes_over`]).
+//!
 //! [`Edit::AiTeam`]: crate::command::Edit::AiTeam
 
 use sta_core::PlayerId;
@@ -45,6 +48,32 @@ impl Sim {
     /// Whether the setup made `seat` a computer seat: an AI seat or an idle one.
     pub(crate) fn setup_computer_seat(&self, seat: PlayerId) -> bool {
         self.ai_seats.contains(&seat) || self.idle_seats.contains(&seat)
+    }
+
+    /// [`CommandKind::ComputerTakesOver`](crate::command::CommandKind::ComputerTakesOver): a
+    /// computer player plays on for the player of `seat`, who left for good. The seat joins
+    /// `ai_seats`, so from this tick every rule that asks for a computer seat answers as for one
+    /// the setup made (the tech test, the passive economy, alerts, the commands only a computer
+    /// player may send), on every peer alike; it is in the digest and the snapshot with them.
+    /// False for the script's and the bench's seats, a seat the match does not have and a seat
+    /// that is a computer's or idle already; an eliminated seat's command never gets here.
+    ///
+    /// STA64's own rule (decided 2026-12-24). The seat is of the medium level where a
+    /// computer's craft cloak by its level, unless its start location fixed one, which stays.
+    /// INTERIM: it takes no build-time or build-cost handicap, because those are resolved from
+    /// the match options at the start ([`crate::ai_handicap`]) and the sim keeps only the rows;
+    /// and the automatic special weapons keep the default timing a seat without a row has.
+    pub(crate) fn computer_takes_over(&mut self, seat: PlayerId) -> bool {
+        if !seat.is_player() || !self.players.iter().any(|p| p.0 == seat) || self.setup_computer_seat(seat) {
+            return false;
+        }
+        let at = self.ai_seats.partition_point(|p| *p < seat);
+        self.ai_seats.insert(at, seat);
+        let by_level = self.content.as_deref().is_some_and(|db| crate::specials::rules::computer_cloak(db.profile()).is_some());
+        if by_level && let Err(at) = self.ai_levels.binary_search_by_key(&seat, |row| row.0) {
+            self.ai_levels.insert(at, (seat, sta_content::AiDifficulty::Medium));
+        }
+        true
     }
 
     /// Whether a computer owns `seat` (the engine's AI-team flag, Armada II family): a computer player's seat, or
