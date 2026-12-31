@@ -95,7 +95,7 @@ mod tests {
         std::fs::write(dir.join("misc/ART_CFG.h"), cfg).unwrap();
         let mut vfs = sta_vfs::Vfs::default();
         vfs.push_dir("made".into(), dir.clone()).unwrap();
-        let table = sta_assets::spr_anim::SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
+        let table = sta_assets::a2fmt::spr::SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
         assert!(table.sprite("bstar.0").is_some(), "the made-up sprite table reads");
         let mut app = App::new();
         app.insert_resource(Mounted(vfs))
