@@ -76,11 +76,9 @@ mod tests {
 
     #[test]
     fn named_paths_use_authored_order_and_stop_at_the_first_gap() {
-        let Ok(dir) = std::env::var("STA64_TEST_A1_INSTALL") else {
-            return;
-        };
+        let Some(dir) = sta_testkit::install(sta_testkit::Kind::FirstGame) else { return };
         let mut vfs = Vfs::default();
-        vfs.push_dir("root".into(), dir.into()).unwrap();
+        vfs.push_dir("root".into(), dir).unwrap();
         let mut craft = UnitDef::new("test", "craft");
         craft.movement.max_speed = Fixed::ONE;
         craft.raw = Arc::new(sta_odf::resolve("test", &mut |_| Some(r#"

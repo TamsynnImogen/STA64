@@ -18,6 +18,9 @@ fn roots() -> Vec<PathBuf> {
     }
     v.sort();
     v.dedup();
+    if v.is_empty() {
+        eprintln!("SKIP: set STA64_TEST_FO327_INSTALL or STA64_TEST_DW_INSTALL (needs a Fleet Operations 3.x install)");
+    }
     v
 }
 

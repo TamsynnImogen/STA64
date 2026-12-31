@@ -332,9 +332,12 @@ fn mod_chain_and_load_order_agree_for_packages() {
 /// rules; a standalone one has no `Data` layer and no map or ODF of base Data leaks in.
 #[test]
 fn real_install_if_available() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
-    let data = super::find_child_ci(Path::new(&root), "Data").expect("Data folder");
+    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install with mods)") };
+    let Some(data) = super::find_child_ci(Path::new(&root), "Data") else { return eprintln!("SKIP: the install has no Data folder, so no mods") };
     let (mods, _) = crate::mods::list_mods(&data).unwrap();
+    if !crate::mods::has_mod_folder(&data) {
+        return eprintln!("SKIP: the install has no mods");
+    }
     for m in &mods {
         let v = Vfs::mount_install(Path::new(&root), Some(&m.folder)).unwrap();
         let names = layers(&v);

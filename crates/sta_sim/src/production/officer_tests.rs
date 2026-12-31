@@ -249,6 +249,9 @@ fn installed_rule_matches_the_data() {
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    if !db.profile().has_fo_hook() {
+        return eprintln!("SKIP: needs a Fleet Operations family install (in the others another rule than the officer limit decides on the pair picked)");
+    }
     let structure = |u: &UnitDef| EntityKind::producer_def(u) || u.class.0.to_ascii_lowercase().contains("station");
     let costly: Vec<&UnitDef> = db.units().filter(|u| u.build.officers > Fixed::ZERO).collect();
     let max = costly.iter().map(|u| u.build.officers).max();

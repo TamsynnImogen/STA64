@@ -16,6 +16,7 @@ fn classic_defiant_has_visible_opaque_hull_parts() {
     .unwrap();
     let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "fdestroy".into());
     let Some((path, format)) = sta_assets::find_model(&vfs, &model_key) else {
+        assert!(sta_testkit::var("STA64_TEST_MODEL").is_none(), "the install has no model {model_key} (STA64_TEST_MODEL)");
         sta_testkit::skip(&format!("no {model_key} model in this install and mod"));
         return;
     };

@@ -292,6 +292,12 @@ fn child_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
 }
 
+/// Whether `Mods/` under `data` holds any folder: the install-gated tests skip an install without one.
+#[cfg(test)]
+pub(crate) fn has_mod_folder(data: &Path) -> bool {
+    child_ci(data, "Mods").and_then(|m| std::fs::read_dir(m).ok()).is_some_and(|d| d.flatten().any(|e| e.path().is_dir()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,9 +431,12 @@ mod tests {
     /// chain agrees with `mod_chain`, which mounting uses.
     #[test]
     fn real_install_if_available() {
-        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
-        let data = child_ci(Path::new(&root), "Data").expect("Data folder");
+        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install with mods)") };
+        let Some(data) = child_ci(Path::new(&root), "Data") else { return eprintln!("SKIP: the install has no Data folder, so no mods") };
         let (mods, notes) = list_mods(&data).unwrap();
+        if !has_mod_folder(&data) {
+            return eprintln!("SKIP: the install has no mods");
+        }
         for n in &notes {
             eprintln!("  note: {n}");
         }

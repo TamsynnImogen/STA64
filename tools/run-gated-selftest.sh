@@ -16,6 +16,9 @@ cat > "$tmp/crates/sta_fake/src/lib.rs" <<'RUST'
 fn draws_the_mounted_menu() { helpers::mounted_game(); }
 #[test]
 fn needs_no_game() {}
+#[test]
+#[allow(clippy::unwrap_used)] // why
+fn flies_in_the_mounted_game() { helpers::mounted_game(); }
 RUST
 cat > "$tmp/crates/sta_fake/tests/flight_install.rs" <<'RUST'
 #[test]
@@ -23,7 +26,7 @@ fn every_ship_climbs() { let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") e
 #[test]
 fn install_ships_turn() { let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else { return }; }
 RUST
-[ "$(python3 "$tmp/tools/gated_tests.py" | tr '\n' ' ')" = 'draws_the_mounted_menu every_ship_climbs ' ] || { echo "the gated tests with other names are not found" >&2; exit 1; }
+[ "$(python3 "$tmp/tools/gated_tests.py" | tr '\n' ' ')" = 'draws_the_mounted_menu every_ship_climbs flies_in_the_mounted_game ' ] || { echo "the gated tests with other names are not found" >&2; exit 1; }
 printf 'STA64_TEST_A1_INSTALL=%s\n' "$tmp/install" > "$tmp/tools/gated.local"
 cat > "$tmp/tools/agent-cargo" <<'MOCK'
 #!/usr/bin/env bash
@@ -71,6 +74,25 @@ printf 'STA64_TEST_ROOTS_INSTALL=%s\n' "$tmp/install" >> "$tmp/tools/gated.local
 "$tmp/tools/run-gated" --group first-game --group mod-family > /dev/null
 last=$(tail -n 1 "$tmp/calls")
 [ "$(wc -l < "$tmp/calls")" = 3 ] && [[ "$last" == *A1_INSTALL.value*ROOTS_INSTALL.value*" -- install_missing_first install_missing_second --show-output" ]] || { echo "wrong last pass: $(cat "$tmp/calls")" >&2; exit 1; }
+# A test that fails in one group and skips in the other did run: it is neither listed nor run again.
+cat > "$tmp/tools/agent-cargo" <<'MOCK'
+#!/usr/bin/env bash
+echo '     Running unittests src/lib.rs (/build/debug/deps/sta_fake-0123456789abcdef)'
+case "$*" in
+  *A1_INSTALL.value*) printf 'test install_one_game ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n'; exit 101 ;;
+  *) printf 'test install_one_game ... ok\n\nsuccesses:\n\n---- install_one_game stdout ----\nSKIP: another game\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n' ;;
+esac
+MOCK
+output=$("$tmp/tools/run-gated" --group first-game --group mod-family) && { echo "a failed group was reported as success" >&2; exit 1; }
+[[ "$output" != *"ran in none"* && "$output" != *together* && "$output" == *"groups run: 2, groups with failures: 1" ]] || { echo "a failed test is taken for one that never ran: $output" >&2; exit 1; }
+mv "$tmp/fake-cargo" "$tmp/tools/agent-cargo"
+# A wrapper that finds its slot taken (exit 75) is asked again, and the group is not reported empty.
+cp "$tmp/tools/agent-cargo" "$tmp/fake-cargo"
+printf '#!/usr/bin/env bash\n[ -e "%s/asked" ] || { touch "%s/asked"; echo LOCK-BUSY; exit 75; }\nexec "%s/fake-cargo"\n' "$tmp" "$tmp" "$tmp" > "$tmp/tools/agent-cargo"
+output="$(TMPDIR="$tmp" "$tmp/tools/run-gated" --light --group first-game 2>&1)"
+grep -qE '^first-game +passed [1-9]' <<< "$output" || { echo "a busy slot is not waited for: $output" >&2; exit 1; }
+[ "$(grep -c 'waiting for it' <<< "$output")" = 1 ] || { echo "the wait is not said once: $output" >&2; exit 1; }
+mv "$tmp/fake-cargo" "$tmp/tools/agent-cargo"
 if output=$(RUN_GATED_FAKE_ERROR=1 "$tmp/tools/run-gated" --group first-game); then
   printf 'A cargo error was reported as success:\n%s\n' "$output" >&2
   exit 1
@@ -94,7 +116,13 @@ for form in light client; do
     printf 'The build folder does not reach cargo (%s):\n%s\n' "$form" "$said" >&2
     exit 1
   fi
-  [[ "$made" == *" -- install draws_the_mounted_menu every_ship_climbs --show-output"* ]] || { echo "the gated tests with other names are not run: $made" >&2; exit 1; }
+  [[ "$made" == *" -- install draws_the_mounted_menu every_ship_climbs flies_in_the_mounted_game --show-output"* ]] || { echo "the gated tests with other names are not run: $made" >&2; exit 1; }
+  # The client's tests refuse the general variables, the light crates' need them: never both in one run.
+  if [ "$form" = client ]; then
+    [[ "$made" == *"-p sta64 "* && "$made" != *--workspace* && "$made" != *STA64_TEST_INSTALL* ]]
+  else
+    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* ]]
+  fi || { echo "wrong crates or variables ($form): $made" >&2; exit 1; }
   want=heavy; [ "$form" = light ] && want=light
   if ! grep -Eq "^class: +$want$" <<< "$said"; then
     printf 'Wrong build class (%s, not %s):\n%s\n' "$form" "$want" "$said" >&2

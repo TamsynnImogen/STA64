@@ -2,10 +2,10 @@
 //! installs, read at run time (read-only; structure only, ADR 0003). Each test
 //! skips when its variable is unset:
 //!
-//! - `STA64_TEST_STOCK_A2`: a stock Armada II root (loose files or `Data`).
-//! - `STA64_TEST_INSTALL`: the Fleet Operations Roots install root.
+//! - `STA64_TEST_A2_STOCK_INSTALL`: a stock Armada II root (loose files or `Data`).
+//! - `STA64_TEST_ROOTS_INSTALL`: the Fleet Operations Roots install root.
 //! - `STA64_TEST_FO327_INSTALL`: a Fleet Operations 3.2.7 root.
-//! - `STA64_TEST_A1`: an Armada I root.
+//! - `STA64_TEST_A1_INSTALL`: an Armada I root.
 //!
 //! Counts and key values are printed (`-- --nocapture`), not asserted.
 
@@ -13,10 +13,6 @@ use std::path::PathBuf;
 
 use sta_content::{ContentDb, OdfIndex, Profile};
 use sta_vfs::Vfs;
-
-fn root(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var).map(PathBuf::from)
-}
 
 fn load(root: &PathBuf, m: Option<&str>) -> (ContentDb, Vec<sta_content::Warning>) {
     let vfs = Vfs::mount_install(root, m).unwrap_or_else(|e| panic!("{root:?} {m:?}: {e}"));
@@ -47,25 +43,25 @@ fn check_a2_family(name: &str, root: &PathBuf, m: Option<&str>, profile: Profile
 
 #[test]
 fn stock_armada_ii_loads_its_formations_and_reads_the_keys() {
-    let Some(root) = root("STA64_TEST_STOCK_A2") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };
     check_a2_family("stock Armada II", &root, None, Profile::Sta2Classic);
 }
 
 #[test]
 fn roots_loads_its_formations_and_reads_the_keys() {
-    let Some(root) = root("STA64_TEST_INSTALL") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::ModFamily) else { return };
     check_a2_family("Roots", &root, None, Profile::Fo4);
 }
 
 #[test]
 fn fleet_operations_3_2_7_loads_its_formations_and_reads_the_keys() {
-    let Some(root) = root("STA64_TEST_FO327_INSTALL") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::Fo327) else { return };
     check_a2_family("Fleet Operations 3.2.7", &root, None, Profile::Fo3);
 }
 
 #[test]
 fn armada_i_has_no_formation_files_and_reads_its_keys() {
-    let Some(root) = root("STA64_TEST_A1") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::FirstGame) else { return };
     let (db, _) = load(&root, None);
     assert_eq!(db.profile(), Profile::Sta1Classic);
     assert!(db.formations().is_empty());
