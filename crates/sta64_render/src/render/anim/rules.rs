@@ -27,13 +27,22 @@ impl YardMotion {
     }
 }
 
+/// Classes of map scenery whose repeating tracks keep looping in every game (**interim**): the rule below is read
+/// for every object alike, but what these draw was not followed in the executables of the Fleet Operations games
+/// (their nebulae and effect balls carry slow tracks) nor compared on screen, and a planet or a wreck that stops
+/// would be seen at once. To be settled by a measurement.
+const LOOPING_SCENERY: [&str; 5] = ["planet", "planet_obj", "nebula_obj", "u_ball_obj", "background_obj"];
+
 /// Whether the repeating tracks of a unit rest on their first key while its `animation` key is off and no event of
 /// its own plays them. Every object of the original games is made with its animation switched off unless the key
 /// says otherwise (**S**, Armada I and II); only the rocks of an asteroid field never ask the key and always loop
-/// (**S**, Armada II; taken for Armada I as well, not read there). STA64's own content keeps looping (**ours**).
+/// (**S**, Armada II; taken for Armada I as well, not read there). Map scenery keeps looping for now
+/// ([`LOOPING_SCENERY`]). STA64's own content keeps looping (**ours**).
 pub(super) fn idle_tracks_rest(profile: Profile, class: &str) -> bool {
     match profile {
         Profile::Native => false, // ours
-        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => !class.eq_ignore_ascii_case("asteroidfield"), // S
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            !class.eq_ignore_ascii_case("asteroidfield") && !LOOPING_SCENERY.iter().any(|scenery| class.eq_ignore_ascii_case(scenery)) // S; scenery interim
+        }
     }
 }

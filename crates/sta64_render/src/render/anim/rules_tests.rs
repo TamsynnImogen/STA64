@@ -46,6 +46,10 @@ fn only_the_armada_two_family_restarts_the_motion_on_each_change() {
 fn idle_tracks_loop_only_in_the_native_profile_and_on_asteroid_fields() {
     let rests = |class: &str| Profile::ALL.into_iter().filter(|&p| rules::idle_tracks_rest(p, class)).collect::<Vec<_>>();
     assert_eq!(rests("sensor"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
-    assert_eq!(rests("planet_obj"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(rests("research"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    // Map scenery keeps looping until it is measured.
+    for scenery in ["planet_obj", "Planet", "nebula_obj", "u_ball_obj", "background_obj"] {
+        assert!(rests(scenery).is_empty(), "{scenery}");
+    }
     assert!(rests("AsteroidField").is_empty());
 }

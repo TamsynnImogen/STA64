@@ -688,9 +688,10 @@ fn spawn_mesh(
         };
         // An assimilated craft's second picture: the one the file names, and only then the first name with `_b`; a
         // picture that is not there leaves the first (Armada II family: read from the executable, static).
-        let diffuse = maps.diffuse.as_deref().and_then(|n| match maps.alternate.as_deref().filter(|_| ctx.borg && rules.swaps_assimilated_textures) {
-            Some(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),
-            None => ctx.textures.colour(n, ctx.borg && rules.swaps_assimilated_textures),
+        let diffuse = maps.diffuse.as_deref().and_then(|n| match rules.second_picture(maps.alternate.as_deref(), ctx.borg) {
+            rules::SecondPicture::Named(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),
+            rules::SecondPicture::Suffixed => ctx.textures.colour(n, true),
+            rules::SecondPicture::None => ctx.textures.colour(n, false),
         });
         let texture = want(&maps.diffuse, diffuse, stats);
         // SOD bump path: a normal map or a height map by file type (DDS or TGA). M3D: by content.

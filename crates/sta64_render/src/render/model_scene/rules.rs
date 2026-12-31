@@ -31,9 +31,50 @@ impl MeshRules {
     }
 }
 
+/// Which picture a mesh shows in place of its first one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondPicture<'a> {
+    /// The first picture stays.
+    None,
+    /// The picture the model file names for the mesh; the first stays where no such picture exists.
+    Named(&'a str),
+    /// The picture called like the first with `_b` at the end; the first stays where no such picture exists.
+    Suffixed,
+}
+
+impl MeshRules {
+    /// The second picture of a mesh whose file names `own` for it, on a craft that is `assimilated` or not. The
+    /// file's own name comes first, and the suffixed name is tried only when the file names none (**S**).
+    pub fn second_picture<'a>(self, own: Option<&'a str>, assimilated: bool) -> SecondPicture<'a> {
+        match (assimilated && self.swaps_assimilated_textures, own) {
+            (false, _) => SecondPicture::None,
+            (true, Some(own)) => SecondPicture::Named(own),
+            (true, None) => SecondPicture::Suffixed,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An assimilated craft's mesh takes the picture its file names, and the suffixed one only without such a name;
+    /// Armada I and a craft that is not assimilated keep the first.
+    #[test]
+    fn the_files_own_second_picture_comes_before_the_suffixed_one() {
+        for profile in Profile::ALL {
+            let rules = MeshRules::of(profile);
+            assert_eq!(rules.second_picture(Some("plating"), false), SecondPicture::None, "{profile:?}");
+            assert_eq!(rules.second_picture(None, false), SecondPicture::None, "{profile:?}");
+            if profile == Profile::Sta1Classic {
+                assert_eq!(rules.second_picture(Some("plating"), true), SecondPicture::None);
+                assert_eq!(rules.second_picture(None, true), SecondPicture::None);
+            } else {
+                assert_eq!(rules.second_picture(Some("plating"), true), SecondPicture::Named("plating"), "{profile:?}");
+                assert_eq!(rules.second_picture(None, true), SecondPicture::Suffixed, "{profile:?}");
+            }
+        }
+    }
 
     #[test]
     fn only_armada_one_cuts_texture_coordinates_and_keeps_the_first_picture() {
