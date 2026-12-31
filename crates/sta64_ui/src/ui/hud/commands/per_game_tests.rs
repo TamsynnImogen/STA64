@@ -76,7 +76,7 @@ fn whom_a_special_press_orders_per_game() {
     row("a cloak button", |game| {
         use sta_sim::view::{CloakPhase, CloakRow};
         let cloak = |w: &mut sta_content::WeaponDef| { w.class = sta_content::ClassLabel::new("cloakingdevice"); w.a2_special = None; };
-        let mut feed = mixed_feed_with(game, &[&[("a", None, 2)]; 3], &cloak, &|_| {});
+        let mut feed = mixed_feed_with(game, &[[("a", None, 2)].as_slice(); 3], &cloak, &|_| {});
         Arc::make_mut(&mut feed.view).cloak_rows = [(1, CloakPhase::Engaging), (2, CloakPhase::Cloaked), (3, CloakPhase::Disengaging)]
             .map(|(id, phase)| CloakRow { id: EntityId(id), phase, left: 5, total: 10 }).to_vec();
         [SpecialPress::Plain, SpecialPress::SwitchOn].map(|press| {
