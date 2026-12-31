@@ -1148,9 +1148,10 @@ impl SkirmishController {
             // A row the team's tree withholds or does not list can never be finished, unless the plan skips
             // the tech test: the cursor passes it, or it would hold the window for good.
             // The same for a row that needs officers in a match that allows none.
-            let never = |key: ContentKey| db.unit(key).is_some_and(officers_never) || !skips_tech && db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
+            let ruled_out = |key: ContentKey| !skips_tech && db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
                 matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
             });
+            let never = |key: ContentKey| ruled_out(key) || db.unit(key).is_some_and(officers_never);
             let built = |key| list_count(&total, key);
             let open = |row: usize| unmet(&total, row).is_some_and(|key| !never(key));
             // The engine reads the seat's handicapped costs here too (read from the executable, static).
@@ -1495,9 +1496,9 @@ impl SkirmishController {
     /// What the build plan asks of each resource, for the team's resource priority (the Armada
     /// II family engines read it at every freighter's node pick, from the AIP's build list: the
     /// entry it works on and the two after it, `count x cost` summed, read from the executables,
-    /// static; `cost` turns a class's authored cost into what the seat pays). STA64's planner has no cursor of its own: the entry it works on is the first row
-    /// that is `open`, which it has not yet built enough of and can still build, the closest
-    /// equivalent (interim).
+    /// static; `cost` turns a class's authored cost into what the seat pays). STA64's planner has
+    /// no cursor of its own: the entry it works on is the first `open` row, one it has not yet
+    /// built enough of and can still build, the closest equivalent (interim).
     /// Returns the plan and the row it works on; rows before `floor` are passed over
     /// ([`PlanCursor`]).
     fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, floor: usize, open: impl Fn(usize) -> bool,
