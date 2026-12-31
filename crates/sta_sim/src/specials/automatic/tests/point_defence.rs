@@ -114,7 +114,7 @@ fn a_players_craft_with_high_autonomy_switches_it_on_too() {
 /// Roots switches on one that costs nothing, without a hit or an ally.
 #[test]
 fn only_roots_chooses_an_ordnance_defence_and_only_a_free_one() {
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for cost in [0, 40] {
             let (mut sim, squad) = squad(profile, Control::Human, false, true, 0.4, |w| {
                 laser(w);

@@ -2802,8 +2802,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             .int("repeat_at", cycle.repeat_at as i128)
             .int("ready_idle_reset", cycle.ready_idle_reset)));
     }
-    // Roots' ordnance defence looks the incoming ordnance up by name too.
-    if fo4 || era == ContentEra::Current && db.profile() == Profile::Fo4 {
+    // The ordnance defence of every Fleet Operations game looks the incoming ordnance up by name. The older text had
+    // it for Fleet Operations 4 alone.
+    if fo4 || era == ContentEra::Current && matches!(db.profile(), Profile::Fo3 | Profile::Fo4) {
         if let Some(name) = &w.ordnance_name {
             c.text("ordnance_name", name);
         }
@@ -3761,6 +3762,23 @@ mod tests {
         }).collect();
         let run: Vec<Profile> = Profile::ALL.into_iter().filter(|p| !matches!(p, Profile::Sta1Classic | Profile::Sta2Classic)).collect();
         assert_eq!(told_apart, run);
+    }
+
+    /// An ordnance defence finds its `validTargets` and `hitChance` rows by the name of the incoming ordnance, so two
+    /// players whose torpedoes differ in that name alone play different fights.
+    #[test]
+    fn the_name_of_an_ordnance_is_digested_where_an_ordnance_defence_looks_it_up() {
+        let told_apart: Vec<Profile> = Profile::ALL.into_iter().filter(|&profile| {
+            let db = |name: &str| {
+                let mut torpedo = crate::def::WeaponDef::new("torpedo", "photon", WeaponKind::Projectile);
+                torpedo.ordnance_name = Some(name.into());
+                ContentDb::builder().profile(profile).weapon(torpedo).build().unwrap()
+            };
+            db("slow_round").digest() != db("fast_round").digest()
+        }).collect();
+        let looked_up: Vec<Profile> =
+            Profile::ALL.into_iter().filter(|p| matches!(p, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)).collect();
+        assert_eq!(told_apart, looked_up);
     }
 
     #[test]

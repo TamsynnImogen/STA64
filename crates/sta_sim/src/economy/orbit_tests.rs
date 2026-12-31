@@ -1066,6 +1066,32 @@ fn trips_under_a_yard(profile: sta_content::Profile, (x, z): (i32, i32), yard: Y
 /// One game per way stations and flight models work.
 const GAMES: [sta_content::Profile; 3] = [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4];
 
+/// A field over the place where the way into the berth starts, or across the way out of it, keeps no freighter there.
+#[test]
+fn freighters_unload_at_a_dock_beside_a_field() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    let n = Fixed::from_int;
+    for profile in GAMES {
+        for at_the_exit in [false, true] {
+            let mut sim = orbit_content(line_builder(profile, PLAIN));
+            let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+            let db = Arc::clone(sim.content().unwrap());
+            let station = sim.units.get(port).unwrap();
+            let frame = super::dock::Berth::of(&db, station).corridor(&db, db.key("fx_orbiter").unwrap(), station).expect("a guided dock");
+            let (point, ahead) = if at_the_exit { (frame.exit, 100) } else { (frame.entry, -100) };
+            let centre = Vec3 { x: point.x + frame.heading.0 * n(ahead), y: Fixed::ZERO, z: point.z + frame.heading.1 * n(ahead) };
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1200, 0));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1400, 0));
+            sim.regions = vec![Region { kind: RegionKind::AsteroidField, odf: String::new(), shape: RegionShape::Sphere { centre, radius: n(130) } }];
+            sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: vec![miner], node: moon }) }]);
+            let trips = (0..20_000).filter(|_| {
+                sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::MinerPhase { phase: MinerPhase::Unloading, .. }))
+            }).take(3).count();
+            assert_eq!(trips, 3, "{profile:?}, at the exit {at_the_exit}");
+        }
+    }
+}
+
 fn unload_under(yard: Yard, profiles: &[sta_content::Profile], sides: &[(i32, i32)]) {
     let mut stuck = Vec::new();
     for &profile in profiles {

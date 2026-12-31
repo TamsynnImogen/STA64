@@ -368,13 +368,12 @@ impl Profile {
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
             //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
             //   `unitorpedo` by the torpedo flight and lands `unibeam` at the end of its life.
-            // - `pd_energy` stays off (not implemented yet): the stock laser's routine is unchanged, but
-            //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
-            //   which `sta_sim` would then run through the stock toggle; its own path is for
-            //   FO 4 and Roots only.
+            // - `pd_energy`: the stock laser's routine is unchanged, and the hook's own
+            //   ordnance-defence class is the one of FO 4 (read from the hooks, static).
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,
+                pd_energy: true,
                 weapon_shot_timing: true,
                 start_fire_hold: true,
                 crew_loss_on_hit: true,
@@ -1564,6 +1563,7 @@ mod tests {
                 "turrets",
                 "extra_resources",
                 "multi_yard_builds",
+                "pd_energy",
                 "weapon_shot_timing",
                 "start_fire_hold",
                 "crew_loss_on_hit",
@@ -1592,7 +1592,7 @@ mod tests {
         );
         let f = Profile::Fo3.features();
         assert!(!f.weapon_cloak_fire, "no original asks `cloakEnable` for regular fire");
-        assert!(!f.weapon_damage_controls && !f.pd_energy && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
+        assert!(!f.weapon_damage_controls && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
         assert_eq!(Profile::from_name("FO 3.2.7"), None, "only the listed names parse");
         assert_eq!([Profile::from_name("fo3"), Profile::from_name("FO327"), Profile::from_name("fleetops-3")], [Some(Profile::Fo3); 3]);
     }
