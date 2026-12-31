@@ -69,11 +69,13 @@ pub(crate) use ordnance_effects::{Landed, Landing};
 pub(crate) mod probe;
 pub(crate) mod rules;
 pub(crate) mod weapon_hold;
+pub(crate) mod weapon_rules;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
 pub use rules::a_special_press_is_a_command;
 pub(crate) use a1::pd_enabled;
-pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
+pub use weapon_rules::follows_artillery;
+pub use a2::{affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
 
@@ -224,9 +226,9 @@ pub(crate) fn with_assimilated<'a, 'iter>(
     }))
 }
 
-/// The stock finale scripts a Mass Transwarp exit beyond the playable map.
+/// A mission script's order of a transwarp gate, whose exit may lie beyond the playable map.
 pub(crate) fn authored_a1_gate_exit(db: &ContentDb, player: PlayerId, weapon: &WeaponDef) -> bool {
-    db.profile() == sta_content::Profile::Sta1Classic && player == PlayerId::SCRIPT
+    weapon_rules::a_script_may_place_a_gate_off_the_map(db.profile()) && player == PlayerId::SCRIPT
         && weapon.a2_special.is_some_and(|special| special.effect == sta_content::A2Effect::TranswarpGate)
 }
 

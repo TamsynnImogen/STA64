@@ -5,6 +5,7 @@ use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, Profile, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
+use super::weapon_rules::{self, AffectorRules};
 use super::{Effect, Shot, Specials, a1, target_in_reach};
 use crate::Sim;
 use crate::combat::weapons::flat;
@@ -133,14 +134,14 @@ impl Specials {
             .unwrap_or(Fixed::ONE)
     }
 
-    /// Roots: how many times faster `id` builds while its speed boost with a negative `speedModifier` is on, the
-    /// factor's magnitude; `None` for any other object or game. The patched engine's build update looks up the
+    /// Where the game has it ([`weapon_rules::a_negative_boost_speeds_building`]), how many times faster `id` builds
+    /// while its speed boost with a negative `speedModifier` is on, the factor's magnitude; else `None`. The patched engine's build update looks up the
     /// first timed speed enhancer on the building object itself (a yard's or evolver's queue, a rig's site) and
     /// multiplies the build's time step by minus its factor when the factor is negative (read from the executable,
     /// static). Only the speed boost creates that enhancer, one at a time; recycling is not a build and is not
     /// boosted.
     pub(crate) fn build_boost(&self, db: &ContentDb, id: EntityId, tick: Tick) -> Option<Fixed> {
-        if db.profile() != sta_content::Profile::Fo4 {
+        if !weapon_rules::a_negative_boost_speeds_building(db.profile()) {
             return None;
         }
         let factor = self.a2.effects.iter().find_map(|e| {
@@ -393,7 +394,7 @@ impl Specials {
     /// The model scales of the fields: Armada I's utritium ball, and the ion storm's growth in every profile
     /// ([`sta_content::stock_special::StormGrowth`]).
     pub(crate) fn field_model_scales(&self, db: &ContentDb, units: &crate::world::Entities, now: Tick) -> Vec<(EntityId, Fixed)> {
-        let a1 = db.profile() == Profile::Sta1Classic;
+        let scaled_balls = weapon_rules::an_utritium_ball_is_scaled(db.profile());
         let mut scales: Vec<_> = self.a2.effects.iter().filter_map(|effect| {
             let super::Status::Stock(Status::Field { started }) = effect.status else { return None };
             let weapon = db.weapon(effect.weapon)?;
@@ -406,7 +407,7 @@ impl Specials {
                 let count = storm.count_at(now.saturating_sub(started), hold).unwrap_or(1);
                 return Some((effect.target, storm.step_size * Fixed::from_int(count as i32)));
             }
-            if effect.until <= now || !a1 {
+            if effect.until <= now || !scaled_balls {
                 return None;
             }
             Some((effect.target, weapon.a1_utritium_scale?))
@@ -691,11 +692,9 @@ impl Sim {
                 }
             }
             StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. } => {
-                // The speed boost has no station test in the Armada II family (read from the executable, static):
-                // a station switches it on as a ship does, and Roots' yards build faster by a negative factor.
                 let station_boost = matches!(effect, StockSpecial::SpeedBoost { .. })
                     && caster.kind == EntityKind::Station
-                    && db.profile().is_armada2();
+                    && weapon_rules::stations_may_boost(db.profile());
                 if target != Target::None || (caster.kind != EntityKind::Craft && !station_boost) {
                     return Some(false);
                 }
@@ -1622,17 +1621,6 @@ fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {
 /// How far inside the map a quantum singularity must open (read from the executable, static).
 const SINGULARITY_MAP_MARGIN: i32 = 100;
 
-/// Roots (`Fo4`): the `avoidanceClass` values that keep an allied craft out of the weapon enhancer's
-/// and the sensor scrambler's aura. Rule (read from the Roots executable, static): the enhancer
-/// skips an ally of the first two values, the scrambler an ally of the last two; the cloak aura and
-/// the other profiles skip nobody (they read the key for obstacle avoidance only).
-const ROOTS_ENHANCER_SKIP_CLASSES: [i32; 2] = [124, 125];
-const ROOTS_SCRAMBLER_SKIP_CLASSES: [i32; 2] = [123, 124];
-
-/// Roots: the `hitChanceMod` value that makes a ranged affector switch itself off when nobody near it is
-/// under attack (read from the executable, static).
-pub(crate) const AURA_AUTO_OFF_MODE: i32 = 3;
-
 /// Roots: seconds without an attack on the affector's owner or on an ally in its scanner range after
 /// which that affector switches itself off (read from the executable, static).
 const AURA_AUTO_OFF_QUIET_SECONDS: f64 = 10.0;
@@ -1642,28 +1630,27 @@ const AURA_AUTO_OFF_QUIET_SECONDS: f64 = 10.0;
 /// executable, static).
 pub(crate) const AURA_AUTO_OFF_WINDOW_SECONDS: f64 = 0.25;
 
-/// How often a ranged affector's pulse comes round, in ticks, for its `timeBetween` of `interval` ticks. Stock
-/// Armada II, Fleet Operations 3.x and 4: the interval. Roots (read from the executable, static): the pulse
-/// timer runs at twice its rate through its last [`AURA_AUTO_OFF_WINDOW_SECONDS`] for every affector, so a
-/// period is the interval less half the window (at least one tick). The render's pulse ring beats by it.
+/// How often a ranged affector's pulse comes round, in ticks, for its `timeBetween` of `interval` ticks: the interval.
+/// Where the pulse timer hurries ([`AffectorRules::hurries_to_its_pulse`]) it runs at twice its rate through its last
+/// [`AURA_AUTO_OFF_WINDOW_SECONDS`] for every affector, so a period is the interval less half the window (at least one
+/// tick). The render's pulse ring beats by it.
 pub fn affector_pulse_period(profile: Profile, interval: Tick) -> Tick {
-    if profile != Profile::Fo4 {
+    if !AffectorRules::of(profile).hurries_to_its_pulse {
         return interval;
     }
     let window = interval.min(sta_core::seconds_to_ticks(AURA_AUTO_OFF_WINDOW_SECONDS)) / 2;
     interval.saturating_sub(window).max(1)
 }
 
-/// Roots' auto-off aura: its pulse period and its check window, in ticks, or `None` for an aura that
-/// stays on. Only Roots has the rule, for an affector whose `hitChanceMod` is [`AURA_AUTO_OFF_MODE`]
-/// (read from the executable, static); the other games run the stock affector, which never checks.
+/// An auto-off aura ([`AffectorRules::auto_off_mode`]): its pulse period and its check window, in ticks, or `None`
+/// for an aura that stays on.
 /// The timer, set to `timeBetween` at each pulse, runs at the normal rate down to the window and at
 /// twice the rate through it, so a period is the interval less half the window, and the last half
 /// window of each period is checked.
 pub(super) fn aura_auto_off(db: &ContentDb, w: &WeaponDef) -> Option<(Tick, Tick)> {
     match w.a2_special.map(|rule| rule.effect) {
         Some(A2Effect::Stock(StockSpecial::Aura { interval, .. }))
-            if db.profile() == Profile::Fo4 && w.base.hit_chance_mode == AURA_AUTO_OFF_MODE =>
+            if AffectorRules::of(db.profile()).auto_off_mode == Some(w.base.hit_chance_mode) =>
         {
             let window = interval.min(sta_core::seconds_to_ticks(AURA_AUTO_OFF_WINDOW_SECONDS)) / 2;
             Some((affector_pulse_period(db.profile(), interval), window.max(1)))
@@ -1708,14 +1695,12 @@ impl Sim {
     }
 }
 
-/// Whether `aura` passes over `target` for its `avoidanceClass` tag (Roots only).
+/// Whether `aura` passes over `target` for its `avoidanceClass` tag. A cloak aura skips nobody.
 fn aura_skips(db: &ContentDb, target: &Entity, aura: Aura) -> bool {
-    if db.profile() != sta_content::Profile::Fo4 {
-        return false;
-    }
-    let skipped: &[i32] = match aura {
-        Aura::Weapons { .. } => &ROOTS_ENHANCER_SKIP_CLASSES,
-        Aura::Sensors { .. } => &ROOTS_SCRAMBLER_SKIP_CLASSES,
+    let rules = AffectorRules::of(db.profile());
+    let skipped = match aura {
+        Aura::Weapons { .. } => rules.enhancer_skips,
+        Aura::Sensors { .. } => rules.scrambler_skips,
         _ => return false,
     };
     db.unit(target.def).and_then(|d| d.stats.avoidance_class).is_some_and(|c| skipped.contains(&c))

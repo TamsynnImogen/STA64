@@ -241,13 +241,15 @@ impl Sim {
             return Some(false);
         }
         if let A2Effect::TranswarpDrive { initial } = rule.effect {
-            // A launcher with `targetLocation` clear fires the drive at an object ([`drive_follows_object`],
-            // [`drive_jumps_to_origin`]); shipped data sets it on every launcher.
-            let (at, aim) = match target {
-                Target::Point(_) => (at, EntityId::NONE),
-                Target::Entity(object) if drive_follows_object(db.profile()) => (at, object),
-                Target::Entity(_) if drive_jumps_to_origin(db.profile()) => (crate::boundary::keep_on_map(Vec3::ZERO, self.bounds, Fixed::ZERO), EntityId::NONE),
-                _ => return Some(false),
+            // A launcher with `targetLocation` clear fires the drive at an object ([`DriveAtAnObject`]);
+            // shipped data sets it on every launcher.
+            let (at, aim) = match (target, DriveAtAnObject::of(db.profile())) {
+                (Target::Point(_), _) => (at, EntityId::NONE),
+                (Target::Entity(object), DriveAtAnObject::FollowsIt) => (at, object),
+                (Target::Entity(_), DriveAtAnObject::JumpsToTheOrigin) => {
+                    (crate::boundary::keep_on_map(Vec3::ZERO, self.bounds, Fixed::ZERO), EntityId::NONE)
+                }
+                (Target::Entity(_), DriveAtAnObject::Refused) | (Target::None, _) => return Some(false),
             };
             if caster.kind != EntityKind::Craft
                 || self.specials.a2.shots.iter().any(|s| s.source == id && s.target == id && s.weapon == w.key)
@@ -339,7 +341,7 @@ impl Sim {
             return Some(accepted);
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let area_rule = w.a1_area_cannon.filter(|_| db.profile() == Profile::Sta1Classic);
+        let area_rule = w.a1_area_cannon.filter(|_| crate::combat::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
         let mut targets = match (target, toggle.is_some(), area_rule) {
             (_, true, _) => Vec::new(),
             (_, _, Some(area)) => {
@@ -351,11 +353,8 @@ impl Sim {
                     .into_iter().map(|t| t.id).collect()
             }
             (Target::Entity(t), _, _) if !area_search(db, w, rule) => vec![t],
-            // Roots: a shield remodulation that needs no target remodulates its own carrier (read from
-            // the Roots engine's change notes, data; the computer's score of it is read from the Roots
-            // executable, static).
             (Target::None, _, None) if rule.effect == A2Effect::Remodulate && rule.target == A2Target::Immediate
-                && db.profile() == Profile::Fo4 => vec![id],
+                && weapon_rules::a_targetless_remodulation_takes_its_carrier(db.profile()) => vec![id],
             _ if area_search(db, w, rule) => self.area_launcher_targets(db, w, rule, &caster),
             _ => {
                 let mut targets: Vec<_> = self
@@ -590,15 +589,14 @@ impl Sim {
         self.hold_regular_weapons(db, caster, def, w);
     }
 
-    /// Ticks of the cooldown a special's cast (or a toggled weapon's switch-on) starts: the shot
-    /// timer every weapon reloads, `shotDelay` x the team's reload modifier x (1 + a 0 to 5 %
-    /// jitter) x the crew factor (Armada II family, read from the executable, static, for the
-    /// toggled-beam class; inferred for the other special classes that reset the shot timer).
+    /// Ticks of the cooldown a special's cast (or a toggled weapon's switch-on) starts. Where it is the shot
+    /// timer of every weapon ([`weapon_rules::a_special_reloads_as_a_shot`]): `shotDelay` x the team's reload
+    /// modifier x (1 + a 0 to 5 % jitter) x the crew factor. Else `shotDelay`.
     /// `ignoreShotDelayEffects` (Evolution and Roots) drops the jitter and the team modifier and
-    /// keeps the crew factor (read from the hooks, static). Armada I and Native keep `shotDelay`.
+    /// keeps the crew factor (read from the hooks, static).
     fn a2_special_reload(&mut self, db: &ContentDb, caster: &Entity, w: &WeaponDef) -> u64 {
         let features = db.weapon_features(w);
-        if !db.profile().is_armada2() || !features.weapon_shot_timing {
+        if !weapon_rules::a_special_reloads_as_a_shot(db.profile()) || !features.weapon_shot_timing {
             return w.refire;
         }
         let upgrade = if w.ignore_shot_delay_effects {
@@ -618,15 +616,13 @@ impl Sim {
     /// `regularWeaponDelay`: when a special fires, the reload of every weapon of the craft that is not
     /// itself `special` grows by the special's value, whether a player or the computer fired it (Armada
     /// II family, read from the executable, static; Armada I the same, measured on the original).
-    /// Point defence is among them, but only Roots' point defence has a reload to grow; the other Armada II
-    /// family games' never reads it (read from the executables and the hooks, static). Armada I's keeps its own
-    /// cycle here.
+    /// Point defence is among them where it has a reload to grow ([`weapon_rules::a_special_delays_point_defence`]).
     fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
         let hold = w.base.regular_weapon_delay.map_or(0, crate::combat::boarding::ticks);
         if hold == 0 {
             return;
         }
-        if db.profile() == Profile::Fo4 {
+        if weapon_rules::a_special_delays_point_defence(db.profile()) {
             for (index, hp) in def.hardpoints.iter().enumerate() {
                 if db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.base.special != Some(true)
                     && weapon.kind == sta_content::WeaponKind::PointDefence && weapon.cannon_cycle.is_none())
