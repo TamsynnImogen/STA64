@@ -448,7 +448,7 @@ mod tests {
     fn boobytrap_markers_resolve_through_the_renderer_path() {
         let root = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
         let Ok(vfs) = Vfs::mount_install(&root, Some("Fleet Ops 4.0")) else {
-            eprintln!("skipped: FO4 not installed");
+            eprintln!("SKIP: FO4 not installed");
             return;
         };
         let (index, _) = OdfIndex::build(&vfs);

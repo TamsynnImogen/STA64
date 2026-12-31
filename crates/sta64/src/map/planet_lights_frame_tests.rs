@@ -153,6 +153,8 @@ fn colony_lights_frames_on_a_stock_map() {
     let mod_name = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).expect("mount");
     let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
+    // Stock Armada II has both the race and the planet; another game may lack one.
+    let stock = sta_content::Profile::detect(&vfs) == sta_content::Profile::Sta2Classic;
 
     // `STA64_TEST_NEAREST=1`: the alloc picture is filtered nearest instead of linear, for comparing the two.
     let nearest = std::env::var("STA64_TEST_NEAREST").as_deref() == Ok("1");
@@ -213,6 +215,7 @@ fn colony_lights_frames_on_a_stock_map() {
     let races = app.world().resource::<CityRaces>().clone();
     let want = std::env::var("STA64_TEST_RACE").unwrap_or_default().to_ascii_lowercase();
     let Some(race) = races.stems().find(|k| k.contains(&want)).map(str::to_owned) else {
+        assert!(!stock, "no race with a cityTextureName (STA64_TEST_RACE {want:?})");
         sta_testkit::skip("no race of the install has a cityTextureName");
         return;
     };
@@ -224,6 +227,7 @@ fn colony_lights_frames_on_a_stock_map() {
         }
     }
     let Some(planet) = app.world().resource::<Scenario>().planet else {
+        assert!(!stock || sta_testkit::var("STA64_TEST_MAP").is_some(), "no planet with two ground hemispheres on {map_name}");
         sta_testkit::skip(&format!("{map_name} has no planet with two ground hemispheres (STA64_TEST_MAP names another map)"));
         return;
     };

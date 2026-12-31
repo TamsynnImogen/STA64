@@ -207,10 +207,15 @@ pub(crate) fn skirmish_map(vfs: &sta_vfs::Vfs, db: &ContentDb, index: &sta_conte
     let stems = vfs.list("bzn").iter()
         .filter_map(|p| std::path::Path::new(p).file_name()?.to_str()?.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("bzn")).map(|(stem, _)| stem.to_owned()))
         .collect::<Vec<_>>();
-    let found = std::iter::once(first).chain(stems).find(|name| {
-        vfs.read(&format!("bzn/{name}.bzn")).and_then(Result::ok).and_then(|raw| sta_bzn::parse(&raw).ok())
-            .is_some_and(|bzn| sta_content::MapDef::from_bzn_in(&bzn, db, vfs, index).0.starts.len() >= 2)
-    });
+    let starts = |name: &str| {
+        let bzn = vfs.read(&format!("bzn/{name}.bzn")).and_then(Result::ok).and_then(|raw| sta_bzn::parse(&raw).ok());
+        if bzn.is_none() { eprintln!("the map {name} does not read or parse: passed over"); }
+        bzn.map_or(0, |bzn| sta_content::MapDef::from_bzn_in(&bzn, db, vfs, index).0.starts.len())
+    };
+    if let Some(named) = sta_testkit::var("STA64_TEST_MAP").filter(|named| first.eq_ignore_ascii_case(named)) {
+        assert!(starts(&first) >= 2, "{named} (STA64_TEST_MAP) has fewer than two start positions");
+    }
+    let found = std::iter::once(first).chain(stems).find(|name| starts(name) >= 2);
     if found.is_none() {
         sta_testkit::skip("no map of the install has two start positions");
     }
@@ -332,9 +337,9 @@ fn install_skirmish_rig_starts_building() {
     let mut tried = 0;
     for funded in [false, true] {
         let mut clear_here = 0;
-        for (d, a) in [(150.0f32, 0.0f32), (300.0, 90.0), (300.0, 200.0), (600.0, 300.0), (100.0, 45.0), (600.0, 120.0), (900.0, 0.0), (900.0, 180.0), (1200.0, 270.0)] {
-            // Enough: a crowded start needs the later sites, the others do not.
-            if clear_here == 3 { break; }
+        for (i, (d, a)) in [(150.0f32, 0.0f32), (300.0, 90.0), (300.0, 200.0), (600.0, 300.0), (100.0, 45.0), (600.0, 120.0), (900.0, 0.0), (900.0, 180.0), (1200.0, 270.0)].into_iter().enumerate() {
+            // The first five always; a crowded start needs the later sites too, the others do not.
+            if i >= 5 && clear_here >= 3 { break; }
             let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
             side.skirmish.expect("a skirmish").unwrap_or_else(|e| panic!("{e}"));
             let bounds = side.setup.map.bounds;
@@ -354,6 +359,7 @@ fn install_skirmish_rig_starts_building() {
             let is_rig = |def| db.unit(def).is_some_and(|d| d.class.0 == "constructionrig");
             let start = sim.view();
             if !start.units.iter().any(|u| u.owner == PlayerId(0) && is_rig(u.def)) {
+                assert!(db.profile().has_fo_hook(), "the original games start with a construction ship");
                 let base = start.units.iter().find(|u| u.owner == PlayerId(0)).expect("a start unit").pos;
                 let odf = sta_content::race::basic_builder(&db, &seat_race)
                     .or_else(|| races.playable().iter().find_map(|r| sta_content::race::basic_builder(&db, &r.name)))
