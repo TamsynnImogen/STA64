@@ -14,7 +14,7 @@ from pathlib import Path
 
 GATE = re.compile(r"STA64_TEST_(?:A1|A2_STOCK|ROOTS|FO327|DW|EVOLUTION)_INSTALL|STA64_TEST_INSTALL"
                   r"|(?:testsupport|testkit|sta_testkit)::(?:install|install_with_mod|find|game|game_root)\(")
-FN = re.compile(r"^[ \t]*(#\[test\]\s*(?:#\[[^\n]*\]\s*)*)?(?:pub(?:\([^)]*\))? )?fn (\w+)", re.M)
+FN = re.compile(r"^[ \t]*(#\[test\][^\n]*\s*(?:#\[[^\n]*\s*)*)?(?:pub(?:\([^)]*\))? )?fn (\w+)", re.M)
 
 
 def functions(path):

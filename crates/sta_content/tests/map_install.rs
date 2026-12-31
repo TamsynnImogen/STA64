@@ -79,7 +79,7 @@ fn check(label: &str, vfs: &Vfs) {
             problems.push(format!("{path}: {} objects in the BZN, {} accounted for", bzn.objects.len(), counts.total()));
         }
         if (map.objects.len(), map.regions.len(), map.scenery.planets.len(), map.scenery.lights.len())
-            != (counts.objects, counts.regions, counts.planets, counts.lights)
+            != (counts.objects + counts.companions, counts.regions, counts.planets, counts.lights)
         {
             problems.push(format!("{path}: the map does not hold what the counts say"));
         }

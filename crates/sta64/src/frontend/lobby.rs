@@ -469,7 +469,8 @@ struct Guest {
 }
 
 struct Pending {
-    hello: Hello,
+    /// The section of its rules asked for, once its outline came.
+    section: Option<String>,
     assembler: RulesAssembler,
     at: Instant,
 }
@@ -1253,6 +1254,7 @@ impl Session {
         }
         match msg {
             Message::Hello(h) => self.on_hello(from, h, now),
+            Message::RulesOutline(outline) => self.on_outline(from, &outline, now),
             Message::Rules(part) => self.on_rules(from, part, now),
             Message::SeatChoice(c) => self.on_choice(from, c),
             Message::Chat(c) => self.on_chat(from, c),
@@ -1287,26 +1289,40 @@ impl Session {
         if h.rules == self.cfg.content.digest().digest() {
             return self.admit(from, h);
         }
-        // The rules differ: ask for the joiner's entries to name the first key.
-        self.pending[i] = Some(Pending { hello: h, assembler: RulesAssembler::default(), at: now });
-        self.send(Destination::Seat(from), &Message::RulesRequest);
+        // The rules differ: ask for the outline of the joiner's, then for the section to name the first key in.
+        self.pending[i] = Some(Pending { section: None, assembler: RulesAssembler::default(), at: now });
+        self.send(Destination::Seat(from), &Message::RulesRequest(None));
+        self.changed = true;
+    }
+
+    fn on_outline(&mut self, from: PlayerId, outline: &[proto::RuleSection], now: Instant) {
+        let i = usize::from(from.0);
+        let Some(p) = self.pending[i].as_mut() else { return };
+        // A second outline would start the comparison over.
+        if p.section.is_some() {
+            return self.refuse(from, Refusal::Protocol, now);
+        }
+        match proto::differing_section(self.cfg.content.digest(), outline) {
+            Ok(Some(section)) => {
+                p.section = Some(section.clone());
+                self.send(Destination::Seat(from), &Message::RulesRequest(Some(section)));
+            }
+            Ok(None) => self.refuse(from, Refusal::RulesUnlisted, now),
+            Err(_) => self.refuse(from, Refusal::Protocol, now),
+        }
         self.changed = true;
     }
 
     fn on_rules(&mut self, from: PlayerId, part: proto::RulesPart, now: Instant) {
         let i = usize::from(from.0);
         let Some(p) = self.pending[i].as_mut() else { return };
+        let Some(section) = p.section.clone() else { return self.refuse(from, Refusal::Protocol, now) };
         match p.assembler.push(part) {
             Err(_) => self.refuse(from, Refusal::Protocol, now),
             Ok(None) => {}
             Ok(Some(entries)) => {
-                let theirs = p.hello.rules;
-                let answer = match proto::rules_refusal(self.cfg.content.digest(), theirs, &entries) {
-                    Ok(Some(r)) => r,
-                    // Equal digests cannot get here; unreadable entries are a protocol error.
-                    Ok(None) | Err(_) => Refusal::Protocol,
-                };
-                self.refuse(from, answer, now);
+                let answer = proto::rules_refusal(self.cfg.content.digest(), &section, &entries);
+                self.refuse(from, answer.unwrap_or(Refusal::Protocol), now);
                 self.changed = true;
             }
         }
@@ -1511,7 +1527,7 @@ impl Session {
                 self.control.leave();
                 self.end(Ended::Refused(r));
             }
-            Message::RulesRequest if from == PlayerId(0) => self.send_rules(),
+            Message::RulesRequest(section) if from == PlayerId(0) => self.send_rules(section),
             Message::Lobby(l) if from == PlayerId(0) && self.welcomed => {
                 let level = l.options.tech_level;
                 if level >= super::tech_level::count(self.cfg.content.profile()) {
@@ -1543,11 +1559,17 @@ impl Session {
         }
     }
 
-    fn send_rules(&mut self) {
-        match proto::rules_parts(&RulesIdentity::entries(self.cfg.content.digest())) {
-            Ok(parts) => {
-                for p in parts {
-                    self.send(Destination::Seat(PlayerId(0)), &Message::Rules(p));
+    /// The outline of this peer's rules, or the entries of one section of them.
+    fn send_rules(&mut self, section: Option<String>) {
+        let rules = self.cfg.content.digest();
+        let answer = match section {
+            None => proto::rules_outline(rules).map(|o| vec![Message::RulesOutline(o)]),
+            Some(s) => proto::section_parts(rules, &s).map(|parts| parts.into_iter().map(Message::Rules).collect()),
+        };
+        match answer {
+            Ok(messages) => {
+                for m in messages {
+                    self.send(Destination::Seat(PlayerId(0)), &m);
                 }
             }
             Err(e) => {

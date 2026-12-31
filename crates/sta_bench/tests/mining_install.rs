@@ -2,7 +2,7 @@
 //! gathers and delivers it (dilithium and tritanium alike).
 //!
 //! Gate: `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, empty mounts `Data/` alone;
-//! `STA64_TEST_MAP` names the map, default `Adapt`). Skipped when unset.
+//! `STA64_TEST_MAP` names the map, default the first with a resource moon). Skipped when unset.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,16 +17,26 @@ use sta_vfs::Vfs;
 
 #[test]
 fn a_freighter_mines_every_moon_kind_a_map_places() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
+    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install of any game)") };
     let modname = std::env::var("STA64_TEST_MOD").unwrap_or_default();
-    let name = std::env::var("STA64_TEST_MAP").unwrap_or_else(|_| "Adapt".into());
     let vfs = Vfs::mount_install(Path::new(&root), Some(modname.as_str()).filter(|m| !m.is_empty())).unwrap();
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let db = Arc::new(db);
-    let path = vfs.list("bzn").into_iter().find(|p| p.to_ascii_lowercase().ends_with(&format!("{}.bzn", name.to_ascii_lowercase()))).expect("map exists");
-    let bzn = sta_bzn::parse(&vfs.read(&path).unwrap().unwrap()).unwrap();
-    let map = Arc::new(MapDef::convert_bzn_in(&bzn, &db, &vfs, &index).map);
+    // The named map, else the first one that places a resource moon.
+    let named = std::env::var("STA64_TEST_MAP").ok().map(|m| format!("{}.bzn", m.to_ascii_lowercase()));
+    let mut paths = vfs.list("bzn");
+    paths.sort();
+    let map = paths.iter().filter(|p| named.as_ref().is_none_or(|n| p.to_ascii_lowercase().ends_with(n))).find_map(|path| {
+        let bzn = sta_bzn::parse(&vfs.read(path)?.ok()?).ok()?;
+        let map = MapDef::convert_bzn_in(&bzn, &db, &vfs, &index).map;
+        let moons = map.objects.iter().any(|o| db.key(&o.odf).and_then(|k| db.unit(k)).is_some_and(|d| d.resource.is_some()));
+        moons.then(|| println!("map {path}")).map(|()| Arc::new(map))
+    });
+    let Some(map) = map else {
+        assert!(named.is_none(), "the install has no map {named:?} with resource moons");
+        return eprintln!("SKIP: no map of the install places a resource moon");
+    };
     let new_sim = || {
         let players = vec![
             PlayerSetup { id: PlayerId(1), team: TeamId(1), race: String::new(), control: Control::Human },
@@ -56,7 +66,7 @@ fn a_freighter_mines_every_moon_kind_a_map_places() {
     }
     assert!(!moons.is_empty(), "the map places resource moons");
     // A freighter and a station of one race.
-    let miner = db.units().find(|u| u.miner && u.movement.max_speed > Fixed::ZERO && u.race != "norace" && u.odf.ends_with("miner")).or_else(|| db.units().find(|u| u.miner && u.movement.max_speed > Fixed::ZERO)).expect("a miner").key;
+    let miner = db.units().find(|u| u.mines() && u.movement.max_speed > Fixed::ZERO && u.race != "norace" && u.odf.ends_with("miner")).or_else(|| db.units().find(|u| u.mines() && u.movement.max_speed > Fixed::ZERO)).expect("a miner").key;
     let station = db.units().find(|u| u.race == db.unit(miner).unwrap().race && EntityKind::of_def(u) == EntityKind::Station && u.movement.max_speed == Fixed::ZERO).expect("a station of that race").key;
     let mut failed = Vec::new();
     for (odf, pos, node) in &moons {

@@ -2644,7 +2644,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
         }
     }
     if ran == 0 {
-        eprintln!("SKIP (or no layout declares the window): set STA64_TEST_A2_STOCK_INSTALL or STA64_TEST_ROOTS_INSTALL");
+        eprintln!("SKIP: no install, or no layout declares the window: set STA64_TEST_A2_STOCK_INSTALL or STA64_TEST_ROOTS_INSTALL");
     }
 }
 

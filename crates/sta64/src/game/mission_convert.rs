@@ -1062,13 +1062,13 @@ mod tests {
         let base = decide_with(&root, None, Some(&data), &env());
         assert!(matches!(base, Err(Refusal::ModFamilyBase) | Err(Refusal::Install(_))), "the base game of a mod family install is not offered a conversion: {base:?}");
         let Ok(name) = std::env::var("STA64_TEST_ROOTS_MOD") else {
-            eprintln!("SKIP the mod run: set STA64_TEST_ROOTS_MOD to a mod of the install with compiled missions");
+            eprintln!("SKIP: the mod run: set STA64_TEST_ROOTS_MOD to a mod of the install with compiled missions");
             assert!(!data.exists(), "deciding writes nothing");
             return;
         };
         let stock = std::env::var("STA64_TEST_A2_STOCK_INSTALL").ok().map(PathBuf::from);
         if !has_engine_files(&root) && stock.as_deref().is_none_or(|s| !has_engine_files(s)) {
-            eprintln!("SKIP the mod run: the install has no engine files at its root; set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II folder");
+            eprintln!("SKIP: the mod run: the install has no engine files at its root; set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II folder");
             return;
         }
         let mut app = app(&data, Arc::new(real_converter));
@@ -1081,6 +1081,13 @@ mod tests {
         let outcome = seen(&app).pop().expect("the run ends with a message");
         match outcome {
             Outcome::Completed { total: 0, .. } => {
+                // Looked for on disk, not by the converter's own search, which could be what is broken.
+                fn compiled(dir: &std::path::Path) -> bool {
+                    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+                        .any(|p| if p.is_dir() { compiled(&p) } else { p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dsl")) })
+                }
+                let child = |dir: PathBuf, name: &str| sta_mission_convert::install::child(&dir, name).unwrap_or_else(|| panic!("no {name} in {}", dir.display()));
+                assert!(!compiled(&child(child(child(root.clone(), "Data"), "Mods"), &name)), "the mod has compiled missions and the converter found none");
                 sta_testkit::skip("the mod STA64_TEST_ROOTS_MOD names has no compiled missions");
                 return;
             }
