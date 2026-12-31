@@ -455,6 +455,28 @@ fn a_weapons_nebula_spares_freighters_and_colony_ships() {
     }
 }
 
+/// No nebula starts a disable timer on the engines, whatever else it switches off, and damaged engines are not held
+/// off until they are whole as the other systems are: a craft can always fly out. The shield generator has its own
+/// rules (`shields`).
+#[test]
+fn no_nebula_switches_the_engines_off() {
+    let all = nebula("t_all", "disableWeapons = 1\ndisableShields = 1\ndisableCrew = 1\ndisableSensors = 1\ndisableCloak = 1\n");
+    let all = all.nebula_effects.unwrap();
+    for (profile, _) in EVERY_GAME {
+        let db = content_in(false, Some(profile));
+        for sub in [Subsystem::Engines, Subsystem::Shields] {
+            assert!(!rules::starts_disable_timer(&db, &all, sub), "{profile:?}: {sub:?}");
+        }
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], db);
+        let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+        assert!(s.edit_subsystem_damage(id, Subsystem::Engines, Fixed::from_int(50)));
+        for _ in 0..TICK_HZ + 5 {
+            s.step(&[]);
+            assert!(s.subsystem_state(id, Subsystem::Engines).unwrap().0 && !s.system_switched_off(id, 0), "{profile:?}");
+        }
+    }
+}
+
 #[test]
 fn nebula_regeneration_waits_for_an_empty_shield_pool_hold() {
     let at = v(1000, 1000);
