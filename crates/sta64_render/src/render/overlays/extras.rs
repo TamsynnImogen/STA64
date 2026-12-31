@@ -13,8 +13,9 @@
 //! - The number is the digit of the unit's group ([`group_digit`]), so the group of the zero key shows 0 and none has two
 //!   digits [static]; a unit in no group shows none. A unit belongs to ONE group: binding it to another removes it
 //!   from the first (measured, frame, modded bench, one observation; `input/select.rs` binds so), so the
-//!   first-of-several rule below never applies. Two selected units in different groups each show their own digit (one
-//!   observation).
+//!   first-of-several rule below never applies. It is drawn when the unit is selected, hovered or both, at the top
+//!   right of its selection mark (measured, frame, modded bench: the three cases at one window size, the placement at
+//!   two). Two selected units in different groups each show their own digit (one observation).
 //! - Font: the default text role of the stock font rule ([`StockRole::Default`]), top left justified
 //!   [static]. Where the rule does not hold (an install without the stock role fonts) the digit keeps
 //!   the mod's sprite font at a fixed size: INTERIM, fallback only.

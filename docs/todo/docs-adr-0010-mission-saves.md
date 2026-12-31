@@ -5,4 +5,3 @@
 - [ ] LUA-43: the install-gated two-process check of the installs' converted missions (V4 b) has not been run; mission saves are enabled before it.
 - [ ] LUA-45: bind the Lua loader's save and load data calls (V9) once V8 and V9 are accepted (resume not called, save buffer rebuilt by the re-run: decided 2026-12-15).
 - [ ] SIM-83: mission-made class-data and map-bounds overrides as simulation state (V10).
-- [ ] ADR 0010 open question 4: matches whose map has no file are still refused at save.
