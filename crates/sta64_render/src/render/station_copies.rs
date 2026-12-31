@@ -130,6 +130,7 @@ pub struct CopyRecord {
 
 /// The copies a save writes.
 #[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
 pub struct SavedCopies<'w, 's> {
     copies: Option<Res<'w, StationCopies>>,
     drawn: Query<'w, 's, (&'static Transform, Option<&'static HullShare>, Option<&'static SystemsOff>, Option<&'static CrewState>)>,
