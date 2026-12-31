@@ -175,7 +175,10 @@ Everything is decoded to stereo at the file's own sample rate.
   list (the list in `crates/sta64/src/audio/pause_warning.rs`, counted from 0),
   and a `Global` event whose `Marker` has `shrink 0.023` goes only to the
   launching team and its allies, one with `shrink 0.024` only to its enemies.
-  For other events STA64 does not show `Text` and `Marker` yet.
+- **An event's `Text` and `Marker`.** Every event that plays shows its `Text`,
+  as often as its `TriggerInterval` lets it play. Its `Marker` is drawn at the
+  unit the event is about, so an event about no unit, such as the refusal of a
+  transport, has a text but no ring.
 - **Replacement lines.** A replacement weapon's `replacementEvent` (Fleet
   Operations builds) is said by the new vessel, or by the old one when it
   stays. It is heard by the speaker's owner only. The weapon's `fireSound`

@@ -218,7 +218,11 @@ pub fn update(
         .filter_map(crate::ui::radar::camera_point)
         .last()
         .map(|p| bounds.clamp(Vec3::new(p.x, 0.0, -p.y)));
-    let requested_focus = focus_events.read().last().map(|msg| msg.0).or(radar_focus);
+    let sent = focus_events.read().last().map(|msg| msg.0);
+    let requested_focus = sent.or(radar_focus);
+    // A click on the minimap with Alt held aims at the point itself, not at the craft nearest to it (read from the
+    // executable, static, Armada II).
+    let to_the_point = sent.is_none() && radar_focus.is_some() && input.modifier([KeyCode::AltLeft, KeyCode::AltRight]);
     let clicked = std::mem::take(&mut mode.toggle_requested);
     let (Some(link), Some(db), Ok((mut orbit, mut transform))) =
         (link, content, camera.single_mut())
@@ -254,7 +258,8 @@ pub fn update(
         aim(&mut shot, nearest, point);
         mode.shot = Some(shot);
     } else if let (Some(shot), Some(point)) = (mode.shot.as_mut(), requested_focus) {
-        aim(shot, nearest(view, &db.0, player, point, config.snap), point);
+        let near = nearest(view, &db.0, player, point, config.snap).filter(|_| !to_the_point);
+        aim(shot, near, point);
     }
     let Some(shot) = mode.shot.as_mut() else {
         return;

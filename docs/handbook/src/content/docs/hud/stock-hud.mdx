@@ -22,6 +22,8 @@ sources:
   - crates/sta64_ui/src/ui/cursor.rs
   - crates/sta64_ui/src/ui/hud/stock/commands.rs
   - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/radar.rs
+  - crates/sta64_ui/src/ui/radar_repair.rs
   - crates/sta64_ui/src/ui/hud/button_face.rs
   - crates/sta64_ui/src/ui/hud/recharge_fill.rs
   - crates/sta64_ui/src/ui/hud/stock/buttons.rs
@@ -517,6 +519,17 @@ colorPressed   = 1 1 1
 colorActive    = 1 1 1
 colorDisabled  = 0.6 0.2 0.2
 ```
+
+The two filter buttons of the minimap have a border picture like the button
+panel's: the interface config names it with `minimapShipFilterBorder` and
+`minimapStationFilterBorder`, and without them it is the standard border
+(Armada II family).
+
+Fleet Operations 4 and Roots mark repairs on the minimap: a green line joins
+each selected craft that is on its way to a yard to that yard, and meanwhile the
+sprite `map_repairyard` stands on every yard that would take it. A mod can
+define that sprite in its sprite table; its rectangle is its size on the
+minimap's grid of 128 units.
 
 A shared file that leaves one of the five out keeps the engine's own colour
 for that state: a grey that is darkest when disabled and rises through normal,

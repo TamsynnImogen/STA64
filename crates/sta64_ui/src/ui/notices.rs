@@ -1326,7 +1326,7 @@ mod tests {
         let mut app = rig();
         for text in [Some("A made up warning"), None] {
             let show = EventShow { text: text.map(str::to_owned), marker: None };
-            app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show });
+            app.world_mut().write_message(EventShown { at: None, show });
         }
         app.update();
         let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();

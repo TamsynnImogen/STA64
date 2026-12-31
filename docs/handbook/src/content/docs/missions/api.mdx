@@ -289,7 +289,8 @@ host) answer as the original engine does, read from its executable:
   clock `GetTime` reads, which stands still while a script has the world paused.
 - `MinimapMessage(object, radius, step)` and `MinimapMessage(path, radius,
   step, point)` draw a thin white ring on the minimap round the object or path
-  point, in Armada I and Armada II alike. The ring starts `radius + 1` minimap
+  point, in Armada I and Armada II alike. The object can be anything on the map,
+  a nebula or an asteroid field included. The ring starts `radius + 1` minimap
   units out, shrinks by one unit every `step` seconds and is gone after
   `radius` steps; call it again to restart it. It draws nothing in the 3D view,
   shows no text and plays no sound.

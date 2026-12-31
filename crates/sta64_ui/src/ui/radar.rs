@@ -9,8 +9,8 @@
 //! outline; and black strips where the square is not map. In the stock look
 //! the dots are filled squares of a few texels of the 128 x 128 grid, with no
 //! ring ([`Blip::texels`]).
-//! A mission script's pings are `radar_ping`; event pings and last-known enemies need seam
-//! data the views do not carry yet (see the notes on [`RadarFeed`]).
+//! A mission script's and an event's pings are `radar_ping`; the lines of ships on their way to a yard are
+//! `radar_repair`.
 //!
 //! - Colours: player-owned blips use the loaded team palette (and a map's mark
 //!   colour where supplied). Without one, Refit's relation colours remain the
@@ -38,6 +38,7 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, WorldView};
 
 use crate::render::sprite_font::sprite_text;
+use crate::render::station_copies::{Spot, StationCopies};
 use super::theme::{Theme, ThemePlugin, mix, panel_with};
 use crate::shared::widgets::{UiButton, WidgetState};
 use crate::render::gui_sprites::{GuiButton, GuiButtonColors, GuiImage, GuiImageSampling};
@@ -160,11 +161,60 @@ impl RadarMap {
     }
 }
 
+/// How the camera shows on the radar, in map space (x, z).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CameraOutline {
+    /// The overview camera's view on the ground: the corners of its footprint, in order round it (a trapezoid under a
+    /// tilted camera).
+    Footprint([Vec2; 4]),
+    /// The tactical camera: the point it turns round and where it stands. Drawn as a yellow circle round the point
+    /// through the camera, with a tick outward on the side it looks to (read from the executable, static, Armada II).
+    Tactical { pivot: Vec2, eye: Vec2 },
+}
+
+/// The sides of the tactical camera's circle, and the length of its tick as a share of the radar's side (read from the
+/// executable, static, Armada II).
+const CIRCLE_SIDES: usize = 36;
+const TICK: f32 = 0.07;
+
+impl CameraOutline {
+    /// The outline's lines in a square of `side` units, and their colour.
+    fn lines(&self, map: RadarMap, side: Vec2) -> (Vec<(Vec2, Vec2)>, Color) {
+        match *self {
+            CameraOutline::Footprint(corners) => {
+                let c = corners.map(|p| map.to_square(p) * side);
+                ((0..4).map(|i| (c[i], c[(i + 1) % 4])).collect(), Color::WHITE)
+            }
+            CameraOutline::Tactical { pivot, eye } => {
+                let yellow = Color::srgb(1.0, 1.0, 0.0);
+                let (centre, eye) = (map.to_square(pivot), map.to_square(eye));
+                let radius = centre.distance(eye);
+                // A camera straight over its point has no circle to draw.
+                if radius < 1e-3 {
+                    return (Vec::new(), yellow);
+                }
+                let ahead = (centre - eye) / radius;
+                let at = |i: usize| centre + radius * Vec2::from_angle(i as f32 / CIRCLE_SIDES as f32 * std::f32::consts::TAU);
+                let mut lines: Vec<(Vec2, Vec2)> = (0..CIRCLE_SIDES).map(|i| (at(i) * side, at(i + 1) * side)).collect();
+                lines.push(((centre + ahead * radius) * side, (centre + ahead * (radius + TICK)) * side));
+                (lines, yellow)
+            }
+        }
+    }
+}
+
+/// An object the radar shows a mark for: one in sight, or a station's last-seen copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Shown {
+    pub id: EntityId,
+    pub def: sta_sim::ContentKey,
+    pub owner: PlayerId,
+    /// Map space (x, z).
+    pub at: Vec2,
+}
+
 /// What the radar draws from: set by [`feed_from_link`] in the game, by the
 /// bench in frame runs, and by tests.
-///
-/// Not carried by the views yet, so not drawn: fog and shroud masks (needs
-/// the scan grids, SIM-12), event pings, last-known enemies.
 #[derive(Resource, Clone)]
 pub struct RadarFeed {
     pub view: Arc<WorldView>,
@@ -173,14 +223,36 @@ pub struct RadarFeed {
     pub selected: Vec<EntityId>,
     /// Tells stations and moons from ships; without it every unit is a ship.
     pub content: Option<Arc<ContentDb>>,
-    /// The camera's view on the ground: the corners of its footprint in map space (x, z), in
-    /// order round it (a trapezoid under a tilted camera).
-    pub camera: Option<[Vec2; 4]>,
+    pub camera: Option<CameraOutline>,
+    /// The last-seen copies of the stations the player no longer sees, with the owner and place of then.
+    pub copies: Vec<(EntityId, Spot)>,
+}
+
+impl RadarFeed {
+    /// The objects with a mark: the last-seen copies, drawn as the living stations of their class are and before
+    /// them, then what is in sight (read from the executable, static, Fleet Operations and Roots, whose copies these
+    /// are).
+    pub(super) fn shown(&self) -> Vec<Shown> {
+        let live = self.view.visible_to(self.player);
+        let copies = self.copies.iter().filter(|(id, _)| live.iter().all(|u| u.id != *id)).map(|&(id, spot)| Shown {
+            id,
+            def: spot.def,
+            owner: spot.owner,
+            at: Vec2::new(spot.pos.0.to_f32(), spot.pos.1.to_f32()),
+        });
+        let live_marks = live.iter().filter(|u| !u.flags.contains(UnitFlags::DYING)).map(|u| Shown {
+            id: u.id,
+            def: u.def,
+            owner: u.owner,
+            at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()),
+        });
+        copies.chain(live_marks).collect()
+    }
 }
 
 impl Default for RadarFeed {
     fn default() -> Self {
-        RadarFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, camera: None }
+        RadarFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, camera: None, copies: Vec::new() }
     }
 }
 
@@ -274,13 +346,11 @@ pub(super) fn passes_filters(state: &RadarState, kind: Kind, standing: Standing)
     }.passes(standing)
 }
 
-/// Visible, filtered fallback dots in id order. Resolved artwork replaces the dot.
+/// Filtered fallback dots of what is [shown](RadarFeed::shown), in its order. Resolved artwork replaces the dot.
 pub fn blips(feed: &RadarFeed, state: &RadarState, map: &RadarMap) -> Vec<Blip> {
     let db = feed.content.as_deref();
-    feed.view
-        .visible_to(feed.player)
+    feed.shown()
         .into_iter()
-        .filter(|u| !u.flags.contains(UnitFlags::DYING))
         .filter_map(|u| {
             if state.art.contains(&u.id) {
                 return None;
@@ -293,7 +363,7 @@ pub fn blips(feed: &RadarFeed, state: &RadarState, map: &RadarMap) -> Vec<Blip> 
                 owner: u.owner,
                 kind,
                 standing: st,
-                at: map.to_square(Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32())),
+                at: map.to_square(u.at),
                 selected: feed.selected.contains(&u.id),
                 texels: info.as_ref().and_then(|i| i.keys.size).unwrap_or(match kind {
                     Kind::Ship => super::radar_layers::SHIP_TEXELS,
@@ -349,7 +419,7 @@ pub struct StockRadar;
 #[derive(Component)]
 pub struct RadarBlip(pub EntityId);
 
-/// One side of the camera's outline in the square (0 to 3).
+/// One line of the camera's outline in the square.
 #[derive(Component)]
 pub struct RadarCamera(pub usize);
 
@@ -419,7 +489,7 @@ fn stock_rect(r: crate::ui::hud::layout::R) -> Node {
     }
 }
 
-fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudConfig) {
+fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudConfig, profile: UiProfile) {
     let Some(gui) = cfg.gui.as_ref() else { return };
     let layout = StockLayout::for_aspect_fit(gui, cfg.aspect, cfg.fit);
     let area = layout.panel("minimap");
@@ -478,7 +548,7 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
         let picture = layout.name(picture_key).unwrap_or(fallback);
         // A standard button of the original: its face takes the shared button colours by state (`button_face`);
         // where none apply (Native) it keeps the plain picture.
-        commands.spawn((
+        let button = commands.spawn((
             FilterName { station },
             crate::ui::notices::Tooltip::new(crate::shared::i18n::tooltip_key(if station { "Stations" } else { "Ships" })),
             stock_rect(rect),
@@ -488,7 +558,17 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
             GuiButtonColors { normal: Color::WHITE, hovered: Color::WHITE, pressed: Color::WHITE, disabled: Color::WHITE, active: Color::WHITE },
             crate::ui::hud::button_face::StandardFace,
             ChildOf(chrome),
-        ));
+        )).id();
+        // The Armada II family's filters have the button panel's border: the cfg's, else the standard one (read from
+        // the executable, static).
+        let bordered = match profile {
+            UiProfile::Armada2 | UiProfile::FleetOps => true,
+            UiProfile::Armada1 | UiProfile::Lcars => false,
+        };
+        if bordered {
+            let key = if station { "minimapStationFilterBorder" } else { "minimapShipFilterBorder" };
+            crate::ui::hud::button_border::attach(commands, button, layout.name(key).unwrap_or(crate::ui::hud::button_border::STANDARD));
+        }
         // No caption in the stock look: the gui cfg gives the filter areas a picture and no
         // text key, and a caption drew over the authored button art at every size. The
         // tooltip carries the name (read from data; the original draws none).
@@ -505,7 +585,7 @@ pub fn spawn_radar(
     existing: Query<(Entity, Option<&Children>), With<RadarRoot>>,
 ) {
     let t = &*theme;
-    let stock = editing.is_none() && profile.is_some_and(|p| p.is_stock()) && config.as_ref().is_some_and(|c| c.gui.is_some());
+    let stock = profile.map(|p| *p).filter(|p| editing.is_none() && p.is_stock() && config.as_ref().is_some_and(|c| c.gui.is_some()));
     let root = if let Some((root, children)) = existing.iter().next() {
         if children.is_some_and(|children| !children.is_empty()) { return; }
         root
@@ -516,8 +596,8 @@ pub fn spawn_radar(
             Node { position_type: PositionType::Absolute, left: Val::Px(10.0), bottom: Val::Px(10.0), ..default() },
         )).id()
     };
-    if stock {
-        spawn_stock(&mut commands, root, t, config.as_ref().unwrap());
+    if let Some(profile) = stock {
+        spawn_stock(&mut commands, root, t, config.as_ref().unwrap(), profile);
         return;
     }
     let content = (
@@ -550,17 +630,22 @@ pub fn spawn_radar(
 
 // ---- systems ---------------------------------------------------------------
 
-/// Copy the game's view, player, selection and content into the feed.
+/// Copy the game's view, player, selection, content and last-seen copies into the feed.
 pub fn feed_from_link(
     link: Res<SimLink>,
     selection: Res<Selection>,
     content: Option<Res<ContentRes>>,
+    copies: Option<Res<StationCopies>>,
     mut feed: ResMut<RadarFeed>,
 ) {
     feed.view = link.curr().clone();
     feed.player = link.player();
     feed.selected.clone_from(&selection.0);
     feed.content = content.map(|c| c.0.clone());
+    feed.copies.clear();
+    if let Some(copies) = copies {
+        feed.copies.extend(copies.memory.copies());
+    }
 }
 
 /// Keep the radar square stable when a test scene has no authored map bounds.
@@ -582,6 +667,20 @@ pub(super) fn square_inner(square: &Node) -> Vec2 {
     ) - Vec2::new(border(square.border.left) + border(square.border.right), border(square.border.top) + border(square.border.bottom))
 }
 
+/// A straight line from `a` to `b` in the square's units, as a node turned to its direction.
+pub(super) fn line_node(a: Vec2, b: Vec2, width: f32) -> (Node, UiTransform) {
+    let (mid, d) = ((a + b) / 2.0, b - a);
+    let node = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(mid.x - d.length() / 2.0),
+        top: Val::Px(mid.y - width / 2.0),
+        width: Val::Px(d.length()),
+        height: Val::Px(width),
+        ..default()
+    };
+    (node, UiTransform::from_rotation(Rot2::radians(d.y.atan2(d.x))))
+}
+
 /// Place the blips and the camera outline.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::type_complexity)]
@@ -596,7 +695,7 @@ pub fn refresh(
     square: Query<(Entity, &Node, Has<StockRadar>), (With<RadarSquare>, Without<RadarCamera>)>,
     mut nodes: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor), (Without<RadarCamera>, Without<RadarSquare>)>,
     outline: Query<(Entity, &RadarCamera)>,
-    mut lines_q: Query<(&mut Node, &mut UiTransform), (With<RadarCamera>, Without<RadarSquare>)>,
+    mut lines_q: Query<(&mut Node, &mut UiTransform, &mut BackgroundColor), (With<RadarCamera>, Without<RadarSquare>)>,
 ) {
     let Ok((square, square_node, stock)) = square.single() else { return };
     let Some(map) = state.map else { return };
@@ -661,44 +760,27 @@ pub fn refresh(
             }
         }
     }
-    // The camera's footprint: four thin white lines, turned to the sides of the trapezoid.
-    let side = square_inner(square_node);
-    let lines: Vec<(Vec2, f32, f32)> = match feed.camera {
-        Some(c) => (0..4)
-            .map(|i| {
-                let (a, b) = (map.to_square(c[i]) * side, map.to_square(c[(i + 1) % 4]) * side);
-                let d = b - a;
-                ((a + b) / 2.0, d.length(), d.y.atan2(d.x))
-            })
-            .collect(),
-        None => Vec::new(),
-    };
+    // The camera's outline: thin lines, each a node turned to its direction.
+    let (lines, colour) = feed.camera.map_or((Vec::new(), Color::WHITE), |c| c.lines(map, square_inner(square_node)));
     let have: Vec<(Entity, usize)> = outline.iter().map(|(e, c)| (e, c.0)).collect();
     for (e, i) in &have {
         if *i >= lines.len() {
             commands.entity(*e).despawn();
         }
     }
-    for (i, (mid, len, angle)) in lines.iter().enumerate() {
-        let node = Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(mid.x - len / 2.0),
-            top: Val::Px(mid.y - 0.75),
-            width: Val::Px(*len),
-            height: Val::Px(1.5),
-            ..default()
-        };
-        let tf = UiTransform::from_rotation(Rot2::radians(*angle));
+    for (i, &(a, b)) in lines.iter().enumerate() {
+        let (node, tf) = line_node(a, b, 1.5);
         match have.iter().find(|(_, j)| *j == i) {
             Some((e, _)) => {
-                if let Ok((mut n, mut t)) = lines_q.get_mut(*e) {
+                if let Ok((mut n, mut t, mut c)) = lines_q.get_mut(*e) {
                     *n = node;
                     *t = tf;
+                    c.set_if_neq(BackgroundColor(colour));
                 }
             }
             None => {
                 // Over the fog; under the black strips (`radar_layers`).
-                commands.spawn((RadarCamera(i), node, tf, BackgroundColor(Color::WHITE), ZIndex(5), Pickable::IGNORE, ChildOf(square)));
+                commands.spawn((RadarCamera(i), node, tf, BackgroundColor(colour), ZIndex(5), Pickable::IGNORE, ChildOf(square)));
             }
         }
     }
@@ -766,13 +848,15 @@ pub fn camera_point(c: &RadarClick) -> Option<Vec2> {
 /// (`input::orders::radar_order`). INTERIM: a non-empty selection that holds no own unit (an
 /// inspected enemy) neither orders nor moves the camera; what the original does there is not
 /// established. Only a point inside the map's rectangle moves it: a click or
-/// drag in a strip of the square beside a non-square map does nothing (same grade). The same in
-/// every look: the input rules are not part of the look.
+/// drag in a strip of the square beside a non-square map does nothing (same grade). A pointer that has left the
+/// square moves nothing until it is back, and the tactical view takes clicks only, no drag (read from the executable,
+/// static, Armada II; Armada I not read). The same in every look: the input rules are not part of the look.
 fn drag(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     squares: Query<&RelativeCursorPosition, With<RadarSquare>>,
     state: Res<RadarState>,
     feed: Res<RadarFeed>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
     mut held: Local<[bool; 2]>,
     mut out: MessageWriter<RadarClick>,
 ) {
@@ -786,6 +870,8 @@ fn drag(
     held[0] &= buttons.pressed(MouseButton::Left);
     held[1] &= buttons.pressed(MouseButton::Right);
     if (held[0] || held[1])
+        && rel.cursor_over
+        && crate::shared::camera::overview_active(tactical)
         && let Some(p) = rel.normalized
     {
         let click = click_at(&state, map, p, PointerButton::Primary);
@@ -856,6 +942,7 @@ impl Plugin for RadarPlugin {
         app.add_plugins(super::radar_fog::RadarFogPlugin)
             .add_plugins(super::radar_layers::RadarLayersPlugin)
             .add_plugins(super::radar_ping::RadarPingPlugin)
+            .add_plugins(super::radar_repair::RadarRepairPlugin)
             .init_resource::<RadarFeed>()
             .init_resource::<RadarState>()
             .init_resource::<BlipEntities>()
@@ -1000,6 +1087,67 @@ mod tests {
         }
     }
 
+    /// A held button sends clicks only while the pointer is on the square and the overview camera has the view; back on
+    /// the square it goes on.
+    #[test]
+    fn a_drag_rests_beside_the_square_and_in_the_tactical_view() {
+        use crate::shared::camera::TacticalView;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<RadarClick>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<TacticalView>()
+            .insert_resource(RadarState { map: Some(RadarMap { min: Vec2::ZERO, size: 100.0 }), ..default() })
+            .init_resource::<RadarFeed>()
+            .add_systems(Update, drag);
+        let square = app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::ZERO) })).id();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        for (over, tactical, sends) in [(true, false, 1), (false, false, 0), (true, false, 1), (true, true, 0)] {
+            app.world_mut().get_mut::<RelativeCursorPosition>(square).unwrap().cursor_over = over;
+            app.insert_resource(if tactical { TacticalView::active_for_test() } else { TacticalView::default() });
+            app.update();
+            let sent = app.world_mut().resource_mut::<Messages<RadarClick>>().drain().count();
+            assert_eq!(sent, sends, "over the square: {over}, tactical view: {tactical}");
+        }
+    }
+
+    /// The tactical camera is a circle round its point through the camera, with a tick on the side it looks to.
+    #[test]
+    fn the_tactical_outline_is_a_circle_with_a_tick_ahead() {
+        let map = RadarMap { min: Vec2::ZERO, size: 1000.0 };
+        let side = Vec2::splat(100.0);
+        // The camera stands south of its point, so it looks north: up the screen.
+        let outline = CameraOutline::Tactical { pivot: Vec2::new(500.0, 500.0), eye: Vec2::new(500.0, 400.0) };
+        let (lines, colour) = outline.lines(map, side);
+        assert_eq!((lines.len(), colour), (CIRCLE_SIDES + 1, Color::srgb(1.0, 1.0, 0.0)));
+        let (tick, circle) = lines.split_last().unwrap();
+        assert!(circle.iter().all(|(a, b)| (a.distance(Vec2::splat(50.0)) - 10.0).abs() < 1e-3 && (b.distance(Vec2::splat(50.0)) - 10.0).abs() < 1e-3));
+        assert!(tick.0.distance(Vec2::new(50.0, 40.0)) < 1e-3 && tick.1.distance(Vec2::new(50.0, 33.0)) < 1e-3, "{tick:?}");
+        let above = CameraOutline::Tactical { pivot: Vec2::splat(500.0), eye: Vec2::splat(500.0) };
+        assert!(above.lines(map, side).0.is_empty(), "straight over its point");
+    }
+
+    /// A last-seen copy is a blip as the living station's is, of the owner and at the place of then; the station's own
+    /// blip stands for it as soon as it is in sight.
+    #[test]
+    fn a_last_seen_copy_is_a_blip_of_the_owner_and_place_of_then() {
+        let (mut log, db, _) = log();
+        let mut feed = omniscient(feed_at(&mut log, &db, 0));
+        let map = RadarMap::fit(&feed.view).unwrap();
+        let (mut view, state) = ((*feed.view).clone(), RadarState::default());
+        let live = blips(&feed, &state, &map).into_iter().find(|b| b.kind == Kind::Station && b.standing == Standing::Enemy).unwrap();
+        let station = view.unit(live.id).unwrap().clone();
+        let spot = Spot { pos: (station.pos.x, station.pos.z), owner: live.owner, edge: sta_core::Fixed::ZERO, def: station.def, progress: None };
+        feed.copies = vec![(live.id, spot)];
+        assert_eq!(blips(&feed, &state, &map).iter().filter(|b| b.id == live.id).count(), 1, "in sight");
+        // Gone, or out of sight: the copy stands for it, and the filters see the owner of then.
+        view.units.retain(|u| u.id != live.id);
+        feed.view = Arc::new(view);
+        assert_eq!(blips(&feed, &state, &map).first(), Some(&live));
+        let own = RadarState { stations: Filter::Allies, ..default() };
+        assert!(blips(&feed, &own, &map).iter().all(|b| b.id != live.id));
+    }
+
     #[test]
     fn only_a_primary_click_inside_the_map_is_a_camera_point() {
         let click = |button, inside_map| RadarClick { at: Vec2::new(3.0, 4.0), button, inside_map };
@@ -1032,7 +1180,7 @@ mod tests {
         for _ in 0..ticks {
             log.step(&[]);
         }
-        RadarFeed { view: log.view(), player: ME, selected: Vec::new(), content: Some(content.clone()), camera: None }
+        RadarFeed { view: log.view(), player: ME, selected: Vec::new(), content: Some(content.clone()), ..default() }
     }
 
     /// The same view without fog: everything is seen.
@@ -1192,7 +1340,7 @@ mod tests {
 
         let mut feed = omniscient(feed_at(&mut log, &db, 0));
         feed.selected = vec![flagship];
-        feed.camera = Some([Vec2::new(500.0, 500.0), Vec2::new(1500.0, 500.0), Vec2::new(1500.0, 1200.0), Vec2::new(500.0, 1200.0)]);
+        feed.camera = Some(CameraOutline::Footprint([Vec2::new(500.0, 500.0), Vec2::new(1500.0, 500.0), Vec2::new(1500.0, 1200.0), Vec2::new(500.0, 1200.0)]));
         *app.world_mut().resource_mut::<RadarFeed>() = feed;
         app.update();
         assert_eq!(count::<RadarBlip>(&mut app), 8);
@@ -1242,6 +1390,7 @@ minimapShipFilterArea = 4 305 120 30
 minimapStationFilterArea = 140 305 120 30
 minimapShipFilterButton = \"ship_art\"
 minimapStationFilterButton = \"station_art\"
+minimapShipFilterBorder = \"ship_border\"
 ";
         let (parsed, warnings) = sta_content::GuiCfg::parse("radar.cfg", cfg);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1260,12 +1409,12 @@ minimapStationFilterButton = \"station_art\"
         app.world_mut().resource_mut::<RadarState>().map = Some(map);
         app.world_mut().resource_mut::<RadarState>().map_fixed = true;
         app.world_mut().resource_mut::<RadarState>().ships = Filter::Enemies;
-        app.world_mut().resource_mut::<RadarFeed>().camera = Some([
+        app.world_mut().resource_mut::<RadarFeed>().camera = Some(CameraOutline::Footprint([
             Vec2::new(500.0, 500.0),
             Vec2::new(1500.0, 500.0),
             Vec2::new(1500.0, 1500.0),
             Vec2::new(500.0, 1500.0),
-        ]);
+        ]));
         app.insert_resource(FogState { grid: FogGrid::new([0.0, 0.0], [2000.0, 2000.0]), updates: 1 });
         app.update();
 
@@ -1280,7 +1429,8 @@ minimapStationFilterButton = \"station_art\"
         // No caption over the authored button art in the stock look.
         assert_eq!(count::<crate::render::sprite_font::SpriteText>(&mut app), 0);
         assert_eq!(count::<Text>(&mut app), 0);
-        assert_eq!(count::<GuiImage>(&mut app), 3);
+        // The panel's two pieces, the background, and a border on each filter: the cfg's and the standard one.
+        assert_eq!(count::<GuiImage>(&mut app), 5);
         // The filters are standard buttons: their faces take the shared button colours.
         let filters = app.world_mut().query_filtered::<&GuiButton, (With<FilterName>, With<crate::ui::hud::button_face::StandardFace>)>()
             .iter(app.world()).map(|b| b.names[0].clone()).collect::<Vec<_>>();
@@ -1295,6 +1445,8 @@ minimapStationFilterButton = \"station_art\"
         assert!(names.contains(&("map_panel".to_owned(), 0)));
         assert!(names.contains(&("map_panel".to_owned(), 1)));
         assert!(names.contains(&("map_background".to_owned(), 0)));
+        assert!(names.contains(&("ship_border".to_owned(), 0)));
+        assert!(names.contains(&(crate::ui::hud::button_border::STANDARD.to_owned(), 0)));
         let background = app.world_mut().query::<&GuiImage>().iter(app.world())
             .find(|image| image.names[0] == "map_background").unwrap();
         assert_eq!(background.sampling, crate::render::gui_sprites::GuiImageSampling::Linear);
@@ -1522,7 +1674,7 @@ minimapDisplayArea = 16 19 320 320
             st.map_fixed = true;
             st.bounds = Some((Vec2::ZERO, Vec2::new(2000.0, 1000.0)));
         }
-        app.world_mut().resource_mut::<RadarFeed>().camera = Some([Vec2::new(500.0, 200.0), Vec2::new(1500.0, 200.0), Vec2::new(1500.0, 800.0), Vec2::new(500.0, 800.0)]);
+        app.world_mut().resource_mut::<RadarFeed>().camera = Some(CameraOutline::Footprint([Vec2::new(500.0, 200.0), Vec2::new(1500.0, 200.0), Vec2::new(1500.0, 800.0), Vec2::new(500.0, 800.0)]));
         app.insert_resource(FogState { grid: FogGrid::new([0.0, 0.0], [2000.0, 2000.0]), updates: 1 });
         app.update();
         app.update();
