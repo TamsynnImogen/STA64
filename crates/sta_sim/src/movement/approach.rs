@@ -872,6 +872,9 @@ impl Sim {
         })
     }
 
+    /// Order the attack pattern `mode`. A ship that has it already drops it and fights without an ordered pattern
+    /// again, each ship of the order for itself (Armada II and every game on its engine: read from the executables,
+    /// static; Native follows). Either way a fly-by run starts afresh.
     pub(crate) fn order_attack_mode(&mut self, player: sta_core::PlayerId, ids: &[EntityId], mode: AttackMode) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
         let mut accepted = false;
@@ -882,7 +885,12 @@ impl Sim {
                     && (!player.is_player() || unit.owner == player)
                     && db.unit(unit.def).is_some_and(|def| can_set_attack_mode(db, def))
             }) {
-                self.attack_modes.insert(id, mode);
+                if self.attack_modes.get(id) == Some(&mode) {
+                    self.attack_modes.remove(id);
+                } else {
+                    self.attack_modes.insert(id, mode);
+                }
+                self.flyby_runs.remove(id);
                 accepted = true;
             }
         }

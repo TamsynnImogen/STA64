@@ -223,6 +223,7 @@ pub enum Order {
     StopTransport { units: Vec<EntityId> },
     /// Enter a yard repair queue and defer further orders until service ends.
     PriorityRepair { units: Vec<EntityId>, yard: Option<EntityId> },
+    /// Fly this pattern when attacking; a ship that has it already drops it.
     AttackMode { units: Vec<EntityId>, mode: AttackMode },
     /// Exchange a batch of metal for dilithium, or vice versa, at a recycler.
     RecycleResources { units: Vec<EntityId>, from: TradeResource },

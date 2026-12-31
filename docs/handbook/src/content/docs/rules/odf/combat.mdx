@@ -989,6 +989,10 @@ ends where the craft came to a stand on it.
 Without the header entries, the executable's own initial values apply. The
 Native profile keeps STA64's own pattern steering.
 
+A ship keeps its ordered pattern for later attacks. Ordering the pattern it
+already has switches it off again, for each selected ship by itself; taking up a
+formation switches it off too.
+
 The Armada II family requires an enabled, possibly inherited `combat` flag for a player to order an attack pattern. A missing flag leaves the pattern unavailable. Automatic weapon fire has its own eligibility checks.
 
 ## Roots: attack patterns from the buffer slots
@@ -1004,10 +1008,22 @@ side, flies the pattern its class sets:
 | `eastBuffer` | fly-by |
 
 Any value but zero counts, `-0` included. With several set, the later one in
-that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. A pattern
-ordered by a player wins over the slots, and human players' ships keep the
-default. The other games read these keys for station placement only. Stations
+that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. The keys work the
+same in a base file that the ship includes. An ordered pattern wins over the
+slots. The other games read these keys for station placement only. Stations
 that set the keys never fly a pattern.
+
+**Your own ships do not take the pattern.** A human player's ship stands and
+shoots until the player orders a pattern, in Roots as in STA64. To see the slots
+at work, watch the ships of a computer player. Roots has no key for the default
+pattern of a player's ships.
+
+A Fleet Operations fighter (`classLabel = "fighter"`) starts with the cloverleaf
+it flies round its carrier, so the keys do nothing on it.
+
+On a ship, `southBuffer = 0` makes a ship that dies while moving explode sooner,
+and `downBuffer = 0` changes its hit effects. Neither chooses a pattern, nor does
+`footPrintBuffer`; `upBuffer` is not read by Roots.
 
 ```ini title="raider.odf"
 classLabel = "craft"
