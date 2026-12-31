@@ -580,7 +580,7 @@ fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
     use crate::shared::settings::Settings;
     use crate::render::stock::hulls::StockLight;
     let own = StockLight { ambient: [0.1, 0.2, 0.3], diffuse: [0.4, 0.5, 0.6], specular: [0.0; 3], power: 1.0, model: 1 };
-    for (profile, hides) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo3, false), (sta_content::Profile::Sta2Classic, false)] {
+    for (profile, hides) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo3, true), (sta_content::Profile::Sta2Classic, false)] {
         let (mut app, part) = specular_app();
         app.world_mut().entity_mut(part).insert(HullPart { stock: Some(own), team: true, team_face: true, ..default() });
         app.insert_resource(content_of(profile));
