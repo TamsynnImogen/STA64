@@ -1892,7 +1892,9 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
         let (frigates, cruisers) = if tree.is_some() { (3, 10) } else { (5, 1) };
         let costs = {
             use sta_content::resources::{DILITHIUM, LATINUM, METAL};
-            [DILITHIUM, LATINUM, METAL].map(|res| frigate[res] * Fixed::from_int(frigates) + cruiser[res] * Fixed::from_int(cruisers))
+            // A class lists its costs only as far as it has any.
+            let of = |cost: &[Fixed], res: usize| cost.get(res).copied().unwrap_or(Fixed::ZERO);
+            [DILITHIUM, LATINUM, METAL].map(|res| of(&frigate, res) * Fixed::from_int(frigates) + of(&cruiser, res) * Fixed::from_int(cruisers))
         };
         assert_ne!(frigate, db.unit(db.key("fx_frigate").unwrap()).unwrap().build.cost, "{profile:?}: the seat has a handicap");
         assert_eq!(sent, [ResourcePlan { costs, tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?} {tree:?}");
