@@ -1021,7 +1021,7 @@ impl Sim {
             how: sta_content::def::LogOrigin::Fused,
         });
         for part in parts {
-            self.weapons.retarget_replacement_shots(part, result);
+            self.weapons.retarget_replacement_shots(db, &self.units, part, result);
             self.retire(part);
             self.events.push(crate::event::SimEvent::Replaced {
                 old: part,

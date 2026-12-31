@@ -2440,6 +2440,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
+        arc: _, // Below, under the Fleet Operations hooks, which can give a craft the weapon in play.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
@@ -2456,6 +2457,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     if w.rear_arc {
         c.flag("rear_arc", true);
+    }
+    if era == ContentEra::Current && db.profile.has_fo_hook() && let Some(arc) = w.arc {
+        c.list("arc", [arc.dir.0, arc.dir.1, arc.min_dot].map(fixed_text));
     }
     if let Some(rate) = w.unordered_regeneration {
         c.fixed("unordered_regeneration", rate);

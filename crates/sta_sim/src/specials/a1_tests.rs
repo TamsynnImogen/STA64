@@ -54,6 +54,11 @@ fn world_reflecting(tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_
 
 /// As [`world_reflecting`], under `profile`.
 fn world_reflecting_in(profile: Profile, tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_chance: Option<(Fixed, Fixed)>) -> Sim {
+    world_shooting_from(profile, tech, cases, shot_speed, reflect_chance, craft("missile_ship", &["torpedo"]))
+}
+
+/// As [`world_reflecting_in`], with `missile_ship` as the craft of that name.
+fn world_shooting_from(profile: Profile, tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_chance: Option<(Fixed, Fixed)>, missile_ship: UnitDef) -> Sim {
     let mut builder = ContentDb::builder()
         .profile(profile)
         .features(profile.features());
@@ -119,7 +124,7 @@ fn world_reflecting_in(profile: Profile, tech: Option<&str>, cases: &[K], shot_s
         ))
         .unit(craft("ship", &[]))
         .unit(craft("gun", &["beam"]))
-        .unit(craft("missile_ship", &["torpedo"]))
+        .unit(missile_ship)
         .unit(lab)
         .build()
         .unwrap();
@@ -586,28 +591,39 @@ fn a_special_ordered_during_a_script_pause_takes_effect_after_it() {
     assert!(spawned(&out.events), "the copy comes on the first step after the pause");
 }
 
+/// The Armada II family: a reflected shot keeps the location it rolled when it was fired, with its variance, and lands
+/// on that location's node on the shooter nearest the point it had reached; one without a location lands at the centre.
+/// Before: the location was dropped and the hit landed at the centre.
 #[test]
-fn a_reflected_hit_drops_the_location_its_shot_rolled_on_the_reflector() {
+fn a_reflected_hit_keeps_the_location_its_shot_rolled() {
     use crate::combat::damage::ImpactRule;
     use sta_content::target_hardpoints::AimLocation;
-    let mut sim = world(None, &[K::Reflector]);
-    let caster = spawn(&mut sim, "caster", 1, 0);
-    let enemy = spawn(&mut sim, "missile_ship", 2, 150);
-    sim.step(&[special(caster, 0, Target::None)]);
-    let db = Arc::clone(sim.content().unwrap());
-    let torpedo = db.key("torpedo").unwrap();
-    let from = sim.events.len();
-    for _ in 0..2 {
-        sim.events.push(SimEvent::Hit { target: caster, by: enemy, weapon: torpedo, facing: 0, shield: Fixed::ZERO, hull: Fixed::from_int(40), at: pos(0) });
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let along = |z| Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(z) };
+        let mut shooter = craft("missile_ship", &["torpedo"]);
+        shooter.hit_hardpoints.locations[usize::from(AimLocation::System(1).index())] = vec![along(40), along(-40)];
+        let mut sim = world_shooting_from(profile, None, &[K::Reflector], Fixed::from_int(6000), None, shooter);
+        let caster = spawn(&mut sim, "caster", 1, 0);
+        // It faces away from the caster: its second node is the nearer one.
+        let enemy = spawn(&mut sim, "missile_ship", 2, 150);
+        sim.step(&[special(caster, 0, Target::None)]);
+        let db = Arc::clone(sim.content().unwrap());
+        let torpedo = db.key("torpedo").unwrap();
+        let from = sim.events.len();
+        for _ in 0..3 {
+            sim.events.push(SimEvent::Hit { target: caster, by: enemy, weapon: torpedo, facing: 0, shield: Fixed::ZERO, hull: Fixed::from_int(40), at: pos(0) });
+        }
+        let rules = vec![
+            (from, ImpactRule::Aimed(Fixed::from_int(2), AimLocation::System(1))),
+            (from + 1, ImpactRule::Aimed(Fixed::ONE, AimLocation::Hull)),
+        ];
+        sim.reflect_special_hits(&db, from, &rules);
+        let landed: Vec<_> = sim.events[from..].iter().map(|e| match e {
+            SimEvent::Hit { target, by, at, .. } => (*target, *by, *at),
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(landed, [(enemy, caster, pos(110)), (enemy, caster, pos(150)), (enemy, caster, pos(150))], "{profile:?}");
     }
-    let mut rules = vec![
-        (from, ImpactRule::Aimed(Fixed::ONE, AimLocation::System(1))),
-        (from + 1, ImpactRule::Aimed(Fixed::from_int(2), AimLocation::System(2))),
-    ];
-    sim.reflect_special_hits(&db, from, &mut rules);
-    assert!(sim.events[from..].iter().all(|e| matches!(e, SimEvent::Hit { target, .. } if *target == enemy)), "both go back");
-    assert_eq!(rules.len(), 1, "a rule that only carried the location goes");
-    assert!(matches!(rules[0], (i, ImpactRule::Variance(m)) if i == from + 1 && m == Fixed::from_int(2)), "the variance stays");
 }
 
 /// The area special's `hitCondition` 2 skips allies only, so a neutral craft is taken with the enemies (before:

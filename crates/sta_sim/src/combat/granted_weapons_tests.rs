@@ -123,6 +123,22 @@ fn a_granted_cannon_finds_its_own_targets() {
     }
 }
 
+/// A given weapon with a restricted arc fires inside it only, as a built-in one does. Before: all round.
+#[test]
+fn a_granted_weapon_keeps_its_fire_arc() {
+    for profile in HOOKS {
+        for (ahead, fires) in [(1, true), (-1, false)] {
+            let mut gift = gun("fx_gift");
+            gift.arc = Some(sta_content::FireArc { dir: (Fixed::ZERO, n(ahead)), min_dot: Fixed::ONE / n(2) });
+            gift.legacy_fire_arcs = Some(true);
+            let mut s = scene(profile, idle_gun(), gift, 0);
+            // The ship has no engines, so it keeps its bow toward the target.
+            s.attack(s.others[0]);
+            assert_eq!(!s.shots("fx_gift", 40).is_empty(), fires, "{profile:?}, arc ahead: {ahead}");
+        }
+    }
+}
+
 /// Its numbered `shotDelay` cycle runs on from shot to shot, also through a save.
 #[test]
 fn a_granted_cannon_runs_through_its_delays() {
