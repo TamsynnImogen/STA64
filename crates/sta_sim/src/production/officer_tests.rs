@@ -348,6 +348,42 @@ fn removing_a_prepaid_waiting_job_releases_only_its_officer_reservation() {
     assert_eq!(officers(&sim), [n(8), n(12)]);
 }
 
+/// Fleet Operations 4 and Roots: a build order paid as it is given and refused for want of it reports the first lack;
+/// one refused for another reason reports none, and the other games charge at the start.
+#[test]
+fn a_prepaid_order_the_team_cannot_pay_reports_its_first_lack() {
+    use sta_content::Profile;
+    for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+        let says = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
+        let refused = |limit: i32, crew: i32, funds: i32, builder: &str, what: &str, at: Option<Vec3>| {
+            let content = content_in(profile, profile.features(), true, |station| {
+                station.crew = n(50);
+                station.build.cost = vec![n(100)];
+            });
+            let mut sim = game_on(content, Some(limit));
+            sim.economy.set_personnel(OWNER, Some(n(crew)), Some(n(limit)));
+            fund(&mut sim, funds);
+            let builder = spawn(&mut sim, builder, 0);
+            let what = sim.content().unwrap().key(what).unwrap();
+            let out = sim.step(&[cmd(CommandKind::Order(Order::Build { builder, what, at }))]);
+            assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+            assert!(!sim.production.is_deploying(builder) && sim.production.queue(builder).is_empty(), "{profile:?}: nothing begun");
+            out.events.into_iter().filter_map(|e| match e {
+                SimEvent::StartRefused { by, shortage } if by == builder => Some(shortage),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        let first = |lack| Vec::from_iter(says.then_some(lack));
+        let site = Some(Vec3 { x: n(4000), y: Fixed::ZERO, z: Fixed::ZERO });
+        // A yard's queue, and a rig's site: officers before crew, dilithium before both.
+        assert_eq!(refused(3, 100, 1000, "off_yard", "off_ship4", None), first(afford::Shortfall::Officers), "{profile:?}: yard");
+        assert_eq!(refused(4, 10, 0, "off_rig", "off_station5", site), first(afford::Shortfall::Resource(0)), "{profile:?}: rig");
+        assert_eq!(refused(4, 10, 1000, "off_rig", "off_station5", site), first(afford::Shortfall::Officers), "{profile:?}: rig");
+        // Not in the yard's build list: no lack.
+        assert!(refused(0, 0, 0, "off_yard", "off_station5", None).is_empty(), "{profile:?}");
+    }
+}
+
 /// #2319: a rig whose structure cannot start on arrival reports its first lack, in the engines' order (dilithium,
 /// officers, crew), and nothing for a start that is paid.
 #[test]

@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// How a special is asked for.
+#[derive(Clone, Copy)]
+struct Asks {
+    /// Its weapon must be researched.
+    research: bool,
+    /// A team that cannot pay for it is told what it lacks.
+    says_lack: bool,
+}
+
 impl Sim {
     /// A player's special order the cast refused, to a craft that may use the weapon but cannot
     /// fire it now (Armada II family; read from the executables, static: neither the press nor
@@ -67,15 +76,22 @@ impl Sim {
     /// Uses `id`'s special in `slot` at `target`, if its weapon is researched and may fire now. `None` when the slot
     /// holds no Armada II family special.
     pub(crate) fn order_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
-        self.cast_a2_special(db, player, id, slot, target, true)
+        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: false })
+    }
+
+    /// [`Sim::order_a2_special`] for a player's own command, which says what the team lacks for it
+    /// ([`SimEvent::StartRefused`]). A craft that uses its special of its own accord, or tries a held order again,
+    /// says nothing: it would repeat the line for as long as it tries.
+    pub(crate) fn pressed_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
+        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: true })
     }
 
     /// [`Sim::order_a2_special`] for a special already commanded: a behaviour controller's order to its own craft, a
     /// mission script's order, or a held order that comes in reach. Whether that asks for the research is the game's
     /// rule ([`a_commanded_special_asks_research`](crate::specials::rules::a_commanded_special_asks_research)).
     pub(crate) fn commanded_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
-        let asks = crate::specials::rules::a_commanded_special_asks_research(db.profile());
-        self.cast_a2_special(db, player, id, slot, target, asks)
+        let research = crate::specials::rules::a_commanded_special_asks_research(db.profile());
+        self.cast_a2_special(db, player, id, slot, target, Asks { research, says_lack: false })
     }
 
     fn cast_a2_special(
@@ -85,7 +101,7 @@ impl Sim {
         id: EntityId,
         slot: u8,
         target: Target,
-        asks_research: bool,
+        asks: Asks,
     ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
@@ -186,7 +202,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        if asks_research && !self.a2_researched(db, &caster, w, dip) || !self.a2_weapon_ready(db, &caster, def, w, cooldown, dip) {
+        if asks.research && !self.a2_researched(db, &caster, w, dip) || !self.a2_weapon_ready(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {
@@ -287,7 +303,12 @@ impl Sim {
             {
                 return Some(false);
             }
-            if !self.pay_fleet_special(caster.owner, ability) { return Some(false); }
+            if let Err(shortage) = self.pay_fleet_special(caster.owner, ability) {
+                if asks.says_lack {
+                    self.events.push(SimEvent::StartRefused { by: id, shortage });
+                }
+                return Some(false);
+            }
             if !rule.effect.is_ram() {
                 self.charge_a2_special(db, &caster, def, w, slot, cooldown);
             }

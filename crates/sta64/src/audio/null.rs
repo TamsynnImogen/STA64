@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::mixer::{AudioBackend, Sound};
+use super::mixer::{AudioBackend, Sound, Source};
 use crate::shared::sound::MixBus;
 use crate::media::PcmStream;
 use crate::sim_link::Bus;
@@ -13,9 +13,9 @@ use crate::sim_link::Bus;
 pub enum Call {
     Play { name: String, bus: Bus, at: Option<[f32; 3]> },
     /// A sound of the object `source`, muted when not `heard`.
-    PlayFrom { source: u32, name: String, bus: Bus, at: [f32; 3], heard: bool },
-    SetSource { source: u32, motion: super::mixer::SourceMotion },
-    StopSource { source: u32 },
+    PlayFrom { source: Source, name: String, bus: Bus, at: [f32; 3], heard: bool },
+    SetSource { source: Source, motion: super::mixer::SourceMotion },
+    StopSource { source: Source },
     /// Where a loop sounds from.
     PlaceLoop { tag: u32, at: [f32; 3] },
     ListenerVelocity([f32; 3]),
@@ -27,6 +27,7 @@ pub enum Call {
     BusVolume { bus: MixBus, volume: f32 },
     StopAll,
     StopBus { bus: Bus },
+    FadeBus { bus: Bus, secs: f32 },
     Listener { pos: [f32; 3], right: [f32; 3] },
     /// A loop started by `play_loop`, silent until mixed.
     PlayLoop { tag: u32, name: String, bus: Bus },
@@ -55,7 +56,7 @@ pub struct NullAudio {
     voice_remaining: f64,
     streams: Vec<PcmStream>,
     /// Every object that ever sounded: a silent device has no sound's end to go by.
-    sources: Vec<u32>,
+    sources: Vec<Source>,
 }
 
 impl NullAudio {
@@ -81,19 +82,19 @@ impl AudioBackend for NullAudio {
     fn play_tagged(&mut self, tag: u32, sound: &Sound, bus: Bus, _at: Option<[f32; 3]>) {
         self.push(Call::PlayTagged { tag, name: sound.name.clone(), bus });
     }
-    fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+    fn play_from(&mut self, source: Source, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
         if !self.sources.contains(&source) {
             self.sources.push(source);
         }
         self.push(Call::PlayFrom { source, name: sound.name.clone(), bus, at, heard });
     }
-    fn sources(&self) -> Vec<u32> {
+    fn sources(&self) -> Vec<Source> {
         self.sources.clone()
     }
-    fn set_source(&mut self, source: u32, motion: super::mixer::SourceMotion) {
+    fn set_source(&mut self, source: Source, motion: super::mixer::SourceMotion) {
         self.push(Call::SetSource { source, motion });
     }
-    fn stop_source(&mut self, source: u32) {
+    fn stop_source(&mut self, source: Source) {
         self.sources.retain(|s| *s != source);
         self.push(Call::StopSource { source });
     }
@@ -144,6 +145,9 @@ impl AudioBackend for NullAudio {
             self.voice_remaining = 0.0;
         }
         self.push(Call::StopBus { bus });
+    }
+    fn fade_bus(&mut self, bus: Bus, secs: f32) {
+        self.push(Call::FadeBus { bus, secs });
     }
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.push(Call::Listener { pos, right });

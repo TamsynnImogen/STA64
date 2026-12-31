@@ -669,9 +669,10 @@ pub enum OrderKind {
     Attack,
     Build,
     Formation,
-    /// A special-weapon order: the unit's special slot it uses, and whether it names a target (a unit or a
-    /// point). A press of a lit button names none.
-    Special { slot: u8, targeted: bool },
+    /// A special-weapon order: the unit's special slot it uses, and whether it asks for the weapon to go on whatever
+    /// the button shows: it names a target (a unit or a point), or Shift is held. A press of a lit button without
+    /// either switches the weapon off.
+    Special { slot: u8, activate: bool },
     Cloak,
     Mine,
     /// Go to a yard for repair.
@@ -707,7 +708,7 @@ impl OrderKind {
             Order::Build { .. } | Order::BuildFacing { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
             Order::Special { slot, target, .. } | Order::A1SpecialAttack { slot, target, .. } => {
-                OrderKind::Special { slot: *slot, targeted: *target != sta_sim::command::Target::None }
+                OrderKind::Special { slot: *slot, activate: *target != sta_sim::command::Target::None }
             }
             Order::Cloak { .. } => OrderKind::Cloak,
             Order::Mine { .. } => OrderKind::Mine,
@@ -741,6 +742,10 @@ pub struct OrderIssued {
     /// A move's destination ([`OrderKind::destination`]).
     pub to: Option<SimVec3>,
 }
+
+/// A click of an armed command the object under the cursor refused; no order was given.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderRefused(pub OrderKind);
 
 /// The selection changed (sent by input).
 #[derive(Message, Debug, Clone, Default)]
@@ -785,6 +790,7 @@ impl Plugin for SimLinkPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SimMsg>()
             .add_message::<OrderIssued>()
+            .add_message::<OrderRefused>()
             .add_message::<SelectionChanged>()
             .add_message::<PlaySound>()
             .add_message::<StopSounds>()

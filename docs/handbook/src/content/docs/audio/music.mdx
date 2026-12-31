@@ -99,7 +99,9 @@ A file the mod and its parents do not have is left out, with one warning in
 the log; one that does not decode is skipped. Without `cfgSOUND_SHELL_MUSIC`
 the Fleet Operations engines use a default file name of their own.
 `cfgSOUND_LOADING_MUSIC` (Fleet Operations 3.x, 4.0 and Roots) names the track
-of the loading screen; without one the menu list plays on.
+of the loading screen; without one the menu list plays on in Fleet Operations
+3.x. In Fleet Operations 4.0 and Roots the menu music fades out over five
+seconds as a match loads, with or without a loading track.
 
 Calm and battle:
 
@@ -109,7 +111,10 @@ Calm and battle:
   threshold and the timings are engine settings. **A mod cannot set them from
   data yet.** With no battle list, the calm list simply keeps playing.
 - A cutscene stops the ambient music and holds it until the scene ends.
-- Music a mission script starts is separate and does not touch this stream.
+- Music an Armada II mission starts with its own music calls is separate and does
+  not touch this stream. A looped track started with `Media:playMusic` takes
+  the place of the race's list until `Media:stopMusic`. Both follow the music
+  volume, a mission's spoken messages the voice volume.
 
 :::note[Unverified]
 The menu rules for Fleet Operations 4.0 and Roots are measured in the running
