@@ -661,8 +661,10 @@ fn the_host_drops_a_frozen_client_and_only_the_host_can() {
     let buttons = drop_buttons(&mut apps[0]);
     assert_eq!(buttons.iter().map(|b| b.1).collect::<Vec<_>>(), [PlayerId(2)]);
     crate::ui::theme::click(apps[0].world_mut(), buttons[0].0);
-    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
     let said = |a: &App, words: &str| game(a).read(|s| s.said.iter().any(|l| l.contains(words)));
+    // The host holds the seat as dropped from the moment it schedules the drop; every peer says so when the drop
+    // takes effect.
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2))) && said(x, "dropped out of the game")));
     assert!(said(&apps[0], "the host stopped waiting"));
     assert!(!said(&apps[0], "lost the connection"), "a seat the host dropped is not held for a rejoin");
     assert!(apps.iter().all(|a| said(a, "dropped out of the game")));
@@ -952,7 +954,10 @@ fn an_injected_desync_halts_every_peer_and_writes_reports_the_diagnosis_localise
         assert!(lines.iter().any(|l| l.contains("out of step at tick")), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("Report:") && l.contains(".star")), "{lines:?}");
     }
-    until(&mut apps, "every peer says the match is stopped for good", |a| a.iter().all(|x| x.world().resource::<NetStatus>().0.iter().any(|l| l.contains("stopped for good"))));
+    // The host, which will not repair the seat, and the seat it refused say that the match is stopped for good. The
+    // third peer waits for the host's word: it is told nothing more until the host ends the match or shows no sign.
+    until(&mut apps, "the host and the refused seat say the match is stopped for good", |a| a.iter().take(2).all(|x| x.world().resource::<NetStatus>().0.iter().any(|l| l.contains("stopped for good"))));
+    assert!(playing(&apps[2]) && game(&apps[2]).ending().is_none(), "the waiting peer ended the match");
     // Reports: one `.star` and one sidecar per peer, and the diagnosis finds the injected tick.
     let files = reports(&dir);
     assert_eq!(files.len(), 3, "{files:?}");

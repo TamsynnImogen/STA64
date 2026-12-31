@@ -1595,10 +1595,12 @@ fn the_themed_dialog_and_the_text_export_list_the_ships_by_name() {
 fn tally_has_a_row_per_ship_class_named_from_the_string_table_and_draws_them_all() {
     // The first row lies below `bottomY`: the screen has no such limit.
     let layout = SCREEN_LAYOUT.replace("bottomY = 190", "bottomY = 60");
-    let strings = Strings::from_game("en", "\"Scout\" \"Runabout\"\n").with_labels("admiral_log {\n+ kills_with {Sunk}\n}\n");
+    // In the active language and set once the mount has been read, or the table is loaded from the mount again.
+    let strings = Strings::from_game("english", "\"Scout\" \"Runabout\"\n").with_labels("admiral_log {\n+ kills_with {Sunk}\n}\n");
     let mut app = app_with(Profile::Fo4, |app| {
-        app.insert_resource(layout_mount_with(&layout)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2).insert_resource(strings);
+        app.insert_resource(layout_mount_with(&layout)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
     });
+    app.insert_resource(strings);
     let db = fixture_for(Profile::Fo4);
     // Two unit types of one class word (the fixture's units name none: the smallest-craft word).
     let world = swap_world(0, vec![ship_view(&db, 1, 0), scout(&db, 2, 0), ship_view(&db, 3, 0)], &[]);
@@ -1627,11 +1629,12 @@ fn the_ships_filters_and_the_build_list_take_their_texts_from_the_install() {
         let report = Report::new(&world, &db, "Test".into(), PlayerId(0), None, None);
         // The class as its ODF names it is a key of the string table here.
         let class = report.ships(PlayerId(0), 0)[0].class.clone();
-        let strings = Strings::from_game("en", &format!("\"ADLOG_FILTER_DESTROYER\" \"Escorts\"\n\"{class}\" \"Longboat\"\n"))
+        let strings = Strings::from_game("english", &format!("\"ADLOG_FILTER_DESTROYER\" \"Escorts\"\n\"{class}\" \"Longboat\"\n"))
             .with_labels("admiral_log {\n+ num_lost {Gone down}\n}\n");
         let mut app = app_with(Profile::Sta2Classic, |app| {
-            app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2).insert_resource(strings);
+            app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2);
         });
+        app.insert_resource(strings);
         {
             let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
             log.current = Some(report);

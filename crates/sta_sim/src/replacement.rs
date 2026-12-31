@@ -1601,7 +1601,9 @@ CrewCost = -30
             (Fo3, "DilithiumCost = 25\n", 13, Some(0.5)),
             (FleetOps4, "DilithiumCost = 25\n", 13, Some(0.5)),
             (Fo4, "DilithiumCost = 25\n", 13, Some(0.5)),
-            (Fo4, "DilithiumCost = 25\n", 12, None),
+            // Half a unit of dilithium may miss in the 4.x hooks ([`crate::production::rules::PriceTest::of_weapon`]).
+            (Fo4, "DilithiumCost = 25\n", 12, Some(0.0)),
+            (Fo4, "DilithiumCost = 25\n", 11, None),
             (Fo3, "requiredDilithium = 25\n", 13, Some(13.0)),
             (Fo3, "requiredDilithium = 25\n", 12, None),
         ] {

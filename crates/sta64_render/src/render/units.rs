@@ -1112,6 +1112,7 @@ impl EditedPoses {
 
 /// Place each unit between its last two ticks.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,

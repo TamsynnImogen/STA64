@@ -1582,8 +1582,10 @@ fn a_beam_that_missed_is_drawn_to_its_range_for_the_miss_time() {
     // Past the grow (a fifth of thirty ticks) the end stands at the weapon's range, beside the target.
     let Geom::Segment { b, .. } = rows.iter().rev().find(|r| r.0 > 8.0).unwrap().1 else { panic!() };
     assert!((b.length() - 1000.0).abs() < 25.0, "the end {b} is at the weapon's range from the muzzle");
+    // No miss time in the header: the engine's own short time (`ShotCfg::miss_lifetime`), a tenth of a second.
     let rows = run(ShotCfg::default());
-    assert!(rows.iter().all(|r| r.1 == Geom::None), "no miss time in the header: not drawn");
+    let last_age = rows.iter().filter(|r| r.1 != Geom::None).map(|r| r.0).fold(0.0, f32::max);
+    assert!((2.0..4.5).contains(&last_age), "last drawn at age {last_age}");
 }
 
 /// A beam whose target is replaced follows the unit that took its place, as the sim's beam does.

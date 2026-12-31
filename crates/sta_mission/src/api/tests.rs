@@ -731,10 +731,12 @@ fn player_relations_and_overrides() {
         EQ = (Player(1) == p1) and (Player(0) ~= p1)
         OWNER_IS_P0 = EntityFinder():findOne('hero').player == p0
         p0:loadAIP('whatever.aip')
-        UNKNOWN = p0.nothingHere.deeper()
+        -- A name the loader's player does not have reads nil ([`super::handle_fields::unbound`]).
+        UNKNOWN = p0.nothingHere == nil
         "#,
     );
     g.run(1);
+    assert!(g.global::<bool>("UNKNOWN"));
     assert_eq!(g.global::<String>("R01"), "Enemy");
     assert_eq!(g.global::<String>("R10"), "Enemy");
     assert_eq!(g.global::<String>("SELF"), "Ally");

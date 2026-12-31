@@ -4487,14 +4487,21 @@ fn a_hook_weapon_costs_its_team_the_cost_factor() {
         let ability = FleetSpecial { kind: FleetSpecialKind::Repair, cost: [fixed(5), Fixed::ZERO, fixed(8), Fixed::ZERO], crew_cost: fixed(3) };
         let db = ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["mend"]))
             .weapon(special("mend", A2Effect::FleetOps(ability), A2Target::Immediate, false)).build().unwrap();
-        for (dilithium, paid) in [(2, false), (3, true)] {
+        // The price is 2.5 dilithium and 4 metal. Half a unit of dilithium may miss in the 4.x hooks
+        // ([`crate::production::rules::PriceTest::of_weapon`]); paying then leaves none.
+        let cases: &[(i32, Option<f64>)] = match profile {
+            Profile::Fo3 => &[(2, None), (3, Some(0.5))],
+            _ => &[(1, None), (2, Some(0.0)), (3, Some(0.5))],
+        };
+        for &(dilithium, left) in cases {
+            let paid = left.is_some();
             let mut sim = setup(db.clone());
             sim.economy.set_ai_cost(vec![(PlayerId(0), 0.5f32.to_bits())]);
             let caster = spawn(&mut sim, "caster", 0, 0);
             sim.economy.set_stock(PlayerId(0), [dilithium, 0, 4, 0].map(fixed));
             sim.economy.edit_team_crew(PlayerId(0), fixed(10));
             sim.step(&[cast(0, caster, 0, Target::None)]);
-            let left = if paid { [0.5, 0.0, 0.0, 0.0] } else { [2.0, 0.0, 4.0, 0.0] };
+            let left = left.map_or([f64::from(dilithium), 0.0, 4.0, 0.0], |d| [d, 0.0, 0.0, 0.0]);
             assert_eq!(sim.economy.stock_of(PlayerId(0)), left.map(Fixed::from_f64), "{profile:?} {dilithium}");
             assert_eq!(sim.economy.crew_of(PlayerId(0)), Some(fixed(if paid { 7 } else { 10 })), "{profile:?}: the crew is not scaled");
         }

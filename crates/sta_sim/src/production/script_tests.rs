@@ -314,7 +314,7 @@ fn a_yard_without_a_rally_point_tells_its_default() {
             }).build().unwrap();
             assert_eq!(db.key("q_boat"), Some(boat));
             sim.content = Some(Arc::new(db));
-            let ahead = Some(Vec3::from_f32([0.0, 0.0, 300.0])).filter(|_| profile.is_armada2());
+            let ahead = profile.is_armada2().then(|| Vec3::from_f32([0.0, 0.0, 300.0]));
             assert_eq!(row(&sim, yard).and_then(|r| r.default_rally), ahead, "{profile:?}");
             let set = Vec3::from_f32([200.0, 0.0, 0.0]);
             let rally = Order::Rally { builders: vec![yard], at: Target::Point(set) };
@@ -326,7 +326,7 @@ fn a_yard_without_a_rally_point_tells_its_default() {
                 _ => None,
             })).unwrap();
             // The field is set by hand here; only the Armada II family reads the key.
-            assert_eq!(row(&sim, yard).unwrap().rally, Some(set).filter(|_| !always), "{profile:?} {always}");
+            assert_eq!(row(&sim, yard).unwrap().rally, (!always).then_some(set), "{profile:?} {always}");
             if profile.is_armada2() {
                 assert_eq!(sim.units.get(made).unwrap().target, if always { ahead } else { Some(set) }, "{profile:?} {always}");
             }

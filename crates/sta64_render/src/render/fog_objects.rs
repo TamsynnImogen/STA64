@@ -259,6 +259,7 @@ pub mod ghost {
 /// or the cutscene flag changed (the grid changes once per sim tick, not per frame). With no local
 /// player or in a cutscene every region counts as in sight; with a local player and no grid yet
 /// none has been seen. A region of an unknown shape is always in sight.
+#[allow(clippy::too_many_arguments)]
 pub fn update_region_sights(
     regions: Res<FogRegions>,
     fog: Option<Res<FogState>>,
