@@ -40,7 +40,7 @@ use sta_sim::world::EntityKind;
 use super::HudFeed;
 use super::commands::{self, PaletteSpecial, SpecialPress};
 use super::model::{self, TargetMode};
-use bevy::prelude::{DetectChanges, Res, ResMut};
+use bevy::prelude::{DetectChanges, DetectChangesMut, Res, ResMut};
 
 use crate::input::input_map::{Control, InputMap, OrderControls, SpecialControls, StopControls};
 
