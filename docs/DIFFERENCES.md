@@ -181,6 +181,8 @@ What this page is not:
 | A cargo ship with goods of a mission shows the name the mission gives them (read from the executable, static). | Armada II family | It shows "Cargo". | The word is right, if less precise. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A tenth control group on the 0 key belongs to the Armada II family; how many groups Armada I has is not read. | Armada I, and mods made for STA64 | Every game has ten. | One set of keys for all games. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | The sprite behind a control group's number is added to the picture behind it (read from the executable, static). | Armada II family | It is drawn over the picture. | The number stays readable on a bright background. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| With `specialEnergyDisplayMode = 2`, divides by the zero rate of a class without `specialEnergyRate` and prints the result as its time (read from the hooks, static; the text itself was not seen). | Fleet Operations, Roots | It shows no time. | There is no time to show. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| The tooltip of a build item that costs nothing ends with a lone closing bracket (read from the executable, static). | Armada II | It has no cost line. | The bracket is a slip that tells the player nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Multiplayer and saved games
 

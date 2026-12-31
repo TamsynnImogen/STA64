@@ -14,7 +14,7 @@ use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
 use crate::render::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::render::stock_font::{HAlign, StockTextCanvas, VAlign};
+use crate::render::stock_font::{FontRule, HAlign, StockRole, StockTextCanvas, VAlign};
 use crate::ui::theme::Theme;
 use crate::shared::widgets::{UiButton, WidgetState};
 
@@ -342,10 +342,11 @@ fn text_styled_with_tip(commands: &mut Commands, root: Entity, r: R, value: Stri
 pub(super) fn clip_to_rect(commands: &mut Commands, text: Entity, vertical: bool) {
     commands.queue(move |world: &mut World| {
         let Some(parent) = world.get::<ChildOf>(text).map(ChildOf::parent) else { return };
-        // The original never clips text to its rectangle: on the stock text path (Armada II
-        // family) a long free-text name runs on, as there. The clip stays for every other path.
+        // The original never clips text to its rectangle: on the stock text path of the Armada II
+        // family's engines a long free-text name runs on, as there. The clip stays for every other path
+        // (Armada I's own rule is not read).
         if world.get::<SpriteTextStyle>(text).is_some_and(|s| s.place.is_some())
-            && world.get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family)
+            && world.get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| matches!(f.rule, Some(FontRule::Stock | FontRule::Roots)))
             && world.get_resource::<StockTextCanvas>().is_some_and(|c| c.0.is_some())
         {
             return;
@@ -802,7 +803,7 @@ fn panel_text_colour(layout: &StockLayout, own: &str, keys: &[&str]) -> Option<C
 pub(super) fn hull_tip(profile: sta_content::Profile, def: Option<&sta_content::UnitDef>, texts: &sta_content::strings::StringTable, name: &str) -> String {
     let key = def
         .filter(|_| profile.is_fleet_ops4_family())
-        .and_then(|d| d.raw.str("hullTooltip"))
+        .and_then(|d| d.raw.quoted("hullTooltip"))
         .map(str::trim)
         .filter(|k| !k.is_empty());
     key.map_or_else(|| name.to_owned(), |k| texts.get_or_key(k).to_owned())
@@ -825,7 +826,7 @@ fn spawn_single(
         super::selection_readouts::spawn(commands, root, layout, origin, theme, single, def);
     }
     let is_node = def.is_some_and(|d| super::super::status::node_slot(d).is_some());
-    let details = def.and_then(|d| d.raw.str("verboseTooltip"));
+    let details = def.and_then(|d| d.raw.quoted("verboseTooltip"));
     let tip = hull_tip(profile, def, &feed.texts, &single.name);
     let display = chosen_rect(layout, origin, builder, "infoBuildSystemsDisplay", "infoSingleSystemsDisplay");
     let backdrop = display.zip(def).and_then(|(rect, def)| system_background(commands, root, rect, &def.model));
@@ -1036,6 +1037,7 @@ fn spawn_group(
     tiles: &[model::Tile],
 ) {
     let (small, limit) = layout.info_group_slots(variant);
+    let own_labels = feed.content.as_deref().and_then(|db| small_ship_labels(db.profile()));
     for (i, tile) in tiles.iter().take(limit).enumerate() {
         let key = if small {
             format!("infoMultiShipIconSm_{i}")
@@ -1078,17 +1080,13 @@ fn spawn_group(
         let name_rect = layout.at(origin, &format!("infoMultiShipName_{i}"))
             .map(|name| R::new(name.x - r.x, name.y - r.y, name.w, name.h))
             .or_else(|| (!layout.has_a2_info()).then(|| R::new(2.0, 2.0, (r.w - 4.0).max(0.0), (r.h - 4.0).max(0.0))));
-        if !small && let Some(name_rect) = name_rect {
-            let name = text_styled(
-                commands,
-                entity,
-                name_rect,
-                tile.name.clone(),
-                theme.text,
-                theme.micro_size,
-                None,
-                group_label_style(layout, name_rect.w),
-            );
+        if !small && !own_labels.is_some_and(|limit| tiles.len() > limit) && let Some(name_rect) = name_rect {
+            let (colour, style) = if own_labels.is_some() {
+                (Color::WHITE, small_label_style(name_rect.w))
+            } else {
+                (theme.text, group_label_style(layout, name_rect.w))
+            };
+            let name = text_styled(commands, entity, name_rect, tile.name.clone(), colour, theme.micro_size, None, style);
             clip_to_rect(commands, name, tile.name.chars().count() > TILE_NAME_WRAPS_FROM);
         }
         let hull_key = if small {
@@ -1113,6 +1111,22 @@ fn spawn_group(
             }
         }
     }
+}
+
+/// The largest selection whose icons carry the ship's name in the extra small font, white: the label the Roots
+/// hook adds to each ship icon (read from the hook, static). `None` where the game has no such label or its
+/// hook is not read; the names there keep STA64's own style.
+fn small_ship_labels(profile: sta_content::Profile) -> Option<usize> {
+    use sta_content::Profile;
+    match profile {
+        Profile::Fo4 => Some(16),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Native => None,
+    }
+}
+
+/// The style of a [`small_ship_labels`] name. An install without the small font set keeps the nearest font.
+fn small_label_style(width: f32) -> SpriteTextStyle {
+    SpriteTextStyle { tint_all: true, ..SpriteTextStyle::role(FontRole::Small).stock_role(StockRole::Small).wrapped(width) }
 }
 
 /// The CFG's information font names a stock role when it matches one of the
@@ -1591,6 +1605,58 @@ mod tests {
         // The long wrapped tile name: both axes; a short tile name: horizontal only.
         assert_eq!(overflow(&|t| t.len() >= 100), vec![Overflow::clip_x(), Overflow::clip()]);
         assert_eq!(overflow(&|t| t == "Short"), vec![Overflow::clip_x()]);
+    }
+
+    /// A placed name on the stock path of the Armada II family's engines runs on past its rectangle; every
+    /// other install keeps the clip.
+    #[test]
+    fn a_placed_name_is_clipped_only_outside_the_armada_ii_family() {
+        use crate::render::sprite_font::SpriteFonts;
+        use crate::render::stock_font::{STOCK_SPACE, StockCanvas};
+        for (rule, clipped) in [(Some(FontRule::Stock), false), (Some(FontRule::Roots), false), (Some(FontRule::Armada1), true), (None, true)] {
+            let mut world = World::new();
+            world.insert_resource(SpriteFonts { rule, ..default() });
+            world.insert_resource(StockTextCanvas(Some(StockCanvas { hud: STOCK_SPACE, window: STOCK_SPACE, sheet: STOCK_SPACE, fit: crate::shared::settings::HudFit::Centred })));
+            let slot = world.spawn(Node::default()).id();
+            let style = SpriteTextStyle::default().stock_label().placed(HAlign::Left, VAlign::Centre);
+            let text = world.spawn((sprite_text_styled("A long given name", 18.0, Color::WHITE, style), ChildOf(slot))).id();
+            let mut queue = CommandQueue::default();
+            clip_to_rect(&mut Commands::new(&mut queue, &world), text, false);
+            queue.apply(&mut world);
+            let want = if clipped { Overflow::clip_x() } else { Overflow::visible() };
+            assert_eq!(world.get::<Node>(slot).unwrap().overflow, want, "{rule:?}");
+        }
+    }
+
+    /// Roots writes the ship's name on each icon in the small font, white, for up to sixteen selected ships.
+    /// Every other game keeps the names in their own style.
+    #[test]
+    fn ship_icons_carry_the_small_name_in_roots_up_to_sixteen_ships() {
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.rects.insert("infoMultiShipIcon_0".into(), Rect { x: 10, y: 20, w: 40, h: 40 });
+        cfg.rects.insert("infoMultiShipName_0".into(), Rect { x: 10, y: 61, w: 40, h: 9 });
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let theme = Theme::default();
+        let names = |profile: Profile, count: u32| -> Vec<(Color, SpriteTextStyle)> {
+            let content = sta_content::ContentDb::builder().profile(profile).build().unwrap();
+            let feed = HudFeed { content: Some(std::sync::Arc::new(content)), ..Default::default() };
+            let tiles: Vec<_> = (1..=count).map(|n| model::Tile { id: EntityId(n), name: "Ship".into(), hull: 1.0, shield: None }).collect();
+            let mut world = World::new();
+            let root = world.spawn(Node::default()).id();
+            let mut queue = CommandQueue::default();
+            spawn_group(&mut Commands::new(&mut queue, &world), root, &layout, &feed, &theme, Vec2::ZERO, 1, &tiles);
+            queue.apply(&mut world);
+            world.query::<(&SpriteText, &SpriteTextStyle)>().iter(&world).map(|(t, s)| (t.color, s.clone())).collect()
+        };
+        let roots = names(Profile::Fo4, 16);
+        assert_eq!(roots.len(), 1);
+        assert_eq!((roots[0].0, roots[0].1.stock, roots[0].1.scaled), (Color::WHITE, Some(StockRole::Small), false));
+        assert!(names(Profile::Fo4, 17).is_empty(), "a larger selection shows no names");
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+            let other = names(profile, 17);
+            assert_eq!((other.len(), other[0].1.stock), (1, Some(StockRole::Default)), "{profile:?}");
+        }
     }
 
     #[test]

@@ -1633,8 +1633,8 @@ mod tests {
     fn compatibility_mods_keep_their_host_presentation_keys() {
         use sta_content::{Overrides, Profile};
         let files = [
-            ("sample", "classLabel=craft\nunitName=Sample\nhotkeyLabel=HOTKEY_K\n"),
-            ("emitter", "classLabel=cannon\nwpnName=Emitter\nordName=pulse\nanimateOwner=1\n"),
+            ("sample", "classLabel=craft\nunitName=\"Sample\"\nhotkeyLabel=\"HOTKEY_K\"\n"),
+            ("emitter", "classLabel=cannon\nwpnName=\"Emitter\"\nordName=pulse\nanimateOwner=1\n"),
             ("pulse", "classLabel=phaser\nflareRadiusMultiplier=2.75\n"),
         ];
         let stems = files.map(|(name, _)| name.to_owned());
@@ -1651,6 +1651,26 @@ mod tests {
             assert_eq!(hotkey_label(&db, craft), Some("HOTKEY_K"), "{profile:?}");
             assert!(crate::render::anim::owner_animates(emitter, db.profile()), "{profile:?}");
             assert_eq!(emitter.look.flare.as_ref().unwrap().radius_multiplier, 2.75, "{profile:?}");
+        }
+    }
+
+    /// A text whose closing quote is missing is no text in the engines: the interface does without the key. Native
+    /// content reads it as written.
+    #[test]
+    fn an_interface_text_without_its_closing_quote_is_not_shown() {
+        use sta_content::{Overrides, Profile};
+        let stems = ["sample".to_owned()];
+        for (profile, read) in [(Profile::Sta2Classic, false), (Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Fo4, false), (Profile::Native, true)] {
+            let (db, _) = sta_content::odf::load_with(profile, &Overrides::default(), &stems, &mut |name, version| {
+                (version == 0 && name.trim_end_matches(".odf") == "sample").then(|| {
+                    "classLabel = \"craft\"\nunitName = \"Sample\ntooltip = \"K_TIP\nverboseTooltip = \"K_VERBOSE\nhotkeyLabel = \"HOTKEY_K\n".to_owned()
+                })
+            }).unwrap();
+            let key = db.key("sample").unwrap();
+            assert_eq!(crate::shared::craft_names::unit_name(db.unit(key).unwrap()).is_some(), read, "{profile:?}");
+            let feed = HudFeed { content: Some(Arc::new(db)), player: PlayerId(1), ..Default::default() };
+            let tip = build_tip_parts(&feed, key, &[]).unwrap();
+            assert_eq!((tip.tooltip != "Build sample", tip.verbose.is_some(), tip.hotkey.is_some()), (read, read, read), "{profile:?}: {tip:?}");
         }
     }
 
@@ -2073,6 +2093,36 @@ mod tests {
         let units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None), unit(&db, 3, "fx_frigate", 1, 100.0, None)];
         let f = feed(db, units, &[2]);
         assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"), "the cap is full");
+    }
+
+    /// The build tooltip carries the fleet limit's own text and numbers, locked or not, in place of a "full" line; a
+    /// limit without a text keeps that line.
+    #[test]
+    fn the_build_tooltip_shows_the_fleet_limit() {
+        use sta_content::techtree::Unmet;
+        let parts = |text: &str, owned: usize| {
+            let capped = |u: &mut UnitDef| if u.odf == "fx_frigate" {
+                u.fleet_cap = Some(Arc::new(sta_content::CapacityList {
+                    name: "smallcap".into(), max: 1, simple_mode: true, tooltip: text.into(), tooltip_reached: text.into(), ..Default::default()
+                }));
+            };
+            let db = availability_db(0, 2, AVAILABILITY_TREE, capped);
+            let mut units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None)];
+            units.extend((0..owned).map(|n| unit(&db, 3 + n as u32, "fx_frigate", 1, 100.0, None)));
+            let f = feed(db, units, &[2]);
+            let item = build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap();
+            let requirements: Vec<_> = item.requirements.iter().cloned().chain([Unmet::CapacityFull("otherlist".into())]).collect();
+            build_tip_parts(&f, item.key, &requirements).unwrap()
+        };
+        let other = || Unmet::CapacityFull("otherlist".into());
+        for owned in [0, 1] {
+            let tip = parts("K_CAP", owned);
+            let line = tip.fleet_cap.expect("the limit's line");
+            assert_eq!((line.text.as_str(), line.sums.used, line.sums.max, line.sums.own), ("K_CAP", owned as i64, 1, 1));
+            assert_eq!(tip.requirements, [other()], "another list's line stays");
+        }
+        let bare = parts("", 1);
+        assert_eq!((bare.fleet_cap, bare.requirements), (None, vec![Unmet::CapacityFull("smallcap".into()), other()]));
     }
 
     /// A craft still being built fills the fleet cap in the menu as it does in the sim, with a text tree too.

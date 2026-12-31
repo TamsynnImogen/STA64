@@ -133,6 +133,15 @@ fn odf_stem(name: &str) -> String {
     base.strip_suffix(".odf").unwrap_or(&base).to_owned()
 }
 
+/// A text the player reads: the classic engines ignore one without its closing quote
+/// ([`sta_content::odf::value_rules`]).
+fn interface_text<'a>(odf: &'a Odf, profile: Profile, key: &str) -> Option<&'a str> {
+    match sta_content::odf::value_rules(profile) {
+        sta_odf::ValueRules::Classic => odf.get(key).and_then(sta_odf::between_quotes),
+        sta_odf::ValueRules::Lenient => odf.get_str(key),
+    }
+}
+
 fn clean_str(odf: &Odf, key: &str) -> Option<String> {
     odf.get_str(key)
         .map(str::trim)
@@ -292,10 +301,10 @@ impl NativeCommands {
                     display_trade: odf.get_bool("displayTrade").unwrap_or(false),
                     is_buy: odf.get_bool("isBuy").unwrap_or(false),
                     is_toggle: command_keys && odf.get_bool("isToggle").unwrap_or(false),
-                    tooltip: odf.get_str("tooltip").map(str::to_owned),
+                    tooltip: interface_text(&odf, profile, "tooltip").map(str::to_owned),
                     // A command definition's verbose text is `verbose`; it never reads `verboseTooltip`
                     // (read from the executable, static).
-                    verbose: odf.get_str("verbose").map(str::to_owned),
+                    verbose: interface_text(&odf, profile, "verbose").map(str::to_owned),
                 },
             );
         }

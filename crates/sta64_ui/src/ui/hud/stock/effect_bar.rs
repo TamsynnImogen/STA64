@@ -192,7 +192,7 @@ fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
 /// STA64 looks both names up in the string table; the hooks take a `wpnName` as authored, which differs only where it
 /// equals a table key.
 pub(super) fn weapon_tooltip(weapon: &sta_content::WeaponDef) -> Tooltip {
-    let authored = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
+    let authored = |key: &str| weapon.raw.quoted(key).filter(|value| !value.trim().is_empty());
     icon_tooltip(authored("tooltip").or_else(|| authored("wpnName")).unwrap_or(&weapon.odf), authored("verboseTooltip"))
 }
 

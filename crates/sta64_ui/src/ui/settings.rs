@@ -23,6 +23,7 @@
 //!   install's own root has none (set by hand; no picker; empty or absent: none);
 //! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
 //!   on (set by hand; no control on the options screens yet; absent: normal);
+//! - `tooltip_mode = pointer | framed | off`, what the stock HUD's help button last chose ([`TooltipMode`]);
 //! - `intro = true | false` ([`IntroSettings`]);
 //! - `version = 2` (version 1 had a three-step `graphics_detail`; see [`Stored::parse`]).
 //!
@@ -56,6 +57,7 @@ use crate::input::select::MaxSelection;
 use crate::shared::movies::IntroSettings;
 use crate::shared::user_dirs;
 use crate::ui::profile::UiPreference;
+use crate::ui::tooltip_frame::TooltipMode;
 
 /// The file's name inside the config folder.
 pub const FILE_NAME: &str = "settings.cfg";
@@ -72,6 +74,7 @@ pub struct Stored {
     pub lcars: bool,
     pub settings: crate::shared::settings::Settings,
     pub intro: bool,
+    pub tooltip_mode: TooltipMode,
 }
 
 impl Default for Stored {
@@ -82,6 +85,7 @@ impl Default for Stored {
             lcars: false,
             settings: crate::shared::settings::Settings::default(),
             intro: true,
+            tooltip_mode: TooltipMode::default(),
         }
     }
 }
@@ -166,6 +170,7 @@ impl Stored {
                 "deployment_cinematics" => parse_bool(value).map(|b| s.settings.deployment.cinematics = b).is_some(),
                 "deployment_auto_entry" => parse_bool(value).map(|b| s.settings.deployment.auto_entry = b).is_some(),
                 "deployment_arrival" => parse_bool(value).map(|b| s.settings.deployment.arrival = b).is_some(),
+                "tooltip_mode" => TooltipMode::from_key(value).map(|mode| s.tooltip_mode = mode).is_some(),
                 "intro" => parse_bool(value).map(|b| s.intro = b).is_some(),
                 "player_name" => {
                     s.settings.player_name = value.chars().filter(|c| !c.is_control()).take(24).collect();
@@ -247,6 +252,7 @@ impl Stored {
         let _ = writeln!(t, "ui_profile = {}", if self.lcars { "lcars" } else { "stock" });
         let _ = writeln!(t, "max_selection = {}", self.max_selection.get());
         let _ = writeln!(t, "intro = {}", self.intro);
+        let _ = writeln!(t, "tooltip_mode = {}", self.tooltip_mode.key());
         for (name, key) in [("master", K::MasterVolume), ("music", K::MusicVolume), ("effects", K::EffectsVolume), ("voice", K::VoiceVolume), ("button_volume", K::ButtonVolume), ("scroll_speed", K::ScrollSpeed)] {
             let _ = writeln!(t, "{name} = {}", st.number(key).unwrap_or(0.0));
         }
@@ -468,6 +474,8 @@ impl Plugin for SettingsPlugin {
         if let Some(mut r) = world.get_resource_mut::<MaxSelection>() {
             *r = applied.max_selection;
         }
+        // Inserted, not only updated: the plugin that owns it keeps a mode that is already there.
+        world.insert_resource(applied.tooltip_mode);
         if self.lcars_forced {
             applied.lcars = true;
         }
@@ -507,6 +515,9 @@ fn current(store: &mut SettingsStore, world: &World) -> Stored {
     }
     if let Some(r) = world.get_resource::<MaxSelection>() {
         s.max_selection = *r;
+    }
+    if let Some(r) = world.get_resource::<TooltipMode>() {
+        s.tooltip_mode = *r;
     }
     let mut lcars = world.get_resource::<UiPreference>().map(|p| p.lcars);
     if let Some(r) = world.get_resource::<crate::shared::settings::Settings>() {
@@ -690,6 +701,26 @@ mod tests {
         let mut s = Settings::default();
         s.set_flag(SettingKey::CinematicWindow, false);
         assert_eq!(s.flag(SettingKey::CinematicWindow), Some(false));
+    }
+
+    /// The help button's choice is kept for the next start; a file without it, or with a word that is none,
+    /// starts at the pointer.
+    #[test]
+    fn the_tooltip_mode_survives_a_restart() {
+        assert_eq!(Stored::parse("version = 2\n").0.tooltip_mode, TooltipMode::Pointer);
+        let (bad, warnings) = Stored::parse("tooltip_mode = loud\n");
+        assert_eq!(bad.tooltip_mode, TooltipMode::Pointer);
+        assert!(warnings.iter().any(|w| w.contains("tooltip_mode")), "{warnings:?}");
+        let dir = temp_dir("tooltipmode");
+        let file = dir.join("settings.cfg");
+        for mode in [TooltipMode::Framed, TooltipMode::Off, TooltipMode::Pointer] {
+            let mut a = app(&file, false, false);
+            a.insert_resource(mode);
+            a.update();
+            drop(a);
+            assert_eq!(*app(&file, false, false).world().resource::<TooltipMode>(), mode);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -25,11 +25,12 @@
 //!     over the anchor, its bottom there (so the rule's step below the pointer brings it down onto the stack).
 //!   - Draw order: the black rectangle, the text, then the frame pictures over them.
 //!
+//! The mode is the player's: the original keeps it in the player's profile (read from the executable,
+//! static), STA64 in its settings file (`tooltip_mode`, [`settings`](super::settings)).
+//!
 //! INTERIM, marked where they apply:
-//! - The mode starts at the pointer at every launch and is kept for the session. The original starts from
-//!   a value in the player's profile; whether the button's choice is saved there is not established.
-//! - The frame is drawn where the stock tooltip box is ([`stock_tip`]): the Armada II look with the stock
-//!   font rule. Elsewhere (Fleet Operations, Roots) the framed mode keeps the verbose text at the pointer,
+//! - The frame is drawn where the stock tooltip box is ([`stock_tip`]). Elsewhere (a look on another
+//!   engine's install, a font that lacks a character) the framed mode keeps the verbose text at the pointer,
 //!   as the pointer mode does; the off mode applies there as well.
 //! - A cfg whose canvas is not 1600 x 1200 has its frame keys scaled into the virtual units with the
 //!   other keys of the sheet; how the original reads them on such a sheet is not established.
@@ -76,6 +77,19 @@ pub enum TooltipMode {
 }
 
 impl TooltipMode {
+    /// The mode's word in the settings file.
+    pub const fn key(self) -> &'static str {
+        match self {
+            TooltipMode::Pointer => "pointer",
+            TooltipMode::Framed => "framed",
+            TooltipMode::Off => "off",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<TooltipMode> {
+        [TooltipMode::Pointer, TooltipMode::Framed, TooltipMode::Off].into_iter().find(|mode| mode.key().eq_ignore_ascii_case(key.trim()))
+    }
+
     /// The help button's step: pointer, framed, off, and round again.
     pub fn next(self) -> TooltipMode {
         match self {

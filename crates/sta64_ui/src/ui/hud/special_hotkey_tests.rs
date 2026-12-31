@@ -192,8 +192,32 @@ fn a_specials_button_names_its_hotkey_label() {
         for (weapon, key) in [("hk_burst", Some("HK_KEY")), ("hk_bare", None)] {
             let f = feed(profile, &[&[(weapon, None, 2)]], &label);
             let tips: Vec<_> = palette_specials(&f).iter().map(|s| super::model::special_tip(&f, &super::model::Act::Special(s.key))).collect();
-            let expected = profile.is_armada2().then(|| StockTip::Special { hotkey: key.map(str::to_owned), requirements: Vec::new() });
+            let expected = profile.is_armada2().then(|| StockTip::Special { hotkey: key.map(str::to_owned), requirements: Vec::new(), cost: Vec::new() });
             assert_eq!(tips, [expected], "{profile:?} {weapon}");
+        }
+    }
+}
+
+/// A replacement weapon's button lists what the replacement needs, else what it costs, in Fleet Operations 4 and Roots.
+#[test]
+fn a_replacement_weapons_tooltip_lists_what_it_needs_there() {
+    use super::stock::tooltip_text::StockTip;
+    let replace = |w: &mut WeaponDef| {
+        let odf = sta_odf::resolve("hk_burst", &mut |_| Some(
+            "classLabel = \"replaceweapon\"\nrequiredDilithium = 12\nDilithiumCost = 5\nMetalCost = 30\nLatinumCost = -4\nrequiredCrew = 3\nCrewCost = 9\nrequiredOfficers = 2\n".to_owned(),
+        )).unwrap();
+        w.replace = sta_content::lifecycle::replace_def(&odf);
+        assert!(w.replace.is_some());
+    };
+    for profile in armada2() {
+        let f = feed(profile, &[&[("hk_burst", None, 2)]], &replace);
+        let key = palette_specials(&f)[0].key;
+        let Some(StockTip::Special { cost, .. }) = super::model::special_tip(&f, &super::model::Act::Special(key)) else { panic!("{profile:?}") };
+        let listed: Vec<_> = cost.iter().map(|c| (c.key.as_ref(), c.amount)).collect();
+        let expected = [("GUI_CP_DILITHIUM_RES", 12.0), ("GUI_CP_LATINUM_RES", -4.0), ("GUI_CP_METAL_RES", 30.0), ("GUI_CP_CREW_RES", 3.0), ("GUI_CP_OFFICER_RES", 2.0)];
+        match profile {
+            Profile::FleetOps4 | Profile::Fo4 => assert_eq!(listed, expected, "{profile:?}"),
+            _ => assert!(listed.is_empty(), "{profile:?}"),
         }
     }
 }
@@ -213,7 +237,7 @@ fn a_specials_tooltip_names_the_technology_it_lacks() {
             f.content = Some(Arc::new(db.tech_tree(TechTree::parse("t.tt", tree).0).build().unwrap()));
             let key = palette_specials(&f)[0].key;
             let tip = super::model::special_tip(&f, &super::model::Act::Special(key));
-            assert_eq!(tip, Some(StockTip::Special { hotkey: None, requirements: lacks }), "{profile:?}");
+            assert_eq!(tip, Some(StockTip::Special { hotkey: None, requirements: lacks, cost: Vec::new() }), "{profile:?}");
         }
     }
 }

@@ -3,8 +3,6 @@
 ## Follow-ups
 
 - [ ] Where the Roots build-time entry (tooltip mode 1) sits in the cost line and in what form (STA64: after the officers, amount then name, the name's first letter in the short form) was not measured; check on a Roots tooltip with the entry set to 1.
-- [ ] The verbose Roots tooltip's "listed when not zero" cost rule comes from the diff of the verbose routine and was not re-read on its own (the short routine was); re-read it statically.
-- [ ] Roots also switches the biomatter label of the build tooltip by a flag of the user's race; not implemented (STA64 always shows the plain label).
 - [ ] Armada I and Native keep STA64's own start-location kind reading (any case, trimmed); whether Armada I reads the kinds at all was not read.
 - [ ] Whether the Fleet Operations 3.x hook reads the build-tooltip config slot was not checked (stock and the Evolution and Roots hooks have no reader); the entry stays ignored there.
 - [ ] Review (#2522), low: the doc comment on `BUILDTIME_TOOLTIP_KEY` (`crates/sta_content/src/rules.rs`) says no other engine or hook reads the slot; the FO 3.x hook was not checked. Reword it with the next code change there.

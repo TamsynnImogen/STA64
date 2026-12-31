@@ -241,7 +241,7 @@ pub fn leading_number(text: &str) -> Option<(&str, usize)> {
 }
 
 /// The text between the first two `"` of `value`, if it has two.
-fn between_quotes(value: &str) -> Option<&str> {
+pub fn between_quotes(value: &str) -> Option<&str> {
     let open = value.find('"')? + 1;
     let close = value[open..].find('"')?;
     Some(&value[open..open + close])
