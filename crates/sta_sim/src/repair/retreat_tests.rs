@@ -391,8 +391,8 @@ fn a_captured_base_is_still_the_fallback_and_a_taken_spot_is_passed_over() {
     }
 }
 
-/// A cruiser of the computer seat with whole hull and shields and its yard, attacking and just hit; `shields_off`
-/// takes its generator down first.
+/// A cruiser of the computer seat with whole shields and its yard, attacking and just hit; `shields_off` takes its
+/// generator down first. Its hull is scratched, so that a yard takes it in whatever its shields say.
 fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, EntityId)) -> bool {
     let db = make_db(
         profile,
@@ -404,7 +404,9 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
     let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 4000), AHEAD).unwrap();
-    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(shields);
+    let unit = sim.unit_mut(ship).unwrap();
+    unit.shields.now[0] = Fixed::from_int(shields);
+    unit.hull[0] = unit.hull[1] - Fixed::from_int(10);
     order_attack(&mut sim, PlayerId(1), ship, enemy);
     shields_off(&mut sim, ship);
     sim.step(&[]);
