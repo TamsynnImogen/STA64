@@ -1439,7 +1439,7 @@ impl Sim {
                 let Some(u) = self.units.get(effect.target) else {
                     return false;
                 };
-                let cloak_only = db.profile().is_armada2() && db.unit(u.def)
+                let cloak_only = crate::specials::cloak_rules::UnderCloak::of(db.profile()).boosts_and_auras_run_on && db.unit(u.def)
                     .is_some_and(|def| self.specials.cloak_only_weapon_hold(db, u.id, def, &self.subsystems));
                 if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only && !super::super::weapon_hold::overrides(w) || u.hull[0] <= Fixed::ZERO {
                     return false;

@@ -54,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
+use self::cloak_rules::{EndsAnEngage, UnderCloak};
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Fnv, Table};
@@ -62,6 +63,7 @@ pub(crate) mod a1;
 mod a2;
 mod a1_support;
 pub(crate) mod automatic;
+pub(crate) mod cloak_rules;
 pub(crate) mod ordnance_effects;
 pub(crate) use ordnance_effects::{Landed, Landing};
 pub(crate) mod probe;
@@ -359,12 +361,12 @@ pub struct SpecialsRec {
 }
 
 impl Specials {
-    /// [`Self::weapons_destroyed`], and in the Armada II family also a weapons system a hit or a
-    /// script's damage destroyed that repair has not made whole yet (its latch): the engine brings
-    /// a destroyed system back only when whole (read from the executable, static).
+    /// [`Self::weapons_destroyed`], and where the game has it ([`UnderCloak::destroyed_weapons_wait_for_whole`])
+    /// also a weapons system a hit or a script's damage destroyed that repair has not made whole yet (its latch).
     fn weapons_out(db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
-        Self::weapons_destroyed(id, def, subsystems) || db.profile().is_armada2() && subsystems.get(id).is_some_and(|s| s.destroyed(index))
+        Self::weapons_destroyed(id, def, subsystems)
+            || UnderCloak::of(db.profile()).destroyed_weapons_wait_for_whole && subsystems.get(id).is_some_and(|s| s.destroyed(index))
     }
 
     /// The craft's weapons system is destroyed, absent (the class gives it no hit points in the
@@ -382,12 +384,10 @@ impl Specials {
         self.muted.get(id).is_some() && !Self::weapons_out(db, id, def, subsystems)
     }
 
-    /// A mine's target search skips the unit for its cloak. The Armada II family's mine skips a
-    /// craft that is engaging, cloaked or disengaging (its search tests every cloak state; read
-    /// from the executables, static, unchanged in the Fleet Operations engines and Roots); other
-    /// profiles skip only the full cloak.
+    /// A mine's target search skips the unit for its cloak ([`cloak_rules::mines_skip_a_changing_cloak`]).
     pub(crate) fn hidden_from_mines(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
-        unit.flags.contains(UnitFlags::CLOAKED) || db.profile().is_armada2() && self.cloak.get(unit.id).is_some()
+        unit.flags.contains(UnitFlags::CLOAKED)
+            || cloak_rules::mines_skip_a_changing_cloak(db.profile()) && self.cloak.get(unit.id).is_some()
     }
 
     /// The unit is fully cloaked by a Fleet Operations cloak (`cloakingdeviceimp`).
@@ -822,7 +822,7 @@ impl Specials {
             self.try_engage(id, u.flags, def, def.fleet)
         } else {
             match state {
-                Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
+                Some(CloakState::Engaging(_)) if on == Some(false) && EndsAnEngage::of(db.profile()).a_decloak_order => {
                     // The Fleet Operations hooks' decloak finishes the engage and decloaks at
                     // once, so the full disengage time runs (read from a hook DLL, static).
                     self.start_decloak(id, def);
@@ -947,17 +947,15 @@ impl Specials {
         Some(())
     }
 
-    /// Armada II family: point defence does not read the cloak's weapon hold. The Fleet
-    /// Operations ordnance defence (`ordnancedefenseweapon`, not a toggled weapon) keeps firing
-    /// from a full cloak (measured on Roots, for an ordinary cloaker and the fire-from-cloak
-    /// class; FO 3.x and FO 4 have the same hook class: hook, static, derived); a toggled point
-    /// defence is switched off when the engage starts and only a `cloakEnable` one may be switched
-    /// on again from a full cloak ([`crate::Sim::toggle_off_for_cloak`]; read from the executable,
-    /// static). INTERIM: the engage and disengage halves are not measured. Only the cloak's hold
-    /// is lifted: weapons that are destroyed, switched off (by a script) or on a derelict keep
-    /// point defence silent, as they do outside a cloak (not compared). Armada I keeps the hold.
+    /// Point defence fires through the cloak's weapon hold ([`UnderCloak::point_defence_ignores_the_hold`]). The
+    /// Fleet Operations ordnance defence (`ordnancedefenseweapon`, not a toggled weapon) keeps firing from a full
+    /// cloak; a toggled point defence is switched off when the engage starts
+    /// ([`crate::Sim::toggle_off_for_cloak`]) and asks a gate before it goes on again
+    /// ([`UnderCloak::point_defence_asks_the_gate`]). Only the cloak's hold is lifted: weapons that are destroyed,
+    /// switched off (by a script) or on a derelict keep point defence silent, as they do outside a cloak (not
+    /// compared).
     pub(crate) fn point_defence_under_cloak(&self, db: &ContentDb, unit: &crate::world::Entity, subsystems: &crate::combat::damage::Subsystems) -> bool {
-        db.profile().is_armada2()
+        UnderCloak::of(db.profile()).point_defence_ignores_the_hold
             && self.cloak.get(unit.id).is_some()
             && db.unit(unit.def).is_some_and(|def| self.cloak_only_weapon_hold(db, unit.id, def, subsystems))
     }
@@ -1161,7 +1159,7 @@ impl Specials {
                 continue;
             };
             // Weapons that come back on under the cloak (a repair, a script) are held anew.
-            if db.profile().is_armada2() && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
+            if UnderCloak::of(db.profile()).hold_is_renewed && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
                 if def.disable_weapons && units.get(id).is_some_and(|unit| !unit.flags.contains(UnitFlags::WEAPONS_OFF)) {
                     self.muted.insert(id, ());
                 } else if !def.disable_weapons && self.muted.remove(id).is_some() {
@@ -1222,7 +1220,7 @@ impl Specials {
                     && units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| fires_from_full_cloak(db, def));
             // The hold lifts without clearing a weapons system that is destroyed or derelict: in
             // every game such a craft does not fire, whatever its cloak.
-            let damaged = !(db.profile() == sta_content::Profile::Sta1Classic && db.rules().legacy_a1_cloaked_specials())
+            let damaged = !cloak_rules::the_hold_lifts_over_dead_weapons(db)
                 && units.get(id).and_then(|unit| db.unit(unit.def))
                     .is_some_and(|def| Self::weapons_out(db, id, def, subsystems));
             set_flag(units, id, UnitFlags::WEAPONS_OFF, damaged || on && !enhanced);
@@ -1282,17 +1280,14 @@ impl Specials {
         self.drop_cloaks(units, db, events, drop);
     }
 
-    /// SIM-75: craft in a nebula with `disableCloak` lose their cloak. Stock Armada II calls the
-    /// plain decloak every pass, which acts only on a full cloak: an engaging craft finishes its
-    /// engage and is decloaked on the next pass after it becomes fully cloaked. The Fleet
-    /// Operations hooks' decloak takes an engaging cloak straight into a full disengage (read from
-    /// the executables and the hook DLLs, static). Armada I's nebula call is not traced: it keeps
-    /// STA64's earlier rule, an engage or a cloak stopped at once (INTERIM, Armada I paused).
+    /// SIM-75: craft in a nebula with `disableCloak` lose their cloak. Where the nebula does not end an engage
+    /// ([`EndsAnEngage::a_nebula`]), an engaging craft finishes it and is decloaked on the next pass after it becomes
+    /// fully cloaked.
     pub(crate) fn force_decloak(&mut self, units: &mut Entities, db: &ContentDb, events: &mut Vec<SimEvent>, mut ids: Vec<EntityId>) {
         if self.cloak.is_empty() || ids.is_empty() {
             return;
         }
-        if db.profile().is_armada2() && !decloak_aborts_engage(db.profile()) {
+        if !EndsAnEngage::of(db.profile()).a_nebula {
             ids.retain(|&id| self.cloak.get(id) == Some(&CloakState::Cloaked));
         }
         self.drop_cloaks(units, db, events, ids);
@@ -1322,8 +1317,8 @@ impl Specials {
 }
 
 impl crate::Sim {
-    /// Roots (`Fo4`): a unit with a stock cloaking device whose `stepSize` reads zero engages its
-    /// cloak as it comes into being, as a normal engage (cost and `effectTimer` apply). Rule (read
+    /// Where the game has it ([`cloak_rules::a_stepless_cloak_engages_at_once`]), a unit with a cloaking device whose
+    /// `stepSize` reads zero engages its cloak as it comes into being, as a normal engage (cost and `effectTimer` apply). Rule (read
     /// from the Roots executable, static): the object constructor every spawn goes through (yard
     /// builds, map objects, script spawns, starting units) ends by triggering the cloak when the
     /// device's `stepSize` raw bits are zero; an absent key is the default 0.1, so no. A saved
@@ -1338,7 +1333,7 @@ impl crate::Sim {
     /// own rules (read from the Roots executable and hook, static).
     pub(crate) fn cloak_spawned_unit(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
-        if db.profile() != sta_content::Profile::Fo4 {
+        if !cloak_rules::a_stepless_cloak_engages_at_once(db.profile()) {
             return;
         }
         let Some(unit) = self.units.get(id) else { return };
@@ -1423,11 +1418,11 @@ impl crate::Sim {
 
     /// The stock devices' engage switches off every toggled-on weapon of the craft except the
     /// cloak: a toggled point defence, a reflect weapon, switched-on auras and boosts, sustained beams
-    /// (Armada II family; read from the executable, static). The Fleet Operations cloak does so only with
+    /// ([`UnderCloak::engage_switches_off`]). The Fleet Operations cloak does so only with
     /// `disableWeapons` on (read from the hook DLLs, static). An immediate cloak runs no engage
     /// and switches nothing off. Acts on the engages said since event `from`.
     pub(crate) fn toggle_off_for_cloak(&mut self, db: &ContentDb, from: usize) {
-        if !db.profile().is_armada2() {
+        if !UnderCloak::of(db.profile()).engage_switches_off {
             return;
         }
         let engaged: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e {
@@ -1524,17 +1519,9 @@ impl crate::Sim {
     }
 }
 
-/// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
-/// executable, static): its fully-cloaked test reads false for a unit of this class in regular
-/// and artillery fire, in the attack order and where an area weapon asks `hitCloaked`.
-pub(crate) const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
-
-/// Roots (`Fo4`): a unit whose `avoidanceClass` is [`ROOTS_FIRE_FROM_CLOAK_CLASS`] fires its regular
-/// weapons from a full cloak and stays cloaked. The special weapons keep their own cloak gate
-/// (`cloakEnable`), which Roots leaves as stock. The other profiles read `avoidanceClass` for
-/// obstacle avoidance only (read from the executables, static).
+/// The unit fires its regular weapons from a full cloak and stays cloaked ([`cloak_rules::fire_from_cloak_class`]).
 pub(crate) fn fires_from_full_cloak(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    db.profile() == sta_content::Profile::Fo4 && def.stats.avoidance_class == Some(ROOTS_FIRE_FROM_CLOAK_CLASS)
+    cloak_rules::is_of_class(def, cloak_rules::fire_from_cloak_class(db.profile()))
 }
 
 /// Whether a special weapon may be fired or switched on through its own cloak's weapon hold.
@@ -1552,13 +1539,6 @@ pub(crate) fn passes_cloak_hold(db: &ContentDb, weapon: &WeaponDef) -> bool {
 /// hook DLLs, static).
 pub(crate) fn cloak_lets_special(flags: UnitFlags, weapon: &WeaponDef, open: impl FnOnce() -> bool) -> bool {
     !flags.contains(UnitFlags::CLOAKED) || weapon.base.cloak_enable == Some(true) || open()
-}
-
-/// Whether a decloak order finishes an engaging cloak and starts a full disengage. The Fleet
-/// Operations hooks replace the engine's decloak with one that does, for every device; Armada I
-/// and II decloak only a fully cloaked craft (read from the executable and hook DLLs, static).
-fn decloak_aborts_engage(profile: sta_content::Profile) -> bool {
-    profile.has_fo_hook()
 }
 
 fn set_flag(units: &mut Entities, id: EntityId, f: UnitFlags, on: bool) {
