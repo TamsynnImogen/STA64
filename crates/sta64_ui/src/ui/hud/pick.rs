@@ -527,13 +527,9 @@ pub(super) fn target_order(
         TargetMode::Colonize => {
             let planet = target?;
             if !colonizable_by(feed, planet) { return None; }
+            let db = feed.content.as_deref()?;
             let mut ships = commands::colony_ships(feed, &ids);
-            let target = feed.view.unit(planet)?;
-            if target.owner != sta_sim::world::NEUTRAL && target.owner != feed.player {
-                let db = feed.content.as_deref()?;
-                ships.retain(|&ship| feed.view.unit(ship).and_then(|u| db.unit(u.def))
-                    .is_some_and(|def| sta_sim::colony::can_cleanse(db, def)));
-            }
+            ships.retain(|&ship| sta_sim::context::may_colonize(db, &feed.view, ship, planet));
             if ships.is_empty() { return None; }
             // Only the colony ships take part, as with Mine.
             ids = ships.clone();
@@ -748,15 +744,14 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live
-/// colonizable Producer planet with no colonizer yet. Ship eligibility for
-/// colonizing a foreign planet is checked separately.
+/// colonizable Producer planet. Which ship may take it, by the planet's owner and
+/// colonizer and the ship's own state, is `sta_sim::context::may_colonize`.
 /// Evidence: the sim's gate (SIM-30), unchanged and shared with the HUD; read from the sim's stated rule.
 fn colonizable_by(feed: &HudFeed, planet: EntityId) -> bool {
     let (Some(db), Some(p)) = (feed.content.as_deref(), feed.view.unit(planet)) else { return false };
     !p.flags.contains(UnitFlags::DYING)
         && p.hull[0] > sta_sim::Fixed::ZERO
         && db.unit(p.def).is_some_and(|d| sta_sim::colony::is_colonizable_planet(db, d))
-        && !feed.view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
 }
 
 pub(super) fn enemy_target(feed: &HudFeed, owner: sta_sim::PlayerId) -> bool {

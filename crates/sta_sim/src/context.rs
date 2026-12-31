@@ -80,21 +80,33 @@ fn is_colonist(db: &ContentDb, d: &sta_content::UnitDef) -> bool {
     d.movement.max_speed > Fixed::ZERO && crate::colony::is_colony_ship(db, d)
 }
 
-/// The sim's `Order::Colonize` gate on the planet, read from the view: alive, colonizable, no colonizer yet.
+/// The sim's `Order::Colonize` gate on the planet, read from the view: alive and colonizable.
 fn colonizable_planet(db: &ContentDb, view: &WorldView, planet: EntityId) -> bool {
     view.unit(planet).is_some_and(|p| {
         !p.flags.contains(UnitFlags::DYING)
             && p.hull[0] > Fixed::ZERO
             && db.unit(p.def).is_some_and(|d| crate::colony::is_colonizable_planet(db, d))
-            && !view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
     })
 }
 
-/// A colony ship may take the planet: unowned, its own, or (a ship that can cleanse) a foreign one.
-fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet_owner: PlayerId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def).map(|d| (u.owner, d))).is_some_and(|(owner, d)| {
-        is_colonist(db, d) && (planet_owner == crate::world::NEUTRAL || planet_owner == owner || crate::colony::can_cleanse(db, d))
+/// The sim's `Order::Colonize` gate on the ship: the planet is unowned, its own or (a beam ship) a foreign one, no
+/// colonizer there bars it, and a beam ship is crewed and charged ([`crate::colony::beam_ship_ready`]).
+pub fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet: EntityId) -> bool {
+    let (Some(u), Some(p)) = (view.unit(id), view.unit(planet)) else { return false };
+    db.unit(u.def).is_some_and(|d| {
+        let beams = crate::colony::can_cleanse(db, d);
+        let colonizer = view.colonies.iter().find(|c| c.id == planet).and_then(|c| c.colonizer);
+        is_colonist(db, d)
+            && (p.owner == crate::world::NEUTRAL || p.owner == u.owner || beams)
+            && colonizer.is_none_or(|c| view.unit(c).is_some_and(|c| !crate::colony::colonizer_bars(beams, u.owner, c.owner)))
+            && (!beams || crate::colony::beam_ship_ready(db, unit_race(view, id).unwrap_or(&d.race), u.crew, u.energy))
     })
+}
+
+/// The race a captured or scripted unit changed to.
+fn unit_race(view: &WorldView, id: EntityId) -> Option<&str> {
+    let races = &view.attrs.races;
+    races.binary_search_by_key(&id, |row| row.0).ok().map(|i| races[i].1.as_str())
 }
 
 /// A freighter whose `weaponIndexForShips` names a weapon mines an enemy craft or station by
@@ -112,8 +124,7 @@ pub fn mines_ships(db: &ContentDb, view: &WorldView, id: EntityId, target: Entit
 /// Whether the unit's race may trade: its current race, not its class's, as the sim's trade rules
 /// ask it (read from the executable, static). A captured or scripted unit may have changed race.
 pub fn may_trade(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    let races = &view.attrs.races;
-    let current = races.binary_search_by_key(&id, |row| row.0).ok().map(|i| races[i].1.as_str());
+    let current = unit_race(view, id);
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| db.can_trade(current.unwrap_or(&d.race)))
 }
 
@@ -373,7 +384,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             if resource.is_some() && can_mine(db, view, id, resource)
                 || resource.is_none() && (mines_ships(db, view, id, target) || drops_off_at(db, view, id, target)) {
                 Some(Vote::Mine)
-            } else if colonizable && may_colonize(db, view, id, t.owner) {
+            } else if colonizable && may_colonize(db, view, id, target) {
                 Some(Vote::Colonize)
             } else if enemy && id != target && is_armed(db, view, id) {
                 Some(Vote::Attack)

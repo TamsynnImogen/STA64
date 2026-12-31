@@ -9,7 +9,8 @@
 //! `colony` whose first weapon's ordnance is a `ColonizerPod`) of the issuer,
 //! or of anyone for a script (which needs the ship's special-forces flag) or
 //! the bench; the target is a live Producer planet with `isColonizable`, with
-//! no colonizer yet, unowned or owned by the ship's owner. The ship colonizes
+//! no colonizer yet, unowned or owned by the ship's owner. A derelict takes no
+//! such order, and one that becomes a derelict stops colonizing. The ship colonizes
 //! `cfgPOP_SPARSE` colonists per order (not the ODF `colonists`). There is no
 //! maximum order distance: out of range the ship travels until its centre
 //! distance is at most `orbitRange + 2 x planet radius + ship radius - 15`
@@ -34,7 +35,9 @@
 //! differs (the shared guarded transfer, so crew capacity follows) and the ship
 //! descends before it leaves the world. Its crew joins the planet's garrison
 //! when the descent begins. See `beam` for stock Armada II's cleansing and
-//! colonizing beams.
+//! colonizing beams. A pod without `ignoreShield` that reaches a planet whose
+//! shields are up ends on them: its colonists are lost (read from the executable,
+//! static). A landing ship takes no order at all.
 //!
 //! **Interrupts.** Stop while colonizing: population becomes
 //! `max(population at order start, population - colonists launched)` and the
@@ -67,7 +70,7 @@ use crate::Sim;
 
 mod beam;
 mod pod;
-pub use beam::can_cleanse;
+pub use beam::{beam_ship_ready, can_cleanse};
 pub(crate) use beam::BeamTransfersRec;
 pub(crate) use pod::Flights;
 
@@ -115,6 +118,8 @@ pub(crate) struct Pod {
     /// Ticks between pods.
     pub delay: Tick,
     pub speed: Fixed,
+    /// `ignoreShield`: a planet's raised shields do not stop it.
+    pub ignores_shield: bool,
 }
 
 /// A pod ship's numbers: class `colony` whose first weapon's ordnance is a
@@ -128,7 +133,7 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     // The Armada II family's pods fly at the weapon's shot speed; the Fleet Operations engines run the
     // stock colonize routines unchanged (read from the executables, static).
     let speed = if db.profile().is_armada2() { w.shot_speed } else { Fixed::ZERO };
-    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
+    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed, ignores_shield: w.base.ignore_shield == Some(true) })
 }
 
 /// Whether a script's crew write reaches a planet that has no crew yet (`SetCrew`).
@@ -166,6 +171,12 @@ pub fn is_pod_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// Whether a unit supports `Order::Colonize` in its profile.
 pub fn is_colony_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     is_pod_ship(db, def) || beam::gear(db, def).is_some()
+}
+
+/// Whether the ship colonizing a planet now keeps another ship of `owner` from it. Pods: any colonizer does. A
+/// colony beam: only another player's; ships of one player beam down side by side (read from the executable, static).
+pub fn colonizer_bars(beams: bool, owner: PlayerId, colonizer_owner: PlayerId) -> bool {
+    !beams || colonizer_owner != owner
 }
 
 /// Whether a planet definition can be colonized at all: a Producer planet with
@@ -312,6 +323,20 @@ impl Colonies {
         self.ships.contains_key(&ship)
     }
 
+    /// Whether `ship` is descending to the planet it settled.
+    pub(crate) fn is_landing(&self, ship: EntityId) -> bool {
+        self.flights.is_landing(ship)
+    }
+
+    pub(crate) fn any_landing(&self) -> bool {
+        self.flights.any_landing()
+    }
+
+    /// The colonizer pods in flight, for their model (`AppearanceView::colony_pods`).
+    pub(crate) fn pod_rows(&self, db: &ContentDb, units: &crate::world::Entities) -> Vec<crate::appearance::ColonyPodRow> {
+        self.flights.pod_rows(db, units)
+    }
+
     /// Each landing colony ship's drawn scale, in entity order (`AppearanceView::landing_scales`).
     pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
         self.flights.landing_scales()
@@ -373,8 +398,14 @@ impl Colonies {
         self.beams.remove(&ship);
         let Some(p) = self.ships.remove(&ship) else { return };
         let pending = if keep_row { Fixed::ZERO } else { self.flights.remove_pods(ship) };
-        let Some(row) = self.planets.get_mut(&p.planet).filter(|r| r.colonizer == Some(ship)) else { return };
-        row.colonizer = None;
+        if !p.active {
+            return;
+        }
+        let Some(row) = self.planets.get_mut(&p.planet) else { return };
+        // Beam ships of one player share a planet: the row names one of them.
+        if row.colonizer == Some(ship) {
+            row.colonizer = None;
+        }
         let landed = p.colonists_at_start - p.colonists_left - pending;
         if cancel {
             row.population = cancelled_population(p.population_at_start, row.population, landed);
@@ -386,8 +417,13 @@ impl Colonies {
         // later killed by damage are not "nobody landed": the row stays, and a
         // completed order never removes it.
         let nobody_landed = cancel || landed <= Fixed::ZERO;
-        if p.made_row && !keep_row && nobody_landed && self.planets.get(&p.planet).is_some_and(|r| r.population <= Fixed::ZERO && r.colonizer.is_none()) {
-            self.planets.remove(&p.planet);
+        if p.made_row && !keep_row {
+            // Another ship still at work there answers for the row from now on.
+            if let Some(other) = self.ships.values_mut().find(|o| o.active && o.planet == p.planet) {
+                other.made_row = true;
+            } else if nobody_landed && self.planets.get(&p.planet).is_some_and(|r| r.population <= Fixed::ZERO) {
+                self.planets.remove(&p.planet);
+            }
         }
     }
 
@@ -432,11 +468,12 @@ impl Colonies {
     }
 
     /// A hit's hull damage reached the planet: `0.1 x damage` people are lost
-    /// (read from the executable, static), never below zero.
-    pub(crate) fn lose_population(&mut self, planet: EntityId, damage: Fixed) {
-        if let Some(row) = self.planets.get_mut(&planet) {
-            row.population = (row.population - HIT_PEOPLE_FRACTION * damage).max(Fixed::ZERO);
-        }
+    /// (read from the executable, static), never below zero. Returns the people lost.
+    pub(crate) fn lose_population(&mut self, planet: EntityId, damage: Fixed) -> Fixed {
+        let Some(row) = self.planets.get_mut(&planet) else { return Fixed::ZERO };
+        let before = row.population;
+        row.population = (before - HIT_PEOPLE_FRACTION * damage).max(Fixed::ZERO);
+        (before - row.population).max(Fixed::ZERO)
     }
 
     pub(crate) fn to_rec(&self) -> ColoniesRec {
@@ -455,6 +492,7 @@ impl Colonies {
 
     /// Rebuild from a snapshot record: ascending ids, entities that exist, planets
     /// that are Producer planets (the only ones the sim gives a row), and a colonizer link that agrees with its ship's order.
+    /// An active ship's planet has a row, which may name another ship of its owner (beam ships work side by side).
     pub(crate) fn from_rec(rec: ColoniesRec, exists: impl Fn(EntityId) -> bool, producer: impl Fn(EntityId) -> bool) -> Option<Colonies> {
         if rec.version != 1
             || !rec.planets.windows(2).all(|w| w[0].0 < w[1].0)
@@ -497,7 +535,7 @@ impl Colonies {
         let ok = planets.keys().all(|&id| exists(id) && producer(id))
             && planets.iter().all(|(&id, r)| r.colonizer.is_none_or(|s| linked(s, id)))
             && ships.iter().all(|(&id, p)| {
-                exists(id) && exists(p.planet) && producer(p.planet) && (!p.active || planets.get(&p.planet).is_some_and(|r| r.colonizer == Some(id)))
+                exists(id) && exists(p.planet) && producer(p.planet) && (!p.active || planets.contains_key(&p.planet))
             });
         ok.then_some(Colonies { planets, ships, ..Colonies::default() })
     }
@@ -553,6 +591,21 @@ impl Sim {
         }
     }
 
+    /// A planet's maximum crew follows its population's band: every write of the population sets it again and cuts
+    /// the crew to it (Armada II family, read from the executable, static). A planet without crew stays without.
+    fn fit_planet_garrison(&mut self, planet: EntityId, rules: &PopulationRules) {
+        let Some(people) = self.colonies.row(planet).map(|row| row.population) else { return };
+        if let Some(planet) = self.units.get_mut(planet) && let Some([now, _]) = planet.crew {
+            let max = pod::garrison_limit(people, rules);
+            planet.crew = Some([now.min(max), max]);
+        }
+    }
+
+    /// Whether a unit is a derelict: it takes no Colonize order and does not go on colonizing.
+    fn is_derelict(&self, id: EntityId) -> bool {
+        self.subsystems.get(id).is_some_and(|row| row.derelict)
+    }
+
     pub(crate) fn beam_colony_orders<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = EntityId> + 'a {
         self.colonies.ships.keys().copied().filter(move |&id| {
             self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| can_cleanse(db, def))
@@ -584,22 +637,25 @@ impl Sim {
         if !db.unit(pl.def).is_some_and(|d| is_colonizable_planet(&db, d)) {
             return false;
         }
-        if self.colonies.row(planet).is_some_and(|r| r.colonizer.is_some()) {
-            return false;
-        }
+        let colonizer = self.colonies.row(planet).and_then(|r| r.colonizer).and_then(|c| self.units.get(c)).map(|c| c.owner);
         let (planet_owner, pop0) = (pl.owner, self.colonies.row(planet).map_or(Fixed::ZERO, |r| r.population));
         let mut ids: Vec<EntityId> = ships
             .iter()
             .copied()
             .filter(|&id| {
-                !self.production.is_welding(id) && !self.colonies.flights.is_landing(id)
+                !self.production.is_welding(id) && !self.colonies.flights.is_landing(id) && !self.is_derelict(id)
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         u.orderable()
                             && (!player.is_player() || u.owner == player)
                             // A mission's Colonize needs the special-forces flag (read from the executable, static).
                             && (player != PlayerId::SCRIPT || self.switches.get(id).special_forces)
-                            && db.unit(u.def).is_some_and(|d| is_colony_ship(&db, d)
-                                && (planet_owner == NEUTRAL || planet_owner == u.owner || can_cleanse(&db, d)))
+                            && db.unit(u.def).is_some_and(|d| {
+                                let beams = can_cleanse(&db, d);
+                                is_colony_ship(&db, d)
+                                    && (planet_owner == NEUTRAL || planet_owner == u.owner || beams)
+                                    && colonizer.is_none_or(|other| !colonizer_bars(beams, u.owner, other))
+                                    && (!beams || self.beam_colony_ready(&db, u, d))
+                            })
                     })
             })
             .collect();
@@ -671,6 +727,9 @@ impl Sim {
         let limit = Fixed::from_int(SCRIPT_LIMIT);
         let people = people.max(-limit).min(limit);
         self.colonies.planets.entry(id).or_insert(PlanetRow { population: Fixed::ZERO, colonizer: None }).population = people;
+        if let Some(rules) = db.rules().population() {
+            self.fit_planet_garrison(id, rules);
+        }
         true
     }
 
@@ -702,6 +761,11 @@ impl Sim {
         let ids: Vec<EntityId> = self.colonies.ships.keys().copied().collect();
         for id in ids {
             let Some(proc) = self.colonies.ships.get(&id).copied() else { continue };
+            if self.is_derelict(id) {
+                self.colonies.end_process(id, false);
+                self.set_target(id, None);
+                continue;
+            }
             if let Some(gear) = self.units.get(id).and_then(|ship| db.unit(ship.def)).and_then(|def| beam::gear(db, def)) {
                 self.step_colony_beam(id, proc, db, rules, gear);
                 continue;
@@ -803,6 +867,7 @@ impl Sim {
             let Some(pdef) = db.unit(pl.def) else { continue };
             let (cap, civ, owner) = (rules.cap(pdef.planet_max_population), pdef.planet_civilian_population_modifier, pl.owner);
             let Some(pop) = self.colonies.row(id).map(|r| r.population) else { continue };
+            let was_owned = owner.is_player();
             // Max crew 0 neutralizes an owned planet on the next tick; population is kept.
             let owner = if owner.is_player() && pop <= Fixed::ZERO && self.hand_planet(id, NEUTRAL) { NEUTRAL } else { owner };
             let step = if owner.is_player() && pop >= rules.cap(1) {
@@ -812,6 +877,10 @@ impl Sim {
             };
             if let Some(r) = self.colonies.planets.get_mut(&id) {
                 r.population = (pop + step).max(Fixed::ZERO).min(cap);
+                // A planet nobody owns or settles has no population write in the original.
+                if was_owned || r.colonizer.is_some() {
+                    self.fit_planet_garrison(id, rules);
+                }
             }
         }
     }

@@ -213,6 +213,9 @@ pub enum SimEvent {
     /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
     /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
     SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
+    /// Right after a [`SimEvent::Hit`] on a planet with a population that reached its surface: the people it cost. The
+    /// hit itself reports no hull. Not hashed. Appended to preserve every existing postcard event tag.
+    PeopleLost { planet: EntityId, by: EntityId, people: Fixed },
 }
 
 impl SimEvent {

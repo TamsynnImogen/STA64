@@ -56,6 +56,25 @@ impl Flights {
         self.landings.remove(&id);
     }
 
+    pub(super) fn any_landing(&self) -> bool {
+        !self.landings.is_empty()
+    }
+
+    /// Every pod in flight, by ship, then oldest first ([`crate::appearance::ColonyPodRow`]).
+    pub(super) fn pod_rows(&self, db: &ContentDb, units: &Entities) -> Vec<crate::appearance::ColonyPodRow> {
+        self.pods.iter().filter_map(|(&ship, pods)| {
+            let def = db.unit(units.get(ship)?.def)?;
+            Some((ship, pods, pod_of(db, def)?, def.hardpoints.first()?.weapon.key))
+        }).flat_map(|(ship, pods, pod, weapon)| pods.iter().filter_map(move |flight| {
+            let planet = units.get(flight.planet)?;
+            let surface = distance(flight.pos, planet.pos) - db.unit(planet.def)?.class_radius();
+            Some(crate::appearance::ColonyPodRow {
+                ship, weapon, owner: flight.owner, at: flight.pos, toward: planet.pos, speed: pod.speed,
+                scale: slow_fraction(surface, pod.orbit_range),
+            })
+        })).collect()
+    }
+
     pub(super) fn is_landing(&self, id: EntityId) -> bool {
         self.landings.contains_key(&id)
     }
@@ -162,7 +181,9 @@ impl Sim {
                 let surface = d - def.class_radius();
                 let step = (pod.speed / tick_rate) * slow_fraction(surface, pod.orbit_range);
                 if surface <= step {
-                    if planet.owner == NEUTRAL || planet.owner == flight.owner {
+                    // The shields take the pod with everyone aboard (read from the executable, static).
+                    let stopped = !pod.ignores_shield && planet.shields.max > Fixed::ZERO && planet.shields.now[0] > Fixed::ZERO;
+                    if !stopped && (planet.owner == NEUTRAL || planet.owner == flight.owner) {
                         let row = self.colonies.planets.entry(flight.planet).or_insert(PlanetRow { population: Fixed::ZERO, colonizer: None });
                         row.population = (row.population + flight.payload).max(Fixed::ZERO).min(rules.cap(def.planet_max_population));
                     }
