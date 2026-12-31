@@ -37,6 +37,8 @@ pub enum MSlot {
     ConnNotice,
     HostBtn,
     JoinBtn,
+    /// Instant Action, where the game's shell offers it on this screen.
+    InstantBtn,
     Back,
     // Host form.
     HostPassLabel,
@@ -142,6 +144,8 @@ pub fn region(slot: MSlot) -> Region {
         MSlot::ConnNotice => a(150.0, 272.0, 500.0, 70.0),
         MSlot::HostBtn => a(250.0, 360.0, 300.0, 44.0),
         MSlot::JoinBtn => a(250.0, 412.0, 300.0, 44.0),
+        // The lowest of the big buttons, as on the original's connection screen.
+        MSlot::InstantBtn => a(250.0, 464.0, 300.0, 44.0),
         // The executable puts Previous Menu towards the bottom left of the
         // connection screen. A little extra bottom spacing fits the relay forms.
         MSlot::Back => a(75.0, 550.0, 190.0, 34.0),
