@@ -306,12 +306,9 @@ impl Sim {
             let bits = (i128::from(LOT.to_bits()) << 32) / i128::from(rate.to_bits());
             let Ok(bits) = i64::try_from(bits) else { continue };
             let cost = Fixed::from_bits(bits);
-            let (from, to) = (from.stock_slot().expect("stock resource") as usize, to.stock_slot().expect("stock resource") as usize);
-            let Ok(at) = self.economy.stock.binary_search_by_key(&unit.owner, |row| row.0) else { continue };
-            let stock = &mut self.economy.stock[at].1;
-            if stock[from] >= cost {
-                stock[from] = stock[from] - cost;
-                stock[to] = sum(stock[to], LOT);
+            let (from, to) = (from.stock_slot().expect("stock resource"), to.stock_slot().expect("stock resource"));
+            if self.economy.spend(unit.owner, from, cost) {
+                self.economy.credit_stock(Some(db), unit.owner, to, LOT);
                 accepted = true;
             }
         }
@@ -351,6 +348,7 @@ impl Sim {
             };
             // One click trades one lot, even when several stations were selected.
             return self.economy.exchange(
+                &db,
                 station.owner,
                 resource,
                 matches!(action, TradeAction::Buy(_)),
@@ -471,7 +469,7 @@ impl Sim {
 }
 
 impl Economy {
-    fn exchange(&mut self, player: PlayerId, resource: TradeResource, buy: bool) -> bool {
+    fn exchange(&mut self, db: &ContentDb, player: PlayerId, resource: TradeResource, buy: bool) -> bool {
         let slot = match resource {
             TradeResource::Dilithium => 0,
             TradeResource::Metal => 2,
@@ -485,14 +483,13 @@ impl Economy {
         if !self.spend(player, debit, price) {
             return false;
         }
-        self.credit(player, credit, amount);
+        self.credit(db, player, credit, amount);
         true
     }
 
-    fn credit(&mut self, player: PlayerId, stock: u8, amount: Fixed) {
+    fn credit(&mut self, db: &ContentDb, player: PlayerId, stock: u8, amount: Fixed) {
         if amount > Fixed::ZERO {
-            let slot = &mut self.slot(player)[usize::from(stock)];
-            *slot = sum(*slot, amount);
+            self.credit_stock(Some(db), player, stock, amount);
         }
     }
 
@@ -509,9 +506,9 @@ impl Economy {
         taken
     }
 
-    fn unload_resource(&mut self, player: PlayerId, resource: TradeResource, amount: Fixed) {
+    fn unload_resource(&mut self, db: &ContentDb, player: PlayerId, resource: TradeResource, amount: Fixed) {
         if let Some(stock) = resource.stock_slot() {
-            self.credit(player, stock, amount);
+            self.credit(db, player, stock, amount);
         } else {
             let crew = sum(self.crew_of(player).unwrap_or_default(), amount);
             self.set_personnel(player, Some(crew), self.officer_base(player));
@@ -520,6 +517,7 @@ impl Economy {
 
     fn pay_goods(
         &mut self,
+        db: &ContentDb,
         ship: &Entity,
         station: &Entity,
         units: &Entities,
@@ -556,9 +554,9 @@ impl Economy {
         let profit = product(profit, value);
         let commission = product(profit, share).min(profit);
         if ship.owner.is_player() {
-            self.credit(ship.owner, LATINUM, profit - commission);
+            self.credit(db, ship.owner, LATINUM, profit - commission);
         }
-        self.credit(station.owner, LATINUM, commission);
+        self.credit(db, station.owner, LATINUM, commission);
     }
 
     pub(super) fn suspend_trade(&mut self, id: EntityId) {
@@ -871,10 +869,10 @@ impl Economy {
                     hold.amount = hold.amount - amount;
                     match hold.cargo {
                         Cargo::Goods { .. } if hold.amount == Fixed::ZERO => {
-                            self.pay_goods(ship, station, units, hold.cargo, def.profit_share);
+                            self.pay_goods(db, ship, station, units, hold.cargo, def.profit_share);
                         }
                         Cargo::Resource(resource) => {
-                            self.unload_resource(owner, resource, amount);
+                            self.unload_resource(db, owner, resource, amount);
                             if resource == TradeResource::Latinum {
                                 self.register_latinum_trade(ship_owner, owner, amount);
                             } else {

@@ -61,7 +61,7 @@ use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
-use crate::command::BuildQueueId;
+use crate::command::{BuildQueueId, TeamOp};
 use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
@@ -358,7 +358,7 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     let charge = BuildCrewRules::of(db.profile()).charge;
     let crew = charge.of_build(d);
     match charge {
-        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg())),
+        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg()), TeamOp::CrewAddA2),
         CrewCharge::OfficerQuartersOnly => {
             let paid = eco.withdraw_crew(p, crew);
             debug_assert_eq!(paid, crew);
@@ -404,30 +404,28 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
     }
     let rules = BuildCrewRules::of(db.profile());
     let crew = rules.charge.of_build(d);
-    if rules.refund_stops_at_capacity {
-        add_build_crew(eco, db, units, p, crew);
-    } else {
-        officer_upgrades::credit_crew(eco, p, crew);
+    match rules.refund.op() {
+        Some(op) => add_build_crew(eco, db, units, p, crew, op),
+        None => officer_upgrades::credit_crew(eco, p, crew),
     }
 }
 
-/// The Armada II family's team crew add for a build's `crewCost`: the start takes it, a cancel
-/// gives it back (read from the executables and hooks, static). The add clamps to the team's crew
-/// capacity, drops a positive add while the crew is above it, and has no floor (see
+/// The game's own team crew add (`op`) for a build's crew: the start of an Armada II family build takes it, a cancel
+/// gives it back in both games (read from the executables and hooks, static). The add clamps to the team's crew
+/// capacity and has no floor; the Armada II family drops a positive add while the crew is above the capacity (see
 /// [`crate::team_pool::crew_pool_after`]). Content without crew rules has no capacity to clamp to.
-fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed) {
+fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed, op: TeamOp) {
     if x != Fixed::ZERO {
         let capacity = eco.crew_capacity(units, db, p);
-        apply_build_crew(eco, p, x, capacity);
+        apply_build_crew(eco, p, x, capacity, op);
     }
 }
 
 /// [`add_build_crew`] with the capacity worked out beforehand.
-fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>) {
+fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>, op: TeamOp) {
     let Some(pool) = eco.crew_of(p) else { return };
     let to = match capacity {
-        Some(capacity) => crate::team_pool::crew_pool_after(crate::command::TeamOp::CrewAddA2, pool, x, capacity)
-            .expect("a crew op"),
+        Some(capacity) => crate::team_pool::crew_pool_after(op, pool, x, capacity).expect("a crew op"),
         None => Fixed::from_bits(pool.to_bits().saturating_add(x.to_bits())),
     };
     let limit = eco.officer_base(p);

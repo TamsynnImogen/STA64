@@ -1171,7 +1171,7 @@ impl Sim {
                 *until = until.saturating_add(1);
             }
         };
-        self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
+        self.weapons.waits().chain(self.specials.weapon_waits()).chain(self.economy.beam_waits()).for_each(put_off);
     }
 
     /// [`Specials::skipped_updates`] of this tick.

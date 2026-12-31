@@ -1231,11 +1231,8 @@ impl Races {
                 StartingResources::Unlimited => {
                     let caps = db.rules().team_caps();
                     let mut stock = r.lots_stock;
-                    for (slot, cap) in [
-                        (crate::resources::DILITHIUM, caps.dilithium), (crate::resources::LATINUM, caps.latinum),
-                        (crate::resources::METAL, caps.metal), (crate::resources::BIOMATTER, caps.biomatter),
-                    ] {
-                        stock[slot] = cap.unwrap_or(stock[slot]);
+                    for (slot, amount) in stock.iter_mut().enumerate() {
+                        *amount = caps.of_slot(slot).unwrap_or(*amount);
                     }
                     (stock, db.rules().crew().and_then(|c| c.max_crew).or(r.lots_crew))
                 }

@@ -514,7 +514,7 @@ impl Sim {
         }) else { return };
         if let Some(cost) = db.unit(u.def).and_then(|d| d.destroyed_cost) {
             let owner = u.owner;
-            self.economy.charge_destroyed(owner, &cost);
+            self.economy.charge_destroyed(Some(&db), owner, &cost);
         }
     }
 

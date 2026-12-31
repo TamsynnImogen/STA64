@@ -148,10 +148,10 @@ fn a_rig_deploy_needs_and_takes_the_station_crew() {
     }
 }
 
-/// Armada I's officer quarters give their crew back past the team's capacity, on a cancel and on a capture. The
-/// original limits every gain: docs/todo/economy-rules-1.md.
+/// Armada I's officer quarters give their crew back up to the team's capacity and their dilithium up to the team's
+/// maximum, on a cancel and on a capture. A team above its capacity is cut down to it.
 #[test]
-fn armada_one_quarters_give_their_crew_back_past_the_capacity() {
+fn armada_one_quarters_give_back_no_more_than_the_team_can_have() {
     let base = crew_content(Profile::Sta1Classic, false, 80, 150);
     let mut b = ContentDb::builder().profile(Profile::Sta1Classic).features(base.features().clone());
     for w in base.weapons() {
@@ -161,23 +161,34 @@ fn armada_one_quarters_give_their_crew_back_past_the_capacity() {
         let mut u = u.clone();
         if u.odf == "fx_frigate" {
             u.a1_officer_upgrade_gain = Some(5);
+            u.build.cost = vec![Fixed::from_int(400)];
         }
         b = b.unit(u);
     }
-    let db = Arc::new(b.build().unwrap().with_rules(base.rules().clone()));
+    let crew_rules = base.rules().crew().unwrap().clone();
+    let rules = Rules::from_header("int cfgMaxDilithium = 900;\n").0.with_crew(crew_rules);
+    let db = Arc::new(b.build().unwrap().with_rules(rules));
     let quarters = db.key("fx_frigate").unwrap();
     let mut sim = game_with_content(db.clone());
     let yard = spawn(&mut sim, "fx_yard", v(0, 0));
 
-    sim.economy.set_personnel(P0, Some(Fixed::from_int(100)), None);
-    refund(&mut sim.economy, &db, &sim.units, P0, quarters);
-    assert_eq!(crew(&sim), Fixed::from_int(180), "a cancel");
+    let have = |sim: &mut Sim, dilithium: i32, crew: i32| {
+        sim.economy.set_stock(P0, [dilithium, 0, 0, 0].map(Fixed::from_int));
+        sim.economy.set_personnel(P0, Some(Fixed::from_int(crew)), None);
+    };
+    let got = |sim: &Sim| (sim.economy.stock_of(P0)[0].to_bits() >> 32, crew(sim).to_bits() >> 32);
 
-    sim.economy.set_personnel(P0, Some(Fixed::from_int(100)), None);
+    for ((dilithium, pool), after) in [((100, 20), (500, 100)), ((700, 100), (900, 150)), ((900, 170), (900, 150))] {
+        have(&mut sim, dilithium, pool);
+        refund(&mut sim.economy, &db, &sim.units, P0, quarters);
+        assert_eq!(got(&sim), after, "a cancel with {dilithium} dilithium and {pool} crew");
+    }
+
+    have(&mut sim, 700, 100);
     let paid = Item { id: BuildQueueId(1), def: quarters, owner: P0, done: 0, started: false, paid: true, ticks: None };
     sim.production.queues.insert(yard, vec![paid]);
     let unit = sim.units.get(yard).unwrap().clone();
     let plan = sim.production.prepare_transfer(Some(&db), &sim.economy, &sim.units, yard, &unit).expect("a plan");
     sim.production.finish_transfer(&mut sim.economy, plan);
-    assert_eq!(crew(&sim), Fixed::from_int(180), "a capture");
+    assert_eq!(got(&sim), (900, 150), "a capture");
 }
