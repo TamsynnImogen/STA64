@@ -9,6 +9,8 @@
 ## Follow-ups
 
 - [ ] Fleet Operations and Roots: the newest finished engine pod sets the team's engine value, whatever its level, as in stock Armada II (read from the hooks, static). STA64 keeps the highest level (`latest_pod_decides` in `crates/sta_sim/src/ship_upgrades.rs`).
+- [ ] Armada I: whether stopping a construction ship gives the station's price back is not read; STA64 gives nothing back (`refund_stopped_site` in `crates/sta_sim/src/production/mod.rs`).
+- [ ] Armada II family: a yard that is decommissioned or replaced by a script while it builds loses its paid job as a destroyed one does (`Sim::remove_entity`). What the original does with the job then is not read.
 - [ ] Armada I: whether a destroyed yard's running job is refunded is not read; STA64 refunds it (`LostJobs` in `crates/sta_sim/src/production/rules.rs`).
 - [ ] Roots: a station whose owner's race has `usesCrew = 0` should take new crew without drawing on the team's crew; the recrew step and its toggle in `crates/sta_sim/src/recrew.rs` still use the pool.
 - [ ] Captured producers ask the tech tree for the owner's race. The tests for special and regular weapons still use the race of the class: `researched_in_world` in `crates/sta_sim/src/specials/a1.rs`, and the weapon requirements, weapon icons and range rings of the HUD. Read which race each game takes there.
