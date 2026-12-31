@@ -2,12 +2,13 @@
 //!
 //! Rules, read from the executable, static; the same routines in every Armada II family profile, Armada I reads
 //! neither key:
-//! - A command button is drawn active by a rule per command. The transport button is active while any selected
-//!   unit that takes the command is transporting; the recrew button while every station it acts on recrews.
+//! - A command button is drawn active by a rule per command, and only these commands have one: transport (while any
+//!   selected unit that takes the command is transporting), recrew (while every station it acts on recrews), the
+//!   alerts, the attack modes, both autonomy groups and priority repair (while every unit that takes the command is
+//!   at it; `orders::Kind::active`). No other command button is ever active.
 //! - A press (click or key) on a command that sets `isToggle` while its button is active passes at once, with no
 //!   target, and gives the command with an "off" parameter: the running action stops. STA64 gives that as an "off"
-//!   order per command ([`off_order`]); a toggle command STA64 has no off order for presses as usual (INTERIM: which
-//!   other commands the original treats as active is not measured).
+//!   order per command ([`off_order`]); a toggle command STA64 has no off order for presses as usual.
 //! - The command list's hotkey table pairs an input action label with a command. A key press runs every pair whose
 //!   key is pressed through the same check a button press takes, so a command with no button in any menu can still
 //!   be given by key. A pair whose command is unknown is skipped. With a table loaded, the table alone gives the

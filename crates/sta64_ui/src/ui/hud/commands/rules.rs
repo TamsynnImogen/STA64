@@ -66,6 +66,30 @@ impl MergedLists {
     }
 }
 
+/// The names under which the picture of a special weapon's button is looked up, `stem` being the weapon file's name
+/// without its ending.
+pub(crate) fn special_picture_names(profile: Profile, stem: &str) -> Vec<String> {
+    let button = format!("b_{stem}");
+    match profile {
+        // Ours. Armada I's speed rail names its own pictures (`stock::a1::speed`).
+        Native | Sta1Classic => vec![button, stem.to_owned()],
+        // One name for every kind of special, point defence and cloaks included (read from the executables and the hooks,
+        // static).
+        Sta2Classic | Fo3 | FleetOps4 | Fo4 => vec![button],
+    }
+}
+
+/// Whether a build button goes when any requirement of its entry flagged `buttonHideUnavailable` is unmet, whatever the
+/// entry's logic groups make of the others; elsewhere only when the entry as a whole is unavailable.
+pub(crate) fn any_flagged_requirement_hides(profile: Profile) -> bool {
+    match profile {
+        // Their trees have no such flag, or no hook of theirs reads one; Native keeps the entry's own verdict.
+        Native | Sta1Classic | Sta2Classic | Fo3 => false,
+        // Read from the hooks, static; special buttons follow the same test ([`TreeGate::ListedAndMet`]).
+        FleetOps4 | Fo4 => true,
+    }
+}
+
 /// How the transport command is offered.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TransportCommand {

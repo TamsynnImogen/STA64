@@ -1,6 +1,5 @@
 # Follow-ups from button borders and their ODF tints (wp/group12-button-borders, 2026-12-12)
 
-- [?] `[FO]` Bench (#2948): with no `colorBorder*` keys in the install's shared button ODF, does the original draw the objectives okay and pause unpause border pictures black, not at all, or untinted? STA64 draws nothing in that state (INTERIM).
 - [ ] `[A2 FO]` The minimap filter buttons draw their `<name>Border` sprite, or the shared standard border when it is absent (read from the executable, static).
 - [ ] `[A2 FO]` The comm, message and drop-player dialogs' `<name>BorderImage`: STA64 has none of these dialogs yet. (build-ready: Armada II, Fleet Operations 3.x, 4.0 and Roots: the comm, message and drop-player buttons follow the button rule with their dialog's default border (executable, static). no per-game rule needed: needs the dialogs)
 - [ ] `[A2 FO]` The objectives okay button's engine default border name is the pause box's default (read from the executable, static) but not applied yet: a cfg that names none draws no border (INTERIM). Apply it as `pause_box.rs` does. (build-ready: A2, FO 3.x, FO 4, Roots: the objectives okay button falls back to the pause box's default face and border names (executable, static). A1: not read)

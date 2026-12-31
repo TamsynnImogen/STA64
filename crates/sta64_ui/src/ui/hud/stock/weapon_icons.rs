@@ -23,12 +23,14 @@ pub(in crate::ui::hud) struct WeaponIcon {
     pub(super) unit: EntityId,
     pub(super) weapon: ContentKey,
     pub(super) mount: u8,
+    /// The technology tree gives the weapon no button: no picture and no tooltip either.
+    withheld: bool,
 }
 
 #[cfg(test)]
 impl WeaponIcon {
     pub(super) fn for_tests(backdrop: Entity, unit: EntityId, weapon: ContentKey) -> Self {
-        Self { slot: 1, backdrop, unit, weapon, mount: 0 }
+        Self { slot: 1, backdrop, unit, weapon, mount: 0, withheld: false }
     }
 }
 
@@ -48,6 +50,9 @@ const ACTIVE_ADDS: f32 = 0.7;
 /// A reload shorter than a second brightens the whole picture from this strength on (read from the hooks, static; the
 /// brightening measured in Roots).
 const QUICK_RELOAD_FROM: f32 = 0.2;
+/// What is left of the bright colour of the other pictures while the pointer singles one weapon out (read from the
+/// hooks, static).
+const DIMMED: f32 = 0.5;
 
 /// What decides one weapon picture.
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +68,8 @@ struct Charge {
     /// Ticks left of the reload, and the ticks they are measured against.
     left: Tick,
     whole: Tick,
+    /// The pointer rests on the button of another weapon of the craft.
+    dimmed: bool,
 }
 
 /// A weapon picture: in one colour, or in two.
@@ -85,7 +92,8 @@ fn scaled(colour: Color, by: f32) -> Color {
 /// The look of a weapon picture (the three Fleet Operations hooks, read from the hooks, static; the shapes measured in
 /// Roots). Short of special energy, the share is energy over need; else it is the reload, full without a `shotDelay`.
 /// The dark picture lies under the bright share: the left part for a regular weapon, a sector for a special one.
-/// `bright` is the bright phase of the engine's flash.
+/// `bright` is the bright phase of the engine's flash. While another weapon is singled out the bright colour is
+/// halved; the dark one under it and a locked weapon's grey are not.
 fn look(charge: Charge, long_wait: LongWait, ready: Color, bright: bool) -> Look {
     if charge.locked {
         return Look::Whole(TECH_LOCKED);
@@ -98,17 +106,19 @@ fn look(charge: Charge, long_wait: LongWait, ready: Color, bright: bool) -> Look
     } else {
         1.0 - charge.left as f32 / charge.whole as f32
     };
+    let strength = if charge.dimmed { DIMMED } else { 1.0 };
     let mut state = ready;
     let mut underlay = if short { SHORT_OF_ENERGY_UNDERLAY } else { scaled(ready, RELOAD_UNDERLAY) };
     if share < 0.0 {
         if long_wait == LongWait::Warns {
-            return Look::Whole(if bright { NEGATIVE } else { underlay });
+            return Look::Whole(if bright { scaled(NEGATIVE, strength) } else { underlay });
         }
         share = 1.0;
     } else if charge.on && bright {
         let [r, g, b] = rgb(ready).map(|c| (c + ACTIVE_ADDS).min(1.0));
         (state, underlay) = (Color::srgb(r, g, b), ACTIVE_UNDERLAY);
     }
+    state = scaled(state, strength);
     if share >= 1.0 {
         return Look::Whole(state);
     }
@@ -120,7 +130,9 @@ fn look(charge: Charge, long_wait: LongWait, ready: Color, bright: bool) -> Look
 }
 
 /// The ticks left of the reload of the weapon at hardpoint `mount` of `unit`, and what they are measured against. A
-/// special weapon keeps its wait with the specials, any other one with the weapon mounts.
+/// row of the craft's own waits comes first (regular weapons, replacement weapons, the hooks' own cannon class); any
+/// other special keeps its wait with the specials. Point and ordnance defence set no wait: they look full, or short of
+/// energy (read from the hooks, static).
 fn reload(feed: &HudFeed, db: &ContentDb, def: &UnitDef, unit: EntityId, mount: u8, weapon: &WeaponDef) -> (Tick, Tick) {
     if let Some(wait) = feed.weapon_waits.iter().find(|wait| wait.unit == unit && wait.mount == mount) {
         return (wait.left, wait.whole);
@@ -282,6 +294,7 @@ pub(super) fn spawn(
                 unit: unit.id,
                 weapon: weapon.key,
                 mount: index,
+                withheld: false,
             },
             RelativeCursorPosition::default(),
             Visibility::Hidden,
@@ -294,7 +307,9 @@ pub(in crate::ui::hud) fn update_tint(
     feed: Res<HudFeed>,
     status: Option<Res<crate::ui::hud::status::StatusFeed>>,
     state: Option<Res<super::StockState>>,
-    mut icons: Query<(&WeaponIcon, &mut GuiImage, &mut PictureFill)>,
+    hover: Option<Res<crate::ui::notices::TipHover>>,
+    buttons: Query<&super::super::panels::GridCell>,
+    mut icons: Query<(&mut WeaponIcon, &mut GuiImage, &mut PictureFill)>,
 ) {
     // Only the single-selection card owns these sprites.
     let Some(unit) = icons
@@ -322,10 +337,24 @@ pub(in crate::ui::hud) fn update_tint(
     let long_wait = long_wait(db.profile());
     let bright = super::effect_bar::blink_on(feed.view.tick);
     let seen = seen(&feed, unit.id);
+    for (mut icon, ..) in &mut icons {
+        let withheld = db.weapon(icon.weapon)
+            .is_some_and(|w| w.base.special == Some(true) && !super::commands::possible(db, w, false, &feed.view, def, unit.id));
+        if icon.withheld != withheld {
+            icon.withheld = withheld;
+        }
+    }
+    // The weapon whose palette button is under the pointer: the craft's first of that mode, if it has a picture.
+    let singled = hover.as_deref().and_then(|hover| buttons.get(hover.target?).ok())
+        .and_then(|cell| super::range_rings::button_weapon(&feed, &cell.0))
+        .and_then(|weapon| icons.iter().map(|(icon, ..)| icon).filter(|icon| !icon.withheld)
+            .filter(|icon| db.weapon(icon.weapon).is_some_and(|own| weapon.equivalent(own)))
+            .map(|icon| icon.slot).min());
     for (icon, mut image, mut fill) in &mut icons {
         let Some(weapon) = db.weapon(icon.weapon) else {
             continue;
         };
+        let dimmed = singled.is_some_and(|slot| slot != icon.slot);
         let ready = own_ready_tint(db.profile(), layout, weapon, ready);
         let special = weapon.base.special == Some(true);
         let locked = (special || weapon.resupply_filter.is_some())
@@ -335,9 +364,9 @@ pub(in crate::ui::hud) fn update_tint(
         let look = if seen || locked {
             let (left, whole) = reload(&feed, db, def, unit.id, icon.mount, weapon);
             let on = special_slot(db, def, icon.mount).is_some_and(|slot| sta_sim::specials::a1_special_active(&feed.view, unit.id, slot));
-            look(Charge { locked, special, on, energy, need: weapon.recharge_need, left, whole }, long_wait, ready, bright)
+            look(Charge { locked, special, on, energy, need: weapon.recharge_need, left, whole, dimmed }, long_wait, ready, bright)
         } else {
-            Look::Whole(ready)
+            Look::Whole(if dimmed { scaled(ready, DIMMED) } else { ready })
         };
         // A picture that cannot be split is drawn whole in the colour of its full part.
         let (color, part) = match look {
@@ -354,13 +383,14 @@ pub(in crate::ui::hud) fn update_tint(
 }
 
 /// The GUI painter removes `ImageNode` when the mounted backdrop SPR or its
-/// texture cannot be resolved. An unresolved icon also loses its hover target.
+/// texture cannot be resolved. An unresolved icon also loses its hover target, and so does the picture of a special
+/// weapon that gets no button from the technology tree (the three Fleet Operations hooks, read from the hooks, static).
 pub(in crate::ui::hud) fn update_visibility(
     pictures: Query<(), With<ImageNode>>,
     mut icons: Query<(Entity, &WeaponIcon, &mut Visibility)>,
 ) {
     for (entity, icon, mut visibility) in &mut icons {
-        let next = if pictures.contains(icon.backdrop) && pictures.contains(entity) {
+        let next = if !icon.withheld && pictures.contains(icon.backdrop) && pictures.contains(entity) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -381,7 +411,7 @@ mod tests {
     const SECOND: Tick = TICK_HZ as Tick;
 
     fn charge(special: bool) -> Charge {
-        Charge { locked: false, special, on: false, energy: Fixed::from_int(10), need: Fixed::from_int(10), left: 0, whole: 4 * SECOND }
+        Charge { locked: false, special, on: false, energy: Fixed::from_int(10), need: Fixed::from_int(10), left: 0, whole: 4 * SECOND, dimmed: false }
     }
 
     fn part(part: FillPart, share: f32, inside: [f32; 3], outside: [f32; 3]) -> Look {
@@ -437,6 +467,117 @@ mod tests {
         assert_eq!(look(on, LongWait::LooksReady, GREEN, true), part(FillPart::Turn, 0.5, [0.7, 1.0, 0.7], [0.2, 0.25, 0.2]));
         assert_eq!(look(on, LongWait::LooksReady, GREEN, false), part(FillPart::Turn, 0.5, [0.0, 1.0, 0.0], [0.0, 0.25, 0.0]));
         assert_eq!(look(Charge { locked: true, ..on }, LongWait::Warns, GREEN, true), Look::Whole(TECH_LOCKED));
+    }
+
+    #[test]
+    fn a_dimmed_picture_halves_its_bright_colour_only() {
+        let dim = Charge { dimmed: true, ..charge(true) };
+        assert_eq!(look(dim, LongWait::Warns, GREEN, true), Look::Whole(Color::srgb(0.0, 0.5, 0.0)));
+        assert_eq!(look(Charge { left: SECOND, ..dim }, LongWait::Warns, GREEN, true), part(FillPart::Turn, 0.75, [0.0, 0.5, 0.0], [0.0, 0.25, 0.0]));
+        assert_eq!(look(Charge { left: 5 * SECOND, ..dim }, LongWait::Warns, GREEN, true), Look::Whole(Color::srgb(0.5, 0.5, 0.0)));
+        assert_eq!(look(Charge { left: 5 * SECOND, ..dim }, LongWait::Warns, GREEN, false), Look::Whole(Color::srgb(0.0, 0.25, 0.0)));
+        assert_eq!(look(Charge { locked: true, ..dim }, LongWait::Warns, GREEN, true), Look::Whole(TECH_LOCKED));
+    }
+
+    /// The colours and the visibility of the pictures of a cruiser with two special weapons and a point defence, the
+    /// technology tree `tree` and the pointer on the button of the special at `pointer`.
+    fn pictures(profile: Profile, tree: Option<&str>, pointer: Option<u8>, waits: &[(u8, Tick, Tick)], pd_on: bool) -> Vec<(Color, Option<f32>, bool)> {
+        use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, WeaponKind};
+        use sta_sim::{PlayerId, WorldSource};
+        let text = "weapon1 = wi_a\nweapon1IconPos = 10 10\nweapon2 = wi_b\nweapon2IconPos = 20 10\nweapon3 = wi_pd\nweapon3IconPos = 30 10\n";
+        let base = cruiser_content(profile, text);
+        let mut features = profile.features();
+        (features.pd_energy, features.point_defense_cycles) = (true, true);
+        let mut builder = ContentDb::builder().profile(profile).features(features);
+        for (n, name) in ["wi_a", "wi_b", "wi_pd"].into_iter().enumerate() {
+            let pd = name == "wi_pd";
+            let mut weapon = WeaponDef::new(name, name, if pd { WeaponKind::PointDefence } else { WeaponKind::Beam });
+            weapon.base.special = Some(true);
+            weapon.refire = 4 * SECOND;
+            weapon.status_match.weapon_type = name.to_owned();
+            weapon.status_match.button_slot = n as i64;
+            weapon.a2_special = (!pd).then_some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.raw = std::sync::Arc::new(sta_odf::resolve(name, &mut |_| Some(format!("buttonSlot = {}\n", n + 1))).unwrap());
+            builder = builder.weapon(weapon);
+        }
+        for unit in base.units().filter(|unit| unit.odf == "fx_cruiser") {
+            let mut unit = unit.clone();
+            unit.hardpoints = ["wi_a", "wi_b", "wi_pd"].map(|w| Hardpoint { weapon: DefRef::new(w), node: String::new(), arc: None }).to_vec();
+            unit.build = Default::default();
+            builder = builder.unit(unit);
+        }
+        let mut db = builder.build().unwrap();
+        if let Some(tree) = tree {
+            db = db.with_tech_tree(TechTree::parse("wi.tt", tree).0);
+        }
+        let db = std::sync::Arc::new(db);
+        let mut source = sta_sim::fake::ScriptedSource::from_json5(
+            "{ units: [{ id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }", &db,
+        ).unwrap();
+        let mut view = (*source.step(&[]).view).clone();
+        view.units[0].owner = PlayerId(1);
+        if pd_on {
+            view.a1_specials.active = vec![(EntityId(1), 2)];
+        }
+        let unit = view.units[0].clone();
+        let mut app = App::new();
+        app.insert_resource(HudFeed {
+            view: std::sync::Arc::new(view), player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db.clone()),
+            weapon_waits: waits.iter().map(|&(mount, left, whole)| sta_sim::combat::weapons::WeaponWait { unit: EntityId(1), mount, left, whole }).collect(),
+            ..default()
+        }).init_resource::<crate::ui::notices::TipHover>().add_systems(Update, (update_tint, update_visibility).chain());
+        let world = app.world_mut();
+        let root = world.spawn_empty().id();
+        let backdrop = world.spawn(ImageNode::default()).id();
+        let button = world.spawn(super::super::super::panels::GridCell(crate::ui::hud::Act::Special(pointer.unwrap_or(1)))).id();
+        world.resource_mut::<crate::ui::notices::TipHover>().target = pointer.map(|_| button);
+        spawn(&mut world.commands(), root, (R::new(0.0, 0.0, 200.0, 100.0), R::new(0.0, 0.0, 34.0, 34.0)), backdrop, &unit, &db);
+        world.flush();
+        let icons: Vec<Entity> = world.query_filtered::<Entity, With<WeaponIcon>>().iter(world).collect();
+        for icon in icons {
+            world.entity_mut(icon).insert(ImageNode::default());
+        }
+        app.update();
+        let world = app.world_mut();
+        let mut rows: Vec<_> = world.query::<(&WeaponIcon, &GuiImage, &PictureFill, &Visibility)>().iter(world)
+            .map(|(icon, image, fill, visibility)| (icon.slot, (image.color, fill.0.map(|fill| fill.share), *visibility != Visibility::Hidden))).collect();
+        rows.sort_by_key(|row| row.0);
+        rows.into_iter().map(|row| row.1).collect()
+    }
+
+    #[test]
+    fn a_special_without_a_button_by_the_technology_tree_has_no_picture() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let shown = |tree| -> Vec<bool> { pictures(profile, tree, None, &[], false).into_iter().map(|row| row.2).collect() };
+            assert_eq!(shown(None), [true; 3], "{profile:?}: no tree");
+            assert_eq!(shown(Some("wi_a 0\nwi_pd 0\n")), [true, false, true], "{profile:?}: not listed");
+            // Listed with an unmet requirement: greyed, still there.
+            let rows = pictures(profile, Some("wi_a 1 wi_b\nwi_b 1 wi_a\nwi_pd 0\n"), None, &[], false);
+            assert_eq!((rows[0].0, rows[0].2), (TECH_LOCKED, true), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_pointer_on_a_weapons_button_dims_the_other_pictures() {
+        let half = scaled(GREEN, DIMMED);
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let colours = |pointer| -> Vec<Color> { pictures(profile, None, pointer, &[], false).into_iter().map(|row| row.0).collect() };
+            assert_eq!(colours(None), [GREEN; 3], "{profile:?}");
+            assert_eq!(colours(Some(1)), [GREEN, half, half], "{profile:?}");
+            assert_eq!(colours(Some(2)), [half, GREEN, half], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_wait_row_fills_a_special_picture_and_point_defence_looks_full_and_lit() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let rows = pictures(profile, None, None, &[(1, SECOND, 4 * SECOND)], true);
+            assert_eq!([rows[0].1, rows[1].1, rows[2].1], [None, Some(0.75), None], "{profile:?}");
+            assert_ne!(rows[2].0, GREEN, "{profile:?}: switched on, in the flash's bright phase");
+        }
     }
 
     /// The tint system on a feed: the wait of another player's ship shows while the player sees the ship, and not once

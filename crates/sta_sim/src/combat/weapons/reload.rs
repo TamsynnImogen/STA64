@@ -165,6 +165,15 @@ fn cannon_cycle_runs_under_every_fleet_operations_hook() {
     }
 }
 
+impl WeaponWait {
+    /// The wait of `weapon`, whose last wait was set from `delay` and the crew's `factor`; `None` once it is over.
+    pub(crate) fn of(unit: EntityId, mount: usize, weapon: &sta_content::WeaponDef, left: Tick, delay: Tick, factor: Fixed) -> Option<WeaponWait> {
+        let mount = u8::try_from(mount).ok()?;
+        let whole = if weapon.launcher_in(&[WAIT_KEEPING_CLASS]) { scaled(delay, factor).max(left) } else { weapon.refire };
+        (left > 0).then_some(WeaponWait { unit, mount, left, whole })
+    }
+}
+
 impl Weapons {
     pub(crate) fn set_crew_delay(&mut self, mut rows: Vec<(EntityId, Fixed)>) {
         rows.sort_by_key(|r| r.0);
@@ -191,27 +200,18 @@ impl Weapons {
         for (id, mounts) in self.mounts.iter() {
             let Some(def) = units.get(id).and_then(|unit| db.unit(unit.def)) else { continue };
             for (i, (mount, hardpoint)) in mounts.iter().zip(&def.hardpoints).enumerate() {
-                let left = mount.ready.saturating_sub(tick);
                 let (Ok(index), Some(w)) = (u8::try_from(i), db.weapon(hardpoint.weapon.key)) else { continue };
-                if left == 0 {
-                    continue;
-                }
-                let whole = if w.launcher_in(&[WAIT_KEEPING_CLASS]) {
-                    let delay = fleet_ops_cycle(db, w).map_or(w.refire, |cycle| {
-                        self.cannon_cycles.get(&(id, index)).map_or(cycle.delays[0], |progress| progress.last_delay(cycle))
-                    });
-                    scaled(delay, self.crew_factor(db, w, id)).max(left)
-                } else {
-                    w.refire
-                };
-                rows.push(WeaponWait { unit: id, mount: index, left, whole });
+                let delay = fleet_ops_cycle(db, w).map_or(w.refire, |cycle| {
+                    self.cannon_cycles.get(&(id, index)).map_or(cycle.delays[0], |progress| progress.last_delay(cycle))
+                });
+                rows.extend(WeaponWait::of(id, i, w, mount.ready.saturating_sub(tick), delay, self.crew_factor(db, w, id)));
             }
         }
         rows
     }
 
     /// How many times as long the weapon `w` of `id` reloads for the state of its crew.
-    pub(super) fn crew_factor(&self, db: &ContentDb, w: &sta_content::WeaponDef, id: EntityId) -> Fixed {
+    pub(crate) fn crew_factor(&self, db: &ContentDb, w: &sta_content::WeaponDef, id: EntityId) -> Fixed {
         if !db.weapon_features(w).crew_weapon_delay || w.base.crew_affects_weapon_delay == Some(false) {
             return Fixed::ONE;
         }

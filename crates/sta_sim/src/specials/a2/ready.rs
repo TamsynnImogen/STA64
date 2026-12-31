@@ -50,6 +50,24 @@ pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, 
                 && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count()))
 }
 
+/// Whether a press of the button of any special reaches this craft: its technology is there (or the weapon was gained at
+/// run time) and the craft is no copy that may not use it. As for [`a2_special_takes_order`], nothing else is asked, and
+/// a weapon that is on always passes (Armada II family; read from the executables, static). The sim's own test of such a
+/// press is `orders::special_press`.
+pub fn special_takes_press(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    let Some(u) = view.unit(unit) else { return false };
+    let Some((kind, w)) = db.unit(u.def).and_then(|def| crate::specials::specials_in_view(db, def, view, unit).nth(usize::from(slot))) else { return false };
+    if matches!(kind, SpecialKind::A2(_)) {
+        return a2_special_takes_order(view, db, unit, slot);
+    }
+    u.hull[0] > Fixed::ZERO
+        && u.progress.is_none_or(|p| p >= Fixed::ONE)
+        && (crate::specials::special_on(view, db, unit, slot)
+            || view.a1_specials.stasis.binary_search(&unit).is_err()
+                && view.a1_specials.copies.binary_search(&unit).is_err()
+                && (view.a1_specials.assimilated_for(unit).any(|key| key == w.key) || a1::researched_in_view(view, db, unit, w)))
+}
+
 /// [`Sim::trigger_allows`] as far as the view shows it.
 pub(in crate::specials) fn trigger_allows_in_view(view: &WorldView, db: &ContentDb, u: &crate::view::UnitView, w: &WeaponDef) -> bool {
     let listed = |ids: &[EntityId]| ids.binary_search(&u.id).is_ok();
@@ -104,6 +122,21 @@ impl Specials {
 }
 
 impl Sim {
+    /// The waits of the mounted specials and replacement weapons ([`Sim::weapon_waits`]).
+    pub(crate) fn special_waits(&self, db: &ContentDb) -> Vec<crate::combat::weapons::WeaponWait> {
+        let def = |id: EntityId| self.units.get(id).and_then(|u| db.unit(u.def));
+        let row = |id: EntityId, mount: usize, until: Tick| {
+            let weapon = db.weapon(def(id)?.hardpoints.get(mount)?.weapon.key)?;
+            // The last wait: `shotDelay` and the crew's part of it; the team's part and the jitter are not kept.
+            crate::combat::weapons::WeaponWait::of(id, mount, weapon, until.saturating_sub(self.clock), weapon.refire, self.weapons.crew_factor(db, weapon, id))
+        };
+        let specials = self.specials.a2.cooling.iter().filter_map(|&(id, slot, until)| {
+            let (mount, ..) = specials_indexed(db, def(id)?).nth(usize::from(slot))?;
+            row(id, mount, until)
+        });
+        specials.chain(self.replacements.waits(self.clock).filter_map(|(id, mount, until)| row(id, mount, until))).collect()
+    }
+
     /// Armada II family: a special weapon starts on the initial reload every weapon is made with, so a new
     /// craft's special does not fire before it has run out: a random share of `shotDelay`, or what
     /// `initialShotDelayModifier` says in Fleet Operations 4 and Roots (read from the executables and the hooks,

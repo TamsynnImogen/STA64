@@ -409,12 +409,12 @@ pub(super) fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::Unit
 
 /// Whether a special of `kind` is aimed by a map pick and one of `members` (unit and slot) may be ordered to fire it.
 fn aimed_ready(feed: &HudFeed, kind: sta_sim::specials::SpecialKind, members: &[(EntityId, u8)]) -> bool {
+    // Armada II family: a pick starts with any giver, ready or not ([`commands::special_givers`]).
+    let usable = members.iter().any(|&(id, slot)| commands::special_usable(feed, kind, id, slot));
     matches!(kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
-        && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
-            sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
+        && usable
         || matches!(kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
-            // Armada II family: a pick starts with any giver, ready or not ([`commands::special_givers`]).
-            && members.iter().any(|&(id, slot)| commands::a2_usable(feed, id, slot))
+            && usable
         || (kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, members) == Some(true))
 }
 

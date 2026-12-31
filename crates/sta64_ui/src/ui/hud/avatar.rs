@@ -218,7 +218,7 @@ pub(super) fn refresh(
             .id()
     };
     for (index, (slot, weapon)) in choices(db, def, &feed.view, starter).into_iter().enumerate() {
-        let caption = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
+        let caption = caption(weapon);
         let mut tip = Tooltip::new(caption);
         // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
         if let Some(verbose) = weapon.raw.str("verboseTooltip") {
@@ -259,6 +259,13 @@ pub(super) fn refresh(
             ))
             .with_child((GuiButtonLabel, Pickable::IGNORE, label(&theme, caption)));
     }
+}
+
+/// A choice's name: `tooltip`, else `wpnName`, as on the ship's card (`stock::effect_bar::weapon_tooltip`), else the
+/// weapon's file name (ours).
+fn caption(weapon: &WeaponDef) -> &str {
+    let named = |key: &str| weapon.raw.str(key).filter(|value| !value.trim().is_empty());
+    named("tooltip").or_else(|| named("wpnName")).unwrap_or(&weapon.odf)
 }
 
 pub(super) fn press(
@@ -322,6 +329,18 @@ mod tests {
             let def = db.unit(db.key("starter").unwrap()).unwrap();
             assert_eq!(shows_choice_dialog(&db, def), profile.has_fo_hook(), "{profile:?}");
         }
+    }
+
+    #[test]
+    fn a_choice_is_named_by_its_tooltip_then_its_weapon_name_then_its_file() {
+        let named = |odf: &str| {
+            let mut weapon = WeaponDef::new("choice_a", "myotron", sta_content::WeaponKind::Projectile);
+            weapon.raw = Arc::new(sta_odf::resolve("choice_a", &mut |_| Some(odf.to_owned())).unwrap());
+            caption(&weapon).to_owned()
+        };
+        assert_eq!(named("tooltip = \"First\"\nwpnName = \"Second\"\n"), "First");
+        assert_eq!(named("wpnName = \"Second\"\n"), "Second");
+        assert_eq!(named("buttonSlot = 1\n"), "choice_a");
     }
 
     /// The dialog holds the craft's special-weapon list entries, in entry order, whatever their class

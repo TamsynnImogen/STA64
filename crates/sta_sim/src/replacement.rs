@@ -310,10 +310,24 @@ impl Replacements {
         self.actors.get(id)?.parent
     }
 
+    /// The replacement weapons that wait before their next use: craft, hardpoint and the tick the wait ends.
+    pub(crate) fn waits(&self, now: Tick) -> impl Iterator<Item = (EntityId, usize, Tick)> + '_ {
+        self.actors.iter().flat_map(move |(id, actor)| {
+            actor.mounts.iter().filter(move |(_, mount)| mount.ready > now).map(move |(index, mount)| (id, *index, mount.ready))
+        })
+    }
+
     /// The tick the replacement weapon at hardpoint `index` of `id` may be used again (tests).
     #[cfg(test)]
     pub(crate) fn ready_at(&self, id: EntityId, index: usize) -> Option<Tick> {
         self.mount(id, index).map(|mount| mount.ready)
+    }
+
+    /// Let the replacement weapon at hardpoint `index` of `id` wait until `ready` (tests).
+    #[cfg(test)]
+    pub(crate) fn seed_wait(&mut self, id: EntityId, index: usize, ready: Tick) {
+        let mounts = vec![(index, Mount { ready, ..Mount::default() })];
+        self.actors.insert(id, Actor { mounts, ..Actor::default() });
     }
 
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {

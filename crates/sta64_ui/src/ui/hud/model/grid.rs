@@ -15,41 +15,27 @@ use crate::shared::i18n::{tooltip_key, tr, trf};
 /// per-unit toggle behaviour: the button reports the mixture rather than
 /// claiming every unit is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PointDefenceState {
+enum PointDefenceState {
     Off,
     On,
     Mixed,
 }
 
-/// Whether this selection can send the point-defence toggle, and what it shows.
-/// The sim initializes an absent energy row to the unit's authored pool before
-/// handling a special order, so use that same initial value here.
-pub(super) fn point_defence_state(feed: &HudFeed, members: &[(EntityId, u8)]) -> Option<(PointDefenceState, bool)> {
+/// What the point-defence button shows for `members`, `None` where one of them has no point defence there.
+fn point_defence_state(feed: &HudFeed, members: &[(EntityId, u8)]) -> Option<PointDefenceState> {
     let db = feed.content.as_deref()?;
     let mut on = 0;
-    let mut total = 0;
-    let mut ready = false;
     for &(id, slot) in members {
-        let unit = feed.view.unit(id)?;
-        let def = db.unit(unit.def)?;
-        let (kind, weapon) = sta_sim::specials::specials_of(db, def).nth(slot as usize)?;
+        let (kind, _) = sta_sim::specials::specials_of(db, feed.def(feed.view.unit(id)?)?).nth(slot as usize)?;
         if kind != sta_sim::specials::SpecialKind::PointDefence { return None; }
-        let active = feed.view.point_defence_on(unit.id, slot);
-        on += usize::from(active);
-        total += 1;
-        let energy = unit.energy.map(|pool| pool[0])
-            .or_else(|| sta_sim::specials::energy_def(def).map(|pool| pool.max));
-        ready |= active || if weapon.a1_special.is_some() {
-            sta_sim::specials::a1_special_ready(&feed.view, db, unit.id, slot)
-        } else {
-            sta_sim::specials::point_defence_has_energy(db, weapon, energy)
-        };
+        on += usize::from(feed.view.point_defence_on(id, slot));
     }
-    if total == 0 { return None; }
-    let state = if on == 0 { PointDefenceState::Off }
-        else if on == total { PointDefenceState::On }
-        else { PointDefenceState::Mixed };
-    Some((state, ready))
+    match (on, members.len()) {
+        (_, 0) => None,
+        (0, _) => Some(PointDefenceState::Off),
+        (on, total) if on == total => Some(PointDefenceState::On),
+        _ => Some(PointDefenceState::Mixed),
+    }
 }
 
 /// The cells of the grid for the selection.
@@ -264,16 +250,16 @@ fn menu_opener(feed: &HudFeed, builder: &UnitView, stock: bool) -> (Option<Butto
     // INTERIM, two readings, for the other HUDs: a menu button whose own state is off (several builders selected, or an Evolve over
     // several classes) is NOT DRAWN here (reading one: the original hides it). Reading two: the original draws it
     // greyed and unusable. The read gives the state rule only (grade: read from the executable, static); whether
-    // an off button is hidden or greyed is not settled and needs a frame of the original.
+    // an off button is hidden or greyed is not settled for them and needs a frame of the original.
     let (caption, greyed) = if stock {
         // Measured (frame, modded bench, one launch): one menu button in the Build slot by each pair of class flags,
         // Evolve before Research before Build; Build drawn greyed with two builders of one class selected.
         // INFERRED, not seen: a class with all three flags shows Evolve (transitive from the pairs), and Build is
         // greyed for any selection of several builders (a mixed selection was not staged).
-        // Not measured, so as on main: an Evolve over several classes is not drawn.
         let build_like = !embryo && (builds || !key("evolve"));
         if embryo || key("evolve") {
-            (evolve_on.then_some("Evolve"), false)
+            // Greyed over several classes (read from the executable, static).
+            (Some("Evolve"), !one_class)
         } else if research {
             (Some("Research"), false)
         } else if build_like {
@@ -335,7 +321,7 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
     if *kind == sta_sim::specials::SpecialKind::Replace && weapon.is_some_and(|w| w.raw.i64("buttonSlot") == Some(0)) { return None; }
     let act = if targeted { Act::Target(TargetMode::Special(*slot)) } else { Act::Special(*slot) };
     let mut b = if *kind == sta_sim::specials::SpecialKind::PointDefence {
-        let (state, ready) = point_defence_state(feed, members)?;
+        let state = point_defence_state(feed, members)?;
         let status = match state {
             PointDefenceState::Off => tr("Off"),
             PointDefenceState::On => tr("On"),
@@ -343,39 +329,22 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
         };
         let label = trf("PD: {0}", &[&status]);
         let tip = trf("Point defence: {0}", &[&status]);
-        let mut b = button(cell, &label, act, &tip);
-        if !ready { b.look = Look::Locked; }
-        b
+        button(cell, &label, act, &tip)
     } else if *kind == sta_sim::specials::SpecialKind::Cloak {
         let name = weapon.filter(|w| w.class.0 == "phasecloakdevice")
             .map_or("Cloak", |w| w.raw.str("wpnName").unwrap_or("Phase Cloak"));
         button(cell, &tr(name), act, &tooltip_key("Toggle cloak"))
     } else {
         let label = weapon.map_or("Replace", |w| w.raw.str("wpnName").unwrap_or(&w.odf));
-        let mut b = button(cell, &tr(label), act, &tooltip_key(label));
-        if matches!(kind, sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_)) {
-            // Armada II family: enabled while any selected craft may use the weapon, ready or not (read from the
-            // executables, static); Fleet Operations 4 and Roots fill a recharging one (`recharge_fill`).
-            b.look = if feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
-                sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
-                sta_sim::specials::SpecialKind::A2(_) => commands::a2_usable(feed, id, slot),
-                _ => false,
-            })) || super::super::recharge_fill::special_fill(feed, *slot).is_some()
-                && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
-                    // Research still greys the button out in the original (its giver test checks it).
-                    sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_researched(&feed.view, db, id, slot),
-                    _ => false,
-                })) { Look::Ready } else { Look::Locked };
-        }
-        b
+        button(cell, &tr(label), act, &tooltip_key(label))
     };
+    if !members.iter().any(|&(id, slot)| commands::special_usable(feed, *kind, id, slot)) {
+        b.look = Look::Locked;
+    }
     if let Some(weapon) = weapon {
-        if matches!(kind, sta_sim::specials::SpecialKind::Replace | sta_sim::specials::SpecialKind::Resource | sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_))
-            || weapon.class.0 == "phasecloakdevice"
-        {
-            let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
-            b.sprite_names = vec![format!("b_{stem}"), stem.to_owned()];
-        }
+        let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
+        // Every kind alike. Without a picture the button keeps its text, where the original draws an empty one.
+        b.sprite_names = feed.profile().map_or_else(Vec::new, |profile| commands::rules::special_picture_names(profile, stem));
         if let Some(tip) = weapon.raw.str("tooltip") {
             b.tip = tip.to_owned();
         }

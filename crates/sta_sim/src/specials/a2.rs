@@ -49,7 +49,7 @@ pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
 use step::{drive_follows_object, drive_jumps_to_origin, shot_life};
 use targets::{allowed, judged, terrain_artillery, valid_def};
-pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left};
+pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left, special_takes_press};
 pub use targets::{a2_special_can_snap_to_entity, a2_special_target_ok};
 pub(crate) use targets::{special_in_reach, target_in_reach};
 pub(super) use ready::trigger_allows_in_view;

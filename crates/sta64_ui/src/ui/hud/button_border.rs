@@ -14,10 +14,8 @@
 //!
 //! A picture name the install's sprite tables do not define draws nothing, as in the original.
 //!
-//! INTERIM, not measured: where the install's button ODF leaves a border colour out (the Fleet Operations data),
-//! the original draws with a zero-initialised default (inferred black); whether that shows black, nothing, or the
-//! picture untinted is a bench question. Until it is settled the border is not drawn in that state, which keeps
-//! the look those installs had before borders were drawn.
+//! A border colour the button ODF leaves out keeps the engine's own grey for that state ([`ENGINE_GREYS`]). An
+//! install without that ODF draws no border.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -31,7 +29,11 @@ use crate::shared::mounted::Mounted;
 /// static); the install's or a mod's sprite table defines it or not.
 pub(crate) const STANDARD: &str = "bb_standard";
 
-/// The border colours of the install's shared button ODF; `None` where it leaves the key out.
+/// The engine's own border colours (normal, mouse over, disabled), a grey per state, used where the shared button ODF
+/// leaves a key out; every engine of both families alike (read from the executables, static).
+const ENGINE_GREYS: [f32; 3] = [0.6, 0.75, 0.25];
+
+/// The border colours of the install's shared button ODF; `None` without such a file.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct BorderColours {
     pub normal: Option<Color>,
@@ -42,10 +44,12 @@ pub struct BorderColours {
 impl BorderColours {
     pub(crate) fn from_odf(odf: &sta_assets::a2fmt::odf::Odf) -> Self {
         use super::stock::commands::colour;
+        let read = |key, grey| colour(odf, key).or(Some(Color::srgb(grey, grey, grey)));
+        let [normal, hovered, disabled] = ENGINE_GREYS;
         BorderColours {
-            normal: colour(odf, "colorBorderNormal"),
-            hovered: colour(odf, "colorBorderMouseOver"),
-            disabled: colour(odf, "colorBorderDisabled"),
+            normal: read("colorBorderNormal", normal),
+            hovered: read("colorBorderMouseOver", hovered),
+            disabled: read("colorBorderDisabled", disabled),
         }
     }
 
@@ -54,8 +58,7 @@ impl BorderColours {
         super::stock::commands::shared_button_odf(vfs).map_or_else(Self::default, |odf| Self::from_odf(&odf))
     }
 
-    /// The tint of a border on a button in `state` (see the module docs); fully transparent where the install's
-    /// button ODF has no colour for that state (INTERIM).
+    /// The tint of a border on a button in `state` (see the module docs); fully transparent without a button ODF.
     pub fn tint(&self, state: WidgetState) -> Color {
         match state {
             WidgetState::Disabled => self.disabled,
@@ -130,8 +133,9 @@ mod tests {
         assert_eq!(c.normal, Some(Color::srgb(0.2, 0.4, 0.6)));
         assert_eq!(c.hovered, Some(Color::srgb(0.9, 0.8, 0.7)));
         assert_eq!(c.disabled, Some(Color::srgb(0.1, 0.1, 0.3)));
-        // A file with the face colours only (as some installs ship it).
-        assert_eq!(BorderColours::from_odf(&odf("colorNormal = 1 1 1\ncolorMouseOver = 1 0 0\n")), BorderColours::default());
+        // A file with the face colours only (as some installs ship it): the engine's greys.
+        let grey = |v| Some(Color::srgb(v, v, v));
+        assert_eq!(BorderColours::from_odf(&odf("colorNormal = 1 1 1\ncolorMouseOver = 1 0 0\n")), BorderColours { normal: grey(0.6), hovered: grey(0.75), disabled: grey(0.25) });
     }
 
     #[test]
@@ -143,9 +147,8 @@ mod tests {
         // Pressed is under the cursor: the mouse-over colour, not a pressed one (the border has none).
         assert_eq!(c.tint(crate::shared::widgets::WidgetState::Pressed), h);
         assert_eq!(c.tint(crate::shared::widgets::WidgetState::Disabled), d);
-        // INTERIM: a colour the file leaves out draws nothing.
-        let partial = BorderColours { normal: Some(n), ..default() };
-        assert_eq!((partial.tint(crate::shared::widgets::WidgetState::Normal), partial.tint(crate::shared::widgets::WidgetState::Hovered)), (n, Color::NONE));
+        // No button ODF at all: nothing is drawn.
+        assert_eq!(BorderColours::default().tint(crate::shared::widgets::WidgetState::Normal), Color::NONE);
     }
 
     #[test]
@@ -171,7 +174,7 @@ mod tests {
         assert_eq!(colour(&mut app), Color::srgb(1.0, 0.5, 0.0));
         *app.world_mut().get_mut::<WidgetState>(button).unwrap() = crate::shared::widgets::WidgetState::Disabled;
         app.update();
-        assert_eq!(colour(&mut app), Color::NONE, "INTERIM: no disabled colour in the file, nothing drawn");
+        assert_eq!(colour(&mut app), Color::srgb(0.25, 0.25, 0.25), "no disabled colour in the file: the engine's grey");
         // The border is the button's first child, so a label added at spawn stays over it.
         let first = app.world().get::<Children>(button).unwrap()[0];
         assert!(app.world().get::<ButtonBorder>(first).is_some());

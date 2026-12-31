@@ -2002,6 +2002,38 @@ mod tests {
     }
 
     #[test]
+    fn a_flagged_requirement_hides_its_build_button_whatever_the_other_groups_say() {
+        // The frigate needs the station (flagged) or the yard; only the yard stands.
+        let tree = r#"<techtree><object ODF="fx_yard"/><object ODF="fx_station"/><object ODF="fx_cruiser"/><object ODF="fx_miner"/>
+            <object ODF="fx_frigate"><requirement logicGroups="1" buttonHideUnavailable="true"><obj>fx_station</obj></requirement>
+            <requirement logicGroups="2"><obj>fx_yard</obj></requirement></object></techtree>"#;
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, hidden) in [(Fo3, false), (FleetOps4, true), (Fo4, true)] {
+            let fake = sta_content::fake::db();
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_yard" {
+                    u.build.list = ["fx_cruiser", "fx_frigate", "fx_miner"].map(DefRef::new).to_vec();
+                }
+                b = b.unit(u);
+            }
+            let db = b.tech_tree(TechTree::parse("t.xml", tree).0).build().unwrap();
+            let mut f = feed_of(db.clone());
+            let cells = item_cells(&f);
+            assert_eq!(cells.iter().any(|(odf, _)| odf == "fx_frigate"), !hidden, "{profile:?}");
+            // The others move up, as for any other hidden item.
+            assert_eq!(cells.last(), Some(&("fx_miner".to_owned(), 2 - usize::from(hidden))), "{profile:?}");
+            let view = Arc::make_mut(&mut f.view);
+            view.units.push(unit(&db, 3, "fx_station", 1, 100.0, None));
+            assert_eq!(item_cells(&f).len(), 3, "{profile:?}: the station stands");
+        }
+    }
+
+    #[test]
     fn a_captured_yards_product_locks_and_unlocks_its_button_and_hotkey() {
         let db = availability_db(0, 2, AVAILABILITY_TREE, |u| {
             if u.odf == "fx_frigate" {
@@ -2604,10 +2636,14 @@ mod tests {
         assert_eq!(opener("m_be", false).len(), 2);
     }
 
-    /// Several builders selected: the stock palette draws the Build button greyed, the other HUDs do not draw it.
+    /// Several builders selected: the stock palette draws the Build button greyed, the other HUDs do not draw it; the
+    /// same for Evolve over several classes.
     #[test]
     fn the_stock_palette_greys_the_build_button_with_several_builders_instead_of_hiding_it() {
-        let defs = || vec![menu_def("m_build", "station", "builder_facility = 1\n")];
+        let defs = || vec![
+            menu_def("m_build", "station", "builder_facility = 1\n"),
+            menu_def("m_evolve", "station", "evolve = 1\n"), menu_def("m_evolve_two", "station", "evolve = 1\n"),
+        ];
         let look = |picks: &[&str], stock: bool| -> Vec<Look> {
             let f = menu_multi(defs(), picks);
             let g = if stock { stock_grid(&f, Page::Top) } else { grid(&f, Page::Top) };
@@ -2616,6 +2652,10 @@ mod tests {
         assert_eq!(look(&["m_build"], true), [Look::Ready]);
         assert_eq!(look(&["m_build", "m_build"], true), [Look::Locked], "greyed, not hidden");
         assert!(look(&["m_build", "m_build"], false).is_empty(), "the other HUDs keep hiding it");
+        // Evolve asks for one class, not for one unit.
+        assert_eq!(look(&["m_evolve", "m_evolve"], true), [Look::Ready]);
+        assert_eq!(look(&["m_evolve", "m_evolve_two"], true), [Look::Locked], "greyed, not hidden");
+        assert!(look(&["m_evolve", "m_evolve_two"], false).is_empty(), "the other HUDs keep hiding it");
     }
 
     /// An enemy planet or station selected: no palette buttons at all (measured, frame, modded bench).
