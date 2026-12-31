@@ -9,7 +9,7 @@ use sta_assets::a2fmt::spr::SpriteTable;
 use sta_sim::command::{Command, CommandKind, Edit, LocalRouter, Order};
 use sta_sim::production::view::{ConstructionSiteView, ProductionJobView, ProductionView};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::{Fixed, Sim, TickOutput, WorldSource, WorldView};
+use sta_sim::{Fixed, Sim, SimEvent, TickOutput, WorldSource, WorldView};
 
 struct Frozen {
     view: Arc<WorldView>,
@@ -110,6 +110,8 @@ fn gate_uses_the_authored_aperture_at_the_launch_pose() {
     let gate = db.key("fx_gate").unwrap();
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(LocalPlayer(Some(PlayerId(0))))
         .add_systems(Update, (sync_build_visuals, sync_launch_portals));
@@ -166,6 +168,8 @@ fn production_roots_follow_head_rewind_cancel_and_independent_yards() {
     let view = source_view(&db);
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(LocalPlayer(Some(PlayerId(0))))
         .add_systems(Update, sync_build_visuals);
@@ -238,6 +242,8 @@ fn replacing_head_drops_private_partial_mesh_asset() {
     let view = source_view(&db);
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(LocalPlayer(Some(PlayerId(0))))
         .add_systems(Update, sync_build_visuals);
@@ -291,6 +297,8 @@ fn hidden_yard_does_not_disclose_its_construction() {
     view.visibility = vec![(PlayerId(0), vec![EntityId(1), EntityId(3)])];
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(LocalPlayer(Some(PlayerId(0))))
         .add_systems(Update, sync_build_visuals);
@@ -380,6 +388,8 @@ fn station_blueprint_survives_travel_then_clears_when_welding_starts() {
     );
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(ContentRes(db))
         .insert_resource(LocalPlayer(Some(PlayerId(0))))
         .add_systems(Update, sync_build_visuals);
@@ -422,6 +432,8 @@ fn station_blueprint_survives_travel_then_clears_when_welding_starts() {
 fn sparks_live_only_on_published_preview_edges() {
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .init_resource::<Assets<FxQuadMaterial>>()
         .init_resource::<ConstructionEdges>()
         .insert_resource(AnimClock::default());
@@ -547,6 +559,8 @@ fn leaving_a_match_removes_blueprints_ship_hulls_and_sparks_without_a_link() {
     let view = source_view(&db);
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .init_resource::<Assets<FxQuadMaterial>>()
         .init_resource::<ConstructionEdges>()
         .init_resource::<crate::render::particles::Particles>()
@@ -607,6 +621,70 @@ fn leaving_a_match_removes_blueprints_ship_hulls_and_sparks_without_a_link() {
             .count(),
         0
     );
+}
+
+/// A yard and its ship out of the local player's sight are drawn while a cineractive reveals the map.
+#[test]
+fn a_cineractive_reveals_a_yards_construction_with_the_yard() {
+    let db = sta_content::fake::db();
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let mut view = (*source_view(&db)).clone();
+    view.visibility = vec![(PlayerId(0), vec![EntityId(1)])];
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(LocalPlayer(Some(PlayerId(0))))
+        .insert_resource(crate::shared::run::CineractiveState { on: true, ..default() })
+        .add_systems(Update, sync_build_visuals);
+    install_link(&mut app, Arc::new(view), vec![row(2, cruiser, 0.5, true, true, None)]);
+    app.update();
+    assert!(roots(&mut app).contains_key(&EntityId(2)));
+    app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
+    app.update();
+    assert!(roots(&mut app).is_empty());
+}
+
+/// A cancelled ship keeps its model and comes apart; one that finished just goes.
+#[test]
+fn a_cancelled_yard_build_comes_apart_from_where_it_stood() {
+    let db = sta_content::fake::db();
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let view = source_view(&db);
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(LocalPlayer(Some(PlayerId(0))))
+        .add_systems(Update, (sync_build_visuals, unbuild::advance).chain());
+    install_link(&mut app, view.clone(), vec![row(1, cruiser, 0.5, true, true, None), row(2, cruiser, 0.9, true, true, None)]);
+    app.update();
+    let hull = roots(&mut app)[&EntityId(1)].0;
+    app.world_mut().write_message(SimMsg(SimEvent::BuildCancelled { builder: EntityId(1), what: cruiser }));
+    app.world_mut().resource_mut::<SimLink>().feed_with_production(view, Vec::new());
+    app.update();
+    assert!(roots(&mut app).is_empty());
+    let world = app.world_mut();
+    let left: Vec<_> = world.query_filtered::<(Entity, &ConstructionPreview), With<unbuild::Unbuild>>().iter(world).map(|(e, p)| (e, p.0)).collect();
+    assert_eq!(left, vec![(hull, 0.5)]);
+}
+
+/// Half way through the first third a cocoon is half opaque and part grown about the evolver; at the end it stands
+/// around the product, on its middle.
+#[test]
+fn a_cocoon_fades_in_around_the_evolver_and_grows_to_the_product() {
+    let cube = |half: f32, at: f32| ModelBounds { min: Vec3::splat(at - half), max: Vec3::splat(at + half) };
+    let fit = CocoonFit { cocoon: cube(1.0, 0.5), evolver: cube(2.0, 0.0), product: cube(10.0, 3.0) };
+    let (at, opacity) = fit.at(0.0);
+    assert_eq!((at.scale, opacity), (Vec3::splat(2.0), 0.0));
+    let (at, opacity) = fit.at(1.0 / 6.0);
+    assert!((opacity - 0.5).abs() < 1e-5 && at.scale.abs_diff_eq(Vec3::splat(2.8), 1e-4), "{at:?}");
+    assert!(at.transform_point(Vec3::splat(0.5)).abs_diff_eq(Vec3::ZERO, 1e-4));
+    let (at, opacity) = fit.at(1.0);
+    assert!(opacity == 1.0 && at.scale.abs_diff_eq(Vec3::splat(18.0), 1e-3), "{at:?}");
+    assert!(at.transform_point(Vec3::splat(0.5)).abs_diff_eq(Vec3::splat(3.0), 1e-3));
 }
 
 #[test]

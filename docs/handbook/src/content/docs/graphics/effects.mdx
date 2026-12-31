@@ -13,6 +13,7 @@ sources:
   - crates/sta64_render/src/render/fx/bees.rs
   - crates/sta64_render/src/render/fx/stock_weld_sparks.rs
   - crates/sta64_render/src/render/construction.rs
+  - crates/sta64_render/src/render/unbuild.rs
   - crates/sta64_render/src/render/fx/stock_shields_down.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/cap.rs
@@ -171,7 +172,19 @@ first, mesh groups and faces in file order), their number growing in proportion
 to the build time until the whole model shows at completion. The build time is
 the build's own, as the producer runs it: the build-time modifier and a computer
 player's handicaps change it. A build shorter
-than the delay grows from its start.
+than the delay grows from its start. The model's own sprites and particle
+emitters come with its first face, those of its running lights when it is done.
+
+In the Armada II family the same picture runs backwards when a unit is recycled
+or a build is cancelled: the model loses its faces evenly, with sparks, until
+nothing is left. Starting from a whole model this takes
+`DECONSTRUCT_PERCENT_TIME` (`RTS_CFG.h`) of the build time; a recycled unit
+follows its own recycling time. When the yard dies, or an unfinished station is
+destroyed, the faces that stand fly apart as hull pieces. The Native profile
+does the same. In Armada I an unfinished model just goes.
+
+An evolver's cocoon fades in at the evolver's size, grows to the size of the new
+unit and breaks into pieces at the end.
 
 In the Stock look each newly revealed face's three edges get a spark, each edge
 of a mesh once, running from its lower-numbered vertex to the other. The built
@@ -558,7 +571,8 @@ otherwise the plain hit (the original games fail there). The Native profile
 compares the name exactly.
 
 A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
-building. In Armada II and Fleet Operations the model goes to its last key while
+building. Without the key the model keeps still while the yard builds (the Native
+profile plays it anyway). In Armada II and Fleet Operations the model goes to its last key while
 the yard is idle and back to its first while it builds. A craft it has just built
 holds the model where it is until the craft has left the yard. Each change
 starts the play again from its own end. A starbase that sets the key does the

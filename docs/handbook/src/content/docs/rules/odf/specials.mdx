@@ -4,6 +4,7 @@ description: Special weapons, cloaking devices and their effect on orders.
 status: works
 sources:
   - crates/sta_content/src/special_wave.rs
+  - crates/sta64_render/src/render/replaced.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_sim/src/colony/
@@ -569,6 +570,12 @@ Only the Fleet Operations games read it, in those two classes; Armada I and
 stock Armada II ignore it. STA64 shows no button for a utility weapon, even one that sets
 `special`.
 
+Two more keys of a Fleet Operations replacement weapon are for the eye only.
+`replacementAnimate = 1` lets the model of each new unit play its animation once
+when it appears. `replacementFractionSOD` names a model that stands in the old
+unit's place, in its owner's colour, and breaks into pieces at once; a name
+without a model shows nothing.
+
 A unit with `showChoiceDialog = 1` (Fleet Operations builds only) opens the
 command info bar while it exists; the bar holds the first places of the
 unit's special-weapon list, in place order, and those buttons leave the command
@@ -578,6 +585,8 @@ palette.
 classLabel = "replaceweapon"
 replacement0class0 = "myship_b"
 isToggledOn = 1
+replacementAnimate = 1
+replacementFractionSOD = "myship_shell.sod"
 ```
 
 Two class keys cap or gate related orders: the `combat` type bit (absent: off)

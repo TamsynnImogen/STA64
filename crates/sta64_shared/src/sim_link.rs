@@ -63,6 +63,8 @@ pub struct SimLink {
     cargo: Vec<sta_sim::economy::view::CargoView>,
     /// Resource-node amounts at the same tick as `curr` (UI-48).
     nodes: Vec<sta_sim::economy::view::NodeView>,
+    /// The units being recycled at the same tick as `curr`.
+    recycling: Vec<sta_sim::economy::recycle::RecycleView>,
     systems: Vec<sta_sim::combat::damage::SystemView>,
     impulse_caps: Vec<(EntityId, sta_sim::Fixed)>,
     /// Weapons that wait before their next shot, at the same tick as `curr`.
@@ -114,10 +116,11 @@ impl SimLink {
         let production = source.production_view();
         let cargo = source.cargo_view();
         let nodes = source.node_view();
+        let recycling = source.recycle_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
         let weapon_waits = source.weapon_waits();
-        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, recycling, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
     }
 
     /// A number for the game this link runs, unique in the process: client state kept per game (the station
@@ -203,6 +206,7 @@ impl SimLink {
         self.production = source.production_view();
         self.cargo = source.cargo_view();
         self.nodes = source.node_view();
+        self.recycling = source.recycle_view();
         self.systems = source.system_view();
         self.impulse_caps = source.impulse_caps();
         self.weapon_waits = source.weapon_waits();
@@ -309,6 +313,11 @@ impl SimLink {
     /// Resource-node amounts at the same simulation tick as `curr` (UI-48).
     pub fn nodes(&self) -> &[sta_sim::economy::view::NodeView] {
         &self.nodes
+    }
+
+    /// The units being recycled at the same simulation tick as `curr`, by id.
+    pub fn recycling(&self) -> &[sta_sim::economy::recycle::RecycleView] {
+        &self.recycling
     }
 
     /// Damaged or switched-off systems (UI-48 system icons), refreshed each tick.
@@ -436,6 +445,7 @@ impl SimLink {
         self.prev = std::mem::replace(&mut self.curr, view);
         self.production = production;
         self.cargo = cargo;
+        self.recycling.clear();
         self.impulse_caps.clear();
         self.weapon_waits.clear();
         self.refresh_lifted();
@@ -464,6 +474,7 @@ impl SimLink {
         self.production = self.source.get().production_view();
         self.cargo = self.source.get().cargo_view();
         self.nodes = self.source.get().node_view();
+        self.recycling = self.source.get().recycle_view();
         self.systems = self.source.get().system_view();
         self.impulse_caps = self.source.get().impulse_caps();
         self.weapon_waits = self.source.get().weapon_waits();

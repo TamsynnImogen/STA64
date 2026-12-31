@@ -89,6 +89,9 @@ fn in_place_it_takes_the_deconstruct_share_of_build_time_and_returns_the_race_fr
     // 300 build ticks x 0.67 (no header: stock A2's) = 201 ticks.
     w.run(195);
     assert!(w.sim.unit(ship).is_some(), "still recycling");
+    let row = w.sim.recycle_view()[0];
+    assert_eq!((row.unit, row.ticks), (ship, 201));
+    assert!((1..=7).contains(&row.left), "{row:?}");
     w.run(10);
     assert!(w.sim.unit(ship).is_none(), "gone after the recycle time");
     // The race sets no fraction: the engine's 0.8; biomatter has no header fraction: 0.
@@ -107,6 +110,7 @@ fn at_a_yard_it_flies_there_and_returns_the_yards_fraction() {
     assert_eq!(w.sim.recycles.job_of(ship).and_then(|j| j.yard), Some(yard));
     w.run(2);
     assert!(w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()), "travelling first");
+    assert!(w.sim.recycle_view().is_empty(), "nothing comes apart on the way");
     assert!(w.sim.view().recycled_at_yard.is_empty(), "the yard has not started");
     while w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()) {
         w.run(1);
