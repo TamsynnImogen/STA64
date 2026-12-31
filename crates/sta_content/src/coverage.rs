@@ -171,6 +171,11 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgTACTICAL_WHERE_MODE",
     "DISABLE_HEIGHT_CHANGE",
     "GRID_FX_MAX_SIZE",
+    // The computer players' cloaks (`sta_sim::specials::computer_cloak`).
+    "EASY_AI_CLOAK_PERCENT",
+    "MEDIUM_AI_CLOAK_PERCENT",
+    "HARD_AI_CLOAK_PERCENT",
+    "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
     // #2304: the strategic-view growth of small craft (`StrategicViewCfg`, render only).
     "cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS",
     "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE",

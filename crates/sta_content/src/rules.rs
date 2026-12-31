@@ -1256,6 +1256,15 @@ pub struct CfgRules {
     /// `STATION_PLACEMENT_GRID_SIZE` (float): the side of the engine's station placement cells, which a
     /// `footprintAligned` station's build site snaps to ([`station_grid_size`](CfgRules::station_grid_size)).
     pub station_placement_grid_size: Option<Fixed>,
+    /// `EASY_AI_CLOAK_PERCENT` (float): see [`ai_cloak_percent`](CfgRules::ai_cloak_percent).
+    pub easy_ai_cloak_percent: Option<Fixed>,
+    /// `MEDIUM_AI_CLOAK_PERCENT` (float).
+    pub medium_ai_cloak_percent: Option<Fixed>,
+    /// `HARD_AI_CLOAK_PERCENT` (float).
+    pub hard_ai_cloak_percent: Option<Fixed>,
+    /// `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK` (float): see
+    /// [`min_move_distance_for_cloak`](CfgRules::min_move_distance_for_cloak).
+    pub min_move_for_cloak: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1328,8 +1337,33 @@ impl CfgRules {
         set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].1, Fixed::to_f32)
     }
 
+    /// The engine's chance that a computer player's craft cloaks, in percent per level, when `RTS_CFG.h` does not
+    /// set it (read from the stock Armada II executable, static; taken over for the rest of the family).
+    pub const DEFAULT_AI_CLOAK_PERCENTS: [Fixed; 3] = [Fixed::from_int(25), Fixed::from_int(50), Fixed::from_int(75)];
+    /// The engine's `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK` when the header does not set it (as
+    /// [`DEFAULT_AI_CLOAK_PERCENTS`](CfgRules::DEFAULT_AI_CLOAK_PERCENTS)).
+    pub const DEFAULT_MIN_MOVE_FOR_CLOAK: Fixed = Fixed::from_int(1500);
+
+    /// The chance, in percent, that a craft of a computer player of `level` cloaks when it takes a long move or
+    /// starts to scout: the level's `EASY_`, `MEDIUM_` or `HARD_AI_CLOAK_PERCENT`, else the engine's own
+    /// ([`DEFAULT_AI_CLOAK_PERCENTS`](CfgRules::DEFAULT_AI_CLOAK_PERCENTS)).
+    pub fn ai_cloak_percent(&self, level: AiDifficulty) -> Fixed {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_cloak_percent,
+            AiDifficulty::Medium => self.medium_ai_cloak_percent,
+            AiDifficulty::Hard => self.hard_ai_cloak_percent,
+        };
+        set.unwrap_or(Self::DEFAULT_AI_CLOAK_PERCENTS[level as usize])
+    }
+
+    /// How far a computer player's craft must be sent before it may cloak for the way:
+    /// `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK`, else the engine's own.
+    pub fn min_move_distance_for_cloak(&self) -> Fixed {
+        self.min_move_for_cloak.unwrap_or(Self::DEFAULT_MIN_MOVE_FOR_CLOAK)
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 20] = [
+    pub const KEYS: [&'static str; 24] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1350,11 +1384,15 @@ impl CfgRules {
         "MEDIUM_AI_SPEED_HANDICAP",
         "EASY_AI_COST_HANDICAP",
         "EASY_AI_SPEED_HANDICAP",
+        "EASY_AI_CLOAK_PERCENT",
+        "MEDIUM_AI_CLOAK_PERCENT",
+        "HARD_AI_CLOAK_PERCENT",
+        "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 20] {
+    fn texts(&self) -> [String; 24] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1378,6 +1416,10 @@ impl CfgRules {
             real(self.medium_ai_speed_handicap),
             real(self.easy_ai_cost_handicap),
             real(self.easy_ai_speed_handicap),
+            real(self.easy_ai_cloak_percent),
+            real(self.medium_ai_cloak_percent),
+            real(self.hard_ai_cloak_percent),
+            real(self.min_move_for_cloak),
         ]
     }
 
@@ -1409,6 +1451,10 @@ impl CfgRules {
         let easy_mining_modifier = real("EASY_MINING_MODIFIER");
         let hard_mining_modifier = real("HARD_MINING_MODIFIER");
         let station_placement_grid_size = real("STATION_PLACEMENT_GRID_SIZE");
+        let easy_ai_cloak_percent = real("EASY_AI_CLOAK_PERCENT");
+        let medium_ai_cloak_percent = real("MEDIUM_AI_CLOAK_PERCENT");
+        let hard_ai_cloak_percent = real("HARD_AI_CLOAK_PERCENT");
+        let min_move_for_cloak = real("cfg_MIN_MOVE_DISTANCE_FOR_CLOAK");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1440,6 +1486,10 @@ impl CfgRules {
             easy_mining_modifier,
             hard_mining_modifier,
             station_placement_grid_size,
+            easy_ai_cloak_percent,
+            medium_ai_cloak_percent,
+            hard_ai_cloak_percent,
+            min_move_for_cloak,
         }
     }
 }
@@ -3346,6 +3396,18 @@ mod cfg_tests {
     }
 
     #[test]
+    fn computer_cloak_chances_read_each_level_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header("float EASY_AI_CLOAK_PERCENT = 12;\nfloat HARD_AI_CLOAK_PERCENT = 0;\nfloat cfg_MIN_MOVE_DISTANCE_FOR_CLOAK = 640.0;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Easy), Fixed::from_int(12));
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Medium), CfgRules::DEFAULT_AI_CLOAK_PERCENTS[1]);
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Hard), Fixed::ZERO);
+        assert_eq!(r.cfg.min_move_distance_for_cloak(), Fixed::from_int(640));
+        let none = Rules::from_header("").0;
+        assert_eq!(none.cfg.min_move_distance_for_cloak(), CfgRules::DEFAULT_MIN_MOVE_FOR_CLOAK);
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3378,6 +3440,10 @@ mod cfg_tests {
         rules.cfg.medium_ai_speed_handicap = Some(Fixed::ONE);
         rules.cfg.easy_ai_cost_handicap = Some(Fixed::ONE);
         rules.cfg.easy_ai_speed_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.hard_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.min_move_for_cloak = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);

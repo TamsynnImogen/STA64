@@ -312,6 +312,25 @@ fn with_no_enemy_in_sight_an_all_out_attack_goes_for_the_main_base_and_leaves_th
     assert!(ai.posture().sent_all_out(EntityId(2)) && ai.posture().sent_all_out(EntityId(3)));
 }
 
+/// An enemy station seen once stays a target out of sight, also in a restored seat; an enemy ship does not.
+#[test]
+fn an_all_out_attack_also_takes_the_enemy_stations_seen_before() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    step(&mut ai, &db, posture_secs(5), &armies(500, 500), true);
+    let mut restored = controller(&db, Difficulty::Normal, true);
+    restored.restore_state(&ai.save_state().unwrap()).unwrap();
+    for ai in [&mut ai, &mut restored] {
+        let orders = step(ai, &db, posture_secs(1801), &armies(500, 500), false);
+        assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
+        assert!(orders.iter().all(|o| matches!(o, Order::Attack { target: EntityId(12), .. })), "{orders:?}");
+        // Gone: nothing is left but the main base.
+        let left: Vec<Unit> = armies(500, 500).into_iter().filter(|u| u.0 != 12).collect();
+        let orders = step(ai, &db, posture_secs(3000), &left, false);
+        assert!(orders.iter().all(|o| matches!(o, Order::AttackPoint { .. })), "{orders:?}");
+    }
+}
+
 /// The ships of an all-out attack that sees no enemy become special forces and leave the build totals; a drawn scout
 /// among them stays in. With an enemy in sight none is reserved.
 #[test]
@@ -380,7 +399,8 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
         + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
         + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
         + postcard::to_allocvec(&ai.base_sites).unwrap().len()
-        + postcard::to_allocvec(&ai.station_sites).unwrap().len();
+        + postcard::to_allocvec(&ai.station_sites).unwrap().len()
+        + postcard::to_allocvec(&ai.seen_stations).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.posture(), ai.posture());

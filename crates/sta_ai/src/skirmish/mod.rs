@@ -538,6 +538,9 @@ pub struct SkirmishController {
     tech_skip_sent: Option<bool>,
     /// Fleet Operations: the bases the seat has founded (saved from state version 13).
     base_sites: base_sites::BaseSites,
+    /// The enemy stations the seat's team has seen at some time, for the all-out attack (`posture`; saved from state
+    /// version 15).
+    seen_stations: BTreeSet<EntityId>,
     /// The sites its search passes over for a while (Armada II family).
     station_sites: station_sites::StationSites,
     /// Armada II family: the seat's strategic map (saved from state version 7).
@@ -646,6 +649,7 @@ impl SkirmishController {
             plan_cursor: PlanCursor::default(),
             tech_skip_sent: None,
             base_sites: Default::default(),
+            seen_stations: BTreeSet::new(),
             station_sites: Default::default(),
             strategic,
             goals,

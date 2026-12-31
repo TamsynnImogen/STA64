@@ -22,8 +22,9 @@
 //! 1. **All-out attack.** Past [`ALL_OUT_ANY`] of game time, or past [`ALL_OUT_WEAK`] with a
 //!    strength at or below [`WEAK`] of the mean, or past [`ALL_OUT_BROKEN`] at or below [`BROKEN`]
 //!    of it, and more than [`ALL_OUT_EVERY`] after the seat's last all-out attack: every armed own
-//!    craft that is no station attacks one enemy unit drawn from those its team sees (one draw per
-//!    craft, from the controller's stream), or, with none in sight, goes for the main enemy base
+//!    craft that is no station attacks one enemy unit drawn from those its team sees and the enemy
+//!    stations it has seen at some time (one draw per craft, from the controller's stream), or,
+//!    with none of either, goes for the main enemy base
 //!    of its strategic map and leaves the planner for good. Roots: slightly later times, and the
 //!    hooks' build-yard and fighter classes stay out.
 //! 2. **Plan.** Until [`LATE`] (Roots: [`ROOTS_LATE`]):
@@ -236,6 +237,10 @@ impl SkirmishController {
         // A ship another player takes is no longer out of the planner, should it come back.
         let seat = self.cfg.player;
         self.posture.all_out.retain(|&ship| view.unit(ship).is_some_and(|u| u.owner == seat));
+        self.seen_stations.retain(|&id| view.unit(id).is_some());
+        self.seen_stations.extend(view.visible_to(seat).into_iter().filter(|u| {
+            u.owner != seat && self.cfg.content.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station)
+        }).map(|u| u.id));
         let step = view.clock / AI_STEP_TICKS;
         if step.is_multiple_of(STRENGTH_STEPS) || self.posture.strengths.is_empty() {
             self.posture.strengths = strengths(view, &self.cfg.content);
@@ -340,7 +345,7 @@ impl SkirmishController {
     }
 
     /// The all-out attack: every armed own craft that is no station attacks an enemy unit the
-    /// team sees, drawn per craft, or with none in sight goes for the main enemy base.
+    /// team sees or an enemy station it has seen, drawn per craft, or with none goes for the main enemy base.
     fn attack_all(&mut self, view: &WorldView, out: &mut Vec<Command>) {
         let seat = self.cfg.player;
         let Some(me) = view.player(seat) else { return };
@@ -355,15 +360,17 @@ impl SkirmishController {
                 })
                 && role_of(&db, u.def) == Role::Warship
         }).map(|u| u.id).collect();
-        // Enemy units the team sees, newest first (the engines put each at the front of the list
+        // Enemy units the team sees, and the enemy stations it has seen at some time, newest first (the engines put each at the front of the list
         // as they walk their units in creation order). They ask the real owner here, so a disguise
         // does not spare a unit from the all-out attack (read from the executable, static).
-        let mut enemies: Vec<EntityId> = view.visible_to(seat).into_iter().filter(|u| {
+        let known = self.seen_stations.iter().filter_map(|&id| view.unit(id));
+        let mut enemies: Vec<EntityId> = view.visible_to(seat).into_iter().chain(known).filter(|u| {
             u.owner != seat && !u.flags.contains(UnitFlags::DYING)
                 && me.relations.contains(&(u.owner, Relation::Enemy))
                 && db.unit(u.def).is_some_and(|def| matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station))
         }).map(|u| u.id).collect();
         enemies.sort_unstable_by(|a, b| b.cmp(a));
+        enemies.dedup();
         let base = self.strategic.as_ref().map(|map| map.main_enemy_base().0);
         for ship in own {
             if enemies.is_empty() {

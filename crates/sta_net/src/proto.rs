@@ -164,7 +164,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
 /// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
-pub const PROTOCOL_VERSION: u16 = 118;
+/// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
+pub const PROTOCOL_VERSION: u16 = 120;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2440,7 +2441,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 118);
+        assert_eq!(PROTOCOL_VERSION, 120);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2450,7 +2451,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x364a_7efd_f7a7_dcdb;
+    const GOLDEN: u64 = 0xaa50_4c27_ce66_1caf;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

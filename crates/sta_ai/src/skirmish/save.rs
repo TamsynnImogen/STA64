@@ -14,7 +14,7 @@ use super::posture::Posture;
 use super::station_sites::StationSites;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -74,6 +74,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.tech_skip_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.base_sites).ok()?);
         data.extend(postcard::to_allocvec(&self.station_sites).ok()?);
+        data.extend(postcard::to_allocvec(&self.seen_stations).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -165,6 +166,12 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI station sites: {err}"))?
         };
+        // Version 15 adds the enemy stations seen; earlier states collect them from now on.
+        let (seen_stations, tail): (BTreeSet<EntityId>, _) = if stored.version < 15 {
+            (BTreeSet::new(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI seen stations: {err}"))?
+        };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
         }
@@ -214,6 +221,7 @@ impl Controller for SkirmishController {
         self.tech_skip_sent = tech_skip_sent;
         self.base_sites = base_sites;
         self.station_sites = station_sites;
+        self.seen_stations = seen_stations;
         self.strategic = strategic;
         self.goals = goals;
         self.fleets = fleets;

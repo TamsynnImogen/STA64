@@ -27,7 +27,8 @@
 //!   one on arrival or when the leg is ended. Never ends. Engine detail not
 //!   followed: it re-chooses every two seconds (STA64 keeps a target until it
 //!   dies or leaves that radius) and warps only while the target warps.
-//! - **Scout.** Never fires, cloaks if it can. Goes to random places near its
+//! - **Scout.** Never fires, cloaks if it can (in the Armada II family only a computer's
+//!   craft, by chance: `specials::computer_cloak`). Goes to random places near its
 //!   start point in a radius of 500 that it has not been to; none left: the
 //!   radius grows by 500 up to the map's diagonal, then any point of the map.
 //!   Never ends. The engine's explored-tile map is approximated by 500-unit
@@ -542,7 +543,7 @@ impl Sim {
                 }
             }
             // Not queued (the queued one was appended above): the course is replaced.
-            Order::MoveWarp { to, .. } => {
+            Order::MoveWarp { to, mode, .. } => {
                 let to = self.clamp_move_goal(*to);
                 let mut warp_ids = ids.clone();
                 warp_ids.sort();
@@ -564,7 +565,7 @@ impl Sim {
                     }
                     self.scripted.rows.insert(id, Job::Warp);
                 }
-                let routes = self.plan_group_move(&warp_ids, to, false, None);
+                let routes = self.plan_group_move(&warp_ids, to, false, *mode);
                 for (id, pts) in routes {
                     let pts: Vec<Vec3> = pts.into_iter().map(|p| self.clamp_move_goal(p)).collect();
                     if let Some(&first) = pts.first() {
@@ -674,7 +675,7 @@ impl Sim {
         }
     }
 
-    fn random_unit(&mut self) -> Fixed {
+    pub(crate) fn random_unit(&mut self) -> Fixed {
         let r = self.rng.next_u64();
         Fixed::from_int(((r >> 40) & 0xFFFF) as i32) / Fixed::from_int(65536)
     }
@@ -858,7 +859,7 @@ impl Sim {
                 }
                 Job::Scout { start, mut radius, dest, mut explored, cloaked, mut watch } => {
                     if !cloaked && let Some(db) = self.content.clone() {
-                        let _ = self.engage_cloak(&db, owner, id);
+                        self.cloak_for_scouting(&db, owner, id);
                     }
                     if let Some(chance) = self.scout_roam(owner) {
                         let mut dest = self.step_scout_roam(pos, chance, dest, &mut watch);

@@ -238,7 +238,7 @@ fn a_special_without_warp_enable_ends_a_warp_and_one_with_it_does_not() {
         });
         let (me, enemy) = (s.me, s.enemy);
         // A warp move; the special at the enemy comes once the craft is at warp.
-        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false, mode: None })]);
         for _ in 0..60 {
             s.sim.step(&[]);
         }
@@ -336,7 +336,7 @@ fn a_press_of_an_object_making_cannon_counts_as_an_order() {
             });
             let (me, enemy) = (s.me, s.enemy);
             if warps {
-                s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+                s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false, mode: None })]);
                 (0..60).for_each(|_| drop(s.sim.step(&[])));
                 assert!(s.sim.scripted.is_warp(me), "{profile:?} {class}: warping first");
             } else {
@@ -395,7 +395,7 @@ fn a_press_without_a_target_drops_the_warp_and_the_move_goes_on() {
             });
             let me = s.me;
             let goal = v(0, 6000);
-            s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: goal, queue: false })]);
+            s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: goal, queue: false, mode: None })]);
             for _ in 0..60 {
                 s.sim.step(&[]);
             }
@@ -584,7 +584,7 @@ fn a_converted_mine_shot_ends_the_warp_move_and_the_freighter_holds() {
             w.base.need_target = Some(false);
         });
         let (me, enemy) = (s.me, s.enemy);
-        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false, mode: None })]);
         for _ in 0..60 {
             s.sim.step(&[]);
         }
@@ -611,7 +611,7 @@ fn a_converted_mine_attack_with_warp_enable_ends_the_warp_on_the_mine_path() {
         w.base.need_target = Some(false);
     });
     let (me, enemy) = (s.me, s.enemy);
-    s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+    s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false, mode: None })]);
     for _ in 0..60 {
         s.sim.step(&[]);
     }

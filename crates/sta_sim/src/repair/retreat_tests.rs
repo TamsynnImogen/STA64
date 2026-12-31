@@ -1057,7 +1057,7 @@ fn a_warp_move_that_is_no_retreat_is_not_reported_as_one() {
             let (mut sim, ship, _) = yardless_side(profile, mission, |_| {});
             sim.apply(&Command {
                 player: PlayerId(1), seq: 0,
-                kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ship], to: base, queue: false }),
+                kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ship], to: base, queue: false, mode: None }),
             });
             assert!(matches!(sim.scripted.job(ship), Some(crate::orders::Job::Warp)), "{profile:?}: it warps");
             assert!(!sim.view().is_retreating(ship), "{profile:?}, mission {mission}");

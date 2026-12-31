@@ -102,7 +102,7 @@ fn a_warp_move_goes_on_at_warp_only_in_three_x() {
     for profile in HOOKS {
         let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
         let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
-        assert!(sim.apply_scripted(OWNER, &Order::MoveWarp { units: vec![old], to: at(0, 9000), queue: false }));
+        assert!(sim.apply_scripted(OWNER, &Order::MoveWarp { units: vec![old], to: at(0, 9000), queue: false, mode: None }));
         assert_eq!(sim.scripted.job(old), Some(&Job::Warp));
         let new = swap(&mut sim, &db, old);
         assert!(target(&sim, new).is_some(), "{profile:?}");

@@ -84,7 +84,7 @@ fn ship(sim: &mut Sim, db: &ContentDb, at: Vec3) -> EntityId {
 }
 
 fn warp_move(id: EntityId, to: Vec3) -> Command {
-    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to, queue: false }) }
+    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to, queue: false, mode: None }) }
 }
 
 fn script(e: Edit) -> Command {

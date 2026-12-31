@@ -176,8 +176,8 @@ pub enum Order {
     /// point firing nothing on the way, then stop. Tag 14.
     AttackPoint { units: Vec<EntityId>, at: Vec3 },
     /// Mission `Goto(.., warp = true)` (SIM-56): a move that asks for warp when
-    /// the goal is far. `queue` as [`Order::Move`]. Tag 15.
-    MoveWarp { units: Vec<EntityId>, to: Vec3, queue: bool },
+    /// the goal is far. `queue` and `mode` as [`Order::Move`] (a queued one has no group, so no mode). Tag 15.
+    MoveWarp { units: Vec<EntityId>, to: Vec3, queue: bool, mode: Option<MoveMode> },
     /// Request yard repair (SIM-40). `Some(yard)` names a facility selected
     /// by the caller; `None` asks the repair runtime to choose a facility.
     /// The runtime owns eligibility, selection and repeat-order policy.
@@ -1373,7 +1373,7 @@ mod tests {
             (12, Order::Scout { units: u.clone() }),
             (13, Order::AttackAny { units: u.clone() }),
             (14, Order::AttackPoint { units: u.clone(), at }),
-            (15, Order::MoveWarp { units: u.clone(), to: at, queue: true }),
+            (15, Order::MoveWarp { units: u.clone(), to: at, queue: true, mode: None }),
             (17, Order::Colonize { units: u.clone(), planet: id }),
             (18, Order::Transport { units: u.clone(), target: id, attack: false }),
             (19, Order::Recrew { units: u.clone(), on: None }),
