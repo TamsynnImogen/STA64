@@ -18,6 +18,9 @@
 //!   divided by `d` once more (the engine's per-light routine for that model scales the light vector by
 //!   `1/d^2` where the other one normalises it: bug-compatible); one of model 0 takes no light.
 //! - The light is used only while its reach (a sphere of radius start + range) is in view.
+//! - A nebula the player's side does not have in sight lights nothing and its phase stands: what is drawn of it is a
+//!   last-seen copy, which runs no simulation and has no light (every game but Armada I, which was not read and takes
+//!   the same rule).
 //! - Armada I gives a nebula its light only when `RTS_CFG.h`'s `ST3D_SHOW_LIGHT_SOURCE_INFO` (absent: 1) is above 0
 //!   and a draw in `[0, one_in_n_chance_of_light_source)` comes out 0 ([`a1_sheds_light`]; read from the executable,
 //!   static). The Armada II family never reads `one_in_n_chance_of_light_source`: every nebula there has its light.
@@ -65,8 +68,8 @@
 //! - **Shots.** An ordnance whose definition sets `lightColor` carries a point light of that colour, with
 //!   `lightFalloffStart` and `lightFalloffRange` (absent: the engine's defaults), at the ordnance's place
 //!   every frame while it lives, in every game (read from the executable, static; `render/fx/stock_shots.rs`).
-//!   The special ordnance the Stock look tracks in flight (`render/fx/a1.rs`) carries it the same way; an ordnance
-//!   class drawn by neither has no light yet (see the TODO file).
+//!   The special ordnance the Stock look tracks in flight (`render/fx/a1.rs`) carries it the same way, and
+//!   `render/fx/special_lights.rs` lights every other ordnance.
 //! - **Objects.** Under the Fleet Operations hooks every object class that sets `lightColor` carries the same
 //!   light at the object's centre (read from the hooks, static; `render/stock/object_lights.rs`).
 //!
@@ -475,6 +478,8 @@ pub struct PointLights {
     pub objects: Vec<StockPointLight>,
     /// The special ordnance in flight that the stock shots do not draw (`render/fx/a1.rs`).
     pub ordnance: Vec<StockPointLight>,
+    /// The ordnance neither of them carries a light for (`render/fx/special_lights.rs`).
+    pub carried: Vec<StockPointLight>,
 }
 
 /// This frame's point lights, as last written into the hulls' shared buffer.
@@ -504,6 +509,8 @@ pub(crate) fn update(
     camera: Query<&Frustum, crate::shared::camera::MainCamera>,
     mut glows: Query<Glow>,
     mut boards: Query<&mut Transform, Without<NebulaGlow>>,
+    parents: Query<&ChildOf>,
+    gates: Query<(Has<crate::render::fog_objects::OutOfSight>, &Visibility), Without<NebulaGlow>>,
     mut current: ResMut<NebulaLights>,
     mut view: ResMut<crate::render::hulls::HullView>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
@@ -517,7 +524,11 @@ pub(crate) fn update(
     let mut all = true;
     for (mut g, t, vis, refit_light, target) in &mut glows {
         let at = t.translation();
-        let drawn = in_view(at, g.radius);
+        // A last-seen copy and a nebula never seen: the puffs hang under a gate (or a unit) that says so.
+        let in_sight = target.is_none_or(|t| {
+            !parents.iter_ancestors(t.entity).any(|a| gates.get(a).is_ok_and(|(copy, vis)| copy || *vis == Visibility::Hidden))
+        });
+        let drawn = in_sight && in_view(at, g.radius);
         g.advance(now, drawn);
         if let Some(target) = target
             && let Ok(mut board) = boards.get_mut(target.entity)
@@ -539,7 +550,7 @@ pub(crate) fn update(
         }
     }
     if stock && let Some(others) = others.as_deref() {
-        for l in others.objects.iter().chain(&others.ordnance).chain(&others.shots) {
+        for l in others.objects.iter().chain(&others.ordnance).chain(&others.carried).chain(&others.shots) {
             if l.reach() > 0.0 && in_view(l.at, l.reach()) {
                 all &= lights.push(l.at.extend(l.falloff_start), l.colour.extend(l.falloff_range));
             }
@@ -989,7 +1000,7 @@ mod tests {
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
         let shot = StockPointLight { at: Vec3::new(1.0, 0.0, 0.0), colour: Vec3::new(0.0, 1.0, 0.0), falloff_start: 50.0, falloff_range: 5.0 };
         let object = StockPointLight { at: Vec3::new(0.0, 0.0, 30.0), colour: Vec3::new(1.0, 0.6, 0.0), falloff_start: 400.0, falloff_range: 700.0 };
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ..default() });
         app.update();
         let lights = app.world().resource::<NebulaLights>().0.clone();
         assert_eq!(lights.pos.len(), 3);
@@ -998,21 +1009,21 @@ mod tests {
         assert_eq!((lights.pos[2], lights.col[2]), (Vec4::new(1.0, 0.0, 0.0, 50.0), Vec4::new(0.0, 1.0, 0.0, 5.0)), "the shot");
         // Many shots: all of them light, the same ones wherever the camera stands.
         let many: Vec<_> = (0..100).map(|i| StockPointLight { at: Vec3::new(i as f32, 0.0, 0.0), ..shot }).collect();
-        app.insert_resource(PointLights { shots: many, objects: Vec::new(), ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: many, objects: Vec::new(), ..default() });
         app.update();
         let lights = app.world().resource::<NebulaLights>().0.clone();
         assert_eq!(lights.pos.len(), 101, "every light");
         assert!((0..100).all(|i| lights.pos[1 + i].x == i as f32), "in their own order, not the camera's");
         // More than the buffer holds: the nebula and the first shots.
         let flood = vec![shot; 2 * MAX_LIGHTS];
-        app.insert_resource(PointLights { shots: flood, objects: vec![object], ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: flood, objects: vec![object], ..default() });
         app.update();
         let lights = app.world().resource::<NebulaLights>().0.clone();
         assert_eq!(lights.pos.len(), MAX_LIGHTS);
         assert_eq!((lights.pos[0].x, lights.pos[1].z), (5.0, 30.0), "nebulae and objects first");
         // The Refit look takes none of them.
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Refit, false);
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ..default() });
         app.update();
         assert_eq!(app.world().resource::<NebulaLights>().0.pos.len(), 0);
     }
@@ -1101,6 +1112,29 @@ mod tests {
         assert_eq!(f(1), [-100.0, -40.0, 32.0 / 141.0, 32.0 / 83.0], "from the lowest reach, 32 cells to the highest");
         assert_eq!(f(3), [1.0, 2.0, 3.0, 25.0]);
         assert_eq!(f(2 + MAX_LIGHTS + 1), [0.5, 0.25, 0.0, 15.0]);
+    }
+
+    /// A nebula out of sight is a last-seen copy: no light on hulls and no step of its phase, until it is seen again. One
+    /// never seen lights nothing either.
+    #[test]
+    fn a_nebula_out_of_sight_lights_no_hull_and_its_phase_stands() {
+        use crate::render::fog_objects::OutOfSight;
+        let (mut app, light) = scene(crate::render::profile::RenderProfile::Stock, false);
+        let gate = app.world_mut().spawn(Visibility::Inherited).id();
+        // The puffs themselves are hidden where a gas volume stands in for them: that is not out of sight.
+        let puffs = app.world_mut().spawn((Transform::default(), Visibility::Hidden, ChildOf(gate))).id();
+        app.world_mut().entity_mut(light).insert(TumbleTarget { entity: puffs, base: Quat::IDENTITY });
+        let lit = |app: &mut App| {
+            app.update();
+            app.world().resource::<NebulaLights>().0.pos.len()
+        };
+        assert_eq!(lit(&mut app), 1, "in sight");
+        app.world_mut().entity_mut(gate).insert(OutOfSight);
+        assert_eq!(lit(&mut app), 0, "a last-seen copy");
+        app.world_mut().entity_mut(gate).remove::<OutOfSight>();
+        assert_eq!(lit(&mut app), 1, "seen again");
+        *app.world_mut().get_mut::<Visibility>(gate).unwrap() = Visibility::Hidden;
+        assert_eq!(lit(&mut app), 0, "never seen");
     }
 
     /// A pulsing nebula rewrites the one shared buffer each step, never the hull materials.

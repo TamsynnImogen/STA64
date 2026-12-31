@@ -135,11 +135,14 @@ pub struct SpecialLook {
     /// The beam ends on the target's shield shape whatever its shields' level and the ordnance's `ignoreShield`, with
     /// shield effects that stand at its ends.
     pub shield_beam: Option<ShieldBeam>,
+    /// The ordnance, and with it its light, stays at the firing hardpoint while the special runs, after its ribbon is
+    /// gone.
+    pub light_stays: bool,
 }
 
 impl SpecialLook {
     pub(super) const fn new(path: ShotPath, timeline: BeamTimeline) -> SpecialLook {
-        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, shield_beam: None }
+        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, shield_beam: None, light_stays: false }
     }
 }
 
@@ -183,7 +186,7 @@ pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<Specia
         REMODULATION_CLASS | PSYCHONIC_BLAST_CLASS => ribbon(Phaser),
         ULTRITIUM_BEAM_CLASS | POINT_DEFENCE_BEAM_CLASS => SpecialLook { fixed_end: true, ..ribbon(Constant) },
         COLONY_BEAM_CLASS => ribbon(Constant),
-        PSIONIC_DISRUPTION_CLASS | CLAIRVOYANT_LINK_CLASS => SpecialLook { skips_shield: true, ..ribbon(Constant) },
+        PSIONIC_DISRUPTION_CLASS | CLAIRVOYANT_LINK_CLASS => SpecialLook { skips_shield: true, light_stays: true, ..ribbon(Constant) },
         ACCELERATOR_CANNON_CLASS => ribbon(Toggled),
         ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, shield_beam: Some(ShieldBeam::Converter), ..ribbon(Toggled) },
         SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, shield_beam: Some(ShieldBeam::Inversion), ..ribbon(Toggled) },
