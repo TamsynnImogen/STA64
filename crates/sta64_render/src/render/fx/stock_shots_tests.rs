@@ -717,9 +717,7 @@ impl Setup {
         for weapon in self.db.weapons() {
             builder = builder.weapon(weapon.clone());
         }
-        let mut rules = sta_content::Rules::default();
-        rules.shots = ShotCfg::default();
-        self.db = builder.build().unwrap().with_rules(rules);
+        self.db = builder.build().unwrap().with_rules(sta_content::Rules::default());
         self
     }
     fn app(&self, profile: Option<RenderProfile>) -> App {
