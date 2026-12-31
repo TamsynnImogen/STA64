@@ -1249,6 +1249,50 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
     assert!(sim.units.get(ship).unwrap().pos.x < Fixed::ZERO, "the new order must survive launch");
 }
 
+/// A map barrier across the way out pushes the hull back every tick: it is let go there and steers for itself, or it
+/// would stand at the barrier for good with every later hull of that yard.
+#[test]
+fn a_new_hull_whose_way_out_is_shut_by_a_field_is_let_go() {
+    let base = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_yard" {
+            unit.radius = Fixed::from_int(90);
+            unit.build_radius = Fixed::from_int(300);
+            unit.launch = Some(sta_content::LaunchPoint {
+                offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+                dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(135), node: Some("bay".into()),
+            });
+        } else if unit.odf == "fx_frigate" {
+            unit.radius = Fixed::from_int(25);
+            unit.build.ticks = 4;
+        }
+        b = b.unit(unit);
+    }
+    let mut sim = game_with_content(Arc::new(b.build().unwrap()));
+    let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
+    sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+    sim.regions = vec![sta_content::Region {
+        kind: sta_content::RegionKind::AsteroidField,
+        shape: sta_content::RegionShape::Sphere { centre: v(400, 0), radius: Fixed::from_int(200) },
+        odf: String::new(),
+    }];
+    fund(&mut sim, 5000);
+    let ship = sim.units.next_id();
+    assert!(build(&mut sim, yard, "fx_frigate", None));
+    for _ in 0..10 {
+        if sim.units.contains(ship) { break; }
+        sim.step(&[]);
+    }
+    assert!(sim.repairs.guided(ship));
+    sim.step(&[cmd(P0, 99, CommandKind::Order(Order::Move { units: vec![ship], to: v(-900, 600), queue: false, mode: None }))]);
+    for _ in 0..1800 { sim.step(&[]); }
+    assert!(!sim.repairs.guided(ship));
+    assert!(sim.units.get(ship).unwrap().pos.x < Fixed::from_int(-600), "still at {:?}", sim.units.get(ship).unwrap().pos.to_f32());
+}
+
 /// A stock Armada II yard (invented: collision radius 90, shield outline 120 by 300 along its
 /// launch axis, class radius `class_radius`) has built a frigate; the frigate is stepped until the
 /// guided exit leg ends. Returns the sim and the hull.

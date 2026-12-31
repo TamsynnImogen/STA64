@@ -716,7 +716,7 @@ impl Sim {
                         self.step_repair_approach(&db, ship, yard, frame, motion);
                         head = false;
                     } else {
-                        self.set_target(ship, Some(self.repair_entry(frame.entry)));
+                        self.set_target(ship, Some(self.repair_entry(frame.entry, craft)));
                     }
                     continue;
                 }
@@ -739,7 +739,8 @@ impl Sim {
         }
     }
 
-    fn repair_entry(&self, mut point: crate::Vec3) -> crate::Vec3 {
+    fn repair_entry(&self, point: crate::Vec3, craft: &sta_content::UnitDef) -> crate::Vec3 {
+        let mut point = crate::regions::entry_beside(&self.still_fields(), point, craft);
         if let Some((low, high)) = self.bounds {
             point.x = point.x.clamp(low.x, high.x);
             point.z = point.z.clamp(low.z, high.z);
@@ -752,7 +753,8 @@ impl Sim {
         if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
             return;
         }
-        let entry = self.repair_entry(frame.entry);
+        let Some(craft) = self.units.get(ship).and_then(|u| db.unit(u.def)) else { return };
+        let entry = self.repair_entry(frame.entry, craft);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
             Some(DockMotion::Docked) => {
@@ -793,13 +795,22 @@ impl Sim {
                 _ => None,
             }
         }).collect();
+        if leaving.is_empty() {
+            return;
+        }
+        let fields = self.still_fields();
+        let held_up = |sim: &Sim, ship: EntityId| sim.units.get(ship)
+            .is_some_and(|u| crate::regions::hold_up(&fields, u.pos, sim.body_radius(u.def)));
         for (ship, yard, launch) in leaving {
             if self.specials.update_skipped(db.profile(), ship, self.clock) {
                 continue;
             }
             if let Some(exit) = launch {
                 if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
-                    if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
+                    if !u.mobile() { continue; }
+                    let out = super::dock::launch_step(u, exit);
+                    if !out && !held_up(self, ship) { continue; }
+                    let u = self.units.get_mut(ship).expect("the ship leaving");
                     if u.target == Some(exit) { u.target = None; }
                 }
                 self.repairs.end(ship);
@@ -811,7 +822,9 @@ impl Sim {
             });
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");
-                if !frame.depart(u) { continue; }
+                let out = frame.depart(u);
+                if !out && !held_up(self, ship) { continue; }
+                let u = self.units.get_mut(ship).expect("valid repair ship");
                 // The berth drove the departure. Resume free flight along that
                 // axis with a fresh control frame, clearing the approach vector
                 // held by craft that can move independently of their facing.

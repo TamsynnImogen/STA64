@@ -650,6 +650,52 @@ fn a_ship_docks_where_the_yards_shield_outline_reaches_past_the_old_entry() {
     assert!(w.whole(ship), "not repaired");
 }
 
+/// A field over the place where the way into the berth starts, or across the way out of it: the ship is repaired all
+/// the same and flies on to the rally point.
+#[test]
+fn a_field_at_a_repair_yard_keeps_no_ship_there() {
+    use sta_content::{Profile, Region, RegionKind, RegionShape};
+    use crate::command::Target;
+
+    let n = Fixed::from_int;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let db = db_on(Some(profile), |u| match u.odf.as_str() {
+            "fx_yard" => {
+                u.radius = n(120);
+                u.repair_attachment = Some(sta_content::repair_geometry::RepairAttachment {
+                    origin: Vec3::ZERO,
+                    axes: [
+                        Vec3 { x: Fixed::ONE, ..Vec3::ZERO }, Vec3 { y: Fixed::ONE, ..Vec3::ZERO }, Vec3 { z: Fixed::ONE, ..Vec3::ZERO },
+                    ],
+                });
+            }
+            "fx_cruiser" => u.radius = n(30),
+            _ => {}
+        });
+        for (at_the_exit, reach) in [(false, 100), (true, 100)] {
+            let what = format!("{profile:?}, at the exit {at_the_exit}");
+            let mut w = world(Arc::clone(&db), -900);
+            let (y, u) = (w.sim.units.get(w.yard).unwrap(), w.sim.units.get(w.ship).unwrap());
+            let frame = super::service::dock_frame(&db, y, db.unit(y.def).unwrap(), db.unit(u.def).unwrap(), Fixed::ZERO).expect("a berth");
+            let (point, ahead) = if at_the_exit { (frame.exit, reach) } else { (frame.entry, -reach) };
+            let centre = Vec3 { x: point.x + frame.heading.0 * n(ahead), y: Fixed::ZERO, z: point.z + frame.heading.1 * n(ahead) };
+            w.sim.regions = vec![Region { kind: RegionKind::AsteroidField, odf: String::new(), shape: RegionShape::Sphere { centre, radius: n(130) } }];
+            w.sim.units.get_mut(w.ship).unwrap().hull[0] = n(900);
+            let rally = v(0, 1800);
+            let command = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Rally { builders: vec![w.yard], at: Target::Point(rally) }) };
+            assert!(!rejected(&w.sim.step(&[command]).events), "{what}");
+            assert!(!rejected(&w.order(vec![w.ship], Some(w.yard))), "{what}");
+            for _ in 0..120 * TICK_HZ {
+                w.sim.step(&[]);
+            }
+            assert!(!w.sim.repairs().guided(w.ship) && w.sim.repairs().yard_of(w.ship).is_none(), "{what}: still at the yard");
+            let at = w.sim.unit(w.ship).unwrap();
+            assert_eq!(at.hull[0], at.hull[1], "{what}");
+            assert!(crate::group::dist_sq_xz(at.pos, rally) < u128::from(n(150).to_bits().unsigned_abs()).pow(2), "{what}: at {:?}", at.pos.to_f32());
+        }
+    }
+}
+
 /// A velocity-controlled ship can approach on a diagonal even when its nose
 /// points along the berth. Repair owns the motion through the output plane.
 /// Steering must start there with the outgoing motion, not the approach.

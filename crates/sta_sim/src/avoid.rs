@@ -999,9 +999,14 @@ fn is_solid(db: &sta_content::ContentDb, kind: EntityKind, d: &sta_content::Unit
     }
 }
 
+/// The body radius of a craft of `d`.
+pub(crate) fn body(d: &sta_content::UnitDef) -> Fixed {
+    three_quarters(d.radius)
+}
+
 /// The room a craft of `d` needs round its goal: [`Sim::steer_around`] moves a goal nearer to a solid away from it.
 pub(crate) fn goal_room(d: &sta_content::UnitDef) -> Fixed {
-    three_quarters(d.radius) + Fixed::from_int(MARGIN)
+    body(d) + Fixed::from_int(MARGIN)
 }
 
 /// The shape craft steer round for a unit of definition `d` at `pos`. `None`: they pass over it.

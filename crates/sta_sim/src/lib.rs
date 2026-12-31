@@ -1359,7 +1359,7 @@ impl Sim {
             // A craft in a gate's queue flies the gate's spline and does no work.
             paused.extend(self.wormhole_transit.craft());
             paused.sort_unstable();
-            let (closed, solids) = (self.stations_closed_to_freight(), self.obstacles());
+            let (closed, solids, fields) = (self.stations_closed_to_freight(), self.obstacles(), self.still_fields());
             let world = economy::ChoiceWorld {
                 computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
@@ -1368,6 +1368,7 @@ impl Sim {
                 paused: &paused,
                 closed: &closed,
                 solids: &solids,
+                fields: &fields,
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),

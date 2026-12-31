@@ -126,6 +126,8 @@ pub(crate) struct ChoiceWorld<'a> {
     pub closed: &'a [EntityId],
     /// What stands still and stops craft ([`crate::Sim::obstacles`]).
     pub solids: &'a [crate::avoid::Obstacle],
+    /// Those of them that are asteroid fields and map barriers ([`crate::Sim::still_fields`]).
+    pub fields: &'a [crate::spatial::Solid],
 }
 
 /// Squared distances and penalties, in squared fixed-point bits (64 fractional bits).
