@@ -1203,3 +1203,107 @@ fn an_armada_one_craft_retreats_by_its_one_pool() {
         assert_eq!(sim.repairs().yard_of(ship).is_some(), leaves, "pool {pool}, on record {held:?}");
     }
 }
+
+/// A craft that leaves for a yard by itself leaves its group like one ordered there: the others go on to the group's
+/// goal, and none of them follows it to the yard.
+#[test]
+fn a_craft_that_retreats_leaves_its_group() {
+    let db = make_db(
+        Profile::Sta2Classic,
+        RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let ships: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(100 * i, 600), AHEAD).unwrap()).collect();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 9000), AHEAD).unwrap();
+    let to = v(0, 8000);
+    sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Move { units: ships.clone(), to, queue: false, mode: None }) }]);
+    let group = sim.group_of(ships[0]).map(|g| g.id);
+    assert!(group.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == group), "one group under way");
+    let leader = sim.group_of(ships[0]).unwrap().leader;
+
+    // The leader fires back on the way and is hit below its retreat strength.
+    sim.weapons.set_attack(leader, enemy);
+    let unit = sim.unit_mut(leader).unwrap();
+    unit.shields.now[0] = Fixed::from_int(40);
+    unit.hull[0] = unit.hull[1] - Fixed::from_int(10);
+    stamp_hit(&mut sim, leader);
+    sim.step_ai_retreat();
+
+    assert_eq!(sim.repairs().yard_of(leader), Some(yard), "it goes to the yard");
+    assert!(sim.group_of(leader).is_none(), "and is out of the group");
+    for &id in ships.iter().filter(|&&id| id != leader) {
+        assert_eq!(sim.group_of(id).map(|g| g.id), group, "the others stay together");
+        assert_ne!(sim.group_of(id).unwrap().leader, leader, "under one of their own");
+    }
+}
+
+/// A player's repair order to a whole selection takes out of the group only the craft a yard takes: the others go on
+/// together, and a later order to all of them makes one group again. Before: the order broke the group up for every
+/// craft of the selection, damaged or not.
+#[test]
+fn a_repair_order_leaves_the_undamaged_of_a_group_together() {
+    let db = make_db(Profile::Sta2Classic, RaceBoarding::default(), RaceRepair::default(), |_| {});
+    let mut sim = make_sim(Arc::clone(&db), Control::Human, Vec::new());
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let ships: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(100 * i, 600), AHEAD).unwrap()).collect();
+    let order = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+    let to = v(0, 8000);
+    sim.step(&[order(1, Order::Move { units: ships.clone(), to, queue: false, mode: None })]);
+    let group = sim.group_of(ships[0]).map(|g| g.id);
+    assert!(group.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == group), "one group under way");
+
+    let damaged = ships[1];
+    let unit = sim.unit_mut(damaged).unwrap();
+    unit.hull[0] = unit.hull[1] / Fixed::from_int(2);
+    sim.step(&[order(2, Order::Repair { units: ships.clone(), yard: None })]);
+    assert_eq!(sim.repairs().yard_of(damaged), Some(yard), "the damaged one goes to the yard");
+    assert!(sim.group_of(damaged).is_none(), "and is out of the group");
+    for &id in ships.iter().filter(|&&id| id != damaged) {
+        assert_eq!(sim.repairs().yard_of(id), None);
+        assert_eq!(sim.group_of(id).map(|g| g.id), group, "the others stay together");
+        assert!(sim.unit(id).unwrap().target.is_some(), "and under way");
+    }
+
+    // The next order to the selection reaches it in the yard's line and groups all three again.
+    sim.step(&[order(3, Order::Move { units: ships.clone(), to, queue: false, mode: None })]);
+    assert_eq!(sim.repairs().yard_of(damaged), None, "the move takes it out of the line");
+    let again = sim.group_of(damaged).map(|g| g.id);
+    assert!(again.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == again), "one group again");
+}
+
+/// Without a yard the craft falls back to a spot at its base, and leaves its group as on the trip to a yard. Before:
+/// it stayed the group's leader, and the others followed it home.
+#[test]
+fn a_craft_that_falls_back_to_its_base_leaves_its_group() {
+    let site = v(-3000, -3000);
+    for profile in HOOKS {
+        let db = make_db(
+            profile,
+            RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+            RaceRepair::default(),
+            |_| {},
+        );
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), vec![StartPos { slot: 1, pos: v(3000, -3000), heading: AHEAD }]);
+        assert!(sim.set_base_site(PlayerId(1), site));
+        let ships: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(100 * i, 600), AHEAD).unwrap()).collect();
+        let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), AHEAD).unwrap();
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Move { units: ships.clone(), to: v(0, 8000), queue: false, mode: None }) }]);
+        let group = sim.group_of(ships[0]).map(|g| g.id);
+        assert!(group.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == group), "{profile:?}: one group under way");
+        let leader = sim.group_of(ships[0]).unwrap().leader;
+
+        sim.weapons.set_attack(leader, enemy);
+        sim.unit_mut(leader).unwrap().shields.now[0] = Fixed::ZERO;
+        sim.unit_mut(leader).unwrap().hull[0] = Fixed::from_int(200);
+        under_fire_for_a_second(&mut sim, leader);
+
+        assert!(sim.retreat_spots.rows().iter().any(|(id, _)| *id == leader), "{profile:?}: it falls back");
+        assert!(sim.group_of(leader).is_none(), "{profile:?}: and is out of the group");
+        for &id in ships.iter().filter(|&&id| id != leader) {
+            assert_eq!(sim.group_of(id).map(|g| g.id), group, "{profile:?}: the others stay together");
+        }
+    }
+}

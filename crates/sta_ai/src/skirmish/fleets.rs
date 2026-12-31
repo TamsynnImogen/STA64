@@ -870,7 +870,7 @@ fn rally_siege(fleet: &mut Fleet, dest: Vec3, s: &mut Step) {
 /// time or when `force`d. The engines' two round tests compare a distance with a squared radius
 /// and so pass everything the square holds (bug-compatible). They ask the station's real owner, so a
 /// disguise does not spare it (read from the executable, static). One under construction takes no attack order.
-fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
+fn list_defences(fleet: &mut Fleet, s: &mut Step, force: bool) {
     let recheck = if s.tuning == Tuning::Roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
     if !force && s.clock.saturating_sub(fleet.listed_at) < recheck {
         return;
@@ -888,9 +888,19 @@ fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
     found.sort_unstable();
     fleet.listed = found.into_iter().map(|(_, id)| id).collect();
     fleet.next_target = 0;
-    fleet.spotter = None;
+    release_spotter(fleet, s);
     fleet.ordered = false;
     fleet.listed_at = s.clock;
+}
+
+/// The fleet's spotter is one no longer. A ship that went to green alert for the role (one that cloaks, [`spot`])
+/// goes back to red, the level a computer seat's ships have otherwise: at green it would not fire again for the rest
+/// of the match (STA64's own rule: the seat sets no other level, so red is the one it had).
+fn release_spotter(fleet: &mut Fleet, s: &mut Step) {
+    let Some((ship, _)) = fleet.spotter.take() else { return };
+    if s.live(ship) && s.def(ship).is_some_and(|d| sta_sim::specials::cloak_def(s.db, d).is_some()) {
+        s.act(vec![ship], Order::Alert { units: vec![ship], level: AlertState::Red }, None);
+    }
 }
 
 /// The next station of the list: skipped once dead, spotted when the team does not see it, and
@@ -906,7 +916,7 @@ fn take_out_next(fleet: &mut Fleet, ships: &[EntityId], s: &mut Step) {
     let target = fleet.listed[fleet.next_target];
     if !s.live(target) {
         fleet.next_target += 1;
-        fleet.spotter = None;
+        release_spotter(fleet, s);
         fleet.ordered = false;
         return;
     }
@@ -923,7 +933,7 @@ fn take_out_next(fleet: &mut Fleet, ships: &[EntityId], s: &mut Step) {
 /// executable, static), which artillery fires at; a large target can be seen before that: the first live ship of the
 /// fleet's scouts, then its non-combat, combat, fleet-defence and artillery ships, to the point
 /// its sensor range less [`SIEGE_SPOTTING_BUFFER`] short of the target. A spotter that can cloaks for it and goes to
-/// green alert.
+/// green alert, until the role ends ([`release_spotter`]).
 fn spot(fleet: &mut Fleet, target: EntityId, s: &mut Step) {
     if s.pos(target).is_some_and(|at| s.view.spot_in_sight(s.seat, at)) {
         return;
@@ -931,6 +941,8 @@ fn spot(fleet: &mut Fleet, target: EntityId, s: &mut Step) {
     if fleet.spotter.is_some_and(|(ship, t)| t == target && s.live(ship) && fleet.ships.contains(&ship)) {
         return;
     }
+    // A spotter for another target, or one that left the fleet, is one no longer.
+    release_spotter(fleet, s);
     let order = [Bucket::Scout, Bucket::NonCombat, Bucket::Combat, Bucket::FleetDefense, Bucket::Artillery];
     let Some(ship) = order.iter().flat_map(|&b| s.ships_in(fleet, b)).find(|&ship| s.live(ship)) else { return };
     let (Some(from), Some(at)) = (s.pos(ship), s.pos(target)) else { return };

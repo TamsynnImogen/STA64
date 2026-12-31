@@ -252,11 +252,18 @@ impl Sim {
         (def.and_then(|d| d.repair.dilithium_recycling).unwrap_or(rd), def.and_then(|d| d.repair.metal_recycling).unwrap_or(rm))
     }
 
-    /// A live, finished yard of `owner` that takes decommissioned ships.
-    fn decommission_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
+    /// A live, finished yard of `owner` ([`alive`] asks both) that takes decommissioned ships.
+    fn decommission_yard_stands(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
             y.owner == owner && alive(y) && y.kind == EntityKind::Station && db.unit(y.def).is_some_and(|d| d.repair.decommission_facility == Some(true))
         })
+    }
+
+    /// A yard a new order may send a ship to: one that stands ([`Sim::decommission_yard_stands`]) and is not being
+    /// taken apart itself, or the ship would be left on its way when the yard goes (STA64's own rule; not measured).
+    /// The ships already in its line keep their place for as long as it stands ([`Sim::step_recycles`]).
+    fn decommission_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
+        self.decommission_yard_stands(db, yard, owner) && self.recycles.job_of(yard).is_none()
     }
 
     /// `Order::Decommission`.
@@ -266,6 +273,8 @@ impl Sim {
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
+        // Stations first: a yard of the same order takes none of its ships, whatever their ids.
+        ids.sort_by_key(|&id| self.units.get(id).is_none_or(|u| u.kind != EntityKind::Station));
         let mut taken = Vec::new();
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
@@ -323,6 +332,7 @@ impl Sim {
         self.clear_scripted(player, &taken);
         for &id in &taken {
             self.repairs.end(id);
+            self.colonies.end_process(id, false);
             self.set_target(id, None);
         }
         true
@@ -375,7 +385,8 @@ impl Sim {
         for (id, job) in self.recycles.jobs.clone() {
             let Some(u) = self.units.get(id) else { continue };
             let Some(ticks) = self.recycle_length(&db, u) else { continue };
-            let valid = alive(u) && job.yard.is_none_or(|y| self.decommission_yard_ok(&db, y, u.owner));
+            // A yard that is being taken apart itself goes on with its line while it stands; new orders pass it by.
+            let valid = alive(u) && job.yard.is_none_or(|y| self.decommission_yard_stands(&db, y, u.owner));
             if !valid {
                 self.recycles.end(id);
                 if u.kind == EntityKind::Craft {

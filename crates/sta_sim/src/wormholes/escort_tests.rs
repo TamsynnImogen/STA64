@@ -94,6 +94,30 @@ fn a_guard_through_before_its_ward_waits_on_the_far_side() {
     }
 }
 
+/// A guard that waits beyond the gate and is promoted there keeps its place: the new craft does not fly back through.
+#[test]
+fn a_promoted_guard_still_waits_on_the_far_side() {
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, ward, other) = world_of(&d, &[NEAR, FAR], &[]);
+        sim.despawn_removed(ward);
+        sim.despawn_removed(other);
+        let cruiser = d.key("fx_cruiser").unwrap();
+        let h = (Fixed::ONE, Fixed::ZERO);
+        let ward = sim.spawn_def(cruiser, PlayerId(1), v(-3500, 0), h).unwrap();
+        let first = sim.spawn_def(cruiser, PlayerId(1), v(700, 0), h).unwrap();
+        sim.step(&[guard(1, vec![first], ward), move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+        assert_eq!(step_through(&mut sim, HZ * 15), [first], "{profile:?}");
+        let gate = label_id(&sim, "G0");
+        assert_eq!(sim.wormhole_transit.ahead.get(&first), Some(&gate), "{profile:?}");
+        let promoted = sim.promote_vessel(&d, first, cruiser).expect("exchanged");
+        assert_eq!(sim.wormhole_transit.ahead.get(&promoted), Some(&gate), "{profile:?}");
+        assert_eq!(step_through(&mut sim, HZ * 60), [ward], "{profile:?}: the guard did not go in again");
+        assert_eq!(ward_of(&sim, promoted), Some(ward), "{profile:?}");
+        assert!(apart(&sim, promoted, ward) < 600.0, "{profile:?}");
+    }
+}
+
 #[test]
 fn a_loader_refuses_an_escort_ahead_at_something_that_is_no_gate() {
     use crate::snapshot::chain;
@@ -202,6 +226,50 @@ fn guards_turn_back_with_a_ward_that_no_longer_goes_in() {
         assert!(guards.iter().all(|&id| ward_of(&sim, id) == Some(ward)), "{profile:?}: they guard again");
         assert!(step_through(&mut sim, HZ * 60).is_empty(), "{profile:?}");
         assert!(guards.iter().all(|&id| apart(&sim, id, ward) < 600.0), "{profile:?}: beside the ward");
+    }
+}
+
+/// The ward's engines fail on its way to the gate, whose queue takes no such craft: its guard turns back to it. Before:
+/// the guard went through and waited on the far side for good.
+#[test]
+fn a_guard_does_not_go_ahead_of_a_ward_that_cannot_move() {
+    use crate::view::UnitFlags;
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, ward, other) = world_of(&d, &[NEAR, FAR], &[]);
+        sim.despawn_removed(ward);
+        sim.despawn_removed(other);
+        let cruiser = d.key("fx_cruiser").unwrap();
+        let h = (Fixed::ONE, Fixed::ZERO);
+        let ward = sim.spawn_def(cruiser, PlayerId(1), v(-3500, 0), h).unwrap();
+        let first = sim.spawn_def(cruiser, PlayerId(1), v(300, 0), h).unwrap();
+        sim.step(&[guard(1, vec![first], ward), move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+        assert!(sim.wormhole_transit.going_into(first).is_some(), "{profile:?}: sent ahead");
+        let stuck = sim.units.get_mut(ward).unwrap();
+        stuck.flags = stuck.flags.with(UnitFlags::ENGINES_OFF, true);
+        assert!(step_through(&mut sim, HZ * 30).is_empty(), "{profile:?}: nobody goes through");
+        assert!(sim.unit(ward).unwrap().flags.contains(UnitFlags::ENGINES_OFF), "{profile:?}");
+        assert!(sim.wormhole_transit.going_into(first).is_none() && sim.wormhole_transit.ahead.is_empty(), "{profile:?}");
+        assert_eq!(ward_of(&sim, first), Some(ward), "{profile:?}: it guards on");
+    }
+}
+
+/// A guard taken over on its way to the gate drops what it carried there: it does not guard its old side's ward on.
+#[test]
+fn a_guard_that_changes_sides_on_the_way_to_the_gate_guards_nobody() {
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, ward, guards) = escort(&d, "fx_cruiser");
+        sim.step(&[guard(1, guards.clone(), ward)]);
+        sim.step(&[move_order(PlayerId(1), 2, vec![ward], v(NEAR.0, NEAR.1))]);
+        let taken = guards[0];
+        assert!(sim.wormhole_transit.going_into(taken).is_some(), "{profile:?}: on its way");
+        assert!(sim.transfer_owner(PlayerId::SCRIPT, taken, crate::world::NEUTRAL), "{profile:?}");
+        assert!(sim.wormhole_transit.going_into(taken).is_none(), "{profile:?}");
+        let through = step_through(&mut sim, HZ * 60);
+        assert!(!through.contains(&taken) && through.contains(&ward), "{profile:?}: {through:?}");
+        assert_eq!(ward_of(&sim, taken), None, "{profile:?}");
+        assert!(sim.unit(taken).unwrap().target.is_none(), "{profile:?}: it stays where it was taken");
     }
 }
 

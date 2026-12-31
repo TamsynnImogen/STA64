@@ -667,6 +667,7 @@ impl Sim {
             self.movement.transfer_course(id, new);
             self.groups.replace_member(id, new, &self.units);
             self.scripted.replace_actor(id, new);
+            self.wormhole_transit.replace_craft(id, new);
         }
         let vessel = self.units.get(new).expect("newly promoted vessel");
         self.production.replace_rally_entity(id, vessel, db);
@@ -769,6 +770,10 @@ impl Sim {
         if linked {
             let original = self.replacements.actors.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
+            // What it hit last and is still dying is the new craft's kill, as after a promotion (STA64's own rule;
+            // not measured).
+            self.dying.replace_attacker(old, new);
+            self.death_rings.replace_attacker(old, new);
         }
         // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
         self.log_successor(&db, &source, new, LogEntry::GoesOn);
@@ -1258,6 +1263,10 @@ impl Sim {
                 self.weapons.retarget_replacement_shots(id, last);
             }
             self.fleet_ops4.replace_carrier(id, last);
+            // What the source hit last and is still dying is its successor's kill, as after a promotion (STA64's own
+            // rule; not measured).
+            self.dying.replace_attacker(id, last);
+            self.death_rings.replace_attacker(id, last);
             let before = self.fleet_ops4.rules.retained_footprints.len();
             self.retire(id);
             if options.clears_footprint && def.is_starbase {
@@ -2997,6 +3006,33 @@ CrewCost = -30
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));
             assert!(!sim.apply_edit(PlayerId::BENCH, &Edit::ScriptReplace { request: 6, old: new, odf: old_def }), "scripts only");
+        }
+    }
+
+    /// A craft that goes on as another keeps the kill it made while its victim still dies: through its replace
+    /// weapon and through a script's replace as through a promotion (STA64's own rule; not measured). Before: only
+    /// the promotion handed it on, and the kill was nobody's.
+    #[test]
+    fn the_successor_takes_the_kill_its_source_made() {
+        use crate::command::Edit;
+        for profile in HOOKS {
+            for way in 0..3 {
+                let (mut sim, db, old, new) = fixture_in(Some(profile), "replacementKeepOwner = 0\n");
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                let victim = sim.spawn_def(old, OWNER, Vec3::from_f32([400.0, 0.0, 0.0]), HEADING).unwrap();
+                assert!(sim.start_dying(&db, vec![(victim, Some(source))]).is_empty(), "{profile:?}: it has a dying phase");
+                let made = match way {
+                    0 => replace_now(&mut sim, source, new).expect("replaced"),
+                    1 => {
+                        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 5, old: source, odf: new }));
+                        sim.units.iter().find(|u| u.def == new).expect("replaced").id
+                    }
+                    _ => sim.promote_vessel(&db, source, new).expect("promoted"),
+                };
+                assert!(!sim.units.contains(source), "{profile:?}, way {way}: the source is gone");
+                assert!(sim.dying.contains(victim), "{profile:?}, way {way}: still dying");
+                assert!(sim.dying.killed_by(made) && !sim.dying.killed_by(source), "{profile:?}, way {way}");
+            }
         }
     }
 

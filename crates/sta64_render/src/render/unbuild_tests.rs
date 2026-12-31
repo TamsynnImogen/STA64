@@ -172,3 +172,24 @@ fn a_cancelled_build_breaks_up_with_its_yard() {
     app.update();
     assert!(apart(&mut app)[0].2);
 }
+
+/// A rig that dies takes its site with it, and the sim reports the site as removed, not destroyed: the faces revealed
+/// so far still fly in the Armada II family. Before: the site just vanished. A rig that a script removes, and Armada I
+/// (not read), leave nothing.
+#[test]
+fn a_site_breaks_up_when_its_rig_dies() {
+    let (_, view) = app(Profile::Sta2Classic, Vec::new());
+    let (site, rig) = (EntityId(2), EntityId(1));
+    let died = |ids: &[EntityId]| Ends { cancelled: Vec::new(), destroyed: ids.iter().copied().collect() };
+    let family = Rules::of(Profile::Sta2Classic);
+    let gone = without(&view, 1);
+    assert!(site_breaks_up(family, site, Some(rig), &died(&[rig]), &gone));
+    assert!(site_breaks_up(family, site, None, &died(&[site]), &gone), "destroyed itself");
+    assert!(!site_breaks_up(family, site, Some(rig), &died(&[]), &gone), "the rig was removed");
+    assert!(!site_breaks_up(family, site, None, &died(&[rig]), &gone), "not its rig");
+    assert!(!site_breaks_up(Rules::of(Profile::Sta1Classic), site, Some(rig), &died(&[rig]), &gone));
+    // The rig is still in its dying phase when the site goes.
+    let mut dying = (*view).clone();
+    dying.units[0].flags = dying.units[0].flags.with(UnitFlags::DYING, true);
+    assert!(site_breaks_up(family, site, Some(rig), &died(&[]), &dying));
+}
