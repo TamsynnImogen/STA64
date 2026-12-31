@@ -1267,7 +1267,8 @@ mod tests {
                 }
             }
             assert_eq!(followed, [(1, "bolt_hit.wav".to_owned())], "{profile:?}");
-            assert_eq!(placed, ["burst.wav"], "{profile:?}");
+            // The second is the cruiser's own, as it goes.
+            assert_eq!(placed, ["burst.wav", "fx_explode_large"], "{profile:?}");
             assert!(ended, "{profile:?}");
         }
         // Out of sight the hit sound starts muted under the hooks and not at all in the stock game.
@@ -1429,10 +1430,11 @@ mod tests {
         for profile in sta_content::Profile::ALL {
             let count = |timeline: &str| {
                 let (mut app, log) = scene_in(fake_as(profile, |_| {}), timeline, Some(PlayerId(0)));
-                run(&mut app, &log, 30).len()
+                // Not the voice line that tells the shooter's owner of a hit: a ring has no shooter.
+                run(&mut app, &log, 30).into_iter().filter(|p| p.1 == Bus::Sfx).count()
             };
             // The fake weapons name no hit sound: in the Armada II family the beam's hit is silent as well.
-            assert_eq!(count(&ring) + usize::from(!profile.is_armada2()), count(FIRING), "{profile:?}: the beam's hit sounds, the ring's does not");
+            assert_eq!(count(&ring) + usize::from(!profile.is_armada2()), count(FIRING), "{profile:?}: only a beam's hit can sound");
         }
     }
 
