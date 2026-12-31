@@ -27,6 +27,18 @@ pub(crate) fn ring_hits(profile: Profile) -> RingHits {
     }
 }
 
+/// A repulsion field that reaches a station does its ordnance damage there. It never pushes or holds one.
+pub(crate) fn repulsion_field_damages_stations(profile: Profile) -> bool {
+    match profile {
+        // Its hit is over at once on a station: read from the executable, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Not read; STA64's rule for every other weapon.
+        Profile::Sta1Classic => true,
+        // Ours: as every other weapon.
+        Profile::Native => true,
+    }
+}
+
 /// A repulsion wave's hit registers its caster as the attacker of the craft it reaches.
 pub(crate) fn repulsion_wave_registers(profile: Profile) -> bool {
     match profile {

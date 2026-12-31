@@ -2396,6 +2396,9 @@ pub struct WeaponDef {
     /// Explicit weapon override for legacy hardpoint arcs. An omitted value
     /// takes the firing unit's effective setting.
     pub legacy_fire_arcs: Option<bool>,
+    /// The arc `restrictFireArc` and `fireArc` give this weapon wherever it is mounted. An authored mount has it in
+    /// [`Hardpoint::arc`]; a weapon a craft gains in play has only this one.
+    pub arc: Option<FireArc>,
     /// Roots (Fo4) only: the weapon's restricted arc is about the shooter's rear axis, not its
     /// bow. Set when `restrictFireArc` is on and `fireEventID` names an entry of the events
     /// table other than its first (the engine keeps the event's id in that slot and flips the
@@ -3207,6 +3210,7 @@ impl WeaponDef {
             damage_variance: Fixed::ZERO,
             features: None,
             legacy_fire_arcs: None,
+            arc: None,
             rear_arc: false,
             rear_arc_event: None,
             resource: None,

@@ -148,7 +148,7 @@ impl ArcGate {
         }
         match self.legacy {
             Some(arc) if self.cone => {
-                let facing = if self.world_axis { (Fixed::ZERO, Fixed::ONE) } else { owner.heading };
+                let facing = if self.world_axis { (Fixed::ZERO, Fixed::ONE) } else { crate::kinematics::borg::leading_side(owner) };
                 // Roots' rear flag negates the whole facing vector, its pitch included.
                 let facing = if self.rear { (-facing.0, -facing.1) } else { facing };
                 if self.world_axis {

@@ -1378,17 +1378,15 @@ impl Sim {
         }
     }
 
-    /// Turns the hits in `events[from..]` that a reflector sends back onto their shooter. A
-    /// reflected hit drops the location its shot rolled on the reflector (`impact_rules`): the
-    /// original rolls a reflected shot's or beam's location anew on its new target when the
-    /// reflection makes it (read from the executable, static), which here is when it lands.
-    /// INTERIM: without the reflector's facing share (not determined).
-    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize, impact_rules: &mut Vec<(usize, crate::combat::damage::ImpactRule)>) {
+    /// Turns the hits in `events[from..]` that a reflector sends back onto their shooter. A shot or beam that rolled
+    /// its hit location when it was made (`impact_rules`; the Armada II family) keeps it and lands on that location's
+    /// node on the shooter, the one nearest the point it had reached on the reflector (read from the executable,
+    /// static). Armada I rolls at the hit, so on the shooter (read from the executable, static).
+    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize, impact_rules: &[(usize, crate::combat::damage::ImpactRule)]) {
         if self.specials.a1.holds.is_empty() {
             return;
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let mut retargeted = Vec::new();
         for (index, event) in (from..).zip(&mut self.events[from..]) {
             let SimEvent::Hit {
                 target,
@@ -1453,16 +1451,15 @@ impl Sim {
             }
             (*target, *by) = (*by, *target);
             *face = facing(source.heading, source.pos, defender.pos);
-            *at = source.pos;
-            retargeted.push(index);
-        }
-        for index in retargeted {
-            if let Ok(i) = impact_rules.binary_search_by_key(&index, |row| row.0) {
-                match impact_rules[i].1.retargeted() {
-                    Some(rule) => impact_rules[i].1 = rule,
-                    None => { impact_rules.remove(i); }
+            let location = impact_rules.binary_search_by_key(&index, |row| row.0).ok().and_then(|i| impact_rules[i].1.location());
+            *at = match location.zip(db.unit(source.def)) {
+                Some((location, class)) => {
+                    let node = crate::combat::casualty::aim_node(class, location, source, *at);
+                    let offset = crate::combat::casualty::aim_offset(db, location, node, source);
+                    Vec3 { x: source.pos.x + offset.x, y: source.pos.y + offset.y, z: source.pos.z + offset.z }
                 }
-            }
+                None => source.pos,
+            };
         }
     }
 }

@@ -671,7 +671,7 @@ impl Sim {
         let vessel = self.units.get(new).expect("newly promoted vessel");
         self.production.replace_rally_entity(id, vessel, db);
         self.recrew.transfer(id, vessel, db);
-        self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
+        self.weapons.promote_attacker(db, &self.units, id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
         self.death_rings.replace_attacker(id, new);
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
@@ -711,7 +711,7 @@ impl Sim {
             self.subsystems.edit(new, |state| *state = row);
         }
         self.weapons.ammunition.carry_stores(old, new, before, next);
-        self.weapons.retarget_replacement_shots(old, new);
+        self.weapons.retarget_replacement_shots(db, &self.units, old, new);
         if source.kind == EntityKind::Craft {
             self.economy.carry_cargo(db, old, new, key);
             self.specials.carry_cloak(db, &mut self.units, source, new);
@@ -763,7 +763,7 @@ impl Sim {
         }
         if craft {
             self.copy_preserved_weapons(&db, &source, new);
-            self.weapons.retarget_replacement_shots(old, new);
+            self.weapons.retarget_replacement_shots(&db, &self.units, old, new);
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
@@ -1255,7 +1255,7 @@ impl Sim {
             self.replacements.set_mount(id, index, mount);
         } else {
             if self.units.get(last).is_some_and(|unit| unit.kind == EntityKind::Craft) {
-                self.weapons.retarget_replacement_shots(id, last);
+                self.weapons.retarget_replacement_shots(db, &self.units, id, last);
             }
             self.fleet_ops4.replace_carrier(id, last);
             let before = self.fleet_ops4.rules.retained_footprints.len();

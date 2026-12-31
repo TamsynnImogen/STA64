@@ -348,10 +348,16 @@ impl Weapons {
         self.attack.insert(unit, target);
     }
 
-    pub(crate) fn retarget_replacement_shots(&mut self, old: EntityId, new: EntityId) {
+    /// The shots and beams on their way to `old` go on to `new`. A shot that rolled its hit location picks its node
+    /// again, on the new unit's own list: the one nearest where the shot is.
+    pub(crate) fn retarget_replacement_shots(&mut self, db: &ContentDb, units: &Entities, old: EntityId, new: EntityId) {
+        let unit = units.get(new);
+        let class = unit.and_then(|unit| db.unit(unit.def));
         for shot in &mut self.shots {
             if shot.target == old {
                 shot.target = new;
+                shot.aim_node = shot.location.zip(unit.zip(class))
+                    .and_then(|(location, (unit, class))| super::casualty::aim_node(class, location, unit, shot.pos));
             }
         }
         self.beams.retain(|b| b.target != old || b.a1_aim.is_none());
@@ -362,7 +368,7 @@ impl Weapons {
         }
     }
 
-    pub(crate) fn promote_attacker(&mut self, old: EntityId, new: EntityId, keep_attack: bool) {
+    pub(crate) fn promote_attacker(&mut self, db: &ContentDb, units: &Entities, old: EntityId, new: EntityId, keep_attack: bool) {
         let attack = self.attack.remove(old);
         for (_, target) in self.attack.iter_mut() {
             if *target == old { *target = new; }
@@ -370,7 +376,7 @@ impl Weapons {
         if keep_attack && let Some(target) = attack.filter(|&target| target != old) {
             self.attack.insert(new, target);
         }
-        self.retarget_replacement_shots(old, new);
+        self.retarget_replacement_shots(db, units, old, new);
         for shot in &mut self.shots {
             if shot.shooter == old { shot.shooter = new; }
         }
