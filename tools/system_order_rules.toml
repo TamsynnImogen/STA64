@@ -433,8 +433,8 @@ data = ["game::mission_convert::ConversionState", "Messages<game::mission_conver
 reason = "progress and end of a conversion are shown a frame later; the state stays until they are"
 
 [[harmless]]
-a = 'render::(fx::(a1|stock_shots)::.*|stock::object_lights::collect)'
-b = 'render::(fx::(a1|stock_shots)::.*|stock::object_lights::collect)'
+a = 'render::(fx::(a1|stock_shots|special_lights)::.*|stock::object_lights::collect)'
+b = 'render::(fx::(a1|stock_shots|special_lights)::.*|stock::object_lights::collect)'
 data = ["render::stock::nebula_light::PointLights"]
 reason = "each fills its own list of lights; they are read after all of them"
 
