@@ -587,6 +587,9 @@ impl Sim {
         // Also when no order sent it (a computer seat's retreat): a group must not follow its leader to the yard.
         self.leave_groups(&taken);
         for &id in &taken {
+            // Only for those the yard takes: a ship of the order that needs no repair goes on with its work.
+            self.recycles.end(id);
+            self.colonies.end_process(id, false);
             self.watchdog.remove(id);
             self.movement.clear_waypoints(id);
             let to = self.repairs.yard_of(id).and_then(|y| self.units.get(y)).map(|y| y.pos);
@@ -625,14 +628,17 @@ impl Sim {
             _ => return,
         };
         for &id in units {
-            // Steer to the new target only after clearing the hull. Otherwise
-            // collision resolution can eject a ship from inside the builder.
-            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
-                continue;
-            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.repairs.end(id);
+                self.leave_yard_line(id);
             }
+        }
+    }
+
+    /// A new order takes `id` out of its yard's line, unless it is on its way out of the yard already: it steers to
+    /// the new target only after clearing the hull, or collision resolution could eject it from inside the builder.
+    pub(crate) fn leave_yard_line(&mut self, id: EntityId) {
+        if !matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+            self.repairs.end(id);
         }
     }
 

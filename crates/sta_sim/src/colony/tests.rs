@@ -493,6 +493,40 @@ fn another_order_leaves_the_landed_colonists_and_frees_the_planet() {
     assert!(sim.colonies().process(t).is_some());
 }
 
+/// [`content`] with a colony ship that is recycled where it stands, over many ticks.
+fn recycling_content() -> Arc<ContentDb> {
+    let base = content(true);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in base.units().cloned() {
+        if u.odf == "fx_colony" {
+            u.repair.recycles_in_place = Some(true);
+            u.build.ticks = 3000;
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
+}
+
+/// An order to be recycled replaces the colonising like any other order: the landed colonists stay and the planet is
+/// free. Before: the ship went on sending pods while it was taken apart.
+#[test]
+fn a_decommission_ends_the_colonising() {
+    let mut sim = game(recycling_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let s = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, s, planet));
+    run(&mut sim, 150 * 3);
+    assert!(sim.colonies().process(s).is_some());
+    assert!(run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Decommission { units: vec![s], yard: None })));
+    assert!(sim.recycles.job_of(s).is_some(), "it is being recycled");
+    assert!(sim.colonies().process(s).is_none());
+    assert_eq!(sim.colonies().row(planet).unwrap().colonizer, None);
+    assert_eq!(pop(&sim, planet), n(400));
+}
+
 #[test]
 fn a_dying_ship_clears_the_colonizer_without_rolling_back() {
     let mut sim = game(content(true));

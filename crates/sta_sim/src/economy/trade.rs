@@ -459,6 +459,9 @@ impl Sim {
         self.weapons.stop_attack(&self.units, player, &taken);
         self.economy.cancel(self.content.as_deref(), &self.units, player, &taken);
         for (id, mut trader) in redirected {
+            // The route replaces a yard trip and a recycling, like any order that sends the ship somewhere else.
+            self.leave_yard_line(id);
+            self.recycles.end(id);
             self.approach_warp.remove(id);
             self.watchdog.remove(id);
             self.movement.clear(id);

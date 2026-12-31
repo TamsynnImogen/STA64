@@ -24,7 +24,7 @@
 use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, PlayerId};
 
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::{Order, Target};
 use crate::relations::Diplomacy;
 use crate::specials::SpecialKind;
 use crate::Sim;
@@ -110,7 +110,7 @@ impl Sim {
             return;
         }
         let order = |this: &mut Sim, order: Order| {
-            this.apply_command(&Command { player, seq, kind: CommandKind::Order(order) })
+            this.apply_inner_order(player, seq, order)
         };
         let mut stopped = false;
         if !warp_left && w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {

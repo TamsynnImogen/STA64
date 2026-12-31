@@ -541,6 +541,29 @@ impl Sim {
         id
     }
 
+    /// What an order that replaces a unit's work ends besides what its own code ends: colonising, a transport, a
+    /// yard trip, a recycling, its place in a group and what it carried to a gate. [`Sim::apply`] runs these for the
+    /// order of a command; an order a command gives inside itself needs them as much.
+    pub(crate) fn work_ends_after_order(&mut self, player: PlayerId, order: &command::Order) {
+        self.colonies_after_order(player, order);
+        self.transports_after_order(player, order);
+        self.repairs_after_order(player, order);
+        self.recycles_after_order(player, order);
+        self.groups_after_order(player, order);
+        self.wormholes_after_order(player, order);
+    }
+
+    /// An order a command gives inside itself (the stop before a held special, the attack that follows a special
+    /// that fired): applied, and when taken followed by [`Sim::work_ends_after_order`]. Before, such an order left a
+    /// craft in its yard's line or at its recycling, which then fought the new order for the craft.
+    pub(crate) fn apply_inner_order(&mut self, player: PlayerId, seq: u32, order: command::Order) -> bool {
+        let taken = self.apply_command(&command::Command { player, seq, kind: command::CommandKind::Order(order.clone()) });
+        if taken {
+            self.work_ends_after_order(player, &order);
+        }
+        taken
+    }
+
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
         self.units.get(id)
     }
@@ -602,6 +625,7 @@ impl Sim {
             } else {
                 o
             };
+            // The same list, without the reports, is in `work_ends_after_order`.
             self.colonies_after_order(c.player, o);
             self.transports_after_order(c.player, o);
             self.repairs_after_order(c.player, o);
@@ -1007,8 +1031,10 @@ impl Sim {
                             // A station has no warp to end, and keeps what it builds, as under an attack order.
                             if self.special_warp_enabled(&db, id, *slot) || self.units.get(id).is_some_and(|u| u.kind == world::EntityKind::Station) {
                                 self.clear_orders_keeping_warp(c.player, id);
+                                // It replaces the unit's work like an order that is no stop.
+                                self.work_ends_after_order(c.player, &Order::AttackAny { units: vec![id] });
                             } else {
-                                self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                                self.apply_inner_order(c.player, c.seq, Order::Stop { units: vec![id] });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
                             held.push(id);

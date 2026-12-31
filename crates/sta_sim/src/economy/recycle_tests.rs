@@ -201,6 +201,28 @@ fn another_order_stops_it_and_nothing_is_returned() {
     assert_eq!(w.stock(0), before);
 }
 
+/// A ship being recycled that a yard takes for repair is repaired, not recycled, by a priority repair as by a plain
+/// one. Before: the priority order left the recycling running beside the yard trip.
+#[test]
+fn a_priority_repair_stops_it_too() {
+    let d = db(|u| match u.odf.as_str() {
+        "fx_cruiser" => u.repair.recycles_in_place = Some(true),
+        "fx_yard" => u.repair.repair_facility = Some(true),
+        _ => {}
+    });
+    let mut w = world(d, 600);
+    let (ship, yard) = (w.ship, w.yard);
+    let hull = w.sim.units.get_mut(ship).unwrap();
+    hull.hull[0] = hull.hull[1] / Fixed::from_int(2);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    w.run(50);
+    assert!(w.sim.recycles.job_of(ship).is_some());
+    let repair = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::PriorityRepair { units: vec![ship], yard: None }) };
+    w.sim.step(&[repair]);
+    assert_eq!(w.sim.repairs().yard_of(ship), Some(yard), "the yard takes it");
+    assert!(w.sim.recycles.job_of(ship).is_none(), "and the recycling is over");
+}
+
 #[test]
 fn a_snapshot_mid_recycle_continues_alike_and_bad_records_are_refused() {
     let d = db(|u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });

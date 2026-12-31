@@ -323,6 +323,7 @@ impl Sim {
         self.clear_scripted(player, &taken);
         for &id in &taken {
             self.repairs.end(id);
+            self.colonies.end_process(id, false);
             self.set_target(id, None);
         }
         true
