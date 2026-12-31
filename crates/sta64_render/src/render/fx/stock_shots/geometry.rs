@@ -147,3 +147,9 @@ pub fn miss_aim(start: Vec3, centre: Vec3, radius: f32, turn: f32) -> Option<Vec
     let across = Quat::from_axis_angle(line, turn * std::f32::consts::TAU) * line.any_orthonormal_vector();
     Some(centre + across * radius)
 }
+
+/// Where a beam that missed ends: the weapon's `range` from its `start` (its hardpoint, wherever the shooter has moved
+/// it) along the direction it was fired in (read from the executable, static).
+pub fn missed_beam_end(start: Vec3, course: Vec3, range: f32) -> Vec3 {
+    start + course * range
+}

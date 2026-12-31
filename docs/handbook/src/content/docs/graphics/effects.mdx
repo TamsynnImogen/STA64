@@ -229,6 +229,9 @@ flies straight on until its `lifeSpan` ends (without the key, as far as its
 weapon's range). A beam that misses is drawn along the same line to the weapon's
 range for `BEAM_MISS_LIFETIME` seconds of `RTS_CFG.h`, and is not drawn when the
 header has no such entry. Nothing is hit and no shield or hull effect appears.
+Only a weapon whose own `classLabel` is `cannon` or `launcher` (under the Fleet
+Operations hooks `cannonimp` too) fires anything on a miss; a miss of any other
+weapon class costs its energy, plays its sound and reloads, and no shot is drawn.
 Armada I's rule is not read yet: there a miss is still drawn into the target.
 
 ### Colour and animation of a shield hit
@@ -238,7 +241,7 @@ colour numbers doubled and tinted from green (full shields) to red (empty),
 clamped at full: a texel stored as 64 shows as 128. The shields-down model and
 the special weapons' shield bubbles are doubled the same way, untinted, and so is a shockwave ring, which is built
 the same way. Armada I's brightness is not measured yet and is
-drawn dimmer. In the
+drawn dimmer; its shockwave ring keeps the stored colour. In the
 Fleet Operations profiles (FO 3.x, FO 4 and Roots) the texture animation of each
 hit starts at its first cell when the shot lands; in Armada I and Armada II all
 hits show the same cell of one running animation.

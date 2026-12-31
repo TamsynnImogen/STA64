@@ -691,6 +691,9 @@ impl Weapons {
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
                 self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            } else {
+                // The special's shot missed: nothing lands, and the drawing is told as for any other shot.
+                events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             }
             return;
         }

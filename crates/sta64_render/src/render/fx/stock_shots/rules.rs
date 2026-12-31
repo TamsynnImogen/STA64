@@ -56,3 +56,16 @@ pub(super) fn missed_shots_fly_past(profile: Profile) -> bool {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
     }
 }
+
+/// Whether a miss of any weapon class is drawn flying past. Else only a class whose miss leaves the ship is
+/// (`sta_sim::combat::hit_roll::miss_leaves_the_ship`), and the miss of any other class draws no shot at all.
+pub(super) fn a_miss_of_any_class_is_drawn(profile: Profile) -> bool {
+    match profile {
+        // STA64's own content names no such classes.
+        Profile::Native => true, // ours
+        // Not read there, and not asked: its misses keep today's drawing ([`missed_shots_fly_past`]).
+        Profile::Sta1Classic => true, // ?
+        // Only the cannon and launcher classes have a miss of their own; the others fire nothing.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // S
+    }
+}

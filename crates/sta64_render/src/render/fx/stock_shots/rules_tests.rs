@@ -119,4 +119,6 @@ fn the_converter_raises_its_effect_on_empty_and_full_shields_and_inversion_not_o
 fn the_armada_two_family_stops_shots_at_the_shield_and_flies_misses_past() {
     assert_eq!(games(rules::shots_stop_at_the_shield), [Fo4, FleetOps4, Fo3, Sta2Classic]);
     assert_eq!(games(rules::missed_shots_fly_past), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
+    // In the Armada II family only a class with a miss of its own draws one.
+    assert_eq!(games(rules::a_miss_of_any_class_is_drawn), [Native, Sta1Classic]);
 }

@@ -1329,14 +1329,20 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
     assert_eq!(after.last().unwrap(), &vec![ShotPath::Streak], "the torpedo's sprite ended at the hit, the pulse flies on");
 }
 
-/// [`content`] as the game `profile` (no feature switched on).
+/// [`content`] as the game `profile` (no feature switched on), every weapon a cannon.
 fn content_as(profile: sta_content::Profile, shots: ShotCfg) -> ContentDb {
+    content_launched_by(profile, shots, "cannon")
+}
+
+/// [`content_as`] with every weapon's own class `launcher` (its ordnance classes stay).
+fn content_launched_by(profile: sta_content::Profile, shots: ShotCfg, launcher: &str) -> ContentDb {
     let base = content(ShotCfg::default());
     let mut builder = ContentBuilder::default().profile(profile).features(sta_content::Features::default());
     for unit in base.units() {
         builder = builder.unit(unit.clone());
     }
-    for w in base.weapons().cloned() {
+    for mut w in base.weapons().cloned() {
+        w.launcher = sta_content::ClassLabel::new(launcher);
         builder = builder.weapon(w);
     }
     let mut rules = sta_content::Rules::default();
@@ -1451,6 +1457,71 @@ fn a_flying_shot_that_missed_flies_past_its_target() {
     }
     let rows = run(Profile::Sta1Classic, true);
     assert!(!rows.is_empty() && rows.iter().all(|r| r.1.target == Target::Entity(EntityId(2)) && !r.1.missed), "Armada I is not read");
+}
+
+/// Armada II family: only the cannon and launcher classes (the hooks' own cannon too) fire anything on a miss; a miss
+/// of any other weapon class draws no shot. STA64's own content draws every miss flying past; Armada I keeps today's
+/// drawing into the target.
+#[test]
+fn a_miss_of_a_class_without_one_draws_no_shot() {
+    use sta_content::Profile;
+    let drawn = |profile: Profile, launcher: &str| {
+        let mut setup = Setup::new(ShotCfg::default());
+        setup.db = content_launched_by(profile, ShotCfg::default(), launcher);
+        let pulse = setup.db.key("w_pulse").unwrap().0;
+        let events = format!(
+            "{{ at: 4, event: {{ Fired: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: {{ Entity: 2 }} }} }} }},
+             {{ at: 4, event: {{ ShotMissed: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: 2 }} }} }},"
+        );
+        let mut app = app_with_events(&setup, &events, None);
+        let mut rows = Vec::new();
+        for _ in 0..20 {
+            app.update();
+            rows.extend(shots(&mut app).iter().map(|s| s.missed));
+        }
+        rows
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let hooks = profile != Profile::Sta2Classic;
+        for (launcher, fires) in [("cannon", true), ("launcher", true), ("cannonimp", hooks), ("tractorbeam", false)] {
+            let rows = drawn(profile, launcher);
+            assert_eq!(!rows.is_empty(), fires, "{profile:?} {launcher}");
+            assert!(rows.iter().all(|missed| *missed), "{profile:?} {launcher}: drawn past its target");
+        }
+    }
+    let rows = drawn(Profile::Native, "tractorbeam");
+    assert!(!rows.is_empty() && rows.iter().all(|missed| *missed), "ours: every miss flies past");
+    let rows = drawn(Profile::Sta1Classic, "tractorbeam");
+    assert!(!rows.is_empty() && rows.iter().all(|missed| !*missed), "Armada I: into the target, as before");
+}
+
+/// A beam that missed keeps the direction it was fired in from wherever its hardpoint has moved to.
+#[test]
+fn a_missed_beam_ends_at_its_range_from_its_start() {
+    let course = Vec3::new(0.0, 0.6, -0.8);
+    assert_eq!(missed_beam_end(Vec3::ZERO, course, 1000.0), Vec3::new(0.0, 600.0, -800.0));
+    let moved = Vec3::new(50.0, 0.0, 20.0);
+    assert_eq!(missed_beam_end(moved, course, 1000.0) - moved, course * 1000.0, "the end moves with the start");
+}
+
+/// The hit that empties the shields: the view of its tick shows them down, but the shot ended on them. Its shield
+/// explosion stands where the shot was last drawn to end, not at the hull node.
+#[test]
+fn the_shot_that_empties_the_shields_still_ended_on_them() {
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, super::super::impacts::DEFAULT_RADIUS);
+    let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).hit(30, "w_pulse");
+    setup.db = content_as(sta_content::Profile::Sta2Classic, ShotCfg::default());
+    setup.shields = true;
+    setup.shields_until = Some(30);
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut handed = Vec::new();
+    for _ in 0..40 {
+        app.update();
+        handed.extend(app.world().resource::<ShotEnds>().0.iter().copied());
+    }
+    assert_eq!(handed.len(), 1);
+    let from_centre = handed[0].at.unwrap().distance(TARGET_AT);
+    assert!(from_centre > axes.min_element() - 0.1 && from_centre < axes.max_element() + 0.1, "ended {from_centre} from the centre");
 }
 
 /// A beam that missed is drawn beside its target to the weapon's range for the header's miss time, with no target,

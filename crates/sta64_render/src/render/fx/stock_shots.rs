@@ -629,8 +629,13 @@ pub(super) fn update_shots(
                     {
                         points.0.push((*by, *weapon, *target, s.aim(body)));
                     }
-                    // Where the shot was drawn to end and the course it came on, for its shield explosion.
-                    let at = body.as_ref().filter(|_| s.straight()).map(|body| s.end(body));
+                    // Where the shot was drawn to end and the course it came on, for its shield explosion. The view
+                    // of the hit's own tick may show the shields this hit emptied as down: the shot still ended on
+                    // them, where it was last drawn to end.
+                    let at = s.straight().then(|| match body.as_ref() {
+                        Some(body) if body.shields_up => s.end(body),
+                        _ => s.to,
+                    });
                     ends.0.push(ShotEnd { by: *by, weapon: *weapon, target: *target, at, course: s.course });
                 }
                 cmds.entity(e).try_despawn();
@@ -724,6 +729,9 @@ pub(super) fn update_shots(
                     }
                     body
                 }),
+                // A beam that missed keeps its direction: its start is its hardpoint every frame and its end the
+                // weapon's range along that direction from there (read from the executable, static).
+                Target::Point(_) if s.missed => Some(Body::point(missed_beam_end(start, s.course, s.range))),
                 Target::Point(p) => Some(Body::point(to_bevy(p.to_f32()))),
                 _ => None,
             };

@@ -387,10 +387,17 @@ impl StockShots<'_, '_> {
         let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
         // A shot that missed its hit roll has no target: it is drawn at the place it is aimed at instead, and nothing
         // hits ([`Self::missed_end`]).
+        let flies_past = roll.missed && super::rules::missed_shots_fly_past(content.0.profile());
+        // A weapon class without a miss of its own fires nothing when it misses: no shot is drawn.
+        if flies_past
+            && matches!(target, Target::Entity(_))
+            && !super::rules::a_miss_of_any_class_is_drawn(content.0.profile())
+            && !sta_sim::combat::hit_roll::miss_leaves_the_ship(&content.0, def)
+        {
+            return true;
+        }
         let missed_end = match target {
-            Target::Entity(id) if roll.missed && !pinned && super::rules::missed_shots_fly_past(content.0.profile()) => {
-                self.missed_end(link, *id, alpha, offsets, def, spec.path, muzzle, seed)
-            }
+            Target::Entity(id) if flies_past && !pinned => self.missed_end(link, *id, alpha, offsets, def, spec.path, muzzle, seed),
             _ => None,
         };
         let missed_target = missed_end.map(|end| Target::Point(sta_sim::Vec3::from_f32([end.x, end.y, -end.z])));

@@ -1023,3 +1023,16 @@ fn a_hit_chance_mod_that_counts_rolls_a_target_with_its_engines_offline() {
     };
     assert_eq!([false, true].map(rolled), [false, true]);
 }
+
+/// Armada II family: a miss leaves the ship only from a cannon or a launcher, under the hooks from their own cannon
+/// too; every other weapon class fires nothing. Armada I and STA64's own content name no class.
+#[test]
+fn only_a_cannon_or_a_launcher_fires_on_a_miss() {
+    use sta_content::{Profile, WeaponKind};
+    for profile in Profile::ALL {
+        let db = ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("u", "craft")).build().unwrap();
+        let leaves = |class: &str| super::hit_roll::miss_leaves_the_ship(&db, &WeaponDef::new("w", class, WeaponKind::Projectile));
+        let (family, hooks) = (profile.is_armada2(), profile.has_fo_hook());
+        assert_eq!([leaves("cannon"), leaves("launcher"), leaves("cannonimp"), leaves("tractorbeam")], [family, family, hooks, false], "{profile:?}");
+    }
+}
