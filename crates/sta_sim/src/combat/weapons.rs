@@ -588,10 +588,9 @@ impl Weapons {
             any |= match kind {
                 specials::SpecialKind::PointDefence => {
                     specials.ensure_pool(id, def);
-                    // Armada II family: from a full cloak only a `cloakEnable` weapon may be
-                    // switched on, unless a cloak enhancer covers the craft (read from the
-                    // executable, static).
-                    let barred = db.profile().is_armada2() && !self.pd.is_on(id, i)
+                    // Where it asks the gate, only a `cloakEnable` one goes on from a full cloak, unless a
+                    // cloak enhancer covers the craft.
+                    let barred = specials::cloak_rules::UnderCloak::of(db.profile()).point_defence_asks_the_gate && !self.pd.is_on(id, i)
                         && !specials::cloak_lets_special(u.flags, w, || specials.cloak_gate_open_to_orders(db, u));
                     let took = !barred && self.pd.toggle(db, specials, id, def, i);
                     if took {

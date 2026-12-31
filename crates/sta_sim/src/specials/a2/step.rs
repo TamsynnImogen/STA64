@@ -2,36 +2,20 @@
 
 use super::*;
 
-/// A transwarp drive launched at an object (its launcher's `targetLocation` clear): under the Fleet Operations hooks
-/// the caster jumps to that object's place at the jump, re-read then; with the object gone it stops where it is (the
-/// hooks fall back to the weapon's target, else the caster's own place; read from the hooks, static). Native follows
-/// the hooks (ours).
-pub(super) fn drive_follows_object(profile: Profile) -> bool {
-    profile.has_fo_hook() || profile == Profile::Native
-}
-
-/// Stock Armada II's drive reads only its target point, which an object launch leaves at the zero vector: the caster
-/// jumps to the world origin, forced onto the map (read from the executable, static; an engine defect kept
-/// bug-compatible). Armada I is not measured and keeps refusing the object launch.
-pub(super) fn drive_jumps_to_origin(profile: Profile) -> bool {
-    profile == Profile::Sta2Classic
-}
-
-/// How many ticks a special's shot lives from its launch: its `flight`, at least one tick. In the Armada II family a
-/// micro drain whose `lifeSpan` gives no tick expires at its first update, before it moves or hits (read from the
-/// executable, static; the Fleet Operations engines and hooks leave it alone).
+/// How many ticks a special's shot lives from its launch: its `flight`, at least one tick. A micro drain with a flight of
+/// its own ([`weapon_rules::a_micro_drain_flies_its_own_way`]) may have none.
 pub(super) fn shot_life(profile: Profile, rule: A2SpecialDef) -> Tick {
-    if profile.is_armada2() && matches!(rule.effect, A2Effect::MicroDrain { .. }) && rule.flight == 0 {
+    if matches!(rule.effect, A2Effect::MicroDrain { .. }) && rule.flight == 0
+        && weapon_rules::a_micro_drain_flies_its_own_way(profile)
+    {
         return 0;
     }
     rule.flight.max(1)
 }
 
-/// Whether a shot of `rule` flies as the Armada II family's micro drain: it turns to its target led by the target's
-/// velocity every tick and flies on along its front once the target is lost (read from the executable, static; Roots'
-/// engine and the Fleet Operations engines leave the routines alone). Armada I and Native keep the plain chase.
+/// Whether a shot of `rule` flies as a micro drain does ([`Sim::step_micro_drain`]).
 fn micro_drain_seeks(profile: Profile, rule: A2SpecialDef) -> bool {
-    profile.is_armada2() && rule.projectile && matches!(rule.effect, A2Effect::MicroDrain { .. })
+    rule.projectile && matches!(rule.effect, A2Effect::MicroDrain { .. }) && weapon_rules::a_micro_drain_flies_its_own_way(profile)
 }
 
 impl Specials {
@@ -221,7 +205,8 @@ impl Sim {
             }
             let relation = Diplomacy::new(&self.players, &self.relations).view(shot.owner, t.owner);
             // The area launcher checked its directional stance when it created this shot.
-            let area_shot = db.profile() == Profile::Sta1Classic && w.a1_area_cannon.is_some();
+            let area_shot = w.a1_area_cannon.is_some()
+                && crate::combat::a1_area_cannon::area_cannons_search_the_grid(db.profile());
             // The others ask for the side again, not for the damage or the cloak that chose the target.
             let condition = area_search(db, w, rule).then(|| wanted_side(db.profile(), w, rule.hit_condition, relation));
             // A mine chose its target with the target's own view of the layer and asks nothing more on the way, nor

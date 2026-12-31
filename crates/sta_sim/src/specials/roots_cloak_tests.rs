@@ -7,7 +7,7 @@ use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_content::{MapDef, MapObject, Profile};
 
 /// The class the Roots executable exempts from its fully-cloaked test (the rule's constant).
-const FIRES_FROM_CLOAK: i32 = super::super::ROOTS_FIRE_FROM_CLOAK_CLASS;
+const FIRES_FROM_CLOAK: i32 = super::super::cloak_rules::ROOTS_FIRE_FROM_CLOAK_CLASS;
 
 /// The fixture content under `profile`, with the plain cloaker's device spawning cloaked
 /// (`cloak_when_built`, which the loader sets for Roots content whose `stepSize` reads zero) and

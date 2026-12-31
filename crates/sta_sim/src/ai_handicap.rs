@@ -111,7 +111,7 @@ pub(crate) fn rows(s: &GameSetup) -> (TimeRows, Rows) {
 /// The level of every seat of `seats` that has one, ascending: the one the map's start location fixes, else the
 /// one of the AI it names (as [`rows_of`] takes them). None where a computer's craft do not cloak on their own.
 pub(crate) fn levels_of<'a>(db: &ContentDb, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> Levels {
-    if crate::specials::rules::computer_cloak(db.profile()).is_none() {
+    if crate::specials::cloak_rules::computer_cloak(db.profile()).is_none() {
         return Vec::new();
     }
     let mut out: Levels = seats.filter_map(|(seat, name)| {

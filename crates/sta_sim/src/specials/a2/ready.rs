@@ -266,24 +266,22 @@ impl Sim {
             && !self.a2_special_in_reach(db, id, slot, target)
     }
 
-    /// Armada II family: whether an order of `id`'s special in `slot` at `target` meets the
-    /// special switched on: a `toggle` special that needs a target, running a sustained beam or
-    /// a hologram projection, ordered at a target (the same one or another). The engine then
-    /// switches it off; its switch-off and the new shot land in the same weapon update and
-    /// cancel out (the special-attack handler and the weapon's trigger; read from the
-    /// executable, static). Out of reach the order is held whether or not the switch-off took
-    /// or the special is ready, and triggers the special once on arrival
-    /// ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). An open gate
-    /// (`wormholegen`) whose weapon sets `needTarget = 1` takes the same path: the switch-off
-    /// closes the gate (its closing is not timed, and in reach the new point is not used); out of
-    /// reach the craft closes in and triggers the gate once on arrival, which opens it at the new
-    /// point only when it is ready and paid for (read from the executable, static). With
-    /// `needTarget = 0` the engine ignores the repeat, as STA64's refusal does; a gate weapon that
-    /// leaves the key out takes the class's own default, which is not read, so STA64 keeps
-    /// refusing (INTERIM). A running fusion ordered at a target again keeps being refused
-    /// (INTERIM: the engine flips it off). Native refuses such an order for every special.
+    /// Where the game has it ([`weapon_rules::ToggleOrders::taken_while_on`]), whether an order of `id`'s
+    /// special in `slot` at `target` meets the special switched on: a `toggle` special that needs a target,
+    /// running a sustained beam or a hologram projection, ordered at a target (the same one or another). The
+    /// engine then switches it off; its switch-off and the new shot land in the same weapon update and cancel
+    /// out (the special-attack handler and the weapon's trigger; read from the executable, static). Out of
+    /// reach the order is held whether or not the switch-off took or the special is ready, and triggers the
+    /// special once on arrival ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). An open gate
+    /// (`wormholegen`) whose weapon sets `needTarget = 1` takes the same path: the switch-off closes the gate
+    /// (its closing is not timed, and in reach the new point is not used); out of reach the craft closes in and
+    /// triggers the gate once on arrival, which opens it at the new point only when it is ready and paid for
+    /// (read from the executable, static). With `needTarget = 0` the engine ignores the repeat, as STA64's
+    /// refusal does; a gate weapon that leaves the key out takes the class's own default, which is not read, so
+    /// STA64 keeps refusing (INTERIM). A running fusion ordered at a target again keeps being refused (INTERIM:
+    /// the engine flips it off).
     pub(crate) fn a2_toggle_refire(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
-        if !db.profile().is_armada2() || target == Target::None {
+        if !weapon_rules::ToggleOrders::of(db.profile()).taken_while_on || target == Target::None {
             return false;
         }
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return false };
@@ -295,17 +293,16 @@ impl Sim {
                     && federation.holds_gate(id, slot))
     }
 
-    /// Armada II family: whether the weapon's own update drops a switch-off order for `id`'s
-    /// running special `w` in `slot`. A sustained-beam or area-effect weapon class (`toggleweapon`,
-    /// `areacannon`, `areamissile`) ignores it while the shot timer its switch-on reloaded still
-    /// runs; the order is spent all the same. Switching off does not reload the timer, so once it
-    /// has run out a switch-off acts at once. Cloaks, reflection, regeneration, speed boost,
-    /// point defence, holograms, fusion and self-destruct act on the order at once (read from the
-    /// executable, static; the Fleet Operations hooks and the Roots engine leave the test as it
-    /// is, static; `areamissile` is STA64's reading of the class label). STA64's shot timer is the
+    /// Where the game has it ([`weapon_rules::ToggleOrders::switch_off_waits_for_the_reload`]), whether the
+    /// weapon's own update drops a switch-off order for `id`'s running special `w` in `slot`. A sustained-beam
+    /// or area-effect weapon class (`toggleweapon`, `areacannon`, `areamissile`) ignores it while the shot
+    /// timer its switch-on reloaded still runs; the order is spent all the same. Switching off does not reload
+    /// the timer, so once it has run out a switch-off acts at once. Cloaks, reflection, regeneration, speed
+    /// boost, point defence, holograms, fusion and self-destruct act on the order at once (read from the
+    /// executable, static; `areamissile` is STA64's reading of the class label). STA64's shot timer is the
     /// special's cooldown row.
     pub(crate) fn a2_switch_off_dropped(&self, db: &ContentDb, id: EntityId, slot: u8, w: &WeaponDef) -> bool {
-        db.profile().is_armada2()
+        weapon_rules::ToggleOrders::of(db.profile()).switch_off_waits_for_the_reload
             && w.launcher_in(&["toggleweapon", "areacannon", "areamissile"])
             && self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
                 .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
