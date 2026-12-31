@@ -7,7 +7,7 @@ Armada II family. Evidence grade for every row unless it says otherwise: read fr
 | Who answers a call for help | A2, FO3, FO4, Roots | the seat's warships | every armed craft but freighters and construction ships, also with `canAttack = 0`; none without `combat = 1` | the engines' test |
 | Strike forces after a call | A2, FO3, FO4, Roots | head for the attacker | head for the caller | as above |
 | A caller that is transporting | A2, FO3, FO4, Roots | goes on | stops the transport outside missions | as above |
-| All-out attack, own craft that are derelict or without engines or life support | A2, FO3, FO4 | ordered like the others | blown up | as above |
+| All-out attack, own craft that are derelict or without engines or life support | A2, FO3, FO4 | ordered like the others | blown up, also the seat's last unit, which puts the seat out | as above |
 | The same | Roots | ordered like the others | left alone | Roots' engine dropped the explosion |
 | Warships in the planner | A2, FO3, FO4, Roots | any armed craft | not a class without `combat = 1`, whose attack orders are refused | no refused orders |
 | A scout near an armed enemy | A2, FO3, FO4, Roots | flees only when hit | flees from one within its scan or weapon range | the engines' test |
