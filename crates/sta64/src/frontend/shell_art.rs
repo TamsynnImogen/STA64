@@ -1029,7 +1029,9 @@ pub(crate) fn sync_idle_biks(
     art: Res<ShellArt>,
     mut state: ResMut<ShellIdleBikState>,
     nodes: Query<(Entity, &ShellIdleBik)>,
-    (mut images, mut ids, mut play, mut stop, mut movies): (
+    mut read: Local<bevy::ecs::message::MessageCursor<crate::shared::movies::MovieFinished>>,
+    (finished, mut images, mut ids, mut play, mut stop, mut movies): (
+        Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
         Option<ResMut<Assets<Image>>>,
         Option<ResMut<crate::media::MovieIds>>,
         Option<ResMut<Messages<crate::media::PlayMovie>>>,
@@ -1037,6 +1039,18 @@ pub(crate) fn sync_idle_biks(
         Option<ResMut<crate::media::Movies>>,
     ),
 ) {
+    // A movie that broke off leaves its picture dark: take the picture off its node, so the
+    // still frame under it shows. The node keeps its entry and is not started again.
+    for ended in finished.as_deref().into_iter().flat_map(|f| read.read(f)) {
+        if !matches!(ended.outcome, crate::shared::movies::MovieOutcome::Failed(_)) {
+            continue;
+        }
+        if let Some((&entity, _)) = state.0.iter().find(|(_, (id, _))| *id == ended.id)
+            && nodes.contains(entity)
+        {
+            commands.entity(entity).remove::<ImageNode>();
+        }
+    }
     state.0.retain(|entity, (id, _)| {
         let alive = art.enabled && nodes.contains(*entity);
         if !alive && let Some(stop) = stop.as_deref_mut() {
@@ -1476,6 +1490,38 @@ mod tests {
         let stopped: Vec<_> = app.world_mut().resource_mut::<Messages<StopMovie>>().drain().collect();
         assert_eq!(stopped.len(), 1, "only the movie of the node that went");
         assert_eq!(stopped[0].0, Some(played.iter().find(|p| p.name == "card_a.bik").unwrap().id));
+    }
+
+    #[test]
+    fn an_idle_movie_that_breaks_off_gives_its_node_back_to_the_still_picture_and_is_not_started_again() {
+        use bevy::prelude::*;
+        use crate::media::{MovieIds, PlayMovie, StopMovie};
+        use crate::shared::movies::{MovieFinished, MovieOutcome};
+        use super::{ShellIdleBik, ShellIdleBikState, sync_idle_biks};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, ..default() })
+            .init_resource::<ShellIdleBikState>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_message::<MovieFinished>()
+            .add_systems(Update, sync_idle_biks);
+        let broken = app.world_mut().spawn(ShellIdleBik("card_a.bik")).id();
+        let sound = app.world_mut().spawn(ShellIdleBik("card_b.bik")).id();
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        let id_of = |name: &str| played.iter().find(|p| p.name == name).unwrap().id;
+        // One plays to an end of its own (not a fault), the other breaks off.
+        app.world_mut().write_message(MovieFinished { id: id_of("card_b.bik"), name: "card_b.bik".into(), outcome: MovieOutcome::Stopped });
+        app.world_mut().write_message(MovieFinished { id: id_of("card_a.bik"), name: "card_a.bik".into(), outcome: MovieOutcome::Failed("broken frame".into()) });
+        app.update();
+        app.update();
+        assert!(app.world().get::<ImageNode>(broken).is_none(), "the dark movie picture is gone: the still under it shows");
+        assert!(app.world().get::<ImageNode>(sound).is_some(), "only a failure takes the picture off");
+        assert!(app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().next().is_none(), "a broken movie is not asked for again");
     }
 
     #[test]
