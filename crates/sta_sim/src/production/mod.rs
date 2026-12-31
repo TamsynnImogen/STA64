@@ -14,7 +14,7 @@
 //!     A yard with a resolved `wormhole` opens that aperture after the build
 //!     timer and releases the ship at its build hardpoint after opening.
 //!   - A **craft** (construction rig) needs `at: Some(site)`. It steers there;
-//!     within [`deploy_reach`] of the site (the rig's slow-turn orbit plus a margin, from its ODF movement stats) it deploys: the
+//!     near enough to where it stands beside the site (`rules::BuildReach`, per game) it deploys: the
 //!     station entity appears at the site (`progress` 0,
 //!     [`SimEvent::BuildStarted`]) and welds for `build.ticks`, `progress`
 //!     rising each tick; on the last one `progress` becomes `None` (finished,
@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
+use self::rules::{BuildCrewRules, BuildReach, CrewCharge, DefaultRallyRules, LaunchRules};
 use crate::command::BuildQueueId;
 use crate::economy::Economy;
 use crate::event::SimEvent;
@@ -85,17 +85,18 @@ mod transfer;
 #[deprecated(note = "Use ContentDb::build_queue_limit for the producer's resolved capacity")]
 pub const QUEUE_MAX: usize = 5;
 
-/// How close a rig must come to deploy, from its own movement data and the movement `model`
+/// How close a craft can count on coming to a point, from its own movement data and the movement `model`
 /// it flies by. A craft that is not facing its target slows to
 /// [`MIN_ALIGN`](crate::MIN_ALIGN) of cruise and turns at the rate that speed allows, so one
 /// that keeps missing a point settles into an orbit of radius `speed / omega` at that speed.
 /// Reach is that orbit plus a quarter as a margin and the kinematics' own arrival distance: a
-/// nimble rig must nearly arrive, a sluggish one deploys from further out, and none can circle
-/// its site for ever. The turn rate at that speed follows the model's own rule: the native
+/// nimble craft must nearly arrive, a sluggish one stops further out, and none can circle
+/// its point for ever. The turn rate at that speed follows the model's own rule: the native
 /// model blends `turnOmegaFractionAtRest` toward the full rate with speed (STA64's own); the
 /// Armada II engine's smooth model and Armada I's keep the full rate at or below impulse speed
 /// (the smooth rule `f + (1 - f) max(1, s)`: read from the executable, static). The orbit and
-/// its margin are STA64's heuristic (the originals have no deploy reach). Pure movement data
+/// its margin are STA64's own: the Armada II family begins a building at a set distance instead
+/// (`rules::BuildReach`). Pure movement data
 /// (`impulseSpeed`, `turnOmega`, `turnOmegaFractionAtRest`), so it holds for any game or mod.
 pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -> Fixed {
     let a = Fixed::from_f64(crate::MIN_ALIGN);
@@ -133,6 +134,51 @@ pub fn stand_ring(db: &ContentDb, units: &Entities, what: ContentKey, rig: Entit
     let body = |def: ContentKey| db.unit(def).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
     let rig_body = units.get(rig).map_or(Fixed::ZERO, |r| body(r.def));
     site::footprint(db, what).max(body(what)) + rig_body + Fixed::from_int(STAND_GAP)
+}
+
+/// How near a builder that does not come nearer begins all the same. A rig: [`deploy_reach`], or where the models
+/// that end a move within `tooCloseToTurn` of its point stop it. A craft that turns into its station: the latter only,
+/// for it is put on its site.
+fn steered_reach(db: &ContentDb, r: &Entity, evolves: bool) -> Fixed {
+    use crate::kinematics::Model;
+    let stopped = r.stats.too_close_to_turn + crate::arrive_distance();
+    let model = Model::for_content(db);
+    match model {
+        _ if evolves => stopped,
+        Model::Smooth | Model::A1 => deploy_reach(&r.stats, model).max(stopped),
+        Model::Native => deploy_reach(&r.stats, model),
+    }
+}
+
+/// The speed up to which a builder within its `tooCloseToTurn` begins (Armada II family; read from the executable,
+/// static).
+const NEARLY_STOPPED: i32 = 2;
+
+/// Whether `builder` is near enough to begin `d`.
+fn within_build_reach(db: &ContentDb, units: &Entities, builder: EntityId, d: &Deploy) -> bool {
+    let Some((r, def)) = units.get(builder).and_then(|r| Some((r, db.unit(r.def)?))) else { return false };
+    let evolves = def.is_evolver();
+    // The rig stops beside the structure's footprint (SIM-21).
+    let ring = if evolves { Fixed::ZERO } else { stand_ring(db, units, d.def, builder) };
+    let (dx, dy, dz) = (d.at.x - r.pos.x, d.at.y - r.pos.y, d.at.z - r.pos.z);
+    let flat = (dx * dx + dz * dz).sqrt();
+    let as_steered = || flat <= ring + steered_reach(db, r, evolves);
+    match BuildReach::of(db.profile()) {
+        BuildReach::Steered => as_steered(),
+        BuildReach::Fixed(reach) => {
+            // Nearer the site than its place beside it, or near that place: with the height, unlike the place itself
+            // (read from the executable, static).
+            let inside = (flat * flat + dy * dy).sqrt() < ring;
+            let left = ((flat - ring) * (flat - ring) + dy * dy).sqrt();
+            inside
+                || left <= reach.of_builder(def)
+                || r.speed <= Fixed::from_int(NEARLY_STOPPED)
+                    && (left <= r.stats.too_close_to_turn
+                        // STA64's own: one whose steering has ended its way comes no nearer. It begins from there
+                        // and does not stand for good.
+                        || r.target.is_none() && as_steered())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1200,21 +1246,7 @@ impl Production {
                 continue;
             };
             let evolves = db.unit(r.def).is_some_and(sta_content::UnitDef::is_evolver);
-            let (dx, dz) = (d.at.x - r.pos.x, d.at.z - r.pos.z);
-            // The smooth model (SIM-15) stops a craft anywhere within
-            // `tooCloseToTurn` of its point, so a rig there must be in reach.
-            let model = crate::kinematics::Model::for_content(db);
-            let reach = match model {
-                crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => deploy_reach(&r.stats, model).max(r.stats.too_close_to_turn + crate::arrive_distance()),
-                crate::kinematics::Model::Native => deploy_reach(&r.stats, model),
-            };
-            // The rig stops beside the structure's footprint (SIM-21).
-            let reach = if evolves {
-                r.stats.too_close_to_turn + crate::arrive_distance()
-            } else {
-                reach + stand_ring(db, units, d.def, rig)
-            };
-            if (dx * dx + dz * dz).sqrt() > reach {
+            if !within_build_reach(db, units, rig, &d) {
                 continue;
             }
             let next_job = self.last_job_id.checked_add(1).map(BuildQueueId);
@@ -1489,3 +1521,5 @@ mod orbit_tests;
 mod evolution_site_tests;
 #[cfg(test)]
 mod site_out_of_reach_tests;
+#[cfg(test)]
+mod build_reach_tests;

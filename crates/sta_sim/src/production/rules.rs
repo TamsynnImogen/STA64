@@ -156,6 +156,61 @@ impl DefaultRallyRules {
     }
 }
 
+// Where a builder begins.
+
+/// How near a builder must be to begin. A construction rig is measured from where it stands beside the site
+/// ([`super::stand_ring`]), a craft that turns into its station from the site itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BuildReach {
+    /// As near as its own movement data brings it ([`super::steered_reach`]).
+    Steered,
+    Fixed(FixedReach),
+}
+
+/// Whole units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FixedReach {
+    pub rig: i32,
+    pub evolver: i32,
+    /// A rig whose class has this `avoidanceClass` reaches as far as the second number. An evolver does not.
+    pub far_class: Option<(i32, i32)>,
+}
+
+impl BuildReach {
+    const ARMADA_2: BuildReach = BuildReach::Fixed(FixedReach {
+        rig: 15, // S
+        evolver: 15, // S
+        far_class: None, // S
+    });
+
+    const ROOTS: BuildReach = BuildReach::Fixed(FixedReach {
+        rig: 150, // S
+        evolver: 10, // S
+        far_class: Some((99, 90_000)), // S; farther than any map is wide
+    });
+
+    pub fn of(profile: Profile) -> BuildReach {
+        match profile {
+            Profile::Sta1Classic => BuildReach::Steered, // interim: not read
+            Profile::Sta2Classic => Self::ARMADA_2,
+            // S: both run the stock routine, which their hooks leave as it is here.
+            Profile::Fo3 | Profile::FleetOps4 => Self::ARMADA_2,
+            Profile::Fo4 => Self::ROOTS,
+            Profile::Native => BuildReach::Steered, // ours
+        }
+    }
+}
+
+impl FixedReach {
+    pub fn of_builder(self, builder: &UnitDef) -> Fixed {
+        Fixed::from_int(match self.far_class {
+            _ if builder.is_evolver() => self.evolver,
+            Some((class, far)) if builder.stats.avoidance_class == Some(class) => far,
+            _ => self.rig,
+        })
+    }
+}
+
 // Where a station may stand.
 
 /// How a station's site is tested. One enum for several parts, because an engine does them together or not at all;
