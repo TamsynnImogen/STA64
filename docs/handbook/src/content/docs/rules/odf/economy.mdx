@@ -265,6 +265,12 @@ Each profile reads the freighter and economy keys its original game reads:
   lower it; a removal changes nothing.
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
+  Stopping a construction ship while it builds counts as a cancel: the unfinished
+  station goes and its whole price comes back.
+- **Lost producers** (Armada II family). A yard or station that is destroyed or boarded takes its
+  jobs with it and gives nothing back. In the Fleet Operations 4 and Roots
+  profiles a producer with `queueInstantDeduct = 1` gives every job back to its
+  old owner, the running one included.
 - **`allowBuildQueuePop = 0`** (Fleet Operations builds) on a ship keeps it in
   the queue: the player cannot cancel it, click it out or drop it with a stop.
   The queued ship's class decides, not the yard's; the yard's other items still
@@ -614,7 +620,8 @@ metalRecyclingFraction = 0.5
   tender's tech-tree requirements are met, and the second tender's button
   appears only then. A cycle of parents, -1 naming its own slot, a flag
   testing an empty slot or a reference to a missing slot can crash the
-  original. STA64 warns at load and hides that button. A nonzero mask
+  original. STA64 warns at load and hides that button. A `buildyard` ignores
+  both keys: its module page shows every item. A nonzero mask
   with only bits above the low eight set leaves the button visible and
   ignores the parent index, even if it is out of range. Only the Fleet Operations 3.x
   profile and native content read the two keys. Fleet Operations 4.0 and

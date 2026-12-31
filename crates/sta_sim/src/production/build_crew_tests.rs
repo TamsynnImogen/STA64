@@ -148,8 +148,8 @@ fn a_rig_deploy_needs_and_takes_the_station_crew() {
     }
 }
 
-/// What a destroyed producer had been paid is lost, unless it is paid as a job is queued. In the Native profile it
-/// always comes back.
+/// Armada II family: what a destroyed producer had been paid is lost, unless it is paid as a job is queued. In the
+/// Armada I and Native profiles it always comes back.
 #[test]
 fn a_destroyed_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() {
     for profile in Profile::ALL {
@@ -166,7 +166,7 @@ fn a_destroyed_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() 
             assert!(sim.despawn(yard, None), "{profile:?}");
             sim.step(&[]);
             assert!(sim.production.queue(yard).is_empty(), "{profile:?}");
-            let expected = if paid_on_queueing || profile == Profile::Native { before } else { paid };
+            let expected = if paid_on_queueing || !profile.is_armada2() { before } else { paid };
             assert_eq!((dilithium(&sim), crew(&sim)), expected, "{profile:?}, paid on queueing: {paid_on_queueing}");
         }
     }

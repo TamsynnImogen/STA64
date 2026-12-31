@@ -30,7 +30,7 @@ fn each_game_gets_its_rules_for_script_builds_and_lost_jobs() {
     assert_eq!(tech(ScriptBuildTech::AsTheJobStarts), [Fo4, FleetOps4]);
     assert_eq!(tech(ScriptBuildTech::AsOrdered), [Native, Sta1Classic]);
     let gives_back = |rule: fn(Profile) -> LostJobs, paid_on_queueing| games(|p| rule(p).gives_back(paid_on_queueing));
-    assert_eq!(gives_back(LostJobs::of_destroyed, false), [Native]);
+    assert_eq!(gives_back(LostJobs::of_destroyed, false), [Native, Sta1Classic]);
     assert_eq!(gives_back(LostJobs::of_destroyed, true), Profile::ALL);
     assert_eq!(gives_back(LostJobs::of_boarded, false), []);
     assert_eq!(gives_back(LostJobs::of_boarded, true), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);

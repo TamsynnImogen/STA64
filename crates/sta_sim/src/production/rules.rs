@@ -184,9 +184,8 @@ pub(crate) enum LostJobs {
 impl LostJobs {
     pub fn of_destroyed(profile: Profile) -> LostJobs {
         match profile {
-            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
-                LostJobs::RefundedIfPaidOnQueueing // S
-            }
+            Profile::Sta1Classic => LostJobs::Refunded, // ?
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => LostJobs::RefundedIfPaidOnQueueing, // S
             Profile::Native => LostJobs::Refunded, // ours
         }
     }
