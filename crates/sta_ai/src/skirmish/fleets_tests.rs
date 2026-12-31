@@ -249,7 +249,7 @@ fn a_defend_fleet_rallies_defends_its_stations_and_moves_within_its_region() {
 }
 
 fn defend_stages(profile: Profile) {
-    let db = content(profile);
+    let db = content_with_formations(profile);
     let mut ai = controller(&db, "", false);
     let dest = at(0, 0);
     found(&mut ai, FleetKind::Defend, &[1, 2], dest);
