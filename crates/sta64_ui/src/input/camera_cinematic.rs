@@ -276,7 +276,9 @@ pub fn consume(
                             o.dist = dist;
                         }
                     }
-                    None => unhandled.note(name),
+                    None => {
+                        unhandled.note(name);
+                    }
                 }
             }
             Presentation::Call { name, .. } if name.ends_with(".CenterCamera") => {

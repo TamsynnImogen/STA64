@@ -114,7 +114,7 @@ impl StockShots<'_, '_> {
                 let view = link.curr();
                 let seen = |id: EntityId| view.unit(id).is_some() && self.client_draws(id);
                 // A target a hiding nebula covers tells nothing of a shooter outside one.
-                let covered = |id: EntityId| view.in_hiding_nebula(id) && !view.in_hiding_nebula(shooter);
+                let covered = |id: EntityId| view.target_tests.in_hiding_nebula(id) && !view.target_tests.in_hiding_nebula(shooter);
                 seen(shooter)
                     || matches!(target, Target::Entity(id) if seen(*id) && !covered(*id))
                     || self.within_culling_distance(at) && self.ground_in_sight(at)

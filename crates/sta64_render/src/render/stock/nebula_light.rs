@@ -1131,7 +1131,7 @@ mod tests {
     fn the_grid_names_every_light_that_reaches_a_place() {
         // Invented lights over a wide map: many small ones, some wide ones.
         let mut lights = StockNebulaLights::default();
-        for i in 0..300 {
+        for i in 0..300u64 {
             let u = |n| unit_draw(77, i * 4 + n);
             let reach = if i % 50 == 0 { 900.0 } else { 20.0 + 80.0 * u(3) };
             assert!(lights.push(Vec4::new(6000.0 * u(0) - 3000.0, 50.0 * u(1), 6000.0 * u(2) - 3000.0, 0.7 * reach), Vec4::new(1.0, 1.0, 1.0, 0.3 * reach)));
@@ -1139,7 +1139,7 @@ mod tests {
         let buffer = lights.to_buffer();
         assert_eq!(buffer.len(), BUFFER_VEC4S);
         let mut most = 0;
-        for i in 0..2000 {
+        for i in 0..2000u64 {
             let u = |n| unit_draw(5, i * 2 + n);
             // Half the places at a light, where the small ones reach.
             let at = if i % 2 == 0 { Vec3::new(7000.0 * u(0) - 3500.0, 0.0, 7000.0 * u(1) - 3500.0) } else { lights.pos[i as usize % 300].truncate() + Vec3::X * 15.0 * u(0) };
