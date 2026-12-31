@@ -317,8 +317,8 @@ fn stock_pd_takes_every_eligible_shot_with_no_rate_limit() {
     assert!(hits.is_empty());
 }
 
-/// Content of `profile` whose point defence laser is marked as the special of that kind, as the loader marks it in
-/// every game.
+/// Content of `profile` whose point defence laser is marked as the special of that kind, as the loader marks
+/// the class (in the Armada II family with `special = 1`).
 fn marked_laser_db(profile: sta_content::Profile) -> ContentDb {
     use sta_content::{A1SpecialDef, A1SpecialKind};
 
@@ -343,20 +343,19 @@ fn marked_laser_on(sim: &mut Sim, station: EntityId) {
 }
 
 #[test]
-fn a_marked_laser_waits_after_each_shot_only_under_armada_one_rules() {
-    // Stock Armada II takes all three shots at once, Roots too: its timer is far in debt by then.
+fn a_marked_laser_does_not_wait_after_a_shot() {
+    // All three shots go at once, in Roots too: its timer is far in debt by then.
     for profile in sta_content::Profile::ALL {
         let (mut sim, boats, station) = pd_scene(marked_laser_db(profile), 3);
         marked_laser_on(&mut sim, station);
         let (pd, _) = run(&mut sim, boats, station, u64::MAX, 80);
         assert!(!pd.is_empty(), "{profile:?}");
-        let at_once = pd.iter().filter(|tick| **tick == pd[0]).count();
-        assert_eq!(at_once, if profile.is_armada2() { 3 } else { 1 }, "{profile:?}: {pd:?}");
+        assert_eq!(pd.iter().filter(|tick| **tick == pd[0]).count(), 3, "{profile:?}: {pd:?}");
     }
 }
 
 #[test]
-fn a_marked_laser_leaves_shots_at_a_third_side_alone_but_under_armada_one_rules() {
+fn a_marked_laser_leaves_shots_at_a_third_side_alone() {
     for profile in sta_content::Profile::ALL {
         let db = Arc::new(marked_laser_db(profile));
         let (cruiser, station) = (db.key("fx_cruiser").unwrap(), db.key("fx_station").unwrap());
@@ -384,7 +383,7 @@ fn a_marked_laser_leaves_shots_at_a_third_side_alone_but_under_armada_one_rules(
             flew |= sim.weapons.flies_at(other);
         }
         assert!(flew, "{profile:?}: nothing flew at the third side");
-        assert_eq!(taken, !profile.is_armada2(), "{profile:?}");
+        assert!(!taken, "{profile:?}");
     }
 }
 

@@ -24,8 +24,10 @@
 //! energy pool, with nothing to shoot as well (measured on stock A2 and
 //! Roots), and switches itself off when the pool reaches 0. Recharge keeps
 //! running alongside (`specials.rs`).
-//! - Stock rate model: every eligible shot in range is taken, `shotDelay` is
-//!   ignored (measured).
+//! - Stock rate model: every shot in range that is aimed at the unit or an ally
+//!   is taken, on the tick the pool empties too; `shotDelay` is ignored (measured
+//!   on stock Armada II; Armada I: read from the executable, static). Native
+//!   follows (ours).
 //! - `Features::pd_debt_timer` (Roots; measured, creation of the rule also read
 //!   from the engine's code): one timer per weapon instance, in ticks. It falls
 //!   by one per tick while the weapon is on, is never clamped at 0, is not
@@ -33,8 +35,6 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
-//! - Armada I's laser has rules of its own ([`LaserRules`]): one shot per `shotDelay`, none on an
-//!   empty pool, and any hostile shot in range.
 //! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
 //!   debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
@@ -67,7 +67,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{LaserRules, OrdnanceDefence, point_defence_covers_allies};
+use super::rules::OrdnanceDefence;
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -364,7 +364,8 @@ impl Pd {
                     continue;
                 }
                 let feats = db.weapon_features(w);
-                // The loader marks the laser class in every game; whose rules it follows is `LaserRules`.
+                // The loader's mark names the laser class (Armada II family: with `special = 1`). It says that the weapon
+                // runs on energy, not whose rules it follows.
                 let laser = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
                 if !feats.point_defense_cycles && !laser {
                     continue;
@@ -381,8 +382,7 @@ impl Pd {
                 }
                 if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer, laser && LaserRules::of(db.profile()) == LaserRules::Armada1, point_defence_covers_allies(db.profile()),
-                        u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -522,14 +522,10 @@ impl Pd {
         }
     }
 
-    /// Nearest hostile shot in range: under Armada I's rules (`a1`) whoever it is aimed at, else one aimed at the unit
-    /// or, with `covers_allies`, at a confirmed ally.
-    #[allow(clippy::too_many_arguments)]
+    /// Nearest hostile shot in range that is aimed at the unit or at a confirmed ally of it.
     fn nearest(
         u: &crate::world::Entity,
         w: &sta_content::WeaponDef,
-        a1: bool,
-        covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
@@ -537,8 +533,8 @@ impl Pd {
     ) -> Option<usize> {
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
-            if !a1 && s.target != u.id && !(covers_allies
-                && units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner)))
+            if s.target != u.id
+                && !units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner))
             {
                 continue;
             }
@@ -554,7 +550,7 @@ impl Pd {
         best.map(|b| b.1)
     }
 
-    /// One tick of one PD hardpoint under the energy model. `a1`: a laser under Armada I's rules ([`LaserRules`]).
+    /// One tick of one PD hardpoint under the energy model.
     #[allow(clippy::too_many_arguments)]
     fn energy_cycle(
         &mut self,
@@ -563,8 +559,6 @@ impl Pd {
         w: &sta_content::WeaponDef,
         mut cycle: Option<Cycle<'_>>,
         debt: bool,
-        a1: bool,
-        covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
@@ -584,16 +578,16 @@ impl Pd {
         let empty = drain_energy(id, w.energy_cost, specials);
         if cycle.is_none() && w.ordnance_defence {
             m.timer = (m.timer - Fixed::ONE).max(Fixed::ZERO);
-        } else if cycle.is_none() && (debt || a1) {
+        } else if cycle.is_none() && debt {
             m.timer = m.timer - Fixed::ONE;
         }
-        let fixed_reload = w.ordnance_defence || a1;
+        let fixed_reload = w.ordnance_defence;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && cycle.as_ref().map_or_else(
+        while cycle.as_ref().map_or_else(
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, w, a1, covers_allies, units, teams, shots, arc) else { break };
+            let Some(k) = Self::nearest(u, w, units, teams, shots, arc) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {
