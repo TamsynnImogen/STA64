@@ -508,11 +508,9 @@ impl Events {
                     _ => {}
                 }
             }
-            if closes && let Some(e) = cur.take() {
-                if !ev.index.contains_key(&e.name) {
-                    ev.index.insert(e.name.clone(), ev.events.len());
-                    ev.events.push(e);
-                }
+            if closes && let Some(e) = cur.take() && !ev.index.contains_key(&e.name) {
+                ev.index.insert(e.name.clone(), ev.events.len());
+                ev.events.push(e);
             }
         }
         ev

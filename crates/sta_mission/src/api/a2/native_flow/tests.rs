@@ -114,7 +114,7 @@ fn audio_ids_are_shared_from_one_and_waits_follow_the_client_report() {
     let b: i64 = rt.eval("return A2.AudioMessage(script, 'three', false)").unwrap();
     assert_eq!((a, m, b), (1, 2, 3));
     // `Media:playSound` takes its number from the same counter.
-    let mut mixed = runtime();
+    let mixed = runtime();
     let ids: (i64, i64, i64) = mixed.eval("local a = Media:playSound('one'); local b = A2.AudioMessage(script, 'two', true); return a, b, Media:playSound('three')").unwrap();
     assert_eq!(ids, (1, 2, 3));
     assert_eq!(
