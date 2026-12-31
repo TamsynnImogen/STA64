@@ -245,6 +245,10 @@ fn idle_colony_ships_go_for_the_nearest_free_planet() {
             view.players[0].relations = vec![(enemy, Relation::Ally)];
         }), [], "{label}: an ally's planet");
         assert_eq!(ask(&|view| view.tick = 1), [], "{label}: between two periods");
+        // A planet the map gave to a seat that is not in the match is somebody's, as the simulation's order has it:
+        // taken last and only by a ship that may. Before: it counted as free, and the order was refused there.
+        let absent: Vec<(u32, u32)> = if instant_action { vec![(1, 3), (2, 5)] } else { vec![(1, 3)] };
+        assert_eq!(ask(&|view| view.units[3].owner = PlayerId(7)), absent, "{label}: a planet of a seat not in the match");
         // A beam ship at the red mark, where colonising left it, gets no order the simulation would refuse and keeps
         // no planet from the next ship; it goes to a yard when one takes it. One that only recharges waits.
         let at_red = |view: &mut WorldView| view.units[0].crew = Some([n(25), n(100)]);

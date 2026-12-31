@@ -152,7 +152,10 @@ impl SkirmishController {
                     continue;
                 }
                 let mut away = dist(ship.pos, planet.pos);
-                if view.player(planet.owner).is_some() {
+                // Anybody's but nobody's, as the order asks it: a planet the map gave to a seat that is not in the
+                // match is no free one, and the order of a ship that cannot cleanse would be refused there every
+                // period, the ship standing before the nearest planet for good.
+                if planet.owner != sta_sim::world::NEUTRAL {
                     if !self.instant_action || !colony::can_cleanse(&db, def) || me.relations.contains(&(planet.owner, Relation::Ally)) {
                         continue;
                     }
