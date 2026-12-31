@@ -1019,7 +1019,7 @@ pub struct UnitDef {
     /// `miningMultiplier` and `resourcesCanHandle` of a class `p_mining` station
     /// (CON-51). `None` for other classes and for a station with neither key.
     pub station_mining: Option<crate::StationMining>,
-    /// Authored `resourcesCanHandle` for stock Armada II freighters.
+    /// Authored `resourcesCanHandle` of an Armada II family freighter; without the key its holds alone decide.
     pub mining_resources: Option<[bool; crate::resources::SLOTS]>,
     /// Trade rules for `trading_station` class units.
     pub trade_station: Option<TradeStationDef>,
@@ -2319,6 +2319,10 @@ pub struct WeaponDef {
     /// zero (the root ordnance template's life is effectively endless; read from the executable,
     /// static). False for every other weapon.
     pub endless_mining_beam: bool,
+    /// Armada I only, a mining beam (ordnance class `minebm`) whose `damageBase` lists a sixth value: what each shot
+    /// moves from the moon into the hold (read from the executable, static). `None`: [`damage`](WeaponDef::damage),
+    /// as a single value stands for the whole list; a list too short for a sixth takes its first value (interim).
+    pub mining_lump: Option<Fixed>,
     /// `initialShotDelayModifier` (a Roots key): `None` when absent, which
     /// the engine treats as -1 (see `sta_sim::combat::weapons`).
     pub initial_shot_delay_modifier: Option<Fixed>,
@@ -3174,6 +3178,7 @@ impl WeaponDef {
             cloak_when_built: false,
             cloak_keeps_shields: false,
             endless_mining_beam: false,
+            mining_lump: None,
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,

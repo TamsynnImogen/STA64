@@ -13,13 +13,35 @@
 use sta_content::{Profile, UnitDef};
 use sta_core::Fixed;
 
+use crate::command::TeamOp;
+
 // Team crew.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BuildCrewRules {
     pub charge: CrewCharge,
-    /// Crew given back stops at the team's crew capacity. Else it is added in full.
-    pub refund_stops_at_capacity: bool,
+    pub refund: CrewRefund,
+}
+
+/// How a team takes the crew back when a build is called off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CrewRefund {
+    InFull,
+    /// Up to the team's crew capacity; a team above it is cut down to it.
+    CutToCapacity,
+    /// Up to the team's crew capacity; a team above it keeps what it has and gets nothing.
+    FillsToCapacity,
+}
+
+impl CrewRefund {
+    /// The team's crew add that works this way; `None` for one that looks at no capacity.
+    pub fn op(self) -> Option<TeamOp> {
+        match self {
+            CrewRefund::InFull => None,
+            CrewRefund::CutToCapacity => Some(TeamOp::CrewAddA1),
+            CrewRefund::FillsToCapacity => Some(TeamOp::CrewAddA2),
+        }
+    }
 }
 
 /// Which builds take crew from the team.
@@ -53,17 +75,17 @@ impl CrewCharge {
 impl BuildCrewRules {
     const ARMADA_1: BuildCrewRules = BuildCrewRules {
         charge: CrewCharge::OfficerQuartersOnly, // ?
-        refund_stops_at_capacity: false, // S says yes: docs/todo/economy-rules-1.md
+        refund: CrewRefund::CutToCapacity, // S
     };
 
     const ARMADA_2: BuildCrewRules = BuildCrewRules {
         charge: CrewCharge::WholeCrewCost, // S
-        refund_stops_at_capacity: true, // S for a cancel, interim for a capture
+        refund: CrewRefund::FillsToCapacity, // S for a cancel, interim for a capture
     };
 
     /// All ours. Content has officer quarters here only with the `a1_compat` feature.
     const NATIVE: BuildCrewRules =
-        BuildCrewRules { charge: CrewCharge::OfficerQuartersOnly, refund_stops_at_capacity: false };
+        BuildCrewRules { charge: CrewCharge::OfficerQuartersOnly, refund: CrewRefund::InFull };
 
     pub fn of(profile: Profile) -> &'static BuildCrewRules {
         match profile {

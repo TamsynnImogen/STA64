@@ -198,7 +198,7 @@ fn destroyed_costs_take_the_cost_handicap_unrounded_and_crew_stays_whole() {
     eco.set_personnel(owner, Some(Fixed::from_int(20)), None);
     eco.set_ai_cost(vec![(owner, 0.3f32.to_bits())]);
     let cost = DestroyedCost { resources: [5, 10, -10, 0].map(Fixed::from_int), crew: Fixed::from_int(3) };
-    eco.charge_destroyed(owner, &cost);
+    eco.charge_destroyed(None, owner, &cost);
     let stock = eco.stock_of(owner);
     let expect = |paid: f32| Fixed::from_int(100) - Fixed::from_f64(f64::from(paid * 0.3f32));
     assert_eq!(stock[0], expect(5.0), "1.5, not truncated");
@@ -209,7 +209,7 @@ fn destroyed_costs_take_the_cost_handicap_unrounded_and_crew_stays_whole() {
     // A seat without a handicap pays the plain cost.
     let other = PlayerId(2);
     eco.set_stock(other, [Fixed::from_int(100); 4]);
-    eco.charge_destroyed(other, &cost);
+    eco.charge_destroyed(None, other, &cost);
     assert_eq!(eco.stock_of(other)[0], Fixed::from_int(95));
 }
 
@@ -333,8 +333,8 @@ fn destroyed_costs_take_the_unit_cost_modifier() {
     eco.set_ai_cost(vec![(computer, 0.3f32.to_bits())]);
     eco.set_unit_cost(Some(1.5f32.to_bits()));
     let cost = DestroyedCost { resources: [5, 0, -10, 0].map(Fixed::from_int), crew: Fixed::from_int(3) };
-    eco.charge_destroyed(computer, &cost);
-    eco.charge_destroyed(human, &cost);
+    eco.charge_destroyed(None, computer, &cost);
+    eco.charge_destroyed(None, human, &cost);
     let m = 1.5f32 * 0.3f32;
     let expect = |paid: f32, m: f32| Fixed::from_int(100) - Fixed::from_f64(f64::from(paid * m));
     assert_eq!(eco.stock_of(computer)[0], expect(5.0, m));

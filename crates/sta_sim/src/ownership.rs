@@ -101,6 +101,10 @@ impl Sim {
             let mut take: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(to).try_into().expect("fixed stock slots");
             give[slot] = source - amount;
             take[slot] = received;
+            // What does not fit into the other team's store is lost.
+            if let Some(db) = self.content.as_deref() {
+                take = self.economy.within_store(db, to, take);
+            }
             self.economy.set_stock(from, give);
             self.economy.set_stock(to, take);
         }

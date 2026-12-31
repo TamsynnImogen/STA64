@@ -1038,11 +1038,16 @@ pub struct TeamCaps {
 }
 
 impl TeamCaps {
+    /// The maximum of the stock slot `slot`; `None` when the header has no entry for it.
+    pub fn of_slot(self, slot: usize) -> Option<i64> {
+        [self.dilithium, self.latinum, self.metal, self.biomatter].get(slot).copied().flatten()
+    }
+
     const KEYS: [&'static str; 4] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM", "MAX_BIOMATTER"];
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
     /// answer the header's value for every team, and for the script resource writes
-    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). The
+    /// (`SetMetal`, `AddMetal`, ...) and every income, which clamp to it (read from the executable, static). The
     /// setup's third level of starting resources gives a team these amounts
     /// (`StartingResources::Unlimited`), so they are digested when set.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {

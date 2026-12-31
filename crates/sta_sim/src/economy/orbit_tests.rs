@@ -53,6 +53,8 @@ fn orbit_builder_with(profile: Option<sta_content::Profile>, range: i32, movemen
     beam.refire = 45;
     // Each shot lives until the next, so the freighter mines every tick (`beam_window`).
     beam.duration = 45;
+    // What each shot moves in Armada I.
+    beam.damage = Fixed::from_int(15);
     let mut orbiter = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
     orbiter.odf = "fx_orbiter".into();
     orbiter.radius = Fixed::from_int(10);
@@ -513,8 +515,8 @@ fn a_miner_with_a_large_too_close_to_turn_still_circles_at_the_beams_range() {
     }
 }
 
-/// A miner with two mining beams of different range: its range follows the node's resource, as the
-/// renderer's beam does (`sta_content::weapon::mining_hardpoint`).
+/// A miner with two mining beams of different range: its range follows the resource it mines, as the
+/// renderer's beam does (`sta_content::weapon::mining_hardpoint`), also on a node whose own resource is another one.
 #[test]
 fn the_working_range_follows_the_weapon_the_resource_picks() {
     let b = orbit_builder(None, 100, None);
@@ -527,16 +529,27 @@ fn the_working_range_follows_the_weapon_the_resource_picks() {
         Hardpoint { weapon: DefRef::new("fx_minebeam"), node: "hp01".into(), arc: None },
         Hardpoint { weapon: DefRef::new("fx_minebeam_far"), node: "hp02".into(), arc: None },
     ];
-    let mut ore = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
-    ore.odf = "fx_ore_moon".into();
-    ore.resource = Some(2);
-    let db = b.weapon(far).unit(two).unit(ore).build().unwrap();
-    let (miner, moon, ore) = (db.key("fx_two_beams").unwrap(), db.key("fx_moon").unwrap(), db.key("fx_ore_moon").unwrap());
-    assert_eq!(mining_range(&db, miner, Some(moon)), Some(Fixed::from_int(100)));
-    assert_eq!(mining_range(&db, miner, Some(ore)), Some(Fixed::from_int(240)));
-    assert_eq!(mining_range(&db, miner, None), Some(Fixed::from_int(100)));
+    // It carries only metal, which the dilithium moon holds beside its own.
+    let n = Fixed::from_int;
+    two.holds = Some([n(0), n(0), n(900), n(0)]);
+    let mut shared = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
+    shared.odf = "fx_shared_moon".into();
+    shared.radius = n(40);
+    shared.node_income = Some(sta_content::NodeIncome { amounts: [Some(n(900)), None, Some(n(900)), None], ..Default::default() });
+    let db = b.weapon(far).unit(two).unit(shared).build().unwrap();
+    let miner = db.key("fx_two_beams").unwrap();
+    assert_eq!(mining_range(&db, miner, 0), Some(Fixed::from_int(100)));
+    assert_eq!(mining_range(&db, miner, 2), Some(Fixed::from_int(240)));
     let one = db.key("fx_orbiter").unwrap();
-    assert_eq!(mining_range(&db, one, Some(ore)), Some(Fixed::from_int(100)), "one beam serves every resource");
+    assert_eq!(mining_range(&db, one, 2), Some(Fixed::from_int(100)), "one beam serves every resource");
+
+    let mut sim = game_with_content(db);
+    let moon = spawn(&mut sim, "fx_shared_moon", NEUTRAL, v(0, 0));
+    let miner = spawn(&mut sim, "fx_two_beams", PlayerId(0), v(220, 0));
+    assert!(mine(&mut sim, 0, miner, moon));
+    sim.step(&[]);
+    let row = sim.economy.miners.get(miner).unwrap();
+    assert_eq!((row.res, row.phase), (2, Phase::Mining), "in reach of the metal beam, out of the dilithium one's");
 }
 
 #[test]
@@ -922,7 +935,7 @@ fn a_freighter_waiting_beside_a_yard_takes_over_only_when_the_place_is_free() {
             }
             assert_eq!(phase(&sim, miner), Phase::ToDock, "{what}: left because it is full");
             let db = sim.content.clone().unwrap();
-            let reach = super::work_distance(&db, db.key("fx_orbiter").unwrap(), db.key("fx_moon").unwrap());
+            let reach = super::work_distance(&db, db.key("fx_orbiter").unwrap(), db.key("fx_moon").unwrap(), 0);
             let at = super::dist(sim.unit(waiter).unwrap().pos, v(0, 0));
             assert!(at <= reach, "{what}: waits at {}, reach {}", at.to_f32(), reach.to_f32());
             sim.step(&[]);

@@ -2,6 +2,7 @@
 
 use super::Production;
 use super::rules::BuildCrewRules;
+use crate::command::TeamOp;
 use crate::economy::{Economy, RESOURCES};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind};
@@ -15,8 +16,10 @@ pub(crate) struct TransferPlan {
     attached_yards: Vec<EntityId>,
     refund: Option<(PlayerId, [Fixed; RESOURCES])>,
     crew_refund: Option<(PlayerId, Fixed)>,
-    /// `Some` where a refund stops at the crew capacity: that capacity, taken before the transfer.
-    crew_capacity: Option<Option<Fixed>>,
+    /// `Some` where a refund looks at the crew capacity: how, and that capacity, taken before the transfer.
+    crew_add: Option<(TeamOp, Option<Fixed>)>,
+    /// The old owner's store maxima ([`Economy::store_cap`]).
+    store_caps: [Option<Fixed>; RESOURCES],
     children: Vec<EntityId>,
 }
 
@@ -38,9 +41,9 @@ impl Production {
             attached_yards: Vec::new(),
             refund: None,
             crew_refund: None,
-            crew_capacity: db
-                .filter(|_| crew_rules.is_some_and(|rules| rules.refund_stops_at_capacity))
-                .map(|db| eco.crew_capacity(units, db, unit.owner)),
+            crew_add: db.zip(crew_rules.and_then(|rules| rules.refund.op()))
+                .map(|(db, op)| (op, eco.crew_capacity(units, db, unit.owner))),
+            store_caps: std::array::from_fn(|i| db.and_then(|db| eco.store_cap(db, unit.owner, i as u8))),
             children: Vec::new(),
         };
         let stock = eco.stock_of(unit.owner);
@@ -163,8 +166,8 @@ impl Production {
             eco.set_stock(owner, stock);
         }
         if let Some((owner, crew)) = plan.crew_refund {
-            match plan.crew_capacity {
-                Some(capacity) => super::apply_build_crew(eco, owner, crew, capacity),
+            match plan.crew_add {
+                Some((op, capacity)) => super::apply_build_crew(eco, owner, crew, capacity, op),
                 None => super::officer_upgrades::credit_crew(eco, owner, crew),
             }
         }
@@ -215,7 +218,8 @@ impl TransferPlan {
                 return None;
             }
             if refundable {
-                balance[slot] = Fixed::from_bits(balance[slot].to_bits().checked_add(cost.to_bits())?);
+                let sum = Fixed::from_bits(balance[slot].to_bits().checked_add(cost.to_bits())?);
+                balance[slot] = self.store_caps[slot].map_or(sum, |cap| sum.min(cap));
                 self.refund = Some((owner, *balance));
             }
         }

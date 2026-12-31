@@ -125,6 +125,9 @@ impl Sim {
             for (balance, &delta) in stock.iter_mut().zip(&rule.stock) {
                 *balance = add(*balance, delta).max(Fixed::ZERO);
             }
+            if let Some(db) = self.content.as_deref() {
+                stock = self.economy.within_store(db, owner, stock);
+            }
             self.economy.set_stock(owner, stock);
         }
         if rule.crew != Fixed::ZERO {
@@ -265,6 +268,20 @@ mod tests {
             assert!(sim.unit(ship).is_none(), "{profile:?}: promoted");
             assert_eq!(sim.economy.stock_of(PlayerId(0)), [n(25), n(24), n(17), n(20)], "{profile:?}");
         }
+    }
+
+    #[test]
+    fn a_promotion_payout_stops_at_the_teams_maximum() {
+        let rules = sta_content::Rules::from_header("int MAX_DILITHIUM = 22;\n").0;
+        let mut sim = game(Arc::new(Arc::try_unwrap(content(Profile::Fo4, true)).unwrap().with_rules(rules)));
+        sim.economy.set_stock(PlayerId(0), [n(20); 4]);
+        let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+        for _ in 0..2 {
+            let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+            sim.despawn(enemy, Some(ship));
+        }
+        sim.step(&[]);
+        assert_eq!(sim.economy.stock_of(PlayerId(0)), [n(22), n(24), n(17), n(20)]);
     }
 
     #[test]

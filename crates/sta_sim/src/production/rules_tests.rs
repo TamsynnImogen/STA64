@@ -18,7 +18,9 @@ fn each_game_gets_its_build_crew() {
     let crew = |test: fn(&BuildCrewRules) -> bool| games(|p| test(BuildCrewRules::of(p)));
     assert_eq!(crew(|r| r.charge == CrewCharge::WholeCrewCost), ARMADA_2_FAMILY);
     assert_eq!(crew(|r| r.charge == CrewCharge::OfficerQuartersOnly), [Native, Sta1Classic]);
-    assert_eq!(crew(|r| r.refund_stops_at_capacity), ARMADA_2_FAMILY);
+    assert_eq!(crew(|r| r.refund == CrewRefund::FillsToCapacity), ARMADA_2_FAMILY);
+    assert_eq!(crew(|r| r.refund == CrewRefund::CutToCapacity), [Sta1Classic]);
+    assert_eq!(crew(|r| r.refund == CrewRefund::InFull), [Native]);
 }
 
 #[test]
