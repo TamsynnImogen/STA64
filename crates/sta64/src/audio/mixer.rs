@@ -876,7 +876,7 @@ mod distance_tests {
 
     #[test]
     fn a_sound_of_an_object_is_placed_again_without_an_audio_odf_too() {
-        assert!(placed_again(false, Some(3)) && placed_again(true, None) && !placed_again(false, None));
+        assert!(placed_again(false, Some(Source { id: 3, range: 1 })) && placed_again(true, None) && !placed_again(false, None));
         let at = |heard| voice_mix(None, ([0.0; 3], [1.0, 0.0, 0.0]), [0.0; 3], &SourceMotion { at: [100.0, 0.0, 0.0], velocity: [9.0, 0.0, 0.0], heard });
         assert!(at(true).0 > 0.0 && at(true).2 == 1.0);
         assert_eq!(at(false).0, 0.0);
