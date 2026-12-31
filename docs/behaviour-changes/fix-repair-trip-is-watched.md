@@ -1,4 +1,4 @@
-# PR #0: A ship on its way to a repair yard no longer stands still for good
+# PR #2952: A ship on its way to a repair yard no longer stands still for good
 
 Evidence grade: STA64's own rule. In the originals a ship on such a trip flies on until it is there or gets another order (stock Armada II, read from the executable, static).
 

@@ -1,4 +1,4 @@
-# A ship on its way to a repair yard is watched (PR #0)
+# A ship on its way to a repair yard is watched (PR #2952)
 
 ## Follow-ups
 
