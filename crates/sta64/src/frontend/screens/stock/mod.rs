@@ -13,12 +13,14 @@
 //!   preview of its start positions; match mode outside the seat rows, resources
 //!   and officer limit beside the preview and on Advanced;
 //!   Launch writes [`StartGame`](super::StartGame) with the draft's `GameSetup`.
+//! - `options_dialog`: the Advanced dialog, which the multiplayer lobby shows too.
 //! - Texts: the mounted `label.map` key where there is one, else translated English.
 
 use bevy::prelude::*;
 
 pub mod layout;
 mod main_menu;
+mod options_dialog;
 pub(super) mod a2_options;
 pub(super) mod fo_options;
 mod screens;
@@ -38,6 +40,7 @@ pub(crate) use screens::{CaptionBox, fit_captions};
 pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;
+pub(crate) use options_dialog::{MapDepthSlider, OptionsDialog, on_depth_slider};
 #[cfg(test)]
 pub(crate) use main_menu::{MainMenuLabel, PictureCardHoverLabel};
 

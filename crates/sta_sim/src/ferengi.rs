@@ -329,6 +329,7 @@ fn distance_sq(a: Vec3, b: Vec3) -> u128 {
 
 impl Sim {
     pub(crate) fn step_ferengi(&mut self) {
+        self.remove_barred_ferengi();
         if !self.ferengi.spawn && self.ferengi.actors.is_empty() {
             return;
         }
@@ -336,7 +337,7 @@ impl Sim {
             return;
         };
         if self.clock.is_multiple_of(SPAWN_INTERVAL) {
-            if self.ferengi.spawn && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
+            if self.ferengi.spawn && !self.match_switches.ferengi_off && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
                 let count = self
                     .ferengi
                     .actors

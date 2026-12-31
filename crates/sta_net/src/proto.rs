@@ -167,7 +167,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
 /// 121 appends `CommandKind::Scuttle`, tag 12, a craft a computer player blows up in its all-out attack.
 /// 122 appends `Order::StopKeepingQueue`, tag 40, a stop that leaves a producer its builds.
-pub const PROTOCOL_VERSION: u16 = 122;
+/// 123 appends the match options `GameOptions::ferengi` and `auto_special_weapons` and the third
+/// level of `StartingResources`.
+pub const PROTOCOL_VERSION: u16 = 123;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2043,6 +2045,8 @@ mod tests {
                 options.ai_build_time_percent = 150;
                 options.ai_resource_cost_percent = 50;
                 options.unit_cost_percent = 125;
+                options.ferengi = false;
+                options.auto_special_weapons = false;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
                 options
             },
@@ -2447,7 +2451,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 122);
+        assert_eq!(PROTOCOL_VERSION, 123);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -3237,6 +3241,44 @@ mod tests {
         };
         assert_eq!(game(125), game(125));
         assert_ne!(game(125), game(100));
+    }
+
+    /// The options "Ferengi" and "automatic special weapons" and the third level of starting
+    /// resources travel in the lobby and the start, and a peer with another choice is told apart.
+    #[test]
+    fn the_match_switches_travel_and_peers_agree() {
+        use sta_sim::WorldSource;
+        let wire = |m: &Message| decode(&encode(m).unwrap()).unwrap();
+        let set = [
+            |o: &mut GameOptions| o.ferengi = false,
+            |o: &mut GameOptions| o.auto_special_weapons = false,
+            |o: &mut GameOptions| o.starting_resources = sta_content::StartingResources::Unlimited,
+        ];
+        for change in set {
+            let mut options = GameOptions::default();
+            change(&mut options);
+            let lobby = |options: GameOptions| {
+                Message::Lobby(LobbyState { rules: RulesDigest([0; 32]), map: MapRef { name: "m".into(), digest: 1 }, options, seats: Vec::new(), closed: false })
+            };
+            let Message::Lobby(l) = wire(&lobby(options.clone())) else { panic!("a lobby") };
+            assert_eq!(l.options, options);
+            assert_ne!(encode(&lobby(options)).unwrap(), encode(&lobby(GameOptions::default())).unwrap());
+        }
+        let Message::Start(got) = wire(&Message::Start(start())) else { panic!("a start") };
+        assert!(!got.options.ferengi && !got.options.auto_special_weapons);
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        let game = |ferengi: bool, auto_special_weapons: bool| {
+            let mut options = got.options.clone();
+            options.ferengi = ferengi;
+            options.auto_special_weapons = auto_special_weapons;
+            let setup = sta_sim::setup::GameSetup { seed: got.seed, map: std::sync::Arc::new(MapDef::empty()), content: std::sync::Arc::clone(&content), players: got.player_setups(PlayerId(0)), options };
+            let mut sim = sta_sim::Sim::from_setup(&setup);
+            sim.step(&[]);
+            sim.digest()
+        };
+        assert_eq!(game(false, false), game(false, false));
+        assert_ne!(game(false, false), game(true, false));
+        assert_ne!(game(false, false), game(false, true));
     }
 
     /// A network game is never a single-player campaign: every peer sets up its sim without the

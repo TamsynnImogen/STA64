@@ -389,6 +389,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the Ferengi and automatic special weapons options, likewise
+    let switches = sim.content.as_deref().map(|db| crate::match_switches::MatchSwitches::of(options, db)).unwrap_or_default();
+    if switches != sim.match_switches {
+        return bad("the Ferengi or the automatic special weapons option differs");
+    }
     // the map depth as it counts for this content (ignored outside the Armada II family)
     if sim.content.as_deref().map_or(options.map_depth, |db| options.map_depth_counted(db)) != sim.map_depth {
         return bad("the map depth differs");

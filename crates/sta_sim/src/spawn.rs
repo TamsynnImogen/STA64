@@ -53,6 +53,7 @@ impl Sim {
         sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
+        sim.match_switches = crate::match_switches::MatchSwitches::of(&s.options, &s.content);
         sim.map_depth = s.options.map_depth_counted(&s.content);
         let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
         sim.production.set_ai_build_time(ai_build_time);
@@ -275,8 +276,8 @@ impl Sim {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
         // The Armada II family (the Fleet Operations engines keep the stock creation step) sets a computer
-        // player's craft to high movement autonomy, and to high special autonomy with the default
-        // auto-special setup, after every class default (read from the executable and hooks, static).
+        // player's craft to high movement autonomy, and to high special autonomy unless the match
+        // has automatic special weapons off (`match_switches`), after every class default (read from the executable and hooks, static).
         // The special level is stored for craft with a special. A computer player is a seat an AI runs; an idle
         // seat (nobody) keeps the class defaults.
         // #2400: a hidden pod that names a controller is a craft here too (`controller`).
@@ -304,7 +305,7 @@ impl Sim {
         if computer_craft {
             levels[0] = 2;
         }
-        if computer_special {
+        if computer_special && self.autonomy_may_change(crate::command::AutonomyKind::SpecialWeapon) {
             levels[1] = 2;
         }
         self.autonomy.spawned(&self.units, id, levels, pod);

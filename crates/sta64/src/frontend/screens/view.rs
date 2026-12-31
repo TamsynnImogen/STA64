@@ -6,13 +6,13 @@ use bevy::ecs::hierarchy::ChildSpawner;
 use bevy::ecs::spawn::SpawnWith;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sta_content::StartingResources;
 
 use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, SetupDraft};
 use crate::shared::settings::{SettingKey, Settings};
 #[cfg(not(target_os = "android"))]
 use crate::shared::settings::WindowSize;
 use super::{Col, ListScroll, Screen};
+use crate::frontend::match_options;
 use crate::app::AppState;
 use crate::ui::shell_art::ShellButton;
 use crate::shared::i18n::{tr, trf};
@@ -60,6 +60,10 @@ pub enum Act {
     ToggleWarp,
     /// The match's map depth (Armada II family): skinny, normal, deep; shown only where the setup offers it.
     CycleMapDepth,
+    /// The match option "Ferengi" (Armada II family).
+    ToggleFerengi,
+    /// The match option "automatic special weapons" (Armada II family).
+    ToggleAutoSpecials,
     CycleMatchSpeed,
     SetBuildTime(u16),
     /// One of the game setup's cost and computer-player sliders (Armada II family), to a percent.
@@ -285,14 +289,7 @@ fn setup(ctx: &Ctx) -> impl Bundle {
     let starts = crate::frontend::a1_start::rows(&ctx.data.content, &draft.options, ctx.strings);
     let tech = starts.as_ref().map(|_| super::super::tech_level::caption(
         ctx.data.content.profile(), draft.options.tech_level, ctx.strings));
-    let (resource_key, resource_fallback) = match draft.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    let resources = ctx.strings.and_then(|strings| strings.native_label(resource_key))
-        .filter(|text| !text.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| tr(resource_fallback));
+    let resources = match_options::resources_caption(&draft.options, ctx.strings);
     content(ctx.theme, move |p| {
         let control_refs: Vec<&str> = control_labels.iter().map(String::as_str).collect();
         p.spawn((
@@ -381,21 +378,6 @@ fn setup(ctx: &Ctx) -> impl Bundle {
     })
 }
 
-pub(super) fn officer_caption(ctx: &Ctx) -> Option<String> {
-    let choice = ctx.data.content.rules().officer_limits.get(ctx.draft.options.officer_limit as usize)?;
-    let fallback = match choice.key.as_str() {
-        "ol_normal" => "Officer Limit: Normal",
-        "ol_restricted" => "Officer Limit: Restricted",
-        "ol_more" => "Officer Limit: More",
-        "ol_max" => "Officer Limit: Max",
-        "" => "Officer limit",
-        custom => custom,
-    };
-    let caption = ctx.strings.and_then(|strings| strings.native_label(&choice.key))
-        .filter(|label| !label.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned);
-    Some(format!("{caption} ({})", choice.value))
-}
-
 fn advanced(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
     let draft = ctx.draft.clone();
@@ -403,18 +385,15 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
     let tech = (super::super::tech_level::count(profile) > 1)
         .then(|| super::super::tech_level::caption(profile, draft.options.tech_level, ctx.strings));
     let speed = trf("Game speed: {0}", &[&draft.speed.label()]);
-    let resources = match draft.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    let resources = ctx.strings.and_then(|s| s.native_label(resources.0))
-        .filter(|s| !s.trim().is_empty()).map(str::to_owned).unwrap_or_else(|| tr(resources.1));
+    let resources = match_options::resources_caption(&draft.options, ctx.strings);
     let starts = crate::frontend::a1_start::rows(&ctx.data.content, &draft.options, ctx.strings);
     let show_officer = starts.is_none() && ctx.data.show_officer_limit;
-    let officer = officer_caption(ctx);
-    let directors = directors_caption(ctx);
-    let warp = warp_caption(ctx);
-    let map_depth = map_depth_caption(ctx);
+    let officer = match_options::officer_caption(ctx.data, &draft.options, ctx.strings);
+    let directors = match_options::directors_caption(ctx.data, &draft.options, ctx.strings);
+    let warp = match_options::warp_caption(ctx.data, &draft.options, ctx.strings);
+    let ferengi = match_options::ferengi_caption(ctx.data, &draft.options, ctx.strings);
+    let auto_specials = match_options::auto_specials_caption(ctx.data, &draft.options, ctx.strings);
+    let map_depth = match_options::map_depth_caption(ctx.data, &draft.options);
     content(ctx.theme, move |p| {
         if let Some(fields) = &starts {
             for pair in fields.chunks(2) {
@@ -460,6 +439,12 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
         if let Some(caption) = &warp {
             p.spawn((button(&t, caption, 360.0), Act::ToggleWarp));
         }
+        if let Some(caption) = &ferengi {
+            p.spawn((button(&t, caption, 360.0), Act::ToggleFerengi));
+        }
+        if let Some(caption) = &auto_specials {
+            p.spawn((button(&t, caption, 360.0), Act::ToggleAutoSpecials));
+        }
         if let Some(caption) = &map_depth {
             p.spawn((button(&t, caption, 360.0), Act::CycleMapDepth));
         }
@@ -468,56 +453,6 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
             r.spawn((button(&t, &tr("Cancel"), 140.0), Act::CloseAdvanced(false)));
             r.spawn((button(&t, &tr("Default"), 170.0), Act::DefaultOptions));
         });
-    })
-}
-
-/// The label keys of the match option "warp allowed" and STA64's own wording for a mount whose label data lacks
-/// them. The texts themselves are the install's, read at run time through the keys.
-pub(crate) const WARP_ON_KEY: &str = "warp_enabled";
-pub(crate) const WARP_OFF_KEY: &str = "warp_disabled";
-pub(crate) const WARP_ON_FALLBACK: &str = "Warp: On";
-pub(crate) const WARP_OFF_FALLBACK: &str = "Warp: Off";
-
-/// The key and the fallback of the option's caption for the state `on`.
-pub(crate) fn warp_label(on: bool) -> (&'static str, &'static str) {
-    if on { (WARP_ON_KEY, WARP_ON_FALLBACK) } else { (WARP_OFF_KEY, WARP_OFF_FALLBACK) }
-}
-
-/// The original skirmish offers a default-on choice. The hook can hide it.
-/// STA64 shares the slot with Director's Cut, which is exclusive to Armada I.
-pub(crate) fn warp_caption(ctx: &Ctx) -> Option<String> {
-    ctx.data.warp_offered().then(|| {
-        let (key, fallback) = warp_label(ctx.draft.options.allow_warp);
-        ctx.strings.and_then(|s| s.native_label(key)).filter(|s| !s.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
-    })
-}
-
-/// The caption of the map depth choice. STA64's own wording (INTERIM): the original offers a slider whose
-/// captions are not read from the install here.
-pub(crate) fn map_depth_label(depth: sta_content::MapDepth) -> String {
-    match depth {
-        sta_content::MapDepth::Skinny => tr("Map depth: Skinny"),
-        sta_content::MapDepth::Normal => tr("Map depth: Normal"),
-        sta_content::MapDepth::Deep => tr("Map depth: Deep"),
-    }
-}
-
-/// `None` where the setup does not offer the choice.
-pub(crate) fn map_depth_caption(ctx: &Ctx) -> Option<String> {
-    ctx.data.map_depth_offered().then(|| map_depth_label(ctx.draft.options.map_depth))
-}
-
-/// Armada I label.map reverses the state key names: directors_on reads Off.
-pub(crate) fn directors_caption(ctx: &Ctx) -> Option<String> {
-    (ctx.data.content.profile() == sta_content::Profile::Sta1Classic).then(|| {
-        let (key, fallback) = if ctx.draft.options.directors_cut {
-            ("directors_off", "Director's Cut: On")
-        } else {
-            ("directors_on", "Director's Cut: Off")
-        };
-        ctx.strings.and_then(|s| s.native_label(key))
-            .filter(|s| !s.trim().is_empty())
-            .map_or_else(|| tr(fallback), str::to_owned)
     })
 }
 
