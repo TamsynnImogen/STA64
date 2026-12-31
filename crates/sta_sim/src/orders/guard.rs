@@ -38,6 +38,8 @@
 //!   else on its position. That point takes the `avoidanceClass` follow
 //!   branch ([`crate::avoid::goal::guard_station`]): inside a stopped outsider it is displaced
 //!   while the ward moves and the guard is held (no new steering) while the ward is idle.
+//!   A held guard that makes no headway toward the target it has for [`crate::watchdog::REPLAN`]
+//!   rests where it is until the station is free or the ward moves on (STA64's own).
 //! - Roots only: the order is dropped when the ward is not in its team's sight.
 //!
 //! A guard whose ward goes into a wormhole takes the same gate (`crate::wormholes`, "Escorts").
