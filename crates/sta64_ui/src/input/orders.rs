@@ -80,7 +80,7 @@ pub(crate) fn order(
     // A key that presses an item of the selected producers gives only that.
     let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
     // In the Armada II family the HUD gives the palette's stop command for this key (`ui::hud::press`).
-    let hud_stops = hud.is_some() && profile.is_armada2();
+    let hud_stops = hud.is_some() && super::rules::palette_commands(profile);
     if !hud_stops && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
         for id in &own {
             targets.0.remove(id);

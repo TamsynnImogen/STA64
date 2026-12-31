@@ -4,7 +4,6 @@
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
-use sta_content::Profile;
 
 use crate::app::AppState;
 use crate::input::input_map::{MapControls, OrderControls, SpecialControls, StopControls};
@@ -45,7 +44,7 @@ impl ControlsDraft {
             return text;
         }
         // Without an input map Stop may have left a default key to another action.
-        let keys = if action == Action::Stop { bindings.stop_keys(Profile::Native) } else { bindings.keys(action) };
+        let keys = if action == Action::Stop { bindings.own_stop_keys() } else { bindings.keys(action) };
         keys.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(", ")
     }
 
@@ -313,6 +312,8 @@ pub fn body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_content::Profile;
+
     use crate::input::input_map::{Control, InputMap};
 
     fn stop_map(controls: Vec<Control>) -> MapControls {
