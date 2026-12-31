@@ -181,6 +181,12 @@ Rules for values:
 - A race ODF may carry per-race values (repair, boarding, mining rate, trade,
   crew) that are also typed rules; see [Races](../races/).
 
+`cfgSTRATEGIC_GRID_RENDER` and `cfgTACTICAL_GRID_RENDER` say what the map grid
+shows when a map starts, in the normal and in the tactical view: `0` the grid,
+`1` the grid with height bars, `2` nothing. A file without the entry shows the
+grid. The grid's colour is fixed per game. This is drawing only and not part of
+the rules digest.
+
 ### ART_CFG.h
 
 STA64 reads the same layered copy of this file for star size and distance, and
