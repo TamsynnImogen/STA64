@@ -19,7 +19,7 @@ pub struct BuildItem {
     pub cost: Vec<f32>,
     /// Why it is locked.
     pub why: Option<String>,
-    requirements: Vec<Unmet>,
+    pub(super) requirements: Vec<Unmet>,
     /// The build cell it sits in, counted over the cells the page offers (the cancel and back
     /// cells are not counted). Items follow each other, except that in a text tech tree an item
     /// that cannot be built (withheld or not listed) leaves its own cell empty and the others
