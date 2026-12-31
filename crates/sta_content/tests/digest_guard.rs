@@ -4,7 +4,7 @@
 //!
 //! It goes by names: a field counts as digested when the code that writes the digest uses its name at all. So it does
 //! not see a field that is digested in one game only, nor one that shares its name with a digested field. Values that a
-//! method of a definition takes from its raw keys are compared by the method's name, with the same limits.
+//! method in `def.rs` takes from a definition's raw keys are compared by the method's name, with the same limits.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
