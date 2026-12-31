@@ -22,9 +22,6 @@ fn each_game_gets_its_yard_rules() {
     assert_eq!(yard(|r| r.access == YardAccess::TeamMates), [Native]);
     assert_eq!(yard(|r| r.access == YardAccess::ConfirmedAllies), [Sta1Classic]);
     assert_eq!(yard(|r| r.access == YardAccess::AlliesWithUpgrade), FLEET_OPS_HOOKS);
-    // Stock Armada II offers a yard it then refuses (docs/todo/refactor-repair-rules.md).
-    assert_eq!(yard(|r| r.offered_access != r.access), [Sta2Classic]);
-    assert_eq!(yard(|r| r.offered_access == YardAccess::TeamMates), [Native, Sta2Classic]);
 
     assert_eq!(yard(|r| r.choice == YardChoice::Nearest), [Sta1Classic]);
     assert_eq!(yard(|r| r.choice == YardChoice::ShortestWait { queue_weight: 5 }), [Native, Sta2Classic]);
@@ -42,6 +39,8 @@ fn each_game_gets_its_yard_rules() {
     assert_eq!(yard(|r| r.default_side == 0), [Fo4]);
     assert_eq!(yard(|r| r.default_side == 2), [Native, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     assert_eq!(yard(|r| r.shields == ShieldRepair::AtOnce), [Native, Sta1Classic]);
+    assert_eq!(yard(|r| r.hull == HullRepair::PoolByShieldRate { pace: 15 }), [Sta1Classic]);
+    assert_eq!(games(a_repair_ends_special_forces), ARMADA_2_FAMILY);
 }
 
 #[test]
@@ -60,6 +59,8 @@ fn each_game_gets_its_repair_ships() {
     assert_eq!(ship(|r| r.needs_repair_controller), ARMADA_2_FAMILY);
     assert_eq!(ship(|r| r.searches_in_place_at_medium_autonomy), [Fo4]);
     assert_eq!(ship(|r| r.beams_while_cloaked), [Native, Sta2Classic, Sta1Classic]);
+    assert_eq!(ship(|r| r.repairs_stations), ARMADA_2_FAMILY);
+    assert_eq!(ship(|r| r.absent_rate > Fixed::ZERO), ARMADA_2_FAMILY);
 }
 
 #[test]
@@ -69,6 +70,7 @@ fn each_game_gets_its_retreat() {
     assert_eq!(retreat(|r| r.retreats == Retreats::WhileAttacking), [Sta1Classic]);
     assert_eq!(retreat(|r| r.retreats == Retreats::WhileAttackingOrIdle), ARMADA_2_FAMILY);
     assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::LargerPool), FLEET_OPS_HOOKS);
+    assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::OnePool), [Sta1Classic]);
     assert_eq!(retreat(|r| r.warps_to_base_without_yard), FLEET_OPS_HOOKS);
 }
 
@@ -79,8 +81,11 @@ fn each_game_lets_stop_end_a_priority_repair_or_not() {
 
 #[test]
 fn each_game_keeps_downed_shields_or_not() {
-    assert_eq!(games(|p| DownedShieldRules::of(p).keeps_points), ARMADA_2_FAMILY);
-    assert_eq!(games(|p| DownedShieldRules::of(p).timed_effects_record), FLEET_OPS_HOOKS);
+    let downed = |test: fn(&DownedShieldRules) -> bool| games(|p| test(DownedShieldRules::of(p)));
+    assert_eq!(downed(|r| r.keeps_points), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(downed(|r| r.timed_effect == TimedShieldEffect::Records), FLEET_OPS_HOOKS);
+    assert_eq!(downed(|r| r.timed_effect == TimedShieldEffect::LeavesNoRecord), [Sta2Classic]);
+    assert_eq!(downed(|r| r.record_hides_the_damage), FLEET_OPS_HOOKS);
 }
 
 /// Every access rule that lets a ship into a yard like this.

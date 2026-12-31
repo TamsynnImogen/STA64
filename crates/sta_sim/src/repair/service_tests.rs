@@ -461,10 +461,10 @@ fn stock_armada_two_repairs_only_at_the_ships_own_yards() {
     }
 }
 
-/// Stock Armada II offers a team mate's yard and then refuses the order: `offered_access` and `access` of the
-/// yard rules disagree, kept until the original is checked. STA64's own profile offers and takes it.
+/// What the pointer offers is what the sim takes: stock Armada II a ship's own yards only, STA64's own profile a team
+/// mate's too.
 #[test]
-fn a_team_mates_yard_is_offered_in_stock_armada_two_and_refused() {
+fn a_team_mates_yard_is_offered_only_where_it_takes_the_ship() {
     use sta_content::Profile;
     for (profile, taken) in [(Profile::Sta2Classic, false), (Profile::Native, true)] {
         let db = db_on(Some(profile), |_| {});
@@ -472,7 +472,7 @@ fn a_team_mates_yard_is_offered_in_stock_armada_two_and_refused() {
         let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players: vec![seat(1, 1), seat(2, 1), seat(3, 2)], options: GameOptions::default() });
         let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
         let offered = |to| crate::context::repair_yard_for(&db, &sim.view(), PlayerId(to), yard);
-        assert_eq!([1, 2, 3].map(offered), [true, true, false], "{profile:?}: owner, team mate, stranger");
+        assert_eq!([1, 2, 3].map(offered), [true, taken, false], "{profile:?}: owner, team mate, stranger");
         assert_eq!(sim.repair_yard_ok(&db, yard, PlayerId(2)), taken, "{profile:?}");
     }
 }
@@ -778,4 +778,113 @@ fn a_ship_under_repair_or_its_yard_changes_sides() {
             Scene { what: &format!("{what}, {profile:?}"), units: &[ship, yard], state: &queued, ticks: [1, 60], after: 3 }.hand_over(w.sim);
         }
     }
+}
+
+/// Armada I: a yard regenerates a craft's one pool at 15 times its `shieldRate`, whatever its `healthRate` says and
+/// whether its shield generator works or not. An empty pool waits out `shieldDelay` first, which runs down as fast.
+#[test]
+fn an_armada_one_yard_regenerates_the_pool_by_shield_rate() {
+    let mut w = world(db_on(Some(sta_content::Profile::Sta1Classic), |u| if u.odf == "fx_cruiser" {
+        u.shields.max = Fixed::ZERO;
+        u.system_hit_points = [Fixed::from_int(100); 5];
+        u.stats.health_rate = Some(Fixed::from_int(1000));
+        u.transport.shield_delay = Some(Fixed::from_int(10));
+    }), 20);
+    let ship = w.ship;
+    let hull = |w: &W| w.sim.unit(ship).unwrap().hull[0];
+    w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(500);
+    // The generator is off, so the craft does not regenerate on its own.
+    assert!(w.sim.edit_subsystem_switch(ship, Subsystem::Shields, false));
+    let db = w.sim.content.clone().unwrap();
+    w.sim.service(&db, ship);
+    assert_eq!(hull(&w), Fixed::from_int(515), "15 ticks of `shieldRate` in one");
+
+    // An empty pool with 40 ticks to wait: two ticks of the yard's work take 30, the third the last 10 and gains 5.
+    w.sim.units.get_mut(ship).unwrap().hull[0] = crate::combat::casualty::A1_HEALTH_ZERO;
+    w.sim.zero_shield_holds.hold(ship, 0, w.sim.clock + 40);
+    for _ in 0..2 {
+        w.sim.service(&db, ship);
+        assert_eq!(hull(&w), crate::combat::casualty::A1_HEALTH_ZERO, "still waiting");
+    }
+    w.sim.service(&db, ship);
+    assert_eq!(hull(&w), Fixed::from_int(5) + crate::combat::casualty::A1_HEALTH_ZERO);
+    assert_eq!(w.sim.zero_shield_holds.until(ship, 0), 0, "the wait is over");
+}
+
+/// A craft that leaves a yard repaired is no longer special forces in the Armada II family.
+#[test]
+fn a_finished_yard_repair_ends_special_forces_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world(db_on(Some(profile), |u| u.radius = Fixed::from_int(30)), -400);
+        let (ship, yard) = (w.ship, w.yard);
+        w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+        w.sim.switches.edit(ship, |s| s.special_forces = true);
+        assert!(!rejected(&w.order(vec![ship], Some(yard))));
+        let mut ticks = 0;
+        while w.sim.repairs().yard_of(ship).is_some() || w.sim.repairs.guided(ship) {
+            assert!(w.sim.switches.get(ship).special_forces, "{profile:?}: not before it has left");
+            w.sim.step(&[]);
+            ticks += 1;
+            assert!(ticks < 120 * TICK_HZ, "{profile:?}: never left the yard");
+        }
+        assert!(!w.sim.switches.get(ship).special_forces, "{profile:?}");
+    }
+}
+
+/// Under the hooks a yard does not ask for full shields while their points are on record; stock Armada II asks. What
+/// the pointer offers follows it.
+#[test]
+fn shields_on_record_need_no_yard_under_the_hooks() {
+    use sta_content::Profile;
+    for (profile, needs) in [(Profile::Sta2Classic, true), (Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Fo4, false)] {
+        let db = db_on(Some(profile), |_| {});
+        let offered = |w: &W| crate::context::context_order(Some(&db), &w.sim.view(), PlayerId(1), &[w.ship], w.yard).is_some();
+        // A nebula or a cloak takes the shields down.
+        let mut w = world(Arc::clone(&db), 600);
+        w.sim.take_shields_down(&db, w.ship);
+        assert_eq!((w.sim.needs_repair(&db, w.ship), offered(&w)), (needs, needs), "{profile:?}: recorded");
+        w.sim.units.get_mut(w.ship).unwrap().hull[0] = Fixed::from_int(600);
+        assert!(offered(&w), "{profile:?}: the hull is damaged as well");
+        // A timed effect does.
+        let mut w = world(Arc::clone(&db), 600);
+        w.sim.specials.hold_a2_for_test(w.ship, Subsystem::Shields, w.sim.clock + 100);
+        assert_eq!((w.sim.needs_repair(&db, w.ship), offered(&w)), (needs, needs), "{profile:?}: a timed effect");
+        // Shields shot down are damage everywhere.
+        let mut w = world(Arc::clone(&db), 600);
+        w.sim.units.get_mut(w.ship).unwrap().shields.now[0] = Fixed::ZERO;
+        assert!(offered(&w), "{profile:?}: shot down");
+    }
+}
+
+/// A timed effect on the engines does not keep a yard from taking the ship, so the pointer offers it.
+#[test]
+fn a_yard_is_offered_to_a_ship_whose_engines_an_effect_holds() {
+    let db = db_on(Some(sta_content::Profile::Sta2Classic), |_| {});
+    let mut w = world(Arc::clone(&db), 600);
+    w.sim.units.get_mut(w.ship).unwrap().hull[0] = Fixed::from_int(600);
+    w.sim.specials.hold_a2_for_test(w.ship, Subsystem::Engines, w.sim.clock + 100);
+    let order = crate::context::context_order(Some(&db), &w.sim.view(), PlayerId(1), &[w.ship], w.yard);
+    assert!(matches!(order, Some(Order::Repair { .. })), "{order:?}");
+    assert_eq!(crate::context::takers(Some(&db), &w.sim.view(), &order.unwrap()), [w.ship]);
+    assert!(!rejected(&w.order(vec![w.ship], Some(w.yard))));
+}
+
+/// Armada I: a repair yard without `dockingBuffer` keeps its berth 90 behind the hardpoint.
+#[test]
+fn an_armada_one_yard_without_a_docking_buffer_uses_the_engines() {
+    let berth = |buffer: Option<i32>| {
+        let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| if u.odf == "fx_yard" {
+            u.stats.docking_buffer = buffer.map(Fixed::from_int);
+            u.repair_attachment = Some(sta_content::repair_geometry::RepairAttachment {
+                origin: Vec3::ZERO, axes: [v(1, 0), Vec3 { y: Fixed::ONE, ..Vec3::ZERO }, v(0, 1)],
+            });
+        });
+        let w = world(Arc::clone(&db), 600);
+        let yard = w.sim.units.get(w.yard).unwrap();
+        let (bay, craft) = (db.unit(yard.def).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+        super::dock::DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO).unwrap().point
+    };
+    assert_eq!(berth(None), berth(Some(90)));
+    assert_ne!(berth(None), berth(Some(0)));
 }

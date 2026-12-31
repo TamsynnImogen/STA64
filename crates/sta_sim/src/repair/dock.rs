@@ -25,6 +25,9 @@ pub(crate) struct DockFrame {
     pub a1_limits: Option<(Fixed, Fixed)>,
 }
 
+/// Armada I's `dockingBuffer` at a repair yard that sets none (read from the executable, static).
+const ABSENT_DOCKING_BUFFER: Fixed = Fixed::from_int(90);
+
 impl DockFrame {
     pub(crate) fn limits(craft: &UnitDef) -> (Fixed, Fixed) {
         (craft.stats.docking_speed_factor.unwrap_or(Fixed::from_int(2)),
@@ -45,8 +48,8 @@ impl DockFrame {
         let forward = rotate_offset(node.axes[2], yard.heading);
         let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
         let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
-        // The absent buffer and clearance are interim.
-        let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(Fixed::ZERO)));
+        // The absent clearance is interim.
+        let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(ABSENT_DOCKING_BUFFER)));
         let span = bay.class_radius() + craft.class_radius() + length(sub(point, yard.pos)) + Fixed::from_int(25);
         let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
         Some(Self {

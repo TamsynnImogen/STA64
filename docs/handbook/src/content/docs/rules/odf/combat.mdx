@@ -127,8 +127,8 @@ race file keys; the same keys in a ship ODF do nothing. A unit whose class has a
 
 Computer-controlled craft also retreat to a repair yard by three race keys:
 while attacking, a craft retreats when recently hit by an enemy and its health
-measure falls below `retreatStrength` (shield share in Armada I and stock Armada
-II; under Fleet Operations and Roots, shield share when maximum shields exceed
+measure falls below `retreatStrength` (shield share in stock Armada II, the
+share of the one shield and hull pool in Armada I; under Fleet Operations and Roots, shield share when maximum shields exceed
 maximum hull and hull share otherwise; a class without shields therefore goes by
 its hull there), or when its crew share falls below
 `crewRetreatRatio` (for classes with positive crew cost and sufficient team crew
@@ -138,7 +138,9 @@ runs without the recent-hit requirement and uses `crewRedStatus` in place of
 fire at. The rules for attacking craft hold in missions too, for the mission's
 own computer sides. Starbases and special-forces craft are skipped. In
 the Armada II family a computer player's strike-force ships, its idle scouts and
-the ships of an all-out attack that sees no enemy are special forces too.
+the ships of an all-out attack that sees no enemy are special forces too. There a
+craft that leaves a yard repaired is no longer special forces, also when a mission
+script made it so.
 
 In the Armada II family a disabled shield generator replaces that health measure.
 A shield-disabling nebula, a cloak that drops the shields and a crew transfer
@@ -147,7 +149,8 @@ stays unless almost none were left. A weapon that takes the shields down for a t
 does the same under Fleet Operations and Roots; in stock Armada II it remembers
 nothing, and neither does a script that switches the generator off, so the craft
 always leaves. A generator lost to damage is not disabled: the usual measure
-applies.
+applies. In Armada I a shield-disabling nebula and a cloak are remembered in the same
+way.
 
 Under Fleet Operations and Roots, when no eligible repair yard is available or
 the craft has `canShipyardRepair = 0`, it warps to an open spot at the base its
@@ -424,10 +427,11 @@ does not have are dropped; an empty list aims at the model's centre.
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
   system lists and, in Fleet Operations, the hull-hit list take part; the
   crew-hit list never does. A ship with no aim nodes at all gives that share
-  to the hull. With this pull on, the percentages are not rescaled: each system
-  that is out of action hands its whole weight in equal parts to the hull, the
-  working systems and the crew (when the ship has crew aboard), and a ship with
-  no crew aboard hands the crew's weight on the same way. Armada I has no such
+  to the hull. The rest of the roll goes by the percentages above, scaled to
+  the whole roll without the systems that are out of action. What such a system
+  gets from the pull goes in equal parts to the hull, the working systems and the
+  crew (when the ship has crew aboard), and a ship with no crew aboard hands the
+  crew's weight on the same way. Armada I has no such
   pull.
 
 ```ini title="mymod_cruiser.odf"

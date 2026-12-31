@@ -52,9 +52,8 @@ use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed};
 
 use crate::combat::system_rules::SystemSwitch;
-use crate::repair::service::CREW_SLACK;
 use crate::command::{Order, Target, TradeAction};
-use crate::repair::rules::{YardOwner, YardRules};
+use crate::repair::rules::{RepairShipRules, YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::EntityKind;
 use crate::PlayerId;
@@ -152,10 +151,13 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Trade { units, .. } => keep(units, &|db, id| is_cargo_ship(db, view, id)),
         Order::Attack { units, .. } => keep(units, &|db, id| is_armed(db, view, id)),
         Order::Rally { builders, .. } => builders.clone(),
-        Order::Repair { units, yard: Some(t) } if db.is_some_and(|db| view.unit(*t).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft)) => {
-            keep(units, &|db, id| is_repair_ship(db, view, id))
+        Order::Repair { units, yard: Some(t) } => {
+            let craft = db.and_then(|db| view.unit(*t).and_then(|u| db.unit(u.def))).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft);
+            keep(units, &|db, id| {
+                (craft || repair_ship_target(db, view, *t) && looks_damaged(db, view, *t)) && is_repair_ship(db, view, id)
+                    || !craft && docks_for_repairs(view, id)
+            })
         }
-        Order::Repair { units, yard: Some(_) } => keep(units, &|db, id| can_dock_for_repairs(db, view, id) && needs_visible_repairs(db, view, id)),
         Order::Move { units, .. } => units.clone(),
         _ => Vec::new(),
     }
@@ -165,12 +167,36 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
 }
 
-/// Client-side yard admission (`offered_access` in [`YardRules`]). The sim rechecks ownership, completion and
+/// Whether `target` is a craft, or by game a finished station, whose class a repair ship may repair (`repairs_stations`
+/// in [`RepairShipRules`]). Whose it is and what it needs is not asked.
+pub fn repair_ship_target(db: &ContentDb, view: &WorldView, target: EntityId) -> bool {
+    view.unit(target).is_some_and(|t| {
+        t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
+            && db.unit(t.def).is_some_and(|def| def.repair.can_repairship_repair != Some(false) && match EntityKind::of_def(def) {
+                EntityKind::Craft => true,
+                EntityKind::Station => RepairShipRules::of(db.profile()).repairs_stations && t.progress.is_none_or(|p| p >= Fixed::ONE),
+                _ => false,
+            })
+    })
+}
+
+/// Hull or a system short, which is what every repair ship restores.
+pub fn looks_damaged(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    // A system a script disabled for good is never mended where that is a flag of its own.
+    let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
+    let lost = view.script_reads.systems(id).filter(|_| flagged).map_or(0, |row| row.permanent);
+    view.unit(id).is_some_and(|u| u.hull[0] < u.hull[1])
+        || view.appearance.systems(id).is_some_and(|systems| {
+            systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < s.health[1]) && lost & (1 << n) == 0)
+        })
+}
+
+/// Client-side yard admission (`access` in [`YardRules`]). The sim rechecks ownership, completion and
 /// need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
         let Some(def) = db.unit(yard.def) else { return false };
-        let offered = YardRules::of(db.profile()).offered_access.allows(YardOwner {
+        let offered = YardRules::of(db.profile()).access.allows(YardOwner {
             own: yard.owner == player,
             team_mate: matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
             confirmed_ally: is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player),
@@ -183,32 +209,10 @@ pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, targe
     })
 }
 
-fn can_dock_for_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).is_some_and(|ship| {
-        !ship.flags.contains(UnitFlags::DYING) && !ship.flags.contains(UnitFlags::BUILDING) && !ship.flags.contains(UnitFlags::ENGINES_OFF)
-            && db.unit(ship.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft
-                && def.movement.max_speed > Fixed::ZERO && def.repair.can_shipyard_repair != Some(false))
-    })
-}
-
-/// What the sim asks before it takes a ship to a yard (`Sim::needs_repair`), as far as the view shows it (the cases left
-/// are in `docs/todo/fix-absent-systems-read-as-off.md`). STA64's own: Armada II offers no repair by a click on a yard
-/// (read from the executable, static; Armada I not read).
-fn needs_visible_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    // A system a script disabled for good is never mended where that is a flag of its own.
-    let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
-    let lost = view.script_reads.systems(id).filter(|_| flagged).map_or(0, |row| row.permanent);
-    let damaged = view.appearance.systems(id).is_some_and(|systems| {
-        systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < s.health[1]) && lost & (1 << n) == 0)
-    });
-    view.unit(id).is_some_and(|ship| {
-        ship.hull[0] < ship.hull[1]
-            || ship.shields.iter().any(|[now, max]| now < max)
-            || damaged
-            || ship.crew.is_some_and(|[now, max]| {
-                max - now >= CREW_SLACK && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= CREW_SLACK)
-            })
-    })
+/// What the sim asks before it takes a ship to a yard ([`WorldView::yard_takes`]), and not one that is building. STA64's
+/// own: Armada II offers no repair by a click on a yard (read from the executable, static; Armada I not read).
+fn docks_for_repairs(view: &WorldView, id: EntityId) -> bool {
+    view.yard_takes.binary_search(&id).is_ok() && view.unit(id).is_some_and(|u| !u.flags.contains(UnitFlags::BUILDING))
 }
 
 /// The clicking player or a confirmed ally of theirs (a stated Ally relation, else the same team).
@@ -477,9 +481,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let resource = mining_node(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);
-    let damaged_friend = is_friend(view, me, t.owner)
-        && t.hull[0] < t.hull[1]
-        && db.unit(t.def).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft);
+    let damaged_friend = is_friend(view, me, t.owner) && looks_damaged(db, view, target) && repair_ship_target(db, view, target);
     let vote = own
         .iter()
         .filter_map(|&id| {
@@ -490,7 +492,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
                 Some(Vote::Colonize)
             } else if enemy && id != target && is_armed(db, view, id) && !attack_takes_the_place(db, view, id, target) {
                 Some(Vote::Attack)
-            } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(db, view, id))
+            } else if (repair_yard && docks_for_repairs(view, id))
                 || (damaged_friend && id != target && is_repair_ship(db, view, id)) {
                 Some(Vote::Repair)
             } else if trade_station && id != target && is_cargo_ship(db, view, id) {

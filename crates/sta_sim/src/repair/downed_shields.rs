@@ -1,4 +1,4 @@
-//! Armada II family: the shield points a craft had when something disabled its shield generator.
+//! The shield points a craft had when something disabled its shield generator (Armada I and the Armada II family).
 //!
 //! While the generator is disabled, the computer player's retreat test compares this record, in points and not as a
 //! share of the maximum: [`Sim::step_ai_retreat`]. The test asks for the permanent-disable flag or a running disable
@@ -11,8 +11,11 @@
 //!   the return, and the test reads them there.
 //! - A timed weapon effect that takes the shields down: under the Fleet Operations hooks it records them again on every
 //!   tick it runs, so the test reads the real points; in stock Armada II it records nothing. STA64 leaves the pool as it
-//!   is during such an effect, so nothing is recorded ([`DownedShieldRules::timed_effects_record`]).
+//!   is during such an effect, so nothing is recorded ([`TimedShieldEffect`]).
 //! - A script's switch records nothing.
+//!
+//! Armada I compares the points of its one pool in the same way (read from the executable, static). STA64 has the record
+//! for a nebula and a cloak, which hold the pool at zero ([`crate::nebula::shields`]).
 //!
 //! A nebula, a stock cloak and a pulse run the disable timer for a second after their last tick, a Fleet Operations
 //! cloak for a single step (read from the hooks, static; measured in Roots). A record stays until the shields return, so a later cause
@@ -20,7 +23,7 @@
 
 use sta_core::{EntityId, Fixed};
 
-use super::rules::DownedShieldRules;
+use super::rules::{DownedShieldRules, TimedShieldEffect};
 use crate::Sim;
 use crate::combat::damage::system;
 use crate::command::Subsystem;
@@ -50,11 +53,13 @@ impl Sim {
     pub(crate) fn downed_shield_measure(&self, id: EntityId) -> Option<Fixed> {
         // Every timed shield disable STA64 has today takes the shields down. The stock effect that only switches the
         // generator off (`shieldgendisruptor`) records nothing in any game (S): it must not count here once it exists.
-        let effect = self.specials.shields_held(id, self.clock);
+        let rule = self.content.as_deref().map_or(TimedShieldEffect::NotAsked, |db| DownedShieldRules::of(db.profile()).timed_effect);
+        let effect = rule != TimedShieldEffect::NotAsked && self.specials.shields_held(id, self.clock);
         let disabled = self.permanently_disabled(id, system(Subsystem::Shields))
             || effect
+            || self.nebula_shields.pool_held(id)
             || self.nebula_shields.off_until(id).is_some_and(|end| self.clock <= end);
-        let records = effect && self.content.as_deref().is_some_and(|db| DownedShieldRules::of(db.profile()).timed_effects_record);
+        let records = effect && rule == TimedShieldEffect::Records;
         disabled.then(|| {
             let sum = |points: [Fixed; 4]| points.into_iter().fold(Fixed::ZERO, |sum, p| sum + p);
             let live = || self.units.get(id).filter(|_| records).map(points);

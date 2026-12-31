@@ -517,3 +517,29 @@ fn a_stations_mission_switches_by_game() {
         assert_eq!((s.no_repair, s.derelict_ok, s.special_forces), (family, family, family || profile == Profile::Sta1Classic), "{profile:?}");
     }
 }
+
+/// A system that is off without a hit having destroyed it, and without a script's flag.
+#[test]
+fn a_repaired_system_nothing_holds_comes_back_when_it_is_whole_and_not_before() {
+    for profile in [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.subsystems.edit(ship, |r| {
+            r.damage[4] = Fixed::from_int(50).to_bits();
+            r.off |= 1 << 4;
+        });
+        sim.yard_repair_system(ship, 4, Fixed::from_int(20));
+        sim.step(&[]);
+        assert!(!online(&sim, ship, 4), "{profile:?}: the first mended points do not bring it back");
+        sim.yard_repair_system(ship, 4, Fixed::from_int(50));
+        sim.step(&[]);
+        assert!(online(&sim, ship, 4), "{profile:?}: whole");
+    }
+    let (mut sim, ship, _) = sim_on(Profile::Sta1Classic);
+    sim.subsystems.edit(ship, |r| {
+        r.damage[4] = Fixed::from_int(50).to_bits();
+        r.off |= 1 << 4;
+    });
+    sim.yard_repair_system(ship, 4, Fixed::from_int(50));
+    sim.step(&[]);
+    assert!(!online(&sim, ship, 4), "Armada I: stays off");
+}

@@ -66,11 +66,14 @@
 //! craft gets another order. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
-//! An attack on an ordered target goes on.
+//! An attack on an ordered target goes on. A repair ship on its way to a target at rest is watched like
+//! such an attack, ordered or not, and leaves that target out until it is in its beam's range, the target
+//! has moved farther than that, or another order.
 //!
 //! **What the player hears** ([`SimEvent::OrderFellShort`], STA64's own): only that an order is over
 //! and the craft well short of its goal ([`Sim::end_is_news`]). A hold that keeps the order says nothing, nor does a
-//! system that aims the craft again by itself (an attack, mining, a repair ship), however often its way point times out.
+//! system that aims the craft again by itself (an attack, mining), however often its way point times out. A repair ship
+//! that gives its target up says so once, unless it had picked that target itself.
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
@@ -229,7 +232,7 @@ struct KeepOut {
     own: Vec3,
 }
 
-/// An enemy a craft could not get at.
+/// An enemy a craft could not get at, or a repair ship's target.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct GivenUp {
     enemy: EntityId,
@@ -240,8 +243,8 @@ pub(crate) struct GivenUp {
 /// [`Watchdog::given_up`] as the snapshot stores it.
 pub(crate) type GivenUpRec = Vec<(EntityId, Vec<GivenUp>)>;
 
-/// The watch on a craft that closes in on `enemy` in an attack without a target or of its own. (The field order
-/// is the snapshot record's.)
+/// The watch on a craft that closes in on `enemy` in an attack without a target or of its own, or on a repair ship that
+/// goes to its target. (The field order is the snapshot record's.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Closing {
     enemy: EntityId,
@@ -256,9 +259,9 @@ pub(crate) struct Closing {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
-    /// The attacks without a target, or on an own pick, that are closing in.
+    /// The attacks without a target, or on an own pick, and the repair ships that are closing in.
     closing: Table<Closing>,
-    /// The enemies each craft's attacks were ended on (no empty lists).
+    /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
     given_up: Table<Vec<GivenUp>>,
     /// The enemy an idle craft picked itself and attacks.
     own_picks: Table<EntityId>,
@@ -654,13 +657,16 @@ impl Sim {
     }
 
     /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
-    /// station that is not built, an attack without a target that could not get at its enemy (not one the craft began
-    /// itself), or a move or patrol that ends well short of its goal.
+    /// station that is not built, an attack without a target or an ordered repair that could not get at its target (not
+    /// one the craft began itself), or a move or patrol that ends well short of its goal.
     fn end_is_news(&self, id: EntityId) -> bool {
         if self.production.is_deploying(id) {
             return true;
         }
         if let Some(c) = self.watchdog.closing.get(id) {
+            if self.repairs.beam_of(id) == Some(c.enemy) {
+                return !self.repairs.beams_by_itself(id);
+            }
             return self.watchdog.own_picks.get(id) != Some(&c.enemy);
         }
         let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
@@ -734,10 +740,13 @@ impl Sim {
             let (Some(u), Some(t)) = (units.get(id), units.get(g.enemy)) else { return true };
             let owner = perception.get(t.id).copied().unwrap_or(t.owner);
             if t.hull[1] <= Fixed::ZERO || t.flags.contains(crate::view::UnitFlags::DYING)
-                || !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner))
                 || engagement.hit_of(id).is_some_and(|(_, by)| by == t.id)
             {
                 return true;
+            }
+            if !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner)) {
+                let beam = db.unit(u.def).and_then(|def| crate::repair::ship::beam_range(db, def));
+                return beam.is_none_or(|range| distance(g.at, t.pos) > range || crate::avoid::surface_gap(db, u, t) < range);
             }
             let Some(range) = db.unit(u.def).and_then(|def| crate::movement::approach::attack_range(db, def)) else { return false };
             distance(g.at, t.pos) > range
@@ -760,7 +769,9 @@ impl Sim {
             let order = u.target.or_else(site).filter(|_| watched);
             let stopped = u.target.is_none();
             let excused = self.excused_from_watch(id);
-            if self.watchdog.closing.get(id).is_some_and(|c| !self.attack_is_watched(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
+            if self.watchdog.closing.get(id).is_some_and(|c| {
+                self.repairs.beam_of(id) != Some(c.enemy) && !(self.attack_is_watched(id) && self.weapons.attack_of(id) == Some(c.enemy))
+            }) {
                 self.watchdog.closing.remove(id);
             }
             if excused || !watched {
@@ -829,6 +840,9 @@ impl Sim {
         // Only the way point timed out: the attack goes on, and stays the craft's own.
         let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
         if given_up.is_some() {
+            if self.repairs.beam_of(id) == given_up {
+                self.repairs.end(id);
+            }
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
             self.scripted.remove(id);
             self.approach_warp.end(id);
