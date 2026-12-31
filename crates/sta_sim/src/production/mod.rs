@@ -169,7 +169,8 @@ fn within_build_reach(db: &ContentDb, units: &Entities, builder: EntityId, d: &D
         BuildReach::Fixed(reach) => {
             // To the place beside the site, with the height, unlike the place itself (read from the executable, static).
             // From inside, too: the original begins at once from anywhere nearer the site when the site is clear, the
-            // rig itself included, and a rig clear of the footprint stands within `STAND_GAP` of its place.
+            // rig itself included. Where the footprint sets the ring, a rig clear of it stands within `STAND_GAP` of its
+            // place; where the product's body sets it, such a rig may fly out a little first.
             let left = ((flat - ring) * (flat - ring) + dy * dy).sqrt();
             left <= reach.of_builder(def)
                 || r.speed <= Fixed::from_int(NEARLY_STOPPED) && left <= r.stats.too_close_to_turn
