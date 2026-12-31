@@ -33,6 +33,7 @@ mod fleet_ops4;
 
 mod area;
 mod blast;
+pub(crate) use blast::Wave;
 mod drain;
 mod gained;
 mod holds;
@@ -353,6 +354,11 @@ impl State {
     #[cfg(test)]
     pub(crate) fn toggles_of(&self, id: EntityId) -> usize {
         self.effects.iter().filter(|e| e.source == id && matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_)))).count()
+    }
+
+    /// Whether the self-destruct ring of craft `id` still grows.
+    pub(crate) fn has_ring_of(&self, id: EntityId) -> bool {
+        self.blasts.iter().any(|blast| blast.source == id)
     }
 
     /// Self-destruct shockwaves still growing.

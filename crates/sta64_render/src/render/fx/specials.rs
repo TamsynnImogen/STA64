@@ -368,7 +368,11 @@ fn bee_fx(
 
 /// The model of a worker bee, built once the entity has its place.
 #[derive(Component)]
-struct BeeModel(String);
+struct BeeModel {
+    name: String,
+    /// Whether its own animation plays ([`BeeSpec::animated`]).
+    animated: bool,
+}
 
 #[derive(Component)]
 struct ConstructionSprite {
@@ -623,7 +627,7 @@ fn sync_construction(
                                 spec,
                                 at,
                             ),
-                            BeeModel(model.clone()),
+                            BeeModel { name: model.clone(), animated: spec.animated },
                         ))
                         .id(),
                     );
@@ -1191,7 +1195,7 @@ fn attach_bee_models(
     pending: Query<(Entity, &BeeModel, &SpecialFx), Added<BeeModel>>,
     teams: Query<&TeamColour>,
     ents: Option<Res<SimEntities>>,
-    mut known: Local<std::collections::HashMap<String, Option<(String, Arc<Model>)>>>,
+    mut known: Local<std::collections::HashMap<(String, bool), Option<(String, Arc<Model>)>>>,
     vfs: Res<Mounted>,
     tables: Res<SpriteTables>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1203,11 +1207,16 @@ fn attach_bee_models(
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
     for (e, bee, f) in &pending {
-        let key = bee.0.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
+        let key = bee.name.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         let found = known
-            .entry(key.clone())
+            .entry((key.clone(), bee.animated))
             .or_insert_with(|| {
-                sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| sta_assets::load_model(&vfs.0, &path, fmt).ok().map(|m| (path, Arc::new(m))))
+                sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| sta_assets::load_model(&vfs.0, &path, fmt).ok().map(|mut m| {
+                    if !bee.animated {
+                        m.channels.clear();
+                    }
+                    (path, Arc::new(m))
+                }))
             })
             .clone();
         let Some((path, model)) = found else { continue };

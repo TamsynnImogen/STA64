@@ -151,7 +151,8 @@ absent, Armada I, Armada II and Fleet Operations look for the default model
 in your mounted content. Native requires an explicit model. Use
 `workerBeeName = "empty"` to hide the model while keeping the welding beam.
 `timeUntilTakeoff`, `timeWelding` and `timeUntilClosure` time the bees' trip,
-and `weldingBeamSprite` and `weldingBeamWidth` their beam.
+and `weldingBeamSprite` and `weldingBeamWidth` their beam. In Armada II and Fleet
+Operations the model's own animation plays only with `animateBees = 1` on the rig.
 
 In the legacy profiles only the construction rig class reads these keys, as in
 the originals: bee keys on an evolver or a shipyard do nothing. A rig that

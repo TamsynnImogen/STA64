@@ -30,7 +30,7 @@ pub enum Removal {
     /// retires the unit without a `Destroyed`).
     Decommissioned,
     /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
-    /// site, a production child): no explosion of its own.
+    /// site, a production child): no explosion of its own, and the client shows and says nothing.
     Removed,
     /// A single-use Fleet Operations construction yard shed its hull in pieces.
     YardFragmented,
@@ -38,6 +38,8 @@ pub enum Removal {
     YardDisassembled,
     /// A stock Armada II black hole drew in the craft and its hull pieces.
     BlackHole { centre: Vec3 },
+    /// A mine array went off with its `selfDestruct` explosion of radius `radius` at its target's place `at`.
+    Detonated { at: Vec3, radius: Fixed },
 }
 
 /// Something that happened in a tick.
