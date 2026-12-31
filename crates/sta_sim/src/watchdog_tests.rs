@@ -789,6 +789,73 @@ fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
     }
 }
 
+/// A ship of seat 1 ordered to attack an enemy that stands at `(0, z)`.
+fn ordered_attacker(sim: &mut Sim, z: i32) -> (EntityId, EntityId) {
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+    let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, z), ahead).unwrap();
+    let u = sim.units.get_mut(enemy).unwrap();
+    u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+    assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "takes the order");
+    (ship, enemy)
+}
+
+/// An attack a player ordered on an enemy the ship cannot get at ends and says so once; a computer's goes on.
+#[test]
+fn an_ordered_attack_ends_at_a_target_out_of_reach_and_says_so() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        let (ship, enemy) = ordered_attacker(&mut sim, 1000);
+        assert!(sim.attacks_as_ordered(ship), "{profile:?}");
+        let mut computer = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        computer.ai_seats = vec![PlayerId(1)];
+        assert!(!computer.attacks_as_ordered(ship), "{profile:?}: a computer's");
+        let (ticks, events) = chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        assert!(ticks + 5 >= REPLAN + GIVE_UP && ticks < 2 * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        assert!(sim.unit(ship).unwrap().target.is_none() && sim.watchdog.given_up(ship, enemy), "{profile:?}: over");
+        let told = events.iter().filter(|e| matches!(e, SimEvent::OrderBlocked { id } if *id == ship)).count();
+        assert_eq!((abandoned(&events), told), (1, 1), "{profile:?}");
+    }
+}
+
+/// An ordered target out of sight is waited for: the order stands however long that takes.
+#[test]
+fn an_ordered_attack_waits_for_a_target_out_of_sight() {
+    for profile in ARMADA_TWO {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+        sim.bounds = Some((v(-90_000, -90_000), v(90_000, 90_000)));
+        sim.mission_switches.path_planning = Some(false);
+        let (ship, enemy) = ordered_attacker(&mut sim, 900);
+        let limit = 3 * (REPLAN + GIVE_UP);
+        let ahead = |_: u64, ship: Vec3| Vec3 { z: ship.z + Fixed::from_int(3000), ..ship };
+        let (ticks, _) = chase(&mut sim, ship, enemy, limit, ahead);
+        assert_eq!(ticks, limit, "{profile:?}: keeps its order");
+        assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: not watched meanwhile");
+    }
+}
+
+/// A goal that moves a little every tick, as a formation slot does, stays the order that was reported; one
+/// farther off is another.
+#[test]
+fn an_order_whose_goal_creeps_is_reported_once() {
+    let mut sim = sim_with(Vec::new(), content(100, 120));
+    let ship = put(&mut sim, v(0, 0));
+    go(&mut sim, &[ship], v(0, 9000), None);
+    sim.step(&[]);
+    assert!(sim.watchdog.report(ship), "the first time");
+    for i in 1..=10 {
+        sim.units.get_mut(ship).unwrap().target = Some(v(i * 5, 9000));
+        sim.step(&[]);
+        assert!(!sim.watchdog.report(ship), "again after {i} steps of the goal");
+    }
+    sim.units.get_mut(ship).unwrap().target = Some(v(2000, 9000));
+    sim.step(&[]);
+    assert!(sim.watchdog.report(ship), "another goal");
+}
+
 /// A computer's ship at red picks its enemies itself: it leaves out the one it could not get at,
 /// also after a snapshot, until its guns reach it.
 #[test]
@@ -870,7 +937,8 @@ fn a_ship_gives_up_the_next_enemy_it_picks_itself_too() {
         for sim in [&mut sim, &mut back] {
             let mut last = 0;
             for tick in 0..5 * (REPLAN + GIVE_UP) {
-                sim.step(&[]);
+                let events = sim.step(&[]).events;
+                assert!(!events.iter().any(|e| matches!(e, SimEvent::OrderBlocked { id } if *id == ship)), "{profile:?}: nobody ordered it");
                 if sim.weapons.attack_of(ship).is_some() {
                     last = tick;
                 }

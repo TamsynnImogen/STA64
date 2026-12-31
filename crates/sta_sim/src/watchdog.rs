@@ -66,7 +66,9 @@
 //! craft gets another order. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
-//! An attack on an ordered target goes on.
+//! **An attack on an ordered target** (Armada II family) is watched the same way and ends with a word to the player
+//! (STA64's own rule; what the original does there is not measured), but not a computer's, nor a missile's, nor
+//! while the target is out of sight: such an attack waits where it last saw the target.
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
@@ -101,6 +103,10 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
+
+/// How far from its goal a move that ends at the nearest point it can reach is told to the player (STA64's choice):
+/// a click just inside a field or beside a station is not worth a word.
+pub(crate) const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
@@ -593,10 +599,33 @@ impl Sim {
             && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
     }
 
-    /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
+    /// Whether `id` flies a move alone: no attack, no scripted job but a warp move, no mining, boarding, building or
+    /// yard. Those set their goals themselves, and a goal of theirs in a solid is no news to the player.
+    pub(crate) fn flies_a_move(&self, id: EntityId) -> bool {
+        matches!(self.scripted.job(id), None | Some(crate::orders::Job::Warp))
+            && self.weapons.attack_of(id).is_none()
+            && !self.economy.is_mining(id)
+            && self.transports.target_of(id).is_none()
+            && !self.production.is_deploying(id)
+            && self.repairs.yard_of(id).is_none()
+    }
+
+    /// Whether `id` attacks the target it was ordered to, on a seat no computer plays: under the rules that watch an
+    /// attack without a target, this one ends as well when the craft cannot get at its enemy.
+    pub(crate) fn attacks_as_ordered(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some_and(|enemy| self.watchdog.own_picks.get(id) != Some(&enemy))
+            && matches!(self.scripted.job(id), None | Some(crate::orders::Job::TacticalAttack))
+            && !self.scripted.a1_special_pending(id)
+            && self.units.get(id).is_some_and(|u| !self.a2_computer_seat(u.owner))
+            && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
+    }
+
+    /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, on its own pick or on the
+    /// target a player ordered.
     pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
         self.attacks_without_a_target(id)
             || self.watchdog.own_picks.get(id).is_some_and(|enemy| self.weapons.attack_of(id) == Some(*enemy))
+            || self.attacks_as_ordered(id)
     }
 
     /// Whether `id` follows a formation leader that has arrived or lost its order.
@@ -706,7 +735,9 @@ impl Sim {
                 Some(r) if r.target == target => r,
                 old => {
                     let look = old.filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look);
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
+                    // A goal that moves a little every tick, as a formation slot does, is the same order still.
+                    let reported = old.is_some_and(|r| r.reported && same_goal(r.target, target));
+                    let fresh = Row { target, best: UNSET, since: tick, reported, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
@@ -744,8 +775,11 @@ impl Sim {
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
+        let own_pick = self.watchdog.own_picks.remove(id);
+        // Nobody ordered an attack the craft began itself, so its end is no news to the player.
+        let reported = reported || own_pick.is_some();
         // Only the way point timed out: the attack goes on, and stays the craft's own.
-        let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
+        let own_pick = own_pick.filter(|_| given_up.is_none());
         if given_up.is_some() {
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
             self.scripted.remove(id);

@@ -88,9 +88,10 @@ pub enum SimEvent {
     /// `dock`: the station it unloads at, when `phase` is `Unloading`.
     MinerPhase { id: EntityId, phase: MinerPhase, node: EntityId, dock: Option<Vec3> },
     /// A craft's move order cannot be served: it is held walled in (SIM-22,
-    /// order kept for now) or the stuck-order watch ended it after a replan
-    /// and a second window without getting nearer along its route. Raised once per order, the tick the hold
-    /// starts or, failing that, when the watch ends it. Not hashed.
+    /// order kept for now), it was a move that ended well short of a goal that cannot be reached, or the stuck-order
+    /// watch ended it after a replan and a second window without getting nearer along its route. Raised once per
+    /// order, at the first of these, and not for an attack an idle craft began itself: it is what the client tells
+    /// the player. Not hashed.
     /// Appended to preserve every existing postcard event tag.
     OrderBlocked { id: EntityId },
     /// The sim ended a craft's move order itself (the stuck-order watch): its

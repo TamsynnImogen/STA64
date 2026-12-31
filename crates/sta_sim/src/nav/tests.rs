@@ -515,9 +515,11 @@ fn an_enclosed_goal_stops_at_the_nearest_reachable_point() {
     let mut sim = sim(ring);
     let ship = put(&mut sim, "fx_cruiser", v(0, 0));
     go(&mut sim, ship, v(0, 3000));
+    let mut blocked = 0;
     for _ in 0..3000 {
-        sim.step(&[]);
+        blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
     }
+    assert_eq!(blocked, 1, "the ship says once that it cannot get there");
     let u = sim.unit(ship).unwrap();
     assert_eq!(u.target, None, "order still open at {:?}", u.pos.to_f32());
     assert_eq!(u.speed, Fixed::ZERO);
@@ -552,13 +554,35 @@ fn a_goal_inside_a_field_of_a_closed_ring_ends_at_the_nearest_reachable_point() 
             let ship = put(&mut sim, "fx_cruiser", start);
             go(&mut sim, ship, goal);
             let (mut blocked, mut ticks) = (0, 0);
+            let mut ended = 0;
             while sim.unit(ship).unwrap().target.is_some() && ticks < 6000 {
-                blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+                let events = sim.step(&[]).events;
+                blocked += events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+                ended += events.iter().filter(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. })).count();
                 ticks += 1;
             }
             let end = sim.unit(ship).unwrap();
-            assert!(end.target.is_none() && blocked == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as blocked {blocked}", start.to_f32(), end.pos.to_f32());
+            assert!(end.target.is_none() && ended == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as stuck {ended}", start.to_f32(), end.pos.to_f32());
+            assert!(blocked <= 1, "{name} from {:?}: reported {blocked} times", start.to_f32());
         }
+    }
+}
+
+/// A move into the middle of a field ends beside it and says so once; one just inside its edge ends as quietly as
+/// any other.
+#[test]
+fn a_move_that_ends_well_short_of_its_goal_says_so() {
+    for (goal, told) in [(v(0, 3000), 1), (v(0, 2750), 0)] {
+        let mut sim = sim_with(vec![sphere(RegionKind::AsteroidField, "fx_asteroids", 0, 3000, 300)], content(None));
+        let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+        go(&mut sim, ship, goal);
+        let mut blocked = 0;
+        for _ in 0..4000 {
+            blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+        }
+        let end = sim.unit(ship).unwrap();
+        assert!(end.target.is_none(), "still under way at {:?}", end.pos.to_f32());
+        assert_eq!(blocked, told, "goal {:?}, ended at {:?}", goal.to_f32(), end.pos.to_f32());
     }
 }
 

@@ -932,6 +932,10 @@ impl Sim {
             if (cloaked || !visible) && missile.is_none() {
                 let last = u.target.or_else(|| (!self.directors_cut).then_some(t.pos));
                 let craft = u.kind == EntityKind::Craft && u.mobile();
+                // An ordered attack waits for a target out of sight; it is not one the craft cannot get at.
+                if self.attacks_as_ordered(id) {
+                    self.watchdog.note_closing(id, None, self.clock);
+                }
                 self.approach_warp.stop(id, craft && u.speed > u.stats.max_speed);
                 if craft {
                     if let Some(u) = self.units.get_mut(id) {
@@ -1010,9 +1014,10 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
-            // The stuck-order watch ends an attack without a target or on an own pick that gets no nearer (`watchdog`),
-            // but none whose guns reach the enemy from where the craft stands.
-            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id);
+            // The stuck-order watch ends an attack that gets no nearer (`watchdog`), but none whose guns reach the
+            // enemy from where the craft stands, nor a missile's on its ordered target.
+            let closes_in = closer && (out_of_reach || blocked) && self.attack_is_watched(id)
+                && !(missile.is_some() && self.attacks_as_ordered(id));
             self.watchdog.note_closing(id, closes_in.then_some(tid), self.clock);
             // Nor is a craft stuck that others keep from the last bit of its way, once its guns reach the target.
             if !(out_of_reach || blocked || missile.is_some()) {
