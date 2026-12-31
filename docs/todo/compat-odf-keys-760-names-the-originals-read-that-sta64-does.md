@@ -10,7 +10,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] `targetEnemyPlanets`: the original uses it only for the automatic target pick; STA64 also refuses player orders and specials at a planet by it. Limit it to the automatic pick.
 - [x] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
 - [ ] [A1] ordnance (1): `shotSound`
-- [x] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light. (done in special-lights; what is still not lit is in `special-lights.md`)
+- [x] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light. (done in special-lights; what is still not lit is in `fix-special-lights.md`)
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] Armada I: (a) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (b) `mapColor` has no key file: per-game verdict needed.
 - [ ] [A1 A2] (a) Armada I moons, black hole and wormholes sink below the plane by `distanceBelowGrid`; (b) Armada I `avoidanceClass` (#2947); (c) `weldingSpriteName`: per-spark animation speed; (d) `aiName` leftovers (`odf-ainame.md`, `odf-ainame-controllers.md`).

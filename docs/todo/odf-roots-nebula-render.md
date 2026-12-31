@@ -7,5 +7,4 @@
 
 ## Follow-ups
 
-- [ ] Stock Armada II: ordnance lights show only above the middle detail level (off in a fresh profile); FO games start at the top. STA64 always lights shots: gate them by the existing `graphics_detail` setting, with a per-game default.
 - [ ] Nebula tumble: the original also skips its game cycles while a mission script pauses the game; STA64's step follows only the player's pause (read from the executable, static; rare).
