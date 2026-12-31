@@ -222,7 +222,7 @@ impl Sim {
         for (id, at, radius) in hits {
             self.queue_mine_blast(&db, id, at, radius);
             self.build_mine_explosion_object(id, at);
-            self.despawn_removed(id);
+            self.despawn_detonated(id, at, radius);
         }
     }
 

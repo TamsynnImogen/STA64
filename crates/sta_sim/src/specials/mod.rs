@@ -75,6 +75,7 @@ pub(crate) use a1::pd_enabled;
 pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
+pub(crate) use a2::Wave;
 
 /// The special abilities the sim knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -898,7 +898,6 @@ fn finish_pending_load(
     r.mining.write(crate::render::mining::MiningRestore(p.sim.active_mining_effects()));
     link.restore(Restored { sim: p.sim, replay: p.replay, controllers: p.controllers, in_flight: p.in_flight.commands, next_seq: p.in_flight.next_seq });
     if let Some(handle) = p.mission {
-        commands.insert_resource(handle.removals());
         commands.insert_resource(handle);
     }
     // What the client derives from the sim starts as on a fresh start.

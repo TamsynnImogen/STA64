@@ -673,6 +673,7 @@ impl Sim {
         self.recrew.transfer(id, vessel, db);
         self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
+        self.death_rings.replace_attacker(id, new);
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);

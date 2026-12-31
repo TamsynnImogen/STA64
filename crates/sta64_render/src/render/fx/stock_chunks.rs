@@ -417,7 +417,7 @@ fn spawn_pieces(
     for SimMsg(ev) in msgs.read() {
         let SimEvent::Destroyed { id, cause, .. } = ev else { continue };
         let black_hole = match cause {
-            Removal::BlackHole { centre } => Some(Vec3::from_array(centre.to_f32())),
+            Removal::BlackHole { centre } => Some(crate::render::units::to_bevy(centre.to_f32())),
             Removal::Exploded | Removal::YardFragmented | Removal::YardDisassembled => None,
             _ => continue,
         };
@@ -465,6 +465,8 @@ fn spawn_pieces(
                     MeshMaterial3d(part.material.clone()),
                     Transform { translation: origin, rotation, scale },
                     Visibility::default(),
+                    // The match's end takes it.
+                    crate::shared::match_markers::MatchEntity,
                 ))
                 .id()
             };

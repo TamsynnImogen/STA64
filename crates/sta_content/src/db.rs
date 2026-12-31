@@ -95,7 +95,7 @@ pub struct ContentDb {
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
     explosions: Arc<crate::ExplosionTable>,
-    /// The explosion keys the sim reads (`createObject`, `blameTheExploder`), digested
+    /// The explosion keys the sim reads (`createObject`, the blame keys, a `fireball`'s shockwave), digested
     /// (`explosion_object`).
     sim_explosions: Arc<crate::explosion_object::SimExplosions>,
     /// The mounted layers' names, top first: informational (D10), recorded
@@ -1392,6 +1392,24 @@ impl ContentDb {
     /// the exploding craft's.
     pub fn explosion_blames_exploder(&self, explosion: &str) -> bool {
         self.sim_explosions.exploder_blamed.contains(&crate::odf::stem(explosion))
+    }
+
+    /// Whether the kills of the ring of explosion `explosion`, a `selfDestruct`, are the exploding craft's last
+    /// attacker's unless it sets `blameTheExploder` (the Armada II family; read from the executables, static).
+    pub fn explosion_blames_attacker(&self, explosion: &str) -> bool {
+        self.sim_explosions.attacker_blamed.contains(&crate::odf::stem(explosion))
+    }
+
+    /// The shockwave the death explosion of `unit` starts, if it has one that hurts (the Armada II family).
+    pub fn death_ring(&self, unit: &UnitDef) -> Option<&crate::DeathRing> {
+        self.sim_explosions.death_rings.get(&crate::odf::stem(unit.fx.explosion.as_deref()?))
+    }
+
+    /// This database with these death shockwaves by `fireball` name, for content built in code; digested.
+    pub fn with_death_rings<'a>(self, rings: impl IntoIterator<Item = (&'a str, crate::DeathRing)>) -> ContentDb {
+        let mut keys = (*self.sim_explosions).clone();
+        keys.death_rings = rings.into_iter().map(|(name, ring)| (crate::odf::stem(name), ring)).collect();
+        self.with_sim_explosions(keys)
     }
 
     /// This database with these sim explosion keys, digested (D10).
@@ -3097,6 +3115,15 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     }
     for explosion in db.sim_explosions.exploder_blamed.iter().filter(|_| era == ContentEra::Current) {
         out.push(DigestEntry::new(digest::key("explosion-blames-exploder:", explosion), "on"));
+    }
+    for explosion in db.sim_explosions.attacker_blamed.iter().filter(|_| era == ContentEra::Current) {
+        out.push(DigestEntry::new(digest::key("explosion-blames-attacker:", explosion), "on"));
+    }
+    for (explosion, ring) in db.sim_explosions.death_rings.iter().filter(|_| era == ContentEra::Current) {
+        let mut rule = Canon::new();
+        blast_canon(&mut rule, &ring.blast);
+        rule.fixed("delay", ring.delay).fixed("minimum", ring.minimum);
+        out.push(DigestEntry::new(digest::key("explosion-death-ring:", explosion), rule.finish()));
     }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));

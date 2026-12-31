@@ -568,11 +568,29 @@ impl OrdersWithoutController {
     }
 }
 
+/// Who the kills of explosions are credited to.
+pub(crate) struct ExplosionCredit {
+    /// A kill whose damage names no source is the victim's last attacker's, and so is one by the ring of a
+    /// `selfDestruct` explosion that blames the shooter, for the exploding craft's last attacker.
+    pub keeps_last_attacker: bool,
+}
+
+pub(crate) fn explosion_credit(profile: Profile) -> ExplosionCredit {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routines.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ExplosionCredit { keeps_last_attacker: true },
+        Profile::Sta1Classic => ExplosionCredit { keeps_last_attacker: false }, // ?
+        Profile::Native => ExplosionCredit { keeps_last_attacker: false }, // ours
+    }
+}
+
 /// How a dying craft moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DyingDrift {
     /// It keeps its speed at first and coasts as a craft without power does.
     KeepsSpeed,
+    /// It keeps the speed it has, its warp speed too, which then decays.
+    Decays,
     /// Its speed is cut to its impulse speed at once and then decays.
     CutAndDecays,
 }
@@ -581,8 +599,8 @@ impl DyingDrift {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             Profile::Sta1Classic => Self::KeepsSpeed, // S
-            // The decay is measured at impulse speeds only; the cut stands in for the rest: interim.
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::CutAndDecays,
+            // The decay is measured at impulse speeds; that nothing cuts a warp speed is S.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Decays,
             Profile::Native => Self::CutAndDecays, // ours, not chosen
         }
     }

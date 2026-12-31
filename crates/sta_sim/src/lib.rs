@@ -397,6 +397,9 @@ pub struct Sim {
     gone_objects: combat::effect_objects::GoneObjects,
     /// The craft flying out over the stations that wall them in (`avoid::over_stations`). Saved; in the digest once any does.
     over_stations: avoid::over_stations::OverStations,
+    /// The shockwaves of death explosions and each unit's last attacker (`combat::death_rings`); saved, and in the
+    /// digest once either exists.
+    death_rings: combat::death_rings::DeathRings,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
     /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
@@ -518,6 +521,7 @@ impl Sim {
             dying: Default::default(),
             gone_objects: Default::default(),
             over_stations: Default::default(),
+            death_rings: Default::default(),
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -1236,6 +1240,7 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
@@ -1283,6 +1288,7 @@ impl Sim {
             self.reflect_special_hits(&db, from, &mut impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.record_last_attackers(from);
             self.follow_regular_detonator_shots(&db, from);
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
@@ -1331,6 +1337,7 @@ impl Sim {
             // #1100: hits on units already dying shorten their phase; this tick's kills start
             // theirs under `dying_phase` and are removed when it ends, the others now.
             self.shorten_dying(&hits_on_dying);
+            self.credit_last_attackers(&mut killed);
             let killed = self.start_dying(&db, killed);
             // Pulses and arrivals after the hits, before the latch upkeep (SIM-46).
             self.step_transports();
@@ -1768,6 +1775,7 @@ impl Sim {
         self.threat_peaks.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
         self.over_stations.hash_into(&mut h);
+        self.death_rings.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
