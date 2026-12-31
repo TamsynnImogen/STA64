@@ -884,14 +884,15 @@ pub fn mount_install(root: &Path, active_mod: Option<&str>) -> Result<(Vfs, Prof
     Ok((vfs, profile))
 }
 
-/// How the profile's engine chooses between files of one picture name. The Fleet Operations hooks and Roots ask
-/// for the DDS in every layer before the TGA (read from the hooks, static; measured in Roots and Fleet
-/// Operations 4). The Armada games read one format from one folder, so nothing in them ranks formats: STA64's
-/// rule stands there, as for its own mods.
+/// Whose rules find a picture's files in a mount of `profile` ([`sta_vfs::PictureSearch`]). Fleet Operations 4
+/// and Roots share the file system of their hooks, and Fleet Operations 3's has the same order (read from the
+/// hooks, static; measured in Roots and Fleet Operations 4).
 pub fn picture_search(profile: Profile) -> sta_vfs::PictureSearch {
     match profile {
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => sta_vfs::PictureSearch::DdsBeforeTga,
-        Profile::Native | Profile::Sta2Classic | Profile::Sta1Classic => sta_vfs::PictureSearch::NearestLayer,
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => sta_vfs::PictureSearch::FleetOperations,
+        Profile::Sta2Classic => sta_vfs::PictureSearch::ArmadaTwo,
+        Profile::Sta1Classic => sta_vfs::PictureSearch::ArmadaOne,
+        Profile::Native => sta_vfs::PictureSearch::Own,
     }
 }
 
@@ -1249,8 +1250,8 @@ mod tests {
         assert_eq!(shown(30207), (Profile::Fo3, "textures/hull.dds".to_owned()));
         assert_eq!(shown(20101), (Profile::Sta2Classic, "textures/hull.tga".to_owned()));
         assert_eq!(shown(60000), (Profile::Native, "textures/hull.tga".to_owned()));
-        assert_eq!(picture_search(Profile::Fo4), sta_vfs::PictureSearch::DdsBeforeTga);
-        assert_eq!(picture_search(Profile::Sta1Classic), sta_vfs::PictureSearch::NearestLayer);
+        assert_eq!(picture_search(Profile::Fo4), sta_vfs::PictureSearch::FleetOperations);
+        assert_eq!(picture_search(Profile::Sta1Classic), sta_vfs::PictureSearch::ArmadaOne);
     }
 
     fn on(f: &Features) -> Vec<&'static str> {

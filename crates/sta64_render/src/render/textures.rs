@@ -1,10 +1,10 @@
 //! Texture loading through the VFS.
 //!
-//! - TGA: decoded on the CPU, with hand-authored mip level files where present
+//! - TGA: decoded on the CPU, with hand-authored `_1.._n` mip levels where present
 //!   and box-filtered levels below them.
-//! - DDS: block-compressed files that hold their own mips go to the GPU as they
-//!   are when it supports BC; uncompressed files, files of one level, and every
-//!   DDS on GPUs without BC, are decoded on the CPU and get their levels generated.
+//! - DDS: block-compressed files go to the GPU as they are (with their own mips)
+//!   when it supports BC; uncompressed files, and every DDS on GPUs without BC,
+//!   are decoded on the CPU.
 //! - KTX2 / PNG: Bevy's decoders.
 //! - Height maps (SOD 1.93 bump path) become tangent-space normal maps.
 
@@ -246,10 +246,7 @@ impl Loader<'_> {
             Fmt::Dds => {
                 let kind = sta_assets::dds::kind(&data).map_err(|e| e.to_string())?;
                 let bc = matches!(kind, DdsKind::Bc1 | DdsKind::Bc2 | DdsKind::Bc3);
-                // A file with one level gets the rest generated, as the Fleet Operations hooks' loader does (read
-                // from the hooks, static); block-compressed data cannot be averaged in place, so it is decoded.
-                let authored = sta_assets::dds::levels(&data).map_err(|e| e.to_string())? > 1;
-                if bc && authored && self.formats.contains(CompressedImageFormats::BC) {
+                if bc && self.formats.contains(CompressedImageFormats::BC) {
                     gpu("dds")
                 } else {
                     let base = sta_assets::dds::decode(&data).map_err(|e| e.to_string())?;
@@ -492,53 +489,6 @@ mod sprite_picture_tests {
         assert_eq!(loader.images.get(&shared).unwrap().data.as_ref().unwrap()[3], 64, "the shared picture is as it was");
         assert_eq!(loader.sprite("plain", SpriteBlend::Add), loader.colour("plain", false));
         assert_eq!(loader.sprite("absent", SpriteBlend::Add), None);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
-#[cfg(test)]
-mod dds_level_tests {
-    use super::*;
-
-    /// A 4x4 DXT1 file of one colour with `levels` levels.
-    fn dxt1(levels: u32) -> Vec<u8> {
-        let mut file = vec![0u8; 128];
-        let mut put = |at: usize, value: u32| file[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        put(0, u32::from_le_bytes(*b"DDS "));
-        put(4, 124);
-        put(8, 0x1007 | 0x8_0000 | if levels > 1 { 0x2_0000 } else { 0 });
-        put(12, 4);
-        put(16, 4);
-        put(20, 8);
-        put(28, levels);
-        put(76, 32);
-        put(80, 4);
-        put(84, u32::from_le_bytes(*b"DXT1"));
-        put(108, 0x1000 | if levels > 1 { 0x40_0008 } else { 0 });
-        // Both end points the same colour, every texel the first.
-        file.extend([0x10, 0x84, 0x10, 0x84, 0, 0, 0, 0].repeat(levels as usize));
-        file
-    }
-
-    /// The hooks' loader gives a DDS without levels a full chain; a file that brings its levels keeps them, packed.
-    #[test]
-    fn a_block_compressed_dds_of_one_level_gets_the_others_generated() {
-        let root = std::env::temp_dir().join(format!("sta64-dds-levels-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("Data/textures");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("single.dds"), dxt1(1)).unwrap();
-        std::fs::write(dir.join("chain.dds"), dxt1(3)).unwrap();
-        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
-        let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
-        let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::BC };
-        let (single, chain) = (loader.colour("single", false).unwrap(), loader.colour("chain", false).unwrap());
-        let described = |handle: &Handle<Image>| {
-            let descriptor = &images.get(handle).unwrap().texture_descriptor;
-            (descriptor.format, descriptor.mip_level_count)
-        };
-        assert_eq!(described(&single), (TextureFormat::Rgba8UnormSrgb, 3));
-        assert_eq!(described(&chain), (TextureFormat::Bc1RgbaUnormSrgb, 3));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

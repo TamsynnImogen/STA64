@@ -39,12 +39,6 @@ pub fn kind(data: &[u8]) -> Result<DdsKind, DdsError> {
     kind_of(&dds)
 }
 
-/// How many levels the file holds, the full picture included.
-pub fn levels(data: &[u8]) -> Result<u32, DdsError> {
-    let dds = Dds::read(data).map_err(|e| DdsError::Parse(e.to_string()))?;
-    Ok(dds.get_num_mipmap_levels().max(1))
-}
-
 fn kind_of(dds: &Dds) -> Result<DdsKind, DdsError> {
     match dds.header.spf.fourcc.as_ref().map(|f| f.0) {
         None | Some(FourCC::NONE) => Ok(DdsKind::Uncompressed),

@@ -64,15 +64,29 @@ fn the_fleet_operations_search_takes_a_dds_of_any_layer_before_a_tga() {
     f.write("Data/Mods/M/Textures/both.dds", b"x");
     let (base, own) = (1, 0);
 
-    let vfs = f.mount(PictureSearch::DdsBeforeTga);
+    let vfs = f.mount(PictureSearch::FleetOperations);
     assert_eq!(found(&vfs, "hull"), Some(("textures/hull.dds".into(), TextureFormat::Dds, base)), "the game's DDS beats the mod's TGA");
     assert_eq!(find_legacy_texture(&vfs, "hull"), Some(("textures/hull.dds".into(), TextureFormat::Dds)));
     assert_eq!(found(&vfs, "plate"), Some(("textures/plate.tga".into(), TextureFormat::Tga, base)), "only the texture folder itself is asked");
     assert_eq!(found(&vfs, "both"), Some(("textures/both.dds".into(), TextureFormat::Dds, own)), "the nearest DDS");
 
-    let vfs = f.mount(PictureSearch::NearestLayer);
+    let vfs = f.mount(PictureSearch::Own);
     assert_eq!(found(&vfs, "hull"), Some(("textures/hull.tga".into(), TextureFormat::Tga, own)));
     assert_eq!(found(&vfs, "plate"), Some(("textures/rgb/plate.tga".into(), TextureFormat::Tga, own)));
+}
+
+/// The hooks open pictures as plain files, so a DDS inside an archive of the game below is not their answer;
+/// STA64 still shows it where no layer has the name as a file.
+#[test]
+fn a_dds_in_an_archive_does_not_beat_a_loose_tga_in_the_fleet_operations_search() {
+    use sta_vfs::sta_write::{Compression, Content, pack};
+    let f = Fixture::new("archive");
+    let packed = |name: &str| (format!("textures/{name}.dds"), Content::Data(b"x".to_vec()));
+    f.write("Data/base.sta", &pack(vec![packed("hull"), packed("lone")], Compression::None).unwrap());
+    f.write("Data/Mods/M/Textures/hull.tga", b"x");
+    let vfs = f.mount(PictureSearch::FleetOperations);
+    assert_eq!(found(&vfs, "hull"), Some(("textures/hull.tga".into(), TextureFormat::Tga, 0)));
+    assert_eq!(found(&vfs, "lone"), Some(("textures/lone.dds".into(), TextureFormat::Dds, 1)));
 }
 
 #[test]
@@ -86,7 +100,7 @@ fn the_wider_search_answers_where_the_engines_finds_nothing_and_for_newer_format
     f.write("Data/Textures/behind.ktx2", b"x");
     f.write("Data/Mods/M/Textures/beside.tga", b"x");
     f.write("Data/Mods/M/Textures/beside.ktx2", b"x");
-    let vfs = f.mount(PictureSearch::DdsBeforeTga);
+    let vfs = f.mount(PictureSearch::FleetOperations);
     assert_eq!(find_texture(&vfs, "old"), Some(("textures/rgb/old.tga".into(), TextureFormat::Tga)));
     assert_eq!(find_texture(&vfs, "packed"), Some(("textures/compressed/packed.dds".into(), TextureFormat::Dds)));
     assert_eq!(find_texture(&vfs, "new"), Some(("textures/new.png".into(), TextureFormat::Png)), "a mod's PNG replaces the game's DDS");
@@ -94,6 +108,11 @@ fn the_wider_search_answers_where_the_engines_finds_nothing_and_for_newer_format
     assert_eq!(find_texture(&vfs, "behind"), Some(("textures/behind.dds".into(), TextureFormat::Dds)), "a KTX2 further down does not");
     assert_eq!(find_texture(&vfs, "beside"), Some(("textures/beside.ktx2".into(), TextureFormat::Ktx2)));
     assert_eq!(find_texture(&vfs, "absent"), None);
+    // In the layer of the engine's own file a PNG ranks below it, as everywhere; only a nearer layer's replaces.
+    f.write("Data/Mods/M/Textures/same.tga", b"x");
+    f.write("Data/Mods/M/Textures/same.png", b"x");
+    let vfs = f.mount(PictureSearch::FleetOperations);
+    assert_eq!(find_texture(&vfs, "same"), Some(("textures/same.tga".into(), TextureFormat::Tga)));
 }
 
 #[test]
@@ -103,7 +122,7 @@ fn a_name_with_a_folder_is_looked_up_as_written_then_by_its_bare_name() {
     f.write("Data/Textures/RGB/panel.tga", b"x");
     f.write("Data/Textures/RGB/wing/rib.tga", b"x");
     f.write("Data/Mods/M/Textures/deep/er/strut.dds", b"x");
-    for search in [PictureSearch::NearestLayer, PictureSearch::DdsBeforeTga] {
+    for search in [PictureSearch::Own, PictureSearch::FleetOperations] {
         let vfs = f.mount(search);
         let path = |name| find_texture(&vfs, name).map(|(path, _)| path);
         assert_eq!(path("wing\\panel"), Some("textures/rgb/wing/panel.tga".into()));
@@ -125,7 +144,7 @@ fn chain(vfs: &Vfs, name: &str) -> Vec<(u32, u8)> {
 }
 
 #[test]
-fn level_files_are_the_numbered_ones_and_no_picture_that_only_ends_in_a_digit() {
+fn level_files_are_spelt_and_sized_as_the_game_reads_them() {
     let f = Fixture::new("levels");
     f.write("Data/Textures/RGB/two.tga", &tga(4, 200));
     f.write("Data/Textures/RGB/two_1.tga", &tga(2, 90));
@@ -135,18 +154,30 @@ fn level_files_are_the_numbered_ones_and_no_picture_that_only_ends_in_a_digit() 
     // Another picture of half the size whose name is the first one's and a digit: not a level of it.
     f.write("Data/Textures/RGB/ship.tga", &tga(4, 200));
     f.write("Data/Textures/RGB/ship1.tga", &tga(2, 10));
-    // A level of the wrong size is used, at the size its place has.
+    // A numbered file of another size: a level only where the game draws such a one.
     f.write("Data/Textures/RGB/odd.tga", &tga(4, 200));
     f.write("Data/Textures/RGB/odd_1.tga", &tga(4, 60));
-    // Numbered pictures of one size, as the faces of a sky are, are no levels of a picture named like them.
     f.write("Data/Textures/RGB/sky.tga", &tga(4, 200));
     f.write("Data/Textures/RGB/sky.1.tga", &tga(4, 20));
     // A mod's picture takes the levels of the game below it.
     f.write("Data/Mods/M/Textures/RGB/two.tga", &tga(4, 150));
-    let vfs = f.mount(PictureSearch::NearestLayer);
-    assert_eq!(chain(&vfs, "two"), [(4, 150), (2, 90), (1, 30)]);
+    let (authored, generated) = ([(4, 150), (2, 90), (1, 30)], [(4, 200), (2, 200), (1, 200)]);
+
+    for search in [PictureSearch::ArmadaTwo, PictureSearch::FleetOperations] {
+        let vfs = f.mount(search);
+        assert_eq!(chain(&vfs, "two"), authored);
+        assert_eq!(chain(&vfs, "one"), generated, "the dotted spelling is Armada I's");
+        assert_eq!(chain(&vfs, "ship"), generated);
+        assert_eq!(chain(&vfs, "odd"), [(4, 200), (2, 60), (1, 60)], "drawn, at the size of its place");
+        assert_eq!(chain(&vfs, "sky"), generated);
+    }
+    let vfs = f.mount(PictureSearch::Own);
+    assert_eq!(chain(&vfs, "two"), authored);
+    assert_eq!(chain(&vfs, "one"), generated);
+    assert_eq!(chain(&vfs, "odd"), generated, "another picture, not a level");
+    let vfs = f.mount(PictureSearch::ArmadaOne);
+    assert_eq!(chain(&vfs, "two"), [(4, 150), (2, 150), (1, 150)], "the underscore spelling is not read");
     assert_eq!(chain(&vfs, "one"), [(4, 200), (2, 80), (1, 80)]);
-    assert_eq!(chain(&vfs, "ship"), [(4, 200), (2, 200), (1, 200)]);
-    assert_eq!(chain(&vfs, "odd"), [(4, 200), (2, 60), (1, 60)]);
-    assert_eq!(chain(&vfs, "sky"), [(4, 200), (2, 200), (1, 200)]);
+    assert_eq!(chain(&vfs, "odd"), generated);
+    assert_eq!(chain(&vfs, "sky"), generated, "numbered pictures of one size, as the faces of a sky");
 }

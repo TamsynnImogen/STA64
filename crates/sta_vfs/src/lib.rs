@@ -228,17 +228,18 @@ pub struct Vfs {
     picture_search: PictureSearch,
 }
 
-/// Which file answers a picture's name when several layers and formats hold it. The mount itself does not
-/// know the game; the profile sets it after detection (`sta_content::profile::mount_install`).
+/// Whose rules find a picture's files: which of several files of one name is shown, and which files beside it
+/// are its smaller levels. The mount itself does not know the game; the profile sets it after detection
+/// (`sta_content::profile::mount_install`), and `sta_assets` holds the rules.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum PictureSearch {
-    /// The nearest layer that has the name wins, then the newest format in it: STA64's own rule.
+    /// STA64's own mods, and a mount made without a profile.
     #[default]
-    NearestLayer,
-    /// The Fleet Operations hooks' rule: the name as a DDS in the texture folder of any layer, the nearest first,
-    /// and only then as a TGA there. A DDS of the base game so wins over a TGA of a mod (read from the hooks,
-    /// static; measured in Roots and Fleet Operations 4).
-    DdsBeforeTga,
+    Own,
+    ArmadaOne,
+    ArmadaTwo,
+    /// Fleet Operations 3 and 4 and Roots: the file system of their hooks.
+    FleetOperations,
 }
 
 /// Locate the data layer for mounting and mod discovery. An explicit child
@@ -477,6 +478,18 @@ impl Vfs {
         let key = normalize(path);
         let (i, s) = self.index.iter().enumerate().find_map(|(i, m)| m.get(&key).map(|s| (i, s)))?;
         (*s != Source::Whiteout).then_some((i, s))
+    }
+
+    /// As [`Self::resolve`], but only a loose file answers: a layer that holds `path` in an archive is passed
+    /// over, as by an engine that opens pictures as plain files.
+    pub fn resolve_loose(&self, path: &str) -> Option<(usize, &Source)> {
+        let key = normalize(path);
+        self.index
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.get(&key).map(|s| (i, s)))
+            .take_while(|(_, s)| **s != Source::Whiteout)
+            .find(|(_, s)| matches!(s, Source::Loose(_)))
     }
 
     /// All layers providing `path`, highest priority first (for override
