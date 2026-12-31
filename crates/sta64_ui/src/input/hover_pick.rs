@@ -64,7 +64,7 @@ pub struct Candidate {
     pub rect: Rect,
     /// World units per second.
     pub speed: f32,
-    /// A nebula or a latinum field.
+    /// A nebula. A latinum field is none: it keeps the ordinary box [exe, static].
     pub nebula: bool,
 }
 

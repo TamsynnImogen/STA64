@@ -6,7 +6,7 @@ below). Armada I and Native keep what they had unless a row names them.
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | What a click, an order, an armed command and the cursor are aimed at | family | the nearest object on the ray through the pointer, which could be another one than the ringed object | the hovered object, the one with the ring | the engines ask one hover pick for all of them |
-| Hover box of a nebula or a latinum field | family | grew with speed like a ship's | half its box, at any speed | the engine's fixed factor for these objects |
+| Hover box of a nebula | family | grew with speed like a ship's | half its box, at any speed | the engine's fixed factor for nebulae |
 | Move of craft whose engines are all dead | family | the order was given; move cursor | no order, refused-move cursor, the computer's cannot-do line; one craft that can fly takes the order for all | no craft gives the move a valid vote |
 | Right-click of colony ships on a planet none can take | family | a plain move | no order, refused-colonize cursor | the colony ship's own action is refused, not replaced |
 | Alt held on a move, plain or armed | Fleet Operations, Roots (armed: Armada II too) | a plain move | a warp move with the warp cursor | the same routine as the Armada II right-click |

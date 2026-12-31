@@ -139,6 +139,16 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
     }
 }
 
+/// Whether the right-click's move is refused, asked of the units it would go to: those of the move onto a gate (`icon`,
+/// builders at work included), else the `movers` of the plain move.
+fn refuses_the_move(db: Option<&sta_content::ContentDb>, view: &sta_sim::WorldView, icon: Option<&Order>, movers: &[sta_sim::EntityId]) -> bool {
+    let units = match icon {
+        Some(Order::Move { units, .. }) => units,
+        _ => movers,
+    };
+    sta_sim::context::move_refused(db, view, units)
+}
+
 /// The cursor shows the order a right-click would give: the crosshair for an attack, the move
 /// target for a move, and so on (see [`decide`]).
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
@@ -171,7 +181,7 @@ pub fn cursor(
     let passive = rally_builders(db, link.curr(), link.player(), &own);
     // The move `orders::order` would give: units that are not busy building, to the order point.
     let movers: Vec<sta_sim::EntityId> = own.iter().copied().filter(|_| !passive).filter(|&id| link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
-    let move_refused = sta_sim::context::move_refused(db, link.curr(), &movers);
+    let move_refused = refuses_the_move(db, link.curr(), icon.as_ref(), &movers);
     let colonize_refused = target.is_some_and(|t| sta_sim::context::colonize_refused(db, link.curr(), &own, t));
     let can_warp = super::orders::movers_can_warp(db, link.curr(), &movers);
     let moves = !movers.is_empty() && where_point.point.is_some();
@@ -576,6 +586,22 @@ mod tests {
                 assert_eq!(told.iter().any(|o| o.kind == OrderKind::Refused), refused, "{profile:?} {with_a_flier}");
             }
         }
+    }
+
+    /// The move onto a gate goes to a rig that is building too, the plain move does not: a cruiser without engines
+    /// beside such a rig is refused the plain move only.
+    #[test]
+    fn a_gate_move_asks_the_units_it_goes_to() {
+        let (app, ids) = app_as(1, sta_content::Profile::Sta2Classic);
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        for (id, flag) in [(ids[1], UnitFlags::ENGINES_OFF), (ids[6], UnitFlags::BUILDING)] {
+            let unit = view.units.iter_mut().find(|u| u.id == id).unwrap();
+            unit.flags = UnitFlags(unit.flags.0 | flag.0);
+        }
+        let content = app.world().resource::<ContentRes>().0.clone();
+        let gate = Order::Move { units: vec![ids[1], ids[6]], to: SimVec3::from_f32([0.0; 3]), queue: false, mode: None };
+        assert!(!refuses_the_move(Some(&content), &view, Some(&gate), &[ids[1]]));
+        assert!(refuses_the_move(Some(&content), &view, None, &[ids[1]]));
     }
 
     /// The order and its cursor are for the hovered object in the Armada II family, wherever the ray goes; other

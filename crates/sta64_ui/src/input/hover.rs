@@ -150,7 +150,7 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
         let class = link.curr().unit(id).zip(feed.content.as_deref()).and_then(|(u, db)| db.unit(u.def)).map(|d| d.class.0.as_str());
-        let nebula = matches!(class, Some("nebula_obj" | "latinum"));
+        let nebula = class == Some("nebula_obj");
         out.push(Candidate { id, centre, radius: radius_px, rect, speed, nebula });
     }
     out
