@@ -217,6 +217,17 @@ pub fn map_input_free(pointer: Option<Res<HudPointer>>, state: Option<Res<HudSta
     !pointer.is_some_and(|p| p.0) && !state.is_some_and(|s| s.placing.is_some() || s.targeting.is_some())
 }
 
+/// The lines the HUD draws on the map around a craft or the placement ghost: the range rings and the fire arc
+/// preview. They are drawn at the end of the frame, once the craft and the ghost stand where this frame shows them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MapLines;
+
+/// [`MapLines`] comes after this frame's transforms (the placement ghost moved in `Update`, each drawn craft moved
+/// by the interpolation), so a ring does not trail what it surrounds by a frame.
+fn order_map_lines(app: &mut App) {
+    app.configure_sets(PostUpdate, MapLines.after(bevy::transform::TransformSystems::Propagate));
+}
+
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
@@ -287,8 +298,11 @@ impl Plugin for HudPlugin {
             .add_systems(Update, crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>))
                 .in_set(GameSet::Input).in_set(crate::app::InputStep::Orders)
                 .after(crate::input::orders::aim).before(crate::input::select::select_keys))
-            .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
-                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
+            .add_systems(PostUpdate, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
+                .in_set(MapLines)
+                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>));
+        order_map_lines(app);
+        app
             .add_systems(
                 Update,
                 (
