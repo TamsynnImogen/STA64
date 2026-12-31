@@ -7,6 +7,6 @@ purpose = "How far from its carrier an enemy may be for the fighter to attack it
 
 [support]
 status = "yes"
-note = "Fighter class of every Fleet Operations hook; the carrier scan is the same routine in each. A fighter with the fighter controller attacks the enemy its carrier fights while that enemy is within this distance of the carrier (read from the hooks, static; crates/sta_sim/src/fleet_ops4.rs); under another controller STA64 calls it back when it is farther than this from the carrier."
+note = "Fighter class of every Fleet Operations hook; the carrier scan is the same routine in each. A fighter with the fighter controller attacks the enemy its carrier fights once that enemy is within this distance of the carrier, and stays in the fight until the carrier's ends (read from the hooks, static; crates/sta_sim/src/fleet_ops4.rs); under another controller STA64 calls it back when it is farther than this from the carrier."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
