@@ -312,6 +312,56 @@ fn with_no_enemy_in_sight_an_all_out_attack_goes_for_the_main_base_and_leaves_th
     assert!(ai.posture().sent_all_out(EntityId(2)) && ai.posture().sent_all_out(EntityId(3)));
 }
 
+/// An enemy station seen once stays a target out of sight, also in a restored seat; an enemy ship does not.
+#[test]
+fn an_all_out_attack_also_takes_the_enemy_stations_seen_before() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    step(&mut ai, &db, posture_secs(5), &armies(500, 500), true);
+    let mut restored = controller(&db, Difficulty::Normal, true);
+    restored.restore_state(&ai.save_state().unwrap()).unwrap();
+    for ai in [&mut ai, &mut restored] {
+        let orders = step(ai, &db, posture_secs(1801), &armies(500, 500), false);
+        assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
+        assert!(orders.iter().all(|o| matches!(o, Order::Attack { target: EntityId(12), .. })), "{orders:?}");
+        // Gone: nothing is left but the main base.
+        let left: Vec<Unit> = armies(500, 500).into_iter().filter(|u| u.0 != 12).collect();
+        let orders = step(ai, &db, posture_secs(3000), &left, false);
+        assert!(orders.iter().all(|o| matches!(o, Order::AttackPoint { .. })), "{orders:?}");
+    }
+}
+
+/// Stock Armada II and Fleet Operations blow up the craft that cannot join an all-out attack, armed or not; Roots
+/// leaves them alone. Dead weapons keep none back.
+#[test]
+fn an_all_out_attack_scuttles_the_craft_that_cannot_join_it() {
+    use sta_sim::appearance::SystemAppearance;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        for broken in 0..5 {
+            let mut ai = controller(&db, Difficulty::Normal, true);
+            let mut v = view(&db, posture_secs(1901), &armies(500, 500), true);
+            let mut row = [Some(SystemAppearance { enabled: true, health: [n(1); 2] }); 5];
+            row[broken].as_mut().unwrap().enabled = false;
+            v.appearance.systems = vec![(EntityId(1), row), (EntityId(2), row)];
+            let mut out = Vec::new();
+            ai.posture_step(&v, &mut out);
+            let scuttled: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Scuttle(id) => Some(id), _ => None }).collect();
+            let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
+            let unfit = matches!(broken, 0 | 3);
+            assert_eq!(scuttled, if unfit && profile != Profile::Fo4 { vec![EntityId(2)] } else { vec![] }, "{profile:?} system {broken}");
+            assert_eq!(attackers(&orders), if unfit { vec![EntityId(3)] } else { vec![EntityId(2), EntityId(3)] }, "{profile:?} system {broken}");
+        }
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, posture_secs(1901), &armies(500, 500), true);
+        v.target_tests.derelicts = vec![EntityId(3)];
+        let mut out = Vec::new();
+        ai.posture_step(&v, &mut out);
+        let scuttled = out.iter().any(|c| c.kind == CommandKind::Scuttle(EntityId(3)));
+        assert_eq!(scuttled, profile != Profile::Fo4, "{profile:?}: a derelict");
+    }
+}
+
 /// The ships of an all-out attack that sees no enemy become special forces and leave the build totals; a drawn scout
 /// among them stays in. With an enemy in sight none is reserved.
 #[test]
@@ -380,7 +430,7 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
         + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
         + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
         + postcard::to_allocvec(&ai.base_sites).unwrap().len()
-        + postcard::to_allocvec(&ai.station_sites).unwrap().len();
+        + postcard::to_allocvec(&ai.seen_stations).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.posture(), ai.posture());
@@ -398,13 +448,13 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     assert_eq!(fresh.posture(), &Posture::default());
 }
 
-/// Fleet Operations 4.0: a skirmish seat's computer player tells the sim whether the plan it holds
-/// now skips the replacement tech test, as its stance loads plans over the setup plan: each plan
+/// Armada II family: a skirmish seat's computer player tells the sim whether the plan it holds
+/// now skips the tech test, as its stance loads plans over the setup plan: each plan
 /// that sets `checkTechnologyAvailable` decides it, one that leaves it out keeps it. The state is
-/// saved. Roots' hook does not ask, so Roots sends nothing.
+/// saved. Armada I's plans have no such key, so it sends nothing.
 #[test]
 fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = content(profile);
         let mut db = (*db).clone();
         for (name, check) in [(files::AGGRESSIVE, 1), (files::DEFENSIVE, 0)] {
@@ -421,7 +471,7 @@ fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
             out.into_iter().map(|c| c.kind).collect::<Vec<_>>()
         };
         let expect = |skips: Option<bool>| -> Vec<CommandKind> {
-            if profile == Profile::FleetOps4 { skips.map(CommandKind::PlanSkipsTech).into_iter().collect() } else { Vec::new() }
+            skips.map(CommandKind::PlanSkipsTech).into_iter().collect()
         };
         // Aggressive: its personality checks.
         assert_eq!(switches(&mut ai, 0, 500, 500), expect(None), "{profile:?}: the setup plan checked nothing yet: no report");
@@ -434,7 +484,7 @@ fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
         // A restored seat knows what it last reported.
         let mut restored = controller(&db, Difficulty::Normal, true);
         restored.restore_state(&saved).unwrap();
-        assert_eq!(restored.tech_skip_sent, if profile == Profile::FleetOps4 { Some(true) } else { None });
+        assert_eq!(restored.tech_skip_sent, Some(true), "{profile:?}");
         assert_eq!(switches(&mut restored, sum(2), 300, 500), expect(None), "{profile:?}");
     }
 }

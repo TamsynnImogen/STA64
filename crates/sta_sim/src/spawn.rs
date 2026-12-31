@@ -83,6 +83,7 @@ impl Sim {
             && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
         sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
         sim.scripted_mission = s.map.mission.is_some();
+        sim.ai_levels = crate::ai_handicap::levels(s);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -394,6 +395,14 @@ impl Sim {
     fn despawn_by_script(&mut self, id: EntityId) -> bool {
         let cause = self.destruction_cause(id);
         self.despawn_charged(id, None, cause, false)
+    }
+
+    /// A computer player blows up its craft `id` ([`crate::command::CommandKind::Scuttle`]): the explosion a script's
+    /// explode call makes, the same routine in the engine (read from the executable, static).
+    pub(crate) fn scuttle_craft(&mut self, seat: PlayerId, id: EntityId) -> bool {
+        self.ai_seats.contains(&seat)
+            && self.units.get(id).is_some_and(|u| u.owner == seat && u.kind == EntityKind::Craft && !u.flags.contains(UnitFlags::DYING))
+            && self.despawn_by_script(id)
     }
 
     /// A unit a team elimination removes (objective-mode elimination): it explodes, but its

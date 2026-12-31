@@ -322,3 +322,56 @@ fn roaming_and_flight_replay_and_survive_a_snapshot() {
         assert_eq!(a.view.digest, c.view.digest, "tick {tick}");
     }
 }
+
+/// Armada II family: a scout not at red alert also flees from an armed enemy within the larger of its scan and weapon
+/// ranges, before any hit; an unarmed one does not trouble it.
+#[test]
+fn a_scout_flees_from_an_armed_enemy_near_it() {
+    let flees = |profile: Profile, enemy: &str, distance: i32, level: AlertState| {
+        let (mut sim, db) = game(profile);
+        let mine = ship(&mut sim, &db, 2, v(0, 0));
+        sim.spawn_def(db.key(enemy).unwrap(), PlayerId(1), v(0, distance), AHEAD).unwrap();
+        run(&mut sim, vec![order(2, 0, Order::Alert { units: vec![mine], level }), order(2, 1, Order::Scout { units: vec![mine] })], 2);
+        job(&sim, mine).1
+    };
+    for profile in ARMADA_TWO_FAMILY {
+        assert!(flees(profile, "st_seer", 1500, AlertState::Yellow), "{profile:?}");
+        assert!(!flees(profile, "st_target", 1500, AlertState::Yellow), "{profile:?}: unarmed");
+        assert!(!flees(profile, "st_seer", 1500, AlertState::Red), "{profile:?}: at red alert");
+    }
+    assert!(!flees(Profile::Native, "st_seer", 1500, AlertState::Yellow), "STA64's own profile keeps the hit alone");
+}
+
+/// Armada II family: a person's scout never heads for a point in a nebula that does damage or switches shields off, a
+/// computer player's does.
+#[test]
+fn a_persons_scout_leaves_harmful_nebulae_out() {
+    let heads_in = |profile: Profile, seat: u8, damage: Fixed, shields: bool| {
+        let (mut sim, db) = game(profile);
+        // The cloud covers a good part of the ground near the start.
+        let mut cloud = refuge("st_cloud", 0);
+        let effects = cloud.nebula_effects.as_mut().unwrap();
+        (effects.damage, effects.disable_shields) = (damage, shields);
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        for w in db.weapons() {
+            builder = builder.weapon(w.clone());
+        }
+        for u in db.units().filter(|u| u.odf != "st_cloud") {
+            builder = builder.unit(u.clone());
+        }
+        sim.content = Some(Arc::new(builder.unit(cloud).build().unwrap().with_rules(db.rules().clone())));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        sim.regions = vec![Region { kind: RegionKind::Nebula, odf: "st_cloud".into(), shape: RegionShape::Sphere { centre: v(300, 0), radius: n(480) } }];
+        let scout = ship(&mut sim, &db, seat, v(0, 0));
+        (0..80).any(|i| {
+            run(&mut sim, vec![order(seat, i, Order::Scout { units: vec![scout] })], 1);
+            job(&sim, scout).0.is_some_and(|at| flat(at, v(300, 0)) < n(300))
+        })
+    };
+    for profile in ARMADA_TWO_FAMILY {
+        assert!(!heads_in(profile, 2, Fixed::ONE, false), "{profile:?}: damage");
+        assert!(!heads_in(profile, 2, Fixed::ZERO, true), "{profile:?}: shields off");
+        assert!(heads_in(profile, 2, Fixed::ZERO, false), "{profile:?}: a harmless one");
+        assert!(heads_in(profile, 1, Fixed::ONE, true), "{profile:?}: a computer player's scout");
+    }
+}

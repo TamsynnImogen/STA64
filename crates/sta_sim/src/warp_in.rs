@@ -192,7 +192,7 @@ impl Sim {
             self.edit_warp_speed(new, Some(speed));
         }
         self.warp_ins.0.insert(new, Flight { owner, phase: Phase::Inbound, tested, speed_set });
-        self.apply_scripted(PlayerId::SCRIPT, &Order::MoveWarp { units: vec![new], to, queue: false });
+        self.apply_scripted(PlayerId::SCRIPT, &Order::MoveWarp { units: vec![new], to, queue: false, mode: None });
     }
 
     /// Each tick, before the orders run: arrivals start their wait, waits that are over take the
@@ -287,6 +287,6 @@ impl Sim {
         if let Some(unit) = self.units.get(id).cloned() {
             self.confinement.set(&unit, false);
         }
-        self.apply_scripted(PlayerId::SCRIPT, &Order::MoveWarp { units: vec![id], to, queue: false });
+        self.apply_scripted(PlayerId::SCRIPT, &Order::MoveWarp { units: vec![id], to, queue: false, mode: None });
     }
 }

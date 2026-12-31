@@ -412,9 +412,12 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         ControlRec::Ai(name) | ControlRec::RemoteAi(name) => (s.id, Some(name.as_str())),
         _ => (s.id, None),
     });
-    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers)).unwrap_or_default();
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers.clone())).unwrap_or_default();
     if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
         return bad("the computer players' handicaps differ");
+    }
+    if sim.content.as_deref().map(|db| crate::ai_handicap::levels_of(db, &map.start_levels, computers)).unwrap_or_default() != sim.ai_levels {
+        return bad("the computer players' levels differ");
     }
     // the unit cost modifier as it counts for this content (the Armada II family only)
     if sim.content.as_deref().and_then(|db| crate::ai_handicap::unit_cost(db, options)) != sim.economy.unit_cost() {

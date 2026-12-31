@@ -364,6 +364,24 @@ fn a_formation_on_a_long_detour_is_never_ended() {
     }
 }
 
+/// A formation flies on its leader's order: when the watch ends that one, it says so for every member.
+#[test]
+fn the_end_of_a_formation_leaders_order_is_reported_for_every_member() {
+    for (mode, reported) in [(MoveMode::Formation, 3), (MoveMode::Group, 1)] {
+        let mut sim = sim_with(Vec::new(), content(100, 40));
+        let ships = [put(&mut sim, v(0, 0)), put(&mut sim, v(250, -100)), put(&mut sim, v(-250, -100))];
+        go(&mut sim, &ships, v(0, 6000), Some(mode));
+        let leader = sim.groups.of_entity(ships[0]).expect("a group").leader;
+        sim.events.clear();
+        sim.end_order(leader, false);
+        let mut ended: Vec<EntityId> = sim.events.iter().filter_map(|e| match e { SimEvent::OrderAbandoned { id } => Some(*id), _ => None }).collect();
+        ended.sort_unstable();
+        assert_eq!(ended.len(), reported, "{mode:?}: {ended:?}");
+        assert!(ended.contains(&leader));
+        assert_eq!(sim.events.iter().filter(|e| matches!(e, SimEvent::OrderBlocked { .. })).count(), 1, "{mode:?}: one report for the player");
+    }
+}
+
 /// A formation of three wide craft whose leader arrives while a field of radius `r` that neither
 /// planner nor steering sees lies on one follower's slot. The formation is too wide to dissolve
 /// at its goal (ADR 0011 G10). With `nudged`, the leader is pushed to and fro once it has arrived,

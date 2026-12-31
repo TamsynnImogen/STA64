@@ -225,7 +225,7 @@ pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, y
     let warped = orders
         .into_iter()
         .map(|o| match o {
-            Order::Move { units, to, queue, .. } => Order::MoveWarp { units, to, queue },
+            Order::Move { units, to, queue, .. } => Order::MoveWarp { units, to, queue, mode: None },
             other => other,
         })
         .collect();
@@ -1514,7 +1514,7 @@ mod target_tests {
         let at = Vec2::new(300.0, 400.0);
         let f = a2_feed(&[1]);
         let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, false).unwrap();
-        assert!(matches!(orders.as_slice(), [Order::MoveWarp { units, to, queue: false }] if units == &[EntityId(1)] && *to == SimVec3::from_f32([300.0, 0.0, 400.0])), "{orders:?}");
+        assert!(matches!(orders.as_slice(), [Order::MoveWarp { units, to, queue: false, mode: None }] if units == &[EntityId(1)] && *to == SimVec3::from_f32([300.0, 0.0, 400.0])), "{orders:?}");
         let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, true).unwrap();
         assert!(matches!(orders.as_slice(), [Order::Move { .. }]), "a plain move when Alt is held: {orders:?}");
         let y = a2_feed(&[3]);
