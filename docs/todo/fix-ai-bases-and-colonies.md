@@ -6,6 +6,6 @@
 
 ## Follow-ups
 
-- [ ] Armada II family: once every base was dropped as unsafe, an ordinary station founds no new one, so the computer player builds stations again only after a starbase, mining or trading station founded a base (as the engine's code reads; `skirmish/base_sites.rs`). Watch in long matches whether a side stops building for good.
+- [ ] Armada II family: in the original every row of a build list asks for its number on top of the earlier rows of the same unit (read from the executable, static). STA64 does so for stations; for ships, and for the row the resource plan works on, only the first row of a unit counts (`list_limits` in `sta_ai` `skirmish/mod.rs`).
 - [ ] Armada II family: the height the original gives a station of a computer player is not taken over; STA64 uses that of the object its base was founded at.
 - [ ] Armada I: whether its computer player founds bases or sends colony ships is not read; it builds round its start.

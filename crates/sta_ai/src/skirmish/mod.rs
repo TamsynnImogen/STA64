@@ -1076,12 +1076,13 @@ impl SkirmishController {
         };
         let mut list_limits = BTreeMap::new();
         let mut variant_limits = BTreeMap::<Fixed, usize>::new();
+        let row_limit = |r: &sta_content::BuildItem| match r.max.filter(|&m| m > 0) {
+            Some(m) => m as usize,
+            None => ((r.count.to_bits() >> 32).max(1)) as usize,
+        };
         for r in &rows {
             let Some(key) = db.key(&sta_content::techtree::stem(&r.unit)) else { continue };
-            let limit = match r.max.filter(|&m| m > 0) {
-                Some(m) => m as usize,
-                None => ((r.count.to_bits() >> 32).max(1)) as usize,
-            };
+            let limit = row_limit(r);
             list_limits.entry(key).or_insert(limit);
             if let Some(tag) = variant_tag(key) {
                 variant_limits.entry(tag).and_modify(|n| *n = (*n).max(limit)).or_insert(limit);
@@ -1249,18 +1250,33 @@ impl SkirmishController {
             });
             order.into_iter().find_map(|p| sta_sim::production::orbit::snap(&planets, taken, p.pos).ok()).map(|slot| slot.at)
         };
+        let bases = rules::BaseRules::of(db.profile());
+        // For each row the station, how many there may be once the row is done, and its base. Where stations have bases
+        // a row asks for its number on top of the rows of the same station before it (read from the executable, static).
+        let mut asked: BTreeMap<ContentKey, usize> = BTreeMap::new();
+        let site_rows: Vec<(ContentKey, usize, usize)> = rows.iter().filter_map(|row| {
+            let key = db.key(&sta_content::techtree::stem(&row.unit))?;
+            let limit = if bases.is_some() {
+                let asked = asked.entry(key).or_default();
+                *asked = asked.saturating_add(row_limit(row));
+                *asked
+            } else {
+                *list_limits.get(&key)?
+            };
+            Some((key, limit, row.base.and_then(|base| usize::try_from(base).ok()).unwrap_or(0)))
+        }).collect();
         for r in idle_rigs {
             let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k)).collect();
-            let want = rows
+            let row = site_rows
                 .iter()
-                .filter_map(|row| db.key(&sta_content::techtree::stem(&row.unit)))
-                .find(|&k| {
+                .find(|&&(k, limit, _)| {
                     opts.contains(&k)
                         && (is_station(&db, k) || ai_builds_like_station(&db, k))
-                        && list_limits.get(&k).is_some_and(|&lim| list_count(&total, k) < lim)
+                        && list_count(&total, k) < limit
                         // An orbital station needs a free planet orbit (SIM-62).
                         && (!db.unit(k).is_some_and(sta_sim::production::orbit::is_orbital) || orbit_site(&taken, r.pos).is_some())
-                })
+                });
+            let want = row.map(|&(k, ..)| k)
                 .or_else(|| {
                     if count_role(&total, Role::Miner) >= self.cfg.params.miners { return None; }
                     miner_prereqs.iter().copied()
@@ -1297,12 +1313,9 @@ impl SkirmishController {
                         .min_by_key(|&k| (cost_sum(&db, k), k))
                 });
             let Some(what) = want.filter(|&k| affordable(k, &reserve)) else { continue };
-            let bases = rules::BaseRules::of(db.profile());
             if let Some(bases) = bases {
-                // The base number of the row that asks for it; a station no row asks for is for base 0.
-                let number = rows.iter().find(|row| db.key(&sta_content::techtree::stem(&row.unit)) == Some(what))
-                    .and_then(|row| usize::try_from(row.base?).ok()).unwrap_or(0);
-                self.choose_base(bases, view, own, r, what, number);
+                // A station no row asks for is for base 0.
+                self.choose_base(bases, view, own, r, what, row.map_or(0, |&(.., number)| number));
             }
             let at = if db.unit(what).is_some_and(sta_sim::production::orbit::is_orbital) {
                 let at = orbit_site(&taken, r.pos).expect("checked above");

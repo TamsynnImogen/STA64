@@ -212,6 +212,7 @@ fn a_mining_station_founds_a_base_at_the_best_resource() {
 #[test]
 fn a_mining_station_at_a_base_that_has_one_founds_another() {
     let mut planner = Planner::new(Profile::Fo4, &[("bs_field", v(2000, 0))]);
+    planner.order("bs_sensor", 0);
     assert_eq!(planner.order("bs_mine", 0), Some((0, START)), "the first belongs to the first base");
     planner.build("bs_mine", v(400, 50));
     assert_eq!(planner.order("bs_mine", 0), Some((1, v(2000, 0))));
@@ -246,19 +247,57 @@ fn a_base_in_danger_is_given_up() {
     let (field, other) = (v(2000, 0), v(-4000, 0));
     let mut planner = Planner::new(Profile::Sta2Classic, &[("bs_field", field), ("bs_field", other)]);
     assert_eq!(planner.order("bs_mine", 1), Some((1, field)));
-    planner.lose(field, 1);
+    planner.lose(field, 5000);
+    assert_eq!(planner.order("bs_sensor", 1), Some((1, field)), "two and a half in danger: it bears that");
+    planner.lose(field, 2000);
     assert_eq!(planner.order("bs_sensor", 1), None, "the lost base was the current one, and nothing founds another");
     assert_eq!(planner.order("bs_mine", 1), Some((1, other)), "a mining station founds it in a safe place");
-    planner.lose(START, 1);
+    planner.lose(START, 90_000);
     assert_eq!(planner.order("bs_sensor", 0), Some((0, START)), "the first base bears that");
-    planner.lose(START, 1);
+    planner.lose(START, 20_000);
     planner.order("bs_sensor", 1);
     assert!(!planner.ai.base_sites.founded.contains_key(&0));
 
     let mut alone = Planner::new(Profile::Sta2Classic, &[]);
     alone.order("bs_sensor", 0);
-    alone.lose(START, 100);
+    alone.lose(START, 1_000_000);
     assert_eq!(alone.order("bs_sensor", 0), Some((0, START)));
+}
+
+/// A side whose every base was given up founds its first base again with the next station order, in danger or not, so
+/// it goes on building.
+#[test]
+fn a_side_without_a_base_founds_the_first_again() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut planner = Planner::new(profile, &[("bs_field", v(-4000, 0))]);
+        let (builder, sensor) = (planner.own.iter().find(|own| own.def == planner.key("bs_rig")).unwrap().id, planner.key("bs_sensor"));
+        assert_eq!(planner.order("bs_sensor", 0), Some((0, START)), "{profile:?}");
+        planner.lose(START, 110_000);
+        for _ in 0..3 {
+            assert_eq!(planner.order("bs_sensor", 0), None, "{profile:?}: given up");
+            assert_eq!(planner.ai.take_base_site(&planner.view, builder, sensor), None, "{profile:?}");
+            assert_eq!(planner.order("bs_sensor", 3), Some((0, START)), "{profile:?}: founded again");
+            assert!(planner.ai.take_base_site(&planner.view, builder, sensor).is_some(), "{profile:?}");
+        }
+    }
+}
+
+/// Each row of a station asks for its own number of them, at its own base.
+#[test]
+fn a_later_row_of_the_same_station_goes_to_its_own_base() {
+    let field = v(2000, 0);
+    let (mut setup, mut ai) = setup_on(Profile::Sta2Classic, &[("bs_market", 0), ("bs_market", 1)], &[("bs_field", field)]);
+    let map = Arc::make_mut(&mut setup.map);
+    let core = map.objects[0].clone();
+    // The first row's two stand already.
+    map.objects.extend([v(100, 500), v(100, -400)].map(|pos| MapObject { odf: "bs_market".into(), pos, ..core.clone() }));
+    let (_, out) = plan_once(&setup, &mut ai);
+    let at = out.iter().find_map(|c| match &c.kind {
+        CommandKind::Order(Order::Build { at, .. }) => *at,
+        _ => None,
+    }).expect("a place");
+    assert!(dist(at, field) < Fixed::from_int(600), "{at:?}");
+    assert!(ai.base_sites.founded.contains_key(&1), "under the second row's number");
 }
 
 /// With no free point on the current base's grid the station goes to the next base's; with none anywhere, nowhere.
@@ -288,7 +327,7 @@ fn a_full_base_passes_the_station_on_to_the_next() {
 fn a_skirmish_step_reports_the_base_its_station_order_is_for() {
     let field = v(2000, 0);
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
-        for (row, base) in [(("bs_sensor", 0), START), (("bs_mine", 0), START), (("bs_mine", 1), field), (("bs_market", 1), field)] {
+        for (row, base) in [(("bs_sensor", 0), START), (("bs_mine", 0), field), (("bs_mine", 1), field), (("bs_market", 1), field)] {
             let (setup, mut ai) = setup_on(profile, &[row], &[("bs_field", field)]);
             let (_, out) = plan_once(&setup, &mut ai);
             let at = out.iter().find_map(|c| match &c.kind {

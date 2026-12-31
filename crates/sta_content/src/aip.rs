@@ -894,9 +894,9 @@ struct Way_Better_Build_List_Element
         assert_eq!(inherited.base_plan().unwrap().int("max_attack_force"), Some(9), "the base plan is kept whole for the planner");
         assert!(unset.base_plan().is_none(), "no base plan in the mount");
         assert_eq!(inherited.hash(), load_db(1).hash(), "the base plan is host-side: not digested");
-        assert!(allows(&load_db(0)), ""the plan's own 0 wins");
+        assert!(allows(&load_db(0)), "the plan's own 0 wins");
         write("AI/AIPs/newdefault.aip", "int max_attack_force = 9;\n");
-        assert!(allows(&load_db(-1)), ""newdefault.aip without the line: 0");
+        assert!(allows(&load_db(-1)), "newdefault.aip without the line: 0");
     }
 
     /// A cap file with `affectsAI = 0` refuses its classes to AI players also where an
