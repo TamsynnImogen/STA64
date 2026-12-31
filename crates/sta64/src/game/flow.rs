@@ -62,9 +62,12 @@ pub struct ActiveMatch {
     pub frames: u32,
 }
 
-/// The mount's palette to restore after an Instant Action colour choice.
+/// The team colours chosen for the match, which a save keeps, and the mount's to go back to after it.
 #[derive(Resource)]
-struct MatchPaletteBackup(Option<TeamColours>);
+pub(crate) struct MatchPalette {
+    pub(crate) chosen: TeamColours,
+    mounted: Option<TeamColours>,
+}
 
 /// The scene the front end opens each time it is entered.
 #[derive(Resource, Clone)]
@@ -128,6 +131,21 @@ fn local_seat(setup: &GameSetup) -> Result<Option<PlayerId>, &'static str> {
         return Err("Instant Action only supports one local player");
     }
     Ok(local)
+}
+
+/// Whether the match is on a map made from a seed, which no mount lists.
+fn is_generated(setup: &GameSetup) -> bool {
+    super::random_map::seed(&setup.map.name).is_some() && setup.content.profile() == sta_content::Profile::Sta2Classic
+}
+
+/// Why an offline match on `setup` would not start, as [`on_start`] and [`drive_load`] will judge it: for a load, which
+/// asks before it leaves the running match.
+pub(crate) fn start_refusal(setup: &GameSetup, browser: Option<&MapBrowser>) -> Option<String> {
+    if let Err(why) = local_seat(setup) {
+        return Some(why.to_owned());
+    }
+    let listed = browser.is_none_or(|b| b.maps.contains(&setup.map.name)) || is_generated(setup);
+    (!listed).then(|| format!("{} is not in the mount", setup.map.name))
 }
 
 pub struct FlowPlugin;
@@ -273,7 +291,7 @@ fn on_start(
         p.begin();
     }
     if let Some(palette) = palette {
-        commands.insert_resource(MatchPaletteBackup(mounted_palette.as_deref().cloned()));
+        commands.insert_resource(MatchPalette { chosen: palette.clone(), mounted: mounted_palette.as_deref().cloned() });
         commands.insert_resource(palette);
     }
     commands.insert_resource(MapSeat(local.map(|p| p.0)));
@@ -327,9 +345,7 @@ pub(crate) fn drive_load(
                 if let Some(i) = b.maps.iter().position(|n| *n == m.setup.map.name) {
                     b.index = i;
                     b.dirty = true;
-                } else if super::random_map::seed(&m.setup.map.name).is_some()
-                    && m.setup.content.profile() == sta_content::Profile::Sta2Classic
-                {
+                } else if is_generated(&m.setup) {
                     b.maps.push(m.setup.map.name.clone());
                     b.index = b.maps.len() - 1;
                     b.dirty = true;
@@ -404,7 +420,7 @@ fn clear_match(
     (seat, progress): (Option<ResMut<MapSeat>>, Option<ResMut<LoadProgress>>),
     mut leave: ResMut<Messages<LeaveMatch>>,
     entities: Option<ResMut<crate::sim_link::SimEntities>>,
-    palette: Option<Res<MatchPaletteBackup>>,
+    palette: Option<Res<MatchPalette>>,
 ) {
     // The match's ships are the link's: they go with it, so the menu scene (whose sim reuses the
     // ids 1.. ) does not inherit their models, symbols and hidden visibility.
@@ -417,12 +433,12 @@ fn clear_match(
     commands.remove_resource::<MatchFogLifted>();
     commands.remove_resource::<MatchMap>();
     if let Some(palette) = palette {
-        if let Some(original) = &palette.0 {
+        if let Some(original) = &palette.mounted {
             commands.insert_resource(original.clone());
         } else {
             commands.remove_resource::<TeamColours>();
         }
-        commands.remove_resource::<MatchPaletteBackup>();
+        commands.remove_resource::<MatchPalette>();
     }
     // The map's own team colours end with its match: the menu scene's ships take the palette's.
     commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();

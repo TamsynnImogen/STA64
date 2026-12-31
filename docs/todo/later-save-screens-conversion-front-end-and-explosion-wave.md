@@ -1,9 +1,6 @@
 # Later: Follow-ups from the save screens, conversion front end and explosion wave (2026-11-28)
 
-- [ ] UI-55 (#1322): control groups are not saved or restored (`input/select.rs` is under claim #960); they come back empty after a load. Add them to the client record once the claim is released or shared.
-- [ ] UI-55: team colours chosen in the setup screen, the tactical camera mode and the pause state are not in the client record; a loaded match starts with the mount's colours, the strategy camera and unpaused.
 - [x] UI-55: the animation clock counts ticks from the load, not from the saved tick (cosmetic effects only); `AnimClock` is not touched. (accepted: Cosmetic clock only)
-- [ ] UI-55: `Replay::starts` of a live link is `Bare` even when the sim was built with race starts (existing behaviour of `capture::arm`); a saved journal keeps what the link says, so replaying a loaded game's journal from tick 0 needs the start mode from the capture meta.
 - [x] UI-55: the saved header's install key is the install folder's name and the mod key the active mod's folder, not paths (a save is passed around). (accepted: Keys chosen by design)
 - [x] UI-55: Save is not allowed for a networked match and a mission by the gate's checks on `NetGame` and `MissionRun`; neither is covered by a headless test (their resources are not constructible in a bare app); the container refuses both as well. (accepted: Test gap; container refuses both anyway)
 - [x] UI-55 L3: a seat under the MCP bridge (`SimLink::mcp`) blocks Save (`SaveBlock::McpSeat`): its merged orders are not in the link's in-flight list. Not covered by a headless test (the bridge needs an endpoint). Route them through the in-flight list if saving with an MCP seat is wanted. (accepted: MCP seat save blocked; not wanted yet)
@@ -11,9 +8,7 @@
 - [x] UI-55 M3: the setup's shroud and fog choice is in the client record (key `fog`, version 1, never released); a mod that changes the set of choices needs a record version. (accepted: Record version only when choices change)
 - [x] UI-55: a pending load is dropped after 30 front-end frames without a match built from its start; the number is untuned. (accepted: Untuned timeout)
 - [x] UI-55: the strict reproduction of M2 to M4 before the fix was not done (the code was rewritten first); their tests pass on the fixed code only. M1 was reproduced by the earlier tests, which asserted the loss. (accepted: Test history note)
-- [ ] UI-55 R2: a failure of the match start itself after the old match was left (seats refused by the flow, map missing from the browser, build failure) loses the old match; only the file, content and map are checked before the leave.
 - [x] UI-55 R3: untested: two of the pending-load expiry paths ("seen, then failed" and "another game started first") and the MCP-seat gate. (accepted: Test gap)
-- [ ] UI-55 R4: the save still finds the map by name with two extensions (`.bzn`, then `.sol`), so a map of the second kind can be wrongly refused as other content; find it by the exact path the match was built from.
 - [x] UI-55 R5: the prepared sim and controllers stay in memory while the load runs (between the check and the restore). (accepted: Memory note)
 - [x] UI-56 INTERIM: dates in the list are UTC, `YYYY-MM-DD HH:MM`; local time needs a time zone source (none in the client today). (accepted: Interim UTC dates; no time zone source)
 - [ ] UI-56 INTERIM: the texts of the questions (overwrite, delete, leave a match), "Delete game", "Name", "Description", the detail line and "There are no saves yet." are STA64's own translated English; the install's caption keys are used only for `save_game`, `no_save_game`, `load_game` and `previous_menu` (read at run time); look for caption keys for the questions and the delete button and use them where they exist.

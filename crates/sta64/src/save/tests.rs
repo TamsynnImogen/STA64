@@ -873,6 +873,149 @@ fn a_save_of_another_version_is_refused_in_plain_words() {
     assert_eq!(super::refusal_text("a.stasave", &damaged), damaged.to_string());
 }
 
+/// What the player had set up beside the game itself comes back with the save, in an app that never had it, and a second
+/// save of the loaded match holds the same.
+#[test]
+fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
+    use crate::render::station_copies::{CopyRecord, Spot};
+    use sta_sim::{ContentKey, EntityId, Fixed};
+    let dir = temp_dir("kept");
+    let data = armed();
+    let colours = TeamColours(vec![("rust".into(), Color::srgb(0.7, 0.25, 0.1)), ("sky".into(), Color::srgb(0.1, 0.5, 1.0))]);
+    let mut a = app(&dir, true);
+    let prepare = |a: &mut App| {
+        a.init_resource::<TacticalView>().init_resource::<PlayerPause>().init_resource::<ScriptView>().init_resource::<StationCopies>();
+        // The tactical camera is off without a camera to move.
+        a.world_mut().spawn((Camera3d::default(), Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }));
+        settle(a, 4);
+    };
+    prepare(&mut a);
+    a.world_mut().write_message(StartGame(setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal, Some(colours.clone()), Default::default(), None));
+    for _ in 0..200 {
+        a.update();
+        if state(&a) == AppState::InGame {
+            break;
+        }
+    }
+    run(&mut a, 5);
+    let link = a.world().resource::<SimLink>();
+    let mine: Vec<EntityId> = link.real_curr().units.iter().filter(|u| u.owner == link.player()).map(|u| u.id).take(2).collect();
+    let copy = CopyRecord {
+        id: EntityId(77),
+        spot: Spot { pos: (Fixed::from_int(-900), Fixed::from_int(40)), owner: PlayerId(1), edge: Fixed::ZERO, def: ContentKey(0), progress: None },
+        translation: Vec3::new(-900.0, 0.0, -40.0),
+        rotation: Quat::from_rotation_y(0.5),
+        hull: 0.5,
+        systems: 2,
+        crew: Default::default(),
+    };
+    let set = |a: &mut App| {
+        let world = a.world_mut();
+        world.resource_mut::<ControlGroups>().groups[9] = mine.clone();
+        world.resource_mut::<ControlGroups>().groups[0] = vec![mine[0]];
+        let framing = TacticalFraming { yaw: 1.25, pitch: 0.4, zoom: 12.0 };
+        world.resource_mut::<TacticalView>().shot = Some(TacticalShot { focus: Vec3::new(5.0, 1.0, -2.0), subject: Some(mine[1]), framing });
+        world.resource_mut::<PlayerPause>().0 = true;
+        *world.resource_mut::<ScriptView>() = ScriptView { cull: Some(1800.0), far: Some(4000.0) };
+        world.resource_mut::<StationCopies>().import = Some(vec![copy]);
+    };
+    let save = |a: &mut App| {
+        a.world_mut().write_message(SaveMatch { description: String::new(), overwrite: None });
+        a.update();
+        let saved = drain::<SaveOutcome>(a);
+        let [SaveOutcome::Saved { path, .. }] = saved.as_slice() else { panic!("not saved: {saved:?}") };
+        path.clone()
+    };
+    set(&mut a);
+    let path = save(&mut a);
+    let record = |path: &std::path::Path| {
+        let map = setup(&data, [Control::Human, Control::Idle]).map;
+        let source = MapSource { hash: file_hash(format!("authored map bzn/{}.bzn", map.name).as_bytes()), map };
+        let file = container::load(&container::store::read_file(path).unwrap(), data.content.clone(), Some(source)).unwrap();
+        ClientRecord::decode(file.client.version, &file.client.data).unwrap()
+    };
+    let (kept, notes) = record(&path);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(kept.copies, [copy]);
+
+    let mut b = app(&dir, true);
+    prepare(&mut b);
+    b.world_mut().write_message(LoadMatch { path });
+    let mut loaded = Vec::new();
+    for _ in 0..300 {
+        b.update();
+        loaded.extend(drain::<LoadOutcome>(&mut b));
+        if !loaded.is_empty() {
+            break;
+        }
+    }
+    assert!(matches!(loaded.as_slice(), [LoadOutcome::Loaded { left_out, .. }] if left_out.is_empty()), "{loaded:?}");
+    let world = b.world();
+    let groups = &world.resource::<ControlGroups>().groups;
+    assert_eq!((&groups[0][..], &groups[9][..]), (&mine[..1], &mine[..]));
+    let shot = world.resource::<TacticalView>().shot.as_ref().expect("the tactical camera has the view");
+    assert_eq!((shot.subject, shot.framing.yaw, shot.framing.pitch, shot.framing.zoom), (Some(mine[1]), 1.25, 0.4, 12.0));
+    assert!(world.resource::<PlayerPause>().0);
+    assert_eq!(*world.resource::<ScriptView>(), ScriptView { cull: Some(1800.0), far: Some(4000.0) });
+    assert_eq!(world.resource::<StationCopies>().import.as_deref(), Some(&[copy][..]));
+    assert_eq!(*world.resource::<TeamColours>(), colours);
+    for _ in 0..50 {
+        if state(&b) == AppState::InGame {
+            break;
+        }
+        b.update();
+    }
+    assert!(b.world().resource::<PlayerPause>().0, "still paused in the match");
+    let again = save(&mut b);
+    assert_eq!(record(&again).0.colours, kept.colours);
+    assert_eq!(record(&again).0.groups, kept.groups);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What would make the start itself fail is found while the running match still stands: the map is not in the browser.
+#[test]
+fn a_load_that_could_not_start_leaves_the_running_match_alone() {
+    let dir = temp_dir("nostart");
+    let data = armed();
+    let (path, _) = a_save_on_disk(&dir, &data, crate::frontend::screens::SetupFog::Both);
+    let mut a = app(&dir, true);
+    start(&mut a, setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal);
+    run(&mut a, 3);
+    a.insert_resource(crate::map::MapBrowser { maps: vec!["another".into()], index: 0, dirty: false, mount_summary: String::new(), info: String::new() });
+    a.world_mut().write_message(LoadMatch { path });
+    let mut out = Vec::new();
+    for _ in 0..80 {
+        a.update();
+        out.extend(drain::<LoadOutcome>(&mut a));
+    }
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains("not in the mount")), "{out:?}");
+    assert_eq!(state(&a), AppState::InGame);
+    assert_eq!(a.world().resource::<SimLink>().real_curr().tick, 3, "the same game");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two files of one map name: the match is built from the first kind, so a save of the other is refused by its file.
+#[test]
+fn a_save_is_held_to_the_file_its_match_would_be_built_from() {
+    let dir = temp_dir("twofiles");
+    std::fs::create_dir_all(dir.join("bzn")).unwrap();
+    let good = sta_bzn::write::write(&sta_bzn::Map::default()).unwrap();
+    std::fs::write(dir.join("bzn/field.sol"), &good).unwrap();
+    let mount = |dir: &std::path::Path| {
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("test".into(), dir.to_path_buf()).unwrap();
+        vfs
+    };
+    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.sol", &good), Ok(()));
+    let why = built_from(&mount(&dir), "field", "bzn/field.sol", b"no map").unwrap_err();
+    assert!(why.contains("could not be read"), "{why}");
+    std::fs::write(dir.join("bzn/field.bzn"), &good).unwrap();
+    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.bzn", &good), Ok(()));
+    let why = built_from(&mount(&dir), "field", "bzn/field.sol", &good).unwrap_err();
+    assert!(why.contains("bzn/field.sol") && why.contains("bzn/field.bzn"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A load whose start fails does not wait for the next match: the pending load is dropped with a refusal,
 /// and an ordinary start gives an ordinary match.
 #[test]
@@ -883,14 +1026,16 @@ fn a_load_whose_start_fails_is_dropped_and_cannot_take_a_later_match() {
 
     let mut a = app(&dir, true);
     settle(&mut a, 4);
-    // The start the load writes is refused by the flow (a one-seat roster): it never becomes a match.
-    let mut broken = armed();
-    broken.maps.retain(|m| m.def.name == sta_content::fake::two_bases().name);
-    let mut lone = broken.maps[0].def.as_ref().clone();
-    lone.starts.truncate(1);
-    broken.maps[0] = crate::frontend::screens::MapEntry::new(lone);
-    a.insert_resource(broken);
     a.world_mut().write_message(LoadMatch { path: path.clone() });
+    // The match the load started goes before it is built.
+    for _ in 0..20 {
+        a.update();
+        if a.world().contains_resource::<ActiveMatch>() {
+            break;
+        }
+    }
+    assert!(a.world().contains_resource::<PendingLoad>());
+    a.world_mut().remove_resource::<ActiveMatch>().expect("the load started a match");
     let mut out = Vec::new();
     for _ in 0..80 {
         a.update();
@@ -912,6 +1057,34 @@ fn a_load_whose_start_fails_is_dropped_and_cannot_take_a_later_match() {
     assert_eq!(a.world().resource::<SimLink>().real_curr().tick, 0, "not the saved game");
     assert!(drain::<LoadOutcome>(&mut a).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A load whose start never becomes a match is given up after a while, with a refusal.
+#[test]
+fn a_load_whose_start_never_becomes_a_match_is_given_up() {
+    let dir = temp_dir("patience");
+    let mut a = app(&dir, true);
+    settle(&mut a, 4);
+    // As `request_load` leaves it, but nobody took the start.
+    a.insert_resource(LoadPending);
+    a.insert_resource(PendingLoad {
+        path: dir.join("x.stasave"),
+        start: StartGame(setup(&armed(), [Control::Human, Control::Idle]), MatchSpeed::Normal, None, Default::default(), None),
+        stage: Stage::Started,
+        waiting: 0,
+        seen: false,
+        prepared: Mutex::new(None),
+        mission: None,
+    });
+    settle(&mut a, START_PATIENCE as usize / 2);
+    assert!(a.world().contains_resource::<PendingLoad>(), "still waiting");
+    let mut out = Vec::new();
+    for _ in 0..START_PATIENCE {
+        a.update();
+        out.extend(drain::<LoadOutcome>(&mut a));
+    }
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { .. }]), "{out:?}");
+    assert!(!a.world().contains_resource::<PendingLoad>() && !a.world().contains_resource::<LoadPending>());
 }
 
 /// The availability check reads no file and asks no controller each frame: the map file is read once

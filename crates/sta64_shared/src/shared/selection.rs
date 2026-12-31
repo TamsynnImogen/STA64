@@ -6,15 +6,18 @@ use bevy::prelude::*;
 use sta_sim::view::Relation;
 use sta_sim::{EntityId, PlayerId, Vec3 as SimVec3, WorldView};
 
+pub use crate::engine::actions::{GROUPS, group_digit};
+
 /// The current live map hover, when one is valid. Written by `input::hover`.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoveredUnit(pub Option<EntityId>);
 
-/// Control groups 1..=9 and the last recall, for the double tap. Written by `input::select`, by `sim_link` (a
+/// The control groups, in the order of the digit keys from 1 to 9 and 0 ([`group_digit`]), and the last recall, for
+/// the double tap. Written by `input::select`, by `sim_link` (a
 /// replaced or dying unit) and by `save` (a load).
 #[derive(Resource, Default, Debug)]
 pub struct ControlGroups {
-    pub groups: [Vec<EntityId>; 9],
+    pub groups: [Vec<EntityId>; GROUPS],
     pub last_tap: Option<(f64, usize)>,
 }
 
