@@ -799,8 +799,8 @@ impl Sim {
                 !db.profile().is_armada2()
                     || db.unit(u.def).is_some_and(|d| d.movement.control == sta_content::FlightControl::Hover)
             });
-            // The chant changes no turn rate in any game (`TurnModifier` has no effect, read from the
-            // executable, static).
+            // The chant changes no turn rate in any game (`TurnModifier` is no factor; read from the executables,
+            // static).
             if let Some(sta_content::A2Effect::DeathChant { speed, .. }) =
                 db.filter(|_| chant_speed).and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {

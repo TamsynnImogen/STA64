@@ -167,7 +167,7 @@ pub(crate) fn update_weld_sparks(
             let (a, b) = (to_local.transform_point3(a), to_local.transform_point3(b));
             cmds.spawn((
                 WeldSpark { root, a, b, born: now, speed: spec.speed, anim_speed: spec.anim_speed },
-                PoseSprite { sprite: spec.sprite.clone(), at: frame.transform_point(a), half: spec.half, anim: Some(0.0) },
+                PoseSprite { sprite: spec.sprite.clone(), at: frame.transform_point(a), half: spec.half, colour: Vec3::ONE, anim: Some(0.0) },
             ));
         }
     }

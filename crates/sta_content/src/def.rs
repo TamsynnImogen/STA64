@@ -2445,6 +2445,9 @@ pub struct ShotLook {
     /// `shieldGeometryName`, as written (every ordnance class, every profile); `None` when absent. It picks the
     /// shield-hit type the ordnance's hits draw (`render/fx/stock_shield_hits.rs`).
     pub shield_geometry: Option<String>,
+    /// A chant of this ordnance puts no glow on the craft it holds: `TurnModifier` at exactly
+    /// [`ShotLook::CHANT_GLOW_OFF`], in Roots only. The key does nothing else in any game.
+    pub chant_glow_off: bool,
 }
 
 /// A commando team after its hit (read from the executables, static; Armada I and the Armada II family alike): it
@@ -2555,6 +2558,8 @@ impl ShotLook {
     pub const DEFAULT_IMPACT_DURATION: f32 = 1.0;
     /// `rollRate` of a nanite ordnance when the key is absent (read from the executable, static).
     pub const DEFAULT_ROLL_RATE: f32 = 1.0;
+    /// The `TurnModifier` that keeps a chant's glow off its craft in Roots (read from the executable, static).
+    pub const CHANT_GLOW_OFF: f32 = 99.0;
 
     /// A nanite shot's roll `age` seconds into its flight, radians, with `updates_per_second` game updates a second
     /// (read from the executables, static). Each update adds `rollRate` times the update's time to a stored angle and

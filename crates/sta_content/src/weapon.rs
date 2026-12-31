@@ -513,6 +513,11 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
             o.num("rollRate").filter(|v| v.is_finite()).map_or(ShotLook::DEFAULT_ROLL_RATE, |v| v as f32)
         }),
         shield_geometry: o.text("shieldGeometryName"),
+        // Read from the executables, static: only the Roots engine compares the key before it lights the craft.
+        chant_glow_off: match profile {
+            crate::Profile::Fo4 => look_num(o, "TurnModifier") == Some(ShotLook::CHANT_GLOW_OFF),
+            crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Native => false,
+        },
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
@@ -2601,6 +2606,24 @@ mod look_tests {
         let weapon = weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
         let rule = weapon.a2_special.expect("special rule");
         (weapon, rule)
+    }
+
+    /// Only the Roots engine compares the key, and only with exactly 99 (read from the executables, static).
+    #[test]
+    fn a_turn_modifier_of_99_puts_out_the_chant_glow_in_roots_only() {
+        use crate::Profile;
+        let off = |profile, key: &str| {
+            let launcher = sta_odf::resolve("w", &mut |_| Some("classLabel = \"areamissile\"\nordName = \"o\"\n".to_owned())).unwrap();
+            let ordnance = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"deathchant\"\nspecialValue = 10\n{key}"))).unwrap();
+            weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.look.chant_glow_off
+        };
+        assert!(off(Profile::Fo4, "TurnModifier = 99.0\n") && off(Profile::Fo4, "turnModifier = 99\n"));
+        for key in ["", "TurnModifier = 1\n", "TurnModifier = 98.5\n", "TurnModifier = 100\n"] {
+            assert!(!off(Profile::Fo4, key), "{key}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+            assert!(!off(profile, "TurnModifier = 99\n"), "{profile:?}");
+        }
     }
 
     #[test]

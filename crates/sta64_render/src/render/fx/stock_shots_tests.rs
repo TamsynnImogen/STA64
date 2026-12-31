@@ -2412,7 +2412,7 @@ fn a_posed_sprite_on_its_own_clock_carries_its_own_frame() {
     let db = ContentBuilder::default().weapon(weapon("w_atlas", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("atlas") })).build().unwrap();
     let sprites = ShotSprites::build(&table, &db);
     let sprite = sprites.get("atlas").unwrap().clone();
-    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, anim };
+    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, colour: Vec3::ONE, anim };
     let poses = [pose(Some(0.0)), pose(Some(0.5)), pose(None)];
     let geo = lay_out(std::iter::empty(), std::iter::empty(), poses.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
     assert_eq!(geo["atlas"].uv[..4], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);

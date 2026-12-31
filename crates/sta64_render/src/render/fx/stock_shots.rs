@@ -200,6 +200,8 @@ impl ShotSprites {
             .chain(std::iter::once(super::repair_sparks::REPAIR_SPARK_SPRITE))
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
             .chain(db.rules().transport_sprites())
+            // The chant glow's: whatever sprite its node names.
+            .chain(table.sprite_node(super::stock_transport::CHANT_NODE).map(|n| n.sprite.as_str()))
             // The build sparks' (the class default and each object's own `weldingSpriteName`).
             .chain(std::iter::once(super::stock_weld_sparks::DEFAULT_SPRITE))
             .chain(db.units().filter_map(|u| u.raw.str("weldingSpriteName")));
@@ -1101,13 +1103,15 @@ struct Batch {
 }
 
 /// A stock sprite at a place another module moves every frame (the Armada I special ordnance of `a1.rs`): a
-/// screen-aligned square of half size `half`, white, batched with the shots of its sprite.
+/// screen-aligned square of half size `half`, batched with the shots of its sprite.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct PoseSprite {
     /// The sprite's name, lower case.
     pub sprite: String,
     pub at: Vec3,
     pub half: f32,
+    /// Linear RGB the texture is multiplied with.
+    pub colour: Vec3,
     /// Its own flipbook time in seconds (a build spark's); `None` shows the frame every shot of the sprite shares.
     pub anim: Option<f32>,
 }
@@ -1216,8 +1220,8 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
         let corners = billboard_corners(p.at, right, up, p.half);
         match p.anim {
-            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), Vec3::ONE),
-            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, Vec3::ONE),
+            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), p.colour),
+            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, p.colour),
         }
     }
     geo
