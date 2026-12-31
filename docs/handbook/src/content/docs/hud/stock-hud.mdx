@@ -377,6 +377,17 @@ first of them, and no game the other two. In Roots a player whose race sets
 biomatter. A craft with a captain's name keeps the name there, and the cargo
 text stands in the cargo bar if the bar is tall enough for it.
 
+### Planets
+
+In the Armada II family the same area, `infoSingleCaptainTextArea`, holds the
+population of a selected planet that can carry a colony, in
+`infoSingleCaptainTextColor` (else `infoTextColor`). A layout without the area
+gets the population on a line under the owner row. A planet's metal bar stands
+in `infoSinglePlanetMetalBarArea` with the colours `infoSinglePlanetMetalBarColor`
+and `infoSinglePlanetMetalBarDisableColor`; its picture is the one
+`infoSingleDilithiumBar` names, the same as a dilithium moon's bar. No game
+reads `infoSinglePlanetMetalBar`.
+
 ### Ammunition captions
 
 A stock ammunition row can use a game string key as its label. For
@@ -812,7 +823,8 @@ Some buttons draw a second picture, a border, over their face and under their
 label, at the button's size. The shared button ODF (the one every Armada II
 family command ODF includes; Armada I reads the same file) tints it: `colorBorderDisabled` while the button is disabled, else
 `colorBorderMouseOver` while the cursor is over it (pressed too), else
-`colorBorderNormal`. A border name the sprite tables do not define draws
+`colorBorderNormal`. The colour multiplies the picture's stored colour values,
+as the face colours do, so half grey halves each value. A border name the sprite tables do not define draws
 nothing, so a mod adds borders by defining the picture.
 
 - **Armada II family**: each button of the button panel takes the picture its

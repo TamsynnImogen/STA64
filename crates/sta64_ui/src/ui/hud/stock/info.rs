@@ -2419,7 +2419,6 @@ mod tests {
     /// under the owner row.
     #[test]
     fn a_planets_population_takes_the_captains_area_when_the_sheet_has_it() {
-        use sta_content::gui_cfg::{GuiLayout, Rect};
         let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
         cfg.rects.insert("infoSinglePlanetTeamTextArea".into(), Rect { x: 10, y: 40, w: 300, h: 20 });
         let origin = Vec2::new(5.0, 7.0);
