@@ -128,18 +128,14 @@ pub(crate) fn follow_shares(mut commands: Commands, link: Res<SimLink>, content:
 }
 
 /// Darken the glow shell of each moon with its share (rule: read from the executable, static). A moon out of sight has
-/// the tags of its still copy (`fog_objects::tag_ghost_meshes`), which are left alone.
-#[allow(clippy::type_complexity)]
+/// the tags of its still copy (`fog_objects::tag_ghost_meshes`), which are left alone. Every frame, over the few moon
+/// parts: the still copy's end takes the tags off again, and the shell gets its own back in the next frame.
 pub(crate) fn darken_shells(
     mut commands: Commands,
-    changed: Query<(), Or<(Changed<ResourceShare>, Added<MoonPart>)>>,
     shares: Query<&ResourceShare, Without<GhostLight>>,
     parents: Query<&ChildOf>,
     parts: Query<(Entity, &MoonPart, Option<&MeshTag>)>,
 ) {
-    if changed.is_empty() {
-        return;
-    }
     for (e, part, tag) in &parts {
         if part.kind != MoonKind::Shell {
             continue;
@@ -246,6 +242,12 @@ mod tests {
                 assert_eq!((scale(i), glow(i)), (Vec3::ONE, None), "{profile:?}: object {}", i + 1);
             }
             assert!(drawn.iter().all(|d| app.world().get::<MeshTag>(d.2).is_none()), "{profile:?}: the rock keeps its light");
+            // In sight again after a still copy, whose end took every tag off: the shell is dark again, the share unchanged.
+            app.world_mut().entity_mut(drawn[0].1).remove::<MeshTag>();
+            app.update();
+            app.update();
+            let back = app.world().get::<MeshTag>(drawn[0].1).map(|t| f32::from_bits(t.value));
+            assert_eq!(back.is_some_and(|g| (g - 0.5f32.powf(2.2)).abs() < 1e-6), shown, "{profile:?}: the tag comes back");
         }
     }
 
