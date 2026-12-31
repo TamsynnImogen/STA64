@@ -12,4 +12,4 @@ and make the building when the construction ship has finished it. STA64's own pr
 | boarding it, or attacking it with `weaponIndexForShips` | A2, FO, Native | taken | refused | only a craft can be a target |
 | last-unit elimination | A2, FO, Native | a station under construction kept its player in the match | it does not count | the count goes over craft |
 | construction ship lost | all | the station went on building by itself and was finished | the site disappears without an explosion; nothing is refunded | the construction ship deletes its placeholder when it goes |
-| siege fleet of a mission | A2, FO | a station under construction in the rally square counted as a defence | passed over until it is finished | it takes no attack order |
+| siege fleets of missions and computer players, other attacks and all-out attacks of a computer player | all | a station under construction was picked as a target | passed over until it is finished | it takes no attack order |

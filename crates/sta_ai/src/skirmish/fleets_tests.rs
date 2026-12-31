@@ -375,6 +375,30 @@ fn a_siege_fleet_rallies_out_takes_out_the_nearest_stations_and_spots_what_it_ca
     assert!(orders.iter().any(|o| matches!(o, Order::Attack { units, target } if units == &vec![EntityId(1)] && *target == EntityId(7))), "{orders:?}");
 }
 
+/// An enemy station under construction is no defence: with nothing else in the square the fleet has none to take out.
+#[test]
+fn a_siege_fleet_lists_no_station_under_construction() {
+    let db = content(Profile::Sta2Classic);
+    let listed = |site: Option<u32>| {
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1, 2], at(2000, 0));
+        let mut units = vec![(1, ME, "fx_cruiser", at(-2000, 0)), (2, ME, "fx_frigate", at(-2000, 100)),
+            (7, FOE, "fx_station", at(1000, 200)), (8, FOE, "fx_station", at(900, 0))];
+        fleet_step(&mut ai, &db, 0, &units, &[]);
+        for u in units.iter_mut().filter(|u| u.1 == ME) {
+            u.3 = Vec3 { x: at(2000 - SIEGE_RALLY_DISTANCE, 0).x, ..u.3 };
+        }
+        let mut v = view(&db, AI_STEP_TICKS, &units);
+        for u in v.units.iter_mut().filter(|u| Some(u.id.0) == site) {
+            u.progress = Some(Fixed::ONE / n(2));
+        }
+        ai.run_fleets(&v, &mut Vec::new());
+        ai.fleets().unwrap().fleets()[0].listed.clone()
+    };
+    assert_eq!(listed(None), [EntityId(8), EntityId(7)]);
+    assert_eq!(listed(Some(8)), [EntityId(7)]);
+}
+
 /// A spotter that has a cloaking device cloaks and goes to green alert before it sets off; one without just goes.
 #[test]
 fn a_siege_fleets_spotter_cloaks_when_it_can() {

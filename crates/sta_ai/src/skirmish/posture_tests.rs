@@ -331,6 +331,24 @@ fn an_all_out_attack_also_takes_the_enemy_stations_seen_before() {
     }
 }
 
+/// With only a station under construction in sight, an all-out attack goes for the main base: the site takes no attack
+/// order.
+#[test]
+fn an_all_out_attack_passes_over_a_station_under_construction() {
+    let db = content(Profile::Sta2Classic);
+    for built in [true, false] {
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, posture_secs(1801), &armies(500, 500), false);
+        v.visibility[0].1.push(EntityId(12));
+        v.units.iter_mut().find(|u| u.id == EntityId(12)).unwrap().progress = (!built).then_some(Fixed::ONE / n(2));
+        let mut out = Vec::new();
+        ai.posture_step(&v, &mut out);
+        let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
+        assert_eq!(attackers(&orders), [EntityId(2), EntityId(3)]);
+        assert!(orders.iter().all(|o| matches!(o, Order::Attack { .. }) == built), "{built}: {orders:?}");
+    }
+}
+
 /// Stock Armada II and Fleet Operations blow up the craft that cannot join an all-out attack, armed or not; Roots
 /// leaves them alone. Dead weapons keep none back.
 #[test]
