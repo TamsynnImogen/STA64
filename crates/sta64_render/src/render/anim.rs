@@ -10,7 +10,9 @@
 //! Fleet Operations and every mod: a channel whose last key is far from its first
 //! (against its own key-to-key step) is an *event* track; the rest are *ambient*.
 //!
-//! Ambient tracks keep looping in [`model_scene::animate`]. An event track rests on
+//! Ambient tracks keep looping in [`model_scene::animate`] on a model without a sim unit and in STA64's own profile.
+//! On a unit of an original game they rest on their first key unless the unit's `animation` key or one of the
+//! events below plays them (`rules::idle_tracks_rest`). An event track rests on
 //! its first key (shut) and plays once forward and back (open, then close) on the sim
 //! clock when its model's unit does what the unit's own data says it can do (RND-21):
 //!
@@ -88,10 +90,10 @@ pub enum Trigger {
     None,
 }
 
-/// The ODF `animation` key (`GameObjectClass`, read from the executable, static): 0 or
+/// The ODF `animation` key (`GameObjectClass`, read from the executables, static, Armada I and II): 0 or
 /// absent and 3 are off (the model rests on its first key; only events animate it), 1
 /// plays every track forward once when the object is made and holds the last key, 2 loops
-/// every track. Other values do nothing.
+/// every track. Any other value leaves the model as it was made, which is looping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AnimMode {
     #[default]
@@ -103,9 +105,9 @@ pub enum AnimMode {
 impl AnimMode {
     pub fn of(def: &sta_content::UnitDef) -> AnimMode {
         match def.raw.i64("animation") {
+            None | Some(0) | Some(3) => AnimMode::Off,
             Some(1) => AnimMode::Once,
-            Some(2) => AnimMode::Loop,
-            _ => AnimMode::Off,
+            Some(_) => AnimMode::Loop,
         }
     }
 }
@@ -445,6 +447,8 @@ pub enum AmbientGate {
     Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64> },
     /// A shipyard's `buildAnimation`: the whole model follows its building.
     Yard(YardPlayback),
+    /// Rests on its first key: nothing in the unit's content plays it (`rules::idle_tracks_rest`).
+    Rest,
 }
 
 /// A shipyard's `buildAnimation` playback (see the module notes): which end the model goes to, from what the view says
@@ -552,12 +556,13 @@ pub struct GateChecked;
 /// What the unit's `animation` key and class make of its ambient tracks (the engine animates every
 /// track of the model alike; this is the part that differs from looping all the time):
 /// a drop-off whose key is off rests until docked, any unit with key 1 plays once. Key 2
-/// keeps looping; the same for units with key off that are not drop-offs (the engine rests
-/// them too, not applied here).
-pub fn ambient_gate(mode: AnimMode, transfer: bool) -> Option<AmbientGate> {
+/// keeps looping. Any other unit with the key off rests where `rests` says so (`rules::idle_tracks_rest`) and
+/// loops otherwise.
+pub fn ambient_gate(mode: AnimMode, transfer: bool, rests: bool) -> Option<AmbientGate> {
     match (mode, transfer) {
         (AnimMode::Once, _) => Some(AmbientGate::Once(None)),
         (AnimMode::Off, true) => Some(AmbientGate::Docked(None)),
+        (AnimMode::Off, false) if rests => Some(AmbientGate::Rest),
         _ => None,
     }
 }
@@ -588,7 +593,7 @@ pub fn assign_gates(
             ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
             ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
-        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer, rules::idle_tracks_rest(c.0.profile(), &def.class.0)) {
             ec.insert(g);
         }
     }
@@ -633,6 +638,7 @@ pub fn play_gated(
                 let pose = yard.pose(track, now, unit_building(&link, id), unit_launching(&link, id));
                 (AmbientGate::Yard(yard), pose)
             }
+            AmbientGate::Rest => (AmbientGate::Rest, track.pose_at(0.0)),
         };
         if *gate != next {
             *gate = next;
@@ -1120,6 +1126,8 @@ mod tests {
         assert_eq!(mode("animation = 3"), AnimMode::Off);
         assert_eq!(mode("animation = 1"), AnimMode::Once);
         assert_eq!(mode("animation = 2"), AnimMode::Loop);
+        assert_eq!(mode("animation = 4"), AnimMode::Loop, "a value the engine does not know leaves the model looping");
+        assert_eq!(mode("animation = -1"), AnimMode::Loop);
     }
 
     /// Sweep M3: `buildAnimation` is a shipyard's, read as a number; off by default.
@@ -1135,10 +1143,14 @@ mod tests {
 
     #[test]
     fn ambient_tracks_are_gated_only_where_the_engine_rests_them() {
-        assert_eq!(ambient_gate(AnimMode::Off, true), Some(AmbientGate::Docked(None)));
-        assert_eq!(ambient_gate(AnimMode::Once, false), Some(AmbientGate::Once(None)));
-        assert_eq!(ambient_gate(AnimMode::Loop, true), None);
-        assert_eq!(ambient_gate(AnimMode::Off, false), None);
+        for rests in [false, true] {
+            assert_eq!(ambient_gate(AnimMode::Off, true, rests), Some(AmbientGate::Docked(None)));
+            assert_eq!(ambient_gate(AnimMode::Once, false, rests), Some(AmbientGate::Once(None)));
+            assert_eq!(ambient_gate(AnimMode::Loop, true, rests), None);
+            assert_eq!(ambient_gate(AnimMode::Loop, false, rests), None);
+        }
+        assert_eq!(ambient_gate(AnimMode::Off, false, false), None);
+        assert_eq!(ambient_gate(AnimMode::Off, false, true), Some(AmbientGate::Rest));
     }
 
     /// A weapon's shots animate its owner only if its ODF says `animateOwner`; a weapon with no
