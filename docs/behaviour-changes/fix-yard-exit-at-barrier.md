@@ -1,4 +1,4 @@
-# PR #0: Ships leave a yard that stands beside a map barrier
+# PR #2979: Ships leave a yard that stands beside a map barrier
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
