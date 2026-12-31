@@ -35,17 +35,22 @@
 //! - A [`SimEvent::SalvageTowStarted`] on one of the local player's derelicts plays the computer's
 //!   scavenger line ([`SALVAGE_TOW`]).
 //! - A [`SimEvent::Hit`] by a weapon whose ordnance names a `shotInfo` event triggers that event at the unit hit
-//!   (#2020): heard when the unit is the local player's, or the event is `Global`.
+//!   (#2020), in that unit's race: heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
-//!   heard by the speaker's owner only.
+//!   heard by the speaker's owner only, in the speaker's race.
+//! - A sleeper agent, saboteur, hook cannon or repair weapon that fires (Fleet Operations hooks) has the local player's
+//!   craft say the weapon's `eventFire` ([`hook_fire_line`]).
+//! - Every computer line said at a unit is heard by that unit's owner, and by everybody when the events table marks it
+//!   `Global` (read from the executable, static); a captain's line is its owner's alone.
+//! - An [`OrderRefused`] transport says the computer's cannot-do line ([`UNABLE_TO_TRANSPORT`]), Armada II family.
 //! - A [`SimEvent::PauseLanded`] plays the computer's warning of it ([`super::pause_warning`]), with the event's text
 //!   and its mark on the minimap.
 //! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
-//!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family, for the local
-//!   player's own units only.
-//! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
-//!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
-//!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
+//!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family. The head of a build
+//!   queue that waits for its price says the same line for as long as it waits ([`waiting_shortfalls`]).
+//! - A [`SimEvent::Hit`] on a player's unit plays [`VoiceNames::planet_attack`] for a planet,
+//!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`] for a ship, and in the Armada II
+//!   family the last of them for the shooter too ([`attack_alerts`]), as often as their `TriggerInterval` allows.
 //!
 //! While a script's cineractive is on ([`crate::shared::run::CineractiveState`]) all of
 //! these are dropped, not queued; scripted voice lines are unaffected.
@@ -67,18 +72,19 @@ use sta_sim::{EntityId, PlayerId};
 use super::{Resolver, pause_warning, play_sounds};
 use crate::app::GameSet;
 use crate::shared::local_player::LocalPlayer;
-use crate::sim_link::{Bus, ContentRes, OrderIssued, OrderKind, PlaySound, Selection, SelectionChanged, SimLink, SimMsg, StopSounds};
+use crate::sim_link::{Bus, ContentRes, OrderIssued, OrderKind, OrderRefused, PlaySound, Selection, SelectionChanged, SimLink, SimMsg, StopSounds};
 
 /// Event names for alerts, which no ODF carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceNames {
     pub base_under_attack: String,
     pub fleet_engaged: String,
+    pub planet_attack: String,
 }
 
 impl Default for VoiceNames {
     fn default() -> Self {
-        Self { base_under_attack: "BaseUnderAttack".into(), fleet_engaged: "EnemyEngaged".into() }
+        Self { base_under_attack: "BaseUnderAttack".into(), fleet_engaged: "EnemyEngaged".into(), planet_attack: "PlanetAttack".into() }
     }
 }
 
@@ -100,6 +106,9 @@ const STATION_DECOMMISSION: &str = "StationDecommission";
 // executable, static).
 const INVALID_ACTION: &str = "InvalidAction";
 const STATION_RECREWING: &str = "StationRecrewing";
+// The computer's line for a transport the clicked object refuses (a lookup name into the install's events table; read
+// from the executable, static).
+const UNABLE_TO_TRANSPORT: &str = "UnableToTransport";
 // The computer's nebula lines (a lookup name into the install's events table; read from the
 // executable, static): said on entering a dangerous nebula, and on low crew or shields in one.
 const ENTERING_DANGEROUS_NEBULA: &str = "EnteringDangerousNebula";
@@ -118,6 +127,10 @@ const RESEARCH_BEGIN: &str = "ResearchBegin";
 const RESEARCH_COMPLETE: &str = "ResearchComplete";
 const SHIP_UPGRADE_BEGIN: &str = "ShipUpgradeBegin";
 const SHIP_UPGRADE_COMPLETE: &str = "ShipUpgradeComplete";
+// Armada I's starbase upgrades have lines of their own (lookup names into the install's events table; read from the
+// executable, static).
+const UPGRADE_CONSTRUCTION_BEGIN: &str = "UpgradeConstructionBegin";
+const UPGRADE_CONSTRUCTION_COMPLETE: &str = "UpgradeConstructionComplete";
 // The cancel lines (lookup names into the install's events table; read from the executable and the Fleet Operations
 // hooks, static).
 const CONSTRUCTION_CANCELLED: &str = "ConstructionCancelled";
@@ -184,13 +197,45 @@ pub fn construction_line(profile: Profile, producer: &str, item: &UnitDef, phase
     })
 }
 
-/// The advisor lines a cancelled running build says, in order (Armada II family; read from the executable and the
-/// Fleet Operations hooks, static). Every producer says the construction-cancelled line; a research station says its
+/// Every advisor line a build's start or end says, in order. The Armada II family: [`construction_line`]. Armada I (read
+/// from the executable, static): the ship lines for a shipyard and a starbase, the facility lines for a construction
+/// rig, the research lines for a research station, no line for any other producer; a starbase's upgrade says the
+/// upgrade's begin line and then the ship's, and the upgrade's complete line alone. Native: none here, it keeps the sound of
+/// `super::sfx`.
+pub fn build_lines(profile: Profile, producer: &str, item: &UnitDef, phase: BuildPhase) -> Vec<&'static str> {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => construction_line(profile, producer, item, phase).into_iter().collect(),
+        Profile::Sta1Classic => {
+            let upgrade = item.class.0 == "pod" || item.a1_officer_upgrade_gain.is_some();
+            match (producer, phase) {
+                ("starbase", BuildPhase::Begin) if upgrade => vec![UPGRADE_CONSTRUCTION_BEGIN, SHIP_CONSTRUCTION_BEGIN],
+                ("starbase", BuildPhase::Complete) if upgrade => vec![UPGRADE_CONSTRUCTION_COMPLETE],
+                ("shipyard" | "starbase", BuildPhase::Begin) => vec![SHIP_CONSTRUCTION_BEGIN],
+                ("shipyard" | "starbase", BuildPhase::Complete) => vec![SHIP_CONSTRUCTION_COMPLETE],
+                ("constructionrig", BuildPhase::Begin) => vec![FACILITY_CONSTRUCTION_BEGIN],
+                ("constructionrig", BuildPhase::Complete) => vec![FACILITY_CONSTRUCTION_COMPLETE],
+                ("research", BuildPhase::Begin) => vec![RESEARCH_BEGIN],
+                ("research", BuildPhase::Complete) => vec![RESEARCH_COMPLETE],
+                _ => Vec::new(),
+            }
+        }
+        Profile::Native => Vec::new(),
+    }
+}
+
+/// The advisor lines a cancelled running build says, in order (read from the executables and the
+/// Fleet Operations hooks, static). Armada I: the construction-cancelled line, whatever was cancelled. Armada II family:
+/// every producer says that line; a research station says its
 /// own line first (the research line, or the upgrade line for a pod with `isShipUpgrade`), an evolver the upgrade line
 /// first, so those say two. Under the hooks the cancelled item's `constructionVoice` picks the producer's line and
 /// the research station's line (1 and 2 the construction line, 3 research, 4 upgrade, 5 none, other values the
 /// line the producer would say); the evolver's own line is not rerouted.
 pub fn cancel_lines(profile: Profile, producer: &str, item: &UnitDef) -> Vec<&'static str> {
+    match profile {
+        Profile::Sta1Classic => return vec![CONSTRUCTION_CANCELLED],
+        Profile::Native => return Vec::new(),
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {}
+    }
     let routed = |stock: &'static str| -> Option<&'static str> {
         match item.sounds.construction_voice.filter(|_| profile.has_fo_hook()) {
             Some(1 | 2) => Some(CONSTRUCTION_CANCELLED),
@@ -460,17 +505,16 @@ pub struct SpecialVoice {
     pub speak: bool,
     /// `attackSpeech`: on, the order says the attack line, else the acknowledge line.
     pub attack: bool,
-    /// The order's activate flag is clear (a press of a lit button, which switches a running toggle weapon off):
+    /// The order's activate flag is clear (a press of a lit button without Shift, which switches a running toggle weapon off):
     /// it says the acknowledge line whatever `attackSpeech` says ([`special_voice`]).
     pub deactivate: bool,
 }
 
 /// The voice keys of `id`'s special in `slot` for a special-weapon order given to `units`, `None` when the slot has
-/// none. The order's activate flag is clear when it names no target and the special's button is lit or partly lit,
-/// that is when any of the ordered units has it on (a toggle, a running beam or projection, an aura or boost, a
-/// switched resource weapon, a weapon that starts toggled on); a target click and a press of an unlit button set it
-/// (read from the executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: Shift with a lit
-/// button sets it in the original; STA64's special button has no Shift variant. INTERIM: in a mixed selection each
+/// none. The order's activate flag is clear when it names no target, Shift is up (`activate` covers both) and the
+/// special's button is lit or partly lit, that is when any of the ordered units has it on (a toggle, a running beam or projection, an aura or boost, a
+/// switched resource weapon, a weapon that starts toggled on); a target click, a press with Shift and a press of an unlit
+/// button set it (read from the executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: in a mixed selection each
 /// unit's own special in `slot` counts; how the original lights one button over classes whose slots differ was not
 /// compared.
 pub fn special_voice(
@@ -479,7 +523,7 @@ pub fn special_voice(
     units: &[EntityId],
     id: EntityId,
     slot: u8,
-    targeted: bool,
+    activate: bool,
 ) -> Option<SpecialVoice> {
     let weapon_of = |unit: EntityId| {
         view.unit(unit)
@@ -492,7 +536,7 @@ pub fn special_voice(
         view.unit(unit).is_some_and(|u| u.owner == view.unit(id).map_or(u.owner, |me| me.owner))
             && (sta_sim::specials::a1_special_active(view, unit, slot) || weapon_of(unit).is_some_and(|w| w.starts_toggled_on))
     };
-    let lit = !targeted && units.iter().any(|&unit| on(unit));
+    let lit = !activate && units.iter().any(|&unit| on(unit));
     Some(SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech, deactivate: lit })
 }
 
@@ -654,36 +698,79 @@ struct VoiceState {
     situations: HashMap<EntityId, Assessment>,
 }
 
-/// Whether a waiting build of `item` says its team race's `insufficientOfficersEvent` (Armada II family; read from the
-/// executable and the Fleet Operations hooks, static): the build start tests the dilithium first (a shortfall there
-/// is the dilithium line, which STA64 does not say yet; the cost is the one the player pays), then a positive
-/// `officerCost` against the team's free officers. A view limit of 0 is a seat without an officer limit.
-pub fn officer_shortage(db: &sta_content::ContentDb, view: &sta_sim::WorldView, me: PlayerId, item: sta_core::ContentKey) -> bool {
-    use sta_content::resources::DILITHIUM;
-    let (Some(def), Some(player)) = (db.unit(item), view.player(me)) else { return false };
-    let cost = def.build.officers;
-    let [census, limit] = player.officers;
-    let dilithium = view.build_cost(me, &def.build.cost).get(DILITHIUM).copied().unwrap_or_default();
-    db.profile().is_armada2()
-        && cost > sta_sim::Fixed::ZERO
-        && limit > sta_sim::Fixed::ZERO
-        && player.resources.get(DILITHIUM).is_some_and(|&have| have >= dilithium)
-        && sta_sim::Fixed::from_bits(census.to_bits().saturating_add(cost.to_bits())) > limit
-}
-
-/// Whether one of `me`'s producers holds a queued build head that waits for officers ([`officer_shortage`]): not
-/// started, not paid on queue.
-pub fn head_waits_for_officers(
+/// What the queued build heads of `me`'s producers wait for (Armada II family), each lack once in the order of the
+/// producers: a head that is neither started nor paid on queue tries its start again on every tick, and a try that
+/// fails says the line of its first lack ([`sta_sim::production::afford::build_shortfall`]: dilithium, officers, crew, latinum,
+/// metal, biomatter), which the event's `TriggerInterval` spaces (read from the executable and the Fleet Operations
+/// hooks, static). Armada I: its start test was not read; Native is silent.
+pub fn waiting_shortfalls(
     db: &sta_content::ContentDb,
     view: &sta_sim::WorldView,
     production: &[sta_sim::production::view::ProductionView],
     me: PlayerId,
-) -> bool {
-    production
-        .iter()
-        .filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me))
-        .filter_map(|p| p.jobs.first())
-        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, view, me, job.def))
+) -> Vec<Shortfall> {
+    let mut lacks = Vec::new();
+    if !super::rules::computer_names_refusals(db.profile()) {
+        return lacks;
+    }
+    for p in production.iter().filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me)) {
+        if let Some(job) = p.jobs.first().filter(|job| job.queue_id.is_some() && !job.started && !job.paid)
+            && let Some(lack) = sta_sim::production::afford::build_shortfall(db, view, me, job.def)
+            && !lacks.contains(&lack)
+        {
+            lacks.push(lack);
+        }
+    }
+    lacks
+}
+
+/// Which hits are announced as an attack, and to whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AttackAlerts {
+    /// Whose hits the target's owner is told of.
+    by: Attackers,
+    /// The shooter's owner is told of every hit its ordnance lands.
+    shooter_told: bool,
+    /// A hit by a beneficial weapon tells nobody.
+    beneficial_silent: bool,
+    /// A planet has a line of its own; else it says the ship's.
+    planet_line: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attackers {
+    /// Anybody, the player's own ships included.
+    Anybody,
+    Enemies,
+    /// Every other player.
+    Others,
+}
+
+fn attack_alerts(profile: Profile) -> AttackAlerts {
+    match profile {
+        // Read from the executable, static: a hit is announced at its target and, by the ordnance, at its shooter;
+        // neither asks for the relation of the two.
+        Profile::Sta2Classic => AttackAlerts { by: Attackers::Anybody, shooter_told: true, beneficial_silent: false, planet_line: true },
+        // The hooks add the test for a beneficial weapon to both (read from the hooks, static).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => AttackAlerts { by: Attackers::Anybody, shooter_told: true, beneficial_silent: true, planet_line: true },
+        // The target's side tests for an enemy (read from the executable, static); a shooter's line and one for planets
+        // were not looked for.
+        Profile::Sta1Classic => AttackAlerts { by: Attackers::Enemies, shooter_told: false, beneficial_silent: false, planet_line: false },
+        // Ours.
+        Profile::Native => AttackAlerts { by: Attackers::Others, shooter_told: false, beneficial_silent: false, planet_line: false },
+    }
+}
+
+/// The captain's line of a Fleet Operations hook weapon that fires: the `eventFire` of a sleeper agent, a saboteur, a
+/// repair weapon (once per activation, its costs paid) and the hooks' own cannon (once per cycle that finds a target;
+/// read from the hooks, static). `None` for every other weapon and in the other games.
+pub fn hook_fire_line(profile: Profile, w: &sta_content::WeaponDef) -> Option<&str> {
+    use sta_content::def::FleetSpecialKind as Kind;
+    let special = matches!(
+        w.a2_special.as_ref().map(|s| &s.effect),
+        Some(sta_content::A2Effect::FleetOps(ability)) if matches!(ability.kind, Kind::Sleeper { .. } | Kind::Sabotage { .. } | Kind::Repair)
+    );
+    w.sounds.event_fire.as_deref().filter(|_| super::rules::hook_weapons_speak(profile) && (special || w.launcher_in(&["cannonimp"])))
 }
 
 /// Adds the select / order / alert voices and the race hook.
@@ -697,6 +784,7 @@ impl Plugin for VoicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SimMsg>()
             .add_message::<OrderIssued>()
+            .add_message::<OrderRefused>()
             .add_message::<SelectionChanged>()
             .add_message::<PlaySound>()
             .add_message::<StopSounds>()
@@ -793,7 +881,7 @@ fn run_voices(
     cfg: Res<VoiceConfig>,
     (selection, resolver): (Res<Selection>, Res<Resolver>),
     mut selected: MessageReader<SelectionChanged>,
-    mut orders: MessageReader<OrderIssued>,
+    (mut orders, mut refused): (MessageReader<OrderIssued>, MessageReader<OrderRefused>),
     mut sim: MessageReader<SimMsg>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::shared::movies::MoviesPlaying>>),
@@ -804,7 +892,7 @@ fn run_voices(
 ) {
     let cutscene = crate::shared::run::cutscene_running(cine);
     // A line of ours still playing when the cutscene starts is cut. Only `Bus::Voice`'s static
-    // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::Ui` and a movie's
+    // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::ScriptVoice` and a movie's
     // sound is a stream the mixer does not list, so neither is touched.
     if cutscene && !*was_cutscene {
         stop.write(StopSounds { bus: Bus::Voice });
@@ -821,6 +909,7 @@ fn run_voices(
     let (Some(link), Some(content), None, false) = (link, content, scene, silenced) else {
         selected.clear();
         orders.clear();
+        refused.clear();
         sim.clear();
         return;
     };
@@ -835,10 +924,23 @@ fn run_voices(
     let known = |n: &str| resolver.0.event(n).is_some();
     let has_shipyard = || view.units.iter().any(|u| u.owner == me && db.unit(u.def).is_some_and(|d| d.class.0 == "shipyard"));
     let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
+    // A computer's line said at a unit: its owner hears it, and everybody when the event is `Global` (read from the
+    // executable, static).
+    let global = |name: &str| resolver.0.event(name).is_some_and(|e| e.global);
+    let heard = |id: EntityId, name: &str| owned(id) || global(name);
+    // The race an event is said in that is raised at a unit without naming one: the unit's own (read from the
+    // executable, static).
+    let race_of = |id: EntityId| {
+        let given = view.attrs.races.iter().find(|r| r.0 == id).map(|r| r.1.as_str());
+        given.or_else(|| def_of(id).map(|d| d.race.as_str())).filter(|r| !r.trim().is_empty()).map(str::to_owned)
+    };
+    let alerts = attack_alerts(profile);
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
-    // The hits that announce: under Fleet Operations a beneficial weapon's hit does not (read from the hooks, static).
+    // The hits announced at their target, and the shooters whose ordnance hit something.
     let mut alert_hits = Vec::new();
+    let mut shooters = Vec::new();
+    let mut hook_fires: Vec<(EntityId, sta_sim::ContentKey)> = Vec::new();
     let mut cloaks = Vec::new();
     let mut computer_lines = Vec::new();
     let mut builds = Vec::new();
@@ -861,12 +963,23 @@ fn run_voices(
                 if registered {
                     hits.push((*target, *by));
                 }
-                if registered && !(is_fleet_ops(profile) && db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true))) {
+                let gun = db.weapon(*weapon);
+                let quiet = alerts.beneficial_silent && gun.is_some_and(|w| w.base.beneficial == Some(true));
+                if registered && !quiet {
                     alert_hits.push((*target, *by));
+                }
+                // An explosion's ring is no ordnance, nor is a repulsion wave: they tell their target only.
+                if alerts.shooter_told && !quiet && gun.is_some_and(|w| !sta_content::stock_special::is_repulsion_wave(w)) && !shooters.contains(by) {
+                    shooters.push(*by);
                 }
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {
                     shot_events.push((*target, name));
                 }
+            }
+            SimEvent::Fired { shooter, weapon, .. }
+                if !hook_fires.contains(&(*shooter, *weapon)) && db.weapon(*weapon).is_some_and(|w| hook_fire_line(profile, w).is_some()) =>
+            {
+                hook_fires.push((*shooter, *weapon));
             }
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
@@ -906,7 +1019,7 @@ fn run_voices(
         {
             return;
         }
-        out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None });
+        out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None, race: None });
     };
 
     if selected.read().count() > 0 {
@@ -919,7 +1032,7 @@ fn run_voices(
         // The first of the ordered units speaks; if it has nothing to say, nobody does.
         let Some(&id) = o.units.iter().find(|&&id| mine(id)) else { continue };
         let special = match o.kind {
-            OrderKind::Special { slot, targeted } => special_voice(db, view, &o.units, id, slot, targeted),
+            OrderKind::Special { slot, activate } => special_voice(db, view, &o.units, id, slot, activate),
             _ => None,
         };
         let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard(), special };
@@ -970,48 +1083,50 @@ fn run_voices(
             speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
         }
     }
-    // A build's start and end: the advisor line of `construction_line`, for the local player's own producers only
-    // (the lines are not `Global`). Armada I keeps the completion sound of `super::sfx`.
-    if profile.is_armada2() {
-        for (builder, what, phase) in builds {
-            let (Some(producer), Some(item)) = (def_of(builder), what.and_then(|k| db.unit(k))) else { continue };
-            if owned(builder)
-                && let Some(name) = construction_line(profile, &producer.class.0, item, phase)
-            {
+    // A build's start and end ([`build_lines`]) and the cancel of a running one ([`cancel_lines`]), each said at the producer.
+    for (builder, what, phase) in builds {
+        let (Some(producer), Some(item)) = (def_of(builder), what.and_then(|k| db.unit(k))) else { continue };
+        for name in build_lines(profile, &producer.class.0, item, phase) {
+            if heard(builder, name) {
                 speak(st, builder, Line::Computer(name), None);
             }
         }
     }
-    // A cancelled running build: the producer's cancel lines ([`cancel_lines`]), and a start the team could not pay:
-    // the line of its first lack ([`refusal_line`]) or, for officers, the team race's `insufficientOfficersEvent`
-    // (absent or unknown: silent). The local player's own units only (the lines are not `Global`).
-    let mut officer_lines = Vec::new();
-    if profile.is_armada2() {
-        for (builder, what) in cancels {
-            let (Some(producer), Some(item)) = (def_of(builder), db.unit(what)) else { continue };
-            if owned(builder) {
-                for name in cancel_lines(profile, &producer.class.0, item) {
-                    speak(st, builder, Line::Computer(name), None);
-                }
-            }
-        }
-        for (by, shortage) in refusals {
-            if !owned(by) {
-                continue;
-            }
-            if shortage == Shortfall::Officers {
-                if let Some(event) = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n)) {
-                    officer_lines.push(event.to_owned());
-                }
-            } else if let Some(name) = refusal_line(shortage, st.race.as_deref().is_some_and(|race| db.race_alternative_biomatter(race))) {
-                speak(st, by, Line::Computer(name), None);
+    for (builder, what) in cancels {
+        let (Some(producer), Some(item)) = (def_of(builder), db.unit(what)) else { continue };
+        for name in cancel_lines(profile, &producer.class.0, item) {
+            if heard(builder, name) {
+                speak(st, builder, Line::Computer(name), None);
             }
         }
     }
     // A craft the nebula's hit destroyed this tick is only in the previous view.
     for (id, name) in computer_lines {
-        if owned(id) {
+        if heard(id, name) {
             speak(st, id, Line::Computer(name), None);
+        }
+    }
+    // The computer's answer to a transport the clicked object refuses, whoever is selected (read from the executable,
+    // static).
+    if refused.read().any(|r| r.0 == OrderKind::Transport) && super::rules::computer_names_refusals(profile) && known(UNABLE_TO_TRANSPORT) {
+        out.write(PlaySound { name: UNABLE_TO_TRANSPORT.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: None });
+    }
+    // A start the team could not pay, and each of the player's build heads that still cannot start ([`waiting_shortfalls`],
+    // once per tick): the line of the first lack ([`refusal_line`]) or, for officers, the team race's
+    // `insufficientOfficersEvent` (absent or unknown: silent; the local player's own only, whose race is known here).
+    if profile.is_armada2() {
+        let officers = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n));
+        let alternative = st.race.as_deref().is_some_and(|race| db.race_alternative_biomatter(race));
+        let mut lacks: Vec<(bool, Shortfall)> = refusals.into_iter().map(|(by, shortage)| (owned(by), shortage)).collect();
+        if st.heads_tick != Some(view.tick) {
+            st.heads_tick = Some(view.tick);
+            lacks.extend(waiting_shortfalls(db, view, link.production(), me).into_iter().map(|shortage| (true, shortage)));
+        }
+        for (own, shortage) in lacks {
+            let line = if shortage == Shortfall::Officers { officers.filter(|_| own) } else { refusal_line(shortage, alternative) };
+            if let Some(name) = line.filter(|name| own || global(name)) {
+                out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: None });
+            }
         }
     }
     // A separating weapon says its `eventFire` as the craft separates (read from the executable, static): the captain
@@ -1027,43 +1142,33 @@ fn run_voices(
             matches!(w.a2_special.as_ref().map(|s| &s.effect), Some(sta_content::A2Effect::GalaxySeparate)).then(|| w.sounds.event_fire.clone()).flatten()
         });
         if let Some(name) = line.filter(|n| known(n)) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None });
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None, race: None });
         }
     }
-    for name in officer_lines {
-        out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None });
-    }
-    // A build head that waits for officers: the producer's team race's `insufficientOfficersEvent`, on every tick the
-    // head waits (the build start is tried again each tick; `super::EventGate`'s `TriggerInterval` spaces the line).
-    // The local player's own producers only; an absent or unknown event is silent.
-    if profile.is_armada2() && st.heads_tick != Some(view.tick) {
-        st.heads_tick = Some(view.tick);
-        let event = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n));
-        if let Some(event) = event
-            && head_waits_for_officers(db, view, link.production(), me)
-        {
-            out.write(PlaySound { name: event.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None });
+    // A Fleet Operations hook weapon that fired ([`hook_fire_line`]): the captain's line of the player's own craft; a name
+    // the events table does not have is silent.
+    for (shooter, weapon) in hook_fires {
+        let line = db.weapon(weapon).and_then(|w| hook_fire_line(profile, w));
+        if let Some(name) = line.filter(|n| owned(shooter) && known(n)) {
+            out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: race_of(shooter) });
         }
     }
-    // An ordnance's `shotInfo` entry, triggered at the unit it hit with no race argument (every engine; read from the
-    // executables, static). Like every event call on a unit, one that is not `Global` plays only when that unit's
-    // team is the local player's; a name the events table does not have is silent. INTERIM: it plays in the local
-    // player's race and without a position, as STA64's other event lines do; what it plays at the target in the
-    // original is a bench question (#1772).
+    // An ordnance's `shotInfo` entry, triggered at the unit it hit with no race argument, so in that unit's race (every
+    // engine; read from the executables, static); a name the events table does not have is silent. INTERIM: it plays
+    // without a position, as STA64's other event lines do; what it shows at the target in the original is a bench
+    // question (#1772).
     for (target, name) in shot_events {
-        let heard = owned(target) || resolver.0.event(&name).is_some_and(|e| e.global);
-        if heard && known(&name) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None });
+        if heard(target, &name) && known(&name) {
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None, race: race_of(target) });
         }
     }
     // A replacement weapon's `replacementEvent` (Fleet Operations hooks; read from the hooks, static): the
     // speaker's captain line. The captain-voice routine first tests that the speaker is the local player's, so
-    // only its owner hears it, `Global` or not; a name the events table does not have is silent. INTERIM: it
-    // plays in the local player's race and without a position; the original passes no race, and which voice
-    // set the speaker's class picks is not traced (#2254).
+    // only its owner hears it, `Global` or not; a name the events table does not have is silent. It names no race, so the
+    // speaker's own speaks.
     for (speaker, name) in replacement_lines {
         if owned(speaker) && known(&name) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None });
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None, race: race_of(speaker) });
         }
     }
     // The computer's warning of a pause, at the pause's place.
@@ -1071,17 +1176,38 @@ fn run_voices(
         let Some(name) = pause_warning::event(profile, db.weapon(weapon)) else { continue };
         let heard = |info: super::EventInfo| pause_warning::reaches(profile, info.global, &resolver.0.event_show(name), view, me, by);
         if resolver.0.event(name).is_some_and(heard) {
-            out.write(PlaySound { name: name.to_owned(), at: Some(at), bus: Bus::Voice, source: None, impact: None });
+            out.write(PlaySound { name: name.to_owned(), at: Some(at), bus: Bus::Voice, source: None, impact: None, race: None });
         }
     }
-    for (target, by) in alert_hits {
-        let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
-        if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
-            continue;
+    // An attack ([`attack_alerts`]): announced at the unit hit by its kind, and at the shooter as a fight begun.
+    let mut announce = |id: EntityId, name: &str| {
+        if heard(id, name) {
+            out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: None });
         }
-        let facility = def_of(target).is_some_and(is_facility);
-        let name = if facility { &cfg.names.base_under_attack } else { &cfg.names.fleet_engaged };
-        out.write(PlaySound { name: name.clone(), at: None, bus: Bus::Voice, source: None, impact: None });
+    };
+    let owner_of = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).map(|u| u.owner);
+    for (target, by) in alert_hits {
+        let Some(owner) = owner_of(target).filter(|o| o.is_player()) else { continue };
+        let told = match alerts.by {
+            Attackers::Anybody => true,
+            Attackers::Enemies => owner_of(by).is_some_and(|o| enemy(o, owner)),
+            Attackers::Others => owner_of(by).is_some_and(|o| o != owner),
+        };
+        if told {
+            let def = def_of(target);
+            announce(target, if alerts.planet_line && def.is_some_and(|d| d.class.0 == "planet") {
+                &cfg.names.planet_attack
+            } else if def.is_some_and(is_facility) {
+                &cfg.names.base_under_attack
+            } else {
+                &cfg.names.fleet_engaged
+            });
+        }
+    }
+    for by in shooters {
+        if owner_of(by).is_some_and(|o| o.is_player()) {
+            announce(by, &cfg.names.fleet_engaged);
+        }
     }
 }
 
@@ -1208,7 +1334,19 @@ mod tests {
         let mut sensor_pod = UnitDef::new("sensor_pod", "starbase");
         sensor_pod.system_upgrade = Some(sta_content::SystemUpgrade { system: sta_content::UpgradeSystem::Sensors, tier: 2, multiplier: sta_sim::Fixed::from_f64(1.5) });
         builder = builder.unit(sensor_pod);
-        for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research")] {
+        // A sleeper agent and the hooks' own cannon with an `eventFire`; a plain beam that names one too.
+        let mut agent = sta_content::WeaponDef::new("agent", "sleeperagent", sta_content::WeaponKind::Beam);
+        agent.a2_special = sep_special().map(|s| sta_content::A2SpecialDef {
+            effect: sta_content::A2Effect::FleetOps(sta_content::def::FleetSpecial {
+                kind: sta_content::def::FleetSpecialKind::Sleeper { award_xp: false }, cost: [sta_sim::Fixed::ZERO; 4], crew_cost: sta_sim::Fixed::ZERO,
+            }),
+            ..s
+        });
+        for mut w in [agent, sta_content::WeaponDef::new("cannon", "cannonimp", sta_content::WeaponKind::Projectile), sta_content::WeaponDef::new("plain", "phaser", sta_content::WeaponKind::Beam)] {
+            w.sounds.event_fire = Some(format!("Fire{}", w.odf));
+            builder = builder.weapon(w);
+        }
+        for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research"), ("world", "planet")] {
             builder = builder.unit(UnitDef::new(name, class));
         }
         for value in 1..=5 {
@@ -1363,18 +1501,20 @@ mod tests {
         }
     }
 
+    /// A waiting head says its first lack in the start's test order; Armada II family only.
     #[test]
-    fn a_build_head_waiting_for_officers_is_found_after_the_dilithium_test() {
+    fn a_waiting_build_head_names_its_first_lack() {
         use sta_sim::production::view::{ProductionJobView, ProductionView};
         use sta_sim::view::PlayerView;
         let fx = |n: i32| sta_sim::Fixed::from_int(n);
         for profile in ALL_PROFILES {
             let db = db_with(profile, |d| {
                 d.build.officers = fx(5);
-                d.build.cost = vec![fx(100), fx(0), fx(50), fx(0)];
+                d.crew = fx(10);
+                d.build.cost = vec![fx(100), fx(20), fx(50), fx(30)];
             });
             let item = db.key("cruiser").unwrap();
-            let yard = |owner: u8| {
+            let yard = |id: u32, owner: u8| {
                 let mut u = sta_sim::world::Entity::new(
                     sta_sim::world::EntityKind::Station,
                     db.key("yard").unwrap(),
@@ -1384,11 +1524,11 @@ mod tests {
                     sta_content::MoveStats::default(),
                 )
                 .view();
-                u.id = EntityId(7);
+                u.id = EntityId(id);
                 u
             };
-            let view = |owner: u8, resources: [i32; 4], officers: [i32; 2]| sta_sim::WorldView {
-                units: vec![yard(owner)],
+            let view = |owner: u8, resources: [i32; 4], officers: [i32; 2], crew: i32| sta_sim::WorldView {
+                units: vec![yard(7, owner), yard(8, owner)],
                 players: vec![PlayerView {
                     id: PlayerId(0),
                     team: sta_sim::TeamId(0),
@@ -1396,28 +1536,37 @@ mod tests {
                     officers: officers.map(fx),
                     eliminated: false,
                     relations: Vec::new(),
-                    crew: None,
+                    crew: Some(fx(crew)),
                 }],
                 ..Default::default()
             };
-            let head = |started: bool, paid: bool| vec![ProductionView {
-                builder: EntityId(7),
+            let head = |builder: u32, started: bool, paid: bool| ProductionView {
+                builder: EntityId(builder),
                 jobs: vec![ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(1)), def: item, progress: fx(0), paid, started }],
                 site: None,
                 portal: None,
                 research: None,
                 officer_upgrades: None,
-            }];
-            let waits = |v: &sta_sim::WorldView, p: &[ProductionView]| head_waits_for_officers(&db, v, p, PlayerId(0));
-            let a2 = profile.is_armada2();
-            // 3 + 5 officers over a limit of 7, dilithium enough (metal short does not matter: it is tested later).
-            assert_eq!(waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(false, false)), a2, "{profile:?}");
-            // Exactly at the limit: no shortage.
-            assert!(!waits(&view(0, [100, 0, 0, 0], [2, 7]), &head(false, false)), "{profile:?}");
-            // Dilithium short: the dilithium test comes first.
-            assert!(!waits(&view(0, [99, 0, 50, 0], [3, 7]), &head(false, false)), "{profile:?}");
-            // The same stock covers half the price.
-            let mut half = view(0, [99, 0, 50, 0], [3, 7]);
+            };
+            let waits = |v: &sta_sim::WorldView, p: &[ProductionView]| waiting_shortfalls(&db, v, p, PlayerId(0));
+            // Each stage gives the team what the one before lacked.
+            for (resources, officers, crew, lack) in [
+                ([99, 0, 0, 0], [3, 7], 0, Some(Shortfall::Resource(0))),
+                ([100, 0, 0, 0], [3, 7], 0, Some(Shortfall::Officers)),
+                ([100, 0, 0, 0], [2, 7], 9, Some(Shortfall::Crew)),
+                ([100, 19, 0, 0], [2, 7], 10, Some(Shortfall::Resource(1))),
+                ([100, 20, 49, 0], [2, 7], 10, Some(Shortfall::Resource(2))),
+                ([100, 20, 50, 29], [2, 7], 10, Some(Shortfall::Resource(3))),
+                ([100, 20, 50, 30], [2, 7], 10, None),
+                // A limit of 0 is a seat without one.
+                ([100, 20, 50, 30], [9, 0], 10, None),
+            ] {
+                let found = waits(&view(0, resources, officers, crew), &[head(7, false, false)]);
+                assert_eq!(found, Vec::from_iter(lack.filter(|_| profile.is_armada2())), "{profile:?} {resources:?}");
+            }
+            let poor = |owner| view(owner, [0; 4], [2, 7], 10);
+            // The price is the one the player pays.
+            let mut half = view(0, [50, 10, 25, 15], [2, 7], 10);
             half.cost_rules = vec![sta_sim::view::CostRule {
                 player: PlayerId(0),
                 latinum_scale: sta_sim::Fixed::ONE,
@@ -1425,13 +1574,13 @@ mod tests {
                 factor: None,
                 unit_cost: Some(0.5f32.to_bits()),
             }];
-            assert_eq!(waits(&half, &head(false, false)), a2, "{profile:?}");
-            // No officer limit on the seat.
-            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 0]), &head(false, false)), "{profile:?}");
+            assert!(waits(&half, &[head(7, false, false)]).is_empty(), "{profile:?}");
+            // Two yards short of the same thing ask for one line.
+            assert_eq!(waits(&poor(0), &[head(7, false, false), head(8, false, false)]).len(), usize::from(profile.is_armada2()), "{profile:?}");
             // A started or prepaid head, or another player's yard.
-            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(true, true)), "{profile:?}");
-            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(false, true)), "{profile:?}");
-            assert!(!waits(&view(1, [100, 0, 0, 0], [3, 7]), &head(false, false)), "{profile:?}");
+            for (owner, started, paid) in [(0, true, true), (0, false, true), (1, false, false)] {
+                assert!(waits(&poor(owner), &[head(7, started, paid)]).is_empty(), "{profile:?}: owner {owner}, started {started}, paid {paid}");
+            }
         }
     }
 
@@ -1480,7 +1629,7 @@ mod tests {
     #[test]
     fn a_special_order_follows_the_weapons_speak_on_attack_and_attack_speech() {
         let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack, deactivate: false }), ..Speaker::default() };
-        let t = |p, w| topic_for_order(p, OrderKind::Special { slot: 0, targeted: false }, w);
+        let t = |p, w| topic_for_order(p, OrderKind::Special { slot: 0, activate: false }, w);
         for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(t(p, with(false, true)), None, "speakOnAttack off: silent ({p:?})");
             assert_eq!(t(p, with(true, true)), Some(Line::Topic(VoiceTopic::Attack)));
@@ -1521,16 +1670,16 @@ mod tests {
                 crew: None, energy: None, autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
             };
             let mut view = sta_sim::WorldView { units: vec![unit(1), unit(2)], ..Default::default() };
-            let topic = |view: &sta_sim::WorldView, units: &[u32], targeted| {
+            let topic = |view: &sta_sim::WorldView, units: &[u32], activate| {
                 let units: Vec<EntityId> = units.iter().map(|&n| EntityId(n)).collect();
-                let who = Speaker { special: special_voice(&db, view, &units, units[0], 0, targeted), ..Speaker::default() };
-                topic_for_order(profile, OrderKind::Special { slot: 0, targeted }, who)
+                let who = Speaker { special: special_voice(&db, view, &units, units[0], 0, activate), ..Speaker::default() };
+                topic_for_order(profile, OrderKind::Special { slot: 0, activate }, who)
             };
             assert_eq!(topic(&view, &[1], false), Some(Line::Topic(VoiceTopic::Attack)), "unlit ({profile:?})");
             // The second ordered unit runs it: the button is partly lit and the press clears the flag for all.
             view.a1_specials.active = vec![(EntityId(2), 0)];
             assert_eq!(topic(&view, &[1, 2], false), Some(Line::Topic(VoiceTopic::Acknowledge)), "lit ({profile:?})");
-            assert_eq!(topic(&view, &[1, 2], true), Some(Line::Topic(VoiceTopic::Attack)), "target click ({profile:?})");
+            assert_eq!(topic(&view, &[1, 2], true), Some(Line::Topic(VoiceTopic::Attack)), "target click or Shift ({profile:?})");
             assert_eq!(topic(&view, &[1], false), Some(Line::Topic(VoiceTopic::Attack)), "not among the ordered units ({profile:?})");
         }
     }
@@ -1575,7 +1724,8 @@ mod tests {
         for (profile, said) in [
             (Profile::Sta2Classic, vec![SHIP_CONSTRUCTION_BEGIN, SHIP_CONSTRUCTION_COMPLETE]),
             (Profile::Fo4, vec![RESEARCH_BEGIN, RESEARCH_COMPLETE]),
-            (Profile::Sta1Classic, vec![]),
+            (Profile::Sta1Classic, vec![SHIP_CONSTRUCTION_BEGIN, SHIP_CONSTRUCTION_COMPLETE]),
+            (Profile::Native, vec![]),
         ] {
             let key = db(profile).key("cv3").unwrap().0.to_string();
             let mut r = rig_as(&world(0).replace("CV3", &key), profile);
@@ -1643,7 +1793,7 @@ mod tests {
             (Profile::FleetOps4, false, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
             (Profile::Fo4, false, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
             (Profile::Fo4, true, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, ALTERNATIVE_INSUFFICIENT_BIOMATTER]),
-            (Profile::Sta1Classic, false, vec![]),
+            (Profile::Sta1Classic, false, vec![CONSTRUCTION_CANCELLED]),
             (Profile::Native, false, vec![]),
         ] {
             let with_event = || db(profile).with_race_officer_events(vec![("federation".into(), "MadeUpShortOfOfficers".into())])
@@ -2351,8 +2501,8 @@ mod tests {
             during.extend(r.frame());
         }
         assert!(during.is_empty(), "no announcement or acknowledgement in a cineractive: {during:?}");
-        // A scripted line takes the presentation path (UI bus) and is not gated here.
-        r.app.world_mut().write_message(PlaySound { name: "Narration".into(), at: None, bus: Bus::Ui, source: None, impact: None });
+        // A scripted line takes the presentation path (the script's bus) and is not gated here.
+        r.app.world_mut().write_message(PlaySound { name: "Narration".into(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
         r.app.update();
         assert!(r.log.drain().iter().any(|c| matches!(c, Call::Play { name, .. } if name == "Narration")));
         // Control returns: the dropped base alert is not replayed, a new event announces.
@@ -2474,7 +2624,134 @@ mod tests {
             for _ in 0..60 {
                 all.extend(r.frame());
             }
+            all.retain(|n| n != "EnemyEngaged");
             assert_eq!(all, ["ShotSpark", "GlobalSpark"], "{profile:?}");
+        }
+    }
+
+    fn hit(at: u32, target: u32, by: u32, weapon: u32) -> String {
+        format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: {by}, weapon: {weapon}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}")
+    }
+
+    /// Everything said while `events` happen in `world`.
+    fn said(world: &str, events: &str, profile: Profile, everybody: bool) -> Vec<String> {
+        let mut r = rig_as(&world.replace("events: []", &format!("events: [{events}]")), profile);
+        if everybody {
+            r.app.insert_resource(Resolver(Box::new(AllGlobal)));
+        }
+        (0..40).flat_map(|_| r.frame()).collect()
+    }
+
+    /// As [`Any`], but every event is `Global`.
+    struct AllGlobal;
+    impl SoundResolver for AllGlobal {
+        fn resolve(&mut self, name: &str) -> Option<Sound> {
+            Any(Arc::default()).resolve(name)
+        }
+        fn event(&self, name: &str) -> Option<EventInfo> {
+            Any(Arc::default()).event(name).map(|e| EventInfo { global: true, ..e })
+        }
+    }
+
+    /// Who hears of a hit, and which line: any shooter counts in the Armada II family and a shooter's owner is told
+    /// too; Armada I asks for an enemy.
+    #[test]
+    fn a_hit_is_announced_at_its_target_and_its_shooter() {
+        let world = WORLD.replace("\"mute\"", "\"world\"");
+        for profile in ALL_PROFILES {
+            let content = db(profile);
+            let phaser = content.key("phaser").unwrap().0;
+            let family = profile.is_armada2();
+            let line = |hit: String| said(&world, &hit, profile, false);
+            let only = |heard: bool, name: &str| Vec::from_iter(heard.then(|| name.to_owned()));
+            assert_eq!(line(hit(20, 3, 9, phaser)), [if family { "PlanetAttack" } else { "EnemyEngaged" }], "{profile:?}: a planet");
+            assert_eq!(line(hit(20, 4, 9, phaser)), ["BaseUnderAttack"], "{profile:?}: a station");
+            assert_eq!(line(hit(20, 9, 1, phaser)), only(family, "EnemyEngaged"), "{profile:?}: the shooter is told");
+            let own = line(hit(20, 4, 1, phaser));
+            assert_eq!(own.contains(&"BaseUnderAttack".to_owned()), family, "{profile:?}: own fire");
+            // A shooter that is gone is no known enemy.
+            assert_eq!(line(hit(20, 4, 77, phaser)), only(family, "BaseUnderAttack"), "{profile:?}: a shooter that is gone");
+            // A heal tells nobody under the Fleet Operations hooks.
+            let heal = content.key("heal_shot").unwrap().0;
+            assert_eq!(line(hit(20, 9, 1, heal)), only(profile == Profile::Sta2Classic, "EnemyEngaged"), "{profile:?}: a heal's shooter");
+        }
+    }
+
+    /// A computer line at another player's unit is heard when the events table marks it `Global`.
+    #[test]
+    fn a_global_computer_line_is_heard_from_every_player() {
+        for profile in ALL_PROFILES.into_iter().filter(|p| p.is_armada2()) {
+            let cruiser = db(profile).key("cruiser").unwrap().0;
+            for (event, line) in [
+                ("{ at: 20, event: { NebulaEntered: { id: 9 } } }".to_owned(), ENTERING_DANGEROUS_NEBULA),
+                (format!("{{ at: 20, event: {{ BuildStarted: {{ builder: 9, what: {cruiser} }} }} }}"), SHIP_CONSTRUCTION_BEGIN),
+                (format!("{{ at: 20, event: {{ BuildCancelled: {{ builder: 9, what: {cruiser} }} }} }}"), CONSTRUCTION_CANCELLED),
+                ("{ at: 20, event: { StartRefused: { by: 9, shortage: \"Crew\" } } }".to_owned(), INSUFFICIENT_CREW),
+                (hit(20, 9, 77, db(profile).key("phaser").unwrap().0), "EnemyEngaged"),
+            ] {
+                assert_eq!(said(WORLD, &event, profile, true), [line], "{profile:?}");
+                assert!(said(WORLD, &event, profile, false).is_empty(), "{profile:?}: {line} is its owner's unless Global");
+            }
+        }
+    }
+
+    /// The Fleet Operations hook weapons that read `eventFire` have the player's own craft say it as they fire.
+    #[test]
+    fn a_hook_weapon_that_fires_says_its_event_fire() {
+        for profile in ALL_PROFILES {
+            for (weapon, says) in [("agent", true), ("cannon", true), ("plain", false)] {
+                let key = db(profile).key(weapon).unwrap().0;
+                for shooter in [1, 9] {
+                    // Two shots of one volley are one line.
+                    let shot = format!("{{ at: 20, event: {{ Fired: {{ shooter: {shooter}, weapon: {key}, hardpoint: 0, target: \"None\" }} }} }}");
+                    let expected = Vec::from_iter((says && shooter == 1 && profile.has_fo_hook()).then(|| format!("Fire{weapon}")));
+                    assert_eq!(said(WORLD, &format!("{shot}, {shot}"), profile, false), expected, "{profile:?} {weapon} by {shooter}");
+                }
+            }
+        }
+    }
+
+    /// An event raised at a unit without a race is said in that unit's race, and the next line in the player's again.
+    #[test]
+    fn a_shot_info_event_is_said_in_the_race_of_the_unit_hit() {
+        for profile in ALL_PROFILES {
+            let key = db(profile).key("shot_plain").unwrap().0;
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{}]", hit(20, 2, 9, key))), profile);
+            r.races.lock().unwrap().clear();
+            for _ in 0..40 {
+                r.frame();
+            }
+            let races = r.races.lock().unwrap().clone();
+            assert_eq!(races.first(), Some(&Some("romulan".to_owned())), "{profile:?}");
+            assert_eq!(races.len(), 2, "{profile:?}: set for the line, and put back: {races:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_transport_click_says_the_computers_line() {
+        for profile in ALL_PROFILES {
+            let mut r = rig_as(WORLD, profile);
+            r.app.world_mut().write_message(OrderRefused(OrderKind::Transport));
+            assert_eq!(r.frame(), Vec::from_iter(profile.is_armada2().then_some(UNABLE_TO_TRANSPORT)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn armada_one_build_lines_by_producer() {
+        let content = db(Profile::Sta1Classic);
+        let ship = content.unit(content.key("cruiser").unwrap()).unwrap();
+        let pod = UnitDef::new("up", "pod");
+        for (producer, item, begin, complete) in [
+            ("shipyard", ship, vec![SHIP_CONSTRUCTION_BEGIN], vec![SHIP_CONSTRUCTION_COMPLETE]),
+            ("starbase", ship, vec![SHIP_CONSTRUCTION_BEGIN], vec![SHIP_CONSTRUCTION_COMPLETE]),
+            ("starbase", &pod, vec![UPGRADE_CONSTRUCTION_BEGIN, SHIP_CONSTRUCTION_BEGIN], vec![UPGRADE_CONSTRUCTION_COMPLETE]),
+            ("constructionrig", ship, vec![FACILITY_CONSTRUCTION_BEGIN], vec![FACILITY_CONSTRUCTION_COMPLETE]),
+            ("research", &pod, vec![RESEARCH_BEGIN], vec![RESEARCH_COMPLETE]),
+            ("craft", ship, vec![], vec![]),
+        ] {
+            assert_eq!(build_lines(Profile::Sta1Classic, producer, item, BuildPhase::Begin), begin, "{producer}");
+            assert_eq!(build_lines(Profile::Sta1Classic, producer, item, BuildPhase::Complete), complete, "{producer}");
+            assert_eq!(cancel_lines(Profile::Sta1Classic, producer, item), [CONSTRUCTION_CANCELLED], "{producer}");
         }
     }
 

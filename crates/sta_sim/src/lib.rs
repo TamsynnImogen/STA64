@@ -808,7 +808,13 @@ impl Sim {
                 }
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
-                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+                let asked = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+                if let Err(Some(shortage)) = asked
+                    && production::says_unpaid_order(db.profile())
+                {
+                    self.events.push(SimEvent::StartRefused { by: *builder, shortage });
+                }
+                let ok = asked.is_ok();
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
                     // As after a move order: the same site again starts the watch anew.
@@ -944,7 +950,7 @@ impl Sim {
                     let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
                     // A script's order is a commanded special: it is not asked for research.
                     let cast = if c.player.is_player() {
-                        self.order_a2_special(&db, c.player, id, *slot, *target)
+                        self.pressed_a2_special(&db, c.player, id, *slot, *target)
                             .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     } else {
                         self.commanded_a2_special(&db, c.player, id, *slot, *target)

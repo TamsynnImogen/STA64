@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] `shotInfo`: what the triggered event plays at the target (sound, effect, text), and which race's line plays when the engine passes no race; STA64 plays it in the local player's race and without a position (INTERIM); bench checklist #2946.
+- [?] `shotInfo`: what the triggered event shows at the target (effect, text, a sound with a place); STA64 plays its line without a position (INTERIM). Bench: stock Armada II, hit a target with a weapon that sets the key; checklist #2946.
 - [x] `isToggledOn`: whether a replacement weapon (or linked weapon) that starts toggled on acts from the first tick, or only shows its button lit: it only shows its button lit (read from the hooks, static; #2021).
 
 ## Follow-ups

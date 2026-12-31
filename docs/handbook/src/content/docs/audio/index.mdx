@@ -111,7 +111,8 @@ Everything is decoded to stereo at the file's own sample rate.
   case sensitive; the first entry wins on a duplicate. With `Table`, each race
   has its own list (lines tagged with the race plus the untagged lines) and one
   is picked at random; a race the table does not list hears nothing. Without
-  `Table`, the last `Sound` line is the event's one sound. `TriggerInterval`
+  `Table`, the last `Sound` line is the event's one sound. A line whose file no
+  layer has is left out, so the random pick never lands on it. `TriggerInterval`
   (an engine default when absent) is the shortest time between two plays of the event, by
   any unit. `Voice` (on by default) queues the line by `SoundPriority`: 0 is
   dropped while another voice line plays, 1 waits at the back, 2 at the front;
@@ -134,7 +135,9 @@ Everything is decoded to stereo at the file's own sample rate.
   units per metre, so a larger one makes it weaker. Fleet Operations 3.x
   ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
   its speed. A ship's own sounds move with the ship and shift with its motion
-  too; a looping ambient sound shifts with the camera only. In the Armada II
+  too, and so does the `hitSound` of a shot with the ship it hits; an explosion's
+  sound stays where it is. A looping ambient sound shifts with the camera only. A
+  ship's warp sounds carry twice the usual distances. In the Armada II
   family a ship's or gate's own sounds are silent while the player does not see
   it: the Fleet Operations builds and Roots bring one back when the object is
   seen again, stock Armada II ends it. In the Fleet
@@ -154,8 +157,8 @@ Everything is decoded to stereo at the file's own sample rate.
   and Roots; for Fleet Operations 3.x and 4 (Evolution) STA64 applies the
   same rule until it is measured there. In Armada I, a special weapon's
   ordnance plays its `hitSound`; other hits play the impact explosion's
-  sound. A hit with neither sound plays STA64's generic shield or hull hit
-  sound.
+  sound. A hit with neither sound is silent in the Armada II family; in
+  Armada I and Native it plays STA64's generic shield or hull hit sound.
 - **Impact events.** An ordnance's `shotInfo` names an event of the events
   table that every hit of that ordnance triggers at the unit it hit, in every
   game and for every ordnance class. An empty name, or one the table does not
@@ -175,7 +178,11 @@ Everything is decoded to stereo at the file's own sample rate.
   For other events STA64 does not show `Text` and `Marker` yet.
 - **Replacement lines.** A replacement weapon's `replacementEvent` (Fleet
   Operations builds) is said by the new vessel, or by the old one when it
-  stays. It is heard by the speaker's owner only.
+  stays. It is heard by the speaker's owner only. The weapon's `fireSound`
+  plays after it, at the vessel that lives on.
+- **Weapon lines** (Fleet Operations builds). A sleeper agent, a saboteur, a
+  repair weapon and a cannon impulse weapon say their `eventFire` with the
+  captain's voice as they fire.
 - **Ambient loops.** An object's `ambientSound` loops while the object exists.
   Every object that names the same file shares one loop. Its reach is the 3D
   sound ODF's maximum distance times the largest `ambientMaximumFactor` among
@@ -184,7 +191,8 @@ Everything is decoded to stereo at the file's own sample rate.
   level: each is at full level within the minimum distance times its own
   `ambientMinimumFactor` and fades with distance beyond it, and their levels
   add up in power. In the Armada II family an object the player does not see
-  adds nothing.
+  adds nothing. Nebulae, asteroid fields and scenery of a map count like ships
+  and stations.
 
 ## Button sounds
 
@@ -338,15 +346,10 @@ station's cancel was not heard.
 
 ## What is not finished
 
-- An ordinary weapon's hit uses shield-hit and hull-hit names chosen by the
-  engine, unless its impact explosion names a sound.
-- With dilithium short, a build that waits says nothing yet; Armada I's
-  officer shortage line is not played yet.
+- Armada I's officer shortage line is not played yet.
 - The multi-unit fusing weapon's `eventFire` and
-  `eventCancel`, and the Fleet Operations weapon classes' `eventFire` are not
-  played yet. The fusing weapon's `offSound` plays once at the fused ship when
+  `eventCancel` are not played yet. The fusing weapon's `offSound` plays once at the fused ship when
   the fusion completes (Armada II family).
-- Nebula areas carry no ambient loop yet.
 - Positional sound is cut off beyond the maximum distance (not in Fleet
   Operations 3.x), and the number of
   voices started per sound and overall is capped, so very large battles do not

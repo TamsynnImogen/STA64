@@ -15,7 +15,7 @@ use crate::input::select::pickable;
 use crate::shared::i18n::tr;
 use crate::shared::notices::{Notice, Severity};
 use crate::shared::selection::{OrderTargets, PatrolPick};
-use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, SelectionChanged};
+use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, OrderRefused, SelectionChanged};
 
 /// Whether the armed pick takes patrol waypoints: Armada I's Patrol. While the waypoint key
 /// (Tab) is held the command button lays points; letting it go orders a loop through exactly
@@ -78,12 +78,13 @@ pub(super) fn place_on_click(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    (profile, strings, minimap, stock, where_point): (
+    (profile, strings, minimap, stock, where_point, refused): (
         Option<Res<crate::shared::ui_profile::UiProfile>>,
         Option<Res<crate::shared::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
         Option<Res<stock::StockState>>,
         Option<Res<crate::input::where_point::WherePoint>>,
+        Option<ResMut<Messages<OrderRefused>>>,
     ),
 ) {
     let where_point = where_point.as_deref();
@@ -152,6 +153,11 @@ pub(super) fn place_on_click(
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
         } else if drops_pick(&feed, mode, target) {
             state.targeting = None;
+        } else if mode == TargetMode::Transport
+            && let Some(mut refused) = refused
+            && target.is_some()
+        {
+            refused.write(OrderRefused(OrderKind::Transport));
         }
         return;
     }
@@ -1470,6 +1476,7 @@ mod target_tests {
     fn click_app(feed: HudFeed, state: HudState, x: f32) -> App {
         let mut app = App::new();
         app.add_message::<OrderIssued>()
+            .add_message::<OrderRefused>()
             .add_message::<Notice>()
             .insert_resource(feed)
             .insert_resource(state)
@@ -1953,6 +1960,7 @@ mod target_tests {
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Transport { target: EntityId(4), .. })]));
+        assert!(app.world().resource::<Messages<OrderRefused>>().is_empty());
 
         app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Transport);
         app.world_mut().resource_mut::<CommandQueue>().0.clear();
@@ -1961,6 +1969,9 @@ mod target_tests {
         assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_notransport");
         app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(app.world().resource::<CommandQueue>().0.is_empty());
+        // The computer answers for the target that refuses it.
+        let refused: Vec<_> = app.world_mut().resource_mut::<Messages<OrderRefused>>().drain().collect();
+        assert_eq!(refused, [OrderRefused(OrderKind::Transport)]);
     }
 
     #[test]

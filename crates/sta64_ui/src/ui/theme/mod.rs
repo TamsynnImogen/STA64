@@ -12,7 +12,7 @@ mod widgets;
 use bevy::prelude::*;
 
 pub use gallery::{GalleryPlugin, GalleryProfileBar, GalleryRoot, spawn_gallery};
-pub use systems::{ButtonClicked, ListSelected, SliderChanged, ToggleChanged, click, row_colour, state_colour};
+pub use systems::{ButtonClicked, ButtonKeyed, ListSelected, SliderChanged, ToggleChanged, click, row_colour, state_colour};
 pub(crate) use systems::drive_sliders;
 pub use tokens::{Theme, mix, scale};
 pub use stock::*;
@@ -37,6 +37,7 @@ impl Plugin for ThemePlugin {
         app.add_plugins(stock::KitPlugin);
         app.init_resource::<Theme>()
             .add_message::<ButtonClicked>()
+            .add_message::<ButtonKeyed>()
             .add_message::<ToggleChanged>()
             .add_message::<SliderChanged>()
             .add_message::<ListSelected>()

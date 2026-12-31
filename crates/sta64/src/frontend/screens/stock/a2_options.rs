@@ -160,6 +160,7 @@ pub(in crate::frontend::screens) fn play_sound_preview(
                 bus: preview.bus,
                 source: None,
                 impact: None,
+                race: None,
             });
         }
     }

@@ -29,10 +29,23 @@ pub struct EventInfo {
     pub global: bool,
 }
 
+/// A line asked for: the event, and the race whose lines it plays (`None`: the local player's).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    pub name: String,
+    pub race: Option<String>,
+}
+
+impl From<&str> for Said {
+    fn from(name: &str) -> Self {
+        Said { name: name.to_owned(), race: None }
+    }
+}
+
 /// A line waiting for the voice slot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiting {
-    pub name: String,
+    pub said: Said,
     pub since: f64,
 }
 
@@ -40,9 +53,9 @@ pub struct Waiting {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Admit {
     /// Start it on the voice slot.
-    Voice(String),
+    Voice(Said),
     /// Start it on the effect slot.
-    Effect(String),
+    Effect(Said),
 }
 
 #[derive(Debug, Default)]
@@ -69,16 +82,16 @@ impl EventGate {
     /// One frame: the event requests that passed [`EventGate::trigger`], in the order asked,
     /// and whether a voice line plays. Returns what to start; effect lines the caller starts
     /// must be reported with [`EventGate::effect_started`].
-    pub fn frame(&mut self, now: f64, voice_busy: bool, requests: Vec<(String, EventInfo)>) -> Vec<Admit> {
+    pub fn frame(&mut self, now: f64, voice_busy: bool, requests: Vec<(Said, EventInfo)>) -> Vec<Admit> {
         let mut out = Vec::new();
         let mut voices = Vec::new();
-        for (name, info) in requests {
+        for (said, info) in requests {
             if info.voice {
-                voices.push((name, info.priority));
+                voices.push((said, info.priority));
             } else if now >= self.effect_until {
                 // Held until the caller knows its length; nothing else takes the slot this frame.
                 self.effect_until = f64::INFINITY;
-                out.push(Admit::Effect(name));
+                out.push(Admit::Effect(said));
             }
         }
         self.waiting.retain(|w| now - w.since <= Self::WAIT_LIMIT);
@@ -86,20 +99,20 @@ impl EventGate {
         voices.sort_by_key(|(_, p)| std::cmp::Reverse(*p));
         let mut voices = voices.into_iter();
         if !voice_busy {
-            if let Some((name, _)) = voices.next() {
-                out.push(Admit::Voice(name));
+            if let Some((said, _)) = voices.next() {
+                out.push(Admit::Voice(said));
             } else if let Some(w) = self.waiting.pop_front() {
-                out.push(Admit::Voice(w.name));
+                out.push(Admit::Voice(w.said));
             }
         }
         // A collected batch is filed in priority order, so the front-pushes run back to front to
         // keep the highest one first.
         let rest: Vec<_> = voices.collect();
-        for (name, _) in rest.iter().filter(|(_, p)| *p == 1) {
-            self.waiting.push_back(Waiting { name: name.clone(), since: now });
+        for (said, _) in rest.iter().filter(|(_, p)| *p == 1) {
+            self.waiting.push_back(Waiting { said: said.clone(), since: now });
         }
-        for (name, _) in rest.iter().filter(|(_, p)| *p >= 2).rev() {
-            self.waiting.push_front(Waiting { name: name.clone(), since: now });
+        for (said, _) in rest.iter().filter(|(_, p)| *p >= 2).rev() {
+            self.waiting.push_front(Waiting { said: said.clone(), since: now });
         }
         out
     }
@@ -116,7 +129,7 @@ impl EventGate {
     }
 
     pub fn waiting(&self) -> impl Iterator<Item = &str> {
-        self.waiting.iter().map(|w| w.name.as_str())
+        self.waiting.iter().map(|w| w.said.name.as_str())
     }
 }
 
@@ -128,8 +141,8 @@ mod tests {
         EventInfo { id, voice, priority, interval: 1.0, global: false }
     }
 
-    fn req(name: &str, i: EventInfo) -> (String, EventInfo) {
-        (name.to_owned(), i)
+    fn req(name: &str, i: EventInfo) -> (Said, EventInfo) {
+        (name.into(), i)
     }
 
     #[test]

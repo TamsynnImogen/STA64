@@ -7,7 +7,7 @@ use sta_sim::command::{CommandKind, Order};
 use super::model::{Act, HudFeed, Page, TargetMode, UnitOrder};
 use super::panels::{GridCell, GroupTile};
 use super::pick::{clear_order_targets, target_mode_available};
-use super::super::theme::ButtonClicked;
+use super::super::theme::{ButtonClicked, ButtonKeyed};
 use super::{HudState, avatar, build_hotkeys, cancel, commands, model, special_hotkeys, stock, yard_routing};
 use crate::shared::i18n::{tr, trf};
 use crate::shared::notices::{Notice, Severity};
@@ -83,7 +83,7 @@ pub(super) fn press(
     ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
-    mut issued: MessageWriter<OrderIssued>,
+    (mut issued, clicked_by_key): (MessageWriter<OrderIssued>, Option<ResMut<Messages<ButtonKeyed>>>),
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
     mut notices: MessageWriter<Notice>,
@@ -118,6 +118,8 @@ pub(super) fn press(
     });
     // A build hotkey is pressed through the path a click on that button takes.
     let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, stock.as_deref(), &state, keys, bindings, build_keys.as_deref()));
+    // A key that gives a command clicks as its button does (read from the executable, static).
+    let mut keyed = key_act.is_some();
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
     for press in presses {
         let act = match &press {
@@ -231,6 +233,7 @@ pub(super) fn press(
                         model::special_press(&sources, *key, commands::SpecialPress::SwitchOn),
                     _ => model::press_commands(&sources, other),
                 };
+                issued.write_batch(kept_on(&orders));
                 for mut order in orders {
                     if sources.selected == feed.selected {
                         yard_routing::route(&feed, other, &queue.0, &mut state.last_build_yard, &mut order);
@@ -381,6 +384,7 @@ pub(super) fn press(
             match press {
                 special_hotkeys::SpecialHotkey::Orders(orders) => {
                     state.targeting = None;
+                    issued.write_batch(kept_on(&orders));
                     for order in orders {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
@@ -390,6 +394,7 @@ pub(super) fn press(
                 }
             }
         }
+        keyed |= gave;
         if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
@@ -401,6 +406,7 @@ pub(super) fn press(
         && clicked_pd_slot != Some(slot)
     {
         for order in model::press_commands(&feed, &Act::Special(slot)) {
+            keyed = true;
             issue_command(order, &mut queue, &mut issued, &mut targets);
         }
     }
@@ -418,6 +424,7 @@ pub(super) fn press(
                 _ => continue,
             };
             if clicked_rail_position == Some(position) { continue; }
+            keyed = true;
             match button.act {
                 Act::Target(mode) => {
                     state.aim(&feed, mode, false);
@@ -427,6 +434,9 @@ pub(super) fn press(
                 },
             }
         }
+    }
+    if keyed && let Some(mut clicks) = clicked_by_key {
+        clicks.write(ButtonKeyed);
     }
 }
 
@@ -438,6 +448,21 @@ pub(super) fn say_armed(notices: &mut MessageWriter<Notice>, mode: TargetMode) {
         _ => trf("{0}: click the map", &[&tr(&format!("{mode:?}"))]),
     };
     notices.write(Notice::new(Severity::Info, text));
+}
+
+/// What a Shift press on a special that all its craft have on already tells the voices: it orders nothing new, but it is
+/// a command to switch the weapon on, so the craft answer it as one (Armada II family; read from the executables,
+/// static). `None` for a press that gives an `Order::Special`, which speaks for itself.
+fn kept_on(orders: &[(CommandKind, Vec<EntityId>)]) -> Option<OrderIssued> {
+    if orders.iter().any(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))) {
+        return None;
+    }
+    orders.iter().find_map(|(kind, _)| match kind {
+        CommandKind::Order(Order::SpecialPressed { units, slot }) => {
+            Some(OrderIssued { units: units.clone(), kind: OrderKind::Special { slot: *slot, activate: true }, to: None })
+        }
+        _ => None,
+    })
 }
 
 fn issue_command(
@@ -453,4 +478,22 @@ fn issue_command(
         issued.write(OrderIssued { units, kind: k, to: OrderKind::destination(o) });
     }
     queue.0.push(kind);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Shift press all of whose craft have the special on is answered as an order to switch it on; a press that gives
+    /// an order for the weapon has that order's word only.
+    #[test]
+    fn a_press_that_leaves_every_craft_as_it_is_still_asks_for_a_word() {
+        let units = vec![EntityId(1), EntityId(2)];
+        let pressed = (CommandKind::Order(Order::SpecialPressed { units: units.clone(), slot: 3 }), units.clone());
+        let fired = (CommandKind::Order(Order::Special { units: vec![EntityId(4)], slot: 3, target: sta_sim::command::Target::None }), vec![EntityId(4)]);
+        let word = kept_on(std::slice::from_ref(&pressed)).expect("a word");
+        assert_eq!((word.units, word.kind), (units, OrderKind::Special { slot: 3, activate: true }));
+        assert!(kept_on(&[fired, pressed]).is_none());
+        assert!(kept_on(&[]).is_none());
+    }
 }
