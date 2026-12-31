@@ -1,4 +1,4 @@
-# PR #NNNN: Weapon, warp and repair effects by the originals' rules
+# PR #0: Weapon, warp and repair effects by the originals' rules
 
 Evidence grade: read from the executables, static, unless a row says otherwise.
 
