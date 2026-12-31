@@ -52,8 +52,7 @@ fn give(sim: &mut Sim, player: u8, order: Order) {
 }
 
 fn apart(sim: &Sim, a: EntityId, b: EntityId) -> f32 {
-    let (a, b) = (sim.unit(a).unwrap().pos, sim.unit(b).unwrap().pos);
-    ((a.x - b.x).to_f32().powi(2) + (a.z - b.z).to_f32().powi(2)).sqrt()
+    crate::group::formation_move::flat_dist_xz(sim.unit(a).unwrap().pos, sim.unit(b).unwrap().pos).to_f32()
 }
 
 fn run(sim: &mut Sim, seconds: u32) -> Vec<SimEvent> {
