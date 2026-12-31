@@ -869,3 +869,22 @@ fn a_yard_is_offered_to_a_ship_whose_engines_an_effect_holds() {
     assert_eq!(crate::context::takers(Some(&db), &w.sim.view(), &order.unwrap()), [w.ship]);
     assert!(!rejected(&w.order(vec![w.ship], Some(w.yard))));
 }
+
+/// Armada I: a repair yard without `dockingBuffer` keeps its berth 90 behind the hardpoint.
+#[test]
+fn an_armada_one_yard_without_a_docking_buffer_uses_the_engines() {
+    let berth = |buffer: Option<i32>| {
+        let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| if u.odf == "fx_yard" {
+            u.stats.docking_buffer = buffer.map(Fixed::from_int);
+            u.repair_attachment = Some(sta_content::repair_geometry::RepairAttachment {
+                origin: Vec3::ZERO, axes: [v(1, 0), Vec3 { y: Fixed::ONE, ..Vec3::ZERO }, v(0, 1)],
+            });
+        });
+        let w = world(Arc::clone(&db), 600);
+        let yard = w.sim.units.get(w.yard).unwrap();
+        let (bay, craft) = (db.unit(yard.def).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+        super::dock::DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO).unwrap().point
+    };
+    assert_eq!(berth(None), berth(Some(90)));
+    assert_ne!(berth(None), berth(Some(0)));
+}
