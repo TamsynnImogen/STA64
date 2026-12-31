@@ -1680,3 +1680,39 @@ fn the_scroll_bar_of_a_list_knows_where_its_slider_stands() {
     let mut app = open_screen(Profile::Sta2Classic, Tab::Tally);
     assert_eq!(app.world_mut().query::<&ScrollTrack>().iter(app.world()).count(), 0, "Tally has no scroll bar");
 }
+
+/// A log of a save made before the killers were kept has no such field: it loads, and its lost ships say that
+/// nothing is known of what destroyed them. A saved killer of a class that no entry, tally or history line of the
+/// log has is still named by its class after the load.
+#[test]
+fn a_log_saved_without_killers_loads_and_a_saved_killer_keeps_its_class() {
+    let db = named_fixture();
+    let before = named(swap_world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &[]), &[], &[]);
+    let after = named(swap_world(1, vec![ship_view(&db, 1, 0)], &[]), &[], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(1), None, None);
+    report.observe(&before, &after, &[killed(2, 1)], &db);
+    let mut json: serde_json::Value = serde_json::from_str(&serde_json::to_string(report.save().json()).unwrap()).unwrap();
+    // The killer's class becomes one the rest of the log does not hold.
+    let frigate = serde_json::to_value(db.key(OTHER).unwrap()).unwrap();
+    let frigate_class = Report::new(&swap_world(0, vec![scout(&db, 9, 0)], &[]), &db, "Test".into(), PlayerId(0), None, None)
+        .ships(PlayerId(0), 0)[0].class.clone();
+    assert_ne!(frigate_class, "Unit");
+    for ship in json["ships"].as_array_mut().expect("the ships, as pairs") {
+        if let Some(killer) = ship[1].get_mut("killer").filter(|k| !k.is_null()) { killer["def"] = frigate.clone(); }
+    }
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(1), None, None);
+    loaded.restore(&SavedLog::read(&json).expect("a log"), &db);
+    assert!(matches!(&loaded.ships(PlayerId(1), 0)[0].end, Some((1, ShipEnd::Destroyed(Some(by)))) if by.class == frigate_class && by.side == "Player 1"));
+    // Without the field, as an older build wrote the log.
+    let mut stripped = 0;
+    for ship in json["ships"].as_array_mut().expect("the ships, as pairs") {
+        stripped += usize::from(ship[1].as_object_mut().expect("a ship").remove("killer").is_some());
+    }
+    assert_eq!(stripped, 2, "every ship is written with the field");
+    let old = SavedLog::read(&json).expect("an older log is still a log");
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(1), None, None);
+    loaded.restore(&old, &db);
+    let lost = loaded.ships(PlayerId(1), 0);
+    assert!(matches!(&lost[0].end, Some((1, ShipEnd::Destroyed(None)))), "the ship is still lost, by nothing the log knows");
+    assert_eq!(lost[0].line_count(), 3);
+}

@@ -564,7 +564,9 @@ impl Report {
         (self.ships, self.holders, self.last_row) = (ships, holders, last_row);
         (self.battles, self.hits) = (battles, hits);
         let defs: BTreeSet<ContentKey> = self.players.values().flat_map(|s| s.classes.keys().copied())
-            .chain(self.ships.values().map(|s| s.def)).chain(self.history.iter().map(|e| e.def)).collect();
+            .chain(self.ships.values().map(|s| s.def)).chain(self.history.iter().map(|e| e.def))
+            // A killer is not always a ship of the lists' own entries: its class has to be named too.
+            .chain(self.ships.values().filter_map(|s| s.killer.as_ref().map(|k| k.def))).collect();
         for def in defs { self.name_def(db, def); }
         self.fill_labels(db);
     }
