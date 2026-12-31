@@ -1117,6 +1117,7 @@ impl Plugin for MenuScenePlugin {
         }
         app.init_resource::<TextureCache>()
             .init_resource::<PartCache>()
+            .init_resource::<crate::render::hulls::NeutralLight>()
             .add_systems(Update, (despawn_visuals, spawn_visuals).chain().in_set(GameSet::Input).after(open)
                 .run_if(resource_exists_and_changed::<MenuSceneConfig>))
             .add_systems(Update, despawn_visuals.in_set(GameSet::Input).after(close).run_if(resource_removed::<MenuScene>))

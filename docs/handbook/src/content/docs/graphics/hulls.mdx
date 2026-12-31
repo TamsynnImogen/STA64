@@ -66,11 +66,13 @@ repaired the part grows back with the repair progress.
 
 ### SOD bump maps
 
-In the effective `ART_CFG.h`, set `#define A2FO_BUMP_SUFFIX "_bump"`
-(alias `BumpTextureSuffix`) to enable relief in Stock and discover
-bump maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
-`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A bump slot in the SOD
-takes precedence even when its file is missing.
+A mesh whose SOD names a bump texture is drawn with relief, in every game
+profile but Armada I, which has no bump maps. Nothing has to be declared.
+
+For a model without a bump slot, set `#define A2FO_BUMP_SUFFIX "_bump"`
+(alias `BumpTextureSuffix`) in the effective `ART_CFG.h`. A diffuse named
+`mymod_hull` then looks for `mymod_hull_bump.dds` or `mymod_hull_bump.tga`.
+A bump slot in the SOD takes precedence even when its file is missing.
 
 The file type decides how the picture is read, not its content:
 
@@ -86,9 +88,20 @@ Stock lights shorter ones darker. Mirrored UVs are fine: the directions
 follow them.
 
 There is no strength setting: the slope in the map is the slope that is lit.
-In Stock a bump-mapped hull takes no ambient light, so the side away from
-every light is black except for glow and emissive maps. Without a valid suffix Stock keeps the flat look and Refit can still use
-the authored height slot.
+In Stock a bump-mapped hull has a light of its own, as in the original games:
+
+- It takes no ambient light, neither the map's nor its material's, so the side
+  away from every light is black except for glow and emissive maps.
+- A `team*` group shows the `diffuse` colour of its material and no team
+  colour. Leave the groups that carry the team colour to a mesh without a bump
+  texture.
+- A lighting material of model 0 is lit like the others.
+- The texture's alpha cuts nothing out.
+
+All of this holds for a flat bump map too. Only solid groups are drawn this way:
+an `additive`, `alpha`, `atmosphere` or `translucent` group of the same mesh has
+no relief and is lit like any other hull, with ambient light and team colour. On
+a glowing mesh every group counts as solid.
 
 ### Specular and emissive maps
 
@@ -217,6 +230,10 @@ itself hides the check box in both versions. While it is off:
   texture folders is replaced by it: for `myship.tga`, add `myship_ntc.tga` (or
   `.dds`; the original Fleet Operations 3 reads only the `.tga`) with the colour
   painted in.
+
+In Stock, the solid team groups of a mesh with a bump texture stay uncoloured with
+the option on too, and in Armada II: they always show their material's `diffuse`
+colour (see [SOD bump maps](#sod-bump-maps)).
 
 The minimap, race icons, selection marks and the set-up screen's swatches keep
 their colours. Mission scripts can still set a player's colour; hulls show it
