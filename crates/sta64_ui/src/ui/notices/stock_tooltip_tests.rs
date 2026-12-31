@@ -221,6 +221,10 @@ fn the_fleet_operations_look_takes_the_stock_box() {
     app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1)), plain: "Plain".into(), parts: parts(), rest: 0.0 });
     app.update();
     assert_eq!((words(&mut app), node(&mut app).display), ("Plain".to_owned(), Display::Flex));
+    // Without a stock HUD on screen the plain box shows, opaque.
+    app.world_mut().resource_mut::<StockTextCanvas>().0 = None;
+    app.update();
+    assert_eq!(fill(&mut app), 1.0);
     // Armada II's own box stays opaque.
     let mut stock = stock_rig();
     hover(&mut stock, Tooltip::new("Short"), 1.0);

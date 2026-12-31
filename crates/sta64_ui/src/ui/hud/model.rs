@@ -2111,16 +2111,18 @@ mod tests {
             units.extend((0..owned).map(|n| unit(&db, 3 + n as u32, "fx_frigate", 1, 100.0, None)));
             let f = feed(db, units, &[2]);
             let item = build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap();
-            build_tip_parts(&f, item.key, &item.requirements).unwrap()
+            let requirements: Vec<_> = item.requirements.iter().cloned().chain([Unmet::CapacityFull("otherlist".into())]).collect();
+            build_tip_parts(&f, item.key, &requirements).unwrap()
         };
+        let other = || Unmet::CapacityFull("otherlist".into());
         for owned in [0, 1] {
             let tip = parts("K_CAP", owned);
             let line = tip.fleet_cap.expect("the limit's line");
             assert_eq!((line.text.as_str(), line.sums.used, line.sums.max, line.sums.own), ("K_CAP", owned as i64, 1, 1));
-            assert!(tip.requirements.is_empty(), "{:?}", tip.requirements);
+            assert_eq!(tip.requirements, [other()], "another list's line stays");
         }
         let bare = parts("", 1);
-        assert_eq!((bare.fleet_cap, bare.requirements), (None, vec![Unmet::CapacityFull("smallcap".into())]));
+        assert_eq!((bare.fleet_cap, bare.requirements), (None, vec![Unmet::CapacityFull("smallcap".into()), other()]));
     }
 
     /// A craft still being built fills the fleet cap in the menu as it does in the sim, with a text tree too.

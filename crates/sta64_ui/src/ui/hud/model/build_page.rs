@@ -320,7 +320,8 @@ pub(in crate::ui::hud) fn special_tip(feed: &HudFeed, act: &Act) -> Option<super
 
 /// What a replacement weapon's button lists as its cost in Fleet Operations 4 and Roots: per entry the
 /// amount the player must have (`required*`) where it is above zero, else the cost, in the hooks' order
-/// (read from the hooks, static). The other games list none.
+/// (read from the hooks, static). The four resources, required or cost, are shown times the player's cost
+/// multiplier; crew and officers as written (the same). The other games list none.
 fn replacement_cost(feed: &HudFeed, weapon: &sta_content::WeaponDef) -> Vec<crate::ui::hud::stock::tooltip_text::CostPart> {
     use crate::ui::hud::stock::tooltip_text::{CostPart, Shown};
     use sta_content::Profile;
@@ -461,9 +462,10 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
             shown: Shown::Forms { short: !raw_is_zero, verbose: raw >= ROOTS_VERBOSE_BUILD_TIME_MIN },
         });
     }
-    // The limit's own text says what a "full" line would.
+    // The limit's own text says what its "full" line would; another list's line stays.
     let fleet_cap = fleet_cap_line(feed, db, def, player_race);
-    let requirements = requirements.iter().filter(|unmet| fleet_cap.is_none() || !matches!(unmet, Unmet::CapacityFull(_))).cloned().collect();
+    let told = def.fleet_cap.as_ref().filter(|_| fleet_cap.is_some()).map(|cap| cap.name.as_str());
+    let requirements = requirements.iter().filter(|unmet| !matches!(unmet, Unmet::CapacityFull(name) if told == Some(name.as_str()))).cloned().collect();
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip"),

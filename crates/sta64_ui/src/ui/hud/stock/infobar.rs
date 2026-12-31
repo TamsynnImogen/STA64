@@ -339,8 +339,9 @@ fn round_half_even(value: Fixed) -> i64 {
     }
 }
 
-/// The seconds text of a class without a rate: the hooks' runtime writes the quotient so (read from the hooks, static).
-const NO_RATE_TEXT: &str = "INFs";
+/// The seconds text of a class without a rate, below and above its maximum: the hooks' runtime writes the quotient
+/// so (read from the hooks, static).
+const NO_RATE_TEXT: [&str; 2] = ["INFs", "-INFs"];
 
 /// Seconds with one decimal and an `s` suffix, halves rounded away from zero (the hooks' format,
 /// read from the hooks, static).
@@ -369,7 +370,7 @@ fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) ->
             } else if now == Fixed::ZERO {
                 local(SPECIAL_ENERGY_EMPTY_KEY)
             } else if rate == Fixed::ZERO {
-                NO_RATE_TEXT.into()
+                NO_RATE_TEXT[usize::from(now.to_bits() > full)].into()
             } else {
                 tenths_of_seconds((full - now.to_bits()) as f64 / rate.to_bits() as f64)
             })
@@ -768,6 +769,7 @@ mod tests {
         assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_READY");
         assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_EMPTY");
         assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "INFs");
+        assert_eq!(text(energy(610.0, 700.0, 600.0, 0.0), &strings), "-INFs");
         assert_eq!(text(energy(600.0, 600.0, 600.0, 0.0), &strings), "<GUI_SD_SPE_READY>", "full needs no rate");
     }
 

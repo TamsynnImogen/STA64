@@ -614,12 +614,15 @@ fn tip_cfg_colours(
     hud: Option<Res<super::hud::HudConfig>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     fonts: Option<Res<crate::render::sprite_font::SpriteFonts>>,
+    canvas: Option<Res<crate::render::stock_font::StockTextCanvas>>,
     mut tips: Query<&mut BackgroundColor, With<TipBox>>,
     mut texts: Query<&mut SpriteText, With<TipText>>,
 ) {
     let stock = profile.as_ref().is_some_and(|p| p.is_stock());
     let (background, text) = tip_colours(hud.as_deref().and_then(|h| h.gui.as_ref()), stock, &theme);
-    let rule = fonts.as_deref().and_then(|f| f.rule).filter(|_| profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::FleetOps));
+    // Only the stock box is see-through; STA64's plain one keeps the layout's colour.
+    let stock_box = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let rule = fonts.as_deref().and_then(|f| f.rule).filter(|_| stock_box);
     let background = rule.and_then(super::stock_tooltip::fill_alpha).map_or(background, |alpha| background.with_alpha(alpha));
     for mut b in &mut tips {
         if b.0 != background {
