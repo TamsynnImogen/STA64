@@ -3663,7 +3663,7 @@ fn a_repeated_order_switches_off_by_the_toggle_key() {
 #[test]
 fn a_roots_auto_off_aura_switches_off_when_nobody_near_is_attacked() {
     use sta_content::stock_special::{Aura, StockSpecial};
-    use super::a2::AURA_AUTO_OFF_MODE as MODE;
+    use super::weapon_rules::AURA_AUTO_OFF_MODE as MODE;
     const INTERVAL: u64 = 30;
     // Whether the aura is still on after a few intervals, with `hit` stamped at the cast.
     let on_after = |profile: Profile, mode: i32, hit: Option<i32>| {
@@ -3710,7 +3710,7 @@ fn a_roots_auto_off_aura_runs_one_interval_and_saves_its_timer() {
     use sta_content::stock_special::{Aura, StockSpecial};
     let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 30 }), A2Target::Immediate, false);
     aura.energy_cost = Fixed::ZERO;
-    aura.base.hit_chance_mode = super::a2::AURA_AUTO_OFF_MODE;
+    aura.base.hit_chance_mode = super::weapon_rules::AURA_AUTO_OFF_MODE;
     let db = ContentDb::builder().profile(Profile::Fo4).unit(ship("booster", &["aura"])).weapon(aura).build().unwrap();
     let mut sim = setup(db);
     let booster = spawn(&mut sim, "booster", 0, 0);
@@ -3760,7 +3760,7 @@ fn a_roots_holding_beam_party_arrives_after_its_flight() {
     };
     let stock = boards_after(Profile::Sta2Classic);
     assert_eq!(boards_after(Profile::FleetOps4), stock);
-    let flight = sta_core::seconds_to_ticks(super::a2::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS);
+    let flight = sta_core::seconds_to_ticks(super::weapon_rules::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS);
     assert!(flight > 0);
     assert_eq!(boards_after(Profile::Fo4), stock + flight, "the party's flight");
 }

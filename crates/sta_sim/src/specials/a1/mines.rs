@@ -1,7 +1,7 @@
 //! Stock anti-matter mine arming, detection and flight (static executable).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, ContentDb, Profile, WeaponDef};
+use sta_content::{A2Effect, ContentDb, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
@@ -9,6 +9,7 @@ use crate::Sim;
 use crate::combat::ordnance_motion::{difference, direction, dot, length, max_axis, shield_entry, steer, travel};
 use crate::relations::Diplomacy;
 use crate::specials::rules;
+use crate::specials::weapon_rules::MineFlight;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -32,7 +33,7 @@ impl MineMotion {
     }
 }
 
-/// Where an Armada II family mine steers on `target`, as an offset from its centre in world
+/// Where a mine that aims at a hit location steers on `target`, as an offset from its centre in world
 /// axes: the mine rolls a hit location as a hit would, without a shooter (so no facing
 /// share), and takes the node of that location's aim list nearest the target's centre
 /// (static executable; `sta_content::target_hardpoints`). The roll is drawn from the mine
@@ -54,13 +55,13 @@ pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems:
 }
 
 pub(super) fn stock_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    db.profile().is_stock_armada()
+    MineFlight::of(db.profile()).is_an_engines()
         && (weapon.class.0 == "antimine" && weapon.a1_special.is_some_and(|data| data.kind == Kind::Mines)
             || stock_gravity_mine(db, weapon))
 }
 
 pub(in crate::specials) fn stock_gravity_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    db.profile().is_stock_armada()
+    MineFlight::of(db.profile()).is_an_engines()
         && weapon.class.0 == "gravmine" && gravity(weapon).is_some()
 }
 
@@ -161,7 +162,7 @@ impl Sim {
         if self.clock < motion.arm_at {
             return true;
         }
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let turning = MineFlight::of(db.profile()) == MineFlight::Turning;
         let gravity = gravity(weapon);
         let Some(id) = flight.target else {
             let detect = weapon.base.detect_radius
@@ -188,7 +189,7 @@ impl Sim {
         };
         let Some(target) = self.units.get(id) else { return false };
         let centre = difference(target.pos, flight.at);
-        let offset = if armada_one {
+        let offset = if turning {
             centre
         } else {
             let local = aim_offset(db, flight.id, target, &self.subsystems, Some(self.system_holds()));
@@ -197,7 +198,7 @@ impl Sim {
         let distance = length(offset);
         let hz = Fixed::from_int(TICK_HZ as i32);
         let max_speed = weapon.shot_speed.max(Fixed::ZERO);
-        let (step, next_speed) = if armada_one {
+        let (step, next_speed) = if turning {
             let limit = (weapon.base.omega_turn.unwrap_or(Fixed::ONE) / hz).clamp(Fixed::ZERO, crate::kinematics::pi());
             if distance > Fixed::ZERO {
                 motion.heading = steer(motion.heading, direction(offset, distance), limit);
@@ -210,7 +211,7 @@ impl Sim {
         };
         motion.speed = next_speed;
         let shift = travel(motion.heading, step);
-        let shielded = weapon.base.ignore_shield != Some(true) && if armada_one {
+        let shielded = weapon.base.ignore_shield != Some(true) && if turning {
             target.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO
         } else {
             target.shields.now[0] > Fixed::ZERO
@@ -227,7 +228,7 @@ impl Sim {
             let along = dot(motion.heading, centre).clamp(Fixed::ZERO, step);
             (length(difference(centre, travel(motion.heading, along))) <= radius).then_some(target.pos)
         }).flatten();
-        if shield_contact.is_some() || distance < step || (!armada_one && distance == step) {
+        if shield_contact.is_some() || distance < step || (!turning && distance == step) {
             let damage = if let Some((fraction, _)) = gravity {
                 if !self.is_dying(id) {
                     self.apply_gravity_mine(id, flight.caster, weapon.key, fraction);
@@ -249,7 +250,7 @@ mod tests {
     use std::sync::Arc;
 
     use sta_content::def::ShieldGeometry;
-    use sta_content::{A1SpecialDef, DefRef, Hardpoint, MapDef, UnitDef, WeaponKind};
+    use sta_content::{A1SpecialDef, DefRef, Hardpoint, MapDef, Profile, UnitDef, WeaponKind};
     use sta_core::{EntityId, PlayerId, TeamId};
 
     use super::*;

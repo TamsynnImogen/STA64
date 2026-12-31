@@ -13,7 +13,11 @@ use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
-use super::rules::{POINT_DEFENCE_ALLIES, PointDefenceScore, free_ordnance_defence_always_on, point_defence_score, scores_damage_specials};
+use super::rules::{
+    Choice, HoldingBeamScore, POINT_DEFENCE_ALLIES, PointDefenceScore, a_targetless_remodulation_scores_its_caster,
+    free_ordnance_defence_always_on, growing_field_power_weight, point_defence_score, scores_damage_specials,
+    the_weakest_ally_is_uncloaked_and_shielded,
+};
 
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
@@ -45,13 +49,6 @@ fn attack_power(db: &ContentDb, unit: &Entity) -> Fixed {
 /// The growing-field cannon's location score: it needs at least this many assessed enemies (read from the
 /// executable, static).
 const GROWING_FIELD_MIN_ENEMIES: usize = 3;
-
-/// The growing-field cannon's score per point of the assessed enemies' summed `attackPower`: 0.1 in stock
-/// Armada II, Fleet Operations 3.x and 4.0 (read from the executables, static), 0.2 in Roots (read from the
-/// Roots executable, static).
-fn growing_field_power_weight(profile: Profile) -> Fixed {
-    if profile == Profile::Fo4 { Fixed::from_f64(0.2) } else { Fixed::from_f64(0.1) }
-}
 
 /// The hologram emitter needs at least this many assessed enemies (read from the executables, static; every
 /// Armada II family game).
@@ -114,9 +111,6 @@ const HOLDING_BEAM_MIN_HULL: f64 = 0.01;
 /// Fleet Operations 4.0 and Roots: the boarding rate (`boardingSize` per `boardingInterval` second) is
 /// scaled by this before it is divided by the target's crew (read from the hook, static).
 const HOLDING_BEAM_BOARDING_SCALE: i32 = 20;
-/// Fleet Operations 4.0: a caster no computer player controls scores a boarding holding beam at this
-/// (read from the hook, static). Roots scores it 0 there.
-const HOLDING_BEAM_HUMAN_SCORE: f64 = 0.75;
 
 /// The craft's crew as `[now, max]`, `None` for a crewless class.
 fn crew(unit: &Entity) -> Option<[Fixed; 2]> {
@@ -249,7 +243,7 @@ impl<'a> Situation<'a> {
     /// lets through. [`Sim::enemy_picks`] leaves out derelicts as well.
     pub(super) fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let enemies = self.enemies.iter().copied()
             .filter(|enemy| armada_one || distance(self.caster.pos, enemy.pos) <= self.scan)
             .filter(|enemy| keep(enemy));
@@ -269,13 +263,13 @@ impl<'a> Situation<'a> {
         [threat, shielded, closest]
     }
 
-    /// The ally with the lowest shield fraction, then the one with the most shield points. Roots takes
-    /// the first only among the allies that are not cloaked and have shields (read from the Roots
-    /// executable, static).
+    /// The ally with the lowest shield fraction ([`the_weakest_ally_is_uncloaked_and_shielded`]), then the one with
+    /// the most shield points.
     fn ally_candidates(&self, profile: Profile) -> [Option<&'a Entity>; 2] {
-        let armada_one = profile == Profile::Sta1Classic;
+        let armada_one = Choice::of(profile) == Choice::Armada1;
+        let picky = the_weakest_ally_is_uncloaked_and_shielded(profile);
         let weakest = self.allies.iter().copied()
-            .filter(|ally| profile != Profile::Fo4
+            .filter(|ally| !picky
                 || !ally.flags.contains(UnitFlags::CLOAKED) && ally.shields.max > Fixed::ZERO)
             .min_by_key(|ally| (shield_ratio(ally, armada_one), ally.id));
         let strongest = self.allies.iter().copied().max_by_key(|ally| {
@@ -342,7 +336,7 @@ impl Sim {
 
     pub(super) fn automatic_a1_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
         use A1SpecialKind::*;
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
         match data.kind {
             Mines if !self.untargeted_in_reach(db, combat, weapon) => None,
@@ -372,7 +366,7 @@ impl Sim {
             }
             // Armada II family: a temporal weapon with `AItargetLocation` has its own location score;
             // without the key the computer does not cast it (`temporal_location_utility`).
-            Stasis if db.profile().is_armada2() && weapon.base.targets.ai_location == Some(true) => {
+            Stasis if Choice::of(db.profile()) == Choice::Armada2 && weapon.base.targets.ai_location == Some(true) => {
                 self.temporal_location_utility(db, combat, weapon)
             }
             Reflector if self.recently_attacked_for_special(combat.caster) => {
@@ -384,8 +378,8 @@ impl Sim {
     }
 
     pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
-        let armada_two = db.profile().is_armada2();
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
+        let armada_two = Choice::of(db.profile()) == Choice::Armada2;
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
@@ -451,7 +445,7 @@ impl Sim {
 
     /// The score of casting `weapon` at the unit `target`, `None` where its effect has no such score.
     fn unit_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, target: &Entity, rng: &mut crate::Rng) -> Option<Fixed> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let caster = combat.caster;
         let (energy, max_energy) = self.special_energy(db, caster);
         let score = match rule.effect {
@@ -527,10 +521,7 @@ impl Sim {
             .find(|&key| db.weapon(key).is_some_and(|weapon| weapon.assimilatable.is_some()) && !held(key))
     }
 
-    /// The holding beam's score of `target`. Stock Armada II and Fleet Operations 3.x weigh the target's
-    /// shields, crew and `intrinsicValue` (read from the executables, static); Fleet Operations 4.0 and
-    /// Roots replace the score with one of the boarding party against the target's crew (read from the
-    /// hook, static).
+    /// The holding beam's score of `target` ([`HoldingBeamScore`]).
     #[allow(clippy::too_many_arguments)]
     fn holding_beam_utility(
         &self, db: &ContentDb, weapon: &WeaponDef, caster: &Entity, target: &Entity, (energy, max_energy): (Fixed, Fixed),
@@ -542,7 +533,7 @@ impl Sim {
         let energy_fraction = if max_energy > Fixed::ZERO { energy / max_energy } else { Fixed::ZERO };
         let min_energy = Fixed::from_f64(HOLDING_BEAM_MIN_ENERGY);
         let red = crate::combat::boarding::crew_red_status(db, self.unit_race(caster.id).unwrap_or(""));
-        if !db.profile().is_fleet_ops4_family() {
+        let HoldingBeamScore::PartyAgainstCrew { for_a_human } = HoldingBeamScore::of(db.profile()) else {
             if energy_fraction < min_energy {
                 return None;
             }
@@ -552,7 +543,7 @@ impl Sim {
             }
             let crew_term = Fixed::from_f64(HOLDING_BEAM_CREW_OFFSET) - crew_fraction(target);
             return Some(shield_ratio(target, false) * crew_term * intrinsic_value(db, target));
-        }
+        };
         if weapon.energy_cost != Fixed::ZERO && energy_fraction <= min_energy {
             return None;
         }
@@ -573,9 +564,7 @@ impl Sim {
             return None;
         }
         if !self.computer_seat(caster.owner) {
-            // Roots stores the low byte of a team test's register instead of the constant: zero for the
-            // first four seats, a tiny positive value after them. STA64 takes zero (no cast) for every seat.
-            return (db.profile() == Profile::FleetOps4).then(|| Fixed::from_f64(HOLDING_BEAM_HUMAN_SCORE));
+            return for_a_human;
         }
         let rate = party * Fixed::from_int(TICK_HZ as i32 * HOLDING_BEAM_BOARDING_SCALE);
         let per_crew = Fixed::from_int(i32::try_from(interval.max(1)).unwrap_or(i32::MAX)) * target_crew;
@@ -639,7 +628,7 @@ impl Sim {
     }
 
     fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed, rng: &mut crate::Rng) -> Option<Fixed> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let n = Fixed::from_int(combat.enemies.len() as i32);
         let enemy_power = || combat.enemies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
         let allied_power = || combat.allies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
@@ -649,10 +638,7 @@ impl Sim {
                 && shield_ratio(combat.caster, armada_one) <= Fixed::from_f64(0.5) => Fixed::ONE,
             A2Effect::MicroDrain { .. } => micro_drain_score(combat),
             A2Effect::Stock(StockSpecial::HoloEmitter) if !armada_one => area_score(db, combat, effect, rng)?,
-            // Roots: a shield remodulation that needs no target scores the caster itself, as the
-            // targeted one scores its target (read from the Roots executable, static). The other games
-            // would score a missing unit; STA64 never casts it there.
-            A2Effect::Remodulate if db.profile() == Profile::Fo4
+            A2Effect::Remodulate if a_targetless_remodulation_scores_its_caster(db.profile())
                 && shield_ratio(combat.caster, false) <= Fixed::from_f64(0.5)
                 && self.recently_attacked_for_special(combat.caster) => intrinsic_value(db, combat.caster),
             A2Effect::DeathChant { .. } if !armada_one && combat.allies.len() >= 4
