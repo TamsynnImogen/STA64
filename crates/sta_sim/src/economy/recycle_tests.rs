@@ -107,7 +107,13 @@ fn at_a_yard_it_flies_there_and_returns_the_yards_fraction() {
     assert_eq!(w.sim.recycles.job_of(ship).and_then(|j| j.yard), Some(yard));
     w.run(2);
     assert!(w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()), "travelling first");
+    assert!(w.sim.view().recycled_at_yard.is_empty(), "the yard has not started");
+    while w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()) {
+        w.run(1);
+    }
+    assert_eq!(w.sim.view().recycled_at_yard, [ship]);
     w.run(60 * 30);
+    assert!(w.sim.view().recycled_at_yard.is_empty());
     assert!(w.sim.unit(ship).is_none(), "docked and recycled");
     assert!(near(w.stock(0) - before.0, 300.0), "the yard's 0.5 of 600: {:?}", w.stock(0) - before.0);
     assert!(near(w.stock(2) - before.1, 240.0), "metal: the race's 0.8");

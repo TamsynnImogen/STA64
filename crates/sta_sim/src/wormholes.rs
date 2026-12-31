@@ -1018,7 +1018,7 @@ impl Sim {
         (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP))
     }
 
-    fn on_map(&self, p: Vec3) -> bool {
+    pub(crate) fn on_map(&self, p: Vec3) -> bool {
         self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z)
     }
 

@@ -85,7 +85,7 @@ pub use a1_scout::A1Scout;
 pub use a2_scout::ScoutWatch;
 use a1_special_attack::SpecialAttack;
 mod guard;
-pub use guard::can_guard;
+pub use guard::{can_guard, takes_any_ward};
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

@@ -151,9 +151,7 @@ fn the_order_is_validated_and_replaced_like_the_other_orders() {
         assert!(sim.scripted.job(guard).is_none());
         assert!(ev.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "no rejection for ward {w:?}");
     }
-    // A player may not guard an enemy craft, nor give the order to another seat's craft.
-    take(&mut sim, order(1, 2, Order::Guard { units: vec![guard], ward: foe }));
-    assert!(sim.scripted.job(guard).is_none());
+    // Nor may a player give the order to another seat's craft.
     take(&mut sim, order(2, 0, Order::Guard { units: vec![guard], ward: foe }));
     assert!(sim.scripted.job(guard).is_none());
     // The script seat may.
@@ -268,6 +266,18 @@ fn armada_one_guard_settles_a_fixed_distance_from_a_moved_ward() {
     let d = flat(pos(&sim, guard), pos(&sim, ward));
     assert!((d - n(super::guard::A1_SPACING)).abs() <= n(6), "the guard settled {d:?} from the ward");
     assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+}
+
+/// A player may set a guard beside an enemy's craft in every game; STA64's own content keeps to friends.
+#[test]
+fn a_player_may_guard_an_enemy_craft_except_in_native() {
+    for profile in Profile::ALL {
+        let (mut sim, db, guard, _) = pair_in(profile);
+        let foe = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(900, 900), AHEAD).unwrap();
+        run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward: foe })], 1);
+        let taken = matches!(sim.scripted.job(guard), Some(Job::Guard { ward, .. }) if *ward == foe);
+        assert_eq!(taken, profile != Profile::Native, "{profile:?}");
+    }
 }
 
 #[test]

@@ -650,6 +650,9 @@ fn tech_assimilation_refuses_a_target_that_may_not_be_decommissioned() {
         if !mid_beam {
             sim.step(&[switch(target, false)]);
         }
+        // What the pointer asks agrees with the order.
+        let content = sim.content.clone().unwrap();
+        assert_eq!(super::a2_special_target_ok(&sim.view(), &content, carrier, 0, Target::Entity(target)), mid_beam);
         let out = sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
         assert_eq!(out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), mid_beam);
         if mid_beam {

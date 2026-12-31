@@ -96,6 +96,9 @@ const COMPUTER_GREEN_ALERT: &str = "ComputerGreenAlert";
 const CANNOT_REPAIR: &str = "CannotRepair";
 const SHIP_DECOMMISSION: &str = "ShipDecommission";
 const STATION_DECOMMISSION: &str = "StationDecommission";
+// The computer's line for an order nobody can carry out (a lookup name into the install's events table; read from the
+// executable, static).
+const INVALID_ACTION: &str = "InvalidAction";
 const STATION_RECREWING: &str = "StationRecrewing";
 // The computer's nebula lines (a lookup name into the install's events table; read from the
 // executable, static): said on entering a dangerous nebula, and on low crew or shields in one.
@@ -529,6 +532,7 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Alert(AlertState::Green) => Line::Topic(VoiceTopic::GreenAlert),
         OrderKind::Decommission => Line::Computer(if who.station { STATION_DECOMMISSION } else { SHIP_DECOMMISSION }),
         OrderKind::Recrew => Line::Computer(STATION_RECREWING),
+        OrderKind::Refused => Line::Computer(INVALID_ACTION),
         // The engines say eventCloakEngage/Disengage when the cloak's state changes, not on the
         // order (see `SimEvent::CloakStarted` in `run_voices`).
         _ => return None,
@@ -1447,6 +1451,7 @@ mod tests {
             assert_eq!(t(p, OrderKind::Repair, Speaker::default()), Some(Line::Computer(CANNOT_REPAIR)));
             assert_eq!(t(p, OrderKind::Alert(AlertState::Red), ship), Some(Line::Topic(VoiceTopic::RedAlert)));
             assert_eq!(t(p, OrderKind::Alert(AlertState::Green), ship), Some(Line::Topic(VoiceTopic::GreenAlert)));
+            assert_eq!(t(p, OrderKind::Refused, ship), Some(Line::Computer(INVALID_ACTION)));
             assert_eq!(t(p, OrderKind::Decommission, ship), Some(Line::Computer(SHIP_DECOMMISSION)));
             assert_eq!(t(p, OrderKind::Decommission, Speaker { station: true, ..ship }), Some(Line::Computer(STATION_DECOMMISSION)));
         }

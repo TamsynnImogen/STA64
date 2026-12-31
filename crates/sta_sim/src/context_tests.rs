@@ -190,7 +190,13 @@ fn a_producer_with_a_physics_speed_rallies_and_a_rig_does_not() {
 /// A colony ship votes Colonize on a colonizable planet it may take (the order of the armed command),
 /// and nothing on one it may not.
 #[test]
-fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
+fn a_colony_ship_votes_colonize_on_a_colonizable_planet_and_is_refused_on_others() {
+    for profile in Profile::ALL {
+        colony_votes(profile);
+    }
+}
+
+fn colony_votes(profile: Profile) {
     use crate::colony::ColonyView;
     use crate::view::{UnitFlags, UnitView, WorldView};
     use sta_content::{ColonizePodDef, DefRef, Hardpoint, PlanetRole, PopulationRules, Rules, UnitDef, WeaponDef, WeaponKind};
@@ -209,7 +215,9 @@ fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
         p
     };
     let rules = Rules::default().with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) });
-    let db = ContentDb::builder().weapon(pod).unit(ship).unit(planet("cx_planet", true)).unit(planet("cx_dead", false)).build().unwrap().with_rules(rules);
+    let mut warship = UnitDef::new("cx_warship", "craft");
+    warship.movement.max_speed = Fixed::ONE;
+    let db = ContentDb::builder().profile(profile).weapon(pod).unit(warship).unit(ship).unit(planet("cx_planet", true)).unit(planet("cx_dead", false)).build().unwrap().with_rules(rules);
     let make = |id: u32, odf: &str, owner: PlayerId| UnitView {
         id: EntityId(id), def: db.key(odf).unwrap(), owner,
         pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
@@ -219,6 +227,7 @@ fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
     let view = WorldView {
         units: vec![
             make(1, "cx_colony", PlayerId(0)),
+            make(2, "cx_warship", PlayerId(0)),
             make(10, "cx_planet", crate::world::NEUTRAL),
             make(11, "cx_planet", PlayerId(1)),
             make(12, "cx_dead", crate::world::NEUTRAL),
@@ -234,6 +243,16 @@ fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
     assert_eq!(ask(12), None, "not colonizable");
     assert_eq!(ask(13), None, "a colonizer is already at work");
     assert_eq!(super::takers(Some(&db), &view, &ask(10).unwrap()), vec![EntityId(1)]);
+    // The Armada II family refuses the click there; with a craft that has no action on a planet it is a plain move.
+    let refused = |own: &[u32], planet: u32| {
+        super::colonize_refused(Some(&db), &view, &own.iter().copied().map(EntityId).collect::<Vec<_>>(), EntityId(planet))
+    };
+    assert!(!refused(&[1], 10));
+    for planet in [11, 12, 13] {
+        assert_eq!(refused(&[1], planet), profile.is_armada2(), "{profile:?} {planet}");
+        assert!(!refused(&[1, 2], planet) && !refused(&[2], planet) && !refused(&[], planet), "{profile:?} {planet}");
+    }
+    assert!(!refused(&[1], 2), "a ship is no planet");
 }
 
 #[test]
@@ -389,5 +408,70 @@ fn a_yard_is_offered_for_a_damaged_system_but_not_for_one_disabled_for_good() {
         assert_eq!(offer(&sim), None, "{profile:?}: nobody to send");
         sim.economy.set_personnel(PlayerId(0), Some(Fixed::from_int(50)), None);
         assert_eq!(offer(&sim), repair, "{profile:?}: half a crew missing");
+    }
+}
+
+/// In the Armada II family a move is refused when no selected craft has working engines; one that has takes all along.
+#[test]
+fn a_move_of_craft_with_dead_engines_is_refused_in_the_armada_two_family() {
+    use crate::view::UnitFlags;
+    for profile in Profile::ALL {
+        let ship = |name: &str| UnitDef::new(name, "craft");
+        let (sim, db, a, b) = face_off(profile, ship("one"), ship("two"), &[]);
+        let mut view = (*sim.view()).clone();
+        let refused = |view: &crate::WorldView, units: &[EntityId]| super::move_refused(Some(&db), view, units);
+        assert!(!refused(&view, &[a, b]) && !refused(&view, &[]), "{profile:?}");
+        view.units.iter_mut().find(|u| u.id == a).unwrap().flags = UnitFlags::ENGINES_OFF;
+        assert_eq!(refused(&view, &[a]), profile.is_armada2(), "{profile:?}");
+        assert!(!refused(&view, &[a, b]), "{profile:?}: one can fly");
+    }
+}
+
+/// Roots gives no attack on a latinum field to a craft with a regular weapon that fires at a place; its armed Attack
+/// takes the place. Another armed craft in the selection attacks the field, and then all do.
+#[test]
+fn roots_takes_the_place_of_a_latinum_field_for_a_weapon_aimed_at_places() {
+    for profile in Profile::ALL {
+        let plain = sta_content::fake::db().weapons().next().unwrap().clone();
+        let mut mortar = plain.clone();
+        mortar.odf = "mortar".into();
+        mortar.base.targets.location = Some(true);
+        let mut special = mortar.clone();
+        special.odf = "special".into();
+        special.base.special = Some(true);
+        let ship = |name: &str, weapons: &[&str]| {
+            let mut d = UnitDef::new(name, "craft");
+            d.hull = Fixed::from_int(100);
+            d.hardpoints = weapons.iter().map(|w| Hardpoint { weapon: DefRef::new(*w), node: String::new(), arc: None }).collect();
+            d
+        };
+        let mut b = ContentDb::builder().profile(profile)
+            .unit(ship("siege", &["mortar"])).unit(ship("gunboat", &[plain.odf.as_str()])).unit(ship("caster", &[plain.odf.as_str(), "special"]))
+            .unit(ship("hull", &[])).unit(UnitDef::new("field", "latinum"));
+        for w in [plain.clone(), mortar, special] {
+            b = b.weapon(w);
+        }
+        let db = b.build().unwrap();
+        let make = |id: u32, odf: &str, owner: u8| crate::view::UnitView {
+            id: EntityId(id), def: db.key(odf).unwrap(), owner: PlayerId(owner),
+            pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+            flags: crate::view::UnitFlags::SELECTABLE, progress: None,
+        };
+        // The field shows an enemy, so that a click votes at all.
+        let view = crate::WorldView {
+            units: vec![make(1, "siege", 0), make(2, "gunboat", 0), make(3, "caster", 0), make(4, "hull", 0), make(5, "field", 1), make(6, "hull", 1)],
+            ..Default::default()
+        };
+        let roots = profile == Profile::Fo4;
+        let ids = |units: &[u32]| units.iter().copied().map(EntityId).collect::<Vec<_>>();
+        let attacks = |units: &[u32], target: u32| matches!(context_order(Some(&db), &view, PlayerId(0), &ids(units), EntityId(target)), Some(Order::Attack { .. }));
+        let place = |units: &[u32], target: u32| super::armed_attack_takes_the_place(&db, &view, &ids(units), EntityId(target));
+        assert_eq!((attacks(&[1], 5), place(&[1], 5)), (!roots, roots), "{profile:?}");
+        assert_eq!((attacks(&[1, 4], 5), place(&[1, 4], 5)), (!roots, roots), "{profile:?}: an unarmed craft has no say");
+        assert!(attacks(&[1, 2], 5) && !place(&[1, 2], 5), "{profile:?}: the gunboat attacks, and so do all");
+        assert!(attacks(&[3], 5) && !place(&[3], 5), "{profile:?}: a special weapon does not count");
+        assert!(attacks(&[1], 6) && !place(&[1], 6), "{profile:?}: another target");
+        assert!(!place(&[4], 5), "{profile:?}: nobody is armed");
     }
 }

@@ -4,8 +4,8 @@
 //! Rule (Armada II GUARD, command 23; read from the executable, static): the ward is the
 //! command's target object; the script call needs both objects to be live craft and tests
 //! no owner and no special-forces flag; its parameter and voice flag are not applied. The
-//! order ends (the craft stops) when the ward is gone, dying or no craft. A player may guard
-//! an own or allied craft; scripts and the bench any craft. Self-guarding is refused. On
+//! order ends (the craft stops) when the ward is gone, dying or no craft. A player's seat may guard
+//! any owner's craft too ([`takes_any_ward`]). Self-guarding is refused. On
 //! Armada I a guard whose ward goes into a wormhole takes the same gate and guards again on
 //! the far side (the original's follow, #1481, `crate::wormholes`).
 //!
@@ -131,6 +131,18 @@ pub fn can_guard(content: Option<&ContentDb>, kind: EntityKind, def: ContentKey)
             && db.unit(def).is_some_and(|def| def.class.0 == "asteroid"))
 }
 
+/// Whether a player's Guard order takes a ward of any owner, an enemy's included; else own and allied wards only.
+pub fn takes_any_ward(profile: Profile) -> bool {
+    match profile {
+        // Measured on the original.
+        Profile::Sta1Classic => true,
+        // Neither the pointer nor the order asks whose the object is (read from the executables, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 impl Sim {
     /// The ward as a live object eligible for this profile.
     fn live_ward(&self, ward: EntityId) -> Option<&Entity> {
@@ -162,12 +174,12 @@ impl Sim {
     }
 
     /// The crafts of `ids` (already the ones `player` may give a scripted order)
-    /// that may guard `ward`: not the ward itself, and for a player's seat not
-    /// an enemy's ward outside Armada I. Empty when the ward is not a live craft or station.
+    /// that may guard `ward`: not the ward itself, and for a player's seat an
+    /// enemy's ward only where [`takes_any_ward`]. Empty when the ward is not a live craft or station.
     pub(super) fn guard_takers(&self, player: PlayerId, ids: Vec<EntityId>, ward: EntityId) -> Vec<EntityId> {
         let Some(w) = self.live_ward(ward) else { return Vec::new() };
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let any_owner = !player.is_player() || self.armada1();
+        let any_owner = !player.is_player() || self.content.as_deref().is_some_and(|db| takes_any_ward(db.profile()));
         ids.into_iter()
             .filter(|&id| id != ward)
             .filter(|&id| self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft && (any_owner || !dip.is_enemy(u.owner, w.owner))))

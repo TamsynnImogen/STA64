@@ -194,6 +194,7 @@ pub fn a2_special_target_ok(
                     && (matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
                         || t.flags.contains(UnitFlags::ENGINES_OFF)
                         || view.appearance.systems(id).and_then(|systems| systems[0]).is_some_and(|engines| !engines.enabled))))
+                && !(is_tech_assimilation(rule) && view.script_reads.no_decommission.binary_search(&id).is_ok())
                 && (t.owner == u.owner || !t.flags.contains(UnitFlags::CLOAKED))
                 && (view.visibility.is_empty()
                     || view
@@ -212,6 +213,10 @@ pub fn a2_special_target_ok(
         }),
         _ => false,
     }
+}
+
+fn is_tech_assimilation(rule: A2SpecialDef) -> bool {
+    matches!(rule.effect, A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { .. }, .. }))
 }
 
 impl Sim {
@@ -243,8 +248,7 @@ impl Sim {
     /// The tech assimilation weapon's `CanAttack` refuses a target that may not be
     /// decommissioned (read from the executable, static).
     pub(in crate::specials) fn assimilation_refused(&self, rule: A2SpecialDef, target: EntityId) -> bool {
-        matches!(rule.effect, A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { .. }, .. }))
-            && self.switches.get(target).no_decommission
+        is_tech_assimilation(rule) && self.switches.get(target).no_decommission
     }
 
     pub(super) fn tractor_target_disabled(&self, db: &ContentDb, w: &WeaponDef, caster: &Entity, target: EntityId) -> bool {

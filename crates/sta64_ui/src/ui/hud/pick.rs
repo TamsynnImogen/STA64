@@ -10,11 +10,12 @@ use super::model::{Act, HudFeed, TargetMode};
 use super::press::say_armed;
 use super::{Armed, HudPointer, HudState, commands, ghost, model, special_hotkeys, stock};
 use crate::input::orders::Aim;
-use crate::input::select::{Targetable, pickable, unit_under_where};
+use crate::input::hover::Pointed;
+use crate::input::select::pickable;
 use crate::shared::i18n::tr;
 use crate::shared::notices::{Notice, Severity};
 use crate::shared::selection::{OrderTargets, PatrolPick};
-use crate::sim_link::{CommandQueue, OrderIssued, OrderKind};
+use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, SelectionChanged};
 
 /// Whether the armed pick takes patrol waypoints: Armada I's Patrol. While the waypoint key
 /// (Tab) is held the command button lays points; letting it go orders a loop through exactly
@@ -36,6 +37,29 @@ fn patrol_movers(feed: &HudFeed) -> Vec<EntityId> {
         .collect()
 }
 
+/// A new selection drops the armed command.
+pub(super) fn drop_on_new_selection(mut changed: MessageReader<SelectionChanged>, feed: Res<HudFeed>, mut state: ResMut<HudState>) {
+    if changed.read().count() > 0 && state.targeting.is_some()
+        && feed.content.as_deref().is_some_and(|db| new_selection_disarms(db.profile()))
+    {
+        state.targeting = None;
+        state.key_pick = false;
+    }
+}
+
+/// Whether a new selection drops an armed command it could take as well.
+fn new_selection_disarms(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Any new selection sets the ordinary pointer again (read from the executables, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not read.
+        Profile::Sta1Classic => false,
+        // Ours: the command stays while the selection can take it.
+        Profile::Native => false,
+    }
+}
+
 /// The click that places an armed build: the point on the ground under the
 /// pointer, at the builder's height.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -48,7 +72,7 @@ pub(super) fn place_on_click(
     feed: Res<HudFeed>,
     mut queue: ResMut<CommandQueue>,
     mut issued: MessageWriter<OrderIssued>,
-    units: Targetable,
+    pointed: Pointed,
     local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     mut targets: ResMut<OrderTargets>,
     bounds: Res<ghost::PlacementBounds>,
@@ -89,14 +113,14 @@ pub(super) fn place_on_click(
             state.key_pick = false;
             return;
         }
+        let target = aim.0.and_then(|a| pointed_target(&feed, a, &pointed, local.as_deref().and_then(|l| l.0)));
+        let warp = armed_move_warps(&feed, keys.as_deref());
         // Armada II: a command key gives its order at once when the object under the cursor (or empty space) is
         // one the command's `dest` takes, else the command waits for a click (read from the executable, static).
         if std::mem::take(&mut state.key_pick) {
-            let local = local.as_deref().and_then(|l| l.0);
             if let Some(a) = aim.0.filter(|_| !pointer.0)
-                && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode),
-                    unit_under_where(a.cursor, a.ray, &units, |t| pickable(&feed.view, local, t)))
-                && let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local, where_point)
+                && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode), target)
+                && let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp)
             {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
                 return;
@@ -124,9 +148,9 @@ pub(super) fn place_on_click(
             return;
         }
         let Some(a) = aim.0 else { return };
-        if let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0), where_point) {
+        if let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp) {
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
-        } else if drops_pick(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)) {
+        } else if drops_pick(&feed, mode, target) {
             state.targeting = None;
         }
         return;
@@ -222,14 +246,28 @@ pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, y
     if mode != TargetMode::Move || plain {
         return Some((orders, ids));
     }
-    let warped = orders
+    Some((warped(orders), ids))
+}
+
+/// `orders` with every plain move as a warp move.
+fn warped(orders: Vec<Order>) -> Vec<Order> {
+    orders
         .into_iter()
         .map(|o| match o {
             Order::Move { units, to, queue, .. } => Order::MoveWarp { units, to, queue },
             other => other,
         })
-        .collect();
-    Some((warped, ids))
+        .collect()
+}
+
+/// Whether the armed Move command gives a warp move: Alt is held, by the rule of the plain right-click
+/// ([`crate::input::orders::world_warp`]; the engine turns every move into a warp move there, read from the
+/// executable, static), and some selected craft can warp.
+fn armed_move_warps(feed: &HudFeed, keys: Option<&ButtonInput<KeyCode>>) -> bool {
+    let db = feed.content.as_deref();
+    keys.is_some_and(|k| crate::input::orders::world_warp(k, db))
+        && crate::sim_link::warp_allowed(&feed.view, db)
+        && crate::input::orders::movers_can_warp(db, &feed.view, &feed.own_selection())
 }
 
 /// Whether a click on the minimap aims an armed command: Armada II content only (read from that game's executable
@@ -297,28 +335,41 @@ pub(super) fn armed_from_minimap(
     }
 }
 
-/// Whether a refused click at `aim` also drops the armed pick: an Armada I transport pick
+/// Whether a refused click on `target` also drops the armed pick: an Armada I transport pick
 /// on a transport target that no carrier is in range of (measured on the original).
-fn drops_pick(feed: &HudFeed, mode: TargetMode, aim: crate::input::select::AimState, units: &Targetable, local: Option<sta_sim::PlayerId>) -> bool {
+fn drops_pick(feed: &HudFeed, mode: TargetMode, target: Option<EntityId>) -> bool {
     mode == TargetMode::Transport
-        && unit_under_where(aim.cursor, aim.ray, units, |t| pickable(&feed.view, local, t)).is_some_and(|target| {
+        && target.is_some_and(|target| {
             let carriers = commands::transporters(feed, &feed.own_selection(), false);
             transport_target(feed, target) && !carriers.is_empty() && !carriers.contains(&target)
                 && commands::in_transport_range(feed, carriers, target).is_empty()
         })
 }
 
-/// The same picked unit, visibility gate and ground height used by a left click and its cursor.
+/// The object an armed pick is aimed at, for its click and its cursor: the one a click selects.
+fn pointed_target(feed: &HudFeed, aim: crate::input::select::AimState, pointed: &Pointed, local: Option<sta_sim::PlayerId>) -> Option<EntityId> {
+    pointed.unit(feed.content.as_deref(), aim, |t| pickable(&feed.view, local, t))
+}
+
+/// What a left click gives, and so what its cursor shows. With `warp` a move to a place is a warp move; one into a
+/// transwarp gate is not.
 fn order_at_aim(
     feed: &HudFeed,
     mode: TargetMode,
     aim: crate::input::select::AimState,
-    units: &Targetable,
-    local: Option<sta_sim::PlayerId>,
+    target: Option<EntityId>,
     where_point: Option<&crate::input::where_point::WherePoint>,
+    warp: bool,
 ) -> Option<(Vec<Order>, Vec<EntityId>)> {
-    let target = unit_under_where(aim.cursor, aim.ray, units, |t| pickable(&feed.view, local, t));
-    target_order(feed, mode, target, order_point(feed, aim, where_point))
+    let (orders, ids) = target_order(feed, mode, target, order_point(feed, aim, where_point))?;
+    let warp = warp && mode == TargetMode::Move && target.and_then(|t| armed_move_gate(feed, t)).is_none();
+    Some((if warp { warped(orders) } else { orders }, ids))
+}
+
+/// Where the armed Move command over `target` goes when that is a sensor array with an open transwarp gate.
+fn armed_move_gate(feed: &HudFeed, target: EntityId) -> Option<SimVec3> {
+    let db = feed.content.as_deref().filter(|db| sta_sim::context::armed_move_takes_transwarp_gate(db.profile()))?;
+    sta_sim::context::transwarp_entry(db, &feed.view, target).map(|gate| gate.pos)
 }
 
 /// The point an armed pick on open ground is aimed at: the main view's order point with its height
@@ -335,8 +386,8 @@ fn order_point(feed: &HudFeed, aim: crate::input::select::AimState, where_point:
 
 /// The cursor of an armed pick, `valid` when a click would give an order (the table of
 /// `input::context::decide`). Armed Attack over open space or an own unit is an attack at that point or on that
-/// unit and shows the attack cursor (measured, #1151).
-pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
+/// unit and shows the attack cursor (measured, #1151). `a2_table`: [`crate::ui::cursor::has_a2_table`].
+pub(crate) fn armed_cursor_name(a2_table: bool, mode: TargetMode, valid: bool) -> &'static str {
     use crate::ui::cursor::{CursorAction as A, action_cursor};
     // The action table's rows (Armada II: read from the executable, static); the invalid column when refused.
     let row = match mode {
@@ -353,16 +404,16 @@ pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
         TargetMode::TradeDestination => Some(A::EndTrade),
         TargetMode::Rally => Some(A::SetRallyPoint),
         TargetMode::Decommission => Some(A::Decommission),
+        TargetMode::Special(_) | TargetMode::WeaponPick(_) | TargetMode::RailSpecial(_) if a2_table => Some(A::SpecialAttack),
         TargetMode::Special(_) | TargetMode::WeaponPick(_) | TargetMode::RailSpecial(_) => None,
     };
     match (mode, row, valid) {
-        // INTERIM: the table has no invalid name for these two rows (the first row's cursor is drawn for them
-        // with Armada II content); the move refusal stays as before for every content until the callers
-        // (`input::context`) know the content's profile.
-        (TargetMode::Rally | TargetMode::Decommission, _, false) => "c_nomove",
+        // The Armada II table has no refused name for these two rows and draws the first row's cursor. INTERIM: other
+        // content shows the move refusal.
+        (TargetMode::Rally | TargetMode::Decommission, _, false) if !a2_table => "c_nomove",
         (_, Some(row), valid) => action_cursor(row, !valid),
-        // INTERIM: a special weapon's armed cursor is the attack cursor and its refusal (the original's table has its
-        // own special-weapon pair; the Armada I and other games' special abilities are not read).
+        // A special weapon's armed cursor without that table's own pair is the attack cursor: Armada I's special
+        // abilities share the attack mode (read from the executable, static).
         (_, None, true) => "c_attack",
         (_, None, false) => "c_noattack",
     }
@@ -375,7 +426,8 @@ pub(super) fn armed_cursor(
     aim: Res<Aim>,
     pointer: Res<HudPointer>,
     feed: Res<HudFeed>,
-    units: Targetable,
+    pointed: Pointed,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
@@ -388,7 +440,13 @@ pub(super) fn armed_cursor(
     let Some(a) = aim.0 else { wanted.0 = crate::ui::cursor::DEFAULT; return };
     if let Some(mode) = state.targeting {
         let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
-        wanted.0 = armed_cursor_name(mode, order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0), where_point.as_deref()).is_some());
+        let target = pointed_target(&feed, a, &pointed, local.as_deref().and_then(|l| l.0));
+        let given = order_at_aim(&feed, mode, a, target, where_point.as_deref(), armed_move_warps(&feed, keys.as_deref()));
+        wanted.0 = match &given {
+            Some((orders, _)) if matches!(orders[..], [Order::MoveWarp { .. }]) => "c_warp",
+            Some(_) if mode == TargetMode::Move && target.is_some_and(|t| armed_move_gate(&feed, t).is_some()) => "c_wormin",
+            _ => armed_cursor_name(crate::ui::cursor::has_a2_table(feed.content.as_deref()), mode, given.is_some()),
+        };
     } else if let Some(armed) = state.placing.as_ref() {
         let valid = feed.view.unit(armed.builder)
             .and_then(|b| ground_point(a.ray, b.pos.y.to_f32()))
@@ -455,16 +513,15 @@ pub fn a1_rail_transport(feed: &HudFeed, target: EntityId) -> (Option<model::Loo
     (look, target_order(feed, TargetMode::Transport, Some(target), None).map(|(orders, _)| orders))
 }
 
-/// Whether the player may pick `id` to guard: a live craft or station. Armada I takes any owner's,
-/// an enemy's included (measured on the original); elsewhere an enemy's is refused, as the sim
-/// refuses it. Empty space is no ward: the pick stays armed (measured).
+/// Whether the player may pick `id` to guard: a live craft or station, an enemy's only where the sim takes
+/// it ([`sta_sim::orders::takes_any_ward`]). Empty space is no ward: the pick stays armed (measured).
 fn guard_ward(feed: &HudFeed, id: EntityId) -> bool {
     let (Some(u), Some(db)) = (feed.view.unit(id), feed.content.as_deref()) else { return false };
     let Some(def) = db.unit(u.def) else { return false };
     sta_sim::orders::can_guard(Some(db), EntityKind::of_def(def), u.def)
         && model::finished(u) && u.hull[0] > sta_sim::Fixed::ZERO
         && !u.flags.contains(UnitFlags::DYING)
-        && (db.profile() == sta_content::Profile::Sta1Classic || !enemy_target(feed, u.owner))
+        && (sta_sim::orders::takes_any_ward(db.profile()) || !enemy_target(feed, u.owner))
 }
 
 /// Resolve a grid target against the current view, after capability and ownership checks.
@@ -484,9 +541,11 @@ pub(super) fn target_order(
             // One order for the whole selection: the sim's group record places the craft (the client sends no offsets).
             let picked: Vec<EntityId> = ids.iter().copied().filter(|id| feed.view.unit(*id).is_some()).collect();
             if picked.is_empty() { return None; }
-            vec![Order::Move { units: picked, to: point?, queue: false, mode: None }]
+            let gate = target.and_then(|t| armed_move_gate(feed, t));
+            vec![Order::Move { units: picked, to: gate.or(point)?, queue: false, mode: None }]
         }
-        TargetMode::Attack => match target.filter(|&id| !(ids.len() == 1 && ids[0] == id)) {
+        TargetMode::Attack => match target.filter(|&id| !(ids.len() == 1 && ids[0] == id)
+            && !feed.content.as_deref().is_some_and(|db| sta_sim::context::armed_attack_takes_the_place(db, &feed.view, &ids, id))) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
                 if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
@@ -501,7 +560,8 @@ pub(super) fn target_order(
             }
             // Open space, or the one selected unit itself: an attack at the point under the pointer (Armada II:
             // the unit's own action over a point in attack mode is an attack at that point, and a unit gives no
-            // action over itself, so the point under it is taken; read from the executable, static; the
+            // action over itself, so the point under it is taken; read from the executable, static; a latinum
+            // field in Roots the same, [`sta_sim::context::attack_takes_the_place`]; the
             // cursor over open space is measured).
             None => vec![Order::AttackPoint { units: ids.clone(), at: point? }],
         },
@@ -855,15 +915,17 @@ mod target_tests {
             assert!(target_order(&f, TargetMode::Guard, Some(EntityId(5)), p).is_none());
             assert!(target_order(&f, TargetMode::Guard, Some(EntityId(1)), p).is_none(), "not its own ward");
         }
-        // An enemy craft is a ward in Armada I (measured), not elsewhere (the sim refuses it).
-        assert!(target_order(&a1_feed(&[1]), TargetMode::Guard, Some(EntityId(4)), p).is_some());
+        // An enemy craft is a ward in the originals, not in STA64's own content, as in the sim.
+        for f in [a1_feed(&[1]), a2_feed(&[1])] {
+            assert!(target_order(&f, TargetMode::Guard, Some(EntityId(4)), p).is_some());
+        }
         assert!(target_order(&feed(&[1]), TargetMode::Guard, Some(EntityId(4)), p).is_none());
         // Stations get neither.
         assert!(!target_mode_available(&a1_feed(&[3]), TargetMode::Patrol));
         assert!(!target_mode_available(&a1_feed(&[3]), TargetMode::Guard));
-        assert_eq!(armed_cursor_name(TargetMode::Patrol, true), "c_patrol");
-        assert_eq!(armed_cursor_name(TargetMode::Guard, true), "c_guard");
-        assert_eq!(armed_cursor_name(TargetMode::Guard, false), crate::ui::cursor::FIRST_ROW);
+        assert_eq!(armed_cursor_name(false, TargetMode::Patrol, true), "c_patrol");
+        assert_eq!(armed_cursor_name(false, TargetMode::Guard, true), "c_guard");
+        assert_eq!(armed_cursor_name(false, TargetMode::Guard, false), crate::ui::cursor::FIRST_ROW);
     }
 
     fn trade_feed() -> HudFeed {
@@ -956,8 +1018,8 @@ mod target_tests {
         view.units[3].crew = Some([Fixed::from_int(30), Fixed::from_int(50)]);
         view.units[3].shields = [[Fixed::from_int(50), Fixed::from_int(50)]; 4];
         view.players = vec![player(1, 1, None), player(2, 2, None)];
-        assert_eq!(armed_cursor_name(TargetMode::TransportAttack, true), "c_capture");
-        assert_eq!(armed_cursor_name(TargetMode::TransportAttack, false), "c_nocapture");
+        assert_eq!(armed_cursor_name(false, TargetMode::TransportAttack, true), "c_capture");
+        assert_eq!(armed_cursor_name(false, TargetMode::TransportAttack, false), "c_nocapture");
         assert!(matches!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(4)), None),
             Some((orders, ids)) if ids == vec![EntityId(1)]
                 && matches!(orders.as_slice(), [Order::Transport { units, target: EntityId(4), attack: true }] if units == &[EntityId(1)])));
@@ -993,7 +1055,7 @@ mod target_tests {
         assert!(matches!(target_order(&f, TargetMode::Repair, Some(EntityId(4)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Repair { yard: None, .. }])));
         // A station alone cannot go to a yard.
         assert!(!target_mode_available(&feed(&[3]), TargetMode::Repair));
-        assert_eq!(armed_cursor_name(TargetMode::Repair, true), "c_repair");
+        assert_eq!(armed_cursor_name(false, TargetMode::Repair, true), "c_repair");
     }
 
     #[test]
@@ -1044,7 +1106,7 @@ mod target_tests {
         assert!(matches!(target_order(&f, TargetMode::Decommission, None, p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Decommission { yard: None, .. }])));
         // An enemy's ship is no yard: the sim picks.
         assert!(matches!(target_order(&f, TargetMode::Decommission, Some(EntityId(4)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Decommission { yard: None, .. }])));
-        assert_eq!(armed_cursor_name(TargetMode::Decommission, true), "c_decommission");
+        assert_eq!(armed_cursor_name(false, TargetMode::Decommission, true), "c_decommission");
     }
 
     /// SIM-41: a repair ship aimed at a ship that is not a yard is sent to repair it; aimed at a yard it
@@ -1254,33 +1316,102 @@ mod target_tests {
             (feed(&[2]), TargetMode::Mine, Some(EntityId(5)), "c_mining", "c_nomining"),
             (feed(&[3]), TargetMode::Rally, None, "c_rally", "c_nomove"),
         ] {
-            assert_eq!(armed_cursor_name(mode, target_order(&feed, mode, target, p).is_some()), valid);
-            assert_eq!(armed_cursor_name(mode, target_order(&feed, mode, Some(EntityId(99)), None).is_some()), refused);
+            assert_eq!(armed_cursor_name(false, mode, target_order(&feed, mode, target, p).is_some()), valid);
+            assert_eq!(armed_cursor_name(false, mode, target_order(&feed, mode, Some(EntityId(99)), None).is_some()), refused);
         }
         let stale = feed(&[99]);
-        assert_eq!(armed_cursor_name(TargetMode::Attack, target_order(&stale, TargetMode::Attack, Some(EntityId(4)), p).is_some()), "c_noattack");
+        assert_eq!(armed_cursor_name(false, TargetMode::Attack, target_order(&stale, TargetMode::Attack, Some(EntityId(4)), p).is_some()), "c_noattack");
     }
 
-    /// The armed picks' cursors are the action table's rows, valid or refused; the exceptions are the named INTERIM ones.
+    /// The armed picks' cursors are the action table's rows, valid or refused. With the Armada II table that is all of
+    /// them; other content has its own refusal for rally and decommission and the attack pair for a special weapon.
     #[test]
-    fn armed_cursors_are_the_action_tables_rows_except_the_named_interim_ones() {
+    fn armed_cursors_are_the_action_tables_rows() {
         use crate::ui::cursor::{CursorAction as A, FIRST_ROW, action_cursor};
-        for (mode, row) in [
-            (TargetMode::Move, A::Go), (TargetMode::Attack, A::Attack), (TargetMode::Mine, A::Mine), (TargetMode::Colonize, A::Colonize),
-            (TargetMode::Transport, A::Transport), (TargetMode::TransportAttack, A::TransportAttack), (TargetMode::Repair, A::RepairOther),
-            (TargetMode::TradeSource, A::StartTrade), (TargetMode::TradeDestination, A::EndTrade),
-        ] {
-            assert_eq!((armed_cursor_name(mode, true), armed_cursor_name(mode, false)), (action_cursor(row, false), action_cursor(row, true)), "{mode:?}");
+        let names = |a2, mode| (armed_cursor_name(a2, mode, true), armed_cursor_name(a2, mode, false));
+        let row = |row| (action_cursor(row, false), action_cursor(row, true));
+        for a2 in [false, true] {
+            for (mode, action) in [
+                (TargetMode::Move, A::Go), (TargetMode::Attack, A::Attack), (TargetMode::Mine, A::Mine), (TargetMode::Colonize, A::Colonize),
+                (TargetMode::Transport, A::Transport), (TargetMode::TransportAttack, A::TransportAttack), (TargetMode::Repair, A::RepairOther),
+                (TargetMode::TradeSource, A::StartTrade), (TargetMode::TradeDestination, A::EndTrade),
+            ] {
+                assert_eq!(names(a2, mode), row(action), "{mode:?}");
+            }
         }
-        // The valid cursors of rally and decommission are the table's; their refusal is not (INTERIM, named in the code).
-        assert_eq!(armed_cursor_name(TargetMode::Rally, true), action_cursor(A::SetRallyPoint, false));
-        assert_eq!(armed_cursor_name(TargetMode::Decommission, true), action_cursor(A::Decommission, false));
-        for mode in [TargetMode::Rally, TargetMode::Decommission] {
-            assert_ne!(armed_cursor_name(mode, false), FIRST_ROW, "{mode:?}: today's refusal, not yet the table's first row");
+        for (mode, action) in [(TargetMode::Rally, A::SetRallyPoint), (TargetMode::Decommission, A::Decommission)] {
+            assert_eq!(names(true, mode), (action_cursor(action, false), FIRST_ROW), "{mode:?}");
+            assert_eq!(names(false, mode), (action_cursor(action, false), "c_nomove"), "{mode:?}");
         }
-        // A special weapon keeps the attack pair (INTERIM).
-        assert_eq!(armed_cursor_name(TargetMode::Special(0), true), action_cursor(A::Attack, false));
-        assert_eq!(armed_cursor_name(TargetMode::Special(0), false), action_cursor(A::Attack, true));
+        assert_eq!(names(true, TargetMode::Special(0)), row(A::SpecialAttack));
+        assert_eq!(names(false, TargetMode::Special(0)), row(A::Attack));
+    }
+
+    /// The armed Move command with Alt held: a warp move and its cursor in the Armada II family.
+    #[test]
+    fn armed_move_with_alt_is_a_warp_move_in_the_armada_two_family() {
+        for (mut f, warps) in [(a2_feed(&[1]), true), (a1_feed(&[1]), false)] {
+            let db = f.content.take().unwrap();
+            let mut builder = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            for weapon in db.weapons() { builder = builder.weapon(weapon.clone()); }
+            for unit in db.units() {
+                let mut unit = unit.clone();
+                unit.movement.warp_speed = Fixed::from_int(300);
+                builder = builder.unit(unit);
+            }
+            f.content = Some(Arc::new(builder.build().unwrap()));
+            let mut app = click_app(f, HudState { targeting: Some(TargetMode::Move), ..Default::default() }, 500.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
+            app.world_mut().run_system_once(armed_cursor).unwrap();
+            assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, if warps { "c_warp" } else { "c_move" });
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            let sent = &app.world().resource::<CommandQueue>().0;
+            assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::MoveWarp { .. })]) == warps && sent.len() == 1, "{sent:?}");
+        }
+    }
+
+    /// The armed Move command over a sensor array that holds a transwarp gate open goes into the gate, with its cursor.
+    #[test]
+    fn armed_move_over_a_transwarp_array_goes_into_its_gate() {
+        for (mut f, into) in [(a2_feed(&[1]), true), (a1_feed(&[1]), false)] {
+            let db = f.content.take().unwrap();
+            let mut builder = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            for weapon in db.weapons() { builder = builder.weapon(weapon.clone()); }
+            for unit in db.units() { builder = builder.unit(unit.clone()); }
+            let mut array = sta_content::UnitDef::new("tw_array", "sensor");
+            array.is_transwarp_gate = true;
+            let db = Arc::new(builder.unit(array).build().unwrap());
+            f.content = Some(db.clone());
+            let gate_at = SimVec3::from_f32([700.0, 0.0, 0.0]);
+            let view = Arc::make_mut(&mut f.view);
+            view.units[2].def = db.key("tw_array").unwrap();
+            view.units[4].pos = gate_at;
+            view.a1_specials.transwarp_entries = vec![(EntityId(3), EntityId(5))];
+            let mut app = click_app(f, HudState { targeting: Some(TargetMode::Move), ..Default::default() }, 0.0);
+            app.world_mut().spawn((SimEntity(EntityId(3)), SelectRadius(10.0), GlobalTransform::default()));
+            app.world_mut().run_system_once(armed_cursor).unwrap();
+            assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, if into { "c_wormin" } else { "c_move" });
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            let sent = &app.world().resource::<CommandQueue>().0;
+            let [CommandKind::Order(Order::Move { to, .. })] = sent.as_slice() else { panic!("{sent:?}") };
+            assert_eq!(*to == gate_at, into);
+        }
+    }
+
+    /// A new selection drops the armed command in the Armada II family, also one it could take as well.
+    #[test]
+    fn a_new_selection_drops_an_armed_command_in_the_armada_two_family() {
+        for (f, dropped) in [(a2_feed(&[3]), true), (a1_feed(&[3]), false), (feed(&[3]), false)] {
+            let mut app = click_app(f, HudState { targeting: Some(TargetMode::Rally), ..Default::default() }, 0.0);
+            app.add_message::<SelectionChanged>().add_systems(Update, drop_on_new_selection);
+            app.update();
+            assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Rally));
+            app.world_mut().write_message(SelectionChanged);
+            app.update();
+            assert_eq!(app.world().resource::<HudState>().targeting.is_none(), dropped);
+        }
     }
 
     #[test]

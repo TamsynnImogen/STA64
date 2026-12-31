@@ -1,8 +1,9 @@
 //! Selection rules, from Refit's `qol/README.md` (QOL-3, 4, 5; stock behaviour
 //! where it says nothing). The click rules are the usual RTS ones.
 //!
-//! - Left click selects the unit under the cursor (strategic icon first, else
-//!   the nearest sphere on the ray). Click on empty space clears.
+//! - Left click selects the unit under the cursor: the hovered one, or by the ray
+//!   (strategic icon first, else the nearest sphere on it), see
+//!   [`Pointed`](super::hover::Pointed). Click on empty space clears.
 //! - Shift (the `AddModifier` key) click adds an unselected unit, removes a
 //!   selected one.
 //! - Left drag (over 6 px) box-selects own *ships* (craft, as the content
@@ -416,6 +417,8 @@ fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&
         .iter()
         .filter(|&(u, radius, gt, icon, shown)| {
             is_own(link, u.0)
+                // The engine stops drawing a craft as a yard starts to take it apart (read from the executable, static).
+                && view.recycled_at_yard.binary_search(&u.0).is_err()
                 && view.unit(u.0).is_some_and(|v| {
                     content.is_none_or(|c| c.0.unit(v.def).is_none_or(|d| !d.mines() && !roots_select_producer(d)))
                         && (roots_damaged(v) || view.effect_bar_rows.iter().any(|r| r.unit == v.id && r.kind == sta_sim::view::EffectBarKind::Slow))
@@ -696,7 +699,7 @@ pub fn select(
     aim: Res<Aim>,
     link: Res<SimLink>,
     max: Res<MaxSelection>,
-    units: Targetable,
+    pointed: super::hover::Pointed,
     content: Option<Res<ContentRes>>,
     ui_scale: Option<Res<UiScale>>,
     (hud_pointer, hud_state): (Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>),
@@ -738,13 +741,14 @@ pub fn select(
     let mut sel: Vec<EntityId> = if add { own_selection(&selection, &link) } else { vec![] };
     let content = content.as_deref();
     let ship = |id: EntityId| is_ship(&link, content, id);
+    let units = &pointed.units;
     if dragging {
         let roots = content.filter(|c| c.0.profile() == sta_content::Profile::Fo4);
         // Shift keeps existing eligible members; ordinary stations still drop.
         sel.retain(|&s| ship(s) || roots.is_some_and(|c| roots_box_producer(&link, c, s)));
         let (lo, hi) = (start.min(cursor), start.max(cursor));
         let mut candidates = Vec::new();
-        for (u, _, gt, strategic, _) in &units {
+        for (u, _, gt, strategic, _) in units {
             if is_own(&link, u.0)
                 && (ship(u.0) || roots.is_some_and(|c| roots_box_producer(&link, c, u.0)))
                 && let Some(p) = aim.project(visual_centre(gt, strategic))
@@ -770,7 +774,7 @@ pub fn select(
             }
             push_unique(&mut sel, id);
         }
-    } else if let Some(id) = unit_under_where(cursor, aim.ray, &units, |id| pickable(link.curr(), local.as_deref().and_then(|l| l.0), id)) {
+    } else if let Some(id) = pointed.unit(content.map(|c| &*c.0), aim, |id| pickable(link.curr(), local.as_deref().and_then(|l| l.0), id)) {
         // (With a local player only what its team sees is clickable: kept-drawn scenery outside the sensors is no fog leak; without one, everything drawn is.)
         let double = drag.last_click.is_some_and(|(t, last)| last == id && now - t <= DOUBLE);
         drag.last_click = if double { None } else { Some((now, id)) };
@@ -792,7 +796,7 @@ pub fn select(
                 (Some(def), Some(other)) => same_type(content, def, other),
                 _ => def == other,
             };
-            for (u, _, gt, strategic, _) in &units {
+            for (u, _, gt, strategic, _) in units {
                 if is_own(&link, u.0) && matches(def_of(&link, u.0)) && ship(u.0) == ship(id)
                     && aim.on_screen(visual_centre(gt, strategic)) {
                     push_unique(&mut sel, u.0);
@@ -1784,6 +1788,21 @@ mod tests {
         assert_eq!(next_ship_key(sta_content::Profile::Fo4, |_| {}, damage), [C, A], "without the exclusions both craft, newest first");
         let trading = |d: &mut sta_content::UnitDef| if d.odf == "yard" { d.class = sta_content::ClassLabel::new("trading_station") };
         assert!(next_ship_key(sta_content::Profile::Fo4, trading, |us| unit_mut(us, Y1).hull = at(ROOTS_HULL_EDGE)).is_empty(), "the trading station is a producer");
+    }
+
+    /// A craft that a yard takes apart is no longer drawn, so the key passes it over.
+    #[test]
+    fn roots_next_damaged_passes_over_a_craft_being_taken_apart() {
+        for apart in [false, true] {
+            let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+            aim_at(&mut app, 400.0, 400.0);
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            unit_mut(&mut view.units, C).hull = at(ROOTS_HULL_EDGE);
+            view.recycled_at_yard = if apart { vec![C] } else { Vec::new() };
+            app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            tap(&mut app, KeyCode::KeyW);
+            assert_eq!(sel(&app).is_empty(), apart);
+        }
     }
 
     #[test]
