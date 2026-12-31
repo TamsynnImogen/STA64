@@ -31,7 +31,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, OdfIndex};
 use sta_sim::command::LocalRouter;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Sim, TeamId, Vec3 as SimVec3};
+use sta_sim::{EntityId, Fixed, PlayerId, Sim, TeamId};
 
 use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
 use crate::shared::match_markers::{MapLightSource, BackgroundObject, MatchEntity};
@@ -175,52 +175,49 @@ impl Catalogue {
     }
 }
 
-/// The sim entities a map's objects became, found again by what they were placed
-/// as: `from_setup` spawns the `MapDef`'s objects, the view lists them back, and
-/// each BZN object takes the next entity of its definition, place and owner.
-struct Placed(HashMap<(ContentKey, [Fixed; 3], PlayerId), std::collections::VecDeque<EntityId>>);
+/// The sim entities a map file's objects became, by the object's index in the file: the
+/// conversion says which map object each became ([`sta_content::map::Conversion::placed`]), the sim
+/// which entity it made of that ([`Sim::map_objects`]). Not by place, definition or owner, which the
+/// conversion and the sim may change.
+struct Placed {
+    objects: Vec<Option<EntityId>>,
+    /// The entities no object took yet, with their owners.
+    left: std::collections::BTreeMap<EntityId, PlayerId>,
+}
 
 impl Placed {
-    fn of(sim: &Sim) -> Placed {
+    fn of(sim: &Sim, converted: &[Option<usize>]) -> Placed {
         use sta_sim::WorldSource;
-        let mut by: HashMap<_, std::collections::VecDeque<EntityId>> = HashMap::new();
-        for u in &sim.view().units {
-            by.entry((u.def, [u.pos.x, u.pos.y, u.pos.z], u.owner)).or_default().push_back(u.id);
+        Placed {
+            objects: converted.iter().map(|at| sim.map_objects().get((*at)?).copied().flatten()).collect(),
+            left: sim.view().units.iter().map(|u| (u.id, u.owner)).collect(),
         }
-        Placed(by)
     }
 
-    fn take(&mut self, key: ContentKey, o: &sta_bzn::MapObject) -> Option<EntityId> {
-        let p = SimVec3::from_f32([o.transform[9], o.transform[10], o.transform[11]]);
-        let owner = if o.team > 0 { PlayerId((o.team - 1).min(255) as u8) } else { sta_sim::world::NEUTRAL };
-        // Resources are neutral in the sim whoever the BZN gave them to (SIM-18).
-        let mut pop = |o| self.0.get_mut(&(key, [p.x, p.y, p.z], o)).and_then(|q| q.pop_front());
-        pop(owner).or_else(|| pop(sta_sim::world::NEUTRAL))
+    /// The entity of the file's object `index`, once.
+    fn take(&mut self, index: usize) -> Option<EntityId> {
+        let id = self.peek(index)?;
+        self.left.remove(&id);
+        Some(id)
     }
 
     /// The entity [`Placed::take`] would take, left in place.
-    fn peek(&self, key: ContentKey, o: &sta_bzn::MapObject) -> Option<EntityId> {
-        let p = SimVec3::from_f32([o.transform[9], o.transform[10], o.transform[11]]);
-        let owner = if o.team > 0 { PlayerId((o.team - 1).min(255) as u8) } else { sta_sim::world::NEUTRAL };
-        let first = |o| self.0.get(&(key, [p.x, p.y, p.z], o)).and_then(|q| q.front().copied());
-        first(owner).or_else(|| first(sta_sim::world::NEUTRAL))
+    fn peek(&self, index: usize) -> Option<EntityId> {
+        self.objects.get(index).copied().flatten().filter(|id| self.left.contains_key(id))
     }
 
-    /// Entities no BZN object took (`from_setup` made them from something the
+    /// Entities no object of the file took (`from_setup` made them from something the
     /// renderer does not draw as a ship).
     #[cfg(test)]
     fn rest(self) -> Vec<EntityId> {
         self.rest_where(|_| true)
     }
 
-    /// As [`Placed::rest`], keeping only the entities `keep` says yes to, by owner.
+    /// As [`Placed::rest`], keeping only the entities `keep` says yes to, by owner; ascending.
     fn rest_where(self, keep: impl Fn(PlayerId) -> bool) -> Vec<EntityId> {
-        let mut ids: Vec<EntityId> = self.0.into_iter().filter(|((_, _, owner), _)| keep(*owner)).flat_map(|(_, v)| v).collect();
-        ids.sort();
-        ids
+        self.left.into_iter().filter(|(_, owner)| keep(*owner)).map(|(id, _)| id).collect()
     }
 }
-
 
 /// Both the map loader and the live editor size the procedural sphere
 /// from the source model, never from its gameplay collision radius.
@@ -268,6 +265,8 @@ pub(crate) struct SimSide {
     pub(crate) skirmish: Option<Result<crate::game::Seats, String>>,
     /// A campaign mission's script and race, or why its script could not load (INT-M6).
     pub(crate) mission: Option<Result<MissionSide, String>>,
+    /// The map object each object of the file became ([`Placed`]).
+    pub(crate) placed: Vec<Option<usize>>,
 }
 
 /// What a campaign mission adds to the sim: its script and the seat's race.
@@ -350,7 +349,7 @@ pub(crate) fn build_mission_sim(
     let mission = launch.attach(&setup, &sim).map(|handle| MissionSide { local: launch.local_race(&setup, races), handle });
     let controllers = mission.as_ref().map(|m| vec![m.handle.controller()]).unwrap_or_default();
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
-    SimSide { warnings, setup, sim, controllers, skirmish: None, mission: Some(mission) }
+    SimSide { warnings, setup, sim, controllers, skirmish: None, mission: Some(mission), placed: converted.placed }
 }
 
 /// The sim of a map: the map view's (`skirmish: None`: one idle seat per owner or
@@ -394,7 +393,7 @@ pub(crate) fn build_sim(
         debug!("{}: {}", w.file, w.message);
     }
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
-    SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
+    SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None, placed: converted.placed }
 }
 
 fn instant_action_side(
@@ -403,6 +402,7 @@ fn instant_action_side(
 ) -> SimSide {
     let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
     let mut side = build_instant_action(converted.map, content, races, active);
+    side.placed = converted.placed;
     side.warnings.extend(converted.warnings);
     side
 }
@@ -420,7 +420,7 @@ fn build_instant_action(map: MapDef, content: Arc<ContentDb>, races: &sta_conten
         local: crate::game::local_race(races, race),
         summary: format!("instant action: {} map seats, {}", setup.players.len(), selected.local.map_or_else(|| "observing".into(), |id| format!("playing seat {}", id.0))),
     }));
-    SimSide { setup, sim, warnings, controllers, skirmish, mission: None }
+    SimSide { setup, sim, warnings, controllers, skirmish, mission: None, placed: Vec::new() }
 }
 
 /// The sim of a windowed `--scene` match (docs/TESTBENCH.md "Scenes"): one idle seat per
@@ -459,7 +459,7 @@ fn build_scene_sim(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Ra
         local: crate::game::local_race(races, race),
         summary: format!("scene: {} seats over {}, playing seat {local_team}", setup.players.len(), launch.map_name),
     }));
-    Ok(SimSide { setup, sim: bench.sim, warnings, controllers: Vec::new(), skirmish, mission: None })
+    Ok(SimSide { setup, sim: bench.sim, warnings, controllers: Vec::new(), skirmish, mission: None, placed: Vec::new() })
 }
 
 /// The seats of a map: every owner and start slot, and the one the client plays.
@@ -1301,7 +1301,7 @@ fn rebuild(
             match crate::game::net_match::build_side(&nm, converted.map, content.clone(), &races) {
                 Ok(n) => {
                     net_match = Some(nm);
-                    Some(SimSide { warnings: converted.warnings, setup: n.setup, sim: n.sim, controllers: n.controllers, skirmish: Some(Ok(n.seats)), mission: None })
+                    Some(SimSide { warnings: converted.warnings, setup: n.setup, sim: n.sim, controllers: n.controllers, skirmish: Some(Ok(n.seats)), mission: None, placed: converted.placed })
                 }
                 Err(why) => {
                     warn!("net match refused: {why}");
@@ -1313,7 +1313,7 @@ fn rebuild(
         }
         None => None,
     };
-    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } =
+    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission, placed: converted } =
         match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
             (Some(side), _, _, _) => side,
             (None, Some(launch), _, _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
@@ -1325,6 +1325,7 @@ fn rebuild(
                 let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
                 match build_scene_sim(converted.map, content.clone(), &races, launch) {
                     Ok(mut side) => {
+                        side.placed = converted.placed;
                         side.warnings.extend(converted.warnings);
                         side
                     }
@@ -1378,16 +1379,12 @@ fn rebuild(
     // The names this map gives its objects other than craft and stations, joined to the sim's ids by label (host-only; the
     // HUD reads them). A map without names gives an empty table.
     let mut instance_names = crate::ui::hud::instance_names::names_of_map(&map, &sim);
-    let mut placed = Placed::of(&sim);
+    let mut placed = Placed::of(&sim, &converted);
     if let Some(bytes) = source_bytes
         && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
     {
-        let mut source_placements = Placed::of(&sim);
-        let ids = map.objects.iter().enumerate().filter_map(|(index, object)| {
-            let key = content.key(&object.odf)?;
-            let id = source_placements.take(key, object)?;
-            Some((id, index))
-        }).collect();
+        let mut source_placements = Placed::of(&sim, &converted);
+        let ids = map.objects.iter().enumerate().filter_map(|(index, _)| Some((source_placements.take(index)?, index))).collect();
         match crate::editor::Document::new(path, bytes, map.clone()) {
             Ok(document) => {
                 if authoring && let Err(e) = document.restore_properties(&mut sim, &ids, &mut instance_names) {
@@ -1491,7 +1488,7 @@ fn rebuild(
     // Armada I's nebula light switch (`render/stock/nebula_light.rs`, `a1_sheds_light`): one read per map.
     let a1_light_switch = (content.profile() == sta_content::Profile::Sta1Classic)
         .then(|| sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h").and_then(|c| c.i64("ST3D_SHOW_LIGHT_SOURCE_INFO")));
-    for o in &map.objects {
+    for (index, o) in map.objects.iter().enumerate() {
         let sim_key = content.key(&o.odf).filter(|&k| content.unit(k).is_some());
         let Some(def) = db.key(&o.odf).and_then(|k| db.unit(k)) else {
             no_odf += 1;
@@ -1698,7 +1695,7 @@ fn rebuild(
             }
             // The sim's planet at this place gives the body its cities (RND-12); the ghost entity that stands for
             // it (below) stays, as nothing here takes it.
-            if let Some(id) = sim_key.and_then(|k| placed.peek(k, o)) {
+            if let Some(id) = placed.peek(index) {
                 commands.entity(entity).insert(crate::render::planet::PlanetColony(id));
                 if let Some(pick) = sim_key.and_then(|k| content.unit(k)).and_then(|d| linked_planet_pick_radius(d, radius)) {
                     planet_pick_radii.insert(id, pick);
@@ -1760,7 +1757,7 @@ fn rebuild(
         // What the sim made of the object (a unit of the content database) is drawn
         // by this entity: the ship moves with it and takes orders as one.
         // (The sim placed the moon in the marker's place: the same pick, see `MapDef::convert_bzn`.)
-        if let Some(id) = moon.map(|m| m.key).or(sim_key).and_then(|k| placed.take(k, o)) {
+        if let Some(id) = placed.take(index) {
             commands.entity(entity).insert(SimEntity(id));
             is_sim_object = true;
             // A resource (a moon) is neutral and never moves but is clicked for its info and
@@ -2353,6 +2350,7 @@ mod tests {
     }
 
     use super::*;
+    use sta_sim::Vec3 as SimVec3;
 
     /// A match starts without the debug overlay; F11 switches it on and off.
     #[test]
@@ -2587,32 +2585,53 @@ mod tests {
     /// view must draw and pick them; neutral leftovers (planets, nebulae) stay ghosts.
     #[test]
     fn a_matchs_start_units_are_not_ghosted() {
-        let z = Fixed::from_int(0);
-        let at = [z, z, z];
-        let mut m = HashMap::new();
-        m.insert((ContentKey::NONE, at, PlayerId(0)), std::collections::VecDeque::from([EntityId(1)]));
-        m.insert((ContentKey::NONE, at, sta_sim::world::NEUTRAL), std::collections::VecDeque::from([EntityId(2)]));
-        let keep_neutral = |o: PlayerId| o == sta_sim::world::NEUTRAL;
-        assert_eq!(Placed(m.clone()).rest_where(keep_neutral), vec![EntityId(2)]);
-        assert_eq!(Placed(m).rest(), vec![EntityId(1), EntityId(2)]);
+        let placed = || Placed { objects: Vec::new(), left: [(EntityId(2), sta_sim::world::NEUTRAL), (EntityId(1), PlayerId(0))].into() };
+        assert_eq!(placed().rest_where(|o| o == sta_sim::world::NEUTRAL), vec![EntityId(2)]);
+        assert_eq!(placed().rest(), vec![EntityId(1), EntityId(2)]);
     }
-    /// The planet's tag is the entity `take` would take, left in place: by definition, place and owner, a neutral
-    /// entity standing in for an owned object, and nothing for another place (RND-12).
+
+    /// Each object of a map file finds the entity the sim made of it, wherever the conversion put it: an orbital
+    /// station stands on its planet's ring, not where the file has it. One that missed its entity was drawn at the
+    /// file's place as well, with nothing behind it. Peeking leaves the entity (RND-12), taking takes it once.
     #[test]
-    fn peek_finds_the_entity_take_would_take_and_leaves_it() {
-        let key = ContentKey::NONE;
-        let at = |x: f32| sta_bzn::MapObject { team: 0, transform: { let mut t = [0.0; 12]; t[9] = x; t }, ..Default::default() };
-        let place = [SimVec3::from_f32([3.0, 0.0, 0.0]).x, Fixed::ZERO, Fixed::ZERO];
-        let mut m = HashMap::new();
-        m.insert((key, place, sta_sim::world::NEUTRAL), std::collections::VecDeque::from([EntityId(7), EntityId(8)]));
-        let mut placed = Placed(m);
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(7)));
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(7)), "peeking takes nothing");
-        assert_eq!(placed.peek(key, &at(4.0)), None);
-        let owned = sta_bzn::MapObject { team: 2, ..at(3.0) };
-        assert_eq!(placed.peek(key, &owned), Some(EntityId(7)), "the neutral entity stands in for an owned object");
-        assert_eq!(placed.take(key, &at(3.0)), Some(EntityId(7)));
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(8)), "after take the next one");
+    fn a_station_moved_onto_its_ring_finds_its_entity() {
+        let mut planet = sta_content::UnitDef::new("fx_world", "planet");
+        (planet.radius, planet.build_radius, planet.can_have_orbital_station) = (Fixed::from_int(90), Fixed::from_int(125), true);
+        let mut station = sta_content::UnitDef::new("fx_orbital", "p_mining");
+        station.orbit_time = Some(Fixed::from_int(100));
+        let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic).unit(planet).unit(station).build().unwrap());
+        let handle = |n: i32| i32::MIN + n;
+        let thing = |odf: &str, id: i32, names: Option<i32>, team: i32, x: f32| sta_bzn::MapObject {
+            odf: odf.into(), entity_id: handle(id), a2_class_handle: names.map(handle), team,
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 1000.0],
+            ..Default::default()
+        };
+        let map = sta_bzn::Map {
+            version: u32::MAX,
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![
+                thing("fx_unknown", 1, None, 0, 500.0),
+                thing("fx_orbital", 2, Some(4), 1, 1900.0),
+                thing("fx_orbital", 3, Some(5), 1, 4700.0),
+                thing("fx_world", 4, None, 0, 1000.0),
+                thing("fx_world", 5, None, 0, 5000.0),
+            ],
+            ..Default::default()
+        };
+        let converted = MapDef::convert_bzn(&map, &content, &mut |_| None);
+        let players = seats(&converted.map, Some(0), "fx");
+        let setup = GameSetup { seed: 1, players, map: Arc::new(converted.map), content, options: GameOptions::default() };
+        let sim = Sim::from_setup(&setup);
+        let mut placed = Placed::of(&sim, &converted.placed);
+        let view = sim.view();
+        assert_eq!(placed.peek(0), None, "no unit definition");
+        for (index, x) in [(1, 1200), (2, 4800), (3, 1000), (4, 5000)] {
+            let id = placed.peek(index).unwrap_or_else(|| panic!("object {index} finds its entity"));
+            assert_eq!(view.unit(id).unwrap().pos.x, Fixed::from_int(x), "object {index}");
+            assert_eq!(placed.take(index), Some(id), "peeking takes nothing");
+            assert_eq!(placed.take(index), None, "taken once");
+        }
+        assert_eq!(placed.rest(), vec![], "nothing is left to draw a second time");
     }
 
     use sta_sim::command::{Command, CommandKind, Edit, Order};
@@ -2673,7 +2692,7 @@ mod tests {
         let (db, index) = (Arc::new(db), Arc::new(index));
         let mut names: Vec<String> = vfs.list("bzn").into_iter().filter(|p| p.ends_with(".bzn")).collect();
         names.sort();
-        let mut maps = 0;
+        let (mut maps, mut linked) = (0, 0);
         for path in names.iter().step_by((names.len() / 8).max(1)) {
             let Some(Ok(data)) = vfs.read(path) else { continue };
             let Ok(bzn) = sta_bzn::parse(&data) else { continue };
@@ -2681,27 +2700,14 @@ mod tests {
                 continue;
             }
             let name = path.trim_start_matches("bzn/").trim_end_matches(".bzn");
-            let SimSide { setup, mut sim, warnings, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
-            let mut placed = Placed::of(&sim);
-            let (mut wanted, mut found, mut companions) = (0, 0, 0);
-            for o in &bzn.objects {
-                if let Some(k) = db.key(&o.odf).filter(|&k| db.unit(k).is_some()) {
-                    wanted += 1;
-                    // A resource marker is placed as its moon (`MapDef::convert_bzn`).
-                    let mut odfs = |n: &str| {
-                        sta_content::odf::resolve_exact_for_profile(n, db.profile(), &mut |n, v| index.load(&vfs, n, v)).ok().map(Arc::new)
-                    };
-                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut odfs);
-                    if !moons.is_empty() {
-                        companions += sta_content::map::marker_companions(&db, db.unit(k).unwrap(), o.entity_id as u64, &mut odfs).len();
-                    }
-                    let k = moons.get(o.entity_id as u64 as usize % moons.len().max(1)).copied().unwrap_or(k);
-                    found += usize::from(placed.take(k, o).is_some());
-                }
-            }
+            let SimSide { setup, mut sim, warnings, placed: converted, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
+            let mut placed = Placed::of(&sim, &converted);
+            let wanted = converted.iter().flatten().count();
+            let missed: Vec<&str> = (0..bzn.objects.len()).filter(|&i| converted[i].is_some() && placed.take(i).is_none()).map(|i| bzn.objects[i].odf.as_str()).collect();
             let units = sim.view().units.len();
-            println!("{path}: {units} sim units, {found}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", placed.rest().len(), setup.players.len(), warnings.len());
-            assert_eq!(found + companions, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
+            println!("{path}: {units} sim units, {}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", wanted - missed.len(), placed.rest().len(), setup.players.len(), warnings.len());
+            linked += wanted;
+            assert!(missed.is_empty(), "{path}: placed objects without an entity: {missed:?}");
             maps += 1;
 
             // A ship moves when told to (the bench speaks for any seat).
@@ -2727,7 +2733,7 @@ mod tests {
                 assert!(now != start, "{path}: the ship moved");
             }
         }
-        assert!(maps > 0, "no map to test on");
+        assert!(maps > 0 && linked > 0, "no map with units to test on");
 
         // Two armed ships of different seats, in range, shoot.
         // "Armed" means a weapon that can hurt at a distance and fires within the window: mods

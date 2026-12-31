@@ -28,6 +28,12 @@ impl Sim {
         Self::spawn_setup(s, &[])
     }
 
+    /// The entity [`Sim::from_setup`] made of each entry of the map's `objects`, `None` where it made
+    /// none. Empty in a sim restored from a snapshot; an entity may be gone by the time it is read.
+    pub fn map_objects(&self) -> &[Option<EntityId>] {
+        &self.map_objects
+    }
+
     pub(crate) fn spawn_setup(s: &GameSetup, replaced_seats: &[PlayerId]) -> (Sim, Vec<Warning>) {
         let mut sim = Sim::new(s.seed);
         let mut players: Vec<_> = s.players.iter().map(|p| (p.id, p.team)).collect();
@@ -141,6 +147,7 @@ impl Sim {
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
         sim.name_map_wormholes(&s.map.wormhole_names, &placed);
+        sim.map_objects = placed;
         sim.spawn_match_flags(s);
         sim.init_planet_majority(s);
         sim.init_defended_planets(s);

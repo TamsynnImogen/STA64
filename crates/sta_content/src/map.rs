@@ -454,6 +454,9 @@ pub struct Conversion {
     pub map: MapDef,
     pub warnings: Vec<Warning>,
     pub counts: Counts,
+    /// For each object of the file, the entry of [`MapDef::objects`] it became, if it became one.
+    /// The conversion may move an object (an orbital station), so its place does not find it again.
+    pub placed: Vec<Option<usize>>,
 }
 
 fn fx(v: f32) -> Fixed {
@@ -787,7 +790,7 @@ impl MapDef {
         if multiplayer && map.starts.len() < m.start_count.max(0) as usize {
             warnings.push(Warning::new(&map.name, format!("{} start location(s) announced, {} found", m.start_count, map.starts.len())));
         }
-        Conversion { map, warnings, counts }
+        Conversion { map, warnings, counts, placed }
     }
 
     pub fn assault_start(&self, slot: u8) -> Option<&AssaultStart> {

@@ -263,6 +263,9 @@ pub struct Sim {
     /// them. Fixed by the setup, so not in the digest, except the centres of the
     /// Armada I asteroid fields that move along a belt (`belts`, #1482).
     starts: Vec<StartPos>,
+    /// The entity made of each of the map's objects at the start ([`Sim::map_objects`]). Only the
+    /// loader reads it: neither in the digest nor in the snapshot.
+    map_objects: Vec<Option<EntityId>>,
     regions: Vec<Region>,
     /// The map's playable volume, for build sites; fixed by the setup, so
     /// not in the digest. `None` for a sim made without a map.
@@ -444,6 +447,7 @@ impl Sim {
             match_warp_off: false,
             map_depth: sta_content::MapDepth::Normal,
             starts: Vec::new(),
+            map_objects: Vec::new(),
             regions: Vec::new(),
             bounds: None,
             confinement: Default::default(),
