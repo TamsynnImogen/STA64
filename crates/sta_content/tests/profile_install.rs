@@ -1,9 +1,9 @@
 //! CON-43, install-gated: profile detection on real installs. Each test skips
 //! cleanly when its variable is not set (see docs/INSTALL_ROOTS.md).
 //!
-//! - `STA64_TEST_INSTALL`: the Fleet Operations Roots install root.
-//! - `STA64_TEST_STOCK_A2`: a stock Armada II root (loose files or `Data`).
-//! - `STA64_TEST_A1`: an Armada I root (`assets.zfs`).
+//! - `STA64_TEST_ROOTS_INSTALL`: the Fleet Operations Roots install root.
+//! - `STA64_TEST_A2_STOCK_INSTALL`: a stock Armada II root (loose files or `Data`).
+//! - `STA64_TEST_A1_INSTALL`: an Armada I root (`assets.zfs`).
 //! - `STA64_TEST_FO3` (optional, several roots separated by the platform path
 //!   separator), `STA64_TEST_FO327_INSTALL`, `STA64_TEST_DW_INSTALL`: Fleet
 //!   Operations 3.2.7 / Dominion War roots; they detect as `Fo3` (CON-44).
@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use sta_content::{DetectStep, Detection, Profile};
+use sta_testkit::Kind;
 use sta_vfs::Vfs;
 
 fn detect(root: &Path, m: Option<&str>) -> Detection {
@@ -22,7 +23,7 @@ fn detect(root: &Path, m: Option<&str>) -> Detection {
 
 #[test]
 fn roots_install_and_all_its_mods_detect_as_the_roots_lineage_by_asset_version() {
-    let Some(root) = std::env::var_os("STA64_TEST_INSTALL").map(PathBuf::from) else { return };
+    let Some(root) = sta_testkit::install(Kind::ModFamily) else { return };
     let d = detect(&root, None);
     assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::AssetVersion), "base Roots");
     assert!(d.file.as_deref().is_some_and(|p| p.ends_with("info.ini")));
@@ -36,7 +37,7 @@ fn roots_install_and_all_its_mods_detect_as_the_roots_lineage_by_asset_version()
 
 #[test]
 fn stock_armada_ii_detects_as_sta2_classic() {
-    let Some(root) = std::env::var_os("STA64_TEST_STOCK_A2").map(PathBuf::from) else { return };
+    let Some(root) = sta_testkit::install(Kind::StockSecond) else { return };
     let d = detect(&root, None);
     assert_eq!(d.profile, Profile::Sta2Classic);
     assert_eq!(d.step, DetectStep::Heuristic);
@@ -45,14 +46,14 @@ fn stock_armada_ii_detects_as_sta2_classic() {
 
 #[test]
 fn armada_i_detects_as_sta1_classic_by_its_zfs_archive() {
-    let Some(root) = std::env::var_os("STA64_TEST_A1").map(PathBuf::from) else { return };
+    let Some(root) = sta_testkit::install(Kind::FirstGame) else { return };
     let d = detect(&root, None);
     assert_eq!((d.profile, d.step), (Profile::Sta1Classic, DetectStep::Zfs));
 }
 
 #[test]
 fn classic_content_identity_moves_with_its_profile_back_to_roots() {
-    let Some(root) = std::env::var_os("STA64_TEST_INSTALL").map(PathBuf::from) else { return };
+    let Some(root) = sta_testkit::install(Kind::ModFamily) else { return };
     for m in ["STA2 Classic Mod", "STA2 Classic Mod Enhanced Gameplay"] {
         let vfs = Vfs::mount_install(&root, Some(m)).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
@@ -73,6 +74,9 @@ fn fo3_roots() -> Vec<PathBuf> {
     }
     v.sort();
     v.dedup();
+    if v.is_empty() {
+        eprintln!("SKIP: set STA64_TEST_FO327_INSTALL or STA64_TEST_DW_INSTALL (needs a Fleet Operations 3.x install)");
+    }
     v
 }
 
@@ -110,10 +114,10 @@ fn fo3_content_loads_under_its_own_lineage_and_the_profile_is_in_the_identity() 
 #[test]
 fn other_installs_keep_their_profile_and_the_fake_hash_is_unchanged() {
     assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
-    if let Some(root) = std::env::var_os("STA64_TEST_STOCK_A2").map(PathBuf::from) {
+    if let Some(root) = sta_testkit::find(Kind::StockSecond).map(|f| f.root) {
         assert_eq!(detect(&root, None).profile, Profile::Sta2Classic);
     }
-    if let Some(root) = std::env::var_os("STA64_TEST_INSTALL").map(PathBuf::from) {
+    if let Some(root) = sta_testkit::find(Kind::ModFamily).map(|f| f.root) {
         assert_eq!(detect(&root, None).profile, Profile::Fo4);
     }
 }

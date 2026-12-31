@@ -33,7 +33,7 @@ fn roots() -> Vec<PathBuf> {
 fn every_installed_map_has_a_sane_path_list() {
     let roots = roots();
     if roots.is_empty() {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL / STA64_TEST_ROOTS_INSTALL / STA64_TEST_A2_BZN_DIRS");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL / STA64_TEST_ROOTS_INSTALL / STA64_TEST_A2_BZN_DIRS");
         return;
     }
     let (mut maps, mut paths, mut points) = (0, 0, 0);

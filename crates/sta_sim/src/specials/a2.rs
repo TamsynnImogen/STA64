@@ -25,7 +25,7 @@ pub use federation::galaxy_separation_product;
 pub(crate) mod stock;
 pub use stock::affector_pulse_period;
 #[cfg(test)]
-pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
+pub(super) use stock::AURA_AUTO_OFF_WINDOW_SECONDS;
 #[path = "field_time.rs"]
 mod field_time;
 #[path = "fleet_ops4.rs"]
@@ -41,13 +41,14 @@ mod ready;
 mod step;
 mod targets;
 
+use super::weapon_rules::{self, DriveAtAnObject, follows_artillery};
 use super::{authored_a1_gate_exit, cloak_lets_special, passes_cloak_hold, rules, weapon_hold};
 use area::area_search;
 pub(super) use channel::{give_shields, shield_room};
 use drain::add_capped;
 pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
-use step::{drive_follows_object, drive_jumps_to_origin, shot_life};
+use step::shot_life;
 use targets::{allowed, judged, terrain_artillery, valid_def};
 pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left, special_takes_press};
 pub use targets::{a2_special_can_snap_to_entity, a2_special_target_ok};
@@ -95,12 +96,6 @@ pub(crate) struct Artillery {
     pub(crate) dir: Vec3,
 }
 
-/// Whether the sim follows artillery rounds in flight: only Roots' ordnance defence takes them (read from the hooks,
-/// static).
-pub fn follows_artillery(profile: Profile) -> bool {
-    profile == Profile::Fo4
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Shot {
     source: EntityId,
@@ -112,7 +107,7 @@ struct Shot {
     at: Vec3,
     expires: Tick,
     /// A transwarp drive launched at an object that the caster follows to the jump
-    /// ([`drive_follows_object`]); `EntityId::NONE` for every other shot.
+    /// ([`DriveAtAnObject::FollowsIt`]); `EntityId::NONE` for every other shot.
     aim: EntityId,
 }
 

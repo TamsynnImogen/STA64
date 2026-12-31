@@ -35,12 +35,12 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
-//! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
-//!   debt timer was measured on, scans allied targets' incoming
+//! - The ordnance-defence class of the Fleet Operations hooks (3.x, 4 and Roots), a class of its own beside the
+//!   laser the debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
 //!   lookups, and skips beneficial shots and shots it already missed. Under
 //!   Roots it takes the artillery rounds of other sides too, wherever they are aimed, and
-//!   a timer holds it for `shotDelay` after each attempt; Evolution's has neither. The
+//!   a timer holds it for `shotDelay` after each attempt; the 3.x and Evolution classes, alike, have neither. The
 //!   eligibility and scan rules were read statically. Shot ID order stands in
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
@@ -627,7 +627,8 @@ fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
 #[cfg(test)]
 #[test]
 fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
-    // Evolution's class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    // The 3.x and Evolution class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    fleet_ops_pd_scan(sta_content::Profile::Fo3, &[&[1, 2, 4], &[1, 2, 4]]);
     fleet_ops_pd_scan(sta_content::Profile::FleetOps4, &[&[1, 2, 4], &[1, 2, 4]]);
     fleet_ops_pd_scan(sta_content::Profile::Fo4, &[&[1, 2, 3, 4], &[1, 2, 3, 4], &[1, 2, 4], &[1, 2, 4]]);
 }

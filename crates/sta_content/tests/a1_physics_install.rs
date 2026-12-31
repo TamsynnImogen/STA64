@@ -42,11 +42,9 @@ fn the_armada_i_install_supplies_the_play_block_and_per_craft_keys() {
 
 #[test]
 fn the_same_install_under_another_profile_reads_nothing_of_it() {
-    let Ok(dir) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        return;
-    };
+    let Some(dir) = sta_testkit::install(sta_testkit::Kind::FirstGame) else { return };
     let mut vfs = Vfs::default();
-    vfs.push_dir("root".into(), dir.into()).unwrap();
+    vfs.push_dir("root".into(), dir).unwrap();
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load_as(&vfs, Profile::Native, &index).unwrap();
     assert!(db.a1_play_physics().is_none() && db.units().all(|u| u.a1_borg.is_none()));

@@ -77,7 +77,10 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
         sim.step(&[]);
     }
     // Others wait for the player's choice of a commander before the base can be selected: a construction ship stands in.
-    let group = if selectable(&sim) { group } else { group.max(1) };
+    let group = if selectable(&sim) { group } else {
+        assert!(db.profile().has_fo_hook(), "a start unit of the original games can be selected");
+        group.max(1)
+    };
     if group > 0 {
         // Authored UI fixture: FO4 starts with an outpost only. Create the requested
         // real loaded construction ships through the existing scripted edit.
@@ -338,7 +341,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         // UI-38: the start unit's view row (same id, so it stays visible) with a colony ship's definition.
         HoverCapture::ColonyShip => {
             let Some(def) = hud_feed.content.as_ref().unwrap().key("fcolony") else {
-                eprintln!("SKIP {label}: the mounted install has no `fcolony` definition");
+                eprintln!("SKIP: {label}: the mounted install has no `fcolony` definition");
                 return;
             };
             let mut view = (*hud_feed.view).clone();
@@ -525,12 +528,12 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             })
         });
     let Some(adapter) = adapter else {
-        eprintln!("SKIP {label}: no render adapter");
+        eprintln!("SKIP: {label}: no render adapter");
         return;
     };
     eprintln!("{label} GPU adapter: {}", adapter.name);
     if !matches!(hover_mode, HoverCapture::Group(_)) && crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-        eprintln!("SKIP {label}: hardware adapter unavailable");
+        eprintln!("SKIP: {label}: hardware adapter unavailable");
         return;
     }
 
@@ -1418,11 +1421,11 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
             app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
         });
         let Some(adapter) = has_adapter else {
-            eprintln!("SKIP {label}: no render adapter");
+            eprintln!("SKIP: {label}: no render adapter");
             return;
         };
         if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-            eprintln!("SKIP {label}: hardware adapter unavailable");
+            eprintln!("SKIP: {label}: hardware adapter unavailable");
             return;
         }
         // Three readouts with the live values.
@@ -1625,11 +1628,11 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
         });
         let Some(adapter) = adapter else {
-            eprintln!("SKIP {label}: no render adapter");
+            eprintln!("SKIP: {label}: no render adapter");
             return;
         };
         if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-            eprintln!("SKIP {label}: hardware adapter unavailable");
+            eprintln!("SKIP: {label}: hardware adapter unavailable");
             return;
         }
         // The slot map came from the install's header or its A1Compat defaults.
@@ -1921,11 +1924,11 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
     });
     let Some(adapter) = adapter else {
-        eprintln!("SKIP {label}: no render adapter");
+        eprintln!("SKIP: {label}: no render adapter");
         return;
     };
     if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-        eprintln!("SKIP {label}: hardware adapter unavailable");
+        eprintln!("SKIP: {label}: hardware adapter unavailable");
         return;
     }
     // The rule, for every build button of every builder, all computed from the data at run time: the

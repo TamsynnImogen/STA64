@@ -399,6 +399,15 @@ construction ship that lists it places it at a site, and no yard queues it.
 ignore `shipIsBuiltByShips`, so the class is ordered from a yard as usual. A
 human player's builds read neither key, and Armada I has neither.
 
+A construction ship flies to a place beside its site and begins the station
+once it is near enough to that place. In Armada II, Fleet Operations 3 and
+Fleet Operations 4 that is a short distance; in Roots it is ten times as far.
+In Roots a construction ship with `avoidanceClass = 99` begins from anywhere on the map. A craft
+that turns into its station (`evolver`) has to come to the site itself, in
+Roots nearer than elsewhere and whatever its `avoidanceClass`. A builder
+that has nearly stopped within its `tooCloseToTurn` begins as well, and STA64
+lets one begin that cannot come nearer.
+
 At the head of a deferred queue the yard rechecks technology and capacity.
 If either fails it drops that entry and tries the next one. If resources,
 crew or officers run short it waits without charging or skipping ahead.

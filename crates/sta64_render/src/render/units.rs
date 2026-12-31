@@ -2298,7 +2298,7 @@ mod view_tests {
             rotation: Quat::from_rotation_y(0.5),
             hull: 0.25,
             systems: 0b101,
-            crew: CrewState { share: 0.5, yellow: 0.4, derelict: true },
+            crew: CrewState { share: 0.5, threshold: 0.4, derelict: true },
         };
         let whole = record(7, "t_base", None);
         let half = record(8, "t_base", Some(Fixed::from_f64(0.5)));
