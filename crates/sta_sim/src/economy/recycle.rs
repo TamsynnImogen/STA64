@@ -94,6 +94,13 @@ impl Recycles {
         self.jobs.is_empty()
     }
 
+    /// The craft a yard has started to take apart, ascending id.
+    pub(crate) fn started_at_yard(&self) -> Vec<EntityId> {
+        let mut out: Vec<EntityId> = self.jobs.iter().filter(|(_, j)| j.yard.is_some() && j.left.is_some()).map(|&(id, _)| id).collect();
+        out.sort_unstable();
+        out
+    }
+
     pub fn job_of(&self, id: EntityId) -> Option<Job> {
         self.jobs.iter().find(|(u, _)| *u == id).map(|(_, j)| *j)
     }
