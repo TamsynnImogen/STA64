@@ -537,13 +537,24 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     for a in &apps {
         let lines = a.world().resource::<NetStatus>().0.clone();
         let dropped = lines.iter().find(|l| l.contains("Dropped out")).unwrap_or_else(|| panic!("{lines:?}"));
-        assert!(dropped.contains("Data") && dropped.contains("not decided yet"), "{dropped}");
+        assert!(dropped.contains("Data") && dropped.contains("The computer plays on for them"), "{dropped}");
         assert!(!lines.iter().any(|l| l.contains("Waiting for")));
     }
-    // NET-02's behaviour: the seat's units are still in the game, and nothing eliminated it.
-    let view = apps[0].world().resource::<SimLink>().curr().clone();
-    assert!(view.units.iter().any(|u| u.owner == PlayerId(2)));
-    assert!(!view.players.iter().find(|p| p.id == PlayerId(2)).unwrap().eliminated);
+    // Nobody is eliminated for leaving: the seat's units are still in the game, and on every
+    // peer the seat is a computer's now.
+    for a in &apps {
+        let view = a.world().resource::<SimLink>().curr().clone();
+        assert!(view.units.iter().any(|u| u.owner == PlayerId(2)));
+        assert!(!view.players.iter().find(|p| p.id == PlayerId(2)).unwrap().eliminated);
+        assert_eq!(view.ai_seats, [PlayerId(2)], "the seat is a computer's in the sim");
+    }
+    // Every peer made the switch at the same tick: the command is in both replays at one tick.
+    let switched = |a: &App| game(a).with_peer(|p| p.replay().commands.iter().find(|l| l.command.kind == CommandKind::ComputerTakesOver).map(|l| (l.tick, l.command.player)));
+    assert!(switched(&apps[0]).is_some_and(|(_, seat)| seat == PlayerId(2)), "{:?}", switched(&apps[0]));
+    assert_eq!(switched(&apps[0]), switched(&apps[1]));
+    // The host runs the computer for the seat, the guest does not.
+    let controllers = |a: &mut App| a.world_mut().resource_mut::<SimLink>().controllers();
+    assert_eq!((controllers(&mut apps[0]), controllers(&mut apps[1])), (1, 0));
     // The host said so as it happened.
     assert!(game(&apps[0]).read(|s| s.said.iter().any(|l| l.contains("lost the connection"))));
     // Shown in the match, in the colour of the player: the loss on the host, the drop everywhere.
@@ -553,6 +564,58 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     };
     assert!(shown(&apps[0], "lost the connection"));
     assert!(apps.iter().all(|a| shown(a, "dropped out of the game")));
+    assert!(apps.iter().all(|a| shown(a, "The computer plays on for Data")));
+    // The computer plays: its commands for the seat reach both peers through the router, they
+    // stay in step, and with both frozen at one tick their snapshots are the same bytes.
+    let switch = switched(&apps[0]).unwrap().0;
+    run_to(&mut apps, switch + 3000);
+    assert!(assert_same_digests(&apps) > 900);
+    for a in &apps {
+        let from_computer = game(a).with_peer(|p| p.replay().commands.iter().filter(|l| l.command.player == PlayerId(2) && l.tick > switch).count());
+        assert!(from_computer > 0, "the computer sent nothing for the seat in 3000 ticks");
+        assert!(game(a).read(|s| s.violations.is_empty() && s.ending.is_none()), "the computer's commands are the host's to send");
+    }
+    let target = apps.iter().map(|a| game(a).tick()).max().unwrap() + 30;
+    for a in &mut apps {
+        a.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(33_400)));
+        a.world_mut().insert_resource(Stop(target));
+    }
+    until(&mut apps, "both peers sit at the target tick", |a| a.iter().all(|x| game(x).tick() == target));
+    let (a, b) = (apps[0].world_mut().resource_mut::<SimLink>().snapshot(), apps[1].world_mut().resource_mut::<SimLink>().snapshot());
+    assert!(a.is_some() && a == b, "the snapshots differ at tick {target}");
+    gone.world();
+}
+
+#[test]
+fn a_peer_repaired_after_a_takeover_plays_on_with_the_computers_seat() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("takeover-repair"));
+    let o = NetOptions { limits: Some(ResyncLimits { min_attempt_interval: Duration::from_millis(1), bytes_per_sec: 100_000_000, burst_bytes: 100_000_000, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[2]).control().abort();
+    let gone = apps.pop().unwrap();
+    until(&mut apps, "the host drops the seat", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    let dropped = game(&apps[0]).tick();
+    run_to(&mut apps, dropped + 300);
+    // The guest goes out of step and takes the host's state: the snapshot holds the seat as a
+    // computer's, and the router's seed that the host speaks for it.
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the guest is repaired", |a| game(&a[1]).read(|s| s.desync.as_ref().is_some_and(|d| d.stage == DesyncStage::Repaired)) && game(&a[0]).tick() > dropped + 400);
+    let repaired = game(&apps[0]).tick();
+    run_to(&mut apps, repaired + 1500);
+    for a in &apps {
+        assert_eq!(a.world().resource::<SimLink>().curr().ai_seats, [PlayerId(2)]);
+        // A guest that did not know the host speaks for the seat would call its commands a violation.
+        assert!(game(a).read(|s| s.violations.is_empty() && s.ending.is_none()), "{:?}", game(a).read(|s| s.said.clone()));
+    }
+    let from_computer = game(&apps[0]).with_peer(|p| p.replay().commands.iter().filter(|l| l.command.player == PlayerId(2) && l.tick > repaired).count());
+    assert!(from_computer > 0, "the computer sent nothing after the repair, so the test shows nothing");
+    // The digests agree again from the repair on.
+    let (a, b) = (game(&apps[0]).with_peer(|p| p.replay().digests.clone()), game(&apps[1]).with_peer(|p| p.replay().digests.clone()));
+    let last = a.iter().rev().find(|(t, _)| b.iter().any(|(u, _)| u == t)).unwrap();
+    assert!(last.0 > repaired, "no common digest after the repair");
+    assert_eq!(b.iter().find(|(u, _)| *u == last.0).unwrap().1, last.1);
     gone.world();
 }
 
