@@ -172,8 +172,8 @@ Each profile reads the freighter and economy keys its original game reads:
   `RTS_CFG.h`'s `EASY_MINING_MODIFIER` on easy and `HARD_MINING_MODIFIER` on
   hard and hardcore (the engine's built-in values when the header sets none),
   on top of `miningRateModifier`. Computer players, skirmish and network games
-  never take it. STA64 reads the level from the settings file's
-  `campaign_difficulty` line; no options screen shows it yet.
+  never take it. The player chooses the level on the Game options page; it
+  counts from the next mission start.
 - **Direct credit** (Roots). An explicit `spriteDuration = 0` on the selected
   mining beam's ordnance credits the owner directly. The freighter must still
   be able to mine that resource. With a missing or positive duration, cargo
@@ -506,7 +506,7 @@ metalRecyclingFraction = 0.5
   skirmish such a seat pays the level's costs too. In the Fleet Operations profiles a recycle's duration
   (`recycleTime`, or build time times the share) takes the same slider and
   level factor, for every class, from the team that owns the craft when the
-  recycle starts, before the setup modifier. Armada I and the native profile take no handicap.
+  recycle starts, before the setup modifier. The native profile takes no handicap.
 
   ```ini
   // RTS_CFG.h in a mod: hard computer players build in 45 percent
@@ -514,6 +514,12 @@ metalRecyclingFraction = 0.5
   float HARD_AI_SPEED_HANDICAP = 0.45;
   float HARD_AI_COST_HANDICAP = 0.35;
   ```
+- **Computer players' handicap (Armada I).** One factor for both time and
+  cost: outside a scripted mission a medium or hard computer player builds in
+  `MEDIUM_AI_COST_AND_SPEED_HANDICAP` or `HARD_AI_COST_AND_SPEED_HANDICAP`
+  times the item's time and pays that share of each resource, rounded down to a
+  whole number. An easy one has no factor. The original scales the crew and
+  officer costs too; STA64 does not yet.
 - **Cost and computer-player sliders (match options, Armada II family).** The
   game setup carries three more factors, 100 percent by default, agreed before
   the match starts:
