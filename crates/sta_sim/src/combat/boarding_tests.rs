@@ -952,6 +952,8 @@ fn a_boarded_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() {
             let cargo = CommandKind::Edit(crate::command::Edit::Cargo(old, slot, fx(5000.0)));
             sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: cargo }]);
         }
+        // Armada I counts its officer limit from the stations that give officers; this fleet has none.
+        assert!(sim.economy.edit_officer_limit(old, fx(1000.0)));
         let before = sim.economy.stock_of(old);
         let what = db.key("fx_frigate").unwrap();
         for seq in [1, 2] {

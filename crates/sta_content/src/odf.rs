@@ -1755,9 +1755,11 @@ mod tests {
         let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
         for profile in Profile::ALL {
             let (db, _) = load_with(profile, &Overrides::default(), &["port".into(), "quay".into()], &mut { read }).unwrap();
-            let rates = |name| db.unit(db.key(name).unwrap()).unwrap().personnel_transfer;
+            let rates = |name| db.key(name).map(|key| db.unit(key).unwrap().personnel_transfer);
             let port = if profile.is_armada2() { [Fixed::from_int(3), Fixed::from_f64(0.5)] } else { [Fixed::ZERO; 2] };
-            assert_eq!((rates("port"), rates("quay")), (port, [Fixed::ZERO; 2]), "{profile:?}");
+            // Armada I has no trading station class: the file makes no object there.
+            let quay = (profile != Profile::Sta1Classic).then_some([Fixed::ZERO; 2]);
+            assert_eq!((rates("port"), rates("quay")), (Some(port), quay), "{profile:?}");
         }
     }
 
@@ -1769,7 +1771,8 @@ mod tests {
         for profile in Profile::ALL {
             let names = ["yard", "base", "market", "plain"];
             let (db, _) = load_with(profile, &Overrides::default(), &names.map(String::from), &mut { read }).unwrap();
-            let read = names.map(|name| db.unit(db.key(name).unwrap()).unwrap().always_recompute_rally);
+            // A class the game does not have makes no object (the trading station in Armada I): no flag either.
+            let read = names.map(|name| db.key(name).is_some_and(|key| db.unit(key).unwrap().always_recompute_rally));
             assert_eq!(read, [profile.is_armada2(), profile.is_armada2(), false, false], "{profile:?}");
         }
     }

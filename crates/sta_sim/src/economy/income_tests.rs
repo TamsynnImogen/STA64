@@ -228,10 +228,14 @@ fn a_station_drains_its_first_handled_pool_and_banks_metal() {
 #[test]
 fn a_station_pays_up_to_the_teams_maximum() {
     let c = case();
-    let db = db_as(sta_content::Profile::Fo4, &c, true, true).with_rules(Rules::from_header("int MAX_METAL = 30;\n").0);
-    let (_, metal, left) = run(db, v(RING, 0), PlayerId(0), PERIOD * 10);
+    let with = |header: &str| run(db_as(sta_content::Profile::Fo4, &c, true, true).with_rules(Rules::from_header(header).0), v(RING, 0), PlayerId(0), PERIOD * 10);
+    // The same header without the maximum: what the station takes from the node when nothing stops the store.
+    let (_, free, free_left) = with("");
+    assert!(free > Fixed::from_int(30), "{free:?}");
+    let (_, metal, left) = with("int MAX_METAL = 30;\n");
     assert_eq!(metal, Fixed::from_int(30));
-    assert!(near(left.unwrap(), 1000.0 - 74.2), "{left:?}");
+    assert_eq!(left, free_left);
+    assert!(left.unwrap() < Fixed::from_int(1000 - 30), "{left:?}");
 }
 
 /// #1786: a node without `miningRate` mines at the engine's default in every Armada II family

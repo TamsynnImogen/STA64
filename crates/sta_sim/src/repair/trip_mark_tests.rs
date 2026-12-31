@@ -190,7 +190,7 @@ fn a_trip_that_ends_without_an_order_ends_the_mark() {
     }
 }
 
-/// The mark is state: a snapshot carries it and the digest tells a marked ship from an unmarked one.
+/// The mark is state: a snapshot carries it and the combat section's digest tells a marked ship from an unmarked one.
 #[test]
 fn the_mark_is_saved_and_in_the_digest() {
     for profile in ARMADA_2_FAMILY {
@@ -198,7 +198,10 @@ fn the_mark_is_saved_and_in_the_digest() {
         let mut restored = Sim::from_snapshot(&scene.sim.snapshot(), Some(Arc::clone(&scene.db))).unwrap_or_else(|e| panic!("{profile:?}: {e:?}"));
         assert!(restored.repairs().trip_marked(scene.ship), "{profile:?}");
         assert_eq!(restored.digest(), scene.sim.digest(), "{profile:?}");
+        // The yard lines and what goes with them are in the combat section, not in the full digest
+        // ([`crate::digest`]).
+        assert_eq!(restored.section_digests(), scene.sim.section_digests(), "{profile:?}");
         restored.repairs.unmark_trip(scene.ship);
-        assert_ne!(restored.digest(), scene.sim.digest(), "{profile:?}: the digest reads the mark");
+        assert_eq!(restored.section_digests().differing(&scene.sim.section_digests()), ["combat"], "{profile:?}: the digest reads the mark");
     }
 }

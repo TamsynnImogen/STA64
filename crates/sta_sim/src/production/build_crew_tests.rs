@@ -155,6 +155,8 @@ fn a_destroyed_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() 
     for profile in Profile::ALL {
         for paid_on_queueing in [false, true] {
             let (mut sim, yard) = crew_game(profile, paid_on_queueing, 80, 1_000, 500);
+            // Armada I counts its officer limit from the stations that give officers; this fleet has none.
+            assert!(sim.economy.edit_officer_limit(P0, Fixed::from_int(1000)));
             // Its owner stays in the match without the yard.
             spawn(&mut sim, "fx_cruiser", v(2000, 0));
             let before = (dilithium(&sim), crew(&sim));

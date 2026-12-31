@@ -250,7 +250,23 @@ fn an_artillery_round_leaves_from_the_node_nearest_its_point() {
             (shell.range, shell.shot_speed, shell.refire) = (Fixed::from_int(1000), Fixed::from_int(300), 90);
             shell.initial_shot_delay_modifier = Some(Fixed::ZERO);
             shell.ground_ordnance = Some(sta_content::def::GroundOrdnance { explosion: "blast".into(), radius: Fixed::from_int(10), life: 180, blast: None });
-            let db = rebuild(&duel.db, shell);
+            let mut db = rebuild(&duel.db, shell);
+            if planet {
+                // Only a craft that can move takes the order at the point; the others fire at the enemy they pick,
+                // and a planet across that line holds the shot.
+                let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+                for def in db.units() {
+                    let mut def = def.clone();
+                    if def.odf == "ship" {
+                        def.movement.max_speed = Fixed::ONE;
+                    }
+                    builder = builder.unit(def);
+                }
+                for def in db.weapons() {
+                    builder = builder.weapon(def.clone());
+                }
+                db = Arc::new(builder.build().unwrap());
+            }
             let mut duel = Duel { sim: duel_sim(&db), db, ..duel };
             if planet {
                 duel.planet(v3(0, 170));

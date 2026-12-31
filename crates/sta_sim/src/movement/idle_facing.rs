@@ -15,7 +15,7 @@
 //! (`docs/todo/odf-attackpower-scan.md`).
 
 use sta_content::ContentDb;
-use sta_core::EntityId;
+use sta_core::{EntityId, Fixed};
 
 use super::rules::an_idle_craft_turns_to_its_pick;
 use crate::kinematics::Plan;
@@ -39,7 +39,8 @@ impl Sim {
         u.kind == EntityKind::Craft
             && u.target.is_none()
             && u.mobile()
-            && u.speed <= u.stats.max_speed
+            // It stands: a craft that still runs out of its last move would be carried off its goal by the turn.
+            && u.speed == Fixed::ZERO
             && !u.is_unfinished()
             && !u.flags.contains(UnitFlags::DYING)
             && u.owner.is_player()

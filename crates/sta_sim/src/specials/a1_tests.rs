@@ -607,6 +607,9 @@ fn a_reflected_hit_keeps_the_location_its_shot_rolled() {
         // It faces away from the caster: its second node is the nearer one.
         let enemy = spawn(&mut sim, "missile_ship", 2, 150);
         sim.step(&[special(caster, 0, Target::None)]);
+        // An idle craft begins to turn to the enemy it picked (`movement::idle_facing`); the nodes are asked in the
+        // pose the craft was set in.
+        sim.units.get_mut(enemy).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
         let db = Arc::clone(sim.content().unwrap());
         let torpedo = db.key("torpedo").unwrap();
         let from = sim.events.len();

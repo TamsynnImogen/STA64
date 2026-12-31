@@ -911,7 +911,9 @@ fn a_repaired_ship_ends_a_rally_point_its_yard_always_recomputes() {
         assert!(w.sim.production.rally_for_test(yard).is_some(), "it holds until a ship leaves");
         for _ in 0..60 * TICK_HZ {
             w.sim.step(&[]);
-            if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() {
+            // Mended and clear of the berth: the yard works its point out as the departure ends.
+            let leaving = w.sim.repairs().dock_motions().iter().any(|m| m.0 == ship);
+            if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() && !leaving {
                 break;
             }
         }

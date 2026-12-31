@@ -1680,7 +1680,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // whether the sim reads it (then it is digested below) or not.
     // `transport` (SIM-46 P0): the sim reads `transporter`, `boardingPartyStrength`,
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
-    // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
+    // set, and `assault` in the Armada II family (`sim_fields`); `has_crew`,
+    // `weldingAnimSpeed`, `eventTransport` are not read yet.
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
