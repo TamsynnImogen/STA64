@@ -926,7 +926,7 @@ mod spin_tests {
             book_digest: 1,
             reader: Arc::new(|path: &str| (path == "missions/m.lua").then(|| SCRIPT.as_bytes().to_vec())),
             seat: (PlayerId(0), PlayerNumbering::ArmadaTeams),
-            paths: Vec::new(),
+            paths: Default::default(),
             scenery: Vec::new(),
             aips: sta_ai::AipLibrary::default(),
             start_stock: Default::default(),
