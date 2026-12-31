@@ -38,7 +38,8 @@ fn a_gate_beyond_the_edge_takes_in_the_craft_it_reaches_from_there() {
                 sim.despawn_removed(other);
             }
             let cruiser = d.key("fx_cruiser").unwrap();
-            let ids: Vec<_> = (0..count).map(|i| sim.spawn_def(cruiser, PlayerId(1), v(6000 - 300 * (i % 3), 300 * (i / 3 - 1)), (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
+            let starts: Vec<_> = (0..count).map(|i| v(6000 - 300 * (i % 3), 300 * (i / 3 - 1))).collect();
+            let ids: Vec<_> = starts.iter().map(|&at| sim.spawn_def(cruiser, PlayerId(1), at, (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
             let u = sim.unit(ids[0]).unwrap();
             let reach = u.stats.too_close_to_turn.to_f32() + 2.0 * (80 + own) as f32;
             let kept = sim.gate_goal(u, v(gate.0, gate.1)).x.to_f32();
@@ -50,12 +51,17 @@ fn a_gate_beyond_the_edge_takes_in_the_craft_it_reaches_from_there() {
             assert_eq!(through, if goes_in { ids.clone() } else { Vec::new() }, "{tag}");
             assert!(ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()), "{tag}: at rest");
             if !goes_in {
-                // The gate is an ordinary point to them: each gets a place of its own.
-                for (i, &one) in ids.iter().enumerate() {
-                    for &other in &ids[i + 1..] {
-                        let gap = super::super::flat_distance(sim.unit(one).unwrap().pos, sim.unit(other).unwrap().pos);
-                        assert!(gap >= Fixed::from_int(own), "{tag}: {one:?} and {other:?} rest {gap:?} apart");
-                    }
+                // The gate is an ordinary point to them: they rest where the same order takes them without a gate.
+                let (mut plain, a, b) = world_of(&d, &[], &[]);
+                for other in [a, b] {
+                    plain.despawn_removed(other);
+                }
+                let twins: Vec<_> = starts.iter().map(|&at| plain.spawn_def(cruiser, PlayerId(1), at, (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
+                plain.step(&[move_order(PlayerId(1), 1, twins.clone(), v(gate.0, gate.1))]);
+                step_through(&mut plain, HZ * 180);
+                for (&one, &twin) in ids.iter().zip(&twins) {
+                    let off = super::super::flat_distance(sim.unit(one).unwrap().pos, plain.unit(twin).unwrap().pos);
+                    assert!(off < Fixed::ONE, "{tag}: {one:?} rests {off:?} from its place without a gate");
                 }
             }
         }
