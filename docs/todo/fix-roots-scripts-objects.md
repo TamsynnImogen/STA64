@@ -6,3 +6,4 @@
 - [ ] `Map.min = v` and `Map.max = v`: a per-match override of the map's bounds in the simulation (digest, saved). Confinement, the nebula field, sensors, warp-in, wormholes, the computer players' map and the client's camera, fog and minimap are built from the bounds once and must follow.
 - [ ] A one-shot timer restarted inside its own hook: the original stops it after the hooks have run, STA64 keeps it running (read from the loader source, static).
 - [ ] The Refit look keeps the map's own stars when a script names another starfield ODF (its sky is a placeholder).
+- [?] Run the campaign readiness tool over the converted and the Roots missions: a member it lists as `stub field entity.<name>`, `player.<name>`, `Objectives.<name>` or `Timer.<name>` now reads nil, so a script that calls it stops with an error where it went on before. Bind what it finds.
