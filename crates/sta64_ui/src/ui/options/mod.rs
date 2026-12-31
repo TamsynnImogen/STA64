@@ -84,7 +84,7 @@ const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
 const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
 
 /// STA64's own check box: the movies a game plays when it starts. The originals have a command-line argument for it.
-pub fn intro_switch(t: &Theme, s: &Settings) -> impl Bundle {
+pub fn intro_switch<'a>(t: &'a Theme, s: &Settings) -> impl Bundle + use<'a> {
     (crate::ui::theme::checkbox(t, &tr("Play the intro movies"), s.intro), SettingToggle(SettingKey::Intro))
 }
 

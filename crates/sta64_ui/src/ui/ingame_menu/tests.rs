@@ -7,6 +7,7 @@ use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
 use crate::app::configure_sets;
 use crate::shared::settings::SettingKey;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::click;
 
 fn settle(app: &mut App, frames: usize) {
