@@ -76,7 +76,7 @@
 //! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
 //!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
 //!   from the executable, static, in every game). [`collect_lights`] hands them to the Stock hulls' point lights
-//!   (`render/stock/nebula_light.rs`, which has the falloff rule). A shot the Stock look does not draw has no light.
+//!   (`render/stock/nebula_light.rs`, which has the falloff rule). `special_lights.rs` lights the ordnance not drawn here.
 
 use std::collections::{BTreeMap, BTreeSet};
 

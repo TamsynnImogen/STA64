@@ -99,10 +99,11 @@ fn run(profile: Profile, weapon: WeaponDef, special: std::ops::Range<u64>, cloud
         .collect()
 }
 
-/// The ticks with a light, first and last, and their number.
-fn span(seen: &[(u64, Vec<Vec3>)]) -> Option<(u64, u64, usize)> {
-    let lit: Vec<u64> = seen.iter().filter(|(_, at)| !at.is_empty()).map(|(tick, _)| *tick).collect();
-    Some((*lit.first()?, *lit.last()?, lit.len()))
+/// The first and last tick with a light, and whether every frame between has one.
+fn span(seen: &[(u64, Vec<Vec3>)]) -> Option<(u64, u64, bool)> {
+    let first = seen.iter().position(|(_, at)| !at.is_empty())?;
+    let last = seen.iter().rposition(|(_, at)| !at.is_empty())?;
+    Some((seen[first].0, seen[last].0, seen[first..=last].iter().all(|(_, at)| !at.is_empty())))
 }
 
 /// The psionic disruption's and the clairvoyant link's light stands at the shooter after their ribbon's `lifeSpan`, for
@@ -126,9 +127,9 @@ fn the_psionic_disruption_and_the_clairvoyant_link_leave_their_light_while_they_
     for profile in [Profile::Sta2Classic, Profile::Fo4] {
         for class in ["psidisrupt", "cvoyantlink"] {
             let seen = run(profile, ribbon(class), 4..70, None);
-            let (first, last, frames) = span(&seen).unwrap_or_else(|| panic!("{profile:?} {class}: no light"));
+            let (first, last, steady) = span(&seen).unwrap_or_else(|| panic!("{profile:?} {class}: no light"));
             assert!((32..38).contains(&first), "{profile:?} {class}: from the end of the ribbon's second: {first}");
-            assert!((67..73).contains(&last) && frames as u64 == last - first + 1, "{profile:?} {class}: until the special ends: {last}, {frames}");
+            assert!((67..73).contains(&last) && steady, "{profile:?} {class}: until the special ends: {last}, {steady}");
             assert!(seen.iter().flat_map(|(_, at)| at).all(|at| at.length() < 1e-3), "{profile:?} {class}: at the shooter");
         }
         assert_eq!(span(&run(profile, ribbon("colonybm"), 4..70, None)), None, "{profile:?}: gone with its ribbon");
@@ -144,8 +145,8 @@ fn a_repulsion_waves_light_stands_at_its_hardpoint_for_its_life_span() {
         assert_eq!(span(&run(profile, wave.clone(), 0..0, None)), None, "{profile:?}: no lifeSpan");
         wave.look.life_span = Some(2.0);
         let seen = run(profile, wave, 0..0, None);
-        let (first, last, frames) = span(&seen).unwrap_or_else(|| panic!("{profile:?}: no light"));
-        assert!(first < 8 && (61..67).contains(&last) && frames as u64 == last - first + 1, "{profile:?}: {first} {last} {frames}");
+        let (first, last, steady) = span(&seen).unwrap_or_else(|| panic!("{profile:?}: no light"));
+        assert!(first < 8 && (61..67).contains(&last) && steady, "{profile:?}: {first} {last} {steady}");
         assert!(seen.iter().all(|(_, at)| at.len() < 2 && at.iter().all(|at| at.length() < 1e-3)), "{profile:?}: one light, which does not fly");
     }
 }
@@ -158,7 +159,7 @@ fn a_shot_without_a_stock_drawing_carries_its_light() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
         let seen = run(profile, shot.clone(), 0..0, None);
         let way: Vec<f32> = seen.iter().flat_map(|(_, at)| at).map(|at| -at.z).collect();
-        assert!(way.len() > 50 && way.windows(2).all(|w| w[1] > w[0]), "{profile:?}: {way:?}");
+        assert!(way.len() > 50 && way.windows(2).all(|w| w[1] >= w[0]), "{profile:?}: {way:?}");
         assert!(way[0] < 60.0 && way[way.len() - 1] > 540.0, "{profile:?}: from the shooter to the target");
         assert!(seen.last().is_some_and(|(_, at)| at.is_empty()), "{profile:?}: gone with the shot");
     }

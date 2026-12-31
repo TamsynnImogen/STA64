@@ -1124,15 +1124,25 @@ mod tests {
         // The puffs themselves are hidden where a gas volume stands in for them: that is not out of sight.
         let puffs = app.world_mut().spawn((Transform::default(), Visibility::Hidden, ChildOf(gate))).id();
         app.world_mut().entity_mut(light).insert(TumbleTarget { entity: puffs, base: Quat::IDENTITY });
+        app.insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 0));
+        let phase = |app: &App| app.world().get::<NebulaGlow>(light).unwrap().phase;
         let lit = |app: &mut App| {
+            let mut clock = app.world_mut().resource_mut::<crate::clock::AnimClock>();
+            for _ in 0..clock.begin_frame(0.25) {
+                clock.ticked();
+            }
+            clock.end_frame();
             app.update();
             app.world().resource::<NebulaLights>().0.pos.len()
         };
         assert_eq!(lit(&mut app), 1, "in sight");
         app.world_mut().entity_mut(gate).insert(OutOfSight);
+        let stood = phase(&app);
         assert_eq!(lit(&mut app), 0, "a last-seen copy");
+        assert_eq!(phase(&app), stood, "its phase stands");
         app.world_mut().entity_mut(gate).remove::<OutOfSight>();
         assert_eq!(lit(&mut app), 1, "seen again");
+        assert!(phase(&app) > stood, "and goes on");
         *app.world_mut().get_mut::<Visibility>(gate).unwrap() = Visibility::Hidden;
         assert_eq!(lit(&mut app), 0, "never seen");
     }
