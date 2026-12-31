@@ -1010,9 +1010,8 @@ mod tests {
             let at = Vec3 { x: Fixed::from_int(x), z: Fixed::from_int(600), ..Vec3::ZERO };
             sim.spawn_def(db.key(TRADER_ODF).unwrap(), NEUTRAL, at, (Fixed::ZERO, Fixed::ONE)).unwrap();
         }
-        for _ in 0..=SPAWN_INTERVAL {
-            sim.step(&[]);
-        }
+        assert!(sim.ferengi.homebound.contains(&first));
+        sim.dispatch_ferengi_traders(&db);
         assert_eq!(sim.ferengi.actors.len(), 2);
         assert_eq!(trader(&sim), Some(first), "the one on its visit stays");
     }
