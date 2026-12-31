@@ -204,10 +204,10 @@ switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 
 ### Team colours
 
-In Fleet Operations 4 and Roots, hulls show no team or race colour until the
+In Fleet Operations 3 and 4 and Roots, hulls show no team or race colour until the
 player turns on **Team Colors** (Options, Graphics page; `team_colors = true` in
-`settings.cfg`). It is off by default, as in the originals; Fleet Operations 4
-itself hides the check box. While it is off:
+`settings.cfg`). It is off by default, as in the originals; Fleet Operations
+itself hides the check box in both versions. While it is off:
 
 - the team groups (`team*` materials) of every model (ships, stations,
   construction, placement ghosts, last-seen copies, holographic projections,
@@ -215,7 +215,8 @@ itself hides the check box. While it is off:
   material the colours you want seen without a team colour;
 - a hull texture that has a version named `<name>_ntc` ("no team colour") in the
   texture folders is replaced by it: for `myship.tga`, add `myship_ntc.tga` (or
-  `.dds`) with the colour painted in.
+  `.dds`; the original Fleet Operations 3 reads only the `.tga`) with the colour
+  painted in.
 
 The minimap, race icons, selection marks and the set-up screen's swatches keep
 their colours. Mission scripts can still set a player's colour; hulls show it
