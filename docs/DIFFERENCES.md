@@ -98,6 +98,7 @@ What this page is not:
 | A cannon that another weapon has given a ship goes round several targets (`targetLoop`). | Fleet Operations 3.x | It keeps firing at the target it found. | No weapon given in Roots or Fleet Operations 4 uses the key. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | When two joined ships part, each gets its old name back. | Armada II family | Both keep the joined ship's name. | It shows only when the two had different names, which mostly takes a mission script. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Keeps a last seen picture of objects that go out of sight. How it shows damage and turrets there was not compared. | All | Only stations, planets, nebulae and asteroid fields leave a last seen picture. That of a station shows no damage marks, and its turrets point straight ahead. | Those are the things a player plans by. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A ship that is exploding can still be selected, pointed at and targeted until it is gone (read from the executable, static). | Armada II family | It can no longer be selected or targeted once it begins to explode. | It lasts only moments, and an order to such a ship does nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 |
 
 ## Economy and construction
 

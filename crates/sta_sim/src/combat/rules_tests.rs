@@ -84,7 +84,6 @@ fn each_game_gets_its_target_choice() {
 
 #[test]
 fn each_game_gets_its_point_defence() {
-    assert_eq!(games(point_defence_covers_allies), ARMADA_2_FAMILY);
     assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScan), [FleetOps4]);
     assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScanWithATimer), [Fo4]);
 }

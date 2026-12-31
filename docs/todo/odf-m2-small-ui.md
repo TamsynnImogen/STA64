@@ -1,8 +1,5 @@
 # Sweep slice M2, small UI and voice keys (#2001)
 
-## Needs your check
-
-- [?] `hullTooltip` (#2946): Evolution or Roots, a unit whose class sets it: which tooltip of the single selection display shows the text (STA64: the hull picture's, instead of the unit's name).
 
 ## Follow-ups
 
