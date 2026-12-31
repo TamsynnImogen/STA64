@@ -344,8 +344,11 @@ fn an_attacker_in_our_colours_is_not_answered() {
     }
 }
 
+/// A change to one unit class.
+type ClassEdit<'a> = &'a dyn Fn(&mut sta_content::UnitDef);
+
 /// The content with one more craft class for each change to the frigate.
-fn with_classes(profile: Profile, classes: &[(&str, &dyn Fn(&mut sta_content::UnitDef))]) -> Arc<ContentDb> {
+fn with_classes(profile: Profile, classes: &[(&str, ClassEdit<'_>)]) -> Arc<ContentDb> {
     let db = content(profile);
     let mut b = ContentDb::builder().profile(profile);
     for w in db.weapons() { b = b.weapon(w.clone()); }
