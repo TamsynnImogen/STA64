@@ -179,6 +179,17 @@ pub struct DesyncInfo {
     pub stage: DesyncStage,
 }
 
+/// How many desync reports one match writes at most (STA64's own): a match that goes out of step
+/// again and again is still told so, and does not fill the folder.
+pub(super) const DESYNC_REPORTS: u32 = 8;
+
+/// Whether a stop on a digest mismatch at `tick` is a desync this peer has not noted yet: the
+/// match's first, or one at a later tick than a noted one that was repaired. One that is still
+/// being repaired, or that stopped the match for good, is the same one.
+pub(super) fn is_new_desync(noted: Option<&DesyncInfo>, tick: Tick) -> bool {
+    noted.is_none_or(|d| d.stage == DesyncStage::Repaired && tick > d.tick)
+}
+
 /// A dropped seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropped {
@@ -289,6 +300,8 @@ pub struct NetShared {
     pub dropped: BTreeMap<PlayerId, Dropped>,
     pub stall: Option<(Instant, Vec<PlayerId>)>,
     pub desync: Option<DesyncInfo>,
+    /// The desync reports this match has written ([`DESYNC_REPORTS`]).
+    desync_reports: u32,
     /// When this peer was first seen stopped while it ran on to the differing tick.
     running_on_since: Option<Instant>,
     /// Host: since when a desync has held the match with no repair under way.
@@ -682,6 +695,7 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         dropped: BTreeMap::new(),
         stall: None,
         desync: None,
+        desync_reports: 0,
         running_on_since: None,
         unrepaired_since: None,
         overdue_since: None,
@@ -955,14 +969,18 @@ impl NetShared {
         }
     }
 
-    /// Once, when the match halts on a digest mismatch: the report that
-    /// `sta-bench desync` and `sta_net::diagnose` read.
+    /// Once for every desync, when the match halts on a digest mismatch: the report that
+    /// `sta-bench desync` and `sta_net::diagnose` read. A desync after a repaired one is a new
+    /// one ([`is_new_desync`]); a match writes at most [`DESYNC_REPORTS`] reports.
     fn note_desync(&mut self) {
         let r = self.peer.router();
-        if self.desync.is_some() || !r.halted() {
+        if !r.halted() {
             return;
         }
         let Some(tick) = r.desync().map(|n| n.theirs.tick).or_else(|| r.peer_desync().map(|(_, n)| n.ours.tick)) else { return };
+        if !is_new_desync(self.desync.as_ref(), tick) {
+            return;
+        }
         // A peer stopped before it reached the differing tick runs on to it first: its report
         // then holds that tick. One that cannot get there in time writes what it has.
         if r.runs_on_to().is_some() && Instant::now().saturating_duration_since(*self.running_on_since.get_or_insert_with(Instant::now)) < RUN_ON_WAIT {
@@ -970,18 +988,24 @@ impl NetShared {
         }
         let dir = self.opts.dir();
         let stem = report_stem(self, tick);
-        let written = std::fs::create_dir_all(&dir).and_then(|()| self.peer.write_desync_report(&dir, &stem));
+        let written = (self.desync_reports < DESYNC_REPORTS).then(|| std::fs::create_dir_all(&dir).and_then(|()| self.peer.write_desync_report(&dir, &stem)));
         let (report, error) = match written {
-            Ok(f) => (Some(f.replay), None),
-            Err(e) => (None, Some(e.to_string())),
+            Some(Ok(f)) => (Some(f.replay), None),
+            Some(Err(e)) => (None, Some(e.to_string())),
+            None => (None, None),
         };
+        if self.desync_reports < DESYNC_REPORTS {
+            self.desync_reports += 1;
+        }
         let line = match (&report, &error) {
             (Some(p), _) => format!("The game went out of step at tick {tick}. The match is stopped while it is repaired from the host's state. The report is {}; compare yours with another player's using `sta-bench desync`.", p.display()),
             (_, Some(e)) => format!("The game went out of step at tick {tick}. The report could not be written ({e})."),
-            _ => String::new(),
+            _ => format!("The game went out of step at tick {tick}. The match is stopped while it is repaired from the host's state. No further report is written in this match."),
         };
         self.say(Severity::Bad, line);
         self.desync = Some(DesyncInfo { tick, report, error, stage: DesyncStage::Repairing });
+        // The next desync runs on to its own tick.
+        self.running_on_since = None;
     }
 
     /// Host: a match that a desync holds and that nobody is repairing ends after
