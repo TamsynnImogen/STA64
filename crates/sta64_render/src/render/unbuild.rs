@@ -11,8 +11,10 @@
 //!   When an order or the loss of its yard ends a recycling early the unit is whole again, without pieces (STA64's own:
 //!   the original takes no new order once the model comes apart; the loss of the yard is not read).
 //! - **A builder that dies**, and a unit that dies while it is recycled (once its dying phase is over), leave the faces revealed at that moment as
-//!   pieces, as a dead ship leaves its hull. So does an unfinished station that is destroyed (STA64's own: the original
-//!   has no such object before the build ends).
+//!   pieces, as a dead ship leaves its hull: a yard's ship and a rig's station alike (the rig's placeholder object goes
+//!   without an explosion, the construction effect is destroyed with the rig; the Fleet Operations and Roots engines
+//!   keep the routine). A rig that a script removes leaves none. So does an unfinished station that is destroyed
+//!   itself (STA64's own: the original has no such object before the build ends).
 //! - **An evolver's cocoon** breaks into pieces whole, whether the evolution ends or is cancelled.
 //! - **Armada I**: recycling is drawn as above (not read there); a gemini copy whose time is up comes apart over about three seconds (measured). What a cancelled
 //!   build or a dead builder shows there is not read; the effect goes at once.
@@ -191,6 +193,14 @@ fn spawn(cmds: &mut Commands, unbuild: Unbuild, share: f32, at: Transform, colou
     ));
 }
 
+/// Whether the site `id`, which left the world, leaves its revealed faces as pieces: when its `rig` died (the sim
+/// then takes the site away without a death of its own, as the original deletes its placeholder object, and the
+/// construction effect is destroyed with the rig), or when the site itself was destroyed.
+fn site_breaks_up(rules: Rules, id: EntityId, rig: Option<EntityId>, ends: &Ends, curr: &sta_sim::WorldView) -> bool {
+    let rig_died = rig.is_some_and(|rig| ends.destroyed.contains(&rig) || curr.unit(rig).is_some_and(|u| u.flags.contains(UnitFlags::DYING)));
+    rules.breaks_up && (rig_died || ends.destroyed.contains(&id))
+}
+
 /// A station under construction and a gemini copy, as last drawn.
 struct Leaving {
     def: ContentKey,
@@ -245,13 +255,20 @@ pub(super) fn take_away_units(
         };
         if let Some((unbuild, share)) = runs_back {
             spawn(&mut cmds, unbuild, share, was.at, was.colour, was.mark);
-        } else if rules.breaks_up && matches!(was.what, What::Site { .. }) && ends.destroyed.contains(&id) {
+        } else if let What::Site { rig, .. } = was.what
+            && site_breaks_up(rules, id, rig, &ends, curr)
+        {
             shatter.shatter(&mut cmds, root);
         }
     }
     let mut watch = |id: EntityId, what: What| {
         let (Some(unit), Some(Ok((at, colour, mark)))) = (curr.unit(id), ents.0.get(&id).map(|e| roots.get(*e))) else { return };
         let mark = mark.copied().unwrap_or(MarkColour(colour.0));
+        // The rig last seen at the site stays its rig when the sim no longer lists it there (a rig that is dying).
+        let what = match (what, watched.units.get(&id).map(|was| &was.what)) {
+            (What::Site { share, seconds, rig: None }, Some(What::Site { rig: Some(rig), .. })) => What::Site { share, seconds, rig: Some(*rig) },
+            (what, _) => what,
+        };
         watched.units.insert(id, Leaving { def: unit.def, at: *at, colour: *colour, mark, what });
     };
     for &id in &curr.a1_specials.copies {
