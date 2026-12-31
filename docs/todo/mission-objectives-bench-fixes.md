@@ -8,6 +8,5 @@
 
 ## Follow-ups
 
-- [ ] `MinimapMessage` object form: accept any map object the view has (planets and other map objects included, dying ones too), not only units. (fix: The object form checks only that the handle names a map object (any object on the map, not only units; a dying one too) and draws the ring at its position; read from the executable, static)
 - [ ] Armada I `GridVisible` is still not consumed by the client (counted unhandled); the Armada I call is not measured.
 - [x] An end record keeps one time base: an Armada I end that a pause straddles is compared with the clock as of the last view, so a pause that starts on the tick the end falls due shifts it by at most that tick (#2028). (accepted: At most one tick shift when a pause straddles an end)

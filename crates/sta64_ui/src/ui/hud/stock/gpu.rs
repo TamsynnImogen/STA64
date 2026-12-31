@@ -420,6 +420,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         selected: hud_feed.selected.clone(),
         content: hud_feed.content.clone(),
         camera: None,
+        copies: Vec::new(),
     };
     let mut app = App::new();
     app.add_plugins(
@@ -2167,6 +2168,7 @@ fn installed_refit_hud_labels_on_gpu() {
                 selected: selection.clone(),
                 content: hud_feed.content.clone(),
                 camera: None,
+                copies: Vec::new(),
             };
             let profile = UiProfile::Lcars;
             let mut app = App::new();

@@ -365,8 +365,8 @@ fn alt_makes_a_warp_move(profile: sta_content::Profile) -> bool {
 /// A right-click on the minimap (`RadarClick`, Secondary, inside the map's rectangle): the same
 /// order a right-click on that ground point would give (no hit-test of a unit's dot: the click
 /// gives the point, never a unit), except that a plain move becomes a warp move unless Alt is
-/// held. Nothing without an own selection, while a placement or an armed pick waits (interim:
-/// armed modes are not aimed from the minimap), or in a cutscene. Grade: the
+/// held. Nothing without an own selection, while a placement or an armed pick waits (the HUD aims
+/// those: `hud::pick::armed_from_minimap`), or in a cutscene. Grade: the
 /// warp move measured once at normal conditions; the Alt case and a short click read from the
 /// executable, static, not measured. What the sim does with the warp move of a craft that cannot
 /// warp, or of a short leg, is the sim's existing warp-move rule (interim, unchanged here).

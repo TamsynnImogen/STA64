@@ -111,7 +111,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A2] trading station (4): `cargoTransferRate`, `percentTradeProfit`, `cargoKey%d`, `cargoValue%d`
 - [x] [FO] detector weapon (4): `MarkColor`, `MarkRadius`, `MarkShrink`, `MarkTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] cloaking device control (3): `disableShield`, `initialCloak`, `phaseCloak` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Tinted button borders are missing on the minimap filters, the replay panel and the comm, message and drop-player dialogs; the state with an absent key needs a bench look.
+- [ ] [A1 A2] Tinted button borders are missing on the replay panel and the comm, message and drop-player dialogs; the state with an absent key needs a bench look.
 - [ ] [A1 A2] Armada I engineering team: trace the routine beyond the key read (it restores the hull pool; STA64 caps the factor at one). See also `odf-roots-loss-shield.md`.
 - [x] [A1 A2] psychonic blast (1): `percentage` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] reflect weapon (2): `reflectBeam`, `reflectMissile` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
