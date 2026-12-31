@@ -80,11 +80,12 @@
 //!   key for the type (`ShieldDown`, `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `4`) when it has one (read from
 //!   the executables and hooks, static). Colour and life are the plain hit's; a model that cannot be loaded as a cap
 //!   draws the default cap (INTERIM), and the log names it once per mount.
+//! - **Shield beams.** The energy-shield converter and shield inversion keep effects of the add and subtract types at
+//!   their beams' ends for as long as the beam stands (`stock_shots::ShieldBeam`, [`CapOrigin::Standing`]).
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
 //!   types a special raises as a whole-shield bubble (reflector, remodulation, gemini, clairvoyant link:
-//!   `stock_bubbles.rs`, with the same per-craft model through [`special_type_model`]), the special weapons that raise
-//!   the add or subtract type themselves, the cloak rule, a beam's refresh outside stock Armada II. A cap is drawn
-//!   only while its target is visible.
+//!   `stock_bubbles.rs`, with the same per-craft model through [`special_type_model`]), the cloak rule, a beam's
+//!   refresh outside stock Armada II. A cap is drawn only while its target is visible.
 
 mod cap;
 mod models;
@@ -108,10 +109,10 @@ pub use self::cap::{
 #[cfg(test)]
 pub use self::cap::cap_geometry;
 pub use self::models::{DEFAULT_MODEL, shield_type};
-pub(super) use self::models::special_type_model;
+pub(super) use self::models::{PLAIN_HIT, SHIELD_ADD, SHIELD_SUB, special_type_model};
 use super::impacts::facing_dir;
 use super::shield_sectors::Sector;
-use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, shield_tint_style, update_shots};
+use super::stock_shots::{BeamEnd, ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, shield_tint_style, update_shots};
 use super::weapons::{point, shifted};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
@@ -229,6 +230,16 @@ pub enum CapOrigin {
     Beam { fired: Tick },
     /// A `Hit` event: at the event, the pole fixed.
     Event { facing: u8 },
+    /// A shield beam's standing effect of shield-effect type `ty` at one of its ends (`stock_shots::ShieldBeam`): it
+    /// lives as long as the drawing `beam` and turns with it.
+    Standing { beam: Entity, end: BeamEnd, ty: usize },
+}
+
+/// A cap that stands at one end of a shield beam's drawing ([`CapOrigin::Standing`]).
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct StandingCap {
+    beam: Entity,
+    end: BeamEnd,
 }
 
 /// A cap to make, from the two places that decide it (the beam's arrival in `stock_shots.rs`, the hit event here).
@@ -469,6 +480,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
             CapOrigin::Event { facing } => Sector::hit(&content.0, link.curr(), r.target, r.shooter, r.weapon, facing),
             CapOrigin::Beam { .. } if at_end => Sector::incoming(&content.0, link.real_curr(), r.target, r.shooter, r.weapon),
             CapOrigin::Beam { .. } => record.and_then(|hit| hit.sector),
+            CapOrigin::Standing { .. } => None,
         };
         let current = if let Some(side) = sector {
             let Some(level) = link.curr().unit(r.target).and_then(|u| side.fraction(u)) else { continue };
@@ -481,26 +493,30 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 // Under `beam_damage_at_end` the sim has not applied the beam's damage when the cap is made: the pool of
                 // the side the hit will land on, as the view shows it now, is the level before it (#1068).
                 CapOrigin::Beam { .. } if at_end && !a1 => beam_side_fraction(link.real_curr(), r.shooter, r.target),
-                CapOrigin::Beam { .. } | CapOrigin::Event { .. } => record.and_then(|hit| hit.before),
+                CapOrigin::Beam { .. } | CapOrigin::Event { .. } | CapOrigin::Standing { .. } => record.and_then(|hit| hit.before),
             })
             // No record of the beam's hit (it was not delivered): the pool as the view shows it.
             .unwrap_or_else(|| {
                 link.curr().unit(r.target).map_or(0.0, |u| view_fraction(u, a1))
             });
         let target = link.curr().unit(r.target).and_then(|u| content.0.unit(u.def));
-        cmds.spawn((
+        let (life, ty) = match r.origin {
+            CapOrigin::Standing { ty, .. } => (f32::INFINITY, Some(ty)),
+            CapOrigin::Beam { .. } | CapOrigin::Event { .. } => (cap_life_ticks(def), shield_type(content.0.profile(), def)),
+        };
+        let mut cap = cmds.spawn((
             ShieldCap {
                 target: r.target,
                 shooter: r.shooter,
                 weapon: r.weapon,
                 follows: match r.origin {
                     CapOrigin::Beam { fired } => Some(fired),
-                    CapOrigin::Event { .. } => None,
+                    CapOrigin::Event { .. } | CapOrigin::Standing { .. } => None,
                 },
                 sector,
                 born: r.born,
-                life: cap_life_ticks(def),
-                model: type_model(content.0.profile(), target, f, shield_type(content.0.profile(), def)),
+                life,
+                model: type_model(content.0.profile(), target, f, ty),
                 fraction: f,
                 colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
@@ -510,6 +526,9 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
             Transform::IDENTITY,
             Visibility::Hidden,
         ));
+        if let CapOrigin::Standing { beam, end, .. } = r.origin {
+            cap.insert(StandingCap { beam, end });
+        }
     }
 }
 
@@ -526,13 +545,13 @@ pub(super) fn update_caps(
     models: Option<Res<ShieldCapModels>>,
     visibility: Query<&InheritedVisibility>,
     shots: Query<&StockShot>,
-    mut caps: Query<(Entity, &mut ShieldCap, &mut Transform, &mut Visibility, Option<&CapVisual>), Without<CapMesh>>,
+    mut caps: Query<(Entity, &mut ShieldCap, &mut Transform, &mut Visibility, Option<&CapVisual>, Option<&StandingCap>), Without<CapMesh>>,
     mut turns: Query<&mut Transform, With<CapMesh>>,
     warp: super::warp_flash::WarpStretch,
 ) {
     let now = clock.now() * TICK_HZ as f64;
     let alpha = clock.alpha();
-    for (e, mut cap, mut tf, mut vis, visual) in &mut caps {
+    for (e, mut cap, mut tf, mut vis, visual, standing) in &mut caps {
         // Its target gone, or its life run out (a hard cut): it ends.
         let dying = link.curr().unit(cap.target).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING));
         let body = ctx.body(&link, cap.target, alpha, &offsets, None).filter(|_| cap_live(now, cap.born, cap.life) && !dying);
@@ -540,6 +559,19 @@ pub(super) fn update_caps(
             cmds.entity(e).try_despawn();
             continue;
         };
+        if let Some(standing) = standing {
+            let Ok(beam) = shots.get(standing.beam) else {
+                cmds.entity(e).try_despawn();
+                continue;
+            };
+            if let Some(dir) = beam.standing_dir(standing.end, &body) {
+                cap.dir = dir;
+            }
+            if let Some(unit) = link.curr().unit(cap.target) {
+                cap.fraction = view_fraction(unit, false);
+                cap.colour = impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), cap.fraction);
+            }
+        }
         let (centre, rot, axes) = body.shield_frame();
         if let Some(side) = cap.sector {
             let Some(level) = link.curr().unit(cap.target).and_then(|u| side.fraction(u)) else {

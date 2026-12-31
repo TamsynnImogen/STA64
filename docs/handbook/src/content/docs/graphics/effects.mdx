@@ -19,6 +19,7 @@ sources:
   - crates/sta64_render/src/render/fx/stock_shield_hits/cap.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/models.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/rules.rs
+  - crates/sta64_render/src/render/fx/stock_shots/shield_beams.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64_render/src/render/fx/stock_bubbles.rs
   - crates/sta64_render/src/render/overlays/bubble.rs
@@ -405,9 +406,17 @@ frame, and uses `Radius` as a beam's full width, as for a phaser:
 - **Beams while the toggled special runs** (the accelerator cannon, the energy-shield converter, shield inversion):
   `lifeSpan` plays no part.
   - The energy-shield converter is coloured from its target's shields: green at full, red at none.
-  - Shield inversion is coloured from the firing ship's own shields. It runs from the
-    firing hardpoint to the target's shield shape, whatever the target's shields or the
-    ordnance's `ignoreShield`.
+  - Shield inversion is coloured from the firing ship's own shields.
+  - Both run from the firing hardpoint to the target's shield shape, whatever the
+    target's shields or the ordnance's `ignoreShield`.
+  - Both keep shield effects at their ends for as long as the beam stands, turning with it
+    and coloured from the shields of the ship they are on. The converter shows the
+    `ShieldAdd` type on its target. Shield inversion shows `ShieldSub` on its target and
+    `ShieldAdd` on the firing ship, unless its ordnance has `ignoreShield` or the target's
+    shields are at zero when it starts.
+  - In Roots `ignoreShield` also takes the effect away from the converter, and a `damageBase`
+    other than zero on shield inversion's ordnance shows the plain shield hit on the
+    target. It does no damage.
 - **Pulse streaks** (the repulsion field, the ion storm and the nebula flux shots): drawn as a pulse phaser's
   shot, `Length` long.
 - **A sprite in flight** (the computer override shot): a camera-facing square of half size `Radius`.
