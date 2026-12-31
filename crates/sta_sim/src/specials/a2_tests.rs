@@ -3882,6 +3882,7 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
             refill(&mut sim, caster, 1);
             assert!(!rejected(&sim.step(&[cast(0, caster, 0, aim)])), "{label}");
             assert!(sim.scripted.a1_special_pending(caster), "{label}: held out of reach");
+            assert!(!sim.flies_a_move(caster), "{label}: the special aims it");
             assert!(sim.unit(caster).unwrap().target.is_some_and(|at| at.x > Fixed::ZERO), "{label}: closes in");
 
             let (mut sim, caster, aim) = scene(100);

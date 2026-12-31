@@ -8,7 +8,7 @@ player does not see them in a match until that changes.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| A ship that cannot get to its goal | all | its order ended, or it stopped at the nearest point, without a word | a notice when the order ends: "... cannot reach its goal"; several ships at once share one. An order that ends close to its goal says nothing, nor does one that still stands, an attack the ship began itself, or an attack or mining run that aims the ship again by itself | the player should know why a ship stands still (STA64's own; the originals not measured) |
+| A ship that cannot get to its goal | all | its order ended, or it stopped at the nearest point, without a word | a notice when the order ends: "... cannot reach its goal"; several ships at once share one. An order that ends close to its goal says nothing, nor does one that still stands, an attack the ship began itself, or a task that aims the ship again by itself (an attack, mining, trade, repair, recycling, colonising, a held special) | the player should know why a ship stands still (STA64's own; the originals not measured) |
 | Formation follower held by steering | all | `OrderBlocked` was raised every tick | once per order (the player is not told of a hold) | the slot moves every tick, which was taken for a new order |
 | A player left with derelicts alone while others fight | Armada II family | no notice until the player was out for good | "eliminated" at once, and "back in the match" when a ship is crewed again | as the original (read from the executable, static) |
 | "Player eliminated" in a mission | all | shown when a side of the mission lost everything | not shown | the mission's script tells the player what counts |

@@ -197,6 +197,7 @@ fn a_snapshot_mid_recycle_continues_alike_and_bad_records_are_refused() {
     let mut w = world(d, 600);
     assert!(!rejected(&w.order(vec![w.ship], None)));
     w.run(40);
+    assert!(!w.sim.flies_a_move(w.ship), "recycling aims it");
     let bytes = w.sim.snapshot();
     let mut copy = Sim::from_snapshot(&bytes, w.sim.content.clone()).unwrap();
     assert_eq!(copy.recycles, w.sim.recycles);

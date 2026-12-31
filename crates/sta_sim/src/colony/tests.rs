@@ -717,6 +717,7 @@ fn stock_pods_deliver_in_flight_and_the_ship_descends_after_ownership_changes() 
     let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
     assert!(colonize(&mut sim, 0, ship, planet));
     assert_eq!(sim.colonies.process(ship).unwrap().colonists_left, n(900));
+    assert!(!sim.flies_a_move(ship), "the colonize order aims it");
     assert_eq!(pop(&sim, planet), Fixed::ZERO, "the launched pod is still in space");
     run(&mut sim, 30);
     assert_eq!(pop(&sim, planet), Fixed::ZERO);

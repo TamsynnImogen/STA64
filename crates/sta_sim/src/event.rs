@@ -213,7 +213,7 @@ pub enum SimEvent {
     /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
     /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
     SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
-    /// An order of the player's ended and the craft is well short of its goal: a move that stops at the nearest point
+    /// An order ended, a mission script's included, and the craft is well short of its goal: a move that stops at the nearest point
     /// it can reach, or an order the stuck-order watch ended ([`SimEvent::OrderAbandoned`] came with it). Not raised
     /// while the order stands, for a craft just short of its goal, for an attack an idle craft began itself, nor for a
     /// system that aims the craft again by itself. It is what the client tells the player. Not hashed. Appended to
