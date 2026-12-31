@@ -1638,3 +1638,50 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     assert!(random.players.iter().all(|player| ids.contains(&player.race)));
     assert_eq!(random.players, draft.to_setup(&data).unwrap().players);
 }
+
+fn armada_one() -> ScreenData {
+    let mut data = ScreenData::fake();
+    data.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
+    data
+}
+
+#[test]
+fn instant_action_is_entered_where_each_game_has_it() {
+    use sta_content::Profile::*;
+    for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        assert_eq!(super::InstantActionEntry::of(profile), super::InstantActionEntry::MainMenu, "{profile:?}");
+    }
+    assert_eq!(super::InstantActionEntry::of(Sta1Classic), super::InstantActionEntry::MultiplayerScreen);
+    // Previous Menu of the set-up leads back to where it was entered.
+    assert_eq!(super::screens::setup_back(Sta1Classic), Screen::Multiplayer);
+    assert_eq!(super::screens::setup_back(Sta2Classic), Screen::Main);
+}
+
+#[test]
+fn armada_one_main_menu_has_no_instant_action_and_loops_its_four_idle_movies() {
+    let mut a1 = app_with(armada_one(), None, 1.0);
+    let slots: Vec<Slot> = placed(&mut a1).into_iter().map(|(slot, _)| slot).collect();
+    assert!(slots.contains(&Slot::MainSinglePlayer) && slots.contains(&Slot::MainMultiplayer), "{slots:?}");
+    assert!(!slots.contains(&Slot::MainInstantAction), "the original's main menu has no such button: {slots:?}");
+    let to_setup = a1.world_mut().query::<&Act>().iter(a1.world()).filter(|a| **a == Act::Goto(Screen::Setup)).count();
+    assert_eq!(to_setup, 0, "nothing on the main menu opens the game set-up");
+    let idle = a1.world_mut().query::<&crate::frontend::shell_art::ShellIdleBik>().iter(a1.world()).count();
+    assert_eq!(idle, 4, "one looping idle movie per quadrant");
+    // The stock main menus that have the button keep it.
+    let mut other = app();
+    assert!(placed(&mut other).iter().any(|(slot, _)| *slot == Slot::MainInstantAction));
+}
+
+#[test]
+fn armada_one_single_player_plays_the_first_four_campaign_movies_and_none_for_the_closed_fifth() {
+    use super::campaign_art::CampaignCardArt;
+    use crate::frontend::shell_art::ShellIdleBik;
+    let mut app = app_with(armada_one(), None, 1.0);
+    go(&mut app, Screen::SinglePlayer);
+    let mut cards: Vec<usize> = app.world_mut().query::<&CampaignCardArt>().iter(app.world()).map(|c| c.0).collect();
+    cards.sort_unstable();
+    assert_eq!(cards, [0, 1, 2, 3], "no campaign is installed here, so none is open: four still play, the fifth is not drawn");
+    let looping: Vec<Entity> = app.world_mut().query_filtered::<&ChildOf, With<ShellIdleBik>>().iter(app.world()).map(ChildOf::parent).collect();
+    assert_eq!(looping.len(), 4);
+    assert!(looping.iter().all(|e| app.world().get::<CampaignCardArt>(*e).is_some()), "each movie plays in its card's picture");
+}

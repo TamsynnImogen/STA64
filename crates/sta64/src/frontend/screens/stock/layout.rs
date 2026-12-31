@@ -37,6 +37,10 @@ pub(crate) const FO_MAP_PANEL: Region = e(70.0, 128.5, 660.0, 343.0);
 const fn m(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Measured }
 }
+/// Stock Armada II's four campaign cards on its 800x600 shell canvas: where each card's movies
+/// are drawn and where it takes the pointer (executable, static).
+pub(crate) const A2_CARDS: [Region; 4] = [e(28.0, 20.0, 320.0, 220.0), e(431.0, 20.0, 320.0, 220.0), e(28.0, 350.0, 320.0, 220.0), e(431.0, 350.0, 320.0, 220.0)];
+
 const fn e(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Executable }
 }
@@ -306,10 +310,7 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::OptionsBody => a(140.0, 112.0, 520.0, 406.0),
         Slot::OptionsBack => a(5.0, 568.0, 150.0, 22.0),
         // Single Player campaign cards and footer from SingleDlgProc (executable, static).
-        Slot::Card(0) => e(28.0, 20.0, 320.0, 220.0),
-        Slot::Card(1) => e(431.0, 20.0, 320.0, 220.0),
-        Slot::Card(2) => e(28.0, 350.0, 320.0, 220.0),
-        Slot::Card(_) => e(431.0, 350.0, 320.0, 220.0),
+        Slot::Card(i) => A2_CARDS[if i < A2_CARDS.len() { i } else { A2_CARDS.len() - 1 }],
         Slot::SpBack => e(28.0, 570.0, 172.0, 22.0),
         Slot::SpLog => a(314.0, 570.0, 172.0, 22.0),
         Slot::SpLoad => e(600.0, 570.0, 172.0, 22.0),
