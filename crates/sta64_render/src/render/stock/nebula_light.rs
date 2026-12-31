@@ -28,6 +28,7 @@
 //!   STA64 steps [`CYCLES_PER_SECOND`] times per second of time played (frames shown while not paused,
 //!   [`crate::clock::AnimClock::played`]): the pace of a 60 Hz display, the same on every screen, stopped by the pause
 //!   and not changed by the game speed (STA64's choice of rate; a faster display would tumble the original faster).
+//!   While a mission script has the world paused no cycle runs either (read from the executables, static).
 //!
 //! STA64's own choices (INTERIM, see the TODO file): the shader lights each pixel where the engine lit each vertex. At most
 //! [`MAX_LIGHTS`] point lights (the nearest to the camera, nebulae, shots and objects together) light the
@@ -438,6 +439,24 @@ pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights
 /// A nebula light's parts: glow, place, the Refit look's light visibility, whether it has one, the tumble target.
 type Glow = (&'static mut NebulaGlow, &'static GlobalTransform, Option<&'static mut Visibility>, Has<PointLight>, Option<&'static TumbleTarget>);
 
+/// The time played while a mission script had the world paused, in which no game cycle ran.
+#[derive(Default)]
+pub(crate) struct ScriptHeld {
+    last: f64,
+    held: f64,
+}
+
+impl ScriptHeld {
+    /// The time game cycles ran for, at time played `played`.
+    fn cycle_time(&mut self, played: f64, paused: bool) -> f64 {
+        if paused {
+            self.held += (played - self.last).max(0.0);
+        }
+        self.last = played;
+        played - self.held
+    }
+}
+
 /// Each frame: step each nebula's phase, pick the lights in view (the nebulae's and [`PointLights`]), write them
 /// into the shared buffer when they changed, and switch the Refit look's own nebula light off under the Stock look.
 #[allow(clippy::too_many_arguments)]
@@ -453,9 +472,11 @@ pub(crate) fn update(
     mut view: ResMut<crate::render::hulls::HullView>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
     materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
+    link: Option<Res<crate::sim_link::SimLink>>,
+    mut held: Local<ScriptHeld>,
 ) {
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
-    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::played);
+    let now = held.cycle_time(clock.as_deref().map_or(0.0, crate::clock::AnimClock::played), link.is_some_and(|l| l.script_paused()));
     let cam = camera.single().ok();
     let in_view = |c: Vec3, r: f32| cam.is_none_or(|(f, _)| f.intersects_sphere(&Sphere { center: Vec3A::from(c), radius: r }, false));
     let eye = cam.map_or(Vec3::ZERO, |(_, t)| t.translation());
@@ -827,6 +848,53 @@ mod tests {
         let held = phase(&app);
         frame(&mut app, 0.25);
         assert_eq!(phase(&app), held, "paused: no step");
+    }
+
+    /// While a mission script has the world paused (ticks go on, the game clock stands) the phase holds, and it goes on
+    /// from there without catching up.
+    #[test]
+    fn the_phase_holds_while_a_script_has_the_world_paused() {
+        use crate::clock::{AnimClock, ClockMode};
+        use crate::sim_link::SimLink;
+        struct Still;
+        impl sta_sim::WorldSource for Still {
+            fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                sta_sim::TickOutput { view: self.view(), events: Vec::new() }
+            }
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+                std::sync::Arc::default()
+            }
+        }
+        let mut app = App::new();
+        app.init_resource::<NebulaLights>().init_resource::<crate::render::hulls::HullView>()
+            .insert_resource(AnimClock::new(ClockMode::Wall, 0))
+            .insert_resource(SimLink::new(Box::new(Still), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+            .add_systems(Update, update);
+        let nebula = app.world_mut().spawn((glow(&[("min_speed_change", 0.01), ("speed_change_range", 0.0)]), GlobalTransform::IDENTITY)).id();
+        let phase = |app: &App| app.world().get::<NebulaGlow>(nebula).unwrap().phase;
+        // A quarter second of frames with one tick, whose game clock goes on or stands.
+        let frame = |app: &mut App, paused: bool| {
+            let mut link = app.world_mut().resource_mut::<SimLink>();
+            let (tick, clock) = (link.curr().tick + 1, link.curr().clock + u64::from(!paused));
+            link.feed(std::sync::Arc::new(sta_sim::WorldView { tick, clock, ..Default::default() }));
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(0.25) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+        };
+        frame(&mut app, false);
+        let first = phase(&app);
+        frame(&mut app, false);
+        assert!((phase(&app) - first - 0.15).abs() < 1e-6, "15 cycles");
+        let held = phase(&app);
+        for _ in 0..3 {
+            frame(&mut app, true);
+        }
+        assert_eq!(phase(&app), held, "script pause: no step");
+        frame(&mut app, false);
+        assert!((phase(&app) - held - 0.15).abs() < 1e-6, "goes on where it stood");
     }
 
     /// A script-made nebula unit gets a turned pivot with the board fade, and a light that tumbles it: still

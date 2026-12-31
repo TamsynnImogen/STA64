@@ -252,7 +252,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<crate::render::shared_team_colour::SharedTeamColour>()
         .add_systems(
             Update,
-            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
+            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), crate::render::moons::follow_shares.run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
@@ -260,6 +260,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+        .add_systems(Update, crate::render::moons::darken_shells.after(crate::render::moons::follow_shares))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
     crate::render::anim::add_systems(app);
@@ -357,7 +358,7 @@ pub fn sync_units(
             sim_visible.contains(id) || fog.grid.in_sight_within(u.pos.x.to_f32(), u.pos.z.to_f32(), radius)
         });
     }
-    // A neutral planet or backdrop is scenery and stays drawn outside the sensors. Grade: that the original
+    // A neutral planet or backdrop once seen is scenery and stays drawn outside the sensors. Grade: that the original
     // draws planets regardless of sensors is not measured, inferred from the stock look. Clicks, hover, right-click orders, the order
     // cursor and HUD targeting follow `visible_to` (`input::select::target_seen`), so a kept planet cannot be
     // picked or ordered while unseen.
@@ -366,16 +367,15 @@ pub fn sync_units(
     {
         for u in &curr.units {
             let Some(def) = content.0.unit(u.def).filter(|d| u.owner == sta_sim::world::NEUTRAL && is_scenery_class(&d.class.0)) else { continue };
-            // #1146: a planet never seen is not drawn (a backdrop object stays as it was; not decided). Rule and
-            // grade: `render::fog_objects`. Out of sight it stays drawn as before.
-            // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
-            let background = def.class.0.eq_ignore_ascii_case("background_obj")
+            // #1146: a planet or backdrop never seen is not drawn. Rule and grade: `render::fog_objects`.
+            // An Armada I planet has no sight rule: the layers cover it instead.
+            let background = def.class.0.eq_ignore_ascii_case("background_obj") && !crate::render::fog_objects::backdrops_need_sight(content.0.profile())
                 || crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0);
             let radius = fog.as_deref().map_or(0.0, |f| f.grid.edge_radius(&content.0, def).to_f32());
             let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), radius);
             if background || sight != crate::render::fog_objects::Sight::Never {
                 want.entry(u.id).or_insert(u);
-                // Out of sight a planet model is a still copy at the measured fraction of its light (#1146): the
+                // Out of sight the model is a still copy at a planet's measured fraction of its light (#1146): the
                 // marker stops its turn and the tag dims its meshes (`fog_objects::tag_ghost_meshes`).
                 if !background {
                     scenery_sight.push((u.id, sight == crate::render::fog_objects::Sight::Remembered));
@@ -677,7 +677,7 @@ fn hide_projected_sources(
     }
 }
 
-/// Classes of neutral things that are the map's scenery: always drawn, never an icon (`ODF classLabel`, read from data).
+/// Classes of neutral things that are the map's scenery: drawn outside the sensors too, never an icon (`ODF classLabel`, read from data).
 pub fn is_scenery_class(class: &str) -> bool {
     ["planet_obj", "planet", "background_obj"].iter().any(|c| class.eq_ignore_ascii_case(c))
 }
@@ -1120,7 +1120,7 @@ pub fn place(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
     mut cmds: Commands,
-    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
+    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>, Option<&crate::render::moons::ResourceShare>)>,
 ) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
     let overview = overview_camera(tactical.as_deref(), cine.as_deref());
@@ -1129,7 +1129,7 @@ pub fn place(
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (e, u, mut tf, drawn) in &mut q {
+    for (e, u, mut tf, drawn, share) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
         let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
         let landing = landing_scale(link.prev(), link.curr(), u.0, alpha);
@@ -1168,9 +1168,10 @@ pub fn place(
             },
             research_rotation,
         );
-        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| Vec3::splat(scale.to_f32()));
+        // The class's own scale: a special's field, or a moon by what is left of it.
+        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| scale.to_f32()).or(share.map(|s| s.scale())).map(Vec3::splat);
         // A script's `entity.scale` (#2028 H1): drawing only, and not on a unit whose class animates its own
-        // scale (a gate opening, a special's field), which overwrites it each update (read from the executable,
+        // scale (a gate opening, a special's field, a mined moon), which overwrites it each update (read from the executable,
         // static). Children (the selection marker, the shield-hit shell) scale with the unit.
         let script_scale = (pose.is_none() && model_scale.is_none())
             .then(|| link.curr().appearance.script_scale(u.0))
@@ -2397,7 +2398,7 @@ mod view_tests {
     }
 
     #[test]
-    fn a_planet_never_seen_is_not_drawn_and_a_backdrop_is() {
+    fn a_planet_never_seen_is_not_drawn_and_a_native_backdrop_is() {
         use crate::render::fog::{FogGrid, FogState};
         use sta_sim::world::NEUTRAL;
         let db = sta_content::ContentDb::builder()
@@ -2433,7 +2434,7 @@ mod view_tests {
         let backdrop_entity = app.world().resource::<SimEntities>().0[&EntityId(3)];
         assert_eq!(app.world().get::<GhostLight>(planet_entity), Some(&GhostLight(crate::render::fog_objects::ghost::planet_linear())), "out of sight: a still, dimmed copy");
         assert!(app.world().get::<OutOfSight>(planet_entity).is_some());
-        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "a backdrop is not decided: unchanged");
+        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "Native draws a backdrop always");
         // In sight again: the markers go.
         grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
         app.insert_resource(FogState { grid: grid.clone(), updates: 3 });
@@ -2441,6 +2442,45 @@ mod view_tests {
             app.update();
         }
         assert!(app.world().get::<OutOfSight>(planet_entity).is_none() && app.world().get::<GhostLight>(planet_entity).is_none());
+    }
+
+    /// A backdrop object the sim holds is hidden until seen in the Armada II family and a still copy out of sight;
+    /// Armada I and Native always draw it.
+    #[test]
+    fn a_backdrop_is_hidden_until_seen_in_the_armada_two_family() {
+        use crate::render::fog::{FogGrid, FogState};
+        use crate::render::fog_objects::OutOfSight;
+        use sta_content::Profile;
+        use sta_sim::world::NEUTRAL;
+        for (profile, always) in [
+            (Profile::Sta1Classic, true),
+            (Profile::Sta2Classic, false),
+            (Profile::Fo3, false),
+            (Profile::FleetOps4, false),
+            (Profile::Fo4, false),
+            (Profile::Native, true),
+        ] {
+            let db = sta_content::ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("t_sun", "background_obj")).build().unwrap();
+            let mut sun = unit(2, NEUTRAL.0, 100, UnitFlags::default());
+            sun.def = db.key("t_sun").unwrap();
+            let v = view(0, vec![unit(1, 1, 100, UnitFlags::default()), sun], vec![(PlayerId(1), vec![EntityId(1)])]);
+            let mut app = app_with(Box::new(Views(vec![v], 0)), Some(PlayerId(1)));
+            app.insert_resource(ContentRes(Arc::new(db)));
+            let mut grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
+            app.insert_resource(FogState { grid: grid.clone(), updates: 1 });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<SimEntities>().0.contains_key(&EntityId(2)), always, "{profile:?}: never seen");
+            let c = grid.cell_of(0.0, 0.0).unwrap();
+            grid.set_cell_for_test(c % grid.w, c / grid.w, false, true);
+            app.insert_resource(FogState { grid, updates: 2 });
+            for _ in 0..3 {
+                app.update();
+            }
+            let sun = app.world().resource::<SimEntities>().0[&EntityId(2)];
+            assert_eq!(app.world().get::<OutOfSight>(sun).is_none(), always, "{profile:?}: seen before, out of sight");
+        }
     }
 
     /// #1545: an Armada I planet is drawn with its ground never explored, and is not dimmed into a still copy
