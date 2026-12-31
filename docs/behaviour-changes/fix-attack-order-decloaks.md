@@ -1,4 +1,4 @@
-# PR #0: An attack order decloaks ships whose cloaking device sets `cloakEnable`
+# PR #2996: An attack order decloaks ships whose cloaking device sets cloakEnable
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
