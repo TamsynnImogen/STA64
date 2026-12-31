@@ -123,9 +123,9 @@ fn a_fighter_fights_whom_its_carrier_fights_within_operation_range() {
     }
 }
 
-/// An unarmed carrier's attacker is fought too. With the carrier's enemy changed, 3.x ends its fight first.
+/// An unarmed carrier's attacker is fought too. With the carrier's enemy changed, only Roots goes over to it at once.
 #[test]
-fn a_fighter_defends_its_carrier_and_changes_enemy_with_it_in_the_four_x_hooks() {
+fn a_fighter_defends_its_carrier_and_changes_enemy_with_it_in_roots() {
     for profile in HOOKS {
         let (mut sim, db) = scene(profile);
         let carrier = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
@@ -146,7 +146,7 @@ fn a_fighter_defends_its_carrier_and_changes_enemy_with_it_in_the_four_x_hooks()
             give(&mut sim, 1, Order::Attack { units: vec![carrier], target });
             WorldSource::step(&mut sim, &[]);
         }
-        let want = if profile == Profile::Fo3 { first } else { second };
+        let want = if profile == Profile::Fo4 { second } else { first };
         assert_eq!(sim.weapons.attack_of(wasp), Some(want), "{profile:?}");
     }
 }
