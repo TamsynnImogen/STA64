@@ -213,8 +213,8 @@ fn a_save_keeps_what_runs_under_the_cloak() {
 
 #[test]
 fn point_defence_goes_on_only_with_its_full_cost() {
-    for (profile, low) in FAMILY.map(|p| (p, false)).into_iter().chain([(Profile::Sta1Classic, true)]) {
-        for (energy, taken) in [(39, low), (40, true)] {
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic]) {
+        for (energy, taken) in [(39, false), (40, true)] {
             let (mut sim, ship, _) = scene(profile, None);
             let db = sim.content().unwrap().clone();
             sim.specials.ensure_pool(ship, db.unit(db.key("fx_ship").unwrap()).unwrap());
