@@ -186,6 +186,8 @@ What this page is not:
 | The sprite behind a control group's number is added to the picture behind it (read from the executable, static). | Armada II family | It is drawn over the picture. | The number stays readable on a bright background. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | With `specialEnergyDisplayMode = 2`, divides by the zero rate of a class without `specialEnergyRate` and prints the result as its time (read from the hooks, static; the text itself was not seen). | Fleet Operations, Roots | It shows no time. | There is no time to show. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | The tooltip of a build item that costs nothing ends with a lone closing bracket (read from the executable, static). | Armada II | It has no cost line. | The bracket is a slip that tells the player nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| The oldest line of chat and event text goes after a number of drawn frames, so a faster machine shows it for less time (read from the executable, static). | Armada I | It goes after a fixed time: 30 frames count as a second. | Nobody could read it at today's frame rates. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| Goes on drawing chat and event text during a cineractive, and lets a long line run out of the window (read from the executable, static). | Armada II family | Hides the lines during a cineractive and wraps a long one. | The scene stays clear, and a line can be read to its end. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Multiplayer and saved games
 

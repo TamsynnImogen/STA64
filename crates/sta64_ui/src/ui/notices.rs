@@ -8,6 +8,7 @@
 //! - **The chat log** keeps notices and chat lines ([`ChatMsg`]). The lines down the
 //!   left show for [`CHAT_SECS`] each; the log keeps [`LOG_MAX`] for a screen that
 //!   wants the history.
+//! - During a match neither shows: the player sees chat and the game's own lines alone ([`feed`]).
 //! - **Tooltips**: put a [`Tooltip`] on any node. The short text shows after
 //!   [`TIP_SHORT_SECS`] of rest, the verbose one (if any) after [`TIP_VERBOSE_SECS`]
 //!   (Refit's `s_tooltipDelay` and `s_verboseTooltipDelay`, `ui/HUD.md`, "The tooltips
@@ -19,6 +20,9 @@
 
 // Tooltips and chat are for the HUD and net packages; the binary only sends notices for now.
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+
+pub(crate) mod feed;
+mod rules;
 
 use std::collections::VecDeque;
 
@@ -39,7 +43,7 @@ use crate::sim_link::{ContentRes, EventShown, SimLink, SimMsg};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
-use crate::shared::notices::{Notice, Severity};
+use crate::shared::notices::{LineOf, Notice, Severity};
 
 /// Seconds a notice shows, fade included.
 pub const NOTICE_SECS: f32 = 5.0;
@@ -72,6 +76,8 @@ pub fn notice_span(screen_w: f32) -> (f32, f32) {
 /// A chat line from a player (the net lane sends these).
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct ChatMsg {
+    /// Whose line it is.
+    pub seat: PlayerId,
     pub from: String,
     pub text: String,
 }
@@ -378,7 +384,12 @@ fn events_to_notices(
         if let Some((severity, key, fallback)) = objective_notice {
             let text = names.strings.as_deref().map(|table| table.game_text(key))
                 .filter(|text| *text != key).unwrap_or(fallback);
-            out.write(Notice::new(severity, text));
+            out.write(Notice::new(severity, text).in_match(LineOf::Game));
+        } else if let SimEvent::PlayerEliminated { player } = m.0 {
+            let notice = eliminated_notice(player, me);
+            // The player's own is a title in the original, not a line.
+            let line = player != me && names.db.as_deref().is_some_and(|db| rules::tells_who_is_out(db.0.profile(), has_objectives(&link)));
+            out.write(if line { notice.in_match(LineOf::Game) } else { notice });
         } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
@@ -441,7 +452,9 @@ fn stranded_seats(db: &sta_content::ContentDb, view: &sta_sim::WorldView) -> (Ve
 }
 
 /// Tell the player which seats are out for having derelicts alone, and take it back when one is in play again.
-/// Skirmish matches only.
+/// Skirmish matches only, and none about flags or planets to defend, which have a rule of their own. No line in a match
+/// ([`Notice::in_match`]): in the original a player who is out sees a title, which goes again without a word, and the
+/// others are told nothing (read from the executable, static).
 fn stranded_notices(
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
@@ -465,7 +478,7 @@ fn stranded_notices(
     }
     *looked = Some((link.game(), view.tick));
     // The usual case, without the count below.
-    if view.target_tests.derelicts.is_empty() && told.0.is_empty() {
+    if view.target_tests.derelicts.is_empty() && told.0.is_empty() || has_objectives(&link) {
         return;
     }
     let me = link.player();
@@ -487,6 +500,11 @@ fn stranded_notices(
     }
 }
 
+/// Whether the match is about flags or planets to defend. A flag goes in the tick that its owner does.
+fn has_objectives(link: &SimLink) -> bool {
+    [link.prev(), link.curr()].iter().any(|view| !view.match_flags.is_empty() || !view.defended_planets.is_empty())
+}
+
 fn eliminated_notice(player: PlayerId, me: PlayerId) -> Notice {
     if player == me {
         Notice::new(Severity::Bad, tr("You have been eliminated"))
@@ -499,7 +517,7 @@ fn eliminated_notice(player: PlayerId, me: PlayerId) -> Notice {
 fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::shared::i18n::Strings>>, mut out: MessageWriter<Notice>) {
     for EventShown { show, .. } in shown.read() {
         if let Some(label) = &show.text {
-            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))));
+            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))).in_match(LineOf::Game));
         }
     }
 }
@@ -1183,6 +1201,7 @@ impl Plugin for NoticePlugin {
             .init_resource::<Notices>()
             .init_resource::<StrandedSeats>()
             .init_resource::<ChatLog>()
+            .init_resource::<feed::Feed>()
             .init_resource::<TipHover>()
             .init_resource::<UnitTip>()
             .init_resource::<TipDelays>()
@@ -1193,7 +1212,9 @@ impl Plugin for NoticePlugin {
             .init_resource::<TipFrameText>()
             .add_observer(on_over)
             .add_observer(on_out)
-            .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
+            .add_systems(Startup, (spawn_roots, feed::spawn_root, super::tooltip_frame::spawn_root))
+            .add_systems(OnEnter(crate::app::AppState::Loading), feed::clear)
+            .add_systems(Update, (feed::load, feed::advance, feed::collect, feed::draw).chain().in_set(GameSet::Ui).after(collect))
             .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
@@ -1485,6 +1506,12 @@ mod tests {
             assert!(lines(&[]).is_empty(), "{profile:?}");
             assert_eq!(lines(&[2]), when("Player 2 eliminated"), "{profile:?}");
             assert_eq!(lines(&[]), when("Player 2 is back in the match"), "{profile:?}");
+            // A match about flags has its own rule for who is out.
+            world.lock().unwrap().match_flags = vec![(PlayerId(1), sta_sim::EntityId(1))];
+            assert!(lines(&[2]).is_empty(), "{profile:?}");
+            assert!(lines(&[]).is_empty(), "{profile:?}");
+            world.lock().unwrap().match_flags.clear();
+            assert!(lines(&[]).is_empty(), "{profile:?}");
             assert_eq!(lines(&[1]), when("You have been eliminated"), "{profile:?}");
             // Nobody is in play any more: nothing is said or taken back.
             assert!(lines(&[1, 2, 3]).is_empty(), "{profile:?}");
@@ -1530,7 +1557,7 @@ mod tests {
     #[test]
     fn chat_lines_leave_the_screen_but_stay_in_the_log() {
         let mut app = rig();
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "hello".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "hello".into() });
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
         // Chat is the default role of the stock font rule (read from the executable, static).
@@ -1846,7 +1873,7 @@ mod tests {
         app.add_plugins(NoticePlugin);
         app.update();
         app.world_mut().write_message(Notice::new(Severity::Warn, "Shields low"));
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "Ready".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "Ready".into() });
         app.update();
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);

@@ -42,7 +42,7 @@ use crate::shared::run::Flow;
 use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome, MoviesPlaying, Requested};
 use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::shared::i18n::Strings;
-use crate::ui::notices::{ChatRoot, NoticeRoot};
+use crate::ui::notices::{ChatRoot, NoticeRoot, feed::FeedRoot};
 use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
 use crate::render::stock_font::{HAlign, StockRole, VAlign};
 use crate::ui::theme::{ButtonClicked, Theme, button_marked, font_role};
@@ -925,18 +925,23 @@ fn end_messages_on_skip(
 
 type NotificationFeed = Or<(With<NoticeRoot>, With<ChatRoot>)>;
 
-/// Reserve the notification overlays for menus and viewers. A direct map launch
-/// has a simulation link and bypasses the front-end state transitions.
+/// Reserve the notification overlays for menus and viewers; a match shows chat and the game's own lines instead
+/// ([`FeedRoot`]). A direct map launch has a simulation link and bypasses the front-end state transitions.
 fn sync_notification_visibility(
     cine: Res<CineractiveState>,
     state: Option<Res<State<AppState>>>,
     flow: Option<Res<Flow>>,
     link: Option<Res<SimLink>>,
-    mut roots: Query<&mut Visibility, NotificationFeed>,
+    mut roots: Query<&mut Visibility, (NotificationFeed, Without<FeedRoot>)>,
+    mut feeds: Query<&mut Visibility, With<FeedRoot>>,
 ) {
     let in_game = state.is_some_and(|state| *state.get() == AppState::InGame) || (flow.is_none() && link.is_some());
     let want = if in_game || cine.on { Visibility::Hidden } else { Visibility::Inherited };
     for mut v in &mut roots {
+        v.set_if_neq(want);
+    }
+    let want = if in_game && !cine.on { Visibility::Inherited } else { Visibility::Hidden };
+    for mut v in &mut feeds {
         v.set_if_neq(want);
     }
 }
