@@ -392,8 +392,10 @@ impl Entity {
         }
     }
 
-    /// A station still being welded (`progress` below one). Such a unit has no working
-    /// systems yet: it does not fire (stated by a player).
+    /// A station still being welded (`progress` below one). The originals keep a placeholder object in its
+    /// place that is no craft and make the building when it is finished (read from the executables, static),
+    /// so it has no sight, shields, special energy, systems or weapons, takes no hit, is no target and counts
+    /// for no seat.
     pub fn is_unfinished(&self) -> bool {
         self.progress.is_some_and(|p| p < Fixed::ONE)
     }

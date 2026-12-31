@@ -159,7 +159,8 @@ fn assault_ships(t: &Turn<'_>, live: &[Live]) -> Vec<EntityId> {
     }
 }
 
-/// The enemy armed stations in the square around the rally point, nearest to it first.
+/// The enemy armed stations in the square around the rally point, nearest to it first. One under construction is no
+/// building yet and takes no attack order.
 ///
 /// Bug-compatible: the engine also compares the distance to the rally point and to the
 /// destination against the squared radius, a test nearly always true, so the area is the square.
@@ -171,7 +172,7 @@ fn build_breach_list(t: &mut Turn<'_>, f: &mut Fleet) {
         .view
         .units
         .iter()
-        .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+        .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING) && !sta_sim::context::under_construction(u))
         .filter(|u| team.is_some_and(|team| c.relation(team, u.owner) == Relation::Enemy))
         .filter(|u| c.def(u).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station && !d.hardpoints.is_empty()))
         .filter_map(|u| {

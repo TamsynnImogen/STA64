@@ -869,7 +869,7 @@ fn rally_siege(fleet: &mut Fleet, dest: Vec3, s: &mut Step) {
 /// [`SIEGE_TURRET_BUFFER`] around the rally point, nearest the rally point first, every recheck
 /// time or when `force`d. The engines' two round tests compare a distance with a squared radius
 /// and so pass everything the square holds (bug-compatible). They ask the station's real owner, so a
-/// disguise does not spare it (read from the executable, static).
+/// disguise does not spare it (read from the executable, static). One under construction takes no attack order.
 fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
     let recheck = if s.tuning == Tuning::Roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
     if !force && s.clock.saturating_sub(fleet.listed_at) < recheck {
@@ -879,6 +879,7 @@ fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
     let rally = fleet.rally;
     let mut found: Vec<(i128, EntityId)> = s.view.units.iter().filter(|u| {
         !u.flags.contains(UnitFlags::DYING)
+            && super::finished(u)
             && s.enemy(u.owner)
             && s.db.unit(u.def).is_some_and(|d| d.is_starbase)
             && (u.pos.x - rally.x).abs() <= r

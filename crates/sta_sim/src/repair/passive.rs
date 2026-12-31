@@ -83,6 +83,7 @@ impl Sim {
             let Some(u) = self.units.get(id).filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
+                    && !u.is_unfinished()
                     && !u.flags.contains(UnitFlags::DYING)
             }) else {
                 continue;

@@ -554,7 +554,7 @@ pub(super) fn target_order(
             && !feed.content.as_deref().is_some_and(|db| sta_sim::context::armed_attack_takes_the_place(db, &feed.view, &ids, id))) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
-                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || sta_sim::context::under_construction(u) { return None; }
                 let any_owner = feed.content.as_deref().filter(|db| sta_sim::context::armed_attack_takes_any_owner(db.profile()));
                 let refused = match any_owner {
                     Some(db) => sta_sim::context::attack_refuses_planet(db, &feed.view, &ids, id),

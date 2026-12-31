@@ -553,7 +553,7 @@ impl Sim {
             return false;
         }
         let Some(t) = self.units.get(target).filter(|t| alive(t)) else { return false };
-        let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station)
+        let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station) && !t.is_unfinished()
             && t.crew.is_some_and(|c| c[1] >= Fixed::ONE)
             && db.unit(t.def).is_some_and(|d| d.planet_role.is_none());
         if !target_ok || !(races_only || can_be_commandeered(&db, self.unit_race(target).unwrap_or(""))) {

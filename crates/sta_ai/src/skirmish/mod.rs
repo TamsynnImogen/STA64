@@ -884,6 +884,10 @@ impl SkirmishController {
                     welding: u.flags.contains(UnitFlags::BUILDING),
                 });
             } else if me.relations.iter().any(|&(p, r)| p == u.owner && r == Relation::Enemy) {
+                // A station under construction takes no attack order.
+                if !finished(u) {
+                    continue;
+                }
                 // AI-05: an enemy derelict (crew below one of a crew maximum) is no target: the AI
                 // does not shoot derelicts apart (WORKPLAN row, Roots changelog; not measured).
                 if u.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO) {

@@ -559,7 +559,13 @@ impl Sim {
         self.script_draw.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
-        self.production.remove_weld_site(id);
+        // A construction site goes with its builder, whatever took that: the originals delete the placeholder
+        // when the rig is cleaned up, without an explosion or a refund (read from the executables, static).
+        for (site, _) in self.production.cancel_welds(&[id]) {
+            if site != id {
+                self.despawn_removed(site);
+            }
+        }
         self.production.clear_officer_upgrades(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
