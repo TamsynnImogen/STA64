@@ -101,11 +101,11 @@ fn a_craft_under_fire_does_not_cloak_for_its_move() {
     }
 }
 
-/// Scouting: in the Armada II family a computer's craft roll and a human's stay as they are; elsewhere every craft
-/// cloaks to scout.
+/// Scouting: in the Armada II family a computer's craft roll and a human's stay as they are; under the Native profile
+/// every craft cloaks to scout. Armada I's scouts fly by its own rule (`orders::a1_scout`).
 #[test]
 fn a_scout_order_rolls_for_a_computers_craft_only() {
-    for profile in Profile::ALL {
+    for profile in FAMILY.into_iter().chain([Profile::Native]) {
         let family = FAMILY.contains(&profile);
         for (control, cloaks) in [(hard(), true), (Control::Ai("skirmish_easy".into()), !family), (Control::Human, !family)] {
             let what = format!("{profile:?} {control:?}");

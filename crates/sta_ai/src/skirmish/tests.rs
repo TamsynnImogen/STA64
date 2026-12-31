@@ -1606,7 +1606,7 @@ fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
     let home = ai.cfg.home;
     let builder = Own { id: EntityId(7), def: s.content.key("fx_station").unwrap(), pos: home, role: Role::Rig, finished: true, welding: false };
     let rules = rules::BaseRules::of(s.content.profile()).unwrap();
-    ai.choose_base(rules, &Sim::from_setup(&s).view(), &[builder], &builder, builder.def, 0);
+    ai.choose_base(rules, &Sim::from_setup(&s).view(), &[builder], &builder, s.content.key("fx_yard").unwrap(), 0);
     let (site, from) = (station_sites::point(home, (4, 0)), station_sites::point(home, (6, 0)));
     let next_to_it = station_sites::cells().position(|cell| cell == (4, 1)).unwrap();
     let rig = EntityId(7);

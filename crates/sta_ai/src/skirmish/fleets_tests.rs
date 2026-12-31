@@ -437,14 +437,16 @@ fn a_fleet_flies_in_the_formation_of_its_kind() {
     }
 }
 
-/// A ship repairing another craft stays at it when its fleet answers an attack.
+/// A ship repairing another craft stays at it when its fleet answers an attack, as one being repaired does.
 #[test]
 fn a_ship_repairing_another_is_not_sent_to_defend() {
     use sta_sim::attrs::OrderRow;
     let db = content(Profile::Sta2Classic);
     let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(50, 0)), (3, ME, "fx_frigate", at(200, 0)), (9, FOE, "fx_frigate", at(300, 0))];
     let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
-    for (repair, sent) in [(RepairJob::RepairingOther, vec![EntityId(2)]), (RepairJob::GettingRepaired, vec![EntityId(1), EntityId(2)])] {
+    for (repair, sent) in [
+        (RepairJob::RepairingOther, vec![EntityId(2)]), (RepairJob::GettingRepaired, vec![EntityId(2)]), (RepairJob::None, vec![EntityId(1), EntityId(2)]),
+    ] {
         let mut ai = controller(&db, "", false);
         found(&mut ai, FleetKind::Attack, &[1, 2], at(0, 0));
         let mut v = view(&db, 0, &units);
