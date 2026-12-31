@@ -1108,6 +1108,8 @@ mod tests {
             app.update();
             let sent = app.world_mut().resource_mut::<Messages<RadarClick>>().drain().count();
             assert_eq!(sent, sends, "over the square: {over}, tactical view: {tactical}");
+            // The button stays down: only the first update has the press.
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
         }
     }
 

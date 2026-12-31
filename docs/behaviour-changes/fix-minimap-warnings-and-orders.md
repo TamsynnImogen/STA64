@@ -9,7 +9,7 @@ Evidence grade: read from the executable, static, except where a row says otherw
 | last-seen copies of stations | all with copies | no mark on the minimap | a dot or map icon as the living station's, in the colour of the owner it had | the copies are drawn in the same pass |
 | an armed command and the minimap | Fo3, FleetOps4, Fo4 | the right press dropped the command and the click moved the selection | the command is aimed at the point, as in Armada II | the Fleet Operations builds leave Armada II's minimap input as it is |
 | cursor over the minimap with a command or building armed | Sta2Classic, Fo3, FleetOps4, Fo4 | the arrow | the command's own cursor on open ground, its refused one where the command needs an object | same |
-| repair on the minimap | FleetOps4, Fo4 | nothing | a green line from each selected craft on its way to a yard, and `map_repairyard` on the yards on offer | the Fleet Operations 4 hook adds both |
+| repair on the minimap | FleetOps4, Fo4 | nothing | a green line from each selected craft on its way to a yard, and the repair yard picture on the yards on offer | the Fleet Operations 4 hook adds both |
 | dragging in the minimap | all | a drag that left the square went on along its edge | it rests until the pointer is back on the square. Armada I: not read | the display must hold the pointer |
 | dragging in the minimap in the tactical view | all | the view jumped from craft to craft while the button was held | one step per click. Armada I: not read | the tactical view takes the click only |
 | a minimap click with Alt in the tactical view | all | looked at the nearest craft | looks at the point itself. Armada I: not read | Alt turns the snap off |
