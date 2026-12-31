@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [?] `IonStorm.state` reads Open and `timeLeft` the class's `lifeTimer` for a storm or ball no special weapon made (placed on the map or by a script): STA64 runs no life for those storms (such a ball now expires by its class timer, odf/roots-lifetime-loss), and a `timeLeft` write on one is counted.
-- [?] `Freighter.droppingOff` is true from the moment a loaded freighter heads for its station until it joins the station's line; that the engine clears the flag on joining, not on reaching the berth, is read from the executable, not measured.
 
 ## Rules followed
 

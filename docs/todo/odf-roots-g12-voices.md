@@ -1,10 +1,5 @@
 # Combat voices and nebula warnings per game (PR #2210)
 
-## Needs your check
-
-- [?] Roots and Fleet Operations 4: which unit of a combat situation a tie between equal candidates keeps an eye on (the engine's spatial-grid walk; STA64 takes its unit order), and whether a death outside those units really leaves the combat variant as it was until the next assessment; bench checklist #1772.
-- [?] Roots: a builder whose class sets `percentNebulaWarn = 0` keeps its race icon at a full queue, others lose it, compared with a frame of the original; bench checklist #1772.
-
 ## Follow-ups
 
 - [x] `eventAcknowledge`, Armada II family: an order that switches off a toggled weapon other than a point defence says the attack line when `attackSpeech` is on; wire the voice to the toggles' on state once the simulation's toggle-off orders expose it; #2209 adds an on/off state for button-style resource weapons, so re-check the gap when it merges (#2112). (done: #2325, the line follows the special's on state of every ordered unit)

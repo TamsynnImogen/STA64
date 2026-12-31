@@ -1,9 +1,5 @@
 # Admiral's Log layout from the log ODF (PR #1821)
 
-## Needs your check
-
-- [?] Admiral's Log, classic looks: compare the log window with the original (background, tab strip, player buttons with race icons, save and done buttons, the Score, Military and Economy tables) in stock Armada II, Fleet Operations 3.x and 4.0 and Roots; bench checklist #1772.
-
 ## Follow-ups
 
 - [ ] Admiral's Log: labels are drawn 16 canvas pixels high (`LINE`) with the theme's font role; the engine uses the shell's button text size and font chooser. Check the FO `.png` art (alpha is honoured, the engine copies buttons opaque) and the separator between label and figure.

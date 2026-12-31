@@ -14,4 +14,3 @@
 - [ ] Armada II family: a held chasing mine still moves (`Sim::step_mine_arrays`). Not read whether the engine can hold a mine at all.
 - [ ] Armada II family: a direct order to use its replacement weapon still works on a held craft; the engine carries it out in the weapon's own update (inferred from the skip, the order's path not read).
 - [ ] Whether a craft still under construction can be paused is not read; STA64 leaves it out.
-- [?] Bench: two ships of which one is held by a temporal weapon at full speed. Expected: it flies on at that speed, its special energy has not risen, and its line of ships at a yard waited if the held craft is the yard.

@@ -2,9 +2,7 @@
 
 ## Needs your check
 
-- [?] Bench (#1772): in a Fleet Operations game, the hit that empties a target's shields shows the hull impact explosion, and the impact explosion's size follows `explosionSizeFactor`.
-- [?] Bench (#1772): Evolution `unibeam` shots show the phaser ribbon and muzzle flare under the Stock look.
-- [?] Bench (#1772): a mod craft without `fireball` dies with the default explosion.
+- [?] Bench (#2948): in a Fleet Operations game, the hit that empties a target's shields shows the hull impact explosion, and the impact explosion's size follows `explosionSizeFactor`.
 
 ## Follow-ups
 

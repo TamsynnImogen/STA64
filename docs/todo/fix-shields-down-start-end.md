@@ -1,9 +1,5 @@
 # When the shields-down effect starts and ends
 
-## Checks
-
-- [?] Stock look, Armada II family: save while a ship's shields are down and load: the effect is there at once. Let its crew die: the effect ends.
-
 ## Follow-ups
 
 - [x] Directional shields: does a hit on a sector that is already empty start the shields-down effect under A2FOExtensions? No: it ends a running one (read from its source and library, static; `docs/behaviour-changes/fix-sector-hits-end-shields-down.md`).

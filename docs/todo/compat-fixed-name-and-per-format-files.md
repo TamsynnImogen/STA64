@@ -1,13 +1,11 @@
 # Backward compatibility gaps (Armada I, Armada II, Fleet Operations): Fixed-name and per-format files
 
 ODF:
-- [ ] `[A1 A2]` Find out whether Armada I and II read `light.odf` and for what; STA64 never opens it.
 
 CFG:
 - [ ] `[A1]` Armada I `logfile.cfg` (log output switches): record it as ignored on purpose, or say what it changes.
 - [ ] `[FO]` Decide per file whether Fleet Operations reads the default-race, misc-interface, observer and map-editor gui cfgs, and load those it does.
 - [x] HUD button sounds (Sta2Classic, Fo3, FleetOps4, Fo4): done in #2230: the local player's race ODF `clickSound` / `rolloverSound` (absent: the race's `name` with a fixed click or rollover suffix) set the in-game button sounds at match start; the header's button sample no longer clicks the HUD once a race is set (crates/sta64/src/audio/ui.rs).
-- [ ] `[A1 A2]` Add a typed point-pair reader to the gui cfg parser; only the communication indicator (`commIndicatorAnchor`) needs it, so do it with that item in `compat-cfg-keys.md`.
 
 SPR (syntax is covered: every directive, material, track kind, interpolation, row flag and emitter parameter in the three installs has a name in source):
 - [x] `[A1 A2 FO]` an unknown emitter type silently becomes `spray`; warn instead. (done: a2fmt/src/spr.rs:744)

@@ -6,5 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Armada I default rally: `new_ship` and `repaired_ship` in `crates/sta_sim/src/production/rules.rs` disagree. Once the original is checked, correct the wrong one in a PR of its own.
 - [ ] Armada I refunds pass the store maximum (every gain stops there; read from the executable, static): the crew of officer quarters on a cancel and on a capture (`refund_stops_at_capacity` in `production/rules.rs`), and the dilithium of a captured yard's queue (`production/transfer.rs`). Fix with the change that gives every game one credit function.

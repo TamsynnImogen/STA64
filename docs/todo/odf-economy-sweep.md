@@ -1,10 +1,5 @@
 # Economy keys from the per-game sweep follow each game (PR #2136)
 
-## Needs your check
-
-- [?] Bench (#1772), any Armada II family game: a moon or nebula node with a `trickleAmount` floor holds at the floor and keeps yielding the trickle rate (static only; no shipped node outside the stock planets sets the floor).
-- [?] Bench (#1772), Roots: a class carrying the officer-cap sentinel raises the builder's officer limit when a yard finishes it and lowers its owner's when it is destroyed (static only; no shipped class uses the sentinel).
-
 ## Follow-ups
 
 - [x] Armada II family build crew: STA64 charges no team crew when a build starts (only Armada I officer quarters draw crew), so `crewCost` as a build cost and the `usesCrew` line in `economy-borg-costs-tritan.md` have nothing to act on yet. Establish the start, cancel and affordability reads per game, then charge it (#1731). (done in the station buffers, autonomy flag and crew cost PR: start test and charge, queue-time charge, refund through the team crew add; `production/build_crew_tests.rs`)

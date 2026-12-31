@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Special weapon may be assimilated by assimilation ordnance; names the pod/weapon entry"
 
 [support]
-status = "yes"
-note = "Assimilation weapon of the Armada II family: the key names the weapon entry the assimilation ordnance may take. The Armada I executable has no such key. The Armada II routine is unchanged in the Fleet Operations engines. The consumer was not re-traced."
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Technology assimilation of the Armada II family: a special weapon that sets the key can be taken by the assimilation weapon. STA64 picks the weapon by the key but gives it to the assimilator at once. The original first queues the class the key names on the assimilator like a research item, grants the weapon when that is finished, and limits how many can be taken (read from the executable, static). Only stock Armada II data sets the key, and there a station of its tech tree carries the weapon; Fleet Operations and Roots data do not, so the gap shows there only in a mod (read from data). The Armada I executable has no such key. The routine is unchanged in the Fleet Operations engines. Tracked: docs/todo/odf-verdicts-d5-weapons.md."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

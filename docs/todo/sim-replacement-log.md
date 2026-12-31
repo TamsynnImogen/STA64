@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] [FO3 FO4 Roots] Swap a ship once with `replacementRegisterAsNew` 0 and once with 1 (`replacementCreationType` 2 and 5), end the match and compare the Ships, Build and Score screens: one entry or two, the old one without an end, the built count. Read from the executables and the hooks, static. Bench (#1772).
+- [?] [FO3 FO4 Roots] Swap a ship once with `replacementRegisterAsNew` 0 and once with 1 (`replacementCreationType` 2 and 5), end the match and compare the Ships, Build and Score screens: one entry or two, the old one without an end, the built count. Read from the executables and the hooks, static. Bench (#2946).
 
 ## Follow-ups
 

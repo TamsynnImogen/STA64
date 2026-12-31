@@ -1,9 +1,5 @@
 # aiName: idle routine by controller (PR #2476)
 
-## Needs your check
-
-- [?] Roots: stations that name the craft controller now join a fight near them (an attack order on the attacker, at high movement autonomy as Roots' assist requires); confirm in a Roots skirmish that such a station behaves as before apart from that (#2400).
-
 ## Follow-ups
 
 - [ ] Armada I: whether an object without a controller fires on its own (its idle routine is the controller's in the Armada II family); STA64 still lets it fire there (#2400).

@@ -36,7 +36,6 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 ### Batch L2: seats, orders and session values (no new edit; one AI hub request)
 
 - [x] **High priority (determinism):** `player.slotType` answers the seat's lobby kind as the loader's number, the same on every peer (today it differs between clients) for human seats, the seats a lobby sets up and the seats a script made; a scripted mission's own computer seats answer an interim level (open line below); `player.isAI` is true only for an enabled AI seat, and setting it switches the seat's AI on or off together with its lobby kind. Read from the loader source and the executable, static. Add a test. (#2028, L2)
-- [ ] `player.slotType` of a scripted mission's own computer seats: the kind the original gives them is not read; STA64 answers the normal computer level (interim; see `mission-roots-l2-seats.md`). (#2028, L2)
 - [x] `giveOrder(Order.Go, nil)` gives no order and is counted, without a script error. Read from the executable, static. Add a test. (#2028, L2)
 - [x] `giveOrder(Order.Mine, nil)` leaves the node choice to the freighter: the order goes out without a node and the sim's mining step picks (`api/entity_action.rs`, `sta_sim::economy::node_choice`; tests `default_mine::omitted_mine_target_orders_mine_without_a_node` and `economy::node_choice_tests`). Read from the executable, static. (#2028, L2)
 - [x] `player.maxOfficers = n` stores the integer as written, negative values included, and reads it back unchanged; the officer cap uses it as a non-negative value; NaN stays rejected. Behaviour-change row for the read-back. Read from the loader source. Add a test. (#2028, L2)
@@ -66,20 +65,20 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 ### Batch P1: producers and build queues (no new top-level edit)
 
-- [ ] `lastBuilt` is tallied in the Lua layer from script load only. Keep it in the simulation, saved, builds before the script included, with a round-trip test. (#2028)
-- [ ] BuildQueue.timeRemaining keeps its last value after a build ends in the original (STA64 answers 0); test idle, queued, building and finished. (#2028)
-- [ ] `rallyPoint` with none set reads the yard's geometry default (out along its flattened build direction by a multiple of its radius, kept on the map), recomputed on placement and owner change; a class with `alwaysRecomputeRallyPoint` recomputes it on every use, so a script write lasts until then; otherwise a write steers every later build. Read from the executable, static. Add a test. (#2028, P1)
-- [ ] `BuildQueue:push(class)` appends while the queue is under the engine's cap, with none of the checks or charges of a player order (one new build-queue sub-edit for the unchecked push); evolvers accept it too, and what an evolver then does with a pushed class is still to be read. Read from the executable and the hook, static. Add a test. (#2028, P1)
-- [ ] Ignored on purpose: after `BuildQueue:pop()` or `clear()` while a build runs, `items` lists the running item until it finishes, where the original drops it from the list at once; the outcome is the same. Read from the executable, static. Covered by `production::script_tests::pop_and_clear_keep_the_build_in_progress_and_refund_nothing`; add a test of the `items` read. (#2028, P1)
+- [ ] `lastBuilt` is tallied in the Lua layer from script load only. Keep it in the simulation, saved, builds before the script included, with a round-trip test. (#2941)
+- [ ] BuildQueue.timeRemaining keeps its last value after a build ends in the original (STA64 answers 0); test idle, queued, building and finished. (#2941)
+- [ ] `rallyPoint` with none set reads the yard's geometry default (out along its flattened build direction by a multiple of its radius, kept on the map), recomputed on placement and owner change; a class with `alwaysRecomputeRallyPoint` recomputes it on every use, so a script write lasts until then; otherwise a write steers every later build. Read from the executable, static. Add a test. (#2941, P1)
+- [ ] `BuildQueue:push(class)` appends while the queue is under the engine's cap, with none of the checks or charges of a player order (one new build-queue sub-edit for the unchecked push); evolvers accept it too, and what an evolver then does with a pushed class is still to be read. Read from the executable and the hook, static. Add a test. (#2941, P1)
+- [ ] Ignored on purpose: after `BuildQueue:pop()` or `clear()` while a build runs, `items` lists the running item until it finishes, where the original drops it from the list at once; the outcome is the same. Read from the executable, static. Covered by `production::script_tests::pop_and_clear_keep_the_build_in_progress_and_refund_nothing`; add a test of the `items` read. (#2941, P1)
 
 ### Batch P2: docks, berth lines and repair (no new edit)
 
-- [ ] `miningQueue` and `repairQueue` lines run from the dock node along the node's own forward axis in 3D, not flattened; `offset` is the node position after the step back, and `endOffset` keeps a departing craft's length until it leaves the list. Read from the executable, static. Change the queue vector test. (#2028, P2)
-- [ ] `Queue.entries` lists the docked craft for the whole dock; a craft leaves the list on its next order once clear of the berth, or when it dies. Read from the executable, static. Add a test. (#2028, P2)
-- [ ] `repairQueue` on a yard without repair berths answers nil. The original hands out an object whose members crash the game; behaviour-change row. Read from the loader source. Add a test. (#2028, P2)
-- [ ] `transferRates` reads crew and officers from the class's own transfer-rate keys, like the other resources (today they read 0). Read from the executable and the loader, static. Add a test. (#2028, P2)
-- [ ] `buildFreighter()`'s freighter joins the station's berth line and queues there, and gets the spawn-cloak step; its handle still resolves on the next update (kept). Read from the executable, static. Add a test. (#2028, P2)
-- [ ] `dockingState` reads Exit for one update at the end of a visit and then 0, and the berth (`dockedShip`, `isShipDocked`, `dockedFerengi`) reads empty from then, while the trader still drives clear. Read from the executable, static. Add a test. (#2028, P2)
+- [ ] `miningQueue` and `repairQueue` lines run from the dock node along the node's own forward axis in 3D, not flattened; `offset` is the node position after the step back, and `endOffset` keeps a departing craft's length until it leaves the list. Read from the executable, static. Change the queue vector test. (#2941, P2)
+- [ ] `Queue.entries` lists the docked craft for the whole dock; a craft leaves the list on its next order once clear of the berth, or when it dies. Read from the executable, static. Add a test. (#2941, P2)
+- [ ] `repairQueue` on a yard without repair berths answers nil. The original hands out an object whose members crash the game; behaviour-change row. Read from the loader source. Add a test. (#2941, P2)
+- [ ] `transferRates` reads crew and officers from the class's own transfer-rate keys, like the other resources (today they read 0). Read from the executable and the loader, static. Add a test. (#2941, P2)
+- [ ] `buildFreighter()`'s freighter joins the station's berth line and queues there, and gets the spawn-cloak step; its handle still resolves on the next update (kept). Read from the executable, static. Add a test. (#2941, P2)
+- [ ] `dockingState` reads Exit for one update at the end of a visit and then 0, and the berth (`dockedShip`, `isShipDocked`, `dockedFerengi`) reads empty from then, while the trader still drives clear. Read from the executable, static. Add a test. (#2941, P2)
 
 ### Batch H1: client presentation (two new edits, presentation sub-variants)
 
@@ -94,10 +93,10 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 ### Batch K1: class data (one new edit)
 
-- [ ] New edit: `ProducerClass:setitem(i, class)` replaces the i-th build entry for every producer of that class, existing and later ones, from the next menu refresh, as a per-match class override (digest, saved); items already queued keep their class; an index out of range is counted and ignored. The same class-data edit carries `transferRates.<resource> = x`, which changes the rate for every station of the class. Read from the loader source and the executable, static. Add a test. (#2028, K1)
+- [ ] New edit: `ProducerClass:setitem(i, class)` replaces the i-th build entry for every producer of that class, existing and later ones, from the next menu refresh, as a per-match class override (digest, saved); items already queued keep their class; an index out of range is counted and ignored. The same class-data edit carries `transferRates.<resource> = x`, which changes the rate for every station of the class. Read from the loader source and the executable, static. Add a test. (#2941, K1)
 
 ### Blocked
 
 - [x] Shot handles (batch R5: `Ordnance`, `Explosion`, `Missile`, `Artillery`, `PhotonTorpedo` members, shot colours, `Ordnance.damage` and `DamageFlags`): ruled 2026-12-15, no shot handles in mission Lua v1 and read-only handles after alpha (#2124). The shot classes stay defined, every member reads nil and a write changes nothing, both counted; `OrdnanceDamage.DamageFlags.*` are bound with the loader's values (`api/shots.rs`, behaviour-change row in `mission-roots-l1-loader.md`). The read-only handles are tracked on #2124. (#2028, R5)
-- [ ] `Map.getVisibility(pos, player)` waits for a simulation-side explored and visible grid (the fog package); until then it stays counted rather than answering a fixed value. Read from the executable, static. (#2028)
-- [ ] `entity:addWeapon(name)` stays counted until the engine's add-weapon routine is read and a bench run shows the added weapon firing. Not read yet. (#2028)
+- [ ] `Map.getVisibility(pos, player)` waits for a simulation-side explored and visible grid (the fog package); until then it stays counted rather than answering a fixed value. Read from the executable, static.
+- [ ] `entity:addWeapon(name)`: adds the named weapon class as an extra weapon on the first hardpoint entry of the craft's class. Nothing happens if the craft already carries that class or has its class's full number of extra weapons (read from the loader and the executable, static). STA64 only counts the call. One look on the bench that the added weapon fires.

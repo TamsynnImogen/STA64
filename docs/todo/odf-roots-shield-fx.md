@@ -2,9 +2,7 @@
 
 ## Needs your check
 
-- [?] #1772 Armada II family: where the shield generator's off-time after a nebula or a stock decloak counts down, and so how a yard or repair-beam repair inside that first second combines with it (STA64 adds what is left of the second to the wait); whether the Fleet Operations hooks' repair check still counts low shields as a need.
-- [?] #1772 Fleet Operations hooks: what a photon or Uni torpedo with `explosionHit` or `explosionShieldHit` shows when it hits something other than a craft.
-- [?] #1772 `ShieldSpecial1` to `4`: what an empty value, `null` or a model missing from the install draws.
+- [?] #2946 `ShieldSpecial1` to `4`: what an empty value, `null` or a model missing from the install draws.
 
 ## Follow-ups
 

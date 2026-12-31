@@ -5,8 +5,9 @@
 //!
 //! The rule pinned here is STA64's (the AI knows what `WorldView::visible_to`
 //! gives its seat, recomputed each tick from sensor ranges; no memory of
-//! positions it never saw). Whether an original engine's AI sees through fog
-//! at some difficulty is not measured; see #2221.
+//! positions it never saw). In Armada II a computer player's single units test
+//! the team's sight when they pick a target; only its strategic map does not
+//! (read from the executable, static). See #2221.
 //! Fake content and an authored scene: two labelled map gates form a pair under
 //! the Armada II family's travel rules.
 

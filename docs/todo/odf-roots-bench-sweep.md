@@ -10,8 +10,5 @@
 - [x] Muting by sight works without an `audio.odf` too (review of #2558).
 - [x] Sounds that start muted are counted apart from the audible ones and take no voice from them (review of #2558).
 - [x] A preset (tactical) camera view of Evolution and Roots keeps the listener at the camera's own height; STA64 knows only the cineractive one. (done: the tactical view counts too)
-- [?] Roots selection bars and hover bracket were measured on own craft only; STA64 does the same for stations, foreign and unowned units with bars. Check those, and whether special energy ever gets a bar.
-- [ ] The bracket's absolute size follows the engine's selection effect rule (read from the executable, static); only its ratio by `shieldScale` is measured. Compare one craft side by side.
-- [ ] Evolution still shows the interim marker on selected and hovered units; its selection visual is not measured.
 - [ ] Sounds of an object, stock Armada II and FO 3.x: the return into sight and stock's distance end are read, not measured. That FO 3.x cuts none by distance is read from its hook, but that its sound system holds the level beyond the maximum distance is only inferred from that system's documentation, and that its ambient loops count only seen objects is taken over from stock and Roots. Compare a gate's sound far away and when lost from sight.
 - [ ] The bound on muted voices (`audio/mixer.rs` `MUTED_VOICES`, and the separate limiter in `audio/sfx.rs`) is STA64's own: a sound dropped by it while unseen does not come back when its object is seen. It has no test, being inside the real audio device (review of #2558).

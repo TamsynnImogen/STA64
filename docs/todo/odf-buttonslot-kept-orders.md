@@ -1,10 +1,5 @@
 # buttonSlot: a special press orders every craft with the weapon, ready or not (PR #2559)
 
-## Needs your check
-
-- [?] Roots: select several craft with the same targeted special, one of them recharging, and order it at a unit in reach. The ready ones fire; the recharging one drops its old orders and does not fire later by itself. With its weapons system down instead, it keeps the order and fires when the system is back.
-- [?] Roots: select several craft with the same special without a target, one of them recharging, and press the button. It switches on for the ready ones only, and the recharging one does not follow later.
-
 ## Follow-ups
 
 - [x] `buttonSlot`, no craft in Roots data meets it: a targeted order for a ram weapon, a transwarp drive or a terrain artillery weapon is still refused by a craft that cannot fire it now, which goes on with its old orders. The original gives them the common rule: closes in, spent when recharging (a ram asks no recharge) or short of energy, kept with the weapons off (executable and hooks, static). Small: drop their exclusion in `a2_special_hold_valid`; check that a ready transwarp drive out of reach then closes in as the original's does. Done in sweep/2026-12-24-leftovers: all three take the common rule, and a ready drive out of reach closes in and then jumps. STA64's rams have no recharge, so nothing asks one.

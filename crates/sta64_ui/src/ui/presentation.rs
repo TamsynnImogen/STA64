@@ -733,8 +733,8 @@ pub fn consume(
                 }
             }
             // The removal call's integer is an object handle, the add's handle space, and it empties the
-            // object's one effect slot whichever add filled it (Armada I read from the executable, static;
-            // Armada II not measured). A handle with an empty slot changes nothing.
+            // object's one effect slot whichever add filled it (both games read from the
+            // executable, static). A handle with an empty slot changes nothing.
             Presentation::Call { name, args } if (name == "A1.RemoveBillboardEffect" || name == "A2.RemoveBillboardEffect") && matches!(args.as_slice(), [Arg::Int(_)]) => {
                 if let [Arg::Int(raw)] = args.as_slice()
                     && let Ok(raw) = u32::try_from(*raw)

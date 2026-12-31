@@ -2,13 +2,12 @@
 
 ## Needs your check
 
-- [?] Mission fleets: a siege fleet in a stock Armada II mission gathers short of its target, breaks through the defences and holds at the destination; an attack fleet moves in the X formation and attacks (bench K1 of #2028).
-- [?] Mission fleets, Roots: a siege fleet breaches as soon as its last-added ship reaches the rally point, and every ship assaults (bench, #2028).
+- [?] Mission fleets: a siege fleet in a stock Armada II mission gathers short of its target, breaks through the defences and holds at the destination; an attack fleet moves in the X formation and attacks (bench).
+- [?] Mission fleets, Roots: a siege fleet breaches as soon as its last-added ship reaches the rally point, and every ship assaults (bench).
 
 ## Follow-ups
 
 - [ ] Mission fleets (B1b, sim group extensions): the sim's warp move has no move mode, so a warp send ignores `SetStayInFormationWhileMoving`.
-- [ ] Mission fleets (B1b): no order forms a group up in place; the fleet sets the formation and makes a formation move to its centre.
 - [x] Mission fleets (B1b): a ship leaves its fleet on a player's single-ship move (Roots: also on wormhole, build, mine and colonize orders, and some human-only orders); the mission host does not see player orders.
 - [x] Mission fleets (B1b): a member whose attack target differs from its leader's on two consecutive checks leaves the fleet; the view does not show attack targets.
 - [x] Mission fleets (B1b): defenders skip ships repairing others (Fleet Operations hook: also ships on their way to repair or warping alone); the view does not show a craft's current order.

@@ -1,9 +1,5 @@
 # Admiral's Log timeline graph (LOG-C, #1749)
 
-## Needs your check
-
-- [?] Admiral's Log, classic looks: compare the Timeline screen with the original in stock Armada II, Fleet Operations 3.x and 4.0 and Roots (column spread, icon height and spacing, legend); bench checklist #1772.
-
 ## Follow-ups
 
 - [ ] Admiral's Log: count a station under construction (any craft object that exists) toward its seat's strength at its full build cost. (fix: A seat's strength sums the full build cost of every craft object of that seat that exists, ships and stations alike, including a station still under construction; read from the executable, static)
