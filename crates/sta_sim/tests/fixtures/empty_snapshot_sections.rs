@@ -106,6 +106,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, 0, // the match options that are off
     0, 0, // the death shockwaves and the units' last attackers
     0, 0, 0, // what scripts read of builds and trade visits that are over
+    0, // the race each planet last lived under
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
