@@ -1295,6 +1295,8 @@ fn rebuild(
         };
         with_match_tech_tree(content, &vfs.0, &index, tree, &name)
     };
+    // The map's own models are built by the game's mesh rules, as the units' are.
+    parts.set_game(content.profile());
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);

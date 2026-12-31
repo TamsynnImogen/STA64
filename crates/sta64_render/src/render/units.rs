@@ -39,6 +39,7 @@ use crate::shared::team_colours::TeamColours;
 
 use crate::shared::local_player::LocalPlayer;
 
+pub mod assimilated;
 mod diagnostics;
 pub mod state_nodes;
 mod swarm;
@@ -258,6 +259,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .in_set(GameSet::Interpolate)
                 .run_if(resource_exists::<SimLink>),
         )
+        .add_systems(Update, assimilated::rebuild_changed.before(sync_units).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>).run_if(resource_exists::<ContentRes>))
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
@@ -859,6 +861,15 @@ pub fn attach_models(
         } else {
             model_scene::DamageNodes::LeftOut
         };
+        // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
+        // now, a picture of one by its class's.
+        let borg = override_model.is_none()
+            && sim.and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
+                .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
+        if sim.is_some() {
+            commands.entity(e).insert(assimilated::Assimilated(borg));
+        }
+        parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {
             commands: &mut commands,
             meshes: &mut meshes,
@@ -866,7 +877,7 @@ pub fn attach_models(
             textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats,
             },
             team: team.0,
-            borg: false,
+            borg,
             sprites: &tables.0,
             damage,
             normal_maps: true,

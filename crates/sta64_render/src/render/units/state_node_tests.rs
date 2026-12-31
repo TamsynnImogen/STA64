@@ -107,7 +107,7 @@ impl Bench {
             .init_resource::<ConstructionEdges>()
             .insert_resource(models)
             .insert_resource(SimLink::new(Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), PlayerId(0)))
-            .add_systems(Update, (sync_units, attach_models, show_damage).chain())
+            .add_systems(Update, (assimilated::rebuild_changed, sync_units, attach_models, show_damage).chain())
             .add_systems(PostUpdate, sync_reveal);
         Bench { app, key, tick: 0 }
     }
@@ -372,4 +372,34 @@ fn a_picture_of_a_craft_shows_its_lights() {
     bench.app.world_mut().spawn((NeedsModel(key), crate::render::construction::ConstructionPreview(1.0), TeamColour(Color::WHITE), Transform::IDENTITY, Visibility::default()));
     bench.app.update();
     assert_eq!(bench.lamps(), ["lamp_l"]);
+}
+
+/// The parts under `borg` show on a craft whose own race is the Borg one, whoever owns it, and follow that race when
+/// a capture or a script changes it.
+#[test]
+fn borg_parts_follow_the_crafts_own_race() {
+    let nodes = [("root", None), ("mesh_hull", Some(0)), ("damage", Some(0)), ("Borg", Some(2)), ("mesh_implant", Some(3)), ("lamp_b", Some(3))];
+    let lamps = |bench: &mut Bench| bench.lamps().into_iter().filter(|n| n.starts_with("lamp")).collect::<Vec<_>>();
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut own = Bench::new(profile, "borg", &[], model(&nodes));
+        own.show(Some([100.0, 100.0]));
+        let implant = own.node("mesh_implant");
+        assert!(own.visible(implant), "{profile:?}: a class of that race");
+        assert_eq!(lamps(&mut own), ["lamp_b"], "{profile:?}");
+
+        let mut other = Bench::new(profile, "Borg", &[], model(&nodes));
+        other.show(Some([100.0, 100.0]));
+        assert!(lamps(&mut other).is_empty(), "{profile:?}: the name is compared as written");
+        let hull = other.node("mesh_hull");
+        assert!(other.visible(hull));
+        // Boarded from a craft of that race: drawn anew with the parts, and without them once it is taken back.
+        other.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        other.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        assert_eq!(lamps(&mut other), ["lamp_b"], "{profile:?}: captured");
+        other.show(Some([100.0, 100.0]));
+        other.show(Some([100.0, 100.0]));
+        assert!(lamps(&mut other).is_empty(), "{profile:?}: taken back");
+        let hull = other.node("mesh_hull");
+        assert!(other.visible(hull), "{profile:?}: the hull is drawn after the change");
+    }
 }

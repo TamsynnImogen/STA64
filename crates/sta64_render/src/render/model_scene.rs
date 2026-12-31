@@ -21,6 +21,7 @@ use sta_assets::spr_anim;
 use std::collections::{HashMap, HashSet};
 
 mod pbr;
+pub mod rules;
 
 
 #[cfg(test)]
@@ -143,6 +144,18 @@ impl NodeChannels<'_> {
 #[derive(Resource, Default)]
 pub struct PartCache {
     map: HashMap<PartKey, CachedPart>,
+    rules: rules::MeshRules,
+}
+
+impl PartCache {
+    /// Build the meshes that follow by the rules of this game. Parts built by another game's rules are forgotten.
+    pub fn set_game(&mut self, profile: sta_content::Profile) {
+        let rules = rules::MeshRules::of(profile);
+        if self.rules != rules {
+            self.rules = rules;
+            self.map.clear();
+        }
+    }
 }
 
 /// Model, node, group, team colour, Borg, normal maps, unlit, ScaleSOD bits,
@@ -245,7 +258,8 @@ pub struct SpawnCtx<'a, 'w, 's> {
     pub materials: &'a mut Assets<StandardMaterial>,
     pub textures: Loader<'a>,
     pub team: Color,
-    /// Use Borg-assimilated `_b` texture variants where they exist.
+    /// The assimilated look: the parts under the `borg` node are drawn, and where the game has them
+    /// ([`rules::MeshRules`]) the meshes take their second pictures.
     pub borg: bool,
     pub sprites: &'a SpriteTable,
     /// The model's `damage` group and state nodes (breaches, fires, venting).
@@ -383,6 +397,9 @@ fn spawn_impl(
     };
 
     let anims = node_channels(model);
+    // A track or a texture animation finds its node by name, and of several nodes with one name the engine finds the
+    // last in the file (every game: read from the executables, static). A reference whose name finds no mesh is lost.
+    let named_last: HashMap<String, usize> = model.nodes.iter().enumerate().map(|(i, n)| (n.name.to_ascii_lowercase(), i)).collect();
     // Texture flipbooks on a mesh's UV offset.
     let flipbooks: HashMap<String, (String, f32)> = model
         .flipbooks
@@ -420,7 +437,11 @@ fn spawn_impl(
             e.insert(super::turrets::Pivot::new(root, mount.clone(), *axis, base.rotation));
         }
 
-        if let Some((track, kind)) = anims.get(&node.name.to_ascii_lowercase()).and_then(|c| c.track(base, ctx.scale)) {
+        // A track on a node under `hardpoints` is dropped when the file is read, so an attachment point never moves
+        // (every game: read from the executables, static).
+        let named = named_last.get(&node.name.to_ascii_lowercase()) == Some(&i);
+        let channels = anims.get(&node.name.to_ascii_lowercase()).filter(|_| named && !model.under_hardpoints(i));
+        if let Some((track, kind)) = channels.and_then(|c| c.track(base, ctx.scale)) {
             // Open-ended tracks (bay doors, build arms) wait for their event.
             if kind == crate::render::anim::TrackKind::Event {
                 e.insert(crate::render::anim::EventAnim::new(track, root));
@@ -442,7 +463,7 @@ fn spawn_impl(
                 min = min.min(w);
                 max = max.max(w);
             }
-            let flip = flipbooks.get(&node.name.to_ascii_lowercase());
+            let flip = flipbooks.get(&node.name.to_ascii_lowercase()).filter(|_| named);
             spawn_mesh(ctx, model, i, mesh, id, flip, odf,
                 plan.as_ref().map(|plan| (plan, root, completed)),
                 &mut stats,
@@ -601,6 +622,7 @@ fn spawn_mesh(
     stats: &mut SpawnStats,
 ) {
     let two_sided = mesh.two_sided;
+    let rules = ctx.parts.as_ref().map_or_else(rules::MeshRules::default, |parts| parts.rules);
     let mut bumped = false;
     // The mesh's alpha lightmap (`Model::mesh_glows`). An effect model (`diffuse_tint`) and a sky (`unlit`)
     // keep their own look. The original also swaps a glowing mesh's blend for its opaque glow material, so
@@ -634,7 +656,7 @@ fn spawn_mesh(
         let mapped = |ctx: &mut SpawnCtx, part: &CachedPart| {
             part.hull.as_ref().and(group.maps.diffuse.as_deref()).and_then(|diffuse| {
                 ctx.textures.hull_maps_for_part(
-                    diffuse, ctx.borg.then_some(crate::render::mapped::BORG_SUFFIX), &[], odf,
+                    diffuse, (ctx.borg && rules.swaps_assimilated_textures).then_some(crate::render::mapped::BORG_SUFFIX), &[], odf,
                 )
             })
         };
@@ -658,7 +680,12 @@ fn spawn_mesh(
             }
             h
         };
-        let diffuse = maps.diffuse.as_deref().and_then(|n| ctx.textures.colour(n, ctx.borg));
+        // An assimilated craft's second picture: the one the file names, and only then the first name with `_b`; a
+        // picture that is not there leaves the first (Armada II family: read from the executable, static).
+        let diffuse = maps.diffuse.as_deref().and_then(|n| match maps.alternate.as_deref().filter(|_| ctx.borg && rules.swaps_assimilated_textures) {
+            Some(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),
+            None => ctx.textures.colour(n, ctx.borg && rules.swaps_assimilated_textures),
+        });
         let texture = want(&maps.diffuse, diffuse, stats);
         // SOD bump path: a normal map or a height map by file type (DDS or TGA). M3D: by content.
         let mut mapped_bump = false;
@@ -708,7 +735,7 @@ fn spawn_mesh(
                 };
                 let idx = *remap.entry((p, u)).or_insert_with(|| {
                     positions.push(mirror(pos.map(|v| v * ctx.scale)));
-                    uvs.push(*uv);
+                    uvs.push(if rules.clamps_texture_coordinates { uv.map(|c| c.clamp(0.0, 1.0)) } else { *uv });
                     source_positions.push(p as usize);
                     (positions.len() - 1) as u32
                 });
@@ -1192,6 +1219,53 @@ mod tests {
         assert_eq!(pose.translation.x, 10.0);
         assert_eq!(pose.scale, Vec3::splat(4.0));
         assert_eq!(track.loop_at(0.625).scale, Vec3::splat(2.0));
+    }
+
+    /// A node under `hardpoints` keeps the place the file gives it, whatever track names it; so does the first of two
+    /// nodes with one name.
+    #[test]
+    fn a_track_moves_the_last_node_of_its_name_and_none_under_hardpoints() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+
+        let matrix = |x| Matrix34 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 0.0] };
+        let node = |name: &str, parent, children: &[usize]| sta_assets::model::Node {
+            name: name.into(), parent, children: children.to_vec(), transform: Matrix34::IDENTITY, kind: NodeKind::Null,
+        };
+        let track = |name: &str| sta_assets::model::Channel { node: name.into(), period: 1.0, keys: Keys::Matrix(vec![matrix(0.0), matrix(10.0), matrix(0.0)]) };
+        let model = Model {
+            format: sta_assets::model::SourceFormat::Sod,
+            version: 1.93,
+            materials: vec![],
+            nodes: vec![
+                node("root", None, &[1, 4, 5]), node("Hardpoints", Some(0), &[2]), node("mount", Some(1), &[3]), node("hp01", Some(2), &[]),
+                node("arm", Some(0), &[]), node("Arm", Some(0), &[]),
+            ],
+            channels: vec![track("mount"), track("hp01"), track("arm")],
+            flipbooks: vec![], warnings: vec![], pbr: None,
+        };
+        let vfs = sta_vfs::Vfs::default();
+        let sprites = SpriteTable::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                normal_maps: false, parts: None, model_key: "arm".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let mut q = world.query::<(&Name, &NodeAnim)>();
+        let moving: Vec<&str> = q.iter(&world).map(|(name, _)| name.as_str()).collect();
+        assert_eq!(moving, ["Arm"], "of two nodes with one name the last in the file takes the track");
     }
 
     /// The texture's alpha cuts a hull part only under an alpha-tested texture material. A
