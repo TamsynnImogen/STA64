@@ -11,8 +11,8 @@
 //! STA64 keeps a field's start tick and its end tick ([`super::Effect`]); a storm's hold is what
 //! its life leaves after growing and shrinking ([`storm_hold`]), so a write moves the end tick
 //! and needs no state of its own. A ball no special weapon made lives by the expiry its class gives it
-//! ([`crate::start_effects`]); reads and writes go there. A storm no special weapon made has no life in STA64 yet
-//! (interim: the engine runs every storm through the same phases) and so no row.
+//! ([`crate::start_effects`]); reads and writes go there. A storm no special weapon made lives by its
+//! pending expiry too ([`super::storms`]) but has no row yet (interim): a script reads it open and cannot write it.
 
 use sta_content::stock_special::{FieldKind, StockSpecial, StormGrowth};
 use sta_content::{A2Effect, ContentDb};
@@ -41,7 +41,7 @@ fn seconds(steps: Tick) -> Fixed {
 }
 
 /// The kind and start of a storm's or ball's field effect.
-fn field(db: &ContentDb, e: &Effect) -> Option<(FieldKind, Tick)> {
+pub(super) fn field(db: &ContentDb, e: &Effect) -> Option<(FieldKind, Tick)> {
     let super::Status::Stock(Status::Field { started }) = e.status else { return None };
     match db.weapon(e.weapon)?.a2_special?.effect {
         A2Effect::Stock(StockSpecial::Field { kind: kind @ (FieldKind::IonStorm | FieldKind::Ultritium), .. }) => Some((kind, started)),

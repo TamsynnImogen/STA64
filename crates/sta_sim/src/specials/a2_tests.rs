@@ -536,6 +536,84 @@ fn a_shrinking_ion_storm_does_no_harm() {
     assert!(hull[0] > hull[20], "damage while growing and holding");
 }
 
+/// A storm weapon and its storm: four counts, radius 75, holding for `hold` steps. Invented values.
+fn storm_db(profile: Profile, hold: u64) -> ContentDb {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: hold, storm: Some(StormGrowth::new(Some(4.0), None)) });
+    ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+        .weapon(project).build().unwrap()
+}
+
+/// A new ion storm makes the storms whose centre it covers shrink at once, whoever made them; one further away holds
+/// on. Not in Armada I, whose rule is not read.
+#[test]
+fn a_new_ion_storm_closes_the_storms_it_covers() {
+    for (profile, closes) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        for placed in [false, true] {
+            let mut sim = setup(storm_db(profile, 600));
+            let casters = [0; 3].map(|x| spawn(&mut sim, "caster", 0, x));
+            let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+            let far = Vec3 { z: fixed(80), ..pos(50) };
+            let near = pos(100);
+            if placed {
+                for at in [far, near] {
+                    sim.spawn_def(storm, crate::world::NEUTRAL, at, (Fixed::ONE, Fixed::ZERO)).unwrap();
+                }
+            } else {
+                sim.step(&[cast(0, casters[0], 0, Target::Point(far))]);
+                sim.step(&[cast(0, casters[1], 0, Target::Point(near))]);
+            }
+            for _ in 0..20 { sim.step(&[]); }
+            let standing = |sim: &Sim| -> Vec<Vec3> { sim.view().units.iter().filter(|u| u.def == storm).map(|u| u.pos).collect() };
+            assert_eq!(standing(&sim).len(), 2, "{profile:?}: the two do not cover each other");
+            sim.step(&[cast(0, casters[2], 0, Target::Point(pos(50)))]);
+            for _ in 0..20 { sim.step(&[]); }
+            let left = standing(&sim);
+            assert!(left.contains(&far) && left.contains(&pos(50)), "{profile:?}, placed {placed}: {left:?}");
+            assert_eq!(left.contains(&near), !closes, "{profile:?}, placed {placed}: {left:?}");
+        }
+    }
+}
+
+/// An ion storm that no weapon made grows, harms, shrinks and goes like a weapon's, also over a save. In Armada I,
+/// whose rule is not read, it stands and does nothing.
+#[test]
+fn a_placed_ion_storm_runs_the_life_of_a_storm() {
+    for (profile, lives) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        let mut sim = setup(storm_db(profile, 5));
+        let target = spawn(&mut sim, "target", 1, 100);
+        let storm = spawn(&mut sim, "storm_fixture", 0, 100);
+        let full = sim.view().unit(target).unwrap().hull[0];
+        let (mut scales, mut hulls) = (Vec::new(), Vec::new());
+        for step in 0..30 {
+            if step == 4 {
+                let content = sim.content.clone();
+                sim = Sim::from_snapshot(&sim.snapshot(), content).unwrap();
+            }
+            let view = sim.step(&[]).view;
+            if view.unit(storm).is_none() {
+                break;
+            }
+            scales.push(view.appearance.model_scale(storm).map(|s| s.to_f32() as i32));
+            hulls.push(view.unit(target).unwrap().hull[0]);
+        }
+        if !lives {
+            assert_eq!((scales, sim.view().unit(target).unwrap().hull[0]), (vec![None; 30], full), "{profile:?}");
+            continue;
+        }
+        let want: Vec<_> = [2, 3, 4, 4, 4, 4, 4, 4, 3, 2, 1, 1].map(Some).to_vec();
+        assert_eq!(scales, want, "{profile:?}");
+        assert!(hulls[8] < hulls[0] && hulls[0] < full, "{profile:?}: harm while it grows and holds: {hulls:?}");
+        assert!(hulls[9..].iter().all(|h| *h == hulls[9]), "{profile:?}: none while it shrinks: {hulls:?}");
+    }
+}
+
 #[test]
 fn a_raised_nebula_holds_the_craft_inside_it() {
     use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};

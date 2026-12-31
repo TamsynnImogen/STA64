@@ -203,7 +203,7 @@ impl Sim {
             systems,
             absent_off,
             projections: self.specials.a2.federation.projections(),
-            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
+            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.field_scales(db)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
             scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
             nebula_creators: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.nebula_creators(db, &self.units, self.clock)),

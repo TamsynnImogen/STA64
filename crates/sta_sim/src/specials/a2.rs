@@ -28,6 +28,9 @@ pub use stock::affector_pulse_period;
 pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
 #[path = "field_time.rs"]
 mod field_time;
+#[path = "storms.rs"]
+mod storms;
+pub(crate) use storms::placed_storm_life;
 #[path = "fleet_ops4.rs"]
 mod fleet_ops4;
 
@@ -507,9 +510,10 @@ impl State {
                     return units.contains(e.target) && e.until >= tick && fleet_ops4::valid(db, e.weapon, status)
                         && match status { fleet_ops4::Status::Ramming(target) => units.contains(target) && target != e.target, _ => true };
                 }
-                if e.source == EntityId::NONE && e.status == Status::Disable(Subsystem::Sensors)
-                    && db.is_some_and(|db| db.nebula_sensor_holds() && db.unit(e.weapon).is_some_and(|unit| {
-                        unit.nebula_effects.is_some_and(|effects| effects.disable_sensors)
+                if let Status::Disable(sub) = e.status
+                    && e.source == EntityId::NONE
+                    && db.is_some_and(|db| db.unit(e.weapon).and_then(|unit| unit.nebula_effects).is_some_and(|effects| {
+                        crate::nebula::rules::starts_disable_timer(db, &effects, sub)
                     }))
                 {
                     return units.contains(e.target) && (tick..=tick.saturating_add(u64::from(TICK_HZ))).contains(&e.until);
