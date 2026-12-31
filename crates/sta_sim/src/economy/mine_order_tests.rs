@@ -364,8 +364,8 @@ fn a_scripts_mine_order_on_another_object_leaves_a_mining_freighter_at_work() {
     }
 }
 
-/// The work ending in the mining step (its node removed while it is on its way, hold empty)
-/// keeps the last resource too, in the Armada II family only.
+/// Its node removed while it is on its way, hold empty: in the Armada II family it waits on its Mine order for
+/// another node and keeps the last resource. Elsewhere the work ends.
 #[test]
 fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
     for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
@@ -378,7 +378,7 @@ fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
             sim.step(&[]);
         }
         let kept = sim.economy.miners.get(f).map(|m| (m.res, m.phase));
-        assert_eq!(kept, profile.is_armada2().then_some((1, Phase::Idle)), "{profile:?}");
+        assert_eq!(kept, profile.is_armada2().then_some((1, Phase::ToNode)), "{profile:?}");
     }
 }
 
