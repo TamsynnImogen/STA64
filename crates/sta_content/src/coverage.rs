@@ -171,6 +171,10 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgTACTICAL_WHERE_MODE",
     "DISABLE_HEIGHT_CHANGE",
     "GRID_FX_MAX_SIZE",
+    "GRID_FX_MIN_SIZE",
+    "GRID_FX_GROWTH_RATE",
+    "GRID_FX_GROWTH_INTERVAL",
+    "GRID_FX_ROTATION_SPEED",
     // The computer players' cloaks (`sta_sim::specials::computer_cloak`).
     "EASY_AI_CLOAK_PERCENT",
     "MEDIUM_AI_CLOAK_PERCENT",
