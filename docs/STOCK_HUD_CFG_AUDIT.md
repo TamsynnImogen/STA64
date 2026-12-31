@@ -627,7 +627,7 @@ By game (a key set by several games counts in each):
 | `replayPanelArea` | A2 FO | built |
 | `restartButtonArea` | A2 FO | built |
 | `SelectionRectangleColor` | FO | typed |
-| `selectSystem` | A1 A2 FO | missing |
+| `selectSystem` | A1 A2 FO | read (Armada II family) |
 | `selectSystem_#` | A1 A2 FO | typed |
 | `shields` | A2 FO | drawn |
 | `slowButtonArea` | A2 FO | built |

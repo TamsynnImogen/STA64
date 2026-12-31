@@ -13,13 +13,13 @@
 //!   hash), the computer players restored, the client record read. Only a save that will load takes
 //!   the match down. Then the existing `StartGame` -> loading screen -> match build runs (seats,
 //!   options and seed from the header; the shroud and fog choice and the speed from the client
-//!   record), and once the build has put its link up, the prepared game replaces the link's
+//!   record, as are the team colours), and once the build has put its link up, the prepared game replaces the link's
 //!   ([`SimLink::restore`](crate::sim_link::SimLink)). The pending load is tied to that one start: it
 //!   is dropped, with a refusal, if the start fails or another match starts.
-//! - **Client record** ([`record`], version 1): camera pose, the local seat's explored memory, game
-//!   speed, the setup's shroud and fog choice. Commands in flight are in the container. Control groups
-//!   are not saved: they live in `input/`, under another package's claim (#960); they come back
-//!   empty. An unreadable record never refuses a load.
+//! - **Client record** ([`record`], version 1): camera pose, the tactical camera's shot, the local seat's
+//!   explored memory and the stations it saw last, control groups, the player's pause, a mission's view
+//!   distances, and the setup's choices: game speed, shroud and fog, team colours. Commands in flight are
+//!   in the container. An unreadable record never refuses a load.
 
 pub mod container;
 pub mod record;
@@ -40,12 +40,17 @@ use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 
 use crate::app::{AppState, GameSet, UiStep};
 use crate::frontend::screens::{ScreenData, StartGame};
-use crate::game::flow::ActiveMatch;
+use crate::game::flow::{ActiveMatch, MatchPalette};
 use crate::shared::run::LeaveMatch;
 use crate::game::mission_host::{MissionHandle, MissionLaunch};
 use crate::shared::mission_run::MissionRun;
-use crate::shared::camera::MainCamera;
+use crate::shared::camera::{MainCamera, TacticalFraming, TacticalShot, TacticalView};
+use crate::shared::selection::ControlGroups;
+use crate::shared::team_colours::TeamColours;
+use crate::render::cull::ScriptView;
 use crate::render::fog::FogMemory;
+use crate::render::station_copies::{SavedCopies, StationCopies};
+use crate::ui::ingame_menu::PlayerPause;
 use crate::shared::saves::{
     LoadMatch, LoadOutcome, SaveAvailability, SaveBlock, SaveMatch, SaveOutcome, ListSaves, ListedSave, LoadPending,
     SavesListed, SavesRead,
@@ -55,7 +60,7 @@ use crate::shared::i18n::tr;
 use crate::shared::notices::{Notice, Severity};
 use crate::shared::{mounted::Mounted, camera::Orbit};
 use container::{ClientState, GameKind, InFlight, MapId, MapSource, SaveError, SaveInfo};
-use record::{CameraRec, ClientRecord};
+use record::{CameraRec, ClientRecord, TacticalRec};
 
 /// Where saves go; `None` is `saves/` in the user data directory.
 #[derive(Resource, Debug, Clone, Default)]
@@ -186,10 +191,11 @@ impl Env<'_> {
             let bytes = sta_bzn::write::write(&map).ok()?;
             return Some((format!("random-map/{name}"), file_hash(&bytes)));
         }
-        ["bzn", "sol"].into_iter().find_map(|ext| {
-            let path = format!("bzn/{name}.{ext}");
-            self.read_map(&path).map(|bytes| (path, file_hash(&bytes)))
-        })
+        let read = |path: String| self.read_map(&path).map(|bytes| (path, file_hash(&bytes)));
+        match self.mounted.as_deref().filter(|_| self.map_files.is_none()) {
+            Some(mount) => read(crate::map::match_map_path(&mount.0, name)),
+            None => ["bzn", "sol"].into_iter().find_map(|ext| read(format!("bzn/{name}.{ext}"))),
+        }
     }
 
     /// V7: why this match cannot be saved, if it cannot. Reads flags and the cached [`MatchFacts`] only.
@@ -340,6 +346,44 @@ fn install_id(env: &Env<'_>) -> (String, String) {
     (root.unwrap_or_default(), mount.and_then(|m| m.active_mod.clone()).unwrap_or_default())
 }
 
+/// What the client keeps of the match for itself, as [`ClientRecord`] saves it.
+#[derive(SystemParam)]
+struct Kept<'w, 's> {
+    camera: Query<'w, 's, &'static Orbit, MainCamera>,
+    fog: Option<Res<'w, FogMemory>>,
+    groups: Option<Res<'w, ControlGroups>>,
+    tactical: Option<Res<'w, TacticalView>>,
+    pause: Option<Res<'w, PlayerPause>>,
+    script_view: Option<Res<'w, ScriptView>>,
+    palette: Option<Res<'w, MatchPalette>>,
+    copies: SavedCopies<'w, 's>,
+}
+
+impl Kept<'_, '_> {
+    fn record(&self, active: &ActiveMatch) -> ClientRecord {
+        ClientRecord {
+            camera: self.camera.iter().next().map(|o| CameraRec { focus: o.focus.to_array(), yaw: o.yaw, pitch: o.pitch, dist: o.dist }),
+            explored: self.fog.as_deref().and_then(FogMemory::explored),
+            speed: active.speed,
+            fog: active.fog,
+            groups: self.groups.as_deref().map(|g| g.groups.clone()).unwrap_or_default(),
+            colours: self.palette.as_deref().map(|p| {
+                p.chosen.0.iter().map(|(name, colour)| (name.clone(), colour.to_srgba())).map(|(name, c)| (name, [c.red, c.green, c.blue])).collect()
+            }),
+            tactical: self.tactical.as_deref().and_then(|t| t.shot.as_ref()).map(|s| TacticalRec {
+                focus: s.focus.to_array(),
+                subject: s.subject,
+                yaw: s.framing.yaw,
+                pitch: s.framing.pitch,
+                zoom: s.framing.zoom,
+            }),
+            paused: self.pause.as_deref().is_some_and(|p| p.0),
+            script_view: self.script_view.as_deref().copied().unwrap_or_default(),
+            copies: self.copies.records(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save_match(
     mut requests: MessageReader<SaveMatch>,
@@ -347,8 +391,7 @@ fn save_match(
     queue: Option<ResMut<CommandQueue>>,
     env: Env<'_>,
     content: Option<Res<crate::sim_link::ContentRes>>,
-    camera: Query<&Orbit, MainCamera>,
-    fog: Option<Res<FogMemory>>,
+    kept: Kept<'_, '_>,
     mut out: MessageWriter<SaveOutcome>,
 ) {
     let Some(req) = requests.read().last().cloned() else { return };
@@ -393,13 +436,7 @@ fn save_match(
         made_at: sta_bench::capture::now_unix(),
         description: req.description.clone(),
     };
-    let record = ClientRecord {
-        camera: camera.iter().next().map(|o| CameraRec { focus: o.focus.to_array(), yaw: o.yaw, pitch: o.pitch, dist: o.dist }),
-        explored: fog.as_deref().and_then(FogMemory::explored),
-        speed: active.speed,
-        fog: active.fog,
-    };
-    let client = ClientState { version: record::VERSION, data: record.encode() };
+    let client = ClientState { version: record::VERSION, data: kept.record(active).encode() };
     // Between ticks, after the controllers thought about the last step: what they and the player
     // submitted for the next one is part of the game and goes into the container, with the counter.
     let in_flight = InFlight { next_seq: link.next_seq(), commands: link.in_flight().to_vec() };
@@ -510,6 +547,9 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
     }
     let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
     let bytes = env.read_map(&header.map.path).ok_or_else(missing)?;
+    if env.map_files.is_none() && let Some(mount) = env.mounted.as_deref() {
+        built_from(&mount.0, name, &header.map.path, &bytes)?;
+    }
     let content = match_content(env, screen, header, &bytes, name);
     let map = if header.kind == GameKind::Mission {
         let mount = env.mounted.as_deref().ok_or_else(missing)?;
@@ -521,6 +561,17 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
         screen.maps.iter().find(|m| m.def.name == name).ok_or_else(missing)?.def.clone()
     };
     Ok(MapFacts { map, hash: file_hash(&bytes), content })
+}
+
+/// A match on the map `name` must be built from the file at `path` again: two files of one name can stand beside each
+/// other, and the hash is of the one the save names. A file that cannot be read as a map, which would fail the build
+/// once the running match is gone, is found here too.
+fn built_from(vfs: &sta_vfs::Vfs, name: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+    let now = crate::map::match_map_path(vfs, name);
+    if now != path {
+        return Err(format!("the map {path} is hidden by {now}"));
+    }
+    sta_bzn::parse(bytes).map(|_| ()).map_err(|why| format!("the map {path} could not be read: {why}"))
 }
 
 /// The checks a header allows once its map is known: the map is the one saved from, and the content
@@ -555,7 +606,7 @@ fn match_content(env: &Env<'_>, screen: &ScreenData, header: &container::Header,
 
 /// Reads and checks a save completely, without touching the running match. Every refusal that can be
 /// known from the file, the content, the map and the registry is found here.
-type Ready = (Prepared, GameSetup, crate::frontend::screens::SetupFog, crate::clock::MatchSpeed, Option<MissionLaunch>);
+type Ready = (Prepared, GameSetup, Option<MissionLaunch>);
 
 struct Preparation {
     loaded: sta_sim::save::Loaded,
@@ -621,7 +672,6 @@ fn prepare(input: Preparation, extra: Option<&ExtraControllers>, keep_going: imp
         }).map_err(|e| e.to_string())?;
         (loaded.sim, boxes.into_iter().map(|(_, c)| c).collect(), None)
     };
-    let (fog, speed) = (record.fog, record.speed);
     let prepared = Prepared {
         tick: sim.tick,
         sim,
@@ -632,7 +682,7 @@ fn prepare(input: Preparation, extra: Option<&ExtraControllers>, keep_going: imp
         left_out,
         mission,
     };
-    Ok((prepared, setup, fog, speed, launch))
+    Ok((prepared, setup, launch))
 }
 
 /// Verification can replay a long mission while the current screen stays interactive.
@@ -709,13 +759,21 @@ fn request_load(
     } else {
         return;
     };
-    let (prepared, setup, fog, speed, mission) = match result {
+    let (prepared, setup, mission) = match result {
         Ok(p) => p,
         Err(why) => return refuse(path, why),
     };
+    // What the start itself would refuse; a mission's own start puts its map into the browser.
+    if mission.is_none() && let Some(why) = crate::game::flow::start_refusal(&setup, browser.as_deref()) {
+        return refuse(path, why);
+    }
     // Only now, with a save that will load, is a running match left.
     let in_match = from == Some(AppState::InGame);
-    let start_game = StartGame(setup, speed, None, fog, None);
+    let record = &prepared.record;
+    let palette = record.colours.as_ref().map(|colours| {
+        TeamColours(colours.iter().map(|(name, [r, g, b])| (name.clone(), Color::srgb(*r, *g, *b))).collect())
+    });
+    let start_game = StartGame(setup, record.speed, palette, record.fog, None);
     if in_match {
         leave.write(LeaveMatch);
     } else {
@@ -798,6 +856,11 @@ struct Resume<'w, 's> {
     queue: Option<ResMut<'w, CommandQueue>>,
     camera: Query<'w, 's, &'static mut Orbit, MainCamera>,
     fog: Option<ResMut<'w, FogMemory>>,
+    groups: Option<ResMut<'w, ControlGroups>>,
+    tactical: Option<ResMut<'w, TacticalView>>,
+    pause: Option<ResMut<'w, PlayerPause>>,
+    script_view: Option<ResMut<'w, ScriptView>>,
+    copies: Option<ResMut<'w, StationCopies>>,
     active: Option<Res<'w, ActiveMatch>>,
     scene: Option<Res<'w, crate::frontend::scene::MenuScene>>,
     mining: MessageWriter<'w, crate::render::mining::MiningRestore>,
@@ -846,6 +909,26 @@ fn finish_pending_load(
     }
     if let Some(mut f) = r.fog {
         f.import = p.record.explored;
+    }
+    if let Some(mut groups) = r.groups {
+        *groups = ControlGroups { groups: p.record.groups, last_tap: None };
+    }
+    if let Some(mut tactical) = r.tactical {
+        *tactical = TacticalView::default();
+        tactical.shot = p.record.tactical.map(|t| TacticalShot {
+            focus: Vec3::from(t.focus),
+            subject: t.subject,
+            framing: TacticalFraming { yaw: t.yaw, pitch: t.pitch, zoom: t.zoom },
+        });
+    }
+    if let Some(mut pause) = r.pause {
+        pause.0 = p.record.paused;
+    }
+    if let Some(mut view) = r.script_view {
+        *view = p.record.script_view;
+    }
+    if let Some(mut copies) = r.copies {
+        copies.import = Some(p.record.copies);
     }
     if !p.left_out.is_empty() {
         notices.write(Notice::new(Severity::Warn, format!("Loaded with defaults for: {}", p.left_out.join(", "))));

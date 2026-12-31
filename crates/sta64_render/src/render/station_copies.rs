@@ -20,13 +20,17 @@
 //! Where the memory lives (STA64's design): it is the local side's view of the match, like the fog grid it is derived
 //! from, so it is client state, rebuilt each update from the sim's view and the client's fog grid, never fed back into
 //! the sim or the mission scripts. A replay drawn through the same seat's eyes makes the same copies. A saved game
-//! does not carry it: after loading, copies appear again as stations leave sight (the original saves them; see the
-//! branch's TODO file).
+//! carries the copies in the client's record, as the originals save them (read from the executables, static):
+//! [`SavedCopies`] reads them, [`StationCopies::import`] puts them back. The stations in sight at the save are not in
+//! it: the first update after the load sees them again.
 
 use std::collections::BTreeMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use sta_sim::{EntityId, Fixed, PlayerId};
+use sta_sim::{ContentKey, EntityId, Fixed, PlayerId};
+
+use crate::render::units::{CrewState, HullShare, SystemsOff};
 
 /// Where a station was last seen and whose it was then.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +40,10 @@ pub struct Spot {
     pub owner: PlayerId,
     /// How far from its middle it is seen (`FogGrid::edge_radius`); zero for one its middle decides.
     pub edge: Fixed,
+    /// Its class.
+    pub def: ContentKey,
+    /// How far it was built; `None` for a finished one.
+    pub progress: Option<Fixed>,
 }
 
 /// What the memory did in one update: the stations that became copies and the copies that went.
@@ -79,12 +87,15 @@ impl StationMemory {
     }
 
     /// The copy kept for `id`, if any.
-    #[cfg(test)]
     pub fn copy(&self, id: EntityId) -> Option<Spot> {
         self.copies.get(&id).copied()
     }
 
-    #[cfg(test)]
+    /// Keep a copy a save had.
+    pub fn keep(&mut self, id: EntityId, spot: Spot) {
+        self.copies.insert(id, spot);
+    }
+
     pub fn copies(&self) -> impl Iterator<Item = (EntityId, Spot)> + '_ {
         self.copies.iter().map(|(id, s)| (*id, *s))
     }
@@ -101,6 +112,54 @@ pub struct StationCopies {
     pub player: Option<PlayerId>,
     /// The game it belongs to ([`SimLink::game`](crate::sim_link::SimLink::game)).
     pub game: Option<u64>,
+    /// The copies of a loaded save, until the next update draws them (`units::keep_station_copies`).
+    pub import: Option<Vec<CopyRecord>>,
+}
+
+/// A last-seen copy as a save keeps it: what the memory knows of it and how it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CopyRecord {
+    pub id: EntityId,
+    pub spot: Spot,
+    pub translation: Vec3,
+    pub rotation: Quat,
+    pub hull: f32,
+    pub systems: u8,
+    pub crew: CrewState,
+}
+
+/// The copies a save writes.
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+pub struct SavedCopies<'w, 's> {
+    copies: Option<Res<'w, StationCopies>>,
+    drawn: Query<'w, 's, (&'static Transform, Option<&'static HullShare>, Option<&'static SystemsOff>, Option<&'static CrewState>)>,
+}
+
+impl SavedCopies<'_, '_> {
+    /// Every copy kept, in id order; those of a load no update has drawn yet as that load gave them.
+    pub fn records(&self) -> Vec<CopyRecord> {
+        let Some(copies) = self.copies.as_deref() else { return Vec::new() };
+        if let Some(waiting) = &copies.import {
+            return waiting.clone();
+        }
+        copies
+            .memory
+            .copies()
+            .filter_map(|(id, spot)| {
+                let (at, hull, systems, crew) = self.drawn.get(*copies.entities.get(&id)?).ok()?;
+                Some(CopyRecord {
+                    id,
+                    spot,
+                    translation: at.translation,
+                    rotation: at.rotation,
+                    hull: hull.map_or(1.0, |h| h.0),
+                    systems: systems.map_or(0, |s| s.0),
+                    crew: crew.copied().unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
 }
 
 /// Marks the root of a last-seen copy (the station's own drawing, no longer a [`SimEntity`](crate::sim_link::SimEntity)):
@@ -122,11 +181,13 @@ pub fn copy_light() -> crate::render::fog_objects::GhostLight {
 
 /// A copy is a still picture: the animation, emitter and construction components under it are taken off once, so
 /// nothing under it moves, plays, smokes or builds on (its parts keep the pose and reveal they had). Runs on new
-/// copies and, a few times a second, over all of them (a model part can arrive after the copy was made).
+/// copies and, a few times a second, over all of them (a model part can arrive after the copy was made). The copy of
+/// an unfinished station keeps its construction components: its progress stands still (`ConstructionPreview`), so
+/// they hold the reveal it had, also on a copy a load draws afresh.
 #[allow(clippy::type_complexity)]
 pub fn freeze_copies(
     mut commands: Commands,
-    copies: Query<(Entity, Ref<StationCopy>)>,
+    copies: Query<(Entity, Ref<StationCopy>, Has<crate::render::construction::ConstructionPreview>)>,
     children: Query<&Children>,
     moving: Query<
         (),
@@ -141,7 +202,7 @@ pub fn freeze_copies(
 ) {
     *frame = frame.wrapping_add(1);
     let sweep = frame.is_multiple_of(15);
-    for (root, fresh) in &copies {
+    for (root, fresh, unfinished) in &copies {
         if !(sweep || fresh.is_added()) {
             continue;
         }
@@ -151,8 +212,10 @@ pub fn freeze_copies(
                     crate::render::model_scene::NodeAnim,
                     crate::render::anim::EventAnim,
                     crate::render::particles::Emitter,
-                    crate::render::construction::ConstructionPart,
                 )>();
+                if !unfinished {
+                    commands.entity(d).try_remove::<crate::render::construction::ConstructionPart>();
+                }
             }
         }
     }
@@ -170,7 +233,7 @@ mod tests {
     }
 
     fn spot(x: f32, owner: PlayerId) -> Spot {
-        Spot { pos: at(x), owner, edge: Fixed::ZERO }
+        Spot { pos: at(x), owner, edge: Fixed::ZERO, def: ContentKey::NONE, progress: None }
     }
 
     fn sight(list: &[(u32, Spot)]) -> BTreeMap<EntityId, Spot> {
@@ -342,14 +405,14 @@ mod tests {
 
         // Both were in sight at the last update; now the outside one is not. It becomes a copy and stays.
         let mut m = StationMemory::default();
-        m.step(sight(&[(1, Spot { pos: pos(outside), owner: RED, edge: Fixed::ZERO }), (2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]), NOWHERE);
-        let now = sight(&[(2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]);
+        m.step(sight(&[(1, Spot { pos: pos(outside), owner: RED, ..spot(0.0, RED) }), (2, Spot { pos: pos(inside), owner: RED, ..spot(0.0, RED) })]), NOWHERE);
+        let now = sight(&[(2, Spot { pos: pos(inside), owner: RED, ..spot(0.0, RED) })]);
         assert_eq!(m.step(now.clone(), in_sight).made, vec![EntityId(1)]);
         assert_eq!(m.step(now.clone(), in_sight), Step::default(), "kept while the sim has its spot out of sight");
         assert!(m.copy(EntityId(1)).is_some());
         // A copy at the inside station's spot (it left the view, say) goes: the sim has that spot in sight.
         let mut m = StationMemory::default();
-        m.step(sight(&[(2, Spot { pos: pos(inside), owner: RED, edge: Fixed::ZERO })]), NOWHERE);
+        m.step(sight(&[(2, Spot { pos: pos(inside), owner: RED, ..spot(0.0, RED) })]), NOWHERE);
         m.step(sight(&[]), NOWHERE);
         assert_eq!(m.step(sight(&[]), in_sight).dropped, vec![EntityId(2)]);
     }

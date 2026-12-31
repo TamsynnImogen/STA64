@@ -13,6 +13,7 @@ sources:
   - crates/sta_sim/src/replacement.rs
   - crates/sta_sim/src/replacement/orders.rs
   - crates/sta64_ui/src/input/camera_tactical.rs
+  - crates/sta64_ui/src/input/rules.rs
   - crates/sta_sim/src/warp_in.rs
   - crates/sta_sim/src/base_sites.rs
   - crates/sta_ai/src/skirmish/base_sites.rs
@@ -114,6 +115,7 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Invincible objects | unit ODF: `invincible` | `1`: the object can be targeted and fired at but takes no damage at all (no shields, hull, systems or crew lost), and a script cannot lower its hull. It is no shield against everything: a black hole, a self-destruct, a script's `explode`, a capture, crew loss outside hits (life support, crew drains) and shield or energy drains still reach it. The mission-script property `invincible` is the same flag. A shield remodulation sets the same flag while it lasts and clears it when it ends, so an invincible object that is remodulated loses its invincibility afterwards. All three; Armada I and II do not read the key |
 | Research pods built at yards | research pod ODF: `isResearchedByYard` | a computer player builds a pod with `1` at its yards, not at its research stations. Players choose freely. All three; Armada I and stock Armada II do not read it |
 | Priority builds | unit ODF: `priorityBuild` | `1`: once a yard has two or more jobs queued, a new job of this unit goes straight behind the job in progress (in front of a head that has not started). On a full queue the job still goes in and the last job of the queue is dropped. All three; Armada I and II do not read it |
+| Preferred in a box | unit ODF: `preferredSelect` | absent or `1`: preferred. `0`: a box selection that also catches a preferred unit leaves this one out. A box with none but `0` units selects them. All three; Armada I and II do not read it |
 | Double-click type | unit ODF: `originalClass` | a double click on a craft also selects the on-screen own craft whose ODF, or whose own `originalClass`, is the clicked craft's `originalClass` (its own ODF when it has none). Give every rank of a ship the same `originalClass` to select them together. All three; Armada I and II do not read it |
 | Yards that select like ships | any producer ODF (yard, starbase, research or mining station): `buildHardpoint` | Roots treats a producer that names a build hardpoint as a ship: a box or a Shift-click puts it into a selection of ships, and the Admiral's Log lists it as a repair ship. Roots only; in 3.x and 4.0 such a yard stays a station |
 | Extra weapons through a replacement | replacement weapon: `transferExtraWeapons` | absent or `1`: extra-weapon effects running on the replaced object carry over to each new one; `0` drops them. Each copy keeps the time it had left. All three |

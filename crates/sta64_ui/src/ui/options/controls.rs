@@ -100,7 +100,7 @@ fn action_label(action: Action) -> String {
         Action::GroupModifier => tr("Assign group modifier"),
         Action::CentreModifier => tr("Centre group modifier"),
         Action::SelectType => tr("Select same type"),
-        Action::Group(n) => trf("Group {0}", &[&(n + 1)]),
+        Action::Group(n) => trf("Group {0}", &[&crate::shared::selection::group_digit(n)]),
         Action::Stop => tr("Stop"),
         Action::Move => tr("Move"),
         Action::StandDown => tr("Stand down (Shift on Armada I)"),

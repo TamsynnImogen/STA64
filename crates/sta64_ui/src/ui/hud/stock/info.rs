@@ -769,14 +769,6 @@ pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &Sto
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-/// The rank label of a unit class (issue 1625): a text label after the name for a class that carries a
-/// positive rank level. INTERIM, not measured: the original draws a badge, whose art and place were not
-/// established, so this is a text stand-in on the name line.
-pub(super) fn rank_label(level: i32) -> Option<String> {
-    (level > 0).then(|| format!("Rank {level}"))
-}
-
 /// The game's keys for the selected unit's name text (single and builder panel), after STA64's own
 /// `infoSingleNameTextColor`. Stock Armada II colours it with `infoTextColor` only; the Fleet
 /// Operations 3.x and 4 hooks let `nameTextColor` replace it; the Roots hook reads `shipNameColor`
@@ -814,13 +806,6 @@ pub(super) fn hull_tip(profile: sta_content::Profile, def: Option<&sta_content::
         .map(str::trim)
         .filter(|k| !k.is_empty());
     key.map_or_else(|| name.to_owned(), |k| texts.get_or_key(k).to_owned())
-}
-
-fn single_name_with_rank(name: &str, def: Option<&sta_content::UnitDef>) -> String {
-    match def.and_then(|d| d.rank.as_ref()).and_then(|r| rank_label(r.level)) {
-        Some(label) => format!("{name} ({label})"),
-        None => name.to_owned(),
-    }
 }
 
 fn spawn_single(
@@ -865,7 +850,7 @@ fn spawn_single(
             commands,
             root,
             r,
-            single_name_with_rank(&single.name, def),
+            single.name.clone(),
             panel_text_colour(layout, "infoSingleNameTextColor", name_colour_keys(profile)).unwrap_or(theme.text),
             theme.small_size,
             None,
@@ -2359,23 +2344,5 @@ mod tests {
         queue.apply(&mut world);
         let shields: Vec<(EntityId, Val)> = world.query::<(&StockBar, &Node)>().iter(&world).filter_map(|(k, n)| match k { StockBar::GroupShield(id, _) => Some((*id, n.width)), _ => None }).collect();
         assert_eq!(shields, [(EntityId(1), Val::Px(36.0))], "half of 72 for the first tile; none without the key or shields");
-    }
-}
-
-#[cfg(test)]
-mod rank_label_tests {
-    use super::*;
-
-    #[test]
-    fn a_unit_with_a_rank_level_shows_it_and_one_without_shows_none() {
-        assert_eq!(rank_label(3).as_deref(), Some("Rank 3"));
-        assert_eq!(rank_label(0), None);
-        assert_eq!(rank_label(-1), None);
-        assert_eq!(single_name_with_rank("Defiant", None), "Defiant");
-        let mut def = sta_content::fake::db().units().next().unwrap().clone();
-        def.rank = Some(sta_content::def::RankDef { level: 2, worth_xp: sta_sim::Fixed::ZERO, promotion: None });
-        assert_eq!(single_name_with_rank("Defiant", Some(&def)), "Defiant (Rank 2)");
-        def.rank = None;
-        assert_eq!(single_name_with_rank("Defiant", Some(&def)), "Defiant");
     }
 }

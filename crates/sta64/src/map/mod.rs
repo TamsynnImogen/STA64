@@ -2012,7 +2012,7 @@ fn rebuild(
             if authoring {
                 commands.insert_resource(link);
             } else {
-                crate::capture::arm(&mut commands, link, &setup, is_match, &vfs.0);
+                crate::capture::arm(&mut commands, link, &setup, is_match.then_some(&*races), &vfs.0);
             }
         }
     }

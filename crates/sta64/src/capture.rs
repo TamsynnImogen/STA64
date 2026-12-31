@@ -22,8 +22,8 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use sta_bench::capture::{self, BuildInfo, Capture, CameraPose, CaptureIndex, MountInfo, StartMode, UnitInfo};
-use sta_content::ContentDb;
-use sta_sim::replay::Replay;
+use sta_content::{ContentDb, Races};
+use sta_sim::replay::{Replay, StartRec};
 use sta_sim::setup::GameSetup;
 use sta_sim::view::UnitFlags;
 use sta_sim::EntityId;
@@ -64,13 +64,18 @@ pub(crate) fn build_info() -> BuildInfo {
 }
 
 /// Starts logging `link`'s game and inserts it as the match's link, with the
-/// facts a capture of it needs. `skirmish` is whether the sim was made with
-/// each seat's starting forces (`Sim::from_setup_with_starts`).
-pub fn arm(commands: &mut Commands, link: SimLink, setup: &GameSetup, skirmish: bool, vfs: &sta_vfs::Vfs) {
-    let start = if skirmish { StartMode::Starts } else { StartMode::Plain };
+/// facts a capture of it needs. `starts` are the races the sim took each seat's
+/// starting forces from (`Sim::from_setup_with_starts`), `None` where it has only
+/// what the map places. The log says so too, for whoever replays it from tick 0.
+pub fn arm(commands: &mut Commands, link: SimLink, setup: &GameSetup, starts: Option<&Races>, vfs: &sta_vfs::Vfs) {
+    let start = if starts.is_some() { StartMode::Starts } else { StartMode::Plain };
     let mount = MountInfo::from_layers(vfs.layers().iter().map(|l| (l.name(), l.root.as_path())));
     commands.insert_resource(MatchMeta { start, mount });
-    commands.insert_resource(link.with_replay(Replay::new(setup)));
+    let mut replay = Replay::new(setup);
+    if let Some(races) = starts {
+        replay.starts = StartRec::Races { loadouts: sta_sim::start::loadouts_hash(setup, races) };
+    }
+    commands.insert_resource(link.with_replay(replay));
 }
 
 /// Names of the set bits of a unit's flags, for people.
@@ -243,7 +248,6 @@ mod tests {
     use std::sync::Arc;
 
     use bevy::time::TimeUpdateStrategy;
-    use sta_content::Races;
     use sta_core::{PlayerId, TeamId};
     use sta_sim::command::{CommandKind, LocalRouter, Order};
     use sta_sim::setup::{Control, GameOptions, PlayerSetup};
@@ -267,6 +271,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sta64-capture-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// The log of a match with starting forces says so, and plays back from tick 0 on its own; a bare map's stays bare.
+    #[test]
+    fn the_log_of_a_match_says_how_it_began() {
+        let s = setup();
+        let races = Races::default();
+        let armed = |sim: Sim, starts: Option<&Races>| {
+            let mut world = World::new();
+            let link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
+            arm(&mut world.commands(), link, &s, starts, &sta_vfs::Vfs::default());
+            world.flush();
+            world
+        };
+        let mut world = armed(Sim::from_setup_with_starts(&s, &races).0, Some(&races));
+        assert_eq!(world.resource::<MatchMeta>().start, StartMode::Starts);
+        let mut link = world.resource_mut::<SimLink>();
+        for _ in 0..5 {
+            link.tick().unwrap();
+        }
+        let replay = link.replay().unwrap();
+        assert!(matches!(replay.starts, StartRec::Races { .. }));
+        assert_eq!(replay.play_with_starts(s.content.clone(), &races).unwrap().digest(), link.real_curr().digest);
+        let world = armed(Sim::from_setup(&s), None);
+        assert_eq!(world.resource::<SimLink>().replay().unwrap().starts, StartRec::Bare);
     }
 
     /// A headless skirmish: the sim link steps from the clock, an order is queued,

@@ -8,7 +8,6 @@
 
 ## Follow-ups
 
-- [ ] [all] Saved games do not keep the station copies (client memory): after loading, copies form again only as stations leave sight. The original saves them; keep them with the explored memory in the save's client part.
 - [ ] [all] Minimap: the original draws a blip for every last-seen copy; STA64's minimap shows none for station copies yet.
 - [ ] [A1] The copies' pass in Armada I is read from its strings and its key reader only; the drawing routine is not traced, so STA64 draws Armada I copies as the Armada II family does without the team factor.
 - [x] [all] Review: two sight masks (#2484). The sim decides what a side sees by a point-in-range test per sensor, the client's fog grid decided by cells; the original decides both with one mask. Fixed by #2484's PR: the view carries the sensor pass's discs, the client's grid and point tests and the copies' spots follow the sim's rule, and the interim grid-rescan rule is gone.

@@ -187,8 +187,7 @@ impl CullParams {
 /// (`SetObjectCullingDistance`, back to the file's with `RestoreObjectCullingDistance`) and the
 /// cineractive far plane (`SetClippingDistance`). Presentation state of the client, read from the
 /// events the scripts raise; nothing of it is in the simulation, a snapshot or a replay. It is
-/// cleared when a mission starts, ends or restarts in place; a save does not hold it, so a
-/// mission loaded from a save has the file's distance until its script sets one again.
+/// cleared when a mission starts, ends or restarts in place; a save holds it in the client's record.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
 pub struct ScriptView {
     pub cull: Option<f32>,

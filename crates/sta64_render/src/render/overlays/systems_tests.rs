@@ -96,10 +96,13 @@ fn the_strength_and_the_colours_per_game() {
 
 #[test]
 fn a_sheet_colour_that_is_missing_or_black_is_the_fixed_one() {
-    let style = SystemIconStyle::from_cfg([None, Some(Rect::new(1.0, 2.0, 11.0, 12.0)), None, None, None], Some(Color::BLACK), Some(Color::srgb(0.25, 0.5, 0.75)));
+    let style = SystemIconStyle::from_cfg(None, [None, Some(Rect::new(1.0, 2.0, 11.0, 12.0)), None, None, None], Some(Color::BLACK), Some(Color::srgb(0.25, 0.5, 0.75)));
     assert_eq!((style.critical, style.disabled), (RED, [0.25, 0.5, 0.75]));
     assert_eq!(style.rects[1], Rect::new(1.0, 2.0, 11.0, 12.0));
     assert_eq!(style.rects[0], SystemIconStyle::default().rects[0]);
+    assert_eq!(style.sprite, SPRITE);
+    assert_eq!(SystemIconStyle::from_cfg(Some(" t_icons "), [None; COUNT], None, None).sprite, "t_icons");
+    assert_eq!(SystemIconStyle::from_cfg(Some(""), [None; COUNT], None, None).sprite, SPRITE, "an empty name is none");
 }
 
 #[test]
@@ -205,7 +208,7 @@ pub(in super::super) fn authored_icons(name: &str, grey: impl Fn(usize) -> u8) -
 fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
     let (root, vfs) = authored_icons("art", |i| i as u8 * 40);
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins).init_resource::<SystemArt>().insert_resource(UiProfile::Armada2).insert_resource(Mounted(vfs)).add_systems(Update, load_art);
+    app.add_plugins(MinimalPlugins).init_resource::<SystemArt>().init_resource::<SystemIconStyle>().insert_resource(UiProfile::Armada2).insert_resource(Mounted(vfs)).add_systems(Update, load_art);
     for look in [UiProfile::Armada2, UiProfile::FleetOps] {
         app.insert_resource(look);
         app.update();
@@ -214,6 +217,13 @@ fn the_five_icons_load_from_a_numbered_table_one_entry_each() {
         assert_eq!(first, [0, 1, 2, 3, 4].map(|i| i * 40), "icon i takes entry i");
         assert!(art.faces.iter().flatten().all(|f| (f.w, f.h) == (8, 8)));
     }
+    // The sheet names another entry the table does not have, then the first one again.
+    app.world_mut().resource_mut::<SystemIconStyle>().sprite = "t_other".into();
+    app.update();
+    assert!(app.world().resource::<SystemArt>().faces.iter().all(Option::is_none), "the sheet's name counts");
+    *app.world_mut().resource_mut::<SystemIconStyle>() = SystemIconStyle::default();
+    app.update();
+    assert!(app.world().resource::<SystemArt>().faces.iter().all(Option::is_some));
     // Another look clears them.
     app.insert_resource(UiProfile::Armada1);
     app.update();
@@ -231,7 +241,7 @@ fn install_every_system_icon_has_its_table_entry() {
     };
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
     let table = gui_sprites::read_table(&vfs, "sprites/gui_global.spr");
-    let found = (0..COUNT).filter(|&i| icon_entry(&table, i).is_some()).count();
+    let found = (0..COUNT).filter(|&i| icon_entry(&table, SPRITE, i).is_some()).count();
     assert_eq!(found, COUNT, "an entry for every system");
 }
 
