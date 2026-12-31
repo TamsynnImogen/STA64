@@ -17,3 +17,15 @@ pub(super) fn special_classes_have_looks(profile: Profile) -> bool {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
     }
 }
+
+/// Whether `ignoreShield` keeps the energy-shield converter from raising its shield effect, and damage on shield
+/// inversion's ordnance makes the effect at its target the plain shield hit ([`super::ShieldBeam`]). Else the converter
+/// does not read the key and the damage plays no part.
+pub(super) fn roots_shield_beams(profile: Profile) -> bool {
+    match profile {
+        // These two games have no such effects ([`special_classes_have_looks`]).
+        Profile::Native | Profile::Sta1Classic => false,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // S
+        Profile::Fo4 => true, // S
+    }
+}
