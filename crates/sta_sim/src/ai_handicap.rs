@@ -34,8 +34,8 @@
 //! as in the original. A computer seat's level follows the AI it names ([`difficulty`]); a seat
 //! whose map start location fixes a level (a scripted mission's own computer teams, fixed easy
 //! and hard seats; [`sta_content::MapDef::start_levels`]) takes that level whoever runs it. Native
-//! takes no handicap, and neither it nor Armada I a unit cost modifier. The factors are resolved once at the start, saved with the match and hashed
-//! once any differs from one.
+//! takes no handicap, and neither it nor Armada I a unit cost modifier. The factors are resolved once at the start,
+//! saved with the match and hashed once any differs from one.
 
 use sta_content::{AiDifficulty, ContentDb, Profile};
 use sta_core::PlayerId;

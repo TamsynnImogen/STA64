@@ -632,9 +632,8 @@ fn a_save_keeps_the_cost_and_computer_sliders_and_a_header_that_disagrees_is_ref
 /// none and ignores the field.
 #[test]
 fn a_save_keeps_the_campaign_difficulty_and_a_header_that_disagrees_is_refused() {
-    use sta_content::Difficulty;
+    use sta_content::{Difficulty, Profile};
     let map = Arc::new(sta_content::MapDef::empty());
-    use sta_content::Profile;
     for (profile, mining, damage) in [(Profile::Fo4, true, true), (Profile::Sta1Classic, false, true), (Profile::Native, false, false)] {
         let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
         let setup = GameSetup {
