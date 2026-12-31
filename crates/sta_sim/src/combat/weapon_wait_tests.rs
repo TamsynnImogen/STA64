@@ -84,7 +84,7 @@ fn the_hooks_cannon_is_measured_against_the_wait_of_its_last_shot() {
 fn a_replacement_weapon_waits_its_shot_delay() {
     let (mut sim, ship, _) = cruiser(Profile::Fo4, "replaceweapon");
     let now = sim.clock;
-    sim.replacements.set_ready(ship, 0, now + 30);
+    sim.replacements.seed_wait(ship, 0, now + 30);
     assert_eq!(sim.weapon_waits(), vec![WeaponWait { unit: ship, mount: 0, left: 30, whole: 90 }]);
 }
 
