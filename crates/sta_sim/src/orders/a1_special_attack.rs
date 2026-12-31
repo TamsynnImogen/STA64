@@ -227,7 +227,9 @@ impl Sim {
     /// approach's test) and the special is not `beneficial`; stock Armada II also gives it to a
     /// computer player's craft whatever the special. The Fleet Operations hooks drop that
     /// computer-player case, so under them a beneficial special never turns the regular weapons
-    /// on the unit it helps. Without a row the craft picks its target as it would idle (an
+    /// on the unit it helps. Under Roots a craft that is still closing in has no row either
+    /// ([`closing_in_for_a_special_fires_at_the_own_pick`](crate::combat::rules::closing_in_for_a_special_fires_at_the_own_pick)).
+    /// Without a row the craft picks its target as it would idle (an
     /// enemy, or none). The engine keeps the last commanded special's `beneficial`
     /// and applies the same test to a later attack order's target ([`Sim::beneficial_picks`]).
     pub(crate) fn special_fire_targets(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
@@ -247,7 +249,11 @@ impl Sim {
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
         let computer_case = !db.profile().has_fo_hook();
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
+        let own_pick_on_the_way = crate::combat::rules::closing_in_for_a_special_fires_at_the_own_pick(db.profile());
         held.into_iter().filter_map(|(id, slot, target)| {
+            if own_pick_on_the_way && !self.a2_special_in_reach(db, id, slot, Target::Entity(target)) {
+                return None;
+            }
             let caster = self.units.get(id)?;
             let owner = caster.owner;
             let beneficial = self.a1_script_special(db, id, slot)?.base.beneficial == Some(true);

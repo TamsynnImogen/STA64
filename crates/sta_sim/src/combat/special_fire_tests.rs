@@ -162,13 +162,15 @@ fn a_stock_computer_players_craft_fires_at_its_special_target_fleet_ops_never() 
 }
 
 /// A special that is not beneficial makes its visible target the regular weapons' target, over a
-/// better-scoring enemy nearer by, for a player's and a computer player's craft alike.
+/// better-scoring enemy nearer by, for a player's and a computer player's craft alike. Under Roots a craft that still
+/// closes in on it fires at the better-scoring enemy instead.
 #[test]
 fn a_special_that_is_not_beneficial_turns_the_regular_weapons_on_its_target() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for computer in [false, true] {
-            let (fired, [_, enemy, _]) = regular_targets(profile, special(A2Effect::SensorJammer, false), computer, false, "enemy");
-            assert_eq!(fired, [enemy], "{profile:?}, computer {computer}");
+            let (fired, [_, enemy, bait]) = regular_targets(profile, special(A2Effect::SensorJammer, false), computer, false, "enemy");
+            let expected = if profile == Profile::Fo4 { bait } else { enemy };
+            assert_eq!(fired, [expected], "{profile:?}, computer {computer}");
         }
     }
 }
