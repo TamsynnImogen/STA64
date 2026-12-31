@@ -124,6 +124,21 @@ impl WeaponFx {
     pub fn end(&self) -> Vec3 {
         self.to
     }
+
+    /// Where the shot's ordnance is at game tick `now`, for its light (`special_lights`): the head of a shot in flight,
+    /// the start of a beam; a flare is none.
+    pub(super) fn light_place(&self, now: f64) -> Option<Vec3> {
+        match self.kind {
+            FxKind::Projectile => Some(self.start.lerp(self.to, ((now - self.fired as f64) as f32 / self.life).clamp(0.0, 1.0))),
+            FxKind::Beam => Some(self.from),
+            FxKind::Flash | FxKind::Impact => None,
+        }
+    }
+
+    /// Whether its shooter is one the client does not draw.
+    pub(super) fn hidden_shooter(&self) -> bool {
+        self.hidden_shooter
+    }
 }
 
 /// Opacity 0..1, applied to the material when there is one.

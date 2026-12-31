@@ -558,6 +558,12 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     let inside = sim.nebula_contents();
     assert!(inside.contains(caster) && inside.contains(near));
     assert!(!inside.contains(far));
+    // The view lists the creator at its cloud, for its light, until the cloud ends.
+    let rows = sim.view().appearance.nebula_creators.clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].weapon, rows[0].owner, rows[0].at), (sim.content().unwrap().key("raise_gas").unwrap(), PlayerId(0), sim.unit(caster).unwrap().pos));
+    while sim.clock < rows[0].ends { sim.step(&[]); }
+    assert!(sim.view().appearance.nebula_creators.is_empty(), "gone with its cloud");
 }
 
 #[test]
@@ -1755,6 +1761,50 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(has(friend, AuraKind::Weapons, kb) && has(friend, AuraKind::Sensors, kj), "{rows:?}");
     assert!(rows.iter().all(|r| r.unit != far && r.unit != enemy), "out of reach or not allied: {rows:?}");
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
+}
+
+/// The view names the object whose own speed boost runs, a station too, and the craft a psionic insanity holds, for as
+/// long as each runs; a computer override gets no row (the renderer's wave lights).
+#[test]
+fn the_view_names_boosted_objects_and_craft_held_by_an_insanity() {
+    use crate::view::{AuraKind, AuraRow};
+    use sta_content::stock_special::StockSpecial;
+    let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+    (boost.energy_cost, boost.toggle) = (Fixed::ZERO, true);
+    let held = |name: &str, effect| {
+        let mut w = special(name, A2Effect::Stock(effect), A2Target::Entity, false);
+        w.energy_cost = Fixed::ZERO;
+        w.a2_special.as_mut().unwrap().duration = 5;
+        w
+    };
+    let mut yard = UnitDef::new("yard", "shipyard");
+    let racer = ship("racer", &["boost", "mad", "take"]);
+    (yard.hardpoints, yard.hull, yard.crew, yard.special_energy_max) = (racer.hardpoints[..1].to_vec(), fixed(200), fixed(40), fixed(200));
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+        .unit(racer).unit(yard).unit(ship("target", &[]))
+        .weapon(boost).weapon(held("mad", StockSpecial::Insanity)).weapon(held("take", StockSpecial::ComputerOverride))
+        .build().unwrap();
+    let (kb, km) = (db.key("boost").unwrap(), db.key("mad").unwrap());
+    let mut sim = setup(db);
+    let racer = spawn(&mut sim, "racer", 0, 0);
+    let yard = spawn(&mut sim, "yard", 0, 900);
+    let (mad, taken) = (spawn(&mut sim, "target", 1, 50), spawn(&mut sim, "target", 1, -50));
+    assert!(sim.view().aura_rows.is_empty(), "nothing cast: no rows");
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    let rows = sim.view().aura_rows.clone();
+    assert!(rows.contains(&AuraRow { unit: racer, kind: AuraKind::Speed, weapon: kb }), "{rows:?}");
+    assert!(rows.contains(&AuraRow { unit: yard, kind: AuraKind::Speed, weapon: kb }), "a station too: {rows:?}");
+    sim.step(&[cast(0, racer, 1, Target::Entity(mad))]);
+    sim.step(&[cast(0, racer, 2, Target::Entity(taken))]);
+    let rows = sim.view().aura_rows.clone();
+    assert_eq!(sim.view().unit(taken).unwrap().owner, PlayerId(0), "the override took its target");
+    assert!(rows.contains(&AuraRow { unit: mad, kind: AuraKind::Insanity, weapon: km }), "{rows:?}");
+    assert!(rows.iter().all(|r| r.unit != taken), "a computer override lights nothing: {rows:?}");
+    assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted");
+    // The boost switched off, the takeover run out.
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(sim.view().aura_rows.is_empty(), "{:?}", sim.view().aura_rows);
 }
 
 /// Of two scramblers over a craft the one switched on first counts, whichever is stronger.

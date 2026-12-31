@@ -190,8 +190,9 @@ pub struct WorldView {
     /// Craft a yard is taking apart, from the moment the yard starts, ascending id. Derived; no state of its own.
     #[serde(default)]
     pub recycled_at_yard: Vec<EntityId>,
-    /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, ascending by craft then kind: the wave
-    /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
+    /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, objects whose own speed boost runs and
+    /// craft a psionic insanity holds, ascending by unit then kind: the wave lights the renderer draws on their hulls.
+    /// Derived from the special-weapon effects; presentation only.
     #[serde(default)]
     pub aura_rows: Vec<AuraRow>,
     /// The effects that show an icon in a Fleet Operations single-unit display's effect bar, in effect order: ascending
@@ -783,17 +784,21 @@ pub struct EffectBarRow {
     pub ticks_left: Option<Tick>,
 }
 
-/// Which aura reaches a craft, for its wave light ([`WorldView::aura_rows`]).
+/// Which aura or effect a craft carries, for its wave light ([`WorldView::aura_rows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AuraKind {
     /// A weapon enhancer (`affectorType` 1).
     Weapons,
     /// A sensor scrambler (`affectorType` 2).
     Sensors,
+    /// Its own speed boost (a station's too).
+    Speed,
+    /// A psionic insanity that holds it.
+    Insanity,
 }
 
-/// One craft an aura reaches: the craft, the aura's kind and the weapon that casts it (the first one, when several
-/// of a kind reach the craft).
+/// One craft an aura reaches or an effect holds: the craft, the kind and the weapon that casts it (the first one, when
+/// several of a kind reach the craft).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuraRow {
     pub unit: EntityId,

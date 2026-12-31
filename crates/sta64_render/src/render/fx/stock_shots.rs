@@ -88,7 +88,7 @@
 //! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
 //!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
 //!   from the executable, static, in every game). [`collect_lights`] hands them to the Stock hulls' point lights
-//!   (`render/stock/nebula_light.rs`, which has the falloff rule). A shot the Stock look does not draw has no light.
+//!   (`render/stock/nebula_light.rs`, which has the falloff rule). `special_lights.rs` lights the ordnance not drawn here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -457,6 +457,23 @@ impl StockShot {
         Some((at, light))
     }
 
+    /// The light this ribbon leaves at its hardpoint when it has stood its time and its special runs on
+    /// ([`SpecialLook::light_stays`]).
+    fn light_that_stays(&self, db: &sta_content::ContentDb) -> Option<super::special_lights::RestingLight> {
+        let (light, slot) = (self.light.clone()?, self.sustained_slot?);
+        let def = db.weapon(self.weapon)?;
+        special_look(db.profile(), drawing_class(def)).filter(|look| look.light_stays)?;
+        Some(super::special_lights::RestingLight {
+            light,
+            shooter: self.shooter,
+            hidden_shooter: self.hidden_shooter,
+            at: self.origin,
+            mount: Some(super::special_lights::Mount { node: self.node, native: self.native_mount }),
+            slot: Some(slot),
+            ends: None,
+        })
+    }
+
     /// A shot's direction of flight, from its muzzle to the target's last place (projectiles).
     pub(super) fn flight_dir(&self) -> Vec3 {
         (self.to - self.muzzle).normalize_or(Vec3::Z)
@@ -671,6 +688,9 @@ pub(super) fn update_shots(
             s.unbound_fallback = true;
         }
         if age >= s.life && s.bound.is_none() && !(s.flown && !s.unbound_fallback) {
+            if let Some(light) = ctx.content.as_ref().and_then(|c| s.light_that_stays(&c.0)) {
+                cmds.spawn(light);
+            }
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -1067,8 +1087,8 @@ pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibil
     }
 }
 
-/// The entities [`clear`] drops: shots and flares.
-type OfTheMatch = Or<(With<StockShot>, With<Flare>)>;
+/// The entities [`clear`] drops: shots, flares and the lights ordnance leaves.
+type OfTheMatch = Or<(With<StockShot>, With<Flare>, With<super::special_lights::RestingLight>)>;
 
 /// Leaving the match drops every shot (its model with it) and flare: none of them outlives its match.
 fn clear(mut cmds: Commands, q: Query<Entity, OfTheMatch>) {
@@ -1474,6 +1494,7 @@ impl Plugin for StockShotsPlugin {
         );
         app.init_resource::<crate::render::stock::nebula_light::PointLights>();
         app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
+        super::special_lights::register(app);
         app.add_systems(Update, pose_models.after(update_shots).in_set(GameSet::Interpolate));
         app.add_systems(OnExit(crate::app::AppState::InGame), clear);
         app.add_systems(

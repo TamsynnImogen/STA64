@@ -7,4 +7,3 @@
 
 ## Follow-ups
 
-- [ ] Stock Armada II: ordnance lights show only above the middle detail level (off in a fresh profile); FO games start at the top. STA64 always lights shots: gate them by the existing `graphics_detail` setting, with a per-game default.

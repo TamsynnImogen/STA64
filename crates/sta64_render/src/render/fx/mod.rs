@@ -18,6 +18,7 @@ pub mod repair_sparks;
 pub mod scaled_ordnance;
 pub mod shield;
 mod shield_sectors;
+pub mod special_lights;
 pub mod specials;
 pub mod stock_explosions;
 pub mod stock_special_waves;
