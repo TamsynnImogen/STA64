@@ -400,6 +400,10 @@ joiner                         host
   its wait. The other peers see the box without buttons. A host that does not
   answer cannot be dropped, because the host leaving ends the game: the others
   are told that they can only leave.
+  The host's game offers the button only for a seat its own next turn waits
+  for. The other peers do not check a drop: the host is the authority here as
+  it is for the state (section 9, trust model), it can have the relay close
+  any seat at any time, and by leaving it ends the game for everyone.
 - **Drop, without a race.** A peer may already have run turns the host has
   not, because the stalled seat's record reached it first. So before dropping
   a seat the host has the relay close that seat's connection (if still open).
@@ -426,6 +430,12 @@ joiner                         host
   `SCRIPT`, for example an `Edit` that eliminates a player (open question 9).
 - **Leaving.** `Leave(Quit | ToShell)` then close: treated as a drop decided
   at once, with the host's default outcome (AI takeover, open question 5).
+  *As built (#2590):* a game that leaves a running match through the menu
+  sends `Leave(Quit)` to everyone and then closes its connection. Every peer
+  reads that the player left; the host drops the seat when its departure marker
+  is read, with no rejoin grace. The word alone does nothing (a seat that says
+  it and stays connected plays on). A game that is closed or crashes says
+  nothing and is held for the grace like a lost connection.
 - **The host leaving** ends the game for everyone in v1: the computer players
   and the mission die with it, and there is no host migration. Every peer
   writes its replay.
@@ -596,11 +606,15 @@ joiner                         host
   section 7 says (N4.4). The host, even when its state is the odd one out,
   wins (N3): the others request.
   *In the client (#2590)* a match that stays stopped ends by itself with the
-  reason and the report's path: for a peer that is not diverged, once the
-  authority has not said `Resynced` for `repair_wait` (60 s); for a host that
-  is the authority, once no repair has been under way for the same time
-  (nobody asked, the limit was reached or an ack did not match), which ends
-  the match for the others as any host leaving does.
+  reason and the report's path. A host that is the authority ends it once no
+  repair has been under way for `repair_wait` (60 s: nobody asked, the limit
+  was reached or an ack did not match); the others then read the same reason,
+  not only that the host left. A peer that is not diverged is told after
+  `repair_wait` that the repair takes long, and plays on when the authority
+  says `Resynced`, however late: one transfer may take `send_deadline` (150 s)
+  and its ack `ack_wait` (30 s). It ends the match itself only when the
+  authority has shown no sign for that long after the cue, counted again from
+  every seat reported repaired: that is a host whose game does not answer.
   A peer stopped by another's `Desync` notice for a tick it has not reached
   yet (a host up to the turn delay behind the guests) still runs the turns up
   to that tick, sending no record, and stops there: it then has its own digest
