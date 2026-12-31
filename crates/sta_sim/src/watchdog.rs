@@ -762,9 +762,8 @@ impl Sim {
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 old => {
-                    let look = old.filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look);
                     // A goal that moves a little every tick, as a formation slot does, is the same order still.
-                    let reported = old.is_some_and(|r| r.reported && same_goal(r.target, target));
+                    let (look, reported) = old.filter(|r| same_goal(r.target, target)).map_or((Look::default(), false), |r| (r.look, r.reported));
                     let fresh = Row { target, best: UNSET, since: tick, reported, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
