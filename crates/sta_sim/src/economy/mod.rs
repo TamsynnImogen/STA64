@@ -1372,7 +1372,7 @@ impl Economy {
                             corridor.as_ref().map_or_else(|| berth.waiting_point(back), |frame| frame.behind(back).entry)
                         };
                         let target = db.unit(def).filter(|_| corridor.is_some())
-                            .map_or(target, |craft| crate::regions::entry_beside(world.fields, target, craft));
+                            .map_or(target, |craft| crate::regions::entry_beside(crate::avoid::fields(world.solids), target, craft));
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
                         // Circle the moon until the destination is on the outer side
@@ -1447,7 +1447,7 @@ impl Economy {
                             && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station)
                             && let Some(ship) = units.get_mut(id)
                             && (!ship.mobile() || !frame.depart(ship)
-                                && !crate::regions::hold_up(world.fields, ship.pos, db.unit(def).map_or(Fixed::ZERO, crate::avoid::body)))
+                                && !crate::regions::hold_up(crate::avoid::fields(world.solids), ship.pos, db.unit(def).map_or(Fixed::ZERO, crate::avoid::body)))
                         {
                             break;
                         }

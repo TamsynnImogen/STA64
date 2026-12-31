@@ -669,7 +669,11 @@ fn a_field_at_a_repair_yard_keeps_no_ship_there() {
                     ],
                 });
             }
-            "fx_cruiser" => u.radius = n(30),
+            "fx_cruiser" => {
+                u.radius = n(30);
+                // Only the yard mends it.
+                u.stats.health_rate = None;
+            }
             _ => {}
         });
         for (at_the_exit, reach) in [(false, 100), (true, 100)] {
@@ -685,9 +689,12 @@ fn a_field_at_a_repair_yard_keeps_no_ship_there() {
             let command = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Rally { builders: vec![w.yard], at: Target::Point(rally) }) };
             assert!(!rejected(&w.sim.step(&[command]).events), "{what}");
             assert!(!rejected(&w.order(vec![w.ship], Some(w.yard))), "{what}");
-            for _ in 0..120 * TICK_HZ {
+            let mut docked = false;
+            for _ in 0..180 * TICK_HZ {
                 w.sim.step(&[]);
+                docked |= w.sim.repairs().dock_motions().iter().any(|m| m.0 == w.ship && m.2 == super::dock::DockMotion::Docked);
             }
+            assert!(docked, "{what}: never at the berth, at {:?}", w.sim.unit(w.ship).unwrap().pos.to_f32());
             assert!(!w.sim.repairs().guided(w.ship) && w.sim.repairs().yard_of(w.ship).is_none(), "{what}: still at the yard");
             let at = w.sim.unit(w.ship).unwrap();
             assert_eq!(at.hull[0], at.hull[1], "{what}");

@@ -143,6 +143,11 @@ pub(crate) struct Obstacle {
     circle: (Vec3, Fixed),
 }
 
+/// The asteroid fields and map barriers among `solids`.
+pub(crate) fn fields(solids: &[Obstacle]) -> impl Iterator<Item = &Solid> {
+    solids.iter().filter(|o| o.source.is_none()).map(|o| &o.solid)
+}
+
 /// A sphere's own circle, a box's bounding one.
 fn bounding_circle(solid: &Solid) -> (Vec3, Fixed) {
     match *solid {

@@ -1271,26 +1271,37 @@ fn a_new_hull_whose_way_out_is_shut_by_a_field_is_let_go() {
         }
         b = b.unit(unit);
     }
-    let mut sim = game_with_content(Arc::new(b.build().unwrap()));
-    let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
-    sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
-    sim.regions = vec![sta_content::Region {
-        kind: sta_content::RegionKind::AsteroidField,
-        shape: sta_content::RegionShape::Sphere { centre: v(400, 0), radius: Fixed::from_int(200) },
-        odf: String::new(),
-    }];
-    fund(&mut sim, 5000);
-    let ship = sim.units.next_id();
-    assert!(build(&mut sim, yard, "fx_frigate", None));
-    for _ in 0..10 {
-        if sim.units.contains(ship) { break; }
-        sim.step(&[]);
+    let db = Arc::new(b.build().unwrap());
+    let edge = Fixed::from_int(500);
+    // A round field, and a straight barrier along the edge of the map.
+    for shape in [
+        sta_content::RegionShape::Sphere { centre: v(400, 0), radius: Fixed::from_int(200) },
+        sta_content::RegionShape::Box { min: v(200, -2000), max: v(500, 2000) },
+    ] {
+        let what = format!("{shape:?}");
+        let map = sta_content::MapDef {
+            bounds: (Vec3 { y: Fixed::from_int(-500), ..v(-2000, -2000) }, Vec3 { x: edge, y: Fixed::from_int(500), z: Fixed::from_int(2000) }),
+            regions: vec![sta_content::Region { kind: sta_content::RegionKind::AsteroidField, odf: String::new(), shape }],
+            ..sta_content::MapDef::empty()
+        };
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(&db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+        let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
+        sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+        fund(&mut sim, 5000);
+        let ship = sim.units.next_id();
+        assert!(build(&mut sim, yard, "fx_frigate", None));
+        for _ in 0..10 {
+            if sim.units.contains(ship) { break; }
+            sim.step(&[]);
+        }
+        assert!(sim.repairs.guided(ship), "{what}");
+        sim.step(&[cmd(P0, 99, CommandKind::Order(Order::Move { units: vec![ship], to: v(-900, 600), queue: false, mode: None }))]);
+        for _ in 0..1800 { sim.step(&[]); }
+        assert!(!sim.repairs.guided(ship), "{what}");
+        let at = sim.units.get(ship).unwrap().pos;
+        assert!(at.x < Fixed::from_int(-600), "{what}: still at {:?}", at.to_f32());
     }
-    assert!(sim.repairs.guided(ship));
-    sim.step(&[cmd(P0, 99, CommandKind::Order(Order::Move { units: vec![ship], to: v(-900, 600), queue: false, mode: None }))]);
-    for _ in 0..1800 { sim.step(&[]); }
-    assert!(!sim.repairs.guided(ship));
-    assert!(sim.units.get(ship).unwrap().pos.x < Fixed::from_int(-600), "still at {:?}", sim.units.get(ship).unwrap().pos.to_f32());
 }
 
 /// A stock Armada II yard (invented: collision radius 90, shield outline 120 by 300 along its

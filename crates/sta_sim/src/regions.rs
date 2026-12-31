@@ -61,14 +61,14 @@ pub fn solids_where(regions: &[Region], keep: impl Fn(usize) -> bool) -> Vec<Sol
 /// Whether one of `fields` pushes a craft of body radius `body` at `at` back. A craft on a guided way out of a yard or
 /// off a freight berth is put along its line every tick; held up here it would stand for good, so its guide ends and it
 /// steers for itself (STA64's own).
-pub(crate) fn hold_up(fields: &[Solid], at: Vec3, body: Fixed) -> bool {
-    fields.iter().any(|field| push_from_solid(at, body, field) != (Fixed::ZERO, Fixed::ZERO))
+pub(crate) fn hold_up<'a>(mut fields: impl Iterator<Item = &'a Solid>, at: Vec3, body: Fixed) -> bool {
+    fields.any(|field| push_from_solid(at, body, field) != (Fixed::ZERO, Fixed::ZERO))
 }
 
 /// Where a guided way in starts for a craft of `def`: `entry`, or beside the field that covers it, where the craft can
 /// get to (STA64's own).
-pub(crate) fn entry_beside(fields: &[Solid], entry: Vec3, def: &sta_content::UnitDef) -> Vec3 {
-    fields.iter().fold(entry, |at, field| {
+pub(crate) fn entry_beside<'a>(fields: impl Iterator<Item = &'a Solid>, entry: Vec3, def: &sta_content::UnitDef) -> Vec3 {
+    fields.fold(entry, |at, field| {
         let (dx, dz) = push_from_solid(at, crate::avoid::goal_room(def), field);
         Vec3 { x: at.x + dx, z: at.z + dz, ..at }
     })

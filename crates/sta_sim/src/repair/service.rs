@@ -47,6 +47,7 @@ use crate::Sim;
 use crate::avoid::{has_reached_station, surface_gap};
 use crate::combat::casualty::A1_HEALTH_ZERO;
 use crate::combat::damage::a1_health;
+use crate::spatial::Solid;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -676,7 +677,8 @@ impl Sim {
         let (dock_reach, wait_reach) = reaches(&db);
         self.step_beams(&db);
         let queues = self.repairs.queues.clone();
-        self.step_repair_departures(&db);
+        let fields = self.still_fields();
+        self.step_repair_departures(&db, &fields);
         for (yard, ships) in queues {
             if self.specials.update_skipped(db.profile(), yard, self.clock) {
                 continue;
@@ -713,10 +715,10 @@ impl Sim {
                 {
                     waiting = waiting + (craft.class_radius() * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
-                        self.step_repair_approach(&db, ship, yard, frame, motion);
+                        self.step_repair_approach(&db, ship, yard, frame, motion, &fields);
                         head = false;
                     } else {
-                        self.set_target(ship, Some(self.repair_entry(frame.entry, craft)));
+                        self.set_target(ship, Some(self.repair_entry(frame.entry, craft, &fields)));
                     }
                     continue;
                 }
@@ -739,8 +741,8 @@ impl Sim {
         }
     }
 
-    fn repair_entry(&self, point: crate::Vec3, craft: &sta_content::UnitDef) -> crate::Vec3 {
-        let mut point = crate::regions::entry_beside(&self.still_fields(), point, craft);
+    fn repair_entry(&self, point: crate::Vec3, craft: &sta_content::UnitDef, fields: &[Solid]) -> crate::Vec3 {
+        let mut point = crate::regions::entry_beside(fields.iter(), point, craft);
         if let Some((low, high)) = self.bounds {
             point.x = point.x.clamp(low.x, high.x);
             point.z = point.z.clamp(low.z, high.z);
@@ -748,13 +750,13 @@ impl Sim {
         point
     }
 
-    fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+    fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>, fields: &[Solid]) {
         // A paused ship does not follow the approach; the yard goes on working on a docked one.
         if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
             return;
         }
         let Some(craft) = self.units.get(ship).and_then(|u| db.unit(u.def)) else { return };
-        let entry = self.repair_entry(frame.entry, craft);
+        let entry = self.repair_entry(frame.entry, craft, fields);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
             Some(DockMotion::Docked) => {
@@ -787,7 +789,7 @@ impl Sim {
         }
     }
 
-    fn step_repair_departures(&mut self, db: &ContentDb) {
+    fn step_repair_departures(&mut self, db: &ContentDb, fields: &[Solid]) {
         let leaving: Vec<_> = self.repairs.motions.iter().filter_map(|&(ship, yard, motion)| {
             match motion {
                 DockMotion::Leaving => Some((ship, yard, None)),
@@ -795,12 +797,8 @@ impl Sim {
                 _ => None,
             }
         }).collect();
-        if leaving.is_empty() {
-            return;
-        }
-        let fields = self.still_fields();
         let held_up = |sim: &Sim, ship: EntityId| sim.units.get(ship)
-            .is_some_and(|u| crate::regions::hold_up(&fields, u.pos, sim.body_radius(u.def)));
+            .is_some_and(|u| crate::regions::hold_up(fields.iter(), u.pos, sim.body_radius(u.def)));
         for (ship, yard, launch) in leaving {
             if self.specials.update_skipped(db.profile(), ship, self.clock) {
                 continue;
