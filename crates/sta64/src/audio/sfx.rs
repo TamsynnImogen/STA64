@@ -580,7 +580,7 @@ fn run_sfx(
     }
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     // The ring waits with the game: through a pause, and shorter in a faster game.
-    let tick = f64::from(view.tick);
+    let tick = view.tick as f64;
     st.rings.extend(rings.into_iter().map(|(delay, name, at)| (tick + f64::from(delay) * f64::from(sta_core::TICK_HZ), name, at)));
     let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut st.rings).into_iter().partition(|r| r.0 <= tick);
     st.rings = waiting;
