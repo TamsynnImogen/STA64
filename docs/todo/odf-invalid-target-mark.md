@@ -6,7 +6,8 @@
 
 ## Follow-ups
 
-- [ ] Stock Armada II: the target of a commanded special is marked as soon as the cast was tried, whether it took or not (read from the executable, static). STA64 marks only a cast that took.
+- [x] Stock Armada II: the target of a commanded special is marked as soon as the cast was tried, whether it took or not (read from the executable, static). STA64 marks only a cast that took. (done: branch `fix/weapon-targets`; an order spent on a weapon that is not ready and a switch-off mark too, in every Armada II profile, whose engines share the routine)
+- [ ] Fleet Operations hooks: a held special in reach whose `validTargets` leaves its target out is tried again on every update in the original and so marks the target each time (derived from the same routine); STA64 keeps the order and marks nothing.
 - [ ] Every new order that names a craft or station clears the ordering side's mark on it in the original; STA64 clears it for attack and special orders only (not transport, guard, repair or decommission orders).
 - [ ] The same per-side mask also carries the transporter's boarding target and the Fleet Operations hooks' class key `invalidAsTarget` (a mark for every side on every update); neither uses the mask in STA64 yet.
 - [ ] An attack an idle craft took up by its own pick is kept as an attack row; if its target is marked for its side afterwards, the craft holds fire at it, where the engine's idle craft picks again every update and fires at another enemy. (An idle craft answering an attacker, own or an ally's, gives itself an attack order on it as the engine does, so holding fire at it while it is marked matches.)

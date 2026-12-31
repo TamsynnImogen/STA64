@@ -12,7 +12,7 @@
 //!   it hits. It does not mark (and drops its target) when the target is phase cloaked, or when
 //!   the target is hidden in a nebula and its owner is not; nor when its owner is gone or dying
 //!   ([`Sim::mark_from_ordnance`]). A commanded special of such ordnance marks its target for the
-//!   caster's team as it is cast ([`Sim::mark_on_commanded_special`]).
+//!   caster's team as its cast is tried, whether it takes or not ([`Sim::mark_on_commanded_special`]).
 //! - **Lifetime.** The marks the readers see in one update are those made in the update before
 //!   (the engine clears the mask between its command processing and its ordnance update):
 //!   [`Sim::begin_invalid_marks`] opens the update's ordnance phase, [`Sim::finish_invalid_marks`]
@@ -286,7 +286,7 @@ impl Sim {
         }
     }
 
-    /// A commanded special of `w` cast by `caster` at `target`: an ordnance with
+    /// A commanded special of `w` that `caster` tried to cast at `target`: an ordnance with
     /// `forceInvalidateTarget` marks the target for the caster's team at once (seen by the
     /// readers of this update; the clear of the ordnance phase applies to it).
     pub(crate) fn mark_on_commanded_special(&mut self, db: &ContentDb, w: &WeaponDef, caster: EntityId, target: EntityId) {
