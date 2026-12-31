@@ -359,8 +359,13 @@ fn a_marked_laser_does_not_wait_after_a_shot() {
 fn an_unmarked_laser_has_its_switch_and_does_not_wait_after_a_shot() {
     use sta_content::Profile;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
-        let fixture = pd_db(false, false);
-        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        let (fixture, game) = (pd_db(false, false), profile.features());
+        // The game's point defence switches alone: its other rules would spread the fixture's volley.
+        let mut features = fixture.features().clone();
+        features.point_defense_cycles = game.point_defense_cycles;
+        features.pd_energy = game.pd_energy;
+        features.pd_debt_timer = game.pd_debt_timer;
+        let mut builder = ContentDb::builder().profile(profile).features(features);
         for unit in fixture.units() {
             builder = builder.unit(unit.clone());
         }

@@ -1561,9 +1561,9 @@ mod tests {
             [
                 "point_defense_cycles",
                 "turrets",
-                "pd_energy",
                 "extra_resources",
                 "multi_yard_builds",
+                "pd_energy",
                 "weapon_shot_timing",
                 "start_fire_hold",
                 "crew_loss_on_hit",
