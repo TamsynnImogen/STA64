@@ -2,7 +2,7 @@
 //! dispatch also covers the stock campaign variants and inherited definitions.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
+use sta_content::{A1SpecialDef, A1SpecialKind as Kind, A2Target, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
@@ -223,6 +223,16 @@ enum Pick<'a> {
     Launcher(&'a WeaponDef, u32),
 }
 
+/// What an order aims a special of `kind` at; `None` for one that is not aimed.
+pub(crate) fn aim(kind: Kind) -> Option<A2Target> {
+    match kind {
+        Kind::Gemini | Kind::EngineeringTeam => Some(A2Target::Entity),
+        Kind::Stasis => Some(A2Target::Point),
+        Kind::Mines | Kind::ChainPulsar | Kind::EngineOverload | Kind::Reflector | Kind::DetectCloak
+        | Kind::ShieldDisruptor | Kind::PointDefense => None,
+    }
+}
+
 pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
     match (kind, relation, craft) {
         (Kind::Gemini, Relation::Ally, true) => w.base.targets.allied_craft.unwrap_or(true),
@@ -400,7 +410,7 @@ pub fn a1_special_target_ok(
         return false;
     };
     match (data.kind, target) {
-        (Kind::Stasis, Target::Point(at)) => in_range(u.pos, at, w.range),
+        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u, w.range) || in_range(u.pos, at, w.range),
         (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
             view.unit(id).is_some_and(|t| {
                 let relation = if u.owner == t.owner {
@@ -418,7 +428,7 @@ pub fn a1_special_target_ok(
                             && !d.invalid_as_target
                             && target_allowed(w, data.kind, kind == EntityKind::Craft, relation)
                     })
-                    && in_range(u.pos, t.pos, w.range)
+                    && (super::a2::closes_in(db, u, w.range) || super::a2::view_in_reach(db, u, t, w.range))
                     && (data.kind != Kind::Gemini
                         || view.a1_specials.copies.binary_search(&id).is_err())
             })
@@ -639,7 +649,7 @@ impl State {
         self.edit_hold(id, |h| h.stasis = h.stasis.max(until));
     }
 
-    fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
+    pub(super) fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
         self.ready
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1))
             .is_ok_and(|i| self.ready[i].2 > now)
@@ -846,7 +856,7 @@ impl Sim {
     }
 
     /// Whether `weapon` may fire now, its research aside.
-    fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+    pub(super) fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
         let dip = Diplomacy::new(&self.players, &self.relations);
         let trigger = if super::rules::special_gate(db.profile()).one_trigger {
@@ -861,6 +871,14 @@ impl Sim {
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
             && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+    }
+
+    /// Whether the unit-aimed special `w` of `u` takes `t`, its reach and its `validTargets` aside.
+    pub(super) fn a1_target_ok(&self, db: &ContentDb, w: &WeaponDef, data: A1SpecialDef, u: &Entity, t: &Entity) -> bool {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        eligible(t, db)
+            && target_allowed(w, data.kind, t.kind == EntityKind::Craft, dip.view(u.owner, t.owner))
+            && (data.kind != Kind::Gemini || !self.specials.is_gemini(t.id))
     }
 
     pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
@@ -973,6 +991,7 @@ impl Sim {
                 .a1
                 .cooldown(id, slot, self.clock.saturating_add(w.refire));
         }
+        self.hold_regular_weapons(db, &caster, def, w);
         self.events.push(SimEvent::Fired {
             shooter: id,
             weapon: w.key,
@@ -1044,18 +1063,10 @@ impl Sim {
                 }
             }
             (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
-                let dip = Diplomacy::new(&self.players, &self.relations);
                 if !self.units.get(id).is_some_and(|t| {
-                    eligible(t, db)
+                    self.a1_target_ok(db, w, data, u, t)
                         && crate::combat::hit_roll::valid_target(db, w, t)
-                        && target_allowed(
-                            w,
-                            data.kind,
-                            t.kind == EntityKind::Craft,
-                            dip.view(u.owner, t.owner),
-                        )
-                        && in_range(u.pos, t.pos, w.range)
-                        && (data.kind != Kind::Gemini || !self.specials.is_gemini(id))
+                        && super::a2::special_in_reach(db, u, t, w.range)
                 }) {
                     return None;
                 }

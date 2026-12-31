@@ -238,6 +238,17 @@ impl Sim {
         !super::rules::special_gate(db.profile()).one_trigger || self.specials.cloak_state(id).is_none() || weapon.base.cloak_enable == Some(true)
     }
 
+    /// Whether the special `w` an order names may fire now, its research aside.
+    fn ordered_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, rule: Ordered, slot: u8) -> bool {
+        match rule {
+            Ordered::Own(_) => {
+                let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1));
+                self.a2_weapon_ready(db, caster, def, w, cooldown, Diplomacy::new(&self.players, &self.relations))
+            }
+            Ordered::Shared(data, _) => self.a1_weapon_ready(db, caster, def, w, data, slot),
+        }
+    }
+
     /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a
     /// player's or a mission script's special ordered at a unit or a point beyond its reach is kept, and the craft
     /// closes in to fire it. True when the order may be held ([`Sim::a2_special_hold_valid`]),
@@ -248,10 +259,9 @@ impl Sim {
         }
         let (Some(caster), dip) = (self.units.get(id), Diplomacy::new(&self.players, &self.relations)) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
-        let cooldown = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1));
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         (!self.a2_order_asks_research(db, player) || self.a2_researched(db, caster, w, dip))
-            && self.a2_weapon_ready(db, caster, def, w, cooldown, dip)
+            && self.ordered_ready(db, caster, def, w, rule, slot)
             && self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) > 0
             && !self.a2_special_in_reach(db, id, slot, target)
     }
@@ -310,11 +320,15 @@ impl Sim {
     pub(crate) fn a2_special_unready(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
         let Some(caster) = self.units.get(id) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let recharging = match rule {
+            Ordered::Own(_) => self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
+                .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock),
+            Ordered::Shared(..) => self.specials.a1.cooling(id, slot, self.clock),
+        };
         // The trigger's own refusals (weapons off or held, a cloak that does not let it fire) keep the order.
         self.trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
-            && (self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
-            .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+            && (recharging
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
             || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
     }
@@ -339,9 +353,9 @@ impl Sim {
             && (u.kind == EntityKind::Craft && u.mobile()
                 || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         if w.range <= Fixed::ZERO
-            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_))
+            || rule.own().is_some_and(|rule| matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)))
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
                 && !self.a2_toggle_refire(db, id, slot, target)
         {
@@ -349,16 +363,18 @@ impl Sim {
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
         let target = match target {
-            Target::Entity(t) if terrain_artillery(w, rule) => {
+            Target::Entity(t) if rule.own().is_some_and(|rule| terrain_artillery(w, rule)) => {
                 let Some(t) = self.units.get(t).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                     && (t.owner == caster.owner || !t.flags.contains(UnitFlags::CLOAKED))) else { return false };
                 Target::Point(t.pos)
             }
             target => target,
         };
-        match (rule.target, target) {
-            (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
-                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, None) && !self.assimilation_refused(rule, t.id)),
+        match (rule.target(), target) {
+            (A2Target::Entity, Target::Entity(t)) => self.units.get(t).is_some_and(|t| match rule {
+                Ordered::Own(rule) => target_ok(db, w, rule, caster, t, dip, None, None) && !self.assimilation_refused(rule, t.id),
+                Ordered::Shared(data, _) => self.a1_target_ok(db, w, data, caster, t),
+            }),
             (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
             _ => false,
         }
