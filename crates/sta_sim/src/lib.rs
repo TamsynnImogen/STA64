@@ -1240,6 +1240,7 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_placed_storms(&db);
             self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);

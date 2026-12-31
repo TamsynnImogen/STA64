@@ -65,3 +65,16 @@ pub(super) fn back_only_when_whole(profile: Profile) -> bool {
         Profile::Native => false,
     }
 }
+
+/// Whether a nebula that a script or a replacement built during the match acts on the craft inside it, as one the map
+/// placed does.
+pub(super) fn a_built_nebula_acts(profile: Profile) -> bool {
+    match profile {
+        // S: a nebula takes its cells when it is built, whoever builds it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic => false,
+        // ours, as Armada II.
+        Profile::Native => true,
+    }
+}

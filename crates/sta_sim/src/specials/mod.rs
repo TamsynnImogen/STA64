@@ -76,6 +76,7 @@ pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_en
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
 pub(crate) use a2::Wave;
+pub(crate) use a2::placed_storm_life;
 
 /// The special abilities the sim knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

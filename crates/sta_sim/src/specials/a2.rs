@@ -28,6 +28,9 @@ pub use stock::affector_pulse_period;
 pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
 #[path = "field_time.rs"]
 mod field_time;
+#[path = "storms.rs"]
+mod storms;
+pub(crate) use storms::placed_storm_life;
 #[path = "fleet_ops4.rs"]
 mod fleet_ops4;
 

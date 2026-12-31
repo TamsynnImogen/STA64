@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] `IonStorm.state` reads Open and `timeLeft` the class's `lifeTimer` for a storm or ball no special weapon made (placed on the map or by a script): STA64 runs no life for those storms (such a ball now expires by its class timer, odf/roots-lifetime-loss), and a `timeLeft` write on one is counted.
+- [ ] `IonStorm.state` reads Open and `timeLeft` the class's `lifeTimer` for a storm or ball no special weapon made (placed on the map or by a script), though both now run their life (`specials/storms.rs`, `start_effects.rs`); a `timeLeft` write on one is counted. Reading them needs only the pending expiry; a write also needs the tick the storm appeared, which is not saved.
 
 ## Rules followed
 
@@ -18,5 +18,4 @@
 - [ ] A held orbital station stops orbiting, and `numberOfHoldingBeams` writes feed that rule.
 - [ ] The wormhole name overlay shows `Wormhole.name`.
 - [ ] `Planet.oldRace` keeps the last holder's race and changes with the population (needs per-race population).
-- [ ] A new ion storm closes the storms it overlaps.
 - [ ] `Nebula.allowConstruction` blocks or allows building in a nebula a special weapon made.

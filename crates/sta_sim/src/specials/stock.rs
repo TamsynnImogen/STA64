@@ -309,6 +309,11 @@ impl Specials {
             && crate::specials::a1::researched_in_world(db, units, dip, e, device)
     }
 
+    /// Whether a field weapon made the object `id` and times its life.
+    pub(crate) fn made_by_field_weapon(&self, id: EntityId) -> bool {
+        self.a2.effects.iter().any(|e| e.target == id && matches!(e.status, super::Status::Stock(Status::Field { .. })))
+    }
+
     pub(crate) fn generated_nebulae<'a>(
         &'a self,
         db: &'a ContentDb,
@@ -1221,7 +1226,7 @@ impl Sim {
         true
     }
 
-    fn stock_area_damage(
+    pub(super) fn stock_area_damage(
         &mut self,
         shot: Shot,
         radius: Fixed,

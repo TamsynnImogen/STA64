@@ -258,3 +258,28 @@ pub(crate) fn a_computers_full_cloak_skips_the_recloak_wait(profile: Profile) ->
         Profile::Native => false,
     }
 }
+
+/// An ion storm that no weapon made (a map's, a script's, a replacement's) grows, harms, shrinks and goes as a
+/// weapon's does, instead of standing unchanged and harmless.
+pub(crate) fn every_storm_runs_its_life(profile: Profile) -> bool {
+    match profile {
+        // The storm runs its life itself: read from the executable, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not read.
+        Profile::Sta1Classic => false,
+        // Ours: as Armada II.
+        Profile::Native => true,
+    }
+}
+
+/// A new ion storm makes every other one whose centre it covers shrink at once.
+pub(crate) fn a_new_storm_closes_others(profile: Profile) -> bool {
+    match profile {
+        // Read from the executable, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not read.
+        Profile::Sta1Classic => false,
+        // Ours: as Armada II.
+        Profile::Native => true,
+    }
+}

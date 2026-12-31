@@ -39,7 +39,7 @@ fn seconds(steps: Tick) -> Fixed {
 }
 
 /// The kind and start of a storm's or ball's field effect.
-fn field(db: &ContentDb, e: &Effect) -> Option<(FieldKind, Tick)> {
+pub(super) fn field(db: &ContentDb, e: &Effect) -> Option<(FieldKind, Tick)> {
     let super::Status::Stock(Status::Field { started }) = e.status else { return None };
     match db.weapon(e.weapon)?.a2_special?.effect {
         A2Effect::Stock(StockSpecial::Field { kind: kind @ (FieldKind::IonStorm | FieldKind::Ultritium), .. }) => Some((kind, started)),

@@ -251,14 +251,14 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
 
     let storms = |_: &Ctx, _: EntityId, l: &str| l == "ionstorm_obj";
     getter(f, "state", storms, |_, _, c, id, _| {
-        // A storm no special weapon made has no phase in STA64: it stands as it is, open.
+        // The phase of a storm no special weapon made is not handed to scripts: it reads open.
         Ok(Value::Integer(c.view.mission_objects.field(id).map_or(2, |r| i64::from(r.state))))
     });
     let fields = |_: &Ctx, _: EntityId, l: &str| l == "ionstorm_obj" || l == "u_ball_obj";
     getter(f, "timeLeft", fields, |_, _, c, id, _| {
         let view = match c.view.mission_objects.field(id) {
             Some(r) => num(r.time_left),
-            // One no special weapon made stays: its data's life, as it would start.
+            // One no special weapon made: its data's life, as it would start.
             None => c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.special_hazard).map_or(0.0, |h| h.lifetime as f64 / f64::from(sta_core::TICK_HZ)),
         };
         Ok(Value::Number(held(c, id, "IonStorm.timeLeft").unwrap_or(view)))
@@ -266,7 +266,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     setter(f, "timeLeft", |c, id| matches!(label_of(c, id).as_deref(), Some("ionstorm_obj" | "u_ball_obj")), |c, id, v| {
         let t = number("IonStorm.timeLeft", v)?;
         match c.view.mission_objects.field(id) {
-            None => c.unsupported("timeLeft = x on a storm or ball no special weapon made (STA64 keeps no life for it)"),
+            None => c.unsupported("timeLeft = x on a storm or ball no special weapon made (STA64 does not change its life)"),
             Some(r) if r.state == 1 => c.unsupported("IonStorm.timeLeft = x on a shrinking storm (the engine no longer reads it)"),
             Some(_) => {
                 // Read back as the sim keeps it: none left below zero.

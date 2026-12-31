@@ -16,7 +16,9 @@
 //! ascending content-key order. A nebula a mission moved keeps acting at its map
 //! position; one it removed takes its effect away at its drawn position, which can
 //! leave a kind acting where nothing is drawn (`regions::state`): a kind covers a
-//! craft where the signed count of its covering nebulae is not zero.
+//! craft where the signed count of its covering nebulae is not zero. A nebula a script
+//! built acts like one of the map ([`rules::a_built_nebula_acts`]). **Interim:** its effect
+//! follows it when a script moves it, and routes do not reckon with it.
 //!
 //! **Effects, per tick, scaled by the tick's length.** Live craft and
 //! stations:
@@ -383,7 +385,22 @@ pub(crate) struct Holds {
 
 impl Sim {
     fn nebula_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
-        region_fields(db, &self.regions, &self.region_states).chain(self.generated_fields(db))
+        region_fields(db, &self.regions, &self.region_states).chain(self.unit_fields(db))
+    }
+
+    /// The nebulae that are units: a special weapon's and those a script or a replacement made.
+    fn unit_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
+        self.generated_fields(db).chain(self.standing_fields(db))
+    }
+
+    /// The nebula units no special weapon made ([`rules::a_built_nebula_acts`]), at their class's `effectRadius`.
+    fn standing_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
+        let acts = rules::a_built_nebula_acts(db.profile());
+        self.units.iter().filter(move |u| acts && u.kind == EntityKind::Prop).filter_map(move |u| {
+            effects(db, u.def)?;
+            let radius = db.unit(u.def)?.special_hazard?.radius;
+            (!self.specials.made_by_field_weapon(u.id)).then_some(Field { key: u.def, centre: u.pos, radius, sign: 1 })
+        })
     }
 
     /// The nebulae special weapons have raised this tick.
@@ -434,7 +451,7 @@ impl Sim {
 
     fn contents_of(&self, db: &ContentDb, memo: &FieldMemo) -> Inside {
         let index = &memo.index;
-        let generated: Vec<Field> = self.generated_fields(db).collect();
+        let generated: Vec<Field> = self.unit_fields(db).collect();
         if index.fields.is_empty() && generated.is_empty() {
             return Inside::default();
         }
