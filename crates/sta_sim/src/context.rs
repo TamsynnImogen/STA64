@@ -109,6 +109,30 @@ pub fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet: Enti
     })
 }
 
+/// What a colony ship that could go lacks to start on any planet, for whoever plans its orders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColonyShipLacks {
+    /// Its special energy is not full yet: it fills by itself.
+    Energy,
+    /// Its crew is at or under the red mark, where colonising leaves it: only a yard or a station brings it back.
+    Crew,
+}
+
+/// What keeps the colony ship `id` from taking an order to any planet ([`may_colonize`] asks the same of a beam
+/// ship); `None` for one that may start, for a pod ship and for a unit that is no colony ship.
+pub fn colony_ship_lacks(db: &ContentDb, view: &WorldView, id: EntityId) -> Option<ColonyShipLacks> {
+    let u = view.unit(id)?;
+    let d = db.unit(u.def).filter(|d| crate::colony::can_cleanse(db, d))?;
+    let race = unit_race(view, id).unwrap_or(&d.race);
+    if !crate::colony::beam_ship_ready(db, race, u.crew, None) {
+        Some(ColonyShipLacks::Crew)
+    } else if !crate::colony::beam_ship_ready(db, race, u.crew, u.energy) {
+        Some(ColonyShipLacks::Energy)
+    } else {
+        None
+    }
+}
+
 /// The race a captured or scripted unit changed to.
 fn unit_race(view: &WorldView, id: EntityId) -> Option<&str> {
     let races = &view.attrs.races;
