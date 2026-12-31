@@ -321,8 +321,8 @@ Some rules of the original readers matter when you build a model by hand:
   it, and an animation track or a texture animation goes to the last one in the
   file. Give every node its own name.
 - A node cannot carry a size: when one of its three axes is more than a
-  hundredth off length 1, all three are set to length 1. Scale the vertices, or
-  use a size track.
+  hundredth off length 1, all three are drawn at length 1. Scale the vertices,
+  or use a size track.
 - A track on a node under `hardpoints` is dropped, so an attachment point never
   moves.
 - Armada I cuts every texture coordinate to the range 0 to 1 when it reads a

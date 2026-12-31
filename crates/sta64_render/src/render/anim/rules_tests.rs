@@ -47,5 +47,5 @@ fn idle_tracks_loop_only_in_the_native_profile_and_on_asteroid_fields() {
     let rests = |class: &str| Profile::ALL.into_iter().filter(|&p| rules::idle_tracks_rest(p, class)).collect::<Vec<_>>();
     assert_eq!(rests("sensor"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     assert_eq!(rests("planet_obj"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
-    assert_eq!(rests("AsteroidField"), []);
+    assert!(rests("AsteroidField").is_empty());
 }

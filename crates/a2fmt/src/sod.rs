@@ -584,7 +584,7 @@ fn parse(data: &[u8]) -> Result<Sod, Error> {
         let node_type = r.u16()?;
         let name = r.string()?;
         let parent_name = r.string()?;
-        let transform = unit_axes(Matrix34 { m: r.f32s::<12>()? });
+        let transform = Matrix34 { m: r.f32s::<12>()? };
         let kind = match node_type {
             1 => NodeKind::Mesh(read_mesh(&mut r, v, nodes.len())?),
             2 => {
@@ -699,8 +699,9 @@ fn parse(data: &[u8]) -> Result<Sod, Error> {
 
 /// A node's transform as the engine keeps it: when any of the three axes is more than a hundredth off length one,
 /// each axis is set to length one, so a node cannot carry a size (every game: read from the executables, static). An
-/// axis of no length stays as it is; the engine divides by it.
-fn unit_axes(mut t: Matrix34) -> Matrix34 {
+/// axis of no length stays as it is; the engine divides by it. [`Sod::parse`] keeps the file's numbers; whoever
+/// draws the model asks here.
+pub fn unit_axes(mut t: Matrix34) -> Matrix34 {
     let length = |a: &[f32]| libm::sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     if !t.m[..9].chunks(3).any(|a| libm::fabsf(length(a) - 1.0) > 0.01) {
         return t;
@@ -926,7 +927,7 @@ mod tests {
         d
     }
 
-    /// A node whose axes carry a size is read without it; one within a hundredth of length one is kept to the bit.
+    /// A node whose axes carry a size is drawn without it; one within a hundredth of length one is kept to the bit.
     #[test]
     fn node_axes_are_set_to_length_one() {
         let sized = unit_axes(Matrix34 { m: [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0] });

@@ -10,7 +10,7 @@ Evidence grade: read from the executable, static (Armada I and Armada II; the Fl
 | `animation` with a value other than 0 to 3 | all | Off | Loops | The engine leaves the model as it was made, which is looping |
 | Several nodes with one name: which is a child's parent | all | The first of the name in the file | The last one read before the child (a later one only when there is none before) | The reader finds the newest node of the name |
 | Several nodes with one name: which takes an animation track or a texture animation | all | Every node of the name | The last in the file | As above |
-| A node whose axes are not of length one | all | Kept the size | All three axes are set to length one when one is more than a hundredth off | The reader does so, in Armada I as well |
+| A node whose axes are not of length one | all | Drawn with the size | Drawn with all three axes set to length one when one is more than a hundredth off; the attachment points the rules read keep the file's numbers | The reader does so, in Armada I as well |
 | Animation tracks on nodes under `hardpoints` | all | Played | Dropped | The reader deletes them |
 | Bytes after the last record of a model file | all | The file was refused | Ignored | The reader never looks at them |
 | Texture-animation reference with another type number than the usual one | all | Skipped | Used | The type is read and never tested |

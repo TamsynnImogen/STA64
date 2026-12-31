@@ -426,7 +426,13 @@ fn spawn_impl(
             continue;
         }
         let parent = node.parent.and_then(|p| entities[p]).unwrap_or(visual_parent);
-        let mut base = to_bevy(&node.transform);
+        // A node of a SOD file cannot carry a size: the engine sets its axes to length one when it reads the file
+        // (every game: read from the executables, static). Only the drawing follows this; the attachment points the
+        // rules take from a model keep the file's numbers.
+        let mut base = match model.format {
+            sta_assets::model::SourceFormat::Sod => to_bevy(&sta_assets::a2fmt::sod::unit_axes(node.transform)),
+            _ => to_bevy(&node.transform),
+        };
         base.translation *= ctx.scale;
         let node_visibility = if start_hidden.contains(&i) { Visibility::Hidden } else { Visibility::default() };
         let mut e = ctx.commands.spawn((Name::new(node.name.clone()), base, node_visibility, ChildOf(parent),
@@ -1244,6 +1250,8 @@ mod tests {
             channels: vec![track("mount"), track("hp01"), track("arm")],
             flipbooks: vec![], warnings: vec![], pbr: None,
         };
+        let mut model = model;
+        model.nodes[2].transform = Matrix34 { m: [2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0] };
         let vfs = sta_vfs::Vfs::default();
         let sprites = SpriteTable::default();
         let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
@@ -1266,6 +1274,63 @@ mod tests {
         let mut q = world.query::<(&Name, &NodeAnim)>();
         let moving: Vec<&str> = q.iter(&world).map(|(name, _)| name.as_str()).collect();
         assert_eq!(moving, ["Arm"], "of two nodes with one name the last in the file takes the track");
+        // A node of a SOD file is drawn without the size its axes carry.
+        let mut q = world.query::<(&Name, &Transform)>();
+        let sized = q.iter(&world).find(|(name, _)| name.as_str() == "mount").expect("the node is spawned").1;
+        assert!((sized.scale - Vec3::ONE).length() < 1e-5, "{:?}", sized.scale);
+        assert_eq!(sized.translation, to_bevy(&Matrix34 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0] }).translation);
+    }
+
+    /// Armada I cuts the texture coordinates of a model to the picture; the other games leave them.
+    #[test]
+    fn armada_one_cuts_texture_coordinates_to_the_picture() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use bevy::mesh::VertexAttributeValues;
+
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default"])).expect("the written SOD parses");
+        let mut model = Model::from_sod(&sod);
+        for node in &mut model.nodes {
+            if let NodeKind::Mesh(mesh) = &mut node.kind {
+                mesh.uvs = vec![[-0.5, 0.25], [1.5, 2.0], [0.75, -3.0]];
+            }
+        }
+        let built = |profile: sta_content::Profile| {
+            let vfs = sta_vfs::Vfs::default();
+            let sprites = SpriteTable::default();
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let mut parts = PartCache::default();
+            parts.set_game(profile);
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: false, parts: Some(&mut parts), model_key: "cut".into(), unlit: false,
+                    scale: 1.0, diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+            }
+            queue.apply(&mut world);
+            let mut q = world.query::<&Mesh3d>();
+            let mut all: Vec<[f32; 2]> = Vec::new();
+            for mesh in q.iter(&world) {
+                let Some(VertexAttributeValues::Float32x2(uvs)) = meshes.get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_UV_0)) else { panic!("a built mesh has coordinates") };
+                all.extend(uvs.iter().copied());
+            }
+            assert!(!all.is_empty(), "the model has a mesh");
+            all
+        };
+        let within = |uv: &[f32; 2]| uv.iter().all(|c| (0.0..=1.0).contains(c));
+        assert!(built(sta_content::Profile::Sta1Classic).iter().all(within), "Armada I keeps every coordinate in the picture");
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4, sta_content::Profile::Native] {
+            assert!(!built(profile).iter().all(within), "{profile:?} leaves the coordinates as the file has them");
+        }
     }
 
     /// The texture's alpha cuts a hull part only under an alpha-tested texture material. A
