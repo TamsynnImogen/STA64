@@ -1645,6 +1645,23 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     assert!(ai.rig_jobs.is_empty());
 }
 
+/// A builder on a long way keeps its job; one that stands without having begun is free after a while.
+#[test]
+fn a_builder_on_its_way_keeps_its_job() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let (rig, mut view) = (EntityId(7), (*Sim::from_setup(&s).view()).clone());
+    ai.deploy_station(0, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), Vec3::ZERO);
+    let own = BTreeSet::from([rig]);
+    view.tick = 3 * RIG_TIMEOUT;
+    view.attrs.under_way = vec![rig];
+    ai.forget_rig_jobs(&view, &own);
+    assert!(ai.rig_jobs.contains_key(&rig), "still under way");
+    view.attrs.under_way.clear();
+    ai.forget_rig_jobs(&view, &own);
+    assert!(ai.rig_jobs.is_empty(), "it stands, and nothing came of the order");
+}
+
 /// A site that solids standing still shut in takes the points round it out of the search; another player's does not.
 #[test]
 fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
