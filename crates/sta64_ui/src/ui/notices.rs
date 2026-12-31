@@ -1280,7 +1280,6 @@ mod tests {
 
     #[test]
     fn a_unit_that_changes_hands_shows_as_lost_or_captured() {
-        use sta_sim::WorldSource;
         /// Units 1 (the player's) and 3 change hands at tick 3, and unit 5 (the player's) goes to nobody.
         struct Swapped(ScriptedSource);
         impl sta_sim::WorldSource for Swapped {
