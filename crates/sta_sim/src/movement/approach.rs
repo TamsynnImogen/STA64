@@ -23,7 +23,10 @@
 //!   the approach is capped at `combatSpeed`: at once under
 //!   `attack_combat_speed` (stock), only once in weapon range otherwise (the
 //!   Roots engine, which closes at `impulseSpeed`). Read from the executable,
-//!   measured.
+//!   measured. Stock Armada II with an ordered attack pattern: at `combatSpeed` and without warp
+//!   from any distance (measured; `movement::rules`). Roots closes in as without a pattern (measured).
+//!   The original steers at the pattern's own point meanwhile, STA64 at the usual goal, so that
+//!   detours and the stuck-order watch work as in any attack.
 //! - **Warp.** From the warp distance out, a craft whose `warpSpeed` exceeds
 //!   its `impulseSpeed` goes to warp once it faces the goal (cosine above 0.99)
 //!   at more than 0.9 of impulse speed. The combat-speed cap ends it (stock:
@@ -56,6 +59,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
+use super::rules;
 use crate::command::AttackMode;
 use crate::avoid::object_centre;
 use crate::kinematics::Plan;
@@ -1064,6 +1068,12 @@ impl Sim {
             let phase = self.approach_warp.phase(id);
             let shape = self.warp_shape_on(u);
             let mut warp = self.approach_warp.contains(id);
+            // The cap also keeps the craft out of warp. A craft with no combat speed would stand.
+            let slow_pattern = missile.is_none() && goal.is_some() && combat > Fixed::ZERO && self.attack_mode(id).is_some()
+                && rules::an_ordered_pattern_closes_in_at_combat_speed(db.profile());
+            if slow_pattern {
+                plan.cap = Some(combat);
+            }
             if let Some(g) = goal {
                 let (to_goal, aligned) = warp_leg(u, g);
                 if missile.is_none() && !far && t.speed < combat && (f.attack_combat_speed || d < w) {
@@ -1084,7 +1094,7 @@ impl Sim {
                 warp = false;
             }
             plan.warp = warp;
-            plan.wants_warp = goal.is_some() && (far || missile_warp) && vw > vi;
+            plan.wants_warp = goal.is_some() && (far || missile_warp) && vw > vi && !slow_pattern;
             let limit = plan.cap.unwrap_or(vi);
             if shape {
                 self.approach_warp.decide(id, warp);
