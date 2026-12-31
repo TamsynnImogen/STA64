@@ -15,6 +15,6 @@ Evidence grade: read from the executables and the Fleet Operations hooks, static
 | Special button of a replacement weapon | FleetOps4, Fo4 | No costs. | A cost line; `required` amounts above zero stand in for the cost. | The hooks' tooltip. |
 | `specialEnergyDisplayMode = 2` without the string or the rate | Fo3, FleetOps4, Fo4 | A percentage. | The key as written; without a rate `INFs`. | The hook looks the text up and divides by the rate. |
 | Interface text without its closing quote | all but Native | Shown with the stray quote. | Counts as absent. | The engines read text between two quotes. |
-| Subtitles of mission scripts | Sta2Classic, Fo3, FleetOps4, Fo4 | STA64's own size. | The game's default text font. | The engine draws them so. |
+| Chat lines, subtitles of mission scripts | Sta2Classic, Fo3, FleetOps4, Fo4 | STA64's own size. | The game's default text font. | The engine draws them so. |
 | Wrapped centred titles | Sta2Classic, Fo3, FleetOps4, Fo4 | The block was centred, its lines were not. | Each line is centred. | As the original. |
 | Loading tip | Fo3, FleetOps4, Fo4 | A fixed size. | The game's default text font for the window's width. | The hooks draw it so. |

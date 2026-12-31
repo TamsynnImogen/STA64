@@ -684,7 +684,7 @@ fn draw_chat(
             None => l.text.clone(),
         };
         let c = if l.from.is_some() { theme.accent2 } else { colour(&theme, l.severity) };
-        commands.entity(root).with_child(text(&theme, s, theme.small_size, c));
+        commands.entity(root).with_child((StockRoleMark::new(StockRole::Default), text(&theme, s, theme.small_size, c)));
     }
 }
 
@@ -1211,6 +1211,9 @@ mod tests {
         app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "hello".into() });
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
+        // Chat is the default role of the stock font rule (read from the executable, static).
+        let shown: Vec<_> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
+        assert_eq!(shown, [("Ada: hello".to_owned(), Some(StockRole::Default))]);
         for l in &mut app.world_mut().resource_mut::<ChatLog>().lines {
             l.age = CHAT_SECS;
         }

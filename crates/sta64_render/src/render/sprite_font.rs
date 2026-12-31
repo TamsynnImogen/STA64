@@ -1527,10 +1527,11 @@ fn resolve_text(
         } else {
             None
         };
-        let font = if scalable.is_some() || style.scalable {
-            None
-        } else if let Some((f, ..)) = stock {
+        // The engine's own rule comes before the look's scalable text.
+        let font = if let Some((f, ..)) = stock {
             Some(f)
+        } else if scalable.is_some() || style.scalable {
+            None
         } else if let Some((f, _)) = crisp {
             Some(f)
         } else {
@@ -3314,6 +3315,21 @@ mod tests {
         // Outside the stock style: nearest, and none of the rule's scale.
         let p = glyphs(&app, plain);
         assert!(!p.is_empty() && p.iter().all(|(i, _)| nears.contains(i)), "plain text samples nearest");
+    }
+
+    /// A look that sets its text in a scalable font still draws the engine's own texts by the rule.
+    #[test]
+    fn the_rule_comes_before_scalable_text() {
+        use crate::shared::settings::HudFit::Centred;
+        let mut images = Assets::<Image>::default();
+        let sq = Vec2::new(1600.0, 1200.0);
+        let mut app = resolve_app(authored_family(&mut images), canvas(sq, sq, Centred));
+        let style = |stock| SpriteTextStyle { stock, ..SpriteTextStyle::default().with_scalable(true) };
+        let ruled = app.world_mut().spawn(sprite_text_styled("ab", 18.0, Color::WHITE, style(Some(StockRole::Default)))).id();
+        let plain = app.world_mut().spawn(sprite_text_styled("ab", 18.0, Color::WHITE, style(None))).id();
+        app.update();
+        let glyphs = |e: Entity| app.world().get::<Children>(e).unwrap().iter().filter(|k| app.world().get::<ImageNode>(*k).is_some()).count();
+        assert_eq!((glyphs(ruled), glyphs(plain)), (2, 0));
     }
 
     /// Stock text no HUD holds takes the rule at the window's own width.
