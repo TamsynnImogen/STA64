@@ -505,7 +505,7 @@ reason = "a hull takes its changed look a frame later, once"
 
 [[harmless]]
 a = 'render::cull::load'
-b = 'render::shared_team_colour::update'
+b = 'render::shared_team_colour::update|render::fx::.*'
 data = ["render::cull::CullParams"]
 reason = "the view distance is loaded once per mount"
 

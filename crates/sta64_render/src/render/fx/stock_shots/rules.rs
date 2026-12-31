@@ -29,3 +29,22 @@ pub(super) fn roots_shield_beams(profile: Profile) -> bool {
         Profile::Fo4 => true, // S
     }
 }
+
+/// What decides whether the player may see a shot in flight, where a fog of war hides anything at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShotSight {
+    /// Asked every frame: its living shooter, else its living target, is in sight; failing both, only a shot within the
+    /// object culling distance whose own place is in sight. A target in a nebula that hides its contents does not count
+    /// for a shooter outside one.
+    Parties,
+    /// The shooter was in sight when it fired, or the shot's own place is now.
+    ShooterAtFire,
+}
+
+pub(super) fn shot_sight(profile: Profile) -> ShotSight {
+    match profile {
+        Profile::Native => ShotSight::ShooterAtFire, // ours
+        Profile::Sta1Classic => ShotSight::ShooterAtFire, // ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ShotSight::Parties, // S
+    }
+}

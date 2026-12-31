@@ -381,8 +381,8 @@ pub struct StockShot {
     shield_end: Vec3,
     /// The target was already gone from the view when the shot was fired (the shot killed it).
     pinned: bool,
-    /// The shooter is one the client does not draw (#1145): the shot is drawn only while it is over ground in sight
-    /// (a beam: where it starts; a pulse or torpedo: where it is now). Interim: the original's rule is not established.
+    /// The shooter was one the client did not draw at the fire (#1145), for the games that ask then
+    /// ([`StockShots::shot_in_sight`]).
     hidden_shooter: bool,
     /// The muzzle flare this shot raises on its first frame (a beam of a class with one).
     muzzle_flare: Option<FlareSpec>,
@@ -926,16 +926,15 @@ pub(super) fn update_shots(
                 }
             };
         }
-        // #1145: a shot of a shooter the client does not draw is drawn only while it is over ground in sight.
-        if s.hidden_shooter {
-            let head = match s.geom {
-                Geom::Billboard { c } | Geom::Model { c, .. } => c,
-                Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
-                _ => s.muzzle,
-            };
-            if !ctx.ground_in_sight(head) {
-                s.geom = Geom::None;
-            }
+        // #1145: what the player may not see is not drawn. The shot's own place is where a beam starts and where a
+        // pulse or torpedo is now.
+        let head = match s.geom {
+            Geom::Billboard { c } | Geom::Model { c, .. } => c,
+            Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
+            _ => s.muzzle,
+        };
+        if !ctx.shot_in_sight(&link, s.shooter, &s.target, s.hidden_shooter, head) {
+            s.geom = Geom::None;
         }
     }
     // Where each beam's hull hit struck: its end on the hull (the hull-hit spark is drawn there, `stock_hull_hits`).
