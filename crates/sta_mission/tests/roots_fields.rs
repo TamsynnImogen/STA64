@@ -89,8 +89,14 @@ fn unknown_fields_are_stored_on_the_handle_and_never_raise() {
     "#).unwrap();
     assert!(s.rt.errors().is_empty(), "{:?}", s.rt.errors());
     assert!(s.rt.eval::<bool>("return R[1] == 'gate' and R[2] == 0 and R[3] == 0.5 and R[4] == 42 and R[5] == true and R[6] == V0 and R[7] == 'me'").unwrap());
-    // Another handle of the same unit does not see it (the stub stands in for nil).
-    assert!(s.rt.eval::<bool>("return OTHER ~= 'gate'").unwrap());
+    // Another handle of the same unit does not see it, and a name nobody wrote reads nil.
+    assert!(s.rt.eval::<bool>("return OTHER == nil").unwrap());
+    let unset: (bool, bool, bool) = s
+        .rt
+        .eval("return SHIP.neverWritten == nil, Player(1).neverWritten == nil, Timer('u', 1).neverWritten == nil")
+        .unwrap();
+    assert_eq!(unset, (true, true, true));
+    assert!(s.rt.unsupported().iter().any(|(n, _)| n == "stub field entity.neverWritten"), "still counted: {:?}", s.rt.unsupported());
     assert!(edits(&mut s.rt).is_empty());
     // On a ship the nebula spin weights are handle fields too, not counted (#2028 H1).
     let unsupported = s.rt.unsupported();

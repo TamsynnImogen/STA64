@@ -101,6 +101,11 @@ const PRODUCER_LABELS: &[&str] =
 /// The Fleet Operations hook's yard class label, a shipyard to the engine (read from the hook, static).
 const FO_YARD: &str = "buildyard";
 
+/// The engine's background planet, a kind of background object, and the placeholder of a station
+/// being built, by class label, lower case (read from the executable, static).
+const BACKGROUND_PLANET: &str = "planet_obj";
+const CONSTRUCTION_OBJECT: &str = "constplaceholder";
+
 /// The labels of the engine's area effect classes (the loader tests their type bits).
 const AREA_EFFECT_LABELS: &[&str] = &["wormhole_obj", "nebula_obj", "blackhole_obj", "ionstorm_obj", "areaeffect_obj"];
 
@@ -124,8 +129,8 @@ pub(crate) fn type_number(v: &Value) -> Option<i64> {
 
 /// Whether a unit of class label `class` is of loader type `t`, by the engine's class tree
 /// (`isType` tests the engine's type bits and class names; read from the loader's source and the
-/// executable, static). Every unit is an `Entity` and a `GameObject`; STA64 has no shots,
-/// explosions or construction placeholders as units, so those types are never true.
+/// executable, static). Every unit is an `Entity` and a `GameObject`; STA64 has no shots or
+/// explosions as units, so those types are never true.
 pub(crate) fn is_type(class: &str, t: i64) -> bool {
     let class = class.to_ascii_lowercase();
     let c = class.as_str();
@@ -151,17 +156,19 @@ pub(crate) fn is_type(class: &str, t: i64) -> bool {
         18 => one(&["shipyard", "starbase", FO_YARD]),
         19 => c == "starbase",
         20 => c == "constructionrig",
-        21 => one(&["asteroidfield", "background_obj", "scrap", "u_ball_obj", "latinum"]) || one(AREA_EFFECT_LABELS),
+        21 => one(&["asteroidfield", "background_obj", BACKGROUND_PLANET, "scrap", "u_ball_obj", "latinum"]) || one(AREA_EFFECT_LABELS),
         22 => c == "asteroidfield",
         23 => c == "scrap",
         24 => c == "latinum",
-        25 => c == "background_obj",
+        25 => one(&["background_obj", BACKGROUND_PLANET]),
+        26 => c == BACKGROUND_PLANET,
         27 => c == "u_ball_obj",
         28 => one(AREA_EFFECT_LABELS),
         29 => c == "ionstorm_obj",
         30 => c == "wormhole_obj",
         31 => c == "nebula_obj",
         32 => c == "blackhole_obj",
+        33 => c == CONSTRUCTION_OBJECT,
         _ => false,
     }
 }
@@ -241,7 +248,7 @@ impl UserData for Entity {
         // suffix, else ""; a wormhole answers its one name buffer: what a script wrote, else the
         // name its map file gives it, else "" (read from the loader source; the drawn name and
         // the wormhole's buffer from the executable, static). On other classes `name` is
-        // an unknown field: it reads what this handle stored, else the counted stub.
+        // an unknown field: it reads what this handle stored, else nil, counted.
         f.add_field_function_get("name", |lua, this| {
             let (kind, value) = {
                 let e = this.borrow::<Entity>()?;
@@ -620,6 +627,24 @@ impl UserData for Entity {
         });
         m.add_method("immediateCloak", |_, e, _: MultiValue| {
             spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::ImmediateCloak);
+            Ok(())
+        });
+        // `addWeapon(name)`: an extra weapon of the class `name` for as long as the craft lives (read from
+        // the loader source and the executable, static). A name that is no weapon is counted.
+        m.add_method("addWeapon", |_, e, name: Value| {
+            let Value::String(name) = name else {
+                return Err(mlua::Error::runtime("Entity:addWeapon requires a weapon name"));
+            };
+            let name = name.to_str()?.to_owned();
+            let mut c = e.ctx.borrow_mut();
+            let hook = c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook());
+            let weapon = c.content.as_ref().and_then(|db| db.key(odf_stem(&name)).filter(|&k| db.weapon(k).is_some()));
+            match weapon.filter(|_| hook) {
+                Some(weapon) => {
+                    spawn::queue_action(&mut c, e.key.clone(), EntityAction::AddWeapon(weapon));
+                }
+                None => c.unsupported(&format!("Entity:addWeapon: weapon '{name}' not found")),
+            }
             Ok(())
         });
         m.add_method("explode", |_, e, _: MultiValue| {

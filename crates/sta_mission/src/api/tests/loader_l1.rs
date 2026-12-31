@@ -128,6 +128,26 @@ fn handles_of_a_replaced_unit_follow_the_successor_on_fleet_operations_profiles(
 }
 
 #[test]
+fn the_handle_of_a_spawn_follows_its_units_successor_too() {
+    for (profile, follows) in [(Profile::Fo4, true), (Profile::Sta2Classic, false)] {
+        let script = "A = Entity.add('l_old', 0, Vector(0, 0, 900))";
+        let (mut rt, mut sim, ids) = world(profile, &[("l_new", "craft"), ("l_old", "craft")], script, |_| {});
+        let out = sim.step(&rt.take_commands());
+        rt.think(&out.view, &out.events, &mut Vec::new());
+        let old = EntityId(rt.eval::<u32>("return A.id").unwrap());
+        let new = ids[0];
+        assert!(old != new && old != ids[1], "{profile:?}: the script's own unit");
+        let mut view = (*out.view).clone();
+        view.units.retain(|u| u.id != old);
+        think(&mut rt, &view, out.view.tick + 1, &[SimEvent::Replaced { old, new, select: false }]);
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        let read: (u32, bool) = rt.eval("return A.id, A.valid").unwrap();
+        let named = if follows { new } else { old };
+        assert_eq!(read, (named.0, follows), "{profile:?}");
+    }
+}
+
+#[test]
 fn entity_hooks_read_as_a_table_by_id() {
     let g = game(
         r#"
@@ -171,6 +191,38 @@ fn a_craft_name_is_its_drawn_name_until_a_script_renames_it() {
         _ => None,
     }).collect();
     assert_eq!(edits.len(), 1, "only the craft rename is an edit: {edits:?}");
+}
+
+#[test]
+fn add_weapon_asks_the_simulation_for_the_named_weapon_class() {
+    for (profile, sent) in [(Profile::Fo4, 1), (Profile::Sta2Classic, 0)] {
+        let gun = sta_content::WeaponDef::new("l_gun", "phaser", sta_content::WeaponKind::Beam);
+        let db = Arc::new(ContentDb::builder().profile(profile).unit(UnitDef::new("l_ship", "craft")).weapon(gun).build().unwrap());
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Idle };
+        let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() };
+        let mut sim = Sim::from_setup(&setup);
+        let ship = sim.spawn_def(db.key("l_ship").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let key = db.key("l_gun").unwrap();
+        let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+        let mut rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg);
+        rt.eval::<()>("local e = EntityFinder():findOne('l_ship'); e:addWeapon('l_gun.odf'); e:addWeapon('l_ship')").unwrap();
+        let added: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+        assert_eq!(added, vec![CommandKind::Edit(Edit::AddWeapon(ship, key)); sent], "{profile:?}");
+        assert!(rt.eval::<()>("EntityFinder():findOne('l_ship'):addWeapon(5)").is_err());
+        assert_eq!(rt.unsupported().get("Entity:addWeapon: weapon 'l_ship' not found"), Some(&1), "{profile:?}: a unit is no weapon");
+    }
+}
+
+#[test]
+fn a_background_planet_and_a_construction_placeholder_have_their_types() {
+    let script = "function T(odf, t) return EntityFinder():find({ odf = odf })[1]:isType(t) end";
+    let (rt, _, _) = world(Profile::Fo4, &[("l_ball", "planet_obj"), ("l_site", "constPlaceholder"), ("l_dust", "background_obj")], script, |_| {});
+    let read: Vec<bool> = rt.eval(
+        "local T1 = Entity.Type; return { T('l_ball', T1.BackgroundPlanet), T('l_ball', T1.BackgroundObject), \
+         T('l_ball', T1.TerrainObject), T('l_site', T1.ConstructionObject), \
+         T('l_ball', T1.Planet), T('l_dust', T1.BackgroundPlanet), T('l_site', T1.TerrainObject), T('l_site', T1.Craft) }",
+    ).unwrap();
+    assert_eq!(read, [true, true, true, true, false, false, false, false]);
 }
 
 #[test]

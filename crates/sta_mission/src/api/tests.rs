@@ -540,7 +540,15 @@ fn cloaked_reads_true_while_engaging_cloaked_and_decloaking() {
 
 #[test]
 fn an_unbound_entity_method_is_reported_as_unsupported() {
-    let mut g = game("local hero = EntityFinder():findOne('hero'); hero:noSuchMethod(); hero:noSuchMethod()");
+    // Nil, as on the loader's objects: a call of it raises.
+    let mut g = game(
+        r#"
+        local hero = EntityFinder():findOne('hero')
+        CALLED = pcall(function() hero:noSuchMethod() end)
+        AGAIN = pcall(function() hero:noSuchMethod() end)
+        "#,
+    );
+    assert!(!g.global::<bool>("CALLED") && !g.global::<bool>("AGAIN"));
     assert!(g.rt.take_commands().is_empty());
     assert_eq!(g.rt.unsupported(), [("stub field entity.noSuchMethod".to_owned(), 2)]);
 }

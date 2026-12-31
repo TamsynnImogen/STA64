@@ -37,8 +37,16 @@ pub(crate) fn store(lua: &Lua, handle: &AnyUserData, key: Value, value: Value) -
     t.raw_set(key, value)
 }
 
+/// A member `key` that `owner` does not have and no script stored: nil, as on the loader's own
+/// objects (read from the loader source, static), so `if x.field` is false and a call of it raises.
+/// Counted like any unbound member ([`super::stub_member`]), so a gap still shows up.
+pub(crate) fn absent(lua: &Lua, owner: &str, key: Value) -> mlua::Result<Value> {
+    super::stub_member(lua, owner, key)?;
+    Ok(Value::Nil)
+}
+
 /// Unknown fields of `T`: a write is stored on the handle; a read returns what was stored, else
-/// the permissive stub of an unbound member of `owner` (counted, see [`super::stub_member`]).
+/// nil ([`absent`]).
 pub(crate) fn add<T: UserData, M: UserDataMethods<T>>(m: &mut M, owner: &'static str) {
     m.add_meta_function(MetaMethod::Index, move |lua, (handle, key): (AnyUserData, Value)| {
         match stored(&handle, &key)? {
@@ -49,7 +57,7 @@ pub(crate) fn add<T: UserData, M: UserDataMethods<T>>(m: &mut M, owner: &'static
             None if owner == "entity" && matches!(&key, Value::String(s) if matches!(&*s.as_bytes(), b"type" | b"dropping" | b"soundPlayed")) => {
                 Ok(Value::Nil)
             }
-            None => super::stub_member(lua, owner, key),
+            None => absent(lua, owner, key),
         }
     });
     m.add_meta_function(MetaMethod::NewIndex, |lua, (handle, key, value): (AnyUserData, Value, Value)| {

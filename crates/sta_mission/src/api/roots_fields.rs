@@ -115,11 +115,11 @@ pub(super) fn name(lua: &Lua, key: &str) -> mlua::Result<Value> {
     Ok(Value::String(lua.create_string(key)?))
 }
 
-/// The value of a field the class does not have: what the handle stores, else the counted stub.
+/// The value of a field the class does not have: what the handle stores, else nil, counted.
 pub(super) fn unknown(lua: &Lua, this: &AnyUserData, key: &'static str) -> mlua::Result<Value> {
     match handle_fields::stored(this, &name(lua, key)?)? {
         Some(v) => Ok(v),
-        None => super::stub_member(lua, "entity", name(lua, key)?),
+        None => handle_fields::absent(lua, "entity", name(lua, key)?),
     }
 }
 
