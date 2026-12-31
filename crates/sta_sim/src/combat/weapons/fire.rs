@@ -691,6 +691,9 @@ impl Weapons {
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
                 self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            } else {
+                // The special's shot missed: nothing lands, and the drawing is told as for any other shot.
+                events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             }
             return;
         }
@@ -707,8 +710,10 @@ impl Weapons {
         });
         // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
         if !w.area_launcher && misses(rng) {
-            // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+            // A miss fires and does no damage: no shot is flown and no `Hit` is sent. The drawing is told, so the shot
+            // flies past its target and not into it.
             events.extend(shot_nodes(None));
+            events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             return;
         }
         // `ShotDamage::UpgradedAtHit`: a craft's shot at a craft or station rolls its hit location

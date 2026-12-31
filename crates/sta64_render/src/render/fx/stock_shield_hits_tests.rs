@@ -1201,7 +1201,8 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
 
 /// Armada II family: a torpedo that meets raised shields draws its cap though its damage goes to the hull or it does
 /// none, whatever its `damageMode` (Fleet Operations hooks); with the shields down where it lands, or under
-/// `ignoreShield`, none. Every other class whose hit the shield absorbed nothing of still draws none.
+/// `ignoreShield`, none. So do the family's pulses and bolts. A class that is none of these still draws none when the
+/// shield absorbed nothing of its hit.
 #[test]
 fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
@@ -1243,6 +1244,13 @@ fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert_eq!(count(scene(profile, "polerontorpedo", 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}");
         assert_eq!(count(scene(profile, "polerontorpedo", 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?}: ignoreShield");
+        // So do its pulses and bolts: a cap on raised shields that absorb nothing of the hit.
+        for class in ["pphaser", "plasmacannon", "chainpulsar"] {
+            assert_eq!(count(scene(profile, class, 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?} {class}");
+            assert_eq!(count(scene(profile, class, 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?} {class}: ignoreShield");
+            let down = Scene { pool: [0, 100], ..scene(profile, class, 0, false) };
+            assert_eq!(count(down.hit(10, "w_hull", 0, 30)), 0, "{profile:?} {class}: shields down");
+        }
     }
 }
 
@@ -1754,6 +1762,7 @@ fn roots_scales_the_shield_collision_by_a_crafts_non_zero_shield_scale() {
         let mut unit = UnitDef::new("fixture", "craft");
         let text = text.to_owned();
         unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        unit.stats.shield_scale = unit.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
         unit
     };
     let (big, zero, none, negative) = (with("shieldScale = 1.5"), with("shieldScale = 0"), with("maxShields = 10"), with("shieldScale = -1.5"));
@@ -1778,6 +1787,7 @@ fn roots_shield_draw_takes_shield_scale_on_every_craft() {
         let mut unit = UnitDef::new("fixture", "craft");
         let text = text.to_owned();
         unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        unit.stats.shield_scale = unit.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
         unit
     };
     let (keyed, plain, negative) = (with("shieldScale = 1.2"), with("maxShields = 10"), with("shieldScale = -1.2"));
@@ -1904,6 +1914,7 @@ fn roots_cap_takes_the_doubling_and_the_key_together() {
     use sta_content::rules::ShotCfg;
     let mut unit = UnitDef::new("fixture", "craft");
     unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
+    unit.stats.shield_scale = unit.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
     let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
     let total = |profile, drawn: Option<f32>| (cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn.map(Vec3::splat))).x;
     assert!((total(Profile::Fo4, None) - 2.5).abs() < 1e-6);
@@ -1914,21 +1925,45 @@ fn roots_cap_takes_the_doubling_and_the_key_together() {
 }
 
 /// One craft: its caps, shields-down bands and special bubbles are drawn on the same shell (the same factor) under
-/// Roots and FO 4; under FO 3.x only the caps double (the other drawings are unmeasured there).
+/// every Fleet Operations hook: FO 3.x doubles all three always, and reads no `shieldScale`.
 #[test]
 fn caps_and_shields_down_share_one_shell() {
     use sta_content::rules::ShotCfg;
     let mut unit = UnitDef::new("fixture", "craft");
     unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
+    unit.stats.shield_scale = unit.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
     let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
     for drawn in [None, Some(Vec3::splat(1.5)), Some(Vec3::new(0.5, 0.5, 2.0))] {
-        for profile in [Profile::Fo4, Profile::FleetOps4] {
+        for profile in [Profile::Fo4, Profile::FleetOps4, Profile::Fo3] {
             let cap = cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn);
             assert!((shield_shell_scale(profile, &shots, Some(&unit), drawn) - cap).abs().max_element() < 1e-6, "{profile:?} {drawn:?}");
         }
     }
-    assert_eq!(shield_shell_scale(Profile::Fo3, &shots, Some(&unit), None), Vec3::ONE);
+    // The FO 3.x hook asks no switch: its bands and bubbles double without `SHIELD_EFFECT_RESCALE` too.
+    assert_eq!(shield_shell_scale(Profile::Fo3, &ShotCfg::default(), Some(&unit), None), Vec3::splat(2.0));
+    assert_eq!(shield_shell_scale(Profile::FleetOps4, &ShotCfg::default(), Some(&unit), None), Vec3::ONE, "no doubling without the switch");
     assert_eq!(shield_shell_scale(Profile::Sta2Classic, &shots, Some(&unit), None), Vec3::ONE);
+}
+
+/// The drawing asks the simulation's rule for `shieldScale`, so a shot meets the shield where it is drawn: a value too
+/// small for the simulation's numbers is absent for both, where the drawing alone used to draw a shield of no size.
+#[test]
+fn the_drawn_shield_scale_is_the_one_shots_meet() {
+    let with = |scale: f64| {
+        let mut unit = UnitDef::new("fixture", "craft");
+        unit.stats.shield_scale = Some(Fixed::from_f64(scale));
+        unit
+    };
+    for scale in [1.5, 0.25, 1.0e-12, 0.0, -2.0] {
+        let unit = with(scale);
+        let contact = unit.shield_contact_scale(Profile::Fo4).map_or(1.0, |s| s.to_f32());
+        assert_eq!(shield_collision_scale(Profile::Fo4, Some(&unit)), contact, "{scale}");
+    }
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&with(1.0e-12))), 1.0, "below the fixed-point step: absent");
+    // The written text alone no longer decides: the parsed value does.
+    let mut raw_only = UnitDef::new("fixture", "craft");
+    raw_only.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.5".to_owned())).unwrap());
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&raw_only)), 1.0);
 }
 
 /// An uneven scale effect (a wormhole transit's stretch along the craft's length) stretches each cap along its own
