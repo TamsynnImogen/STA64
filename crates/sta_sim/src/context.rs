@@ -90,15 +90,15 @@ fn colonizable_planet(db: &ContentDb, view: &WorldView, planet: EntityId) -> boo
 }
 
 /// The sim's `Order::Colonize` gate on the ship: the planet is unowned, its own or (a beam ship) a foreign one, no
-/// colonizer there bars it, and a beam ship is crewed and charged ([`crate::colony::beam_ship_ready`]). A derelict or a
-/// ship that is landing takes no such order.
+/// colonizer there bars it, and a beam ship is crewed and charged ([`crate::colony::beam_ship_ready`]). A derelict (a
+/// crew under one) or a ship that is landing takes no such order.
 pub fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet: EntityId) -> bool {
     let (Some(u), Some(p)) = (view.unit(id), view.unit(planet)) else { return false };
     db.unit(u.def).is_some_and(|d| {
         let beams = crate::colony::can_cleanse(db, d);
         let colonizer = view.colonies.iter().find(|c| c.id == planet).and_then(|c| c.colonizer);
         is_colonist(db, d)
-            && !view.target_tests.is_derelict(id)
+            && !u.crew.is_some_and(|[now, max]| max > Fixed::ZERO && now < Fixed::ONE)
             && view.appearance.landing_scale(id).is_none()
             && (p.owner == crate::world::NEUTRAL || p.owner == u.owner || beams)
             && colonizer.is_none_or(|c| view.unit(c).is_some_and(|c| !crate::colony::colonizer_bars(beams, u.owner, c.owner)))
