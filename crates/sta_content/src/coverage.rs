@@ -155,6 +155,9 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgSOUND_SHELL_BUTTON_CLICK",
     "cfgSOUND_INGAME_CHAT_SEND",
     "cfgSOUND_INGAME_CHAT_RECEIVE",
+    // The lines on screen during a match (client only): their time and their distance.
+    "SCROLL_INTERVAL",
+    "DEFAULT_CHAT_TEXT_HEIGHT",
     "DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_SIZE",
     "DETAIL_2_STARFIELD_BACKGROUND_STAR_SIZE_VARIATION",
     "DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_DISTANCE",

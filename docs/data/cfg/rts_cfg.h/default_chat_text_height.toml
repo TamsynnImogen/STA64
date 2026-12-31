@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "DEFAULT_CHAT_TEXT_HEIGHT"
+status = "yes"
+note = "Armada I. The distance from one line of chat and event text to the next, on the canvas of the game's interface (read from the executable, static)."

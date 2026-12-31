@@ -8,6 +8,7 @@
 //! - **The chat log** keeps notices and chat lines ([`ChatMsg`]). The lines down the
 //!   left show for [`CHAT_SECS`] each; the log keeps [`LOG_MAX`] for a screen that
 //!   wants the history.
+//! - During a match neither shows: the player sees chat and the game's own lines alone ([`feed`]).
 //! - **Tooltips**: put a [`Tooltip`] on any node. The short text shows after
 //!   [`TIP_SHORT_SECS`] of rest, the verbose one (if any) after [`TIP_VERBOSE_SECS`]
 //!   (Refit's `s_tooltipDelay` and `s_verboseTooltipDelay`, `ui/HUD.md`, "The tooltips
@@ -19,6 +20,9 @@
 
 // Tooltips and chat are for the HUD and net packages; the binary only sends notices for now.
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+
+pub(crate) mod feed;
+mod rules;
 
 use std::collections::VecDeque;
 
@@ -39,7 +43,7 @@ use crate::sim_link::{ContentRes, EventShown, SimLink, SimMsg};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
-use crate::shared::notices::{Notice, Severity};
+use crate::shared::notices::{LineOf, Notice, Severity};
 
 /// Seconds a notice shows, fade included.
 pub const NOTICE_SECS: f32 = 5.0;
@@ -72,6 +76,8 @@ pub fn notice_span(screen_w: f32) -> (f32, f32) {
 /// A chat line from a player (the net lane sends these).
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct ChatMsg {
+    /// Whose line it is.
+    pub seat: PlayerId,
     pub from: String,
     pub text: String,
 }
@@ -285,7 +291,7 @@ pub fn notice_for(ev: &SimEvent, me: PlayerId, unit: impl Fn(sta_sim::EntityId) 
             let (owner, name) = unit(*id)?;
             (owner == me).then(|| Notice::new(Severity::Good, trf("{0} complete", &[&name])))?
         }
-        SimEvent::PlayerEliminated { player } => eliminated_notice(*player, me),
+        SimEvent::PlayerEliminated { player } => eliminated_notice(*player, me, None),
         _ => return None,
     })
 }
@@ -378,7 +384,9 @@ fn events_to_notices(
         if let Some((severity, key, fallback)) = objective_notice {
             let text = names.strings.as_deref().map(|table| table.game_text(key))
                 .filter(|text| *text != key).unwrap_or(fallback);
-            out.write(Notice::new(severity, text));
+            out.write(Notice::new(severity, text).in_match(LineOf::Game));
+        } else if let SimEvent::PlayerEliminated { player } = m.0 {
+            out.write(eliminated_notice(player, me, names.db.as_deref().map(|db| db.0.profile())));
         } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
@@ -482,24 +490,25 @@ fn stranded_notices(
     // With no seat in play the match has no last seat; what the original shows then is not known.
     for &player in stranded.iter().filter(|_| !in_play.is_empty()) {
         if told.0.insert(player) {
-            out.write(eliminated_notice(player, me));
+            out.write(eliminated_notice(player, me, Some(db.0.profile())));
         }
     }
 }
 
-fn eliminated_notice(player: PlayerId, me: PlayerId) -> Notice {
+/// Another player's is a line of the game `profile` in a match; the player's own is a title there, not a line.
+fn eliminated_notice(player: PlayerId, me: PlayerId, profile: Option<sta_content::Profile>) -> Notice {
     if player == me {
-        Notice::new(Severity::Bad, tr("You have been eliminated"))
-    } else {
-        Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]))
+        return Notice::new(Severity::Bad, tr("You have been eliminated"));
     }
+    let notice = Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]));
+    if profile.is_some_and(rules::tells_who_is_out) { notice.in_match(LineOf::Game) } else { notice }
 }
 
 /// The text of an event that names one, looked up in the game's string table.
 fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::shared::i18n::Strings>>, mut out: MessageWriter<Notice>) {
     for EventShown { show, .. } in shown.read() {
         if let Some(label) = &show.text {
-            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))));
+            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))).in_match(LineOf::Game));
         }
     }
 }
@@ -1174,6 +1183,7 @@ impl Plugin for NoticePlugin {
             .init_resource::<Notices>()
             .init_resource::<StrandedSeats>()
             .init_resource::<ChatLog>()
+            .init_resource::<feed::Feed>()
             .init_resource::<TipHover>()
             .init_resource::<UnitTip>()
             .init_resource::<TipDelays>()
@@ -1184,7 +1194,9 @@ impl Plugin for NoticePlugin {
             .init_resource::<TipFrameText>()
             .add_observer(on_over)
             .add_observer(on_out)
-            .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
+            .add_systems(Startup, (spawn_roots, feed::spawn_root, super::tooltip_frame::spawn_root))
+            .add_systems(OnEnter(crate::app::AppState::Loading), feed::clear)
+            .add_systems(Update, (feed::load, feed::advance, feed::collect, feed::draw).chain().in_set(GameSet::Ui).after(collect))
             .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
@@ -1522,7 +1534,7 @@ mod tests {
     #[test]
     fn chat_lines_leave_the_screen_but_stay_in_the_log() {
         let mut app = rig();
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "hello".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "hello".into() });
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
         for l in &mut app.world_mut().resource_mut::<ChatLog>().lines {
@@ -1833,7 +1845,7 @@ mod tests {
         app.add_plugins(NoticePlugin);
         app.update();
         app.world_mut().write_message(Notice::new(Severity::Warn, "Shields low"));
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "Ready".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "Ready".into() });
         app.update();
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);

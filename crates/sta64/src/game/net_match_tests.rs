@@ -194,6 +194,18 @@ fn script(mut queue: ResMut<CommandQueue>, link: Option<Res<SimLink>>, mut st: L
 #[derive(Resource)]
 struct Stop(u64);
 
+/// What the client told its interface.
+#[derive(Resource, Default)]
+struct Told {
+    notices: Vec<crate::shared::notices::Notice>,
+    chat: Vec<crate::ui::notices::ChatMsg>,
+}
+
+fn note_told(mut notices: MessageReader<crate::shared::notices::Notice>, mut chat: MessageReader<crate::ui::notices::ChatMsg>, mut told: ResMut<Told>) {
+    told.notices.extend(notices.read().cloned());
+    told.chat.extend(chat.read().cloned());
+}
+
 fn stop_at(stop: Res<Stop>, game: Option<Res<NetGame>>, mut clock: ResMut<AnimClock>) {
     if game.is_some_and(|g| g.tick() >= stop.0) {
         clock.set_paused(true);
@@ -214,6 +226,8 @@ fn client(data: ScreenData, o: NetOptions) -> App {
         .insert_resource(AnimClock::new(ClockMode::Wall, 0))
         .insert_resource(browser)
         .insert_resource(OwnMap::default())
+        .init_resource::<Told>()
+        .add_systems(Last, note_told)
         .insert_resource(o)
         .add_plugins((FlowPlugin, SimLinkPlugin, ScreensPlugin))
         .add_systems(Update, stop_at.in_set(crate::app::GameSet::Bench).run_if(resource_exists::<Stop>))
@@ -510,6 +524,9 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     let (r, dir) = (fast_relay(), tmp("drop"));
     let mut apps = launch(&r, 2, 1, &[], &opts(&dir));
     run_to(&mut apps, 300);
+    // A line of chat reaches the others and the one who sent it.
+    assert!(game(&apps[0]).send_chat(crate::shared::text_entry::ChatTarget::All, "hello"));
+    until(&mut apps, "the chat arrives", |a| a[..2].iter().all(|x| x.world().resource::<Told>().chat.iter().any(|c| c.text == "hello" && c.seat == PlayerId(0))));
     // Seat 2's connection dies without a word.
     game(&apps[2]).control().abort();
     let gone = apps.pop().unwrap();
@@ -529,6 +546,13 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     assert!(!view.players.iter().find(|p| p.id == PlayerId(2)).unwrap().eliminated);
     // The host said so as it happened.
     assert!(game(&apps[0]).read(|s| s.said.iter().any(|l| l.contains("lost the connection"))));
+    // Shown in the match, in the colour of the player: the loss on the host, the drop everywhere.
+    let shown = |a: &App, words: &str| {
+        let of = Some(crate::shared::notices::LineOf::Player(PlayerId(2)));
+        a.world().resource::<Told>().notices.iter().any(|n| n.text.contains(words) && n.in_match == of)
+    };
+    assert!(shown(&apps[0], "lost the connection"));
+    assert!(apps.iter().all(|a| shown(a, "dropped out of the game")));
     gone.world();
 }
 

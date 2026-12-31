@@ -179,6 +179,8 @@ What this page is not:
 | Gives a special order to a fixed number of ships at most. | Roots | Gives it to every selected ship that carries the weapon. | Nobody would understand why some ships do nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Draws nothing in a button whose picture is missing, such as the trade commands. | Fleet Operations, Roots | Writes the command's name in the button. | An empty button cannot be told from a broken one. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A cargo ship with goods of a mission shows the name the mission gives them (read from the executable, static). | Armada II family | It shows "Cargo". | The word is right, if less precise. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| The oldest line of chat and event text goes after a number of drawn frames, so a faster machine shows it for less time (read from the executable, static). | Armada I | It goes after a fixed time: 30 frames count as a second. | Nobody could read it at today's frame rates. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| Goes on drawing chat and event text during a cineractive, and lets a long line run out of the window (read from the executable, static). | Armada II family | Hides the lines during a cineractive and wraps a long one. | The scene stays clear, and a line can be read to its end. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Multiplayer and saved games
 
