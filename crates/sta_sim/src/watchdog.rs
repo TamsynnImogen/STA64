@@ -263,8 +263,12 @@ pub(crate) struct Watchdog {
     /// The attacks without a target, or on an own pick, and the repair ships that are closing in.
     closing: Table<Closing>,
     /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
+    /// Saved, not in the digest, as the rows (module head): each entry was made from digested orders and
+    /// positions on a tick that every peer ran, and what it decides (which enemy an idle craft takes next) is in
+    /// the digest on that tick as the craft's order.
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks.
+    /// The enemy an idle craft picked itself and attacks. Saved, not in the digest, for the same reason: the pick
+    /// is the craft's order, which is digested; this only says whose pick it was.
     own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,

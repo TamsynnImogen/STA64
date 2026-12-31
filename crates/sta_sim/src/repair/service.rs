@@ -93,7 +93,9 @@ pub struct Repairs {
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
-    /// ([`Sim::end_repair_trip`]).
+    /// ([`Sim::end_repair_trip`]). Saved, not in the digest, as the watch that fills it (`watchdog`, module head):
+    /// a row follows from digested positions and queues, and the yard it rules out shows in the digest as the
+    /// queue the ship joins next.
     unreached: Vec<Unreached>,
 }
 

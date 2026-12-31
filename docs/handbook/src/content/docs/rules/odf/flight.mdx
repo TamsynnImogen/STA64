@@ -161,10 +161,14 @@ original:
   ward is idle.
 - Roots only: the order ends when the ward is out of the guard's team's sight.
 
-A guard flies at its own speed (the original matches it to the ward's speed,
-as for formation followers), turns toward an enemy at its own turn rate, and
-takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
-no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
+While the ward is on its way, a guard that is ahead of its place beside it
+flies at a share of the ward's speed, as a follower in a formation does; one
+behind its place catches up at its own speed. Its enemy is whoever hit the ward
+last a short while ago, else what an idle ship would pick in its weapon reach.
+A guard whose ward goes into a wormhole takes the same gate, and waits beyond
+it for a ward that comes after it; a ward that can no longer move is not
+waited for there. A guard turns toward an enemy at its own turn rate (interim).
+Armada I keeps its own guard rule. Native keeps STA64's own station.
 
 ## Formation spacing
 
