@@ -255,7 +255,8 @@ pub enum EmitterType {
 pub struct EmitterDef {
     pub id: String,
     pub emitter_type: EmitterType,
-    /// A `@sprite_node` id. Without one the engine creates no emitter.
+    /// A `@sprite_node` id. Without one the engine creates no emitter, and none either when the sprite node does
+    /// not stand above the emitter: the name then finds nothing ([`written_name`] gives it back).
     pub sprite: Option<String>,
     /// Stored by the engine, never used.
     pub pixel: [f32; 3],
@@ -360,6 +361,18 @@ pub const DEFAULT_REFERENCE: f32 = 256.0;
 /// name. No table can spell it.
 fn kept_name(name: &str, index: usize) -> String {
     alloc::format!("{name}\u{1}{index}")
+}
+
+/// The name a line keeps for a sprite or sprite node that does not stand above it: no lookup finds anything by it,
+/// also when a definition follows further down.
+fn unbound_name(name: &str) -> String {
+    alloc::format!("{name}\u{1}")
+}
+
+/// A name as the table wrote it, without the mark [`SpriteTable`] puts on a name it bound to an older definition or
+/// to none. For messages.
+pub fn written_name(name: &str) -> &str {
+    name.split('\u{1}').next().unwrap_or(name)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -623,7 +636,7 @@ impl SpriteTable {
             Some(s) => s.name.clone(),
             None => {
                 self.warn(file, lno, "@sprite_node names a sprite that is not defined above it");
-                String::new()
+                unbound_name(&toks[2])
             }
         };
         let animation = (!toks[3].eq_ignore_ascii_case("const")).then(|| self.animation_above(toks[3].clone()));
@@ -922,7 +935,10 @@ impl SpriteTable {
         if let Some(name) = e.sprite.take() {
             match self.sprite_node(&name) {
                 Some(n) => e.sprite = Some(n.id.clone()),
-                None => self.warn(file, lno, "@emitter names a sprite node that is not defined above it"),
+                None => {
+                    self.warn(file, lno, "@emitter names a sprite node that is not defined above it");
+                    e.sprite = Some(unbound_name(&name));
+                }
             }
         }
         self.emitters.push(e);
@@ -1194,7 +1210,9 @@ own y 0 0 1 1
         // A sprite or a sprite node that stands only further down is not found.
         let early = t.sprite_node("early").unwrap();
         assert!(t.sprite(&early.sprite).is_none());
-        assert_eq!(t.emitter("soon").unwrap().sprite, None);
+        let soon = t.emitter("soon").unwrap().sprite.clone().unwrap();
+        assert!(t.sprite_node(&soon).is_none());
+        assert_eq!((written_name(&soon), written_name(&early.sprite)), ("after", "late"));
         assert_eq!(t.warnings.len(), 2, "{:?}", t.warnings);
         // An animation is (ours).
         assert!(t.animation(early.animation.as_deref().unwrap()).is_some());

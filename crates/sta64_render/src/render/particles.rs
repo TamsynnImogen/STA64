@@ -83,7 +83,7 @@ impl Template {
         let nd = table.sprite_node(e.sprite.as_deref()?)?;
         let s = table.sprite(&nd.sprite)?;
         // A table that sets no reference size has the engines' one, for particles as for everything else.
-        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(a2fmt::spr::DEFAULT_REFERENCE);
+        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(sta_assets::a2fmt::spr::DEFAULT_REFERENCE);
         let rh = s.reference[1].filter(|r| *r > 0.0).unwrap_or(rw);
         Some(Template {
             kind: e.emitter_type,
