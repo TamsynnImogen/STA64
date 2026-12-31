@@ -1,9 +1,9 @@
 feature = "texture.dds.preferred"
 what = "A DDS is taken before a TGA of the same name"
-code = ["crates/sta_assets/src/lib.rs"]
+code = ["crates/sta_assets/src/lib.rs", "crates/sta_content/src/profile.rs"]
 
 [support]
-status = "partial"
-note = "Within one mod or game folder. Across them STA64 takes the nearer one, where a DDS of the base game wins over a TGA of the mod (measured in Roots). STA64 also reads DDS in Armada I and II, which do not. The order across folders is not known for Fleet Operations 3 and 4, nor within one for Fleet Operations 3."
+status = "yes"
+note = "As the hooks do it: the DDS in the texture folder of any layer, the nearest first, then the TGA there; so a DDS of the game below wins over a TGA of the mod (read from the hooks; measured in Fleet Operations 4 and Roots). A mod's KTX2 or PNG still replaces a picture of a layer below. STA64 also reads DDS in Armada I and II, which do not."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe", FO4 = "exe", Roots = "bench" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "bench", Roots = "bench" }

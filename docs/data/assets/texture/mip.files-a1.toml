@@ -3,7 +3,7 @@ what = "Smaller levels as files of their own, `<name>.1` and so on"
 code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
-status = "no"
-note = "The names are not tried; levels are generated."
+status = "yes"
+note = "Read. STA64 takes such a file in every game, where only Armada I reads it."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,8 +4,8 @@ The gaps themselves are in the records (`docs/data/assets/`, handbook page Graph
 
 ## Follow-ups
 
-- [ ] Measure how sharp textures are at a distance against the original, and follow it: STA64 generates smaller levels for a texture without level files (`texture.mip.none-generated`) and below the last authored one (`texture.mip.files-a2`), where the original draws the full size, or the last level there is. Testers have reported blurred textures, so this is not an accepted difference.
-- [ ] Settle what the original does where a record says it is not known: `sod.container.short_file`, `texture.size.limits`, `sprite.table.duplicates`.
+- [x] Measure how sharp textures are at a distance against the original, and follow it. (continued in `fix-assets-textures.md`: the reported blur was a magnified texture without its relief; the comparison of a texture without level files is a bench line there)
+- [ ] Settle what the original does where a record says it is not known: `sod.container.short_file`, `sprite.table.duplicates` (`texture.size.limits` has its line in `fix-assets-textures.md`).
 - [ ] Measure the blend records in Armada I and the bump records in Fleet Operations 3 and 4; they are only read from the executable or the hook there.
 - [ ] Compare how the back of a two-sided face is lit (`sod.mesh.cull`): STA64 lights it from its own side; the original also has a light routine for two-sided meshes, and which meshes take it is not read.
 - [ ] Armada II family: sprite animations run on the game clock, so they stand still in a pause; only during a movie in the cinematic window do they run on real time (read from the executable, static). STA64 animates them on real time (`sprite.anim.clock`).
