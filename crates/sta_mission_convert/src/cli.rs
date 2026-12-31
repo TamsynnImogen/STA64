@@ -335,8 +335,8 @@ pub fn run_with<S: AsRef<OsStr>>(
             }
             Event::Console(l) => say(io, l),
             Event::Failed { name, message, .. } => say(io, &format!("  FAIL {name}: {message}")),
-            // the command line opens its folder with `Edited::Foreign`: a file is never kept
-            Event::Planned { .. } | Event::Started { .. } | Event::Done { .. } | Event::KeptEdited { .. } => {}
+            // the command line opens its folder with `Edited::Foreign`: an edited file is neither kept nor moved
+            Event::Planned { .. } | Event::Started { .. } | Event::Done { .. } | Event::KeptEdited { .. } | Event::EditMoved { .. } => {}
         };
         install::convert_install(&inst, &opts, &mut outdir, cache.as_ref(), decoder, &|| false, &mut sink)
     };

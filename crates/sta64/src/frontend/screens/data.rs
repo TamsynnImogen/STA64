@@ -141,6 +141,9 @@ pub struct ScreenData {
     /// Shell visibility of the map depth control (Armada II family; the Fleet Operations hooks'
     /// `GAME_OPTIONS_MAP_DEPTH` entry). A hidden control leaves the match depth normal.
     pub show_map_depth: bool,
+    /// The mounted game shows the cinematic window the Graphics page's switch is for
+    /// (`ui::hud::stock::has_cinematic_switch`).
+    pub cinematic_window: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -306,6 +309,7 @@ impl ScreenData {
             show_officer_limit: true,
             show_warp: true,
             show_map_depth: true,
+            cinematic_window: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }

@@ -109,10 +109,12 @@ pub fn set_control(draft: &mut SetupDraft, row: usize, to: SeatControl) {
     draft.select_control(row, to);
 }
 
-/// The shared Graphics page offers Team Colors where the mounted game has the option.
-pub(crate) fn offer_team_colors(data: Option<Res<ScreenData>>, mut info: ResMut<GraphicsInfo>) {
-    let team_colors = data.is_some_and(|d| crate::render::team_colour_option::offered(d.content.profile()));
-    if info.team_colors != team_colors { info.team_colors = team_colors; }
+/// The Graphics pages offer Team Colors and the cinematic window's switch where the mounted game has them.
+pub(crate) fn offer_graphics_switches(data: Option<Res<ScreenData>>, mut info: ResMut<GraphicsInfo>) {
+    let (team_colors, cinematic_window) = data.map_or((false, false), |d| (crate::render::team_colour_option::offered(d.content.profile()), d.cinematic_window));
+    if (info.team_colors, info.cinematic_window) != (team_colors, cinematic_window) {
+        (info.team_colors, info.cinematic_window) = (team_colors, cinematic_window);
+    }
 }
 
 pub(super) fn open_controls(mut commands: Commands) {

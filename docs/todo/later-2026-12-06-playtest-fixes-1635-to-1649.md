@@ -1,6 +1,5 @@
 # Later: Follow-ups from the 2026-12-06 playtest fixes (#1635 to #1649)
 
-- [ ] German text files (#1635, #1589): the text readers in `shared/i18n.rs` may still decode German files lossily; check.
 - [ ] Wormhole helper objects (#1638, #1633): helpers with the hidden flag are not verified to still work after losing their root.
 - [x] Warp with a mixed selection (#1639, #1704): the warp order and cursor are offered when any selected craft can warp; the rest take the command as a plain move at impulse speed (read from the executable, static, stock Armada II; order dispatch identical in Roots, the per-craft check in the Roots executable not re-read; not measured on the bench). How the group paces a mixed warp is the group record's. (matches: In Roots each craft decides for itself whether a warp order makes it warp, exactly as in stock Armada II: crafts that can warp do, the rest take the order as a plain move at impulse; read from the executable, static)
 - [ ] Menu layout on the fitted picture (#1643): controls are laid out on the box, not on the fitted picture rectangle (main-menu layout issue); region pictures (mission list, map picker) are not aspect-fitted.
