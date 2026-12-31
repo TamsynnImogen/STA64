@@ -2,6 +2,8 @@
 
 Evidence grade: read from the hooks and the executable, static: the whole ordnance defence class of 3.x and of Fleet Operations 4, with the engine routines both call; not measured.
 
+For a player: in Fleet Operations 3 the point defence is now a switch. It starts off, and while it is on it uses special energy. Before, it was always on and cost nothing.
+
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | an ordnance defence (`ordnancedefenseweapon`) and a point defence laser without `special` | Fo3 | always on and free, without a button | off until switched on by its button; costs `specialEnergyCost` a second and goes off when the energy runs out | the class is the one of Fleet Operations 4; the laser is the stock one |
