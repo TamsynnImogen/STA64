@@ -2396,6 +2396,9 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef, profile: Profile, era: Content
         if !options.transfer_extra_weapons {
             c.flag("drop_extra_weapons", true);
         }
+        if options.clears_footprint {
+            c.flag("clears_footprint", true);
+        }
     }
     group(&mut c)
 }
@@ -3151,6 +3154,11 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 // The grid snap of the build site (the freighterSize it reads is digested on its own).
                 if era == ContentEra::Current && u.footprint_aligned(db.profile) {
                     out.push(DigestEntry::new(digest::key("station-footprint-aligned:", name), "1".to_owned()));
+                }
+                // Only the refusal of a site is a rule of the match; the colour of the ghost is not.
+                if era == ContentEra::Current && let Some(rule) = u.beneficial_build(db.profile).filter(|rule| rule.force) {
+                    out.push(DigestEntry::new(digest::key("station-beneficial-build:", name),
+                        Canon::new().list("classes", rule.classes).fixed("radius", rule.radius).flag("invert", rule.invert).finish()));
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                 if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {

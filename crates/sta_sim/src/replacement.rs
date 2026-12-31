@@ -1255,7 +1255,11 @@ impl Sim {
                 self.weapons.retarget_replacement_shots(id, last);
             }
             self.fleet_ops4.replace_carrier(id, last);
+            let before = self.fleet_ops4.rules.retained_footprints.len();
             self.retire(id);
+            if options.clears_footprint && def.is_starbase {
+                self.fleet_ops4.rules.retained_footprints.truncate(before);
+            }
         }
         if let Some(new) = named {
             self.events.push(SimEvent::NameHandedOn { old: id, new });
@@ -1368,7 +1372,7 @@ impl Sim {
     fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>, tries: usize) -> Vec3 {
         // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
         const UNIT: i64 = 1 << 32;
-        let buffer = db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO);
+        let buffer = db.rules().cfg.map_edge_margin();
         let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
         let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
         let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
@@ -2100,14 +2104,15 @@ CrewCost = -30
 
     /// The Fleet Operations hooks' open-spot search first moves its point inside the map edge by
     /// `MAP_EDGE_BUFFER` plus the search's extra margin, in whole units toward zero; the height is
-    /// kept and a point already inside is not moved. Native has no such rule. Before: no profile
+    /// kept and a point already inside is not moved. A header without the entry leaves the
+    /// engine's own margin. Native has no such rule. Before: no profile
     /// moved the point.
     #[test]
     fn the_open_spot_search_starts_inside_the_map_edge() {
         let half = 8192; // `MapDef::empty`
         let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(7), z: Fixed::from_int(z) };
         for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
-            for (buffer, margin) in [(None, 20), (Some(100.0), 120), (Some(55.5), 75)] {
+            for (buffer, margin) in [(None, 120), (Some(0.0), 20), (Some(55.5), 75)] {
                 // Small enough to stand at the moved point.
                 let (sim, db, _, new) = fixture_class_with(Some(profile), "craft", "", |def| def.launch = Some(clearance(10)));
                 let mut rules = db.rules().clone();
@@ -2124,6 +2129,24 @@ CrewCost = -30
                     let found = sim.open_spot(&db, new, EntityId::NONE, origin);
                     assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
                 }
+            }
+        }
+    }
+
+    /// `replacementDontRemoveFootprint`: the ground an `is_starbase` source with `destroyFootprint` would keep blocked is
+    /// free again once its successor stands. Without the key, and for another class, it stays blocked.
+    #[test]
+    fn a_replaced_starbase_leaves_no_footprint_behind_with_the_key() {
+        for profile in HOOKS {
+            for (key, starbase, left) in [("", true, 1), ("replacementDontRemoveFootprint = 1\n", true, 0), ("replacementDontRemoveFootprint = 1\n", false, 1)] {
+                let (mut sim, _, old, _) = fixture_class_with(Some(profile), "starbase", key, |def| {
+                    def.fleet_policy.keep_footprint = def.odf == "replace_base";
+                    def.is_starbase = starbase && def.odf == "replace_base";
+                });
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[use_weapon(source, Target::None)]);
+                assert!(sim.unit(source).is_none(), "{profile:?}: replaced");
+                assert_eq!(sim.view().retained_footprints.len(), left, "{profile:?} {key:?} starbase {starbase}");
             }
         }
     }
@@ -2186,7 +2209,8 @@ CrewCost = -30
     fn the_open_spot_search_tests_the_whole_ship() {
         for profile in HOOKS {
             let (sim, db, _, new) = fixture_in(Some(profile), "");
-            let edge = 8192 - 20;
+            // The engine's own `MAP_EDGE_BUFFER` counts without an entry (read from the executable, static).
+            let edge = 8192 - 120;
             let found = sim.open_spot(&db, new, EntityId::NONE, spot(9000, 300));
             assert_eq!(found, spot(edge - 75, 225), "{profile:?}: too wide for the moved point itself");
 

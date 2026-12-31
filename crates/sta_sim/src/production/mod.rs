@@ -713,9 +713,10 @@ impl Production {
             .iter()
             .filter(|u| !skipped(u.id) && u.kind != EntityKind::Projectile)
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
-        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
+        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(id, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::reserved(db, d.def, d.at, heading, depth)
+            let builder = units.get(id).map_or(ContentKey::NONE, |unit| unit.def);
+            site::reserved_by(db, builder, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
             let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
@@ -750,7 +751,7 @@ impl Production {
         sites
     }
 
-    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment.
+    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment. `suits`: the [`site::suits`] answer for the site.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn order_build(
         &mut self,
@@ -766,6 +767,7 @@ impl Production {
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
         depth: sta_content::MapDepth,
+        suits: bool,
     ) -> Result<(), Refusal> {
         let Some(b) = units.get(builder) else {
             return Err(None);
@@ -833,6 +835,9 @@ impl Production {
                     site::aligned(db, what, at)
                 };
                 // The orbit asks for nothing but a free slot: no object, region or map edge refuses it.
+                if outward.is_none() && !suits {
+                    return Err(None);
+                }
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
