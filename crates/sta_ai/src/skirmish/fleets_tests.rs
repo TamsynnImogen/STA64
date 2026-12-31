@@ -578,6 +578,10 @@ fn a_marked_ship_whose_fleet_has_ended_is_sent_to_a_yard() {
             v.attrs.order_rows = vec![OrderRow { unit: EntityId(2), leader: None, attack: None, repair: RepairJob::GettingRepaired }];
         };
         assert_eq!(run(ended, &on_its_trip), (none.clone(), false), "{profile:?}: still on its trip");
+        // A script's ship: it leaves the fleet, as every ship a mission flags, and gets no order from the seat.
+        let flagged = |v: &mut WorldView| v.attrs.special_forces = vec![EntityId(2)];
+        assert_eq!(run(ended, &flagged), (none.clone(), true), "{profile:?}: special forces, its fleet has ended");
+        assert_eq!(run(None, &flagged), (none.clone(), true), "{profile:?}: special forces, in no fleet");
     }
 }
 

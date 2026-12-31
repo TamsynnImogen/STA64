@@ -1197,12 +1197,15 @@ impl SkirmishController {
 /// goal takes it ([`WorldView::is_trip_marked`]). In the engines it stays so for the rest of the match once its fleet
 /// gives no more orders. STA64's own, an accepted difference: such a ship with nothing to do, whose fleet has ended
 /// ([`ended`]) or which is in no fleet, leaves the fleet and is ordered to a yard. The order ends the mark, whether or
-/// not a yard takes the ship, so the goals take it again and it can leave for repair as before.
+/// not a yard takes the ship, so the goals take it again and it can leave for repair as before. A ship that is
+/// special forces is left alone: a mission's script has it, or the seat took it out of its planner for good, and the
+/// mark changes nothing for it while it is flagged (clearing the flag ends the mark).
 fn give_back(fleets: &mut Fleets, s: &mut Step) {
     let back: Vec<EntityId> = s.view.trip_marked.iter().copied().filter(|&ship| {
         s.view.unit(ship).is_some_and(|u| u.owner == s.seat && !u.flags.contains(UnitFlags::DYING))
             && !s.view.is_retreating(ship)
             && !s.view.is_busy(ship)
+            && !s.view.is_special_forces(ship)
             && !fleets.strike_members.contains(&ship)
             && fleets.fleet_of(ship).is_none_or(|fleet| ended(fleet, &*s))
     }).collect();
