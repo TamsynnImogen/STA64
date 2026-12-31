@@ -161,7 +161,7 @@ impl Sim {
     /// A random point of the map for a roaming scout, or `None` without map bounds.
     fn scout_map_point(&mut self) -> Option<Vec3> {
         let (lo, hi) = self.bounds?;
-        let edge = self.content.as_deref().and_then(|db| db.rules().cfg.map_edge_buffer).unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
+        let edge = self.content.as_deref().map_or(Fixed::ZERO, |db| db.rules().cfg.map_edge_margin()).max(Fixed::ZERO);
         let terrain = self.pathing_target_terrain();
         let two = Fixed::from_int(2);
         let mut point = None;

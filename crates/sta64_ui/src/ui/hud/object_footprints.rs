@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use sta_content::map::RegionShape;
 use sta_content::MapDef;
 use sta_sim::production::site;
 use sta_sim::world::EntityKind;
@@ -50,13 +49,12 @@ fn bounds_pose(bounds: site::Bounds) -> FootprintPose {
     }
 }
 
-fn region_pose(shape: RegionShape) -> Option<FootprintPose> {
-    let region = sta_content::Region {
-        kind: sta_content::RegionKind::Nebula,
-        odf: String::new(),
-        shape,
-    };
-    site::region_bounds(&region).map(bounds_pose)
+/// The ground `region` keeps free of stations, by the rule the site is tested with; `None` when it keeps none.
+fn region_pose(db: &sta_content::ContentDb, region: &sta_content::Region) -> Option<FootprintPose> {
+    let by = site::region_obstacle(db, region)?;
+    // A nebula that blocks as an object and through the station grid shows the wider square.
+    let width = |b: &site::Bounds| b.max.0 - b.min.0;
+    by.grid.into_iter().chain(by.body).max_by_key(width).map(bounds_pose)
 }
 
 fn pending_footprints(
@@ -116,8 +114,8 @@ fn wanted(
         }
     }
     for (source, map) in maps {
-        for (index, region) in map.0.regions.iter().enumerate() {
-            let Some(pose) = region_pose(region.shape) else {
+        for (index, region) in super::placement::standing_regions(&feed.view, &map.0.regions) {
+            let Some(pose) = region_pose(db, region) else {
                 continue;
             };
             if !feed.view.visibility.is_empty()
@@ -144,8 +142,9 @@ pub(crate) fn sync_object_footprints(
     mut assets: Option<ResMut<FootprintAssets>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     existing: Query<(Entity, &FootprintKey, &Transform, &Mesh3d)>,
+    order: Option<Res<crate::input::where_point::WherePoint>>,
 ) {
-    let active_y = ghost::placement_height(&state, &feed);
+    let active_y = ghost::placement_height(&state, &feed, order.as_deref());
     if active_y.is_none() || feed.content.is_none() || assets.is_none() || meshes.is_none() {
         for (entity, ..) in &existing {
             commands.entity(entity).despawn();
@@ -194,7 +193,7 @@ pub(crate) fn sync_object_footprints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::{ContentDb, Region, RegionKind, UnitDef};
+    use sta_content::{ContentDb, Region, RegionKind, RegionShape, UnitDef};
     use sta_sim::view::{UnitFlags, UnitView};
     use sta_sim::{Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 
@@ -359,6 +358,24 @@ mod tests {
             "foreign pending jobs stay private"
         );
         assert!(pending_footprints(&feed, &[], None).is_empty());
+    }
+
+    /// Under the Armada II family's site rule a nebula shows the ground it takes from the station grid, and nothing where
+    /// it lets everyone build inside. Invented classes.
+    #[test]
+    fn a_nebula_shows_the_ground_it_blocks() {
+        use sta_content::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            for build_inside in [false, true] {
+                let mut nebula = UnitDef::new("neb", "nebula_obj");
+                nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside, cost_authoritative: false });
+                let db = ContentDb::builder().profile(profile).unit(nebula).build().unwrap();
+                let region = Region { kind: RegionKind::Nebula, odf: "neb".into(),
+                    shape: RegionShape::Sphere { centre: SimVec3::from_f32([600.0, 0.0, 0.0]), radius: Fixed::from_int(75) } };
+                let shown = (!build_inside || profile == Profile::Native).then_some(Vec2::splat(75.0));
+                assert_eq!(region_pose(&db, &region).map(|pose| pose.half), shown, "{profile:?} build inside {build_inside}");
+            }
+        }
     }
 
     #[test]

@@ -66,7 +66,7 @@ Part of [ODF files](../). The key table is on that page.
   `6` blocks station placement in the object layer even when
   `canWeBuildInHere = 1`: a site is refused when the nebula's centre lies
   within the nebula's own radius (the reach of its model's nodes, else
-  `effectRadius`) of the station's box. In the Fleet Operations profiles the
+  `effectRadius`) of the station's box, on the deep map depth also in height. In the Fleet Operations profiles the
   nebula also needs `avoidMe = 1`. `5`, and any other value, do nothing. A craft with no
   owner, such as a derelict, hears nothing.
 - **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
@@ -196,7 +196,7 @@ Every game but Armada I tests a station site in three layers:
 - **Map edge.** The station's model box, widened by `westBuffer`,
   `southBuffer`, `eastBuffer` and `northBuffer` on their sides and by
   `footPrintBuffer` on all four, must lie strictly inside the map shrunk by
-  `RTS_CFG.h`'s `MAP_EDGE_BUFFER`. Without that entry there is no margin.
+  `RTS_CFG.h`'s `MAP_EDGE_BUFFER`. Without that entry the engine's own margin counts.
 - **Station grid.** The same widened box must not share a grid cell with
   another station's box widened by that station's own `footPrintBuffer`. Only
   stations with a `footPrintBuffer` above 0 count here, and `addToPlanner = 0`
@@ -223,9 +223,8 @@ Every game but Armada I tests a station site in three layers:
 
 A nebula blocks the station grid only, and only when its ODF leaves
 `addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square
-around its centre, its `effectRadius` times a fixed engine factor, padded by
-another `effectRadius`; a station's widened box may not overlap it. The square
-is wider than the nebula looks. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
+that reaches its `effectRadius` to each side of its centre; a station's widened
+box may not share a grid cell with it. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
 stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
 the nebula's bounding square blocks building, which is STA64's own rule. Armada I
 has no `addToPathPlanner` or `craft_max_speed_fraction` either: its profile plans
@@ -296,6 +295,31 @@ Fleet Operations 3.x do not read the key.
 classLabel = "starbase"
 footprintAligned = 1
 freighterSize = 0
+```
+
+## Stations that belong near others
+
+A station class can name the classes it is good beside (Fleet Operations 3.x,
+4.0 and Roots; no other game reads these keys, and orbital stations have no such
+rule):
+
+- `beneficialBuild`: a list of class names. A name that is no class counts for
+  nothing.
+- `beneficialBuildRadius`: how near such an object has to be, measured to its
+  position (the hooks have a default of their own). Your own finished ships and stations count, in Roots
+  also those of your allies.
+- `beneficialBuildForce = 1`: the station can only be built where it is good.
+  Without it the footprint under the ghost just turns blue there.
+- `beneficialBuildInvert = 1` (4.0 and Roots): turns the rule round, so the
+  station is good where no such object is near.
+
+With `beneficialBuildForce` a 4.0 ghost does not turn blue; a 3.x and a Roots one
+does. Computer players do not look for such a place.
+
+```ini
+beneficialBuild = "myrelay mydepot"
+beneficialBuildRadius = 400
+beneficialBuildForce = 1
 ```
 
 ## Starfields, asteroid fields and wormholes

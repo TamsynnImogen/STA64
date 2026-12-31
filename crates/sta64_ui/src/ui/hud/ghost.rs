@@ -1,6 +1,6 @@
 //! The building ghost: while a build waits for its site ([`HudState::placing`])
 //! a translucent copy of the building's model follows the cursor on the
-//! ground at the builder's height, green where the site is clear and red where
+//! ground at the order point's height, green where the site is clear and red where
 //! it is not (stock Armada's blueprint, which the refit notes describe as green
 //! when clear and red when blocked).
 //!
@@ -16,9 +16,10 @@ use sta_sim::Vec3 as SimVec3;
 use super::model::HudFeed;
 use super::{Armed, HudState, ground_point};
 use crate::input::orders::Aim;
+use crate::input::where_point::WherePoint;
 use crate::render::units::{NeedsModel, TeamColour, to_bevy};
 
-use crate::render::ghost::{PinnedBlueprint, BLOCKED, CLEAR, FootprintGrid, Ghost};
+use crate::render::ghost::{BENEFICIAL, PinnedBlueprint, BLOCKED, CLEAR, FootprintGrid, Ghost};
 #[cfg(test)]
 use crate::render::ghost::tint_ghost;
 
@@ -28,8 +29,21 @@ use crate::render::ghost::tint_ghost;
 pub(crate) struct PlacementInputs<'w, 's> {
     maps: Query<'w, 's, &'static super::object_footprints::MapFootprintRegions>,
     link: Option<Res<'w, crate::sim_link::SimLink>>,
+    where_point: Option<Res<'w, WherePoint>>,
 }
+
 impl PlacementInputs<'_, '_> {
+    /// The point an armed build is aimed at: the main view's order point with its height, as for every other armed
+    /// command (read from the executable, static; `input::where_point`), or, where the input plugin does not run (a
+    /// headless render), the point on the plane at the builder's height.
+    pub(super) fn point(&self, feed: &HudFeed, armed: &Armed, aim: crate::input::select::AimState) -> Option<SimVec3> {
+        let builder = feed.view.unit(armed.builder)?;
+        match self.where_point.as_deref() {
+            Some(order) => order.point.map(|p| SimVec3::from_f32(p.to_array())),
+            None => ground_point(aim.ray, builder.pos.y.to_f32()),
+        }
+    }
+
     fn status(
         &self,
         feed: &HudFeed,
@@ -38,12 +52,13 @@ impl PlacementInputs<'_, '_> {
         at: SimVec3,
     ) -> crate::ui::hud::placement::GhostSite {
         let Some(db) = feed.content.as_deref() else {
-            return crate::ui::hud::placement::GhostSite { at, heading: site::cardinal_heading(armed.turns), status: Ok(()), orbit: None };
+            return crate::ui::hud::placement::GhostSite { at, heading: site::cardinal_heading(armed.turns), status: Ok(()), orbit: None, beneficial: false };
         };
         let regions: Vec<_> = self
             .maps
             .iter()
-            .flat_map(|map| map.0.regions.iter().cloned())
+            .flat_map(|map| crate::ui::hud::placement::standing_regions(&feed.view, &map.0.regions))
+            .map(|(_, region)| region.clone())
             .collect();
         let production = self.link.as_ref()
             .map_or(&[][..], |link| link.production());
@@ -87,6 +102,7 @@ pub(crate) struct FootprintAssets {
     cell_size: f32,
     clear: Handle<StandardMaterial>,
     blocked: Handle<StandardMaterial>,
+    beneficial: Handle<StandardMaterial>,
     pub(super) occupied: Handle<StandardMaterial>,
 }
 
@@ -103,8 +119,8 @@ impl FootprintAssets {
     }
 }
 
-/// A live, owned builder placing a station supplies the construction plane.
-pub(super) fn placement_height(state: &HudState, feed: &HudFeed) -> Option<f32> {
+/// The height a station is being placed at ([`PlacementInputs::point`]), while an own live builder does so.
+pub(super) fn placement_height(state: &HudState, feed: &HudFeed, order: Option<&WherePoint>) -> Option<f32> {
     let armed = state.placing.as_ref()?;
     let db = feed.content.as_deref()?;
     let def = db.unit(armed.what)?;
@@ -112,7 +128,7 @@ pub(super) fn placement_height(state: &HudState, feed: &HudFeed) -> Option<f32> 
         return None;
     }
     let builder = feed.view.unit(armed.builder)?;
-    (builder.owner == feed.player).then(|| builder.pos.y.to_f32())
+    (builder.owner == feed.player).then(|| order.map_or_else(|| builder.pos.y.to_f32(), |order| order.y))
 }
 
 fn footprint_material(color: Color) -> StandardMaterial {
@@ -143,11 +159,25 @@ fn footprint_shape(radius: f32, cell_size: f32) -> (u32, f32) {
     (count, cell_size.max(2.0 * radius / count as f32))
 }
 
+/// The station-grid cells under the footprint `around` (round the origin) of a `footprintAligned` class that stands at
+/// `at` (render space), again round the origin. `None`: another class, or no map to count from.
+fn covered_cells(db: &sta_content::ContentDb, def: sta_sim::ContentKey, map: Option<&PlacementBounds>, at: Vec3, around: site::Bounds) -> Option<site::Bounds> {
+    db.unit(def).filter(|unit| unit.footprint_aligned(db.profile()))?;
+    let (lo, hi) = map?.0?;
+    let grid = site::StationGrid::new(lo, hi, db.rules().cfg.station_grid_size())?;
+    let at = SimVec3::from_f32([at.x, 0.0, -at.z]);
+    let moved = |b: site::Bounds, x: sta_sim::Fixed, z: sta_sim::Fixed| site::Bounds {
+        min: (b.min.0 + x, b.min.1 + z),
+        max: (b.max.0 + x, b.max.1 + z),
+    };
+    Some(moved(grid.covered(moved(around, at.x, at.z)), -at.x, -at.z))
+}
+
 /// Give visible ghosts a square placement grid, sharing meshes by cell count.
-/// Its extent encloses the current simulator footprint. The overlay neither
-/// snaps the accepted build site nor shows the cells of the station grid the
-/// sim tests ([`sta_sim::production::site::StationGrid`]), which run from the
-/// map's corner rather than the ghost's.
+/// Its extent is the footprint, one rectangle round the ghost. A `footprintAligned`
+/// class shows the cells of the station grid its footprint covers instead
+/// ([`sta_sim::production::site::StationGrid`], counted from the map's corner; read
+/// from the hooks, static).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_footprints(
     mut commands: Commands,
@@ -168,8 +198,9 @@ pub(crate) fn sync_footprints(
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
+    (order, map): (Option<Res<WherePoint>>, Option<Res<PlacementBounds>>),
 ) {
-    if placement_height(&state, &feed).is_none() {
+    if placement_height(&state, &feed, order.as_deref()).is_none() {
         for (entity, ..) in &grids {
             commands.entity(entity).despawn();
         }
@@ -189,6 +220,7 @@ pub(crate) fn sync_footprints(
             cell_size: read_spacing(),
             clear: materials.add(footprint_material(CLEAR)),
             blocked: materials.add(footprint_material(BLOCKED)),
+            beneficial: materials.add(footprint_material(BENEFICIAL)),
             occupied: materials.add(footprint_material(OCCUPIED)),
         };
         commands.insert_resource(assets);
@@ -206,6 +238,7 @@ pub(crate) fn sync_footprints(
         let cardinal = |axis: f32| sta_sim::Fixed::from_int(axis.round() as i32);
         let heading = (cardinal(heading.x), cardinal(-heading.z));
         let bounds = site::placement_bounds(db, ghost.def, SimVec3::ZERO, heading);
+        let bounds = covered_cells(db, ghost.def, map.as_deref(), pose.translation, bounds).unwrap_or(bounds);
         let min = Vec2::new(bounds.min.0.to_f32(), bounds.min.1.to_f32());
         let max = Vec2::new(bounds.max.0.to_f32(), bounds.max.1.to_f32());
         let centre = (min + max) * 0.5;
@@ -216,10 +249,10 @@ pub(crate) fn sync_footprints(
             rotation: inverse,
             scale,
         };
-        let material = if ghost.status.is_some_and(|s| s.is_ok()) {
-            &assets.clear
-        } else {
-            &assets.blocked
+        let material = match ghost.status {
+            Some(Ok(())) if ghost.beneficial => &assets.beneficial,
+            Some(Ok(())) => &assets.clear,
+            _ => &assets.blocked,
         };
         let existing = children
             .iter_descendants(root)
@@ -334,14 +367,10 @@ pub(crate) fn update_ghost(
             continue;
         }
         have = true;
-        let y = feed
-            .view
-            .unit(armed.builder)
-            .map_or(0.0, |b| b.pos.y.to_f32());
         let at = aim
             .as_ref()
             .and_then(|a| a.0)
-            .and_then(|a| ground_point(a.ray, y));
+            .and_then(|a| inputs.point(&feed, armed, a));
         match at {
             Some(at) => {
                 // The placement rule the sim applies: an orbital station snaps onto a planet's orbit.
@@ -354,6 +383,7 @@ pub(crate) fn update_ghost(
                 t.translation = to_bevy(site.at.to_f32());
                 t.look_to(Vec3::new(site.heading.0.to_f32(), 0.0, -site.heading.1.to_f32()), Vec3::Y);
                 g.status = Some(site.status);
+                g.beneficial = site.beneficial;
                 *vis = Visibility::Inherited;
             }
             None => *vis = Visibility::Hidden,
@@ -378,6 +408,7 @@ pub fn refusal(e: SiteError) -> &'static str {
     match e {
         SiteError::OffMap => "Cannot build here: off the map",
         SiteError::Blocked => "Cannot build here: the site is blocked",
+        SiteError::Unsuited => "Cannot build here: too near to or too far from the units this station depends on",
     }
 }
 
@@ -411,6 +442,46 @@ mod tests {
         let (cells, spacing) = footprint_shape(100_000.0, 25.0);
         assert_eq!(cells, 128);
         assert!(cells as f32 * spacing >= 200_000.0);
+    }
+
+    /// A `footprintAligned` class shows whole cells of the station grid from the map's corner, another its own rectangle.
+    #[test]
+    fn an_aligned_station_shows_the_grid_cells_it_covers() {
+        let int = sta_sim::Fixed::from_int;
+        let rect = |x0, z0, x1, z1| site::Bounds { min: (int(x0), int(z0)), max: (int(x1), int(z1)) };
+        for (aligned, profile) in [(true, sta_content::Profile::FleetOps4), (true, sta_content::Profile::Sta2Classic), (false, sta_content::Profile::Fo4)] {
+            let mut unit = sta_content::UnitDef::new("fx_yard", "shipyard");
+            let text = format!("classLabel = \"shipyard\"\nfootprintAligned = {}\n", u8::from(aligned));
+            unit.raw = std::sync::Arc::new(sta_odf::resolve("fx_yard", &mut |_| Some(text.clone())).unwrap());
+            let db = sta_content::ContentDb::builder().profile(profile).unit(unit).build().unwrap();
+            let map = PlacementBounds(Some((SimVec3::from_f32([-1010.0, 0.0, -1000.0]), SimVec3::from_f32([1000.0, 0.0, 1000.0]))));
+            // Render space: z is turned. The site is at x 25, z 25; its box reaches from 5 to 45 both ways.
+            let cells = covered_cells(&db, db.key("fx_yard").unwrap(), Some(&map), Vec3::new(25.0, 0.0, -25.0), rect(-20, -20, 20, 20));
+            let shown = aligned && profile != sta_content::Profile::Sta2Classic;
+            // Cells of 50 from -1010 and -1000: -10..90 and 0..50.
+            assert_eq!(cells, shown.then(|| rect(-35, -25, 65, 25)), "{profile:?}");
+        }
+    }
+
+    /// An armed build is aimed at the order point, height included; without one at the builder's height.
+    #[test]
+    fn an_armed_build_takes_the_height_of_the_order_point() {
+        let db = sta_content::fake::db();
+        let what = db.key("fx_station").unwrap();
+        let feed = HudFeed { view: placement_view(&db), content: Some(std::sync::Arc::new(db)), ..Default::default() };
+        let armed = Armed { turns: 0, builder: sta_sim::EntityId(1), what, odf: "fx_station".into() };
+        let aim = crate::input::select::AimState { cursor: Vec2::ZERO, ray: Ray3d::new(Vec3::new(10.0, 100.0, -20.0), Dir3::NEG_Y), clip_from_world: Mat4::IDENTITY, size: Vec2::ONE };
+        let mut world = World::new();
+        world.insert_resource(HudState { placing: Some(armed.clone()), ..default() });
+        let shown = |world: &mut World| {
+            let (feed, armed) = (feed.clone(), armed.clone());
+            world.run_system_once(move |inputs: PlacementInputs, state: Res<HudState>| {
+                (inputs.point(&feed, &armed, aim), placement_height(&state, &feed, inputs.where_point.as_deref()))
+            }).unwrap()
+        };
+        assert_eq!(shown(&mut world), (Some(SimVec3::from_f32([10.0, 0.0, 20.0])), Some(0.0)));
+        world.insert_resource(WherePoint { y: 40.0, point: Some(Vec3::new(10.0, 40.0, 20.0)), ..default() });
+        assert_eq!(shown(&mut world), (Some(SimVec3::from_f32([10.0, 40.0, 20.0])), Some(40.0)));
     }
 
     #[test]

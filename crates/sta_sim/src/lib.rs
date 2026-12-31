@@ -808,7 +808,8 @@ impl Sim {
                 }
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
-                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+                let suits = at.is_none_or(|at| self.site_suits(&db, *builder, *what, at));
+                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth, suits);
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
                     // As after a move order: the same site again starts the watch anew.
