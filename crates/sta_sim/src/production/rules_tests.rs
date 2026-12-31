@@ -41,6 +41,14 @@ fn each_game_gets_its_default_rally() {
 }
 
 #[test]
+fn each_game_gets_its_build_reach() {
+    let fixed = |test: fn(FixedReach) -> bool| games(|p| matches!(BuildReach::of(p), BuildReach::Fixed(r) if test(r)));
+    assert_eq!(games(|p| BuildReach::of(p) == BuildReach::Steered), [Native, Sta1Classic]);
+    assert_eq!(fixed(|r| (r.rig, r.evolver, r.far_class) == (15, 15, None)), [FleetOps4, Fo3, Sta2Classic]);
+    assert_eq!(fixed(|r| (r.rig, r.evolver) == (150, 10) && r.far_class.is_some_and(|(class, _)| class == 99)), [Fo4]);
+}
+
+#[test]
 fn each_game_gets_its_building_sites() {
     assert_eq!(games(|p| SiteRule::of(p) == SiteRule::ThreeLayers), ARMADA_2_FAMILY);
     assert_eq!(games(|p| SiteRule::of(p) == SiteRule::OverlapOnly), [Native, Sta1Classic]);
