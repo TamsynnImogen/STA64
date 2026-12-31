@@ -108,7 +108,7 @@ use crate::{Sim, SimEvent, TICK_HZ};
 
 /// How far short of its goal a move must end to be told to the player (STA64's own interim choice, not measured): a
 /// click just inside a field or beside a station, or a place in a formation just missed, is not worth a word.
-pub(crate) const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
+const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
@@ -632,6 +632,15 @@ impl Sim {
     /// Whether `id` follows another craft in a formation: its goal is a place that moves with the leader.
     pub(crate) fn follows_in_formation(&self, id: EntityId) -> bool {
         self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id)
+    }
+
+    /// Whether the player is to hear that the move of `id` to `goal` ends where it is now
+    /// ([`SimEvent::OrderFellShort`]): well short of it, and with no way point left to fly to.
+    pub(crate) fn move_fell_short(&self, id: EntityId, goal: Vec3) -> bool {
+        self.units.get(id).is_some_and(|u| flat_dist_xz(u.pos, goal) > SHORT_OF_GOAL)
+            && self.flies_a_move(id)
+            && !self.follows_in_formation(id)
+            && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty())
     }
 
     /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
