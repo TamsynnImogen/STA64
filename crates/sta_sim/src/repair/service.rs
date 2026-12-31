@@ -95,6 +95,9 @@ pub struct Repairs {
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
     /// ([`Sim::end_repair_trip`]).
     unreached: Vec<Unreached>,
+    /// The ships that carry the mark of a repair trip a computer player's retreat rule sent them on, ascending
+    /// ([`Repairs::trip_marked`]).
+    trip_marks: Vec<EntityId>,
 }
 
 /// A row of [`Repairs::unreached`]: the ship, the yard, the ship's place and the tick.
@@ -256,6 +259,55 @@ impl Repairs {
         true
     }
 
+    /// Whether `ship` carries the mark of a repair trip: a computer player's ship that left for a yard by itself where
+    /// the game marks it (`RetreatRules::marks_the_trip`). The mark outlasts the trip when an order
+    /// called the ship off its way; these end it:
+    /// - the ship leaves a yard after a repair, changes sides, or a script clears its special-forces flag, which the
+    ///   engine's mark is (read from the executables, static);
+    /// - the trip ends without an order: the yard is lost or no longer takes the ship, the ship needs no repair any
+    ///   more, or the stuck-order watch ended the trip (STA64's own: the originals were not read for these);
+    /// - the ship is ordered to a yard (STA64's own: a computer player gives that order to a marked ship whose fleet
+    ///   has ended, where the originals leave it standing; an accepted difference).
+    pub fn trip_marked(&self, ship: EntityId) -> bool {
+        self.trip_marks.binary_search(&ship).is_ok()
+    }
+
+    pub(crate) fn mark_trip(&mut self, ship: EntityId) {
+        if let Err(at) = self.trip_marks.binary_search(&ship) {
+            self.trip_marks.insert(at, ship);
+        }
+    }
+
+    pub(crate) fn unmark_trip(&mut self, ship: EntityId) {
+        if let Ok(at) = self.trip_marks.binary_search(&ship) {
+            self.trip_marks.remove(at);
+        }
+    }
+
+    pub(crate) fn trip_mark_rows(&self) -> &[EntityId] {
+        &self.trip_marks
+    }
+
+    pub(crate) fn restore_trip_marks(&mut self, rows: Vec<EntityId>, units: &crate::world::Entities) -> bool {
+        if !rows.windows(2).all(|w| w[0] < w[1]) || rows.iter().any(|&ship| units.get(ship).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return false;
+        }
+        self.trip_marks = rows;
+        true
+    }
+
+    /// The marks into the digest; nothing without one, so worlds without them hash as before.
+    pub(crate) fn hash_trip_marks(&self, h: &mut Fnv) {
+        if self.trip_marks.is_empty() {
+            return;
+        }
+        h.str("repair-trip-marks-v1");
+        h.u64(self.trip_marks.len() as u64);
+        for ship in &self.trip_marks {
+            h.u64(u64::from(ship.0));
+        }
+    }
+
     /// Take `ship` out of any queue.
     pub(crate) fn end(&mut self, ship: EntityId) {
         for (_, q) in &mut self.queues {
@@ -273,7 +325,10 @@ impl Repairs {
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
         if let Some((_, queue)) = self.queues.iter().find(|(y, _)| *y == id) {
             self.priority.retain(|ship| !queue.contains(ship));
+            // The trips to a yard that is gone are over, and their marks with them.
+            self.trip_marks.retain(|ship| !queue.contains(ship));
         }
+        self.trip_marks.retain(|&ship| ship != id);
         self.queues.retain(|(y, _)| *y != id);
         self.motions.retain(|(_, y, _)| *y != id);
         self.unreached.retain(|&(ship, yard, ..)| ship != id && yard != id);
@@ -353,7 +408,7 @@ impl Repairs {
     }
 
     pub(crate) fn to_rec(&self) -> RepairsRec {
-        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */, unreached: _ /* `unreached_rows` */ } = self;
+        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */, unreached: _ /* `unreached_rows` */, trip_marks: _ /* `trip_mark_rows` */ } = self;
         RepairsRec { version: 2, queues: queues.clone(), beams: beams.clone() }
     }
 
@@ -376,7 +431,7 @@ impl Repairs {
         let n = seen.len();
         seen.sort();
         seen.dedup();
-        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new(), unreached: Vec::new() })
+        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new(), unreached: Vec::new(), trip_marks: Vec::new() })
     }
 }
 
@@ -506,6 +561,7 @@ impl Sim {
     pub(crate) fn end_repair_trip(&mut self, ship: EntityId) {
         let Some(yard) = self.repairs.yard_of(ship) else { return };
         self.repairs.end(ship);
+        self.repairs.unmark_trip(ship);
         let Some(u) = self.units.get(ship).filter(|u| self.a2_computer_seat(u.owner)) else { return };
         let row = (ship, yard, u.pos, self.clock);
         match self.repairs.unreached.binary_search_by_key(&(ship, yard), |r| (r.0, r.1)) {
@@ -545,6 +601,12 @@ impl Sim {
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
+        // An order to a yard ends the mark of an earlier trip ([`Repairs::trip_marked`]).
+        for &id in &ids {
+            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                self.repairs.unmark_trip(id);
+            }
+        }
         // SIM-41: a repair ship told to repair a ship that is not a yard for it beams it.
         let beamed = yard.filter(|_| !priority).map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
         // Armada II family: a repair ship under another controller takes the order and does nothing.
@@ -698,6 +760,9 @@ impl Sim {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
                     }
                     self.repairs.end(ship);
+                    // The trip is over without an order: the ship is free to leave for a yard again. One that is
+                    // docked leaves the yard after its repair, which ends the mark in every case.
+                    self.repairs.unmark_trip(ship);
                     self.set_target(ship, None);
                     if valid && motion == Some(DockMotion::Docked) {
                         self.repairs.set_motion(ship, yard, DockMotion::Leaving);

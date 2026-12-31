@@ -317,6 +317,7 @@ impl Sim {
         if !self.repairs.is_empty() {
             self.repairs.hash_into(&mut h);
         }
+        self.repairs.hash_trip_marks(&mut h);
         self.recycles.hash_into(&mut h);
         self.nebula_shields.hash_into(&mut h);
         if !self.relations.is_empty() {

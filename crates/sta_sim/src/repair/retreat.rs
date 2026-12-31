@@ -30,6 +30,11 @@
 //!   sides. The Armada II family tests the seat's AI-team flag. Armada I tests nothing, so its computer sides are in
 //!   either way (read from the executables, static). That its human's craft fight on is STA64's interim choice, not
 //!   measured.
+//! - A craft that leaves for a yard by this rule is marked in the Armada II family (`marks_the_trip` in
+//!   [`RetreatRules`]; the engine's mark is its special-forces flag, set by the repair routine, read from the
+//!   executables and hooks, static, by two readers). A fleet's order can call it off its way; marked, it does not leave
+//!   a second time, until it has left a yard after a repair or something else ends the mark
+//!   ([`super::Repairs::trip_marked`]). A craft that warps to its base for want of a yard carries no mark.
 //! - Skips starbases, special-forces craft, craft with another live scripted job (only the attack routine
 //!   and the idle one make the check, so a search and destroy, a guard or a patrol fights on: read from the
 //!   executable, static),
@@ -141,6 +146,7 @@ impl Sim {
                 || !u.mobile()
                 || !self.a2_computer_seat(u.owner)
                 || self.repairs.yard_of(u.id).is_some()
+                || self.repairs.trip_marked(u.id)
                 || self.switches.get(u.id).special_forces
                 || self.scripted.job(u.id).is_some() && !self.attacks_without_a_target(u.id)
             {
@@ -224,6 +230,9 @@ impl Sim {
                 // Chosen now: each ship sent makes a yard's line longer for the next.
                 None => if let Some(yard) = self.retreat_yard(&db, id) {
                     self.apply_repair(owner, &[id], Some(yard), false);
+                    if rules.marks_the_trip && self.repairs.yard_of(id).is_some() {
+                        self.repairs.mark_trip(id);
+                    }
                 },
                 Some(site) => self.retreat_to_spot(&db, owner, id, site),
             }

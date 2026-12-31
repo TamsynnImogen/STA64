@@ -326,6 +326,10 @@ pub(crate) struct RetreatRules {
     pub measured_by: RetreatMeasure,
     /// When no yard takes the ship, it warps to a base. Else it carries on.
     pub warps_to_base_without_yard: bool,
+    /// A ship that leaves for a yard by this rule carries a mark from then on ([`super::Repairs::trip_marked`]): it
+    /// does not leave for repair a second time, and the computer player gives it no new goal, though an order of the
+    /// fleet it is in may have called it off its way. Leaving a yard after a repair ends the mark.
+    pub marks_the_trip: bool,
 }
 
 /// When a computer player's damaged ship leaves for repair.
@@ -352,12 +356,15 @@ impl RetreatRules {
         retreats: Retreats::WhileAttacking, // S
         measured_by: RetreatMeasure::OnePool, // S
         warps_to_base_without_yard: false, // S
+        marks_the_trip: false, // ?: not read
     };
 
     const ARMADA_2: RetreatRules = RetreatRules {
         retreats: Retreats::WhileAttackingOrIdle, // S
         measured_by: RetreatMeasure::Shields, // S
         warps_to_base_without_yard: false, // S
+        // S, by two readers; the hooks and Roots leave it as it is. The engine's mark is its special-forces flag.
+        marks_the_trip: true,
     };
 
     const FLEET_OPS: RetreatRules = RetreatRules {
@@ -371,6 +378,7 @@ impl RetreatRules {
         retreats: Retreats::Never,
         measured_by: RetreatMeasure::Shields,
         warps_to_base_without_yard: false,
+        marks_the_trip: false,
     };
 
     pub fn of(profile: Profile) -> &'static RetreatRules {

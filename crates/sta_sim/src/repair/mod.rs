@@ -30,4 +30,6 @@ mod service_tests;
 #[cfg(test)]
 mod ship_tests;
 #[cfg(test)]
+mod trip_mark_tests;
+#[cfg(test)]
 mod trip_tests;
