@@ -389,6 +389,10 @@ pub fn sync_units(
     for id in link.production().iter().filter_map(|row| row.research.as_ref()?.replacing) {
         want.remove(&id);
     }
+    // A unit being recycled is not drawn: its model comes apart in its place (`render::unbuild`).
+    for row in link.recycling() {
+        want.remove(&row.unit);
+    }
     // A unit whose class sets `hidden` (a helper object a script places) has no drawing at all: without a
     // root it has no model, health bar, hover frame or pick body.
     if let Some(content) = &content {
@@ -720,6 +724,7 @@ impl UnitModels {
 pub fn attach_models(
     mut commands: Commands,
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
+        Has<crate::render::unbuild::Unbuild>, Option<&crate::render::replaced::FractionModel>,
     )>,
     mut moons: ResMut<crate::render::moons::MoonVariants>,
     mut silhouettes: Option<ResMut<crate::render::strategic::Silhouettes>>,
@@ -736,7 +741,7 @@ pub fn attach_models(
     device: Option<Res<RenderDevice>>,
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
-    for (e, need, team, owner, sim, preview, build_visual, mark) in &pending {
+    for (e, need, team, owner, sim, preview, build_visual, mark, unbuild, fraction) in &pending {
         commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
@@ -752,9 +757,10 @@ pub fn attach_models(
         }
         // A resource moon's marker is drawn as the moon the game swaps it for (RND-16).
         let def = moons.moon_for(&vfs.0, &content.0, def, sim.map_or(0, |s| s.0.0 as u64)).unwrap_or(def);
-        let override_model = build_visual.and_then(|visual| visual.model_override(&content.0));
-        let key = override_model.unwrap_or(&def.model).to_ascii_lowercase().trim_end_matches(".sod").to_owned();
-        let found = if override_model.is_some() {
+        let cocoon = build_visual.and_then(|visual| visual.model_override(&content.0));
+        let override_model = cocoon.or(fraction.map(|f| f.0.as_str()));
+        let key = override_model.map_or_else(|| model_key(def), lookup_key);
+        let found = if cocoon.is_some() {
             models.cocoon(&vfs.0, &key)
         } else {
             models.get(&vfs.0, &key)
@@ -799,7 +805,7 @@ pub fn attach_models(
         let owned = owner.is_some_and(|o| o.0 != sta_sim::world::NEUTRAL);
         // A resource (a moon) is neutral and never moves, but is clicked for its info and
         // as a mining target, so it gets a click radius too: of the moon the marker was swapped for.
-        if build_visual.is_none() && (mobile || owned || def.resource.is_some()) {
+        if build_visual.is_none() && !unbuild && fraction.is_none() && (mobile || owned || def.resource.is_some()) {
             let radius = if def.resource.is_some() { crate::shared::map_objects::resource_pick_radius(radius) } else { radius };
             commands.entity(e).insert(SelectRadius(radius.max(5.0)));
         }
@@ -887,6 +893,22 @@ pub fn attach_models(
             if stats.triangles > 0 {
                 commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             }
+            // A cocoon grows with its build; without the three boxes it keeps its own size.
+            let mut boxed = |def: &sta_content::UnitDef| {
+                let (lo, hi) = models.get(&vfs.0, &model_key(def))?.bounds?;
+                let scale = def.scale.to_f32();
+                Some(crate::render::overlays::ModelBounds::from_legacy(lo, hi, if scale > 0.0 { scale } else { 1.0 }))
+            };
+            if let Some((lo, hi)) = bounds
+                && let Some(evolver) = build_visual.and_then(|v| v.embryo()).and_then(|k| content.0.unit(k)).and_then(&mut boxed)
+                && let Some(product) = boxed(def)
+            {
+                let cocoon = crate::render::overlays::ModelBounds::from_legacy(lo, hi, 1.0);
+                commands.entity(e).insert((
+                    crate::render::build_visuals::CocoonFit { cocoon, evolver, product },
+                    crate::render::fx::specials::UnitFade { cloak: 1.0, build: 0.0 },
+                ));
+            }
             continue;
         }
         if let Some(unit) = sim && def.latinum_freighter.is_some() {
@@ -929,6 +951,15 @@ pub fn attach_models(
         debug!("unit model attached: id={:?} odf={} model={key} meshes={} triangles={} missing_textures={:?}",
             sim.map(|s| s.0), def.odf, stats.meshes, stats.triangles, stats.missing_textures);
     }
+}
+
+fn lookup_key(model: &str) -> String {
+    model.to_ascii_lowercase().trim_end_matches(".sod").to_owned()
+}
+
+/// The name a definition's model is looked up by.
+fn model_key(def: &sta_content::UnitDef) -> String {
+    lookup_key(&def.model)
 }
 
 /// How a unit under construction is revealed. Every game reveals by face limit; none reads `constructionChunks`

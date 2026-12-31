@@ -61,7 +61,11 @@
 //! - **Look.** Each piece is drawn with the `StandardMaterial` of the part it was cut from (its texture and team colour),
 //!   lit by the scene. INTERIM: the original draws chunks with the hull materials, lit on the CPU; STA64's hull look is not
 //!   applied to them (its shader reads more of the mesh than the pieces carry). No smoke from the pieces (INTERIM: the
-//!   original's, at its highest detail level, waits for a detail mapping). Roots' Borg overlay rule is not applied.
+//!   original's, at its highest detail level, waits for a detail mapping). The pieces are cut from what is drawn: Roots
+//!   cuts a model's `borg` node of a Borg player's units only (read from the executable, static), and STA64 draws that
+//!   node on no unit yet.
+//! - **Other models.** A construction effect taken away, a cocoon and a replacement weapon's `replacementFractionSOD`
+//!   break up the same way ([`Shatter`]).
 //!
 //! The meshes of the pieces are made for the renderer alone and carry position, normal and texture coordinates, which is
 //! all `StandardMaterial` needs; nothing reads them after they are made, and they go with the last piece holding them.
@@ -74,6 +78,7 @@ use sta_sim::{EntityId, Removal, SimEvent, TICK_HZ};
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
+use crate::render::construction::ConstructionPart;
 use crate::render::hulls::{HullPart, HullSource, HullTriangle, HullTriangles};
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
@@ -368,6 +373,12 @@ struct Live {
 }
 
 impl Live {
+    fn of(pieces: &Query<(Entity, &HullPiece)>, settings: &Settings) -> Live {
+        let mut sorted: Vec<(f64, Entity)> = pieces.iter().map(|(e, p)| (p.born, e)).collect();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Live { alive: sorted.into_iter().map(|(_, e)| e).collect(), max: settings.max_chunks as usize }
+    }
+
     /// Frees the oldest piece while more than the cap are alive (one check, as the original makes before a new piece).
     fn check(&mut self, cmds: &mut Commands) {
         if self.alive.len() > self.max
@@ -383,6 +394,11 @@ struct Part<'a> {
     tris: &'a [HullTriangle],
     at: GlobalTransform,
     material: Handle<StandardMaterial>,
+}
+
+/// The bounding radius of a drawn model in world units.
+fn drawn_radius(parts: &[Part]) -> f32 {
+    bounding_radius(parts.iter().flat_map(|p| p.tris.iter().flat_map(|t| t.positions).map(|q| p.at.transform_point(Vec3::from(q)))))
 }
 
 /// The pieces of each unit that explodes where the local player can see it, cut from its drawn hull parts.
@@ -411,9 +427,7 @@ fn spawn_pieces(
     let settings = Settings::from_cfg(db.explosions().chunks(), rules);
     let tick = (clock.now() * TICK_HZ as f64).max(0.0) as u64;
     let born = clock.now() * TICK_HZ as f64;
-    let mut sorted: Vec<(f64, Entity)> = live.iter().map(|(e, p)| (p.born, e)).collect();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut live = Live { alive: sorted.into_iter().map(|(_, e)| e).collect(), max: settings.max_chunks as usize };
+    let mut live = Live::of(&live, &settings);
     for SimMsg(ev) in msgs.read() {
         let SimEvent::Destroyed { id, cause, .. } = ev else { continue };
         let black_hole = match cause {
@@ -425,7 +439,12 @@ fn spawn_pieces(
         // A unit without a drawn entity is one the local player cannot see (and one the client has no model of).
         let Some(&root) = ents.0.get(id) else { continue };
         // The class keys, from the last view that held the unit (the one before its removal).
-        let def = link.as_deref().and_then(|l| l.prev().unit(*id).or_else(|| l.curr().unit(*id))).and_then(|u| db.unit(u.def));
+        let unit = link.as_deref().and_then(|l| l.prev().unit(*id).or_else(|| l.curr().unit(*id)));
+        // Of an unfinished station only the revealed faces fly: `render::unbuild` throws them.
+        if unit.is_some_and(|u| u.progress.is_some_and(|p| p < sta_sim::Fixed::ONE)) {
+            continue;
+        }
+        let def = unit.and_then(|u| db.unit(u.def));
         if let ChunkRules::Armada2 { fo_gate } = rules
             && let Some(def) = def
             && (def.hidden || (*cause == Removal::Exploded && fo_gate && def.fx.no_explosion_chunks))
@@ -443,51 +462,155 @@ fn spawn_pieces(
                 Some(Part { tris: &tris.0[..], at: *at, material })
             })
             .collect();
-        let model_radius = bounding_radius(drawn.iter().flat_map(|p| p.tris.iter().flat_map(|t| t.positions).map(|q| p.at.transform_point(Vec3::from(q)))));
+        let model_radius = drawn_radius(&drawn);
         let mut rng = PieceRng::for_death(*id, tick);
         for part in &drawn {
-            let (scale, rotation, _) = part.at.to_scale_rotation_translation();
-            let world_scale = scale.max_element().max(f32::EPSILON);
-            let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| -> Entity {
-                let (mesh, centre, radius) = piece_mesh(part.tris, faces);
-                let mut m = match rules {
-                    _ if disassemble => Motion { velocity: Vec3::Y * (model_radius / 10.0), spin: Vec3::ZERO, life: 10.0 },
-                    ChunkRules::Armada2 { .. } => motion_a2(rng, &settings, model_radius, radius * world_scale),
-                    ChunkRules::Armada1 => motion_a1(rng, &settings),
-                };
-                let origin = part.at.transform_point(centre);
+            throw(&mut cmds, &mut meshes, &mut live, &mut rng, part, rules, &settings, model_radius, born, |origin, m| {
+                if disassemble {
+                    *m = Motion { velocity: Vec3::Y * (model_radius / 10.0), spin: Vec3::ZERO, life: 10.0 };
+                }
                 if let Some(black_hole) = black_hole {
                     m.velocity = (black_hole - origin) / m.life.max(f32::EPSILON);
                 }
-                cmds.spawn((
-                    HullPiece { born, life: m.life, origin, velocity: m.velocity, rotation, spin: m.spin },
-                    Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(part.material.clone()),
-                    Transform { translation: origin, rotation, scale },
-                    Visibility::default(),
-                ))
-                .id()
-            };
-            match rules {
-                ChunkRules::Armada2 { .. } => {
-                    for faces in cut(part.tris, settings.size_factor * model_radius / world_scale, &mut rng) {
-                        live.check(&mut cmds);
-                        let piece = spawn(&mut cmds, &mut rng, &faces);
-                        live.alive.push_back(piece);
-                    }
-                }
-                ChunkRules::Armada1 => {
-                    for (face, n) in a1_counts(part.tris.len(), settings.density).into_iter().enumerate() {
-                        live.check(&mut cmds);
-                        for _ in 0..n {
-                            let piece = spawn(&mut cmds, &mut rng, &[face]);
-                            live.alive.push_back(piece);
-                        }
-                    }
+            });
+        }
+    }
+}
+
+/// Cut one part into pieces and throw them; `steer` may change how a piece that starts at its origin flies.
+#[allow(clippy::too_many_arguments)]
+fn throw(
+    cmds: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    live: &mut Live,
+    rng: &mut PieceRng,
+    part: &Part,
+    rules: ChunkRules,
+    settings: &Settings,
+    model_radius: f32,
+    born: f64,
+    steer: impl Fn(Vec3, &mut Motion),
+) {
+    let (scale, rotation, _) = part.at.to_scale_rotation_translation();
+    let world_scale = scale.max_element().max(f32::EPSILON);
+    let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| -> Entity {
+        let (mesh, centre, radius) = piece_mesh(part.tris, faces);
+        let mut m = match rules {
+            ChunkRules::Armada2 { .. } => motion_a2(rng, settings, model_radius, radius * world_scale),
+            ChunkRules::Armada1 => motion_a1(rng, settings),
+        };
+        let origin = part.at.transform_point(centre);
+        steer(origin, &mut m);
+        cmds.spawn((
+            HullPiece { born, life: m.life, origin, velocity: m.velocity, rotation, spin: m.spin },
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(part.material.clone()),
+            Transform { translation: origin, rotation, scale },
+            Visibility::default(),
+        ))
+        .id()
+    };
+    match rules {
+        ChunkRules::Armada2 { .. } => {
+            for faces in cut(part.tris, settings.size_factor * model_radius / world_scale, rng) {
+                live.check(cmds);
+                let piece = spawn(cmds, rng, &faces);
+                live.alive.push_back(piece);
+            }
+        }
+        ChunkRules::Armada1 => {
+            for (face, n) in a1_counts(part.tris.len(), settings.density).into_iter().enumerate() {
+                live.check(cmds);
+                for _ in 0..n {
+                    let piece = spawn(cmds, rng, &[face]);
+                    live.alive.push_back(piece);
                 }
             }
         }
     }
+}
+
+/// The hull parts a drawn model is made of, and those of one under construction with only its revealed faces.
+type DrawnPart = (
+    Option<&'static HullTriangles>,
+    Option<&'static ConstructionPart>,
+    &'static GlobalTransform,
+    Option<&'static HullSource>,
+    Option<&'static MeshMaterial3d<StandardMaterial>>,
+    Option<&'static InheritedVisibility>,
+);
+
+/// Breaks a drawn model into pieces outside a unit's death: a construction effect taken away, a cocoon that opens, the
+/// model a replacement weapon names. They fly as a dead ship's do (read from the executable, static: the same routine;
+/// of a model under construction as many faces as are revealed, in the order of their reveal; no class key asks for
+/// less). Only under the Stock look.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::render) struct Shatter<'w, 's> {
+    clock: Res<'w, AnimClock>,
+    profile: Option<Res<'w, RenderProfile>>,
+    effects: Option<Res<'w, ProfileEffects>>,
+    content: Option<Res<'w, ContentRes>>,
+    children: Query<'w, 's, &'static Children>,
+    parts: Query<'w, 's, DrawnPart, With<HullPart>>,
+    live: Query<'w, 's, (Entity, &'static HullPiece)>,
+    meshes: Option<ResMut<'w, Assets<Mesh>>>,
+}
+
+impl Shatter<'_, '_> {
+    /// Throw the pieces of the model under `root`, and free the meshes only its construction used. The caller
+    /// despawns the root.
+    pub(in crate::render) fn shatter(&mut self, cmds: &mut Commands, root: Entity) {
+        let Some(meshes) = self.meshes.as_deref_mut() else { return };
+        let mut drawn = Vec::new();
+        for e in self.children.iter_descendants(root) {
+            let Ok((kept, building, at, source, standard, shown)) = self.parts.get(e) else { continue };
+            let tris = match building {
+                Some(part) => {
+                    let revealed = meshes.get(&part.partial).map(mesh_triangles).unwrap_or_default();
+                    meshes.remove(part.partial.id());
+                    revealed
+                }
+                None => kept.map(|k| k.0.to_vec()).unwrap_or_default(),
+            };
+            let Some(material) = source.map(|s| s.source.clone()).or_else(|| standard.map(|m| m.0.clone())) else { continue };
+            if shown.is_none_or(|v| v.get()) && !tris.is_empty() {
+                drawn.push((tris, *at, material));
+            }
+        }
+        let (Some(content), true) = (&self.content, stock_pieces(self.profile.as_deref(), self.effects.as_deref())) else { return };
+        let db = &content.0;
+        let rules = ChunkRules::of(db.profile());
+        let settings = Settings::from_cfg(db.explosions().chunks(), rules);
+        let born = self.clock.now() * TICK_HZ as f64;
+        let mut live = Live::of(&self.live, &settings);
+        let parts: Vec<Part> = drawn.iter().map(|(tris, at, material)| Part { tris, at: *at, material: material.clone() }).collect();
+        let model_radius = drawn_radius(&parts);
+        let mut rng = PieceRng::new(root.to_bits() ^ (born.max(0.0) as u64).rotate_left(32));
+        for part in &parts {
+            throw(cmds, meshes, &mut live, &mut rng, part, rules, &settings, model_radius, born, |_, _| {});
+        }
+    }
+}
+
+/// Every triangle a mesh's indices draw.
+fn mesh_triangles(mesh: &Mesh) -> Vec<HullTriangle> {
+    let (Some(positions), Some(normals), Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)), Some(indices)) = (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(|a| a.as_float3()),
+        mesh.attribute(Mesh::ATTRIBUTE_UV_0),
+        mesh.indices(),
+    ) else {
+        return Vec::new();
+    };
+    let corners: Vec<usize> = indices.iter().collect();
+    corners
+        .chunks_exact(3)
+        .map(|c| HullTriangle {
+            positions: [positions[c[0]], positions[c[1]], positions[c[2]]],
+            normals: [normals[c[0]], normals[c[1]], normals[c[2]]],
+            uvs: [uvs[c[0]], uvs[c[1]], uvs[c[2]]],
+        })
+        .collect()
 }
 
 /// Fly each piece and end it once its life has passed. The spin is applied on the piece's own axes; a constant rate

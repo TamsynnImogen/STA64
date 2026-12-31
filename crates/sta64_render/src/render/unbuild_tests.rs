@@ -1,0 +1,121 @@
+use super::*;
+use sta_sim::command::{Command, LocalRouter};
+use sta_sim::economy::recycle::RecycleView;
+use sta_sim::{PlayerId, TickOutput, WorldSource, WorldView};
+use std::sync::Arc;
+
+struct Still {
+    view: Arc<WorldView>,
+    recycling: Vec<RecycleView>,
+}
+
+impl WorldSource for Still {
+    fn view(&self) -> Arc<WorldView> {
+        self.view.clone()
+    }
+    fn step(&mut self, _: &[Command]) -> TickOutput {
+        TickOutput { view: self.view.clone(), events: Vec::new() }
+    }
+    fn recycle_view(&self) -> Vec<RecycleView> {
+        self.recycling.clone()
+    }
+}
+
+fn app(profile: Profile, recycling: Vec<RecycleView>) -> (App, Arc<WorldView>) {
+    let ship = sta_content::UnitDef::new("t_ship", "craft");
+    let db = ContentDb::builder().profile(profile).unit(ship).build().unwrap();
+    let view = sta_sim::fake::ScriptedSource::from_json5(
+        r#"{units: [
+            {id: 1, def: "t_ship", owner: 0, hull: 100, rails: [{at: 0, pos: {x: 0, y: 0, z: 0}}]},
+            {id: 2, def: "t_ship", owner: 0, hull: 100, rails: [{at: 0, pos: {x: 300, y: 0, z: 0}}]}
+        ]}"#,
+        &db,
+    ).unwrap().view();
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<AnimClock>()
+        .init_resource::<SimEntities>()
+        .add_message::<SimMsg>()
+        .insert_resource(LocalPlayer(Some(PlayerId(0))))
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SimLink::new(Box::new(Still { view: view.clone(), recycling }), Box::new(LocalRouter::new()), PlayerId(0)))
+        .add_systems(Update, (take_away_units, advance).chain());
+    (app, view)
+}
+
+fn apart(app: &mut App) -> Vec<(Of, f32, bool)> {
+    let world = app.world_mut();
+    world.query::<(&Unbuild, &ConstructionPreview, Has<BreaksUp>)>().iter(world).map(|(u, p, b)| (u.of, p.0, b)).collect()
+}
+
+fn without(view: &WorldView, id: u32) -> Arc<WorldView> {
+    let mut view = view.clone();
+    view.units.retain(|u| u.id != EntityId(id));
+    view.a1_specials.copies.retain(|c| *c != EntityId(id));
+    Arc::new(view)
+}
+
+/// The share left falls evenly from where the build stood; the whole way takes the whole time.
+#[test]
+fn a_model_comes_apart_evenly() {
+    assert_eq!(share_left(0.5, 10.0, 8.0, 12.0), 0.25);
+    assert_eq!(share_left(0.5, 10.0, 8.0, 14.0), 0.0);
+    assert_eq!(share_left(1.0, 10.0, 8.0, 10.0), NEARLY_WHOLE, "a whole model would count as finished");
+    assert_eq!(share_left(1.0, 0.0, 0.0, 0.0), 0.0);
+    assert_eq!((standing(0.5, 7), standing(1.0, 7), standing(0.1, 7)), (3, 7, 0));
+}
+
+/// A recycled unit has a model at the sim's share; when it dies the rest of it breaks up, and when it is done it goes.
+#[test]
+fn a_recycled_unit_comes_apart_with_the_sims_progress() {
+    let row = RecycleView { unit: EntityId(1), left: 30, ticks: 120 };
+    for dies in [true, false] {
+        let (mut app, view) = app(Profile::Sta2Classic, vec![row]);
+        app.update();
+        assert_eq!(apart(&mut app), vec![(Of::Recycled(EntityId(1)), 0.25, false)]);
+        if dies {
+            app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id: EntityId(1), by: None, cause: Removal::Decommissioned }));
+        }
+        app.world_mut().resource_mut::<SimLink>().feed(without(&view, 1));
+        app.update();
+        assert_eq!(apart(&mut app).iter().filter(|a| a.2).count(), usize::from(dies));
+        assert_eq!(apart(&mut app).len(), usize::from(dies));
+    }
+}
+
+/// Armada I's gemini copy comes apart where it stood when its time is up, not when it is shot down.
+#[test]
+fn a_gemini_copy_comes_apart_when_its_time_is_up() {
+    for (profile, dies, expected) in [(Profile::Sta1Classic, false, 1), (Profile::Sta1Classic, true, 0), (Profile::Sta2Classic, false, 0)] {
+        let (mut app, view) = app(profile, Vec::new());
+        let mut with_copy = (*view).clone();
+        with_copy.a1_specials.copies = vec![EntityId(2)];
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(with_copy.clone()));
+        let root = app.world_mut().spawn((Transform::from_xyz(300.0, 5.0, 0.0), TeamColour(Color::WHITE))).id();
+        app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(2), root);
+        app.update();
+        assert!(apart(&mut app).is_empty());
+        if dies {
+            app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id: EntityId(2), by: None, cause: Removal::Exploded }));
+        }
+        app.world_mut().resource_mut::<SimLink>().feed(without(&with_copy, 2));
+        app.update();
+        let world = app.world_mut();
+        let at: Vec<Vec3> = world.query_filtered::<&Transform, With<Unbuild>>().iter(world).map(|t| t.translation).collect();
+        assert_eq!(at, vec![Vec3::new(300.0, 5.0, 0.0); expected], "{profile:?}");
+    }
+}
+
+/// A build cancelled at a yard keeps coming apart by the clock, and breaks up when the yard goes.
+#[test]
+fn a_cancelled_build_breaks_up_with_its_yard() {
+    let (mut app, view) = app(Profile::Sta2Classic, Vec::new());
+    app.update();
+    let of = Of::Timed { yard: Some(EntityId(2)), born: 0.0, seconds: 10.0, from: 0.5 };
+    app.world_mut().spawn((Unbuild { def: ContentKey(0), of }, ConstructionPreview(0.5)));
+    app.update();
+    assert_eq!(apart(&mut app), vec![(of, 0.5, false)]);
+    app.world_mut().resource_mut::<SimLink>().feed(without(&view, 2));
+    app.update();
+    assert!(apart(&mut app)[0].2);
+}

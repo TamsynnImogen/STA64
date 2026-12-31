@@ -1980,6 +1980,10 @@ impl WorldSource for Sim {
         Sim::node_view(self)
     }
 
+    fn recycle_view(&self) -> Vec<economy::recycle::RecycleView> {
+        Sim::recycle_view(self)
+    }
+
     fn system_view(&self) -> Vec<combat::damage::SystemView> {
         Sim::system_view(self)
     }

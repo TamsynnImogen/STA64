@@ -13,9 +13,12 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::construction::{ConstructionEdges, ConstructionPart, ConstructionPreview};
 use crate::render::fx::quad::{self, FxQuadMaterial, Look};
-use crate::render::units::{NeedsModel, TeamColour, to_bevy};
+use crate::render::fx::specials::UnitFade;
+use crate::render::overlays::ModelBounds;
+use crate::render::units::{NeedsModel, TeamColour, cinematic_reveal, drawn_units, to_bevy};
 use crate::shared::local_player::LocalPlayer;
-use crate::sim_link::{ContentRes, SimEntity, SimLink};
+use crate::render::unbuild::{self, Leaves};
+use crate::sim_link::{ContentRes, SimEntity, SimLink, SimMsg};
 use crate::render::ghost::{Ghost, PinnedBlueprint};
 use crate::shared::team_colours::TeamColours;
 
@@ -37,6 +40,19 @@ impl BuildVisual {
     /// Who builds it: the yard, rig or evolver.
     pub(crate) fn builder(&self) -> EntityId {
         self.builder
+    }
+
+    pub(super) fn is_cocoon(&self) -> bool {
+        self.kind == Kind::Cocoon
+    }
+
+    pub(super) fn is_ship(&self) -> bool {
+        self.kind == Kind::Ship
+    }
+
+    /// The evolver whose cocoon this is.
+    pub(super) fn embryo(&self) -> Option<ContentKey> {
+        self.is_cocoon().then_some(self.builder_def)
     }
 }
 
@@ -66,6 +82,38 @@ impl BuildVisual {
 
 #[derive(Component)]
 pub(super) struct CocoonMesh;
+
+/// How a cocoon's model stands over its build: read from the Armada II executable, static. Over the first third it
+/// fades in at the size of the evolver's box, growing to [`COCOON_ROOM`] times it. After that it is opaque and its box
+/// goes from the evolver's to the product's, with that room around both. Each axis is fitted by itself and the
+/// cocoon's middle lies on the box's.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct CocoonFit {
+    pub(super) cocoon: ModelBounds,
+    pub(super) evolver: ModelBounds,
+    pub(super) product: ModelBounds,
+}
+
+/// How much larger than the hull inside it a cocoon is once it has closed (read from the executable, static).
+const COCOON_ROOM: f32 = 1.8;
+/// The share of the build over which it closes (read from the executable, static).
+const COCOON_CLOSES: f32 = 1.0 / 3.0;
+
+impl CocoonFit {
+    /// The cocoon's place against the site, and its opacity, with `progress` of the build done.
+    fn at(&self, progress: f32) -> (Transform, f32) {
+        let f = progress.clamp(0.0, 1.0);
+        let closing = (f / COCOON_CLOSES).min(1.0);
+        let room = 1.0 + (COCOON_ROOM - 1.0) * closing;
+        let grown = ((f - COCOON_CLOSES).max(0.0) / (1.0 - COCOON_CLOSES) * std::f32::consts::FRAC_PI_2).sin().powi(2);
+        let lo = self.evolver.min.lerp(self.product.min, grown);
+        let hi = self.evolver.max.lerp(self.product.max, grown);
+        let own = (self.cocoon.max - self.cocoon.min).max(Vec3::splat(f32::EPSILON));
+        let scale = (hi - lo) / own * room;
+        let middle = (self.cocoon.min + self.cocoon.max) * 0.5;
+        (Transform { translation: (lo + hi) * 0.5 - scale * middle, rotation: Quat::IDENTITY, scale }, closing)
+    }
+}
 
 #[derive(Component)]
 pub(super) struct EmbryoMesh;
@@ -116,11 +164,25 @@ pub struct BuildVisualsPlugin;
 
 impl Plugin for BuildVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.add_message::<SimMsg>().add_systems(
             Update,
-            (sync_build_visuals, sync_launch_portals)
+            (
+                (sync_build_visuals, sync_launch_portals),
+                (crate::render::unbuild::advance, crate::render::replaced::break_fractions),
+                crate::render::unbuild::break_up,
+            )
+                .chain()
                 .after(crate::render::units::sync_units)
                 .before(crate::render::units::attach_models)
+                .in_set(GameSet::Interpolate)
+                .run_if(resource_exists::<SimLink>)
+                .run_if(resource_exists::<ContentRes>),
+        );
+        app.init_resource::<crate::render::anim::PlayOnArrival>();
+        app.add_systems(
+            Update,
+            (crate::render::unbuild::take_away_units, crate::render::replaced::read_replacements)
+                .before(crate::render::units::sync_units)
                 .in_set(GameSet::Interpolate)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<ContentRes>),
@@ -140,16 +202,14 @@ fn sync_launch_portals(
     link: Res<SimLink>,
     content: Res<ContentRes>,
     local: Res<LocalPlayer>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut existing: Query<(Entity, &mut LaunchPortal, &mut Transform)>,
 ) {
     if existing.is_empty() && !link.production().iter().any(|row| row.portal.is_some()) {
         return;
     }
     let curr = link.curr();
-    let visible: HashSet<_> = local.0.map_or_else(
-        || curr.units.iter().map(|u| u.id).collect(),
-        |player| curr.visible_to(player).into_iter().map(|u| u.id).collect(),
-    );
+    let visible = drawn_ids(&link, &local, cinematic_reveal(cine.as_deref()));
     let shown = |yard| {
         visible.contains(&yard) && curr.unit(yard).is_some_and(|unit| {
             !unit.flags.contains(UnitFlags::CLOAKED) || local.0 == Some(unit.owner)
@@ -220,14 +280,16 @@ fn sync_launch_portals(
     }
 }
 
+/// The units drawn now: a cineractive shows builders out of the local player's sight too.
+fn drawn_ids(link: &SimLink, local: &LocalPlayer, reveal: bool) -> HashSet<EntityId> {
+    drawn_units(link.curr(), local.0, reveal).into_iter().map(|u| u.id).collect()
+}
+
 /// Select only a production row's active head, at its resolved site. No queued
 /// item can leave a preview behind when the active job changes or is cancelled.
-fn wanted(link: &SimLink, content: &ContentRes, local: &LocalPlayer) -> Vec<Wanted> {
+fn wanted(link: &SimLink, content: &ContentRes, local: &LocalPlayer, reveal: bool) -> Vec<Wanted> {
     let curr = link.curr();
-    let visible: HashSet<EntityId> = local
-        .0
-        .map(|p| curr.visible_to(p).into_iter().map(|u| u.id).collect())
-        .unwrap_or_else(|| curr.units.iter().map(|u| u.id).collect());
+    let visible = drawn_ids(link, local, reveal);
     let mut out = Vec::new();
     for row in link.production() {
         let Some((job, site)) = active_head(row) else {
@@ -298,14 +360,14 @@ fn sync_embryo_meshes(
     }
 }
 
-fn pose(pos: Vec3, heading: Vec2) -> Transform {
+pub(super) fn pose(pos: Vec3, heading: Vec2) -> Transform {
     Transform::from_translation(pos).looking_to(
         Vec3::new(heading.x, 0.0, -heading.y).normalize_or(Vec3::NEG_Z),
         Vec3::Y,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_build_visuals(
     mut commands: Commands,
     link: Res<SimLink>,
@@ -313,32 +375,53 @@ fn sync_build_visuals(
     local: Res<LocalPlayer>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
-    mission: Option<Res<crate::shared::run::MissionRunning>>,
+    (mission, cine): (Option<Res<crate::shared::run::MissionRunning>>, Option<Res<crate::shared::run::CineractiveState>>),
+    mut msgs: MessageReader<SimMsg>,
+    clock: Res<AnimClock>,
     mut existing: Query<(
         Entity,
         &BuildVisual,
         &mut Transform,
         Option<&mut ConstructionPreview>,
+        Option<&CocoonFit>,
     )>,
     children: Query<&Children>,
     parts: Query<&ConstructionPart>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut last_world: Local<Option<(sta_sim::Tick, u64)>>,
+    mut last_game: Local<u64>,
 ) {
     let current_world = (link.curr().tick, link.curr().digest);
     let replaced = last_world.is_some_and(|old| {
         current_world.0 < old.0 || (current_world.0 == old.0 && current_world.1 != old.1)
     });
     *last_world = Some(current_world);
-    let desired = wanted(&link, &content, &local);
+    // What a load took away left no trace.
+    let same_game = std::mem::replace(&mut *last_game, link.game()) == link.game();
+    let desired = wanted(&link, &content, &local, cinematic_reveal(cine.as_deref()));
+    let ends = unbuild::Ends::read(&mut msgs);
     let by_builder: BTreeMap<EntityId, Wanted> =
         desired.iter().map(|w| (w.key.builder, *w)).collect();
     let mut retained = HashSet::new();
-    for (entity, visual, mut transform, preview) in &mut existing {
+    for (entity, visual, mut transform, preview, fit) in &mut existing {
         let next = by_builder.get(&visual.builder);
         let same = next.is_some_and(|w| w.key == *visual);
         let rewound = next.is_some_and(|w| preview.as_ref().is_some_and(|p| w.progress < p.0));
         if replaced || content.is_changed() || !same || rewound {
+            if same_game && !replaced && !content.is_changed() {
+                let share = preview.as_ref().map_or(0.0, |p| p.0);
+                match unbuild::leaves(visual, share, &ends, &link, &content.0, clock.now()) {
+                    Leaves::RunsBack(unbuild) => {
+                        commands.entity(entity).remove::<BuildVisual>().insert(unbuild);
+                        continue;
+                    }
+                    Leaves::BreaksUp => {
+                        commands.entity(entity).remove::<BuildVisual>().insert(unbuild::BreaksUp);
+                        continue;
+                    }
+                    Leaves::Gone => {}
+                }
+            }
             // Bevy removes descendants with the root, but the private partial
             // mesh assets need explicit removal from Assets<Mesh> first.
             for child in children.iter_descendants(entity) {
@@ -351,6 +434,11 @@ fn sync_build_visuals(
         }
         let Some(next) = next else { continue };
         *transform = next.transform();
+        if let Some(fit) = fit {
+            let (place, opacity) = fit.at(next.progress);
+            *transform = next.transform() * place;
+            commands.entity(entity).insert(UnitFade { cloak: 1.0, build: opacity });
+        }
         if let Some(mut preview) = preview {
             preview.0 = next.progress;
         }

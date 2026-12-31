@@ -8,6 +8,7 @@
 //! - **Where.** The original reveals a build face by face (`render/construction.rs`); each newly revealed face's three
 //!   edges get a spark, each edge of a mesh once, running from its lower-index vertex A to the higher B: its place is
 //!   A + (B - A) p.
+//!   A model that comes apart (`render/unbuild.rs`) gets the same sparks at each face it loses.
 //! - **How fast.** p starts at 0 and grows by the game time passed times the built object's `weldingSpeed`
 //!   ([`DEFAULT_SPEED`] without the key); the edge and its spark go once p passes 1.
 //! - **Look.** The sprite the built object's `weldingSpriteName` names ([`DEFAULT_SPRITE`] without the key), drawn
@@ -31,6 +32,7 @@ use super::stock_shots::{PoseSprite, ShotSprites};
 use crate::clock::AnimClock;
 use crate::render::build_visuals::BuildVisual;
 use crate::render::construction::ConstructionEdges;
+use crate::render::unbuild::Unbuild;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::sim_link::{ContentRes, SimEntity, SimLink};
 
@@ -119,14 +121,14 @@ pub(crate) fn update_weld_sparks(
     effects: Option<Res<ProfileEffects>>,
     sprites: Option<Res<ShotSprites>>,
     edges: Res<ConstructionEdges>,
-    roots: Query<(&GlobalTransform, Option<&InheritedVisibility>, Option<&SimEntity>, Option<&BuildVisual>)>,
+    roots: Query<(&GlobalTransform, Option<&InheritedVisibility>, Option<&SimEntity>, Option<&BuildVisual>, Option<&Unbuild>)>,
     mut sparks: Query<(Entity, &WeldSpark, &mut PoseSprite)>,
     mut stages: ResMut<WeldStages>,
     mut logged: Local<BTreeSet<String>>,
 ) {
     let stock = stock_build_sparks(profile.as_deref(), effects.as_deref());
     let now = clock.now();
-    let shown = |root: Entity| roots.get(root).ok().filter(|(_, v, _, _)| v.is_none_or(|v| v.get()));
+    let shown = |root: Entity| roots.get(root).ok().filter(|(_, v, ..)| v.is_none_or(|v| v.get()));
     for (e, spark, mut pose) in &mut sparks {
         let live = stock && edges.segments.contains_key(&spark.root);
         let place = shown(spark.root).filter(|_| live).zip(progress(spark.born, now, spark.speed));
@@ -148,11 +150,11 @@ pub(crate) fn update_weld_sparks(
         if *revealed == 0 || before == Some(*revealed) {
             continue;
         }
-        let Some((frame, _, sim, build)) = shown(root) else { continue };
+        let Some((frame, _, sim, build, unbuild)) = shown(root) else { continue };
         let def = match (sim, build) {
             (Some(sim), _) => link.curr().unit(sim.0).map(|u| u.def),
             (None, Some(build)) => Some(build.def()),
-            (None, None) => None,
+            (None, None) => unbuild.map(Unbuild::def),
         };
         let Some(def) = def.and_then(|d| content.0.unit(d)) else { continue };
         let spec = weld_spec(&def.raw);
