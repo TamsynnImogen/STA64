@@ -777,6 +777,12 @@ attacker attacks it like an order: one volley goes out, and it stays on that ene
 marked or not. An idle ship that attacks an enemy of its own choice goes over to
 another one when its enemy gets marked.
 
+In the Fleet Operations builds and Roots a unit whose class sets `invalidAsTarget`
+is marked for every side all the time. Ships leave it alone on their own, and an
+attack ordered on it fires one volley, then waits for the next order. In Roots
+marks are not cleared or renewed on a ship or station an enemy hit within the last
+1.6 seconds, so ordering the attack again right after a hit keeps it going.
+
 `lodShift` is an ordnance key only Roots reads:
 
 - A non-zero value multiplies a hit on a ship or station whose current shields

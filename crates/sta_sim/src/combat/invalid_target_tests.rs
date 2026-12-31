@@ -45,6 +45,11 @@ fn hold_for(flag: bool, lod_shift: Option<Fixed>, ticks: u32) -> WeaponDef {
 }
 
 fn db(profile: Profile, hold: WeaponDef, caster: &[&str]) -> ContentDb {
+    db_with(profile, hold, caster, |_| {})
+}
+
+/// [`db`] with the target's class changed by `target`.
+fn db_with(profile: Profile, hold: WeaponDef, caster: &[&str], target: impl Fn(&mut UnitDef)) -> ContentDb {
     let mut gun = WeaponDef::new("fx_gun", "phaser", WeaponKind::Beam);
     gun.range = n(500);
     gun.damage = n(1);
@@ -63,9 +68,11 @@ fn db(profile: Profile, hold: WeaponDef, caster: &[&str]) -> ContentDb {
         u.sensor = n(2000);
         u
     };
+    let mut other = ship("fx_other", &[]);
+    target(&mut other);
     ContentDb::builder().profile(profile).features(profile.features())
         .weapon(gun).weapon(hold)
-        .unit(ship("fx_caster", caster)).unit(ship("fx_gunner", &["fx_gun"])).unit(ship("fx_other", &[]))
+        .unit(ship("fx_caster", caster)).unit(ship("fx_gunner", &["fx_gun"])).unit(other)
         .build().unwrap()
 }
 
@@ -86,11 +93,16 @@ fn scene(profile: Profile, hold: WeaponDef, computer: bool) -> Scene {
 
 /// [`scene`] with the caster's weapons `mounts`.
 fn scene_with(profile: Profile, hold: WeaponDef, computer: bool, mounts: &[&str]) -> Scene {
+    scene_of(db(profile, hold, mounts), computer)
+}
+
+/// [`scene`] with the content `db`.
+fn scene_of(db: ContentDb, computer: bool) -> Scene {
     let seat = |p: u8, control| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control };
     let first = if computer { Control::Ai("test".into()) } else { Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 7,
-        content: Arc::new(db(profile, hold, mounts)),
+        content: Arc::new(db),
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
         players: vec![seat(0, first), seat(1, Control::Idle), seat(2, Control::Idle)],
@@ -502,5 +514,28 @@ fn an_idle_ally_answers_the_beam_that_holds_a_craft() {
         }
         assert_eq!(s.sim.engagement.hit_of(target).map(|(_, by)| by), Some(caster), "{profile:?}: still noted long after the cast");
         assert_eq!(s.sim.weapons.attack_of(helper), Some(caster), "{profile:?}: helps");
+    }
+}
+
+/// Under the Fleet Operations hooks a class with `invalidAsTarget` is marked for every side again and again: an ordered
+/// attack fires on the tick of the order only. Roots clears no marks of a craft under enemy fire, so an attack ordered
+/// again while the first volley is fresh goes on.
+#[test]
+fn an_ordered_attack_on_a_class_that_is_no_valid_target_fires_once() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut s = scene_of(db_with(profile, hold(false, None), &["fx_hold"], |u| u.invalid_as_target = true), false);
+        let (gunner, target) = (s.gunner, s.target);
+        let attack = order(0, Order::Attack { units: vec![gunner], target });
+        let shots = shots_at(&mut s, gunner, target, 200, &[(100, attack.clone())]);
+        assert_eq!(shots, [100], "{profile:?}: the first order");
+        for seat in 0..3 {
+            assert!(s.sim.invalid_targets.marked(target, PlayerId(seat)), "{profile:?}: marked for seat {seat}");
+        }
+        let shots = shots_at(&mut s, gunner, target, 90, &[(0, attack.clone()), (20, attack)]);
+        if profile == Profile::Fo4 {
+            assert!(shots.len() > 3 && shots.last() > Some(&70), "{profile:?}: goes on under fire: {shots:?}");
+        } else {
+            assert_eq!(shots, [0, 20], "{profile:?}: a volley for each order");
+        }
     }
 }
