@@ -246,7 +246,7 @@ impl SimEvent {
     /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
     ///
     /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
-    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array;
+    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array, and what drones do;
     /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
     ///
     /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's

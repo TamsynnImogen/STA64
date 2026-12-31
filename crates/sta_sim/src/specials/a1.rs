@@ -153,6 +153,9 @@ pub enum StatusKind {
     /// A chant on the unit, one row per chant however many overlap (the renderer's glow; view only). `ends` is on the
     /// sim's clock, which stands while a script pauses the match, so it names the chant for as long as it runs.
     Chant { weapon: ContentKey, ends: Tick },
+    /// The drones `source` sent to the unit, one row per firing, the first sent first (the renderer's drones; view
+    /// only). `source` may be gone.
+    Drones { source: EntityId, weapon: ContentKey },
 }
 
 /// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).

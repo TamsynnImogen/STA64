@@ -887,15 +887,37 @@ impl SelfDestructBlast {
     /// The damage, its variance and the crew keys against a target of class `odf`: each key's row for
     /// the class, else its plain value. The variance is never below zero.
     pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
-        let plain = (self.damage, self.variance, self.crew_loss);
-        let Some(rows) = self.rows.as_deref() else { return plain };
-        let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
-        let crew_loss = OrdnanceCrewLoss {
-            threshold: pick(&rows.threshold, self.crew_loss.threshold),
-            shield: pick(&rows.shield_crew, self.crew_loss.shield),
-            hull: pick(&rows.hull_crew, self.crew_loss.hull),
-        };
-        (pick(&rows.damage, self.damage), pick(&rows.variance, self.variance).max(Fixed::ZERO), crew_loss)
+        against(self.damage, self.variance, self.crew_loss, self.rows.as_deref(), odf)
+    }
+}
+
+fn against(damage: Fixed, variance: Fixed, crew_loss: OrdnanceCrewLoss, rows: Option<&BlastRows>, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+    let Some(rows) = rows else { return (damage, variance, crew_loss) };
+    let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
+    let law = OrdnanceCrewLoss {
+        threshold: pick(&rows.threshold, crew_loss.threshold),
+        shield: pick(&rows.shield_crew, crew_loss.shield),
+        hull: pick(&rows.hull_crew, crew_loss.hull),
+    };
+    (pick(&rows.damage, damage), pick(&rows.variance, variance).max(Fixed::ZERO), law)
+}
+
+/// The damage keys of something that hurts without an ordnance: `damageBase`, `damageVariance`, `damageThreshold`,
+/// `shieldCrewModifier` and `hullCrewModifier`, each with its rows per target class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClassDamage {
+    pub damage: Fixed,
+    /// Never below zero.
+    pub variance: Fixed,
+    pub crew_loss: OrdnanceCrewLoss,
+    /// `None` when no key has any.
+    pub rows: Option<Arc<BlastRows>>,
+}
+
+impl ClassDamage {
+    /// As [`SelfDestructBlast::against`].
+    pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+        against(self.damage, self.variance, self.crew_loss, self.rows.as_deref(), odf)
     }
 }
 
@@ -2348,6 +2370,8 @@ pub struct WeaponDef {
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    /// What the drones of a `drones_weapon` do to their target; the launcher's own keys, as it has no ordnance.
+    pub drones: Option<Box<ClassDamage>>,
     /// A `regeneration` weapon without `special` under a Fleet Operations hook: its `regenModifier`, hull and
     /// shield points a second. It has no button; a craft that is granted it runs it by itself
     /// (`sta_sim::specials`).
@@ -3186,6 +3210,7 @@ impl WeaponDef {
             area_volley: None,
             probe: None,
             uni_ordnance: None,
+            drones: None,
             unordered_regeneration: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,

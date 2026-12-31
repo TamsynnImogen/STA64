@@ -291,7 +291,8 @@ pub(crate) enum ImpactRule {
     /// own crew law; the location is rolled when it lands (read from the executables, static).
     /// The second field is who is credited when the frame kills: the ring's damage source, which
     /// need not be the hit's `by` (`Sim::blast_credit`).
-    Blast(sta_content::OrdnanceCrewLoss, Option<EntityId>),
+    /// Drones hurt the same way, with a location of their own that is not rolled: the third field.
+    Blast(sta_content::OrdnanceCrewLoss, Option<EntityId>, Option<sta_content::target_hardpoints::AimLocation>),
 }
 
 impl ImpactRule {
@@ -305,7 +306,7 @@ impl ImpactRule {
     /// The shockwave's crew law of a blast hit.
     pub(super) fn blast(self) -> Option<sta_content::OrdnanceCrewLoss> {
         match self {
-            Self::Blast(law, _) => Some(law),
+            Self::Blast(law, ..) => Some(law),
             _ => None,
         }
     }
@@ -332,6 +333,7 @@ impl ImpactRule {
     fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
         match self {
             Self::Aimed(_, location) => Some(location),
+            Self::Blast(_, _, location) => location,
             _ => None,
         }
     }
@@ -452,7 +454,7 @@ pub(crate) fn apply(
                 (None, _, Some((def, law))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::after_variance(t, def, db, ctx, pool, damage, law);
+                    let (s, h, d) = super::casualty::after_variance_at(t, def, db, ctx, pool, damage, law, rule.and_then(ImpactRule::location));
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
@@ -535,7 +537,7 @@ pub(crate) fn apply(
             }
             if t.hull[0] <= Fixed::ZERO {
                 let killer = match rule {
-                    Some(ImpactRule::Blast(_, credit)) => credit,
+                    Some(ImpactRule::Blast(_, credit, _)) => credit,
                     _ => Some(by),
                 };
                 killed.push((target, killer));

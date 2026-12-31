@@ -4,7 +4,7 @@
 //! Only values off their default are written, so content without them keeps its digest. The texts of older files
 //! ([`older`]) are the entries without all this. `digest_guard` finds a field the simulation reads and no text names.
 
-use super::{ContentDb, DigestEntry, group, quoted};
+use super::{ContentDb, DigestEntry, crew_and_rows, group, quoted};
 use crate::digest::{self, Canon, fixed_text};
 use crate::{Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::Fixed;
@@ -162,6 +162,12 @@ pub(super) fn weapon(db: &ContentDb, w: &WeaponDef) -> String {
             }
         }
     }
+    if let Some(drones) = &w.drones {
+        let mut rule = Canon::new();
+        rule.fixed("damage", drones.damage).fixed("variance", drones.variance);
+        crew_and_rows(&mut rule, drones.crew_loss, drones.rows.as_deref());
+        c.raw("drones", &group(&mut rule));
+    }
     // Stock Armada II has it in the older text.
     if let Some(beam) = w.colonize_beam.filter(|_| db.profile != Profile::Sta2Classic) {
         c.raw("colonize_beam", &group(Canon::new().int("amount", beam.amount).int("transfer_ticks", beam.transfer_ticks)
@@ -254,6 +260,7 @@ mod tests {
             ("toggle", games, |_, w| w.toggle = !w.toggle),
             ("node shift", fleet_ops, |_, w| w.fleet_policy.shift_hardpoint = true),
             ("pays for nothing", fleet_ops, |_, w| w.always_deduct_values = true),
+            ("drone damage", a2, |_, w| w.drones = Some(Box::new(crate::def::ClassDamage { damage: n(3), ..Default::default() }))),
             ("colony beam", a2, |_, w| w.colonize_beam = Some(ColonizeBeamDef { amount: 1, transfer_ticks: 2, duration: 3, energy_cost: n(4) })),
         ];
         let mut missed = Vec::new();

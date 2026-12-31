@@ -149,7 +149,7 @@ impl Sim {
             }
             // The hit goes through shields, a location roll and the crew laws with the
             // shockwave's own crew keys (read from the executables, static).
-            self.specials.a2.blast_hits.push((self.events.len(), crew_loss, credit));
+            self.specials.a2.blast_hits.push((self.events.len(), crew_loss, credit, None));
             self.events.push(SimEvent::Hit {
                 target: target.id,
                 by,

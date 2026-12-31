@@ -59,7 +59,7 @@ fn shield_fraction(unit: &Entity) -> Fixed {
 /// executable, static).
 fn scores_by_its_launcher(effect: A2Effect) -> bool {
     matches!(effect, A2Effect::Regeneration(_) | A2Effect::SelfDestruct(_)
-        | A2Effect::Stock(StockSpecial::QuantumSingularity { .. } | StockSpecial::Aura { .. } | StockSpecial::Drones { .. }
+        | A2Effect::Stock(StockSpecial::QuantumSingularity { .. } | StockSpecial::Aura { .. } | StockSpecial::Drones
             | StockSpecial::ShareTechnology))
 }
 
@@ -552,7 +552,7 @@ impl Sim {
                 }
             }
             // The enemies' summed `attackPower` over the allies', times the target's shield fraction, at most 1.
-            A2Effect::Stock(StockSpecial::Drones { .. }) if !armada_one => {
+            A2Effect::Stock(StockSpecial::Drones) if !armada_one => {
                 if db.unit(target.def).is_some_and(|def| def.stats.is_hero == Some(true)) {
                     return None;
                 }
