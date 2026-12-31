@@ -1,4 +1,4 @@
-# PR #0: Instant Action where Armada I has it, and the campaign pictures behind the mission list
+# PR #2982: Instant Action where Armada I has it, and the campaign pictures behind the mission list
 
 Evidence grade: read from the executable, static (both games); the pictures' sizes read from data.
 

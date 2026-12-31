@@ -249,6 +249,9 @@ impl Default for A2MainFlareState {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShellIdleBik(pub &'static str);
 
+/// What [`sync_a2_single_overlays`] reads and sets of an overlay.
+type OverlayParts<'a> = (Entity, &'a A2SingleOverlay, Option<&'a mut ImageNode>, Option<&'a NativeArtSize>, Option<&'a mut Node>);
+
 /// Draws a [`A2SingleOverlay`] picture at its own pixel size times this scale (canvas px per art px)
 /// instead of stretching it over the node: the originals copy shell movies unscaled, so one that
 /// is shorter than its card leaves the rest of the card to the backdrop.
@@ -844,7 +847,7 @@ pub(crate) fn sync_a2_single_overlays(
     mut commands: Commands,
     art: Res<ShellArt>,
     images: Option<Res<Assets<Image>>>,
-    mut overlays: Query<(Entity, &A2SingleOverlay, Option<&mut ImageNode>, Option<&NativeArtSize>, Option<&mut Node>)>,
+    mut overlays: Query<OverlayParts>,
 ) {
     for (entity, A2SingleOverlay(stem), current, native, node) in &mut overlays {
         let Some(handle) = art.extras.get(stem).and_then(Option::as_ref) else { continue };
@@ -1060,9 +1063,9 @@ pub(crate) fn play_a2_main_flare(
     art: Res<ShellArt>,
     mut state: ResMut<A2MainFlareState>,
     mut strips: Query<(Entity, &mut Visibility, Has<ImageNode>), With<A2MainFlare>>,
-    finished: Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
     mut read: Local<bevy::ecs::message::MessageCursor<crate::shared::movies::MovieFinished>>,
-    (mut images, mut ids, mut play): (
+    (finished, mut images, mut ids, mut play): (
+        Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
         Option<ResMut<Assets<Image>>>,
         Option<ResMut<crate::media::MovieIds>>,
         Option<ResMut<Messages<crate::media::PlayMovie>>>,
