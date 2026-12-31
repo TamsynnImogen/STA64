@@ -1602,7 +1602,7 @@ impl Sim {
 
     /// The rows of [`crate::attrs::AttrsView::under_way`].
     pub(crate) fn under_way(&self) -> Vec<EntityId> {
-        self.units.iter().filter(|u| u.kind == EntityKind::Craft && u.target.is_some()).map(|u| u.id).collect()
+        self.units.iter().filter(|u| u.kind == crate::world::EntityKind::Craft && u.target.is_some()).map(|u| u.id).collect()
     }
 
     /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
