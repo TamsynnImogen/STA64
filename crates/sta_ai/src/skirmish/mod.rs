@@ -1275,8 +1275,13 @@ impl SkirmishController {
             };
             Some((key, limit, row.base.and_then(|base| usize::try_from(base).ok()).unwrap_or(0)))
         }).collect();
+        // A station that may stand only near certain objects waits until one stands (`beneficialBuildForce`), and the rows
+        // after it go on: STA64's own, as for an orbital station without a free orbit.
+        let beneficial: Vec<_> = sta_sim::production::site::beneficial_objects(view, self.cfg.player).collect();
+        let has_a_place = |k| sta_sim::production::site::Beneficial::forced(&db, k)
+            .is_none_or(|rule| rule.has_a_place(beneficial.iter().copied()));
         for r in idle_rigs {
-            let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k)).collect();
+            let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k) && has_a_place(k)).collect();
             let row = site_rows
                 .iter()
                 .find(|&&(k, limit, _)| {
@@ -1404,14 +1409,15 @@ impl SkirmishController {
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();
         let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
-        let beneficial: Vec<_> = site::beneficial_objects(view, self.cfg.player).collect();
+        let forced = site::Beneficial::forced(db, what)
+            .map(|rule| (rule, site::beneficial_objects(view, self.cfg.player).collect::<Vec<_>>()));
         let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
         let mut candidates = points.filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
             let at = site::aligned(db, what, at);
             site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
-        }).filter(|&(_, at)| site::suits(db, what, at, beneficial.iter().copied()));
+        }).filter(|&(_, at)| forced.as_ref().is_none_or(|(rule, objects)| rule.good(at, objects.iter().copied())));
         let first = candidates.next()?;
         let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);

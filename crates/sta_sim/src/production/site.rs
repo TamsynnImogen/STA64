@@ -388,16 +388,31 @@ impl Beneficial {
         (!classes.is_empty()).then_some(Self { classes, radius: rule.radius, owners, force: rule.force, invert: rule.invert })
     }
 
+    /// [`Self::of`] where it refuses sites (`beneficialBuildForce`).
+    pub fn forced(db: &ContentDb, what: ContentKey) -> Option<Self> {
+        Self::of(db, what).filter(|rule| rule.force)
+    }
+
+    /// Whether an object of `def` counts, by its owner's side.
+    fn counts(&self, def: ContentKey, own: bool, allied: bool) -> bool {
+        self.classes.contains(&def)
+            && match self.owners {
+                BeneficialOwners::Own => own,
+                BeneficialOwners::Allied => own || allied,
+            }
+    }
+
+    /// Whether any site at all can be good: some object that counts stands, or none may be near.
+    pub fn has_a_place(&self, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
+        self.invert || objects.into_iter().any(|(def, _, own, allied)| self.counts(def, own, allied))
+    }
+
     /// Whether a site at `at` is good, with the live finished `objects` as `(class, position, own, allied)` for the
     /// player who builds. The distance is from middle to middle, height included, and may be exactly the radius.
     pub fn good(&self, at: Vec3, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
         let reach = self.radius.max(Fixed::ZERO).to_bits().unsigned_abs() as u128;
         let near = objects.into_iter().any(|(def, pos, own, allied)| {
-            self.classes.contains(&def)
-                && match self.owners {
-                    BeneficialOwners::Own => own,
-                    BeneficialOwners::Allied => own || allied,
-                }
+            self.counts(def, own, allied)
                 && crate::combat::fire_node::distance_sq(at, pos) <= reach * reach
         });
         near != self.invert
@@ -417,7 +432,7 @@ pub fn beneficial_objects(view: &crate::view::WorldView, owner: sta_core::Player
 /// Whether the `beneficialBuildForce` rule of `what` allows a site at `at` (read from the Fleet Operations hooks,
 /// static); `objects` as for [`Beneficial::good`].
 pub fn suits(db: &ContentDb, what: ContentKey, at: Vec3, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
-    Beneficial::of(db, what).filter(|rule| rule.force).is_none_or(|rule| rule.good(at, objects))
+    Beneficial::forced(db, what).is_none_or(|rule| rule.good(at, objects))
 }
 
 /// A new site's footprints and the map-edge margin it keeps.

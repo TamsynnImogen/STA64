@@ -649,7 +649,7 @@ fn fleet_ops_rig_site_search_skips_the_nebula_square_the_sim_refuses() {
 }
 
 /// The search asks the sim's `beneficialBuildForce` rule: it finds a site near a listed object of its own and none
-/// where there is no such object. Invented content.
+/// where there is no such object; the build list then goes on to the row that brings one. Invented content.
 #[test]
 fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
     for (profile, relay_stands) in [(Profile::Fo3, true), (Profile::Fo4, true), (Profile::Fo4, false)] {
@@ -663,7 +663,7 @@ fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
         let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
         rig.hull = Fixed::from_int(100);
         rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
-        rig.build.list = vec![DefRef::new("fx_yard")];
+        rig.build.list = ["fx_yard", "fx_relay"].map(DefRef::new).to_vec();
         let db = ContentDb::builder().profile(profile).unit(rig).unit(product).unit(relay).build().unwrap();
         let mut setup = setup(7, db);
         map_no_nebulae(&mut setup);
@@ -678,7 +678,11 @@ fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
         Arc::make_mut(&mut setup.map).objects = objects;
         let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
         cfg.home = Vec3::ZERO;
-        let ai = SkirmishController::new(cfg);
+        cfg.params.miners = 0;
+        cfg.params.build_list = ["fx_yard", "fx_relay"].map(|name| BuildItem {
+            unit: name.into(), count: Fixed::ONE, base: None, max: None, tech_level: None,
+        }).to_vec();
+        let mut ai = SkirmishController::new(cfg);
         let mut sim = Sim::from_setup(&setup);
         let view = sim.view();
         let key = |odf| setup.content.key(odf).unwrap();
@@ -686,6 +690,10 @@ fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
         let what = key("fx_yard");
         let found = site_at_home(&ai, &view, builder, what);
         assert_eq!(found.is_some(), relay_stands, "{profile:?}");
+        let mut out = Vec::new();
+        ai.think_as(&view, &[], &mut out, Think::FullNow);
+        let ordered: Vec<_> = out.iter().filter_map(|c| match c.kind { CommandKind::Order(Order::Build { what, .. }) => Some(what), _ => None }).collect();
+        assert_eq!(ordered, [key(if relay_stands { "fx_yard" } else { "fx_relay" })], "{profile:?}: the list goes on");
         let Some((index, at)) = found else { continue };
         assert!(index > 0, "{profile:?}: the base's middle is too far from the relay");
         let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);

@@ -18,3 +18,4 @@ its station and the ghost without removed nebulae are STA64's own.
 | site beside one a craft is on its way to turn into | all | allowed, and the craft could wait before its site | refused where the craft could not reach its middle | the craft's order must not die |
 | left click with the height key held | A2, Native | an armed command lost the lift on the click | it takes the point as shown | the click goes where the ghost stands (STA64's own) |
 | site search of a computer player | A2, FO, Roots | did not know these rules | asks the same ones | a refused site would hold up its base |
+| build list of a computer player with a `beneficialBuildForce` station none of whose objects stands | FO, Roots | the station was built anywhere | passed over until one stands, the later rows go on | STA64's own: the list must not stop (what the original does there is not read) |
