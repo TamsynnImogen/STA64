@@ -983,8 +983,8 @@ mod tests {
         // `rangeScan` took the class's built-in sensor range (it enters the digest too), and when
         // the digest recorded a craft with no physics file as having no movement control (#2173),
         // and when a craft without `buildTime` took the root template's five seconds, and when Roots
-        // took its dying phase (the switch enters the digest).
-        replay.content_hash = 0x770c_9a1e_a729_416a;
+        // took its dying phase (the switch enters the digest), and when the unit's controller entered it.
+        replay.content_hash = 0x64fb_1ab2_5636_c855;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -995,7 +995,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 707_997_980_339_880_634;
+        let digest = 376_154_042_386_057_108;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

@@ -19,4 +19,4 @@ Scene: crossing Seed=3
 10. Run until tick 1169
 11. Run until tick 1184
 12. Run 60 ticks
-13. Expect digest at tick 1244 is "33320e0ee688fc43"
+13. Expect digest at tick 1244 is "d7bd7cb6c168d1f2"
