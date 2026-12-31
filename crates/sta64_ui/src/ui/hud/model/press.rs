@@ -4,7 +4,7 @@ use sta_sim::command::{CommandKind, Order};
 use sta_sim::{EntityId, Fixed};
 
 use super::build_page::{build_enabled, builder};
-use super::grid::{point_defence_state, special_targeted, special_weapon};
+use super::grid::special_targeted;
 use super::super::commands;
 use super::{Act, HudFeed, UnitOrder};
 
@@ -115,22 +115,12 @@ pub(in crate::ui::hud) fn command(feed: &HudFeed, act: &Act) -> Option<(CommandK
 /// not be pressed now.
 pub(in crate::ui::hud) fn special_press(feed: &HudFeed, key: u8, press: commands::SpecialPress) -> Vec<(CommandKind, Vec<EntityId>)> {
     use sta_sim::specials::SpecialKind;
-    let Some(db) = feed.content.as_deref() else { return Vec::new() };
     let Some(special) = commands::palette_specials(feed).into_iter().find(|s| s.key == key) else { return Vec::new() };
     let members = &special.members;
     let kind = special.kind;
     let any = |test: &dyn Fn(EntityId, u8) -> bool| members.iter().any(|&(id, slot)| test(id, slot));
-    let pressable = (kind != SpecialKind::PointDefence
-            || if special_weapon(feed, &special).is_some_and(|weapon| weapon.a1_special.is_some()) {
-                any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot))
-            } else {
-                point_defence_state(feed, members).is_some_and(|(_, ready)| ready)
-            })
-        && (!matches!(kind, SpecialKind::A1(_))
-            || any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)
-                && sta_sim::specials::a1_special_researched(&feed.view, db, id, slot)))
-        // Armada II family: a button with any giver is pressable, ready or not ([`commands::special_givers`]).
-        && (!matches!(kind, SpecialKind::A2(_)) || any(&|id, slot| commands::a2_usable(feed, id, slot)))
+    // The Armada II family presses a button with any giver, ready or not ([`commands::special_usable`]).
+    let pressable = any(&|id, slot| commands::special_usable(feed, kind, id, slot))
         && !matches!(kind, SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
         && (!matches!(kind, SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
             || any(&|id, slot| sta_sim::specials::a1_special_active(&feed.view, id, slot)))

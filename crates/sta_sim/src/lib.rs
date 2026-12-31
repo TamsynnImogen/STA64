@@ -1496,7 +1496,15 @@ impl Sim {
 
     /// The weapons that wait before their next shot, for the pictures on a selected ship's card.
     pub fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
-        self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.wait_rows(self.clock, db, &self.units))
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let mut rows = self.weapons.wait_rows(self.clock, db, &self.units);
+        // A special keeps its waits after the first one with the specials, a replacement weapon with the replacements.
+        for wait in self.special_waits(db) {
+            if !rows.iter().any(|row| (row.unit, row.mount) == (wait.unit, wait.mount)) {
+                rows.push(wait);
+            }
+        }
+        rows
     }
 
     /// Read-only cargo and hold capacity for live mining craft.

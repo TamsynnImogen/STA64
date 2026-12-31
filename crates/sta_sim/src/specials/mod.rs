@@ -71,7 +71,7 @@ pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_s
 pub use a1::researched_in_view as a1_weapon_researched;
 pub use rules::a_special_press_is_a_command;
 pub(crate) use a1::pd_enabled;
-pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
+pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
 
@@ -174,6 +174,17 @@ pub(crate) struct RecloakDue {
     weapon: sta_core::ContentKey,
     ticks: Tick,
     crew: bool,
+}
+
+/// Whether the unit has its special at `slot` on: a running special or toggle, point defence that is on, or a cloak
+/// that is engaging or engaged.
+pub fn special_on(view: &crate::WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    use crate::view::CloakPhase::{Cloaked, Engaging};
+    a1_special_active(view, unit, slot)
+        || view.cloak_of(unit).is_some_and(|row| matches!(row.phase, Engaging | Cloaked))
+            && view.unit(unit).and_then(|u| db.unit(u.def))
+                .and_then(|def| specials_in_view(db, def, view, unit).nth(usize::from(slot)))
+                .is_some_and(|(kind, _)| kind == SpecialKind::Cloak)
 }
 
 /// The unit's specials in hardpoint order.

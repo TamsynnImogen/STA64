@@ -24,6 +24,6 @@
 - `[?]` A1 campaign mission with bridge scenes (e.g. Federation 1): the bridge movie plays on its story event and the log reports it done; ending the mission stops a running one. (#531)
 
 - [ ] Command palette flags: whether the computer player transports with units whose `transporter` is 0 (the sim now takes the order; STA64's AI issues none). Bench question.
-- [ ] Command palette flags: two unit checks of the original that hide the orders and formations openers are not established (bench); the FO hooks' rewritten palette closes an open submenu with one extra `alert` test, equivalence not established.
+- [ ] Command palette flags: the FO hooks' rewritten palette closes an open submenu with one extra `alert` test, equivalence not established.
 - [ ] The planet flag: crew losses from population and the targets of one weapon class follow the planet class instead of the flag (`planet.toml` = partial).
 - [ ] Roots: (1) a ship too cannot be decommissioned while an enemy boarding party is attached, and the button is greyed out for ships and stations; (2) a plain transport order that cannot start against a crewed enemy whose race can be captured becomes a transport attack when the ship has `weldingAnimSpeed` 0 and is not docked.

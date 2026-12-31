@@ -332,7 +332,8 @@ free place. A second ship can therefore bring a mode from its hidden place
 A press orders every selected ship that carries the mode and has its technology,
 also one that cannot fire it now (out of energy, recharging, weapons down), and
 the button is enabled while there is any such ship. Each ship uses its own first
-weapon of that mode. For a ship that cannot fire now:
+weapon of that mode. (STA64 leaves out one group for now: the aimed specials shared with Armada I,
+such as a repair team, take an order only when ready.) For a ship that cannot fire now:
 
 - A special without a target is tried once. Nothing fires, and the ship does not
   try again when the weapon is ready.
@@ -352,13 +353,13 @@ sets `warpEnable` a ship at warp drops to impulse speed. A move or another task
 goes on.
 
 If any of those ships has the weapon switched on, a press switches it off on those ships and leaves the
-weapons of the others alone. Hold Shift to switch it on instead. Only ships that can fire the
-weapon now count for the button's light: in stock Armada II all of them must
-have it on for the button to light up, in Fleet Operations one is enough. A
-ship that cannot fire it now (out of energy, recharging, weapons down) neither
-lights the button nor keeps it dark; stock Armada II itself counts such a ship
-too, so there one more button stays dark than in STA64. A ship whose weapon is on
-always counts.
+weapons of the others alone. Hold Shift to switch it on instead. In stock Armada II all of
+these ships must have it on for the button to light up, in Fleet Operations one is enough;
+a ship that cannot fire it now counts too.
+
+A cloak's button works the same way: a ship that is cloaked or cloaking has it on. With no
+ship cloaked a press cloaks them all, with some or all cloaked it uncloaks those, and with
+Shift held it cloaks the rest.
 
 ```ini title="mylight_net.odf and myheavy_net.odf (weapons)"
 ; Same class and ordnance: one button in stock Armada II.
@@ -556,7 +557,8 @@ utility weapon toggled on: its special button is lit from the start and stays
 lit. It is a look only: the weapon does not act because of it, and a
 replacement weapon still replaces the ship only when its button is pressed.
 Only the Fleet Operations games read it, in those two classes; Armada I and
-stock Armada II ignore it. STA64 shows no button for a utility weapon yet.
+stock Armada II ignore it. STA64 shows no button for a utility weapon, even one that sets
+`special`.
 
 A unit with `showChoiceDialog = 1` (Fleet Operations builds only) opens the
 command info bar while it exists; the bar holds the first places of the

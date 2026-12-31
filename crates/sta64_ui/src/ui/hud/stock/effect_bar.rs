@@ -2,8 +2,6 @@
 //! effects running on the selected object and the weapons its class flags to show (the three Fleet Operations hooks;
 //! stock Armada II, Armada I and Native draw none). Rules read from the hooks, static, unless noted.
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use sta_content::{ContentDb, EffectIconDef, Profile};
@@ -46,7 +44,6 @@ pub(in crate::ui::hud) struct EffectBarIcon {
     size: R,
     /// Screen units per canvas unit, for the gaps.
     scale: f32,
-    own: Arc<[ContentKey]>,
     active: bool,
 }
 
@@ -161,13 +158,12 @@ pub(super) fn spawn(
     if !db.profile().has_fo_hook() {
         return;
     }
-    let own: Arc<[ContentKey]> = super::weapon_icons::mounted_weapons(unit, db).into();
     for slot in 0..SLOTS {
         commands.spawn((
             node(R::new(display.x, display.y, size.w, size.h)),
             GuiImage::new(WEAPON_SPRITE_FALLBACK),
             Tooltip::new(String::new()),
-            EffectBarIcon { slot, backdrop, unit: unit.id, display, size, scale, own: Arc::clone(&own), active: false },
+            EffectBarIcon { slot, backdrop, unit: unit.id, display, size, scale, active: false },
             RelativeCursorPosition::default(),
             Visibility::Hidden,
             ChildOf(root),
@@ -215,7 +211,9 @@ pub(in crate::ui::hud) fn update(
     mut icons: Query<(&mut EffectBarIcon, &mut Node, &mut GuiImage, &mut Tooltip)>,
 ) {
     let Some(db) = feed.content.as_deref() else { return };
-    let Some((unit, own)) = icons.iter().next().map(|(icon, ..)| (icon.unit, Arc::clone(&icon.own))) else { return };
+    let Some(unit) = icons.iter().next().map(|(icon, ..)| icon.unit) else { return };
+    // The class it has now: a refit or a rank changes a craft's weapons by changing its class.
+    let own = feed.view.unit(unit).map(|unit| super::weapon_icons::mounted_weapons(unit, db)).unwrap_or_default();
     let rows: Vec<EffectBarRow> = feed.view.effect_bar_rows.iter().filter(|row| row.unit == unit).copied().collect();
     let list = collect(&rows, &own, |key| db.weapon(key).map(|w| w.effect_icon).unwrap_or_default());
     let race = state.as_deref().and_then(|s| s.layout.as_ref()).and_then(|l| l.colour(ROOTS_POSITIVE_KEY));
@@ -265,6 +263,7 @@ pub(in crate::ui::hud) fn update_visibility(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn key(n: u32) -> ContentKey {
         ContentKey(n)
@@ -496,6 +495,52 @@ mod tests {
             world.flush();
             let count = world.query::<&EffectBarIcon>().iter(&world).count();
             assert_eq!(count, if profile.has_fo_hook() { SLOTS } else { 0 }, "{profile:?}");
+        }
+    }
+
+    /// A craft that changes its class shows the flagged weapons of the class it has now.
+    #[test]
+    fn the_bar_follows_the_crafts_present_class() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_sim::WorldSource;
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let fake = sta_content::fake::db();
+            let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for weapon in fake.weapons() {
+                let mut weapon = weapon.clone();
+                weapon.effect_icon.shown_as_effect = true;
+                builder = builder.weapon(weapon);
+            }
+            for unit in fake.units() {
+                let mut unit = unit.clone();
+                let mounted = if unit.odf == "fx_frigate" { "weapon1 = fx_torpedo\n" } else { "weapon1 = fx_beam\n" };
+                unit.raw = Arc::new(sta_odf::resolve(&unit.odf, &mut |_| Some(mounted.to_owned())).unwrap());
+                builder = builder.unit(unit);
+            }
+            let db = Arc::new(builder.build().unwrap());
+            let mut source = sta_sim::fake::ScriptedSource::from_json5(
+                "{ units: [{ id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }",
+                &db,
+            )
+            .unwrap();
+            let mut view = (*source.step(&[]).view).clone();
+            let unit = view.units[0].clone();
+            let mut world = World::new();
+            world.insert_resource(HudFeed {
+                view: Arc::new(view.clone()), player: sta_sim::PlayerId(1), selected: vec![EntityId(1)], content: Some(Arc::clone(&db)), ..Default::default()
+            });
+            let root = world.spawn_empty().id();
+            let backdrop = world.spawn_empty().id();
+            spawn(&mut world.commands(), root, (R::new(0.0, 0.0, 200.0, 100.0), R::new(0.0, 0.0, 34.0, 34.0)), 1.0, backdrop, &unit, &db);
+            world.flush();
+            let shown = |world: &mut World| -> Vec<String> {
+                world.run_system_once(update).unwrap();
+                world.query::<(&EffectBarIcon, &GuiImage)>().iter(world).filter(|(icon, _)| icon.active).map(|(_, image)| image.names[0].clone()).collect()
+            };
+            assert_eq!(shown(&mut world), ["i_fx_beam"], "{profile:?}");
+            view.units[0].def = db.key("fx_frigate").unwrap();
+            world.resource_mut::<HudFeed>().view = Arc::new(view);
+            assert_eq!(shown(&mut world), ["i_fx_torpedo"], "{profile:?}: the new class");
         }
     }
 
