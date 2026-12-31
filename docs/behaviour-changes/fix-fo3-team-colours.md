@@ -1,4 +1,4 @@
-# PR #0000: Fleet Operations 3: team colours off by default, with the Team Colors option
+# PR #2940: Fleet Operations 3: team colours off by default, with the Team Colors option
 
 Evidence grade: read from the executable, static (the setting, its default, the
 hidden check box, the drawing rule, the `_ntc` textures). Not seen on a frame of
