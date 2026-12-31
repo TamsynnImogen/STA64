@@ -1,4 +1,4 @@
-# PR #0000: Sprite tables are read as the originals read them
+# PR #2994: Sprite tables are read as the originals read them
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
