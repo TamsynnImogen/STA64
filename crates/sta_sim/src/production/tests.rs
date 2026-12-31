@@ -325,7 +325,8 @@ fn facing_changes_placement_and_survives_pending_and_completed_saves() {
     let builder = spawn(&mut sim, "rotation_rig", v(300, 300));
     let what = key(&sim, "rotation_yard");
     let at = v(1_300, 1_000);
-    sim.bounds = Some((v(0, 0), v(2_000, 1_050)));
+    // Less the engine's own edge margin of 100 (no header entry; read from the executable, static).
+    sim.bounds = Some((v(0, 0), v(2_000, 1_150)));
     assert!(!build(&mut sim, builder, "rotation_yard", Some(at)), "the long north side crosses the edge");
     let rotated = Order::BuildFacing { builder, what, at, turns: 1 };
     let output = sim.step(&[cmd(P0, 8, CommandKind::Order(rotated))]);

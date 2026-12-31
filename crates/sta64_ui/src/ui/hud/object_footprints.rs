@@ -530,39 +530,33 @@ mod tests {
         assert!(overlays(app.world_mut()).is_empty());
     }
 
+    /// An asteroid field blocks its own ground in every game.
+    fn field(shape: RegionShape) -> Option<FootprintPose> {
+        let region = sta_content::Region { kind: sta_content::RegionKind::AsteroidField, odf: "synthetic_field".into(), shape };
+        region_pose(&sta_content::fake::db(), &region)
+    }
+
     #[test]
     fn typed_region_bounds_produce_exact_square_and_rectangle_extents() {
-        let sphere = region_pose(RegionShape::Sphere {
+        let sphere = field(RegionShape::Sphere {
             centre: SimVec3::from_f32([10.0, 5.0, -20.0]),
             radius: Fixed::from_int(30),
         })
         .unwrap();
-        assert_eq!(
-            (sphere.x, sphere.z, sphere.half),
-            (10.0, -20.0, Vec2::splat(30.0))
-        );
-        let rectangle = region_pose(RegionShape::Box {
+        assert_eq!((sphere.x, sphere.z, sphere.half), (10.0, -20.0, Vec2::splat(30.0)));
+        let rectangle = field(RegionShape::Box {
             min: SimVec3::from_f32([0.0, 0.0, -20.0]),
             max: SimVec3::from_f32([100.0, 5.0, 40.0]),
         })
         .unwrap();
-        assert_eq!(
-            (rectangle.x, rectangle.z, rectangle.half),
-            (50.0, 10.0, Vec2::new(50.0, 30.0))
-        );
+        assert_eq!((rectangle.x, rectangle.z, rectangle.half), (50.0, 10.0, Vec2::new(50.0, 30.0)));
     }
 
     #[test]
     fn invalid_region_extents_are_not_rendered() {
+        assert!(field(RegionShape::Sphere { centre: SimVec3::ZERO, radius: Fixed::ZERO }).is_none());
         assert!(
-            region_pose(RegionShape::Sphere {
-                centre: SimVec3::ZERO,
-                radius: Fixed::ZERO,
-            })
-            .is_none()
-        );
-        assert!(
-            region_pose(RegionShape::Box {
+            field(RegionShape::Box {
                 min: SimVec3::from_f32([10.0, 0.0, 0.0]),
                 max: SimVec3::from_f32([0.0, 0.0, 10.0]),
             })

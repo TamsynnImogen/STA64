@@ -404,6 +404,16 @@ impl Beneficial {
     }
 }
 
+/// The live finished objects of `view`, as [`Beneficial::good`] takes them for a building of `owner`. An ally is one both
+/// sides call so, as in the sim.
+pub fn beneficial_objects(view: &crate::view::WorldView, owner: sta_core::PlayerId) -> impl Iterator<Item = (ContentKey, Vec3, bool, bool)> + '_ {
+    use crate::context::is_friend;
+    view.units.iter()
+        .filter(|unit| unit.progress.is_none() && !unit.flags.contains(crate::view::UnitFlags::DYING))
+        .map(move |unit| (unit.def, unit.pos, unit.owner == owner,
+            is_friend(view, owner, unit.owner) && is_friend(view, unit.owner, owner)))
+}
+
 /// Whether the `beneficialBuildForce` rule of `what` allows a site at `at` (read from the Fleet Operations hooks,
 /// static); `objects` as for [`Beneficial::good`].
 pub fn suits(db: &ContentDb, what: ContentKey, at: Vec3, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {

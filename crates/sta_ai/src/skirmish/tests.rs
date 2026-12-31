@@ -618,7 +618,7 @@ fn map_no_nebulae(setup: &mut GameSetup) {
 }
 
 #[test]
-fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
+fn fleet_ops_rig_site_search_skips_the_nebula_square_the_sim_refuses() {
     let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
     product.hull = Fixed::from_int(100);
     let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
@@ -628,24 +628,69 @@ fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
     let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(rig).unit(product).build().unwrap();
     let mut setup = setup(7, db);
     let map = Arc::make_mut(&mut setup.map);
-    // The fake map's nebula sits 1800 to 4200 along z; its padded station-grid square starts at 0.
+    // The fake map's nebula blocks the square from 1800 to 4200 along z; the base's middle is inside it.
     map.objects = vec![sta_content::MapObject {
         odf: "fx_rig".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE),
         label: None, initial: None,
     }];
     let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
-    cfg.home = Vec3::ZERO;
+    cfg.home = Vec3 { z: Fixed::from_int(1900), ..Vec3::ZERO };
     let ai = SkirmishController::new(cfg);
     let mut sim = Sim::from_setup(&setup);
     let view = sim.view();
     let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
     let what = setup.content.key("fx_yard").unwrap();
     let (index, at) = site_at_home(&ai, &view, builder, what).unwrap();
-    assert!(index > 0, "the first ring site lies inside the padded nebula square");
+    assert!(index > 0, "the first point lies inside the nebula's square");
     let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
         builder, what, at: Some(at),
     }) }]);
     assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+}
+
+/// The search asks the sim's `beneficialBuildForce` rule: it finds a site near a listed object of its own and none
+/// where there is no such object. Invented content.
+#[test]
+fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
+    for (profile, relay_stands) in [(Profile::Fo3, true), (Profile::Fo4, true), (Profile::Fo4, false)] {
+        let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+        product.hull = Fixed::from_int(100);
+        let text = "classLabel = \"shipyard\"\nbeneficialBuild = \"fx_relay\"\nbeneficialBuildRadius = 600\nbeneficialBuildForce = 1\n";
+        let (loaded, _) = sta_content::odf::load_with(profile, &Default::default(), &["fx_yard".to_owned()], &mut |_, layer| (layer == 0).then(|| text.to_owned())).unwrap();
+        product.raw = loaded.unit(loaded.key("fx_yard").unwrap()).unwrap().raw.clone();
+        let mut relay = sta_content::UnitDef::new("fx_relay", "starbase");
+        relay.hull = Fixed::from_int(100);
+        let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+        rig.hull = Fixed::from_int(100);
+        rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+        rig.build.list = vec![DefRef::new("fx_yard")];
+        let db = ContentDb::builder().profile(profile).unit(rig).unit(product).unit(relay).build().unwrap();
+        let mut setup = setup(7, db);
+        map_no_nebulae(&mut setup);
+        let object = |odf: &str, x| sta_content::MapObject {
+            odf: odf.into(), owner: Some(0), pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+            heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+        };
+        let mut objects = vec![object("fx_rig", -300)];
+        if relay_stands {
+            objects.push(object("fx_relay", 900));
+        }
+        Arc::make_mut(&mut setup.map).objects = objects;
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.home = Vec3::ZERO;
+        let ai = SkirmishController::new(cfg);
+        let mut sim = Sim::from_setup(&setup);
+        let view = sim.view();
+        let key = |odf| setup.content.key(odf).unwrap();
+        let builder = view.units.iter().find(|u| u.def == key("fx_rig")).unwrap().id;
+        let what = key("fx_yard");
+        let found = site_at_home(&ai, &view, builder, what);
+        assert_eq!(found.is_some(), relay_stands, "{profile:?}");
+        let Some((index, at)) = found else { continue };
+        assert!(index > 0, "{profile:?}: the base's middle is too far from the relay");
+        let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
+        assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{profile:?}");
+    }
 }
 
 /// A `footprintAligned` station (Fleet Operations 4, Roots): the computer tests and reserves the snapped site, the

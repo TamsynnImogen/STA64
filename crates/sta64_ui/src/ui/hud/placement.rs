@@ -44,9 +44,7 @@ fn beneficial(db: &ContentDb, view: &WorldView, what: ContentKey, builder: Entit
     let (Some(rule), Some(owner)) = (site::Beneficial::of(db, what), view.unit(builder).map(|unit| unit.owner)) else {
         return (true, false);
     };
-    let good = rule.good(at, view.units.iter()
-        .filter(|unit| unit.progress.is_none() && !unit.flags.contains(sta_sim::view::UnitFlags::DYING))
-        .map(|unit| (unit.def, unit.pos, unit.owner == owner, sta_sim::context::is_friend(view, owner, unit.owner))));
+    let good = rule.good(at, site::beneficial_objects(view, owner));
     let shown = match db.profile() {
         sta_content::Profile::FleetOps4 => !rule.force,
         sta_content::Profile::Fo3 | sta_content::Profile::Fo4 => true,
@@ -497,6 +495,27 @@ mod tests {
             assert!(!at(far).beneficial, "{profile:?} force {force}");
             assert_eq!(build(&mut sim, rig, what, far), !refused, "{profile:?} force {force}: the sim");
             assert!(build(&mut sim, rig, what, near), "{profile:?} force {force}: the sim");
+        }
+    }
+
+    /// Under Roots an ally's object counts, and only one that both sides call an ally: the ghost and the sim agree.
+    #[test]
+    fn a_one_sided_ally_makes_no_site_good() {
+        use sta_content::{MapDepth, Profile};
+        use sta_sim::view::Relation;
+        for (theirs, good) in [(Relation::Ally, true), (Relation::Enemy, false)] {
+            let (mut sim, db, rig) = world_of(content(Profile::Fo4, Some(true)), &[], Vec::new(), MapDepth::Normal);
+            fund(&mut sim);
+            let station = spawn_at(&mut sim, &db, "fx_station", v(2000, 0));
+            sim.units.get_mut(station).unwrap().owner = PlayerId(1);
+            for (from, to, relation) in [(0, 1, Relation::Ally), (1, 0, theirs)] {
+                let kind = CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation });
+                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind }]);
+            }
+            let (what, at) = (db.key("fx_relay").unwrap(), v(2200, 0));
+            let ghost = ghost_site(&db, None, &sim.view(), what, rig, at);
+            assert_eq!(ghost.status.is_ok(), good, "{theirs:?}");
+            assert_eq!(build(&mut sim, rig, what, at), good, "{theirs:?}: the sim");
         }
     }
 

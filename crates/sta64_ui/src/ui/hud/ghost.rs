@@ -480,7 +480,9 @@ mod tests {
             }).unwrap()
         };
         assert_eq!(shown(&mut world), (Some(SimVec3::from_f32([10.0, 0.0, 20.0])), Some(0.0)));
-        world.insert_resource(WherePoint { y: 40.0, point: Some(Vec3::new(10.0, 40.0, 20.0)), ..default() });
+        let mut order = WherePoint::default();
+        (order.y, order.point) = (40.0, Some(Vec3::new(10.0, 40.0, 20.0)));
+        world.insert_resource(order);
         assert_eq!(shown(&mut world), (Some(SimVec3::from_f32([10.0, 40.0, 20.0])), Some(40.0)));
     }
 

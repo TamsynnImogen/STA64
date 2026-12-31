@@ -1386,7 +1386,10 @@ impl SkirmishController {
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
             .chain(self.rig_jobs.iter().filter(|(id, _)| {
                 view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
-            }).map(|(_, &(def, _, at))| site::reserved(db, def, at, site::FORWARD, depth)))
+            }).map(|(id, &(def, _, at))| {
+                let rig = view.unit(*id).map_or(ContentKey::NONE, |unit| unit.def);
+                site::reserved_by(db, rig, def, at, site::FORWARD, depth)
+            }))
             // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
             // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
             // such a site to everyone, so it is no extra knowledge.
@@ -1401,13 +1404,14 @@ impl SkirmishController {
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();
         let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
+        let beneficial: Vec<_> = site::beneficial_objects(view, self.cfg.player).collect();
         let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
         let mut candidates = points.filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
             let at = site::aligned(db, what, at);
             site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
-        });
+        }).filter(|&(_, at)| site::suits(db, what, at, beneficial.iter().copied()));
         let first = candidates.next()?;
         let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);

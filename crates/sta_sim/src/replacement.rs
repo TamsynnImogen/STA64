@@ -2183,7 +2183,8 @@ CrewCost = -30
     fn the_open_spot_search_tests_the_whole_ship() {
         for profile in HOOKS {
             let (sim, db, _, new) = fixture_in(Some(profile), "");
-            let edge = 8192 - 20;
+            // The engine's own `MAP_EDGE_BUFFER` counts without an entry (read from the executable, static).
+            let edge = 8192 - 120;
             let found = sim.open_spot(&db, new, EntityId::NONE, spot(9000, 300));
             assert_eq!(found, spot(edge - 75, 225), "{profile:?}: too wide for the moved point itself");
 
