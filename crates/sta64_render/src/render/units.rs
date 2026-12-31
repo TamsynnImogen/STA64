@@ -259,7 +259,6 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .in_set(GameSet::Interpolate)
                 .run_if(resource_exists::<SimLink>),
         )
-        .add_systems(Update, assimilated::rebuild_changed.before(sync_units).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>).run_if(resource_exists::<ContentRes>))
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
@@ -292,7 +291,7 @@ type SeenKey = (Arc<WorldView>, Option<PlayerId>, bool, Option<u32>);
 const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
 
 /// The view-spawned units `sync_units` updates in place.
-type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// The damage state of a unit the scene placed itself.
 type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
@@ -428,6 +427,15 @@ pub fn sync_units(
             commands.entity(e).try_despawn();
         }
     }
+    // A unit whose race changed sides since its model was built is drawn anew (`assimilated`).
+    if let Some(content) = &content {
+        let changed: Vec<EntityId> = map.0.iter().filter(|(id, e)| assimilated::built_otherwise(live.get(**e).ok().and_then(|unit| unit.5), curr, &content.0, **id)).map(|(id, _)| *id).collect();
+        for id in changed {
+            if let Some(e) = map.0.remove(&id) {
+                commands.entity(e).try_despawn();
+            }
+        }
+    }
     let mut stale: BTreeSet<EntityId> = BTreeSet::new();
     for (id, u) in want {
         let share = hull_share(u);
@@ -435,7 +443,7 @@ pub fn sync_units(
         let crew = CrewState::of(curr, content.as_ref().map(|c| &*c.0), u);
         let cloaked = u.flags.contains(UnitFlags::CLOAKED);
         if let Some(&e) = map.0.get(&id) {
-            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew)) = live.get_mut(e) {
+            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew, _)) = live.get_mut(e) {
                 if h.0 != share {
                     h.0 = share;
                 }

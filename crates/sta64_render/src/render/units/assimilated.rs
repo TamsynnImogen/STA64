@@ -13,8 +13,6 @@
 use bevy::prelude::*;
 use sta_sim::{EntityId, WorldView};
 
-use super::FromView;
-use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink};
 
 /// The name of the race whose craft are drawn assimilated (lookup name; read from the executables, static). The
 /// engine compares it as written, so a race named with a capital has no such look.
@@ -34,19 +32,8 @@ pub fn unit_is_assimilated(view: &WorldView, content: &sta_content::ContentDb, i
     crate::render::race_colours::unit_race(view, content, id).is_some_and(race_is_assimilated)
 }
 
-/// Forget the drawing of each unit whose race changed sides since its model was built; [`super::sync_units`], which
-/// runs next, draws it anew.
-pub fn rebuild_changed(
-    mut commands: Commands,
-    link: Res<SimLink>,
-    content: Res<ContentRes>,
-    mut map: ResMut<SimEntities>,
-    built: Query<(Entity, &SimEntity, &Assimilated), With<FromView>>,
-) {
-    for (e, unit, built) in &built {
-        if link.curr().unit(unit.0).is_some() && unit_is_assimilated(link.curr(), &content.0, unit.0) != built.0 && map.0.get(&unit.0) == Some(&e) {
-            map.0.remove(&unit.0);
-            commands.entity(e).try_despawn();
-        }
-    }
+/// Whether a unit's model was `built` for another answer of its race than the view gives now. A unit without a
+/// model yet, or one the view no longer holds, is left alone. [`super::sync_units`] draws such a unit anew.
+pub fn built_otherwise(built: Option<&Assimilated>, view: &WorldView, content: &sta_content::ContentDb, id: EntityId) -> bool {
+    built.is_some_and(|built| view.unit(id).is_some() && unit_is_assimilated(view, content, id) != built.0)
 }

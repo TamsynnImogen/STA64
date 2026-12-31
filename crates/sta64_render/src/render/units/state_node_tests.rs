@@ -107,7 +107,7 @@ impl Bench {
             .init_resource::<ConstructionEdges>()
             .insert_resource(models)
             .insert_resource(SimLink::new(Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), PlayerId(0)))
-            .add_systems(Update, (assimilated::rebuild_changed, sync_units, attach_models, show_damage).chain())
+            .add_systems(Update, (sync_units, attach_models, show_damage).chain())
             .add_systems(PostUpdate, sync_reveal);
         Bench { app, key, tick: 0 }
     }
