@@ -23,7 +23,14 @@
 //!   nothing hovered and no selection band, a white square at the point (a quarter of `GRID_FX_MAX_SIZE` each
 //!   side) and a vertical post from the point to the zero plane, green above it and red at or below. The hovered
 //!   unit gets a post too. The posts follow the gesture's switch (Fleet Operations with the switch on keeps the
-//!   square and loses the posts); Armada I draws neither.
+//!   square and loses the posts); Armada I draws the square on its mid plane and no post (read from the
+//!   executable, static). None of it is drawn while the in-game menu, a mission window, the chat box or the
+//!   editor has the input (`order_point_shown` in `input`): the point stands still then.
+//! - The order ring ([`OrderRings`], [`draw_rings`]): a point order without a target that was taken leaves a white
+//!   square at its point, which turns and shrinks away within a moment (the `GRID_FX_*` entries, [`GridFx`]; read
+//!   from the Armada I and Armada II executables, static; the Fleet Operations hooks and Roots leave the routine
+//!   alone). STA64 draws the square and the ring as outlines, and steps the ring by time where the originals step
+//!   it once per drawn frame ([`OrderRing::step_seconds`]).
 //!
 //! No sim, replay or wire format changes: an order already carries its point.
 
@@ -47,16 +54,118 @@ pub struct WhereRule {
     pub fixed: Option<f32>,
     /// The combat floor and ceiling.
     pub bounds: (f32, f32),
-    /// Half the side of the order point's square; `None`: no square (Armada I).
-    pub square: Option<f32>,
+    /// Half the side of the order point's square.
+    pub square: f32,
 }
 
-/// `GRID_FX_MAX_SIZE` where the header sets none (INTERIM: the executable's default for an absent key was not
-/// read).
-const GRID_FX_MAX_SIZE_FALLBACK: f32 = 40.0;
 /// The order point's square is this share of `GRID_FX_MAX_SIZE` on each side of the point (read from the
-/// executable, static).
+/// executables, static).
 const SQUARE_SHARE: f32 = 0.25;
+
+/// The frames the originals are taken to draw in a second, where they count a ring's life in drawn frames (STA64's
+/// figure, the same as for Armada I's chat lines; no frame rate of theirs was measured).
+const ORIGINAL_FRAMES_PER_SECOND: f64 = 30.0;
+
+/// The numbers of the order ring and of the order point's square: the `GRID_FX_*` entries of `RTS_CFG.h`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridFx {
+    /// `GRID_FX_MAX_SIZE`: the ring's first size, from its centre to a corner.
+    pub max_size: f32,
+    /// `GRID_FX_MIN_SIZE`: a ring that a step made smaller than this is gone.
+    pub min_size: f32,
+    /// `GRID_FX_GROWTH_RATE`: the factor of one step.
+    pub growth_rate: f32,
+    /// `GRID_FX_GROWTH_INTERVAL`: the seconds of real time between two steps, where it is longer than a frame of
+    /// the originals ([`OrderRing::step_seconds`]).
+    pub growth_interval: f32,
+    /// `GRID_FX_ROTATION_SPEED`: the ring's turn about the vertical in radians at its first size; the turn shrinks
+    /// with the ring.
+    pub rotation_speed: f32,
+}
+
+impl GridFx {
+    /// What the executables hold for an entry the header does not set, the same in every game (read from the
+    /// Armada I and Armada II executables, static; no stock header sets an entry: read from data).
+    pub const BUILT_IN: GridFx = GridFx { max_size: 50.0, min_size: 2.0, growth_rate: 0.83, growth_interval: 0.01, rotation_speed: 2.0 };
+
+    /// The header's entries, and the built-in value for each it does not set.
+    pub fn of(cfg: &sta_content::OverviewCfg) -> GridFx {
+        let or = |entry: Option<sta_sim::Fixed>, built_in: f32| entry.map_or(built_in, sta_sim::Fixed::to_f32);
+        let d = GridFx::BUILT_IN;
+        GridFx {
+            max_size: or(cfg.grid_fx_max_size, d.max_size),
+            min_size: or(cfg.grid_fx_min_size, d.min_size),
+            growth_rate: or(cfg.grid_fx_growth_rate, d.growth_rate),
+            growth_interval: or(cfg.grid_fx_growth_interval, d.growth_interval),
+            rotation_speed: or(cfg.grid_fx_rotation_speed, d.rotation_speed),
+        }
+    }
+}
+
+/// One order ring: the mark a point order without a target leaves at its point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrderRing {
+    /// The order's point, in sim space.
+    pub at: Vec3,
+    /// From the centre to a corner; `None` until the ring was drawn once.
+    size: Option<f32>,
+    /// The real time of the last step (of the first frame, before any step).
+    stepped: f64,
+}
+
+impl OrderRing {
+    /// The corners of a ring of `size` at `at` (sim space): a square turned about the vertical by the rotation
+    /// speed times its size over its first size.
+    pub fn corners(at: Vec3, size: f32, fx: &GridFx) -> [Vec3; 4] {
+        let angle = fx.rotation_speed * size / fx.max_size;
+        let (s, c) = (angle.sin() * size, angle.cos() * size);
+        [(s, c), (c, -s), (-s, -c), (-c, s)].map(|(dx, dz)| at + Vec3::new(dx, 0.0, dz))
+    }
+
+    /// The seconds between two steps: the header's interval, and never less than one frame of the originals. They
+    /// step a ring at most once per drawn frame, so with their short built-in interval its life is a number of
+    /// frames; STA64 takes [`ORIGINAL_FRAMES_PER_SECOND`] of them for a second, so that the ring lasts as long at
+    /// any frame rate (an accepted difference: `docs/DIFFERENCES.md`, "Menus and HUD").
+    pub fn step_seconds(fx: &GridFx) -> f64 {
+        f64::from(fx.growth_interval).max(1.0 / ORIGINAL_FRAMES_PER_SECOND)
+    }
+
+    /// One drawn frame at the real time `now`: the corners to draw, and whether the ring is still there afterwards.
+    /// The ring is drawn first and stepped after, as the originals do it; it takes every step whose time has come
+    /// since the last frame ([`Self::step_seconds`]), so a slow frame costs it no life and a fast one gives it none.
+    pub fn frame(&mut self, fx: &GridFx, now: f64) -> ([Vec3; 4], bool) {
+        let size = match self.size {
+            Some(size) => size,
+            None => {
+                self.stepped = now;
+                fx.max_size
+            }
+        };
+        self.size = Some(size);
+        let corners = Self::corners(self.at, size, fx);
+        let every = Self::step_seconds(fx);
+        let mut next = size;
+        // A ring below the smallest size is gone: the loop ends there, however long the frame took.
+        while now - self.stepped >= every && next >= fx.min_size {
+            self.stepped += every;
+            next *= fx.growth_rate;
+        }
+        self.size = Some(next);
+        (corners, next >= fx.min_size)
+    }
+}
+
+/// The order rings on the map. Written by whoever gives a point order without a target (`input::orders`, the HUD's
+/// armed commands); stepped and drawn by [`draw_rings`].
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct OrderRings(pub Vec<OrderRing>);
+
+impl OrderRings {
+    /// A new ring at the order's point `at` (sim space).
+    pub fn add(&mut self, at: Vec3) {
+        self.0.push(OrderRing { at, size: None, stepped: 0.0 });
+    }
+}
 
 impl WhereRule {
     /// The rule of `db` for a match of map depth `depth` (no content: STA64's own, which follows Armada II).
@@ -65,13 +174,12 @@ impl WhereRule {
         let cfg = db.map(|d| d.rules().overview).unwrap_or_default();
         let bounds = cfg.match_height_bounds(profile, depth);
         let a1 = profile == sta_content::Profile::Sta1Classic;
-        let grid_fx = cfg.grid_fx_max_size.map_or(GRID_FX_MAX_SIZE_FALLBACK, sta_sim::Fixed::to_f32);
         WhereRule {
             mode: cfg.where_mode(),
             lift: cfg.height_change(profile),
             fixed: a1.then_some((bounds.0 + bounds.1) * 0.5),
             bounds,
-            square: (!a1).then_some(grid_fx * SQUARE_SHARE),
+            square: GridFx::of(&cfg).max_size * SQUARE_SHARE,
         }
     }
 
@@ -252,7 +360,7 @@ pub fn draw(
 ) {
     let (Some(point), Some(link), Some(selection)) = (point, link, selection) else { return };
     let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), link.curr().attrs.map_depth);
-    let Some(half) = rule.square else { return };
+    let half = rule.square;
     let hovered = hovered.and_then(|h| h.0);
     if rule.lift
         && let Some(u) = hovered.and_then(|id| link.curr().unit(id))
@@ -278,6 +386,33 @@ pub fn draw(
     if rule.lift {
         gizmos.line(c, Vec3::new(c.x, 0.0, c.z), post_colour(p.y));
     }
+}
+
+/// Step and draw the order rings (see the module docs). They follow real time, so they run on while the game is
+/// paused; a match that ended takes its rings with it.
+pub fn draw_rings(
+    mut rings: ResMut<OrderRings>,
+    link: Option<Res<SimLink>>,
+    content: Option<Res<ContentRes>>,
+    clock: Option<Res<crate::clock::AnimClock>>,
+    mut gizmos: Gizmos,
+) {
+    if rings.0.is_empty() {
+        return;
+    }
+    let (Some(_), Some(clock)) = (link, clock) else {
+        rings.0.clear();
+        return;
+    };
+    let fx = GridFx::of(&content.as_deref().map(|c| c.0.rules().overview).unwrap_or_default());
+    let now = clock.wall();
+    rings.0.retain_mut(|ring| {
+        let (corners, stays) = ring.frame(&fx, now);
+        for i in 0..4 {
+            gizmos.line(to_render(corners[i]), to_render(corners[(i + 1) % 4]), Color::WHITE);
+        }
+        stays
+    });
 }
 
 #[cfg(test)]
@@ -354,21 +489,22 @@ mod tests {
     }
 
     /// Each profile's gate: Armada II and STA64's own content lift and draw posts; the Fleet Operations family
-    /// reads its switch (the square stays); Armada I has neither, and no square.
+    /// reads its switch (the square stays); Armada I has neither, and its square all the same.
     #[test]
     fn the_gesture_follows_each_profile_and_its_switch() {
         let off = "int DISABLE_HEIGHT_CHANGE = 1;\n";
-        for (profile, header, lift, square) in [
-            (Profile::Sta2Classic, off, true, true),
-            (Profile::Native, "", true, true),
-            (Profile::Fo3, off, false, true),
-            (Profile::FleetOps4, off, false, true),
-            (Profile::Fo4, off, false, true),
-            (Profile::Fo4, "", true, true),
-            (Profile::Sta1Classic, "", false, false),
+        for (profile, header, lift) in [
+            (Profile::Sta2Classic, off, true),
+            (Profile::Native, "", true),
+            (Profile::Fo3, off, false),
+            (Profile::FleetOps4, off, false),
+            (Profile::Fo4, off, false),
+            (Profile::Fo4, "", true),
+            (Profile::Sta1Classic, "", false),
         ] {
             let rule = WhereRule::of(Some(&db(profile, header)), sta_content::MapDepth::Normal);
-            assert_eq!((rule.lift, rule.square.is_some()), (lift, square), "{profile:?} {header:?}");
+            // A header without the entry: a quarter of the executables' own size, in every game.
+            assert_eq!((rule.lift, rule.square), (lift, GridFx::BUILT_IN.max_size * 0.25), "{profile:?} {header:?}");
         }
         // Roots' shipped where mode 0: every manual point order on the zero plane.
         let roots = WhereRule::of(Some(&db(Profile::Fo4, "int cfgTACTICAL_WHERE_MODE = 0;\nint DISABLE_HEIGHT_CHANGE = 1;\n")), sta_content::MapDepth::Normal);
@@ -478,6 +614,90 @@ mod tests {
         }
         assert!(!shows_marker("c_attack", true, false, false) && !shows_marker("c_select", true, false, false));
         let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float GRID_FX_MAX_SIZE = 12.0;\n")), sta_content::MapDepth::Normal);
-        assert_eq!(a2.square, Some(3.0));
+        assert_eq!(a2.square, 3.0);
+        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float GRID_FX_MAX_SIZE = 12.0;\n")), sta_content::MapDepth::Normal);
+        assert_eq!((a1.square, a1.lift), (3.0, false), "Armada I: the square, no post");
+    }
+
+    /// The header's entries, else the executables' own.
+    #[test]
+    fn the_order_rings_numbers_are_the_headers_or_the_built_in_ones() {
+        let of = |header: &str| GridFx::of(&db(Profile::Sta2Classic, header).rules().overview);
+        assert_eq!(of(""), GridFx::BUILT_IN);
+        let set = of("float GRID_FX_MAX_SIZE = 12.0;\nfloat GRID_FX_MIN_SIZE = 3.0;\nfloat GRID_FX_GROWTH_RATE = 0.5;\nfloat GRID_FX_GROWTH_INTERVAL = 2.0;\nfloat GRID_FX_ROTATION_SPEED = 4.0;\n");
+        assert_eq!(set, GridFx { max_size: 12.0, min_size: 3.0, growth_rate: 0.5, growth_interval: 2.0, rotation_speed: 4.0 });
+        // A rate that would not shrink the ring is not taken.
+        assert_eq!(of("float GRID_FX_GROWTH_RATE = 1.0;\n").growth_rate, GridFx::BUILT_IN.growth_rate);
+    }
+
+    /// A ring starts at the largest size, is drawn before it is stepped, steps once per interval of real time and is
+    /// gone after the step that makes it smaller than the smallest size.
+    #[test]
+    fn an_order_ring_shrinks_a_step_per_interval_and_goes_below_the_smallest_size() {
+        let fx = GridFx { max_size: 8.0, min_size: 3.0, growth_rate: 0.5, growth_interval: 1.0, rotation_speed: 0.0 };
+        let mut rings = OrderRings::default();
+        rings.add(Vec3::new(100.0, 5.0, -20.0));
+        let ring = &mut rings.0[0];
+        let far = |corners: [Vec3; 4]| corners.map(|c| (c.distance(Vec3::new(100.0, 5.0, -20.0)) * 100.0).round() / 100.0);
+        // The first frame, long after the order: full size, no step.
+        let (corners, stays) = ring.frame(&fx, 50.0);
+        assert_eq!((far(corners), stays), ([8.0; 4], true));
+        assert!(corners.iter().all(|c| c.y == 5.0), "flat at the order's height");
+        // Within the interval: no step.
+        assert_eq!(ring.frame(&fx, 50.5).0, corners);
+        // The interval has passed: drawn at the old size, then stepped.
+        let (corners, stays) = ring.frame(&fx, 51.0);
+        assert_eq!((far(corners), stays), ([8.0; 4], true));
+        let (corners, stays) = ring.frame(&fx, 51.5);
+        assert_eq!((far(corners), stays), ([4.0; 4], true), "the interval counts from the last step");
+        // The step to 2 is below the smallest size: this frame is the last.
+        let (corners, stays) = ring.frame(&fx, 52.0);
+        assert_eq!((far(corners), stays), ([4.0; 4], false));
+    }
+
+    /// The ring lasts as long at any frame rate: the built-in ring takes its steps a thirtieth of a second apart,
+    /// one frame of the originals, whether a frame is shorter or longer than that.
+    #[test]
+    fn an_order_ring_lasts_as_long_at_any_frame_rate() {
+        let fx = GridFx::BUILT_IN;
+        assert_eq!(OrderRing::step_seconds(&fx), 1.0 / 30.0, "the built-in interval is shorter than a frame of the originals");
+        assert_eq!(OrderRing::step_seconds(&GridFx { growth_interval: 2.0, ..fx }), 2.0, "a longer interval of the header counts");
+        // 50 * 0.83^n is below 2 from n = 18 on: 18 steps, 0.6 seconds.
+        let life = |frames_per_second: f64| {
+            let mut rings = OrderRings::default();
+            rings.add(Vec3::ZERO);
+            let mut frame = 0u32;
+            while rings.0[0].frame(&fx, f64::from(frame) / frames_per_second).1 {
+                frame += 1;
+                assert!(frame < 10_000, "the ring never goes");
+            }
+            f64::from(frame) / frames_per_second
+        };
+        for frames_per_second in [20.0, 30.0, 60.0, 144.0, 1000.0] {
+            let seconds = life(frames_per_second);
+            assert!((0.6 - 1e-6..0.6 + 1.0 / frames_per_second + 1e-6).contains(&seconds), "{frames_per_second} frames a second: {seconds} s");
+        }
+        // One very long frame: the ring is drawn once more at its size and is gone, with no step left over.
+        let mut rings = OrderRings::default();
+        rings.add(Vec3::ZERO);
+        assert!(rings.0[0].frame(&fx, 10.0).1);
+        assert!(!rings.0[0].frame(&fx, 70.0).1);
+    }
+
+    /// The ring is a square whose turn is the rotation speed at full size and shrinks with it.
+    #[test]
+    fn an_order_ring_turns_by_its_size_over_its_first_size() {
+        let fx = GridFx { max_size: 10.0, rotation_speed: std::f32::consts::FRAC_PI_2, ..GridFx::BUILT_IN };
+        let near = |a: Vec3, b: Vec3| a.distance(b) < 1e-3;
+        // Full size: a quarter turn, the first corner on +x.
+        let full = OrderRing::corners(Vec3::ZERO, 10.0, &fx);
+        assert!(near(full[0], Vec3::new(10.0, 0.0, 0.0)) && near(full[1], Vec3::new(0.0, 0.0, -10.0)), "{full:?}");
+        // Half size: an eighth of a turn.
+        let half = OrderRing::corners(Vec3::ZERO, 5.0, &fx);
+        let d = 5.0 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(near(half[0], Vec3::new(d, 0.0, d)) && near(half[2], Vec3::new(-d, 0.0, -d)), "{half:?}");
+        // Neighbouring corners are a square's: the same distance apart.
+        let side = |c: [Vec3; 4], i: usize| c[i].distance(c[(i + 1) % 4]);
+        assert!((0..4).all(|i| (side(half, i) - side(half, 0)).abs() < 1e-3));
     }
 }
