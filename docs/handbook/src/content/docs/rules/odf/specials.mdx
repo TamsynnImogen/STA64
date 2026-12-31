@@ -976,9 +976,8 @@ into the weapon's own ODF.
   `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` count.
 - `duration`: whole seconds; a built-in non-zero time without the key. A nebula with `nebulaType = 3` ends
   the damage sooner.
-- `numDrones`: how many drones are drawn, a built-in number without the key and
-  at most 24. The
-  damage does not depend on it.
+- `numDrones`: how many drones are drawn, a built-in number without the key (STA64 draws
+  at most 255). The damage does not depend on it.
 - `workerBeeName`, `weldingBeamSprite`, `weldingBeamWidth`: the drones' model and
   beams, with the same defaults as a
   [construction rig's](../../../graphics/effects/#construction-rig-models).

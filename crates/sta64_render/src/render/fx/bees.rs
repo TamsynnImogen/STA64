@@ -143,7 +143,9 @@ fn timing(odf: &Odf, key: &str, fallback: f32) -> f32 {
 /// flight (Armada II family, the only games with the class; read from the executable, static).
 pub fn drone_spec(odf: &Odf) -> BeeSpec {
     let (model, sprite) = bee_look(odf, true);
-    let count = odf.i64("numdrones").unwrap_or(DRONE_COUNT).clamp(0, MAX_BEES as i64) as u8;
+    // The engine sends as many as the key says, without a limit of its own (read from the executable, static); the
+    // rigs' limit does not hold for them. STA64 counts them in a byte.
+    let count = odf.i64("numdrones").unwrap_or(DRONE_COUNT).clamp(0, i64::from(u8::MAX)) as u8;
     BeeSpec {
         count: if model.is_none() && sprite.is_none() { 0 } else { count },
         model,
@@ -411,7 +413,8 @@ mod tests {
         let set = drone_spec(&odf("numDrones = 3\nworkerBeeName = \"wisp\"\nweldingBeamSprite = \"arc\"\nweldingBeamWidth = 4\n"));
         assert_eq!((set.count, set.model.as_deref(), set.sprite.as_deref(), set.width), (3, Some("wisp"), Some("arc"), 4.0));
         assert_eq!(drone_spec(&odf("numDrones = 0\n")).count, 0);
-        assert_eq!(drone_spec(&odf("numDrones = 900\n")).count, MAX_BEES);
+        assert_eq!(drone_spec(&odf("numDrones = 40\n")).count, 40, "the rigs' limit is not theirs");
+        assert_eq!(drone_spec(&odf("numDrones = 900\n")).count, u8::MAX);
     }
 
     #[test]

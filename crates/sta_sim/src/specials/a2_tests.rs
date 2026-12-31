@@ -2118,6 +2118,29 @@ fn drones_hurt_by_the_targets_class_every_tick_and_each_flight_on_its_own() {
     }
 }
 
+/// Drones hurt on as many ticks as their `duration` has: none is lost to the tick they arrive on.
+#[test]
+fn drones_hurt_for_the_whole_of_their_time() {
+    use sta_content::stock_special::StockSpecial;
+    use sta_core::ContentKey;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+        drones.a2_special.as_mut().unwrap().duration = 40;
+        drones.drones = Some(Box::new(sta_content::def::ClassDamage { damage: fixed(3), ..Default::default() }));
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["swarm"])).unit(ship("target", &[])).weapon(drones).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 40);
+        let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events;
+        for _ in 0..60 {
+            events.extend(sim.step(&[]).events);
+        }
+        let hurt = events.iter().filter(|e| matches!(e, SimEvent::Hit { target: t, by: EntityId::NONE, weapon: ContentKey::NONE, .. } if *t == target)).count();
+        assert_eq!(hurt, 40, "{profile:?}");
+    }
+}
+
 #[test]
 fn the_tech_beam_is_offered_only_below_max_extra_weapons() {
     use sta_content::stock_special::{Beam, StockSpecial};
