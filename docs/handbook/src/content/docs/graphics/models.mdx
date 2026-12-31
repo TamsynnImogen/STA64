@@ -126,8 +126,17 @@ Rules for what a file may reference:
 What a SOD mesh's texture alpha does depends on the mesh's texture material and
 its lighting material, as in the original engine:
 
-- `alphathreshold` (and, in files before version 1.7, a texture-material entry
-  that alpha-tests): texels with alpha below one half are cut out.
+- `alphathreshold`: texels with alpha below one half are cut out.
+- `default`, in a file of version 1.7 or later: cut out in the same way **if the
+  texture's file has an alpha channel**. That is decided by the file, not by what
+  the picture holds: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an
+  uncompressed DDS with an alpha mask and a PNG with an alpha channel count; a
+  24-bit TGA, a block-compressed DDS (DXT1, DXT3, DXT5) and a KTX2 file do not,
+  whatever their texels hold. A hull drawn with a bump map is not cut. If the
+  alpha channel of a hull texture holds other data, such a part gets holes, as
+  it does in the original: name the texture material `opaque`, or save the
+  texture without an alpha channel. The texture itself decides, never its Borg
+  variant or its picture without team colours.
 - A glowing mesh (Armada II, Fleet Operations and Roots, SOD 1.9 and later):
   the alpha marks the lit-from-within texels on every group of the mesh. A mesh
   glows when its mesh flag value 4 is set (SOD 1.93), or when any of its groups
@@ -136,11 +145,28 @@ its lighting material, as in the original engine:
   no team colour, over the lit surface where alpha is 0, and the mesh draws
   opaque whatever blend it names (no cutout, no blending). Armada I ignores the mesh flag and the whole-mesh rule: only a group's own
   self-illuminating lighting material glows there, on that group alone.
-- `alpha`, `atmosphere` and `translucent`: the mesh is laid over what is behind
+- `alpha`, `atmosphere` and `wormhole`: the mesh is laid over what is behind
   it by the texture's alpha.
-- Otherwise, including `default`, `opaque` and, in the Stock look, `additive`:
-  the alpha is ignored and the mesh draws whole. To make holes in a hull, use
-  `alphathreshold`; to dim an additive part, darken its texture.
+- `translucent`: laid over at a fixed half, whatever the texture's alpha holds
+  (in the Stock look; the Remaster look and an `.m3d` model still use the
+  texture's alpha).
+- `additive`: adds its colour; in the Stock look the alpha is ignored. To dim an
+  additive part, darken its texture.
+- `opaque`: the alpha is ignored and the mesh draws whole.
+- Any other name is drawn like `opaque`. A model file cannot define a texture
+  material: names such as `phong` that an exporter wrote are solid, in the
+  original as here. Armada I draws `opaque` and unknown names without their
+  texture, in the material's plain colour; STA64 shows the texture
+  ([accepted difference](https://github.com/TamsynnImogen/STA64/blob/main/docs/DIFFERENCES.md)).
+- The engine also knows `default_persp`, `nofilter`, `self_illuminating` and
+  `wireframe` (drawn like `opaque`), `add_nomipf` and `cloaked` (like `additive`),
+  `alpha_nof` and `interface` (like `alpha`). STA64 draws them with the usual
+  texture filter and no wire frame.
+
+In a file before version 1.7 a mesh names an entry of the file's own
+texture-material table. An entry whose blend factors are both "one" adds its
+colour. Every other entry cuts out texels with alpha below one half, and one
+that blends by the source alpha is laid over by the texture's alpha as well.
 
 ### Light on a SOD model
 

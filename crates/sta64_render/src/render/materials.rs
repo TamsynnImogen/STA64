@@ -145,7 +145,7 @@ mod tests {
     /// A name the engine does not build in is solid, whatever it sounds like: a file cannot define one.
     #[test]
     fn names_the_engine_does_not_know_are_solid() {
-        for name in ["wtractor", "whobber", "xore", "zferengi", "transparent", "glow"] {
+        for name in ["wtractor", "transparent", "glow", "nonesuch"] {
             assert!(known(name).is_none(), "{name}");
             assert_eq!(lookup(name), OPAQUE, "{name}");
         }
