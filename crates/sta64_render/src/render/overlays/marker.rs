@@ -37,6 +37,7 @@
 use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
 use bevy::prelude::*;
+use sta_assets::spr_anim::SpriteBlend;
 
 use super::readout::fleet_ops_look;
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
@@ -141,6 +142,7 @@ pub(super) fn load_art(
     art.art = table.sprite(SPRITE).and_then(|sprite| {
         let mut cache = GuiSprites::default();
         let (image, size) = gui_sprites::page(sprite, GuiImageSampling::Linear, &mounted.0, &mut cache, &mut images, CompressedImageFormats::empty())?;
+        fix_alpha(&mut images, &image, SpriteBlend::Add);
         let rect = gui_sprites::crop(sprite, size)?;
         let uv = uv_of(rect, size);
         let material = materials.add(material(&image, uv));
@@ -165,11 +167,7 @@ fn load_bracket(
     let mut cache = GuiSprites::default();
     let (image, _) = gui_sprites::page(sprite, GuiImageSampling::Linear, vfs, &mut cache, images, CompressedImageFormats::empty())?;
     let blend = sta_assets::spr_anim::sprite_blend(&sprite.material);
-    if let Some(alpha) = blend.fixed_alpha()
-        && let Some(mut picture) = images.get_mut(&image)
-    {
-        crate::render::textures::set_alpha(&mut picture, alpha);
-    }
+    fix_alpha(images, &image, blend);
     let material = materials.add(StandardMaterial {
         base_color: Color::srgb(def.colour[0], def.colour[1], def.colour[2]),
         // The original draws the page's rows upwards here (measured: the frame's lettering reads upright).
@@ -178,6 +176,15 @@ fn load_bracket(
         ..material(&image, Affine2::IDENTITY)
     });
     Some(Art { material, bracket: Some(bracket) })
+}
+
+/// Give a marker's own page the alpha its blend draws it with, where the page's does not count.
+fn fix_alpha(images: &mut Assets<Image>, page: &Handle<Image>, blend: SpriteBlend) {
+    if let Some(alpha) = blend.fixed_alpha()
+        && let Some(mut picture) = images.get_mut(page)
+    {
+        crate::render::textures::set_alpha(&mut picture, alpha);
+    }
 }
 
 /// `uv` with its rows upside down.

@@ -3,7 +3,8 @@
 //! the sprite material path of ADR 0009 ([`super::material`]: shared look materials, the colour in the
 //! node's slot, the forked `sprite.wesl`), at a new time, camera place and fade every frame, from four
 //! cameras. The two sets of frames must be byte-equal; a control run (reference against reference)
-//! must be byte-equal too, which proves the harness itself is deterministic.
+//! must be byte-equal too, which proves the harness itself is deterministic. Those cameras draw
+//! directly; drawn indirectly, as in the game, the frames may differ by rounding ([`Drawing`]).
 //!
 //! The material path is the game's own: every node is adopted by [`SpriteMaterialPlugin`]'s observer
 //! as it is spawned, [`animate`] writes slots and looks, and the game's `apply_fade` and `tint_ghost`
@@ -119,8 +120,21 @@ fn demoted(app: &App, nodes: &[Entity]) -> usize {
     nodes.iter().filter(|&&e| app.world().get::<MeshMaterial3d<StandardMaterial>>(e).is_some()).count()
 }
 
+/// How the camera's instances are drawn. Inside one indirect batch Bevy's `mesh_preprocess.wesl`
+/// (bevy_pbr 0.20.1) hands out the instance places with an atomic counter, so the GPU decides their
+/// order, and the two paths cut their batches in different places. Additive sprites drawn in another
+/// order give the same picture up to the rounding of the target. Drawn directly, every instance has
+/// its place in the sorted phase.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Drawing {
+    /// `NoIndirectDrawing`: the order is the phase's, so equal paths give equal bytes.
+    Direct,
+    /// As the game draws, where the adapter can.
+    Indirect,
+}
+
 /// Frames of the scene at 12 times and camera places.
-fn series(path: Path, camera: Camera) -> Option<Vec<Vec<u8>>> {
+fn series(path: Path, camera: Camera, drawing: Drawing) -> Option<Vec<Vec<u8>>> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -156,6 +170,9 @@ fn series(path: Path, camera: Camera) -> Option<Vec<Vec<u8>>> {
         .world_mut()
         .spawn((Camera3d::default(), RenderTarget::from(target.clone()), Transform::from_xyz(0.0, 0.0, 60.0).looking_at(Vec3::ZERO, Vec3::Y)))
         .id();
+    if drawing == Drawing::Direct {
+        app.world_mut().entity_mut(cam).insert(bevy::render::view::NoIndirectDrawing);
+    }
     match camera {
         Camera::Stock => app.world_mut().entity_mut(cam).insert((Tonemapping::None, Msaa::Off)),
         Camera::Tonemapped4x => app.world_mut().entity_mut(cam).insert(Msaa::Sample4),
@@ -345,10 +362,10 @@ fn nodes_are_drawn_byte_equal_to_the_reference_path_on_gpu_from_four_cameras() {
     // Every frame of every camera is compared before the test fails, so a failure names them all.
     let mut differing = Vec::new();
     for camera in [Camera::Stock, Camera::Tonemapped4x, Camera::HdrBloom, Camera::DepthPrepass4x] {
-        let Some(old) = series(Path::Reference, camera) else { return };
+        let Some(old) = series(Path::Reference, camera, Drawing::Direct) else { return };
         // Control: the reference against itself, so a difference below is the path's, not the harness'.
-        let Some(again) = series(Path::Reference, camera) else { return };
-        let Some(new) = series(Path::New, camera) else { return };
+        let Some(again) = series(Path::Reference, camera, Drawing::Direct) else { return };
+        let Some(new) = series(Path::New, camera, Drawing::Direct) else { return };
         assert_eq!(old.len(), new.len());
         let mut differ = 0;
         for (n, ((a, b), c)) in old.iter().zip(&again).zip(&new).enumerate() {
@@ -366,6 +383,25 @@ fn nodes_are_drawn_byte_equal_to_the_reference_path_on_gpu_from_four_cameras() {
     let mode = MODE.get().copied().unwrap_or("unknown");
     assert!(differing.is_empty(), "sprite material ran {mode}{}:\n{}", if parity() { "" } else { ", parity mode off" }, differing.join("\n"));
     eprintln!("sprite material ran {mode}: every frame of the four cameras byte-equal to the reference");
+}
+
+/// The same comparison drawn as the game draws: only the order inside a batch may differ ([`Drawing`]),
+/// which moves a channel by a rounding step or two and never more.
+#[test]
+fn nodes_drawn_indirectly_differ_from_the_reference_path_by_rounding_only_on_gpu() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    for camera in [Camera::Stock, Camera::Tonemapped4x, Camera::HdrBloom, Camera::DepthPrepass4x] {
+        let Some(old) = series(Path::Reference, camera, Drawing::Indirect) else { return };
+        let Some(new) = series(Path::New, camera, Drawing::Indirect) else { return };
+        for (n, (a, b)) in old.iter().zip(&new).enumerate() {
+            let most = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+            assert!(a.len() == b.len() && most <= 2, "{camera:?} frame {n}: {}", describe(a, b));
+        }
+    }
 }
 
 // --- #1237: the parity mark only for boards a view sees ---------------------------------------------
@@ -817,8 +853,8 @@ fn a_path_that_writes_one_frame_late_is_not_byte_equal_to_the_reference_on_gpu()
         return;
     }
     let _serial = sta_testkit::gpu_serial();
-    let Some(old) = series(Path::Reference, Camera::Stock) else { return };
-    let Some(late) = series(Path::Late, Camera::Stock) else { return };
+    let Some(old) = series(Path::Reference, Camera::Stock, Drawing::Direct) else { return };
+    let Some(late) = series(Path::Late, Camera::Stock, Drawing::Direct) else { return };
     let differing = old.iter().zip(&late).filter(|(a, b)| a != b).count();
     eprintln!("late path: {differing} of {} frames differ", old.len());
     assert!(differing >= old.len() / 2, "only {differing} frames differ: the harness cannot see a one-frame lag");
