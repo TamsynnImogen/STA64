@@ -708,7 +708,7 @@ pub enum Edit {
     /// orbit ([`crate::production`], `orbit`). Rejected for anything but a live orbital station
     /// on a planet's orbit. SCRIPT/BENCH only. Appended tag 74.
     OrbitBearing(EntityId, Fixed),
-    /// A mission's write of an engine field no STA64 rule reads yet (the Roots loader's
+    /// A mission's write of an engine field of one object (the Roots loader's
     /// `Wormhole.name`, `PlanetMiningBase.numberOfHoldingBeams` and `Nebula.allowConstruction`),
     /// kept, saved and read back ([`crate::mission_objects`]). Rejected for a unit of another
     /// class and for anything gone or dying. SCRIPT/BENCH only. Appended tag 75.
