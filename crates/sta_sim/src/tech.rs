@@ -59,6 +59,23 @@ impl<'a> BuildContext<'a> {
     fn seat_race(self, player: PlayerId) -> Option<&'a str> {
         crate::team_pool::seat_race(self.attrs, self.factions, player)
     }
+
+    /// The race the tech tree asks about for something `player` owns: the seat's, whatever the race of the class. The
+    /// class's race stands in for a seat without one.
+    fn tree_race(self, player: PlayerId, class: Option<&'a sta_content::UnitDef>) -> &'a str {
+        owner_race(self.seat_race(player), class)
+    }
+}
+
+/// See [`BuildContext::tree_race`].
+fn owner_race<'a>(seat: Option<&'a str>, class: Option<&'a sta_content::UnitDef>) -> &'a str {
+    seat.filter(|race| !race.is_empty()).unwrap_or_else(|| class.map_or("", |def| def.race.as_str()))
+}
+
+/// The race the tech tree asks about for a producer of `class` that `player` owns, as the sim's build test does: a
+/// captured station follows its new owner (the tree belongs to the team; read from the hooks, static).
+pub fn producer_race_in_view<'a>(view: &'a WorldView, player: PlayerId, class: &'a sta_content::UnitDef) -> &'a str {
+    owner_race(view.attrs.seats.iter().find(|seat| seat.player == player).and_then(|seat| seat.race.as_deref()), Some(class))
 }
 
 #[derive(Clone, Copy)]
@@ -336,9 +353,9 @@ pub(crate) fn build_allowed(
         return false;
     }
     if db.tech_tree().is_none() && definition.and_then(|d| db.build_modules(d)).is_none() { return true; }
-    let race = definition.map_or("", |d| d.race.as_str());
-    let state = Owned::in_sim(db, sim, b.owner, race);
-    product_available(db, b, what, &state, sim.build_context())
+    let context = sim.build_context();
+    let state = Owned::in_sim(db, sim, b.owner, context.tree_race(b.owner, definition));
+    product_available(db, b, what, &state, context)
 }
 
 /// An unpaid head contributes no capacity until construction starts.
@@ -348,7 +365,7 @@ pub(crate) fn head_allowed(
 ) -> bool {
     let Some(b) = units.get(builder) else { return false };
     if db.tech_tree().is_none() && db.unit(b.def).and_then(|d| db.build_modules(d)).is_none() { return true; }
-    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    let race = context.tree_race(b.owner, db.unit(b.def));
     let mut state = Owned::with_production(db, units, production, context, b.owner, race);
     state.live_only = true;
     product_available(db, b, what, &state, context)
@@ -392,7 +409,7 @@ pub(crate) fn replacement_allowed_for(
     what: ContentKey, ignore_tech: bool, ignore_cap: bool, reverse_tech: bool,
 ) -> (bool, bool) {
     let Some(tree) = db.tech_tree() else { return (true, true) };
-    let race = db.unit(builder).map_or("", |d| d.race.as_str());
+    let race = sim.build_context().tree_race(owner, db.unit(builder));
     let Some(name) = db.name(what) else { return (false, false) };
     let Some(builder) = db.name(builder) else { return (false, false) };
     let state = Owned::in_sim(db, sim, owner, race).excluding(exclude);
@@ -723,6 +740,28 @@ mod tests {
         check(&sim, false);
         sim.collect_latinum = crate::victory::CollectLatinum::new(Fixed::ONE);
         check(&sim, true);
+    }
+
+    /// A captured yard builds by its new owner's race: at the order, for the head of its queue and in the view.
+    #[test]
+    fn a_captured_yard_asks_the_tree_for_its_owners_race() {
+        let xml = "<techtree><object ODF=\"fx_yard.odf\"/>\
+            <object ODF=\"fx_cruiser.odf\"><requirement race=\"fx\"/></object>\
+            <object ODF=\"fx_frigate.odf\"><requirement race=\"visitors\"/></object></techtree>";
+        let mut sim = game(Some(xml), [0, 1]);
+        sim.attrs.set_player_race(P1, "visitors");
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        let db = sim.content().unwrap().clone();
+        let [cruiser, frigate] = ["fx_cruiser", "fx_frigate"].map(|odf| db.key(odf).unwrap());
+        let class = db.unit(db.key("fx_yard").unwrap()).unwrap();
+        for (owner, race, allowed) in [(P0, "fx", cruiser), (P1, "visitors", frigate)] {
+            sim.units.get_mut(yard).unwrap().owner = owner;
+            for what in [cruiser, frigate] {
+                assert_eq!(build_allowed(&db, &sim, yard, what), what == allowed, "{owner:?}");
+                assert_eq!(head_allowed(&db, &sim.units, &sim.production, sim.build_context(), yard, what), what == allowed, "{owner:?}");
+            }
+            assert_eq!(producer_race_in_view(&sim.view(), owner, class), race);
+        }
     }
 
     #[test]
