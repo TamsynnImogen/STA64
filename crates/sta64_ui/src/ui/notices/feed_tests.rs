@@ -97,18 +97,46 @@ fn the_next_match_starts_without_the_lines_of_the_last() {
     assert!(words(&mut app).is_empty());
 }
 
+/// A world that stands still.
+struct Still(std::sync::Arc<sta_sim::WorldView>);
+
+impl sta_sim::WorldSource for Still {
+    fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+        sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
+    }
+
+    fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+        self.0.clone()
+    }
+}
+
+/// In the Armada II family only a match about flags or planets to defend names the others who are out.
 #[test]
 fn another_player_who_is_out_gets_a_line_where_the_game_has_one() {
-    for (profile, lines) in [(Profile::Sta1Classic, 0), (Profile::Sta2Classic, 1), (Profile::Fo3, 1), (Profile::FleetOps4, 1), (Profile::Fo4, 1), (Profile::Native, 1)] {
-        let mut app = app(profile);
-        for player in [1, 2] {
-            app.world_mut().write_message(SimMsg(SimEvent::PlayerEliminated { player: PlayerId(player) }));
+    let flags = |view: &mut sta_sim::WorldView| view.match_flags = vec![(PlayerId(1), sta_sim::EntityId(1))];
+    let planets = |view: &mut sta_sim::WorldView| view.defended_planets = vec![(PlayerId(1), None)];
+    let neither = |_: &mut sta_sim::WorldView| {};
+    let matches: [(&dyn Fn(&mut sta_sim::WorldView), bool); 3] = [(&flags, true), (&planets, true), (&neither, false)];
+    for profile in Profile::ALL {
+        for (setup, objective) in matches {
+            let mut app = app(profile);
+            let mut view = app.world().resource::<SimLink>().curr().clone();
+            setup(&mut view);
+            app.insert_resource(SimLink::new(Box::new(Still(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(1)));
+            for player in [1, 2] {
+                app.world_mut().write_message(SimMsg(SimEvent::PlayerEliminated { player: PlayerId(player) }));
+            }
+            app.update();
+            app.update();
+            let shown = words(&mut app);
+            let expected = match profile {
+                Profile::Sta1Classic => false,
+                Profile::Native => true,
+                Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => objective,
+            };
+            assert_eq!(shown.len(), usize::from(expected), "{profile:?}, objective {objective}: {shown:?}");
+            assert!(shown.iter().all(|line| line.contains('2')), "the player's own is no line: {shown:?}");
         }
-        app.update();
-        app.update();
-        let shown = words(&mut app);
-        assert_eq!(shown.len(), lines, "{profile:?}: {shown:?}");
-        assert!(shown.iter().all(|line| line.contains('2')), "the player's own is no line: {shown:?}");
     }
 }
 
@@ -204,4 +232,55 @@ fn the_lines_start_at_their_place_and_follow_at_the_headers_distance() {
         assert!(near(root.left, left) && near(root.top, top), "{profile:?}: {:?} {:?}", root.left, root.top);
         assert!(near(app.world().get::<Node>(kids[0]).unwrap().min_height, row), "{profile:?}");
     }
+}
+
+/// The font replaces the node of a text, so a box places the shadow, and both wrap at the width of the row.
+#[test]
+fn the_shadow_is_placed_by_a_box_of_its_own() {
+    let mut app = app(Profile::Sta2Classic);
+    chat(&mut app, 2, "Ada", "hello");
+    app.update();
+    app.update();
+    let texts: Vec<_> = app.world_mut().query::<(Entity, &SpriteText, &ChildOf)>().iter(app.world()).map(|(e, t, up)| (e, t.color == Color::BLACK, up.parent())).collect();
+    let is_row = |e: Entity| app.world().get::<FeedRow>(e).is_some();
+    let node = |e: Entity| app.world().get::<Node>(e).unwrap();
+    let (mut lines, mut shadows) = (0, 0);
+    for (text, black, up) in texts {
+        if is_row(up) {
+            assert!(!black, "the shadow is not placed in the row itself");
+            lines += 1;
+        } else if app.world().get::<ChildOf>(up).is_some_and(|p| is_row(p.parent())) {
+            assert!(black);
+            assert_eq!((node(up).position_type, node(up).left, node(up).top), (PositionType::Absolute, Val::Px(1.0), Val::Px(1.0)));
+            shadows += 1;
+        } else {
+            continue;
+        }
+        assert_eq!(node(text).position_type, PositionType::Relative);
+        assert_eq!(node(up).width, Val::Percent(100.0));
+    }
+    assert_eq!((lines, shadows), (1, 1));
+}
+
+#[test]
+fn a_line_that_stays_keeps_its_row() {
+    let mut app = app(Profile::Sta2Classic);
+    let rows = |app: &mut App| {
+        let mut rows: Vec<_> = app.world_mut().query::<(Entity, &FeedRow)>().iter(app.world()).map(|(e, row)| (row.0, e)).collect();
+        rows.sort();
+        rows
+    };
+    chat(&mut app, 2, "Ada", "one");
+    app.update();
+    app.update();
+    let first = rows(&mut app);
+    chat(&mut app, 2, "Ada", "two");
+    app.update();
+    app.update();
+    let both = rows(&mut app);
+    assert_eq!((first.len(), both.len()), (1, 2));
+    assert_eq!(both[0], first[0]);
+    app.world_mut().resource_mut::<Feed>().advance(1000.0);
+    app.update();
+    assert!(rows(&mut app).is_empty());
 }

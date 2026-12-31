@@ -11,7 +11,7 @@ use bevy::time::Real;
 
 use super::rules::{self, FeedRule, Leaves};
 use super::{ChatMsg, Notice};
-use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text};
+use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
 use crate::render::stock_font::StockRole;
 use crate::shared::mounted::Mounted;
 use crate::shared::notices::LineOf;
@@ -32,6 +32,8 @@ pub struct FeedLine {
     pub text: String,
     pub of: LineOf,
     age: f32,
+    /// Tells its row from the others'.
+    id: u64,
 }
 
 /// The lines on screen, oldest first.
@@ -41,6 +43,7 @@ pub struct Feed {
     rule: FeedRule,
     /// Seconds until the oldest line goes ([`Leaves::Oldest`]).
     left: f32,
+    next_id: u64,
     dirty: bool,
 }
 
@@ -52,7 +55,7 @@ impl Default for Feed {
 
 impl Feed {
     fn new(rule: FeedRule) -> Feed {
-        Feed { lines: VecDeque::new(), rule, left: 0.0, dirty: false }
+        Feed { lines: VecDeque::new(), rule, left: 0.0, next_id: 0, dirty: false }
     }
 
     fn push(&mut self, from: Option<String>, text: String, of: LineOf) {
@@ -63,7 +66,8 @@ impl Feed {
         if (full || self.lines.is_empty()) && let Leaves::Oldest(secs) = self.rule.leaves {
             self.left = secs;
         }
-        self.lines.push_back(FeedLine { from, text, of, age: 0.0 });
+        self.lines.push_back(FeedLine { from, text, of, age: 0.0, id: self.next_id });
+        self.next_id += 1;
         self.dirty = true;
     }
 
@@ -92,6 +96,10 @@ impl Feed {
 #[derive(Component)]
 pub(crate) struct FeedRoot;
 
+/// The row of the line with this [`FeedLine::id`].
+#[derive(Component)]
+pub(super) struct FeedRow(u64);
+
 /// The rule of the mounted game.
 pub(super) fn load(content: Option<Res<ContentRes>>, mounted: Option<Res<Mounted>>, mut feed: ResMut<Feed>) {
     let Some(content) = content else { return };
@@ -104,8 +112,8 @@ pub(super) fn load(content: Option<Res<ContentRes>>, mounted: Option<Res<Mounted
         (if file == "RTS_CFG.h" { &rts } else { &art }).as_ref().and_then(|cfg| cfg.eval_i64(name))
     });
     if feed.rule != rule {
-        *feed = Feed::new(rule);
-        feed.dirty = true;
+        // The numbers run on: no new line takes the row of an old one.
+        *feed = Feed { next_id: feed.next_id, dirty: true, ..Feed::new(rule) };
     }
 }
 
@@ -146,24 +154,29 @@ pub(super) fn draw(
     palette: Option<Res<TeamColours>>,
     map: Option<Res<MapTeamColours>>,
     mut feed: ResMut<Feed>,
-    root: Single<(Entity, &mut Node, Option<&Children>), With<FeedRoot>>,
+    root: Single<(Entity, &mut Node), With<FeedRoot>>,
+    rows: Query<(Entity, &FeedRow)>,
 ) {
     if !feed.dirty && !theme.is_changed() {
         return;
     }
     feed.dirty = false;
     let rule = feed.rule;
-    let (root, mut node, kids) = root.into_inner();
+    let (root, mut node) = root.into_inner();
     (node.left, node.top) = (Val::Percent(rule.at.x / rule.canvas.x * 100.0), Val::Percent(rule.at.y / rule.canvas.y * 100.0));
-    for k in kids.into_iter().flatten() {
-        commands.entity(*k).despawn();
+    // A line that stays keeps its row: a new row is drawn unwrapped until it is laid out. A new theme restyles all.
+    let restyle = theme.is_changed();
+    let stays = |id: u64| !restyle && feed.lines.iter().any(|l| l.id == id);
+    for (row, _) in rows.iter().filter(|(_, row)| !stays(row.0)) {
+        commands.entity(row).despawn();
     }
+    let drawn: Vec<u64> = rows.iter().map(|(_, row)| row.0).filter(|&id| stays(id)).collect();
     let size = theme.text_size;
-    let line = |text: String, colour: Color, node: Node| {
-        // The default font of the game (read from the executable, static).
-        (sprite_text(text, size, colour), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent(), StockRoleMark::new(StockRole::Default), node)
+    // The default font of the game (read from the executable, static).
+    let line = |text: String, colour: Color| {
+        (sprite_text_styled(text, size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()), StockRoleMark::new(StockRole::Default))
     };
-    for l in &feed.lines {
+    for l in feed.lines.iter().filter(|l| !drawn.contains(&l.id)) {
         let text = match &l.from {
             Some(from) => format!("{from}{}{}", rule.after_name, l.text),
             None => l.text.clone(),
@@ -172,11 +185,13 @@ pub(super) fn draw(
             LineOf::Player(seat) if rule.player_colours => owner_mark_colour(palette.as_deref(), map.as_deref(), seat).unwrap_or(rule.colour),
             _ => rule.colour,
         };
-        // One pixel down and right, as the script's team text.
-        let shadow = Node { position_type: PositionType::Absolute, left: Val::Px(1.0), top: Val::Px(1.0), ..default() };
+        // One pixel down and right, as the script's team text. A box places it, as wide as the row: the font sets the
+        // node of the text itself.
+        let shadow = Node { position_type: PositionType::Absolute, left: Val::Px(1.0), top: Val::Px(1.0), width: Val::Percent(100.0), ..default() };
         commands.entity(root).with_child((
+            FeedRow(l.id),
             Node { width: Val::Percent(100.0), min_height: Val::Vh(rule.pitch / rule.canvas.y * 100.0), ..default() },
-            children![line(text.clone(), Color::BLACK, shadow), line(text, colour, Node::default())],
+            children![(shadow, children![line(text.clone(), Color::BLACK)]), line(text, colour)],
         ));
     }
 }

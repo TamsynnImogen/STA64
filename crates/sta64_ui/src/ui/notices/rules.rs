@@ -81,11 +81,13 @@ pub fn before_a_game() -> FeedRule {
     feed(Profile::Native, |_, _| None)
 }
 
-/// Whether the game writes a line when another player is out of the match. Armada II family: read from the executable,
-/// static. Armada I: not established, so none.
-pub fn tells_who_is_out(profile: Profile) -> bool {
+/// Whether the game writes a line when another player is out of the match. `objective`: the match is about flags or
+/// planets to defend. Armada II family: only then, and never taken back (read from the executable, static); in the other
+/// match types a player who is out sees a title, and the others are told nothing. Armada I: not established, so none.
+pub fn tells_who_is_out(profile: Profile, objective: bool) -> bool {
     match profile {
         Profile::Sta1Classic => false,
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => true,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => objective,
+        Profile::Native => true,
     }
 }

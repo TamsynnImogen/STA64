@@ -291,7 +291,7 @@ pub fn notice_for(ev: &SimEvent, me: PlayerId, unit: impl Fn(sta_sim::EntityId) 
             let (owner, name) = unit(*id)?;
             (owner == me).then(|| Notice::new(Severity::Good, trf("{0} complete", &[&name])))?
         }
-        SimEvent::PlayerEliminated { player } => eliminated_notice(*player, me, None),
+        SimEvent::PlayerEliminated { player } => eliminated_notice(*player, me),
         _ => return None,
     })
 }
@@ -386,7 +386,10 @@ fn events_to_notices(
                 .filter(|text| *text != key).unwrap_or(fallback);
             out.write(Notice::new(severity, text).in_match(LineOf::Game));
         } else if let SimEvent::PlayerEliminated { player } = m.0 {
-            out.write(eliminated_notice(player, me, names.db.as_deref().map(|db| db.0.profile())));
+            let notice = eliminated_notice(player, me);
+            // The player's own is a title in the original, not a line.
+            let line = player != me && names.db.as_deref().is_some_and(|db| rules::tells_who_is_out(db.0.profile(), has_objectives(&link)));
+            out.write(if line { notice.in_match(LineOf::Game) } else { notice });
         } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
@@ -449,7 +452,9 @@ fn stranded_seats(db: &sta_content::ContentDb, view: &sta_sim::WorldView) -> (Ve
 }
 
 /// Tell the player which seats are out for having derelicts alone, and take it back when one is in play again.
-/// Skirmish matches only.
+/// Skirmish matches only, and none about flags or planets to defend, which have a rule of their own. No line in a match
+/// ([`Notice::in_match`]): in the original a player who is out sees a title, which goes again without a word, and the
+/// others are told nothing (read from the executable, static).
 fn stranded_notices(
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
@@ -473,7 +478,7 @@ fn stranded_notices(
     }
     *looked = Some((link.game(), view.tick));
     // The usual case, without the count below.
-    if view.target_tests.derelicts.is_empty() && told.0.is_empty() {
+    if view.target_tests.derelicts.is_empty() && told.0.is_empty() || has_objectives(&link) {
         return;
     }
     let me = link.player();
@@ -490,18 +495,22 @@ fn stranded_notices(
     // With no seat in play the match has no last seat; what the original shows then is not known.
     for &player in stranded.iter().filter(|_| !in_play.is_empty()) {
         if told.0.insert(player) {
-            out.write(eliminated_notice(player, me, Some(db.0.profile())));
+            out.write(eliminated_notice(player, me));
         }
     }
 }
 
-/// Another player's is a line of the game `profile` in a match; the player's own is a title there, not a line.
-fn eliminated_notice(player: PlayerId, me: PlayerId, profile: Option<sta_content::Profile>) -> Notice {
+/// Whether the match is about flags or planets to defend. A flag goes in the tick that its owner does.
+fn has_objectives(link: &SimLink) -> bool {
+    [link.prev(), link.curr()].iter().any(|view| !view.match_flags.is_empty() || !view.defended_planets.is_empty())
+}
+
+fn eliminated_notice(player: PlayerId, me: PlayerId) -> Notice {
     if player == me {
-        return Notice::new(Severity::Bad, tr("You have been eliminated"));
+        Notice::new(Severity::Bad, tr("You have been eliminated"))
+    } else {
+        Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]))
     }
-    let notice = Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]));
-    if profile.is_some_and(rules::tells_who_is_out) { notice.in_match(LineOf::Game) } else { notice }
 }
 
 /// The text of an event that names one, looked up in the game's string table.
