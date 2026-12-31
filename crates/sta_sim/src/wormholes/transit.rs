@@ -337,6 +337,24 @@ impl Transits {
         self.pending.get(&id).map(|p| p.gate).or_else(|| self.transits.get(&id).filter(|t| t.phase == Phase::Entering).map(|t| t.gate))
     }
 
+    /// Craft `old` goes on as `new` with its order (a promotion, a class for its new owner): its way to a gate, its
+    /// place in a queue and the gate it is through ahead of its leader are `new`'s. Without them a craft in a queue
+    /// would be left on its spline and an escort ahead would fly back through the gate.
+    pub(crate) fn replace_craft(&mut self, old: EntityId, new: EntityId) {
+        if let Some(row) = self.pending.remove(&old) {
+            self.pending.insert(new, row);
+        }
+        if let Some(row) = self.transits.remove(&old) {
+            self.transits.insert(new, row);
+        }
+        if let Some(gate) = self.ahead.remove(&old) {
+            self.ahead.insert(new, gate);
+        }
+        for row in self.stuffed.iter_mut().filter(|row| row.craft == old) {
+            row.craft = new;
+        }
+    }
+
     /// A fresh order for `id` drops the order it carried.
     pub(crate) fn drop_post(&mut self, id: EntityId) {
         self.pending.remove(&id);
