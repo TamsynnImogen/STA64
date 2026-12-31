@@ -26,6 +26,8 @@ struct Look {
     left: i32,
     /// A second yard, which builds frigates and cruisers only.
     yard: bool,
+    /// The base is still under construction.
+    base_unfinished: bool,
     /// The seat's officer limit; `None`: no limit.
     officer_limit: Option<i32>,
     /// The seat's cost handicap.
@@ -34,7 +36,7 @@ struct Look {
 
 impl Look {
     fn new(profile: Profile, rows: &[(&'static str, i32)]) -> Self {
-        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, officer_limit: None, factor: None }
+        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None }
     }
 
     fn miners(self, miners: usize) -> Self {
@@ -84,6 +86,9 @@ impl Look {
             autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
         };
         let mut units = vec![unit(1, key("fx_station"))];
+        if self.base_unfinished {
+            units[0].progress = Some(Fixed::from_bits(Fixed::ONE.to_bits() / 2));
+        }
         if self.yard {
             units.push(unit(2, key("fx_yard")));
         }
@@ -159,6 +164,9 @@ fn the_price_of_the_first_freighter_is_kept_from_the_other_yard() {
         assert!(look(300, 5_000).is_empty(), "{profile:?}: 300 would pay a frigate at the yard and is kept for the freighter");
         assert_eq!(look(300, 0), ["fx_frigate"], "{profile:?}: nothing to mine, nothing to keep it for");
         assert_eq!(look(700, 5_000).first().map(String::as_str), Some("fx_miner"), "{profile:?}: the freighter first");
+        // Only a finished yard that can build the freighter now holds the price back.
+        let unfinished = Look { yard: true, base_unfinished: true, ..Look::new(profile, &[("fx_frigate", 1)]).dilithium(300) };
+        assert_eq!(unfinished.orders(), ["fx_frigate"], "{profile:?}: no yard for the freighter yet, the side spends");
     }
 }
 

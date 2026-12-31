@@ -1246,7 +1246,8 @@ impl SkirmishController {
 
         // A seat without a freighter that waits for the price of one keeps that price from its other yards and its
         // construction ships: they would spend it on the list, row after row, and the freighter would never come
-        // (STA64's own, as the first freighter is).
+        // (STA64's own, as the first freighter is). Only while a finished yard can build that freighter now: a side
+        // whose yard is gone, unfinished or not allowed the freighter spends freely, on its base too.
         if from_list && waits_for_miners && miners_now == 0 {
             let first = own.iter().filter(|o| o.role == Role::Yard && o.finished)
                 .flat_map(|o| buildable(o.def))
