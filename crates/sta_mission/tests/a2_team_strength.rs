@@ -184,6 +184,32 @@ fn the_sum_is_the_max_hull_of_the_teams_craft_every_20_seconds_of_game_time() {
     assert_eq!((value(&rt, 1), value(&rt, 2)), (0.0, 0.0));
 }
 
+/// `moons_team_N` counts the resource objects a team owns, on the strengths' cycle; Armada I has no
+/// such variable.
+#[test]
+fn the_moon_variables_count_the_teams_resource_objects() {
+    let period = 20 * sta_core::TICK_HZ as u64;
+    let db = std::sync::Arc::new(sta_content::fake::db());
+    let moon = |id, owner| UnitView { def: db.key("fx_moon").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let ship = |id, owner| UnitView { def: db.key("fx_cruiser").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let bind = "for n = 1, 8 do BindVar('p_strength_team_' .. n, 'hot_float', EngineVar('strength_team_' .. n, 'hot_float')) end\n";
+    for (game, want) in [("", [2, 0]), (" game = 'a1',", [-1, -1])] {
+        let src = mission_of(game).replacen(bind, &format!("{bind}for n = 1, 2 do BindVar('p_moons_team_' .. n, 'hot_int', EngineVar('moons_team_' .. n, 'hot_int')) end\n"), 1);
+        let cfg = MissionConfig { player_numbering: PlayerNumbering::ArmadaTeams, content: Some(db.clone()), ..MissionConfig::default() };
+        let mut rt = MissionRuntime::from_source_with("missions/T.lua", &src, 1, cfg);
+        let count = |rt: &MissionRuntime| [1, 2].map(|n| rt.eval::<i64>(&format!("return Mission_.vars.p_moons_team_{n}.value")).unwrap());
+        assert_eq!(count(&rt), [-1, -1], "the engine's start value");
+        let units = vec![moon(1, seat(1)), moon(2, seat(1)), ship(3, seat(2)), moon(4, sta_sim::world::NEUTRAL)];
+        run(&mut rt, 0, 1, &|_| units.clone());
+        assert_eq!(count(&rt), want, "{game}");
+        // A moon that is gone leaves the count at the next recount.
+        run(&mut rt, 1, period, &|_| units[1..].to_vec());
+        assert_eq!(count(&rt), want, "{game}");
+        run(&mut rt, period, period + 1, &|_| units[1..].to_vec());
+        assert_eq!(count(&rt)[0], want[0].min(1), "{game}");
+    }
+}
+
 #[test]
 fn the_plan_switch_rules_load_once_and_hold_in_each_band() {
     // (team 1 hulls, team 2 hulls, the plan expected): 2 * 100 < 500; 500 > 2 * 100; evenly matched.
