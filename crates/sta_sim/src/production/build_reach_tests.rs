@@ -116,7 +116,9 @@ fn a_builder_that_comes_no_nearer_begins_from_where_it_stands() {
         (u.pos, u.speed) = (Vec3 { x: ring + Fixed::from_int(100), y: Fixed::from_int(200), z: Fixed::ZERO }, Fixed::ZERO);
         assert!(u.target.is_some());
         assert!(!super::within_build_reach(&db, &sim.units, id, &deploy), "{profile:?}: still on its way");
-        sim.units.get_mut(id).unwrap().target = None;
+        // Still rolling: the planner would end its order in the same tick.
+        let u = sim.units.get_mut(id).unwrap();
+        (u.target, u.speed) = (None, Fixed::from_int(4));
         assert!(super::within_build_reach(&db, &sim.units, id, &deploy), "{profile:?}: it would stand for good");
     }
 }

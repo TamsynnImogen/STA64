@@ -172,11 +172,11 @@ fn within_build_reach(db: &ContentDb, units: &Entities, builder: EntityId, d: &D
             let left = ((flat - ring) * (flat - ring) + dy * dy).sqrt();
             inside
                 || left <= reach.of_builder(def)
-                || r.speed <= Fixed::from_int(NEARLY_STOPPED)
-                    && (left <= r.stats.too_close_to_turn
-                        // STA64's own: one whose steering has ended its way comes no nearer. It begins from there
-                        // and does not stand for good.
-                        || r.target.is_none() && as_steered())
+                || r.speed <= Fixed::from_int(NEARLY_STOPPED) && left <= r.stats.too_close_to_turn
+                // STA64's own: one whose steering has ended its way comes no nearer. It begins from there and does not
+                // stand for good. At any speed, for the planner ends the order of one that still rolls out
+                // (`Sim::end_orders_out_of_reach`, after this step).
+                || r.target.is_none() && as_steered()
         }
     }
 }

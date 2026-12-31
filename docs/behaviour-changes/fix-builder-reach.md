@@ -10,4 +10,4 @@ Evidence grade: read from the executable, static (stock Armada II, Roots); Fleet
 | Distance from its site at which a craft that turns into its station begins | Sta2Classic, Fo3, FleetOps4, Fo4 | a little over its `tooCloseToTurn`, at any speed | the short set distance, shorter still in Roots, or within `tooCloseToTurn` once it has nearly stopped | the originals' rule |
 | Height difference between the builder and its place | Sta2Classic, Fo3, FleetOps4, Fo4 | not counted | counted | the originals measure in three dimensions |
 
-STA64's own, kept for one case in these games: a builder whose steering has ended its way and that has nearly stopped begins at the distance used before, so that it does not stand for good. Armada I (not read) and Native keep the rule they had.
+STA64's own, kept for one case in these games: a builder whose steering has ended its way begins at the distance used before, so that it does not stand for good. Armada I (not read) and Native keep the rule they had.
