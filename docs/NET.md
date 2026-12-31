@@ -166,7 +166,7 @@ Every message is one frame:
 ```
 offset size  field
 0      4     magic "S64N"
-4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 116)
+4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 119)
 6      4     body length, u32 little-endian, <= MAX_FRAME_BYTES - 10
 10     n     body: one `Message` in postcard
 ```
@@ -193,8 +193,8 @@ offset size  field
 `MAX_FRAME_BYTES` is 64 KiB. Every variable-length field has its own bound
 (`proto.rs` constants): player names 32 bytes, chat 256, mission text 4096
 (S2's `MAX_MISSION_TEXT_BYTES`), at most 256 commands and 8 scheduled changes
-per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 rule entries per `Rules` part and 96
-parts (24,576 entries). `Message::validate` checks them all; `decode` runs it on every frame
+per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 sections per
+`RulesOutline`, 256 rule entries per `Rules` part and 96 parts (24,576 entries, one section of a rule list). `Message::validate` checks them all; `decode` runs it on every frame
 and `encode` refuses to send anything `decode` would refuse.
 
 A turn record is also bounded by bytes: `TurnCommands::fill` takes commands
@@ -242,8 +242,10 @@ joiner                         host
          ◀─────────────────── Welcome   (seat, host seat, rejoin token)      or
          ◀─────────────────── Refuse    (Full, InProgress, Closed, Engine, Protocol)
   on a rules digest mismatch:
-         ◀───────────────── RulesRequest
-  Rules part 0..n ──────────────▶     host reassembles and compares
+         ◀───────────────── RulesRequest(None)
+  RulesOutline ─────────────────▶     section names and digests; host finds the first that differs
+         ◀───────────────── RulesRequest(section)
+  Rules part 0..n ──────────────▶     that section's entries; host reassembles and compares
          ◀──────── Refuse(RulesDiffer { key, host value, joiner value })
                    or Refuse(RulesUnlisted)
 ```
@@ -258,24 +260,29 @@ joiner                         host
   eight bytes are `ContentDb::hash()`, which the sim digest, replays and
   snapshots carry.
 - **Naming the key.** A digest cannot say what differs, so on a mismatch the
-  host asks for the joiner's resolved rules (`RulesRequest`). The joiner sends
-  them as `Rules` parts (`rules_parts`). A measured Fleet Operations selection
-  needs 83 parts for 21,007 entries. The larger list bound changes no frame
-  encoding or digest. A host with the previous 64-part limit can still refuse
-  an oversized diagnostic list as a protocol error. Equal digests skip this
+  host asks for the joiner's resolved rules in two steps. A section is the
+  entries whose keys share the text up to their first `:`. The joiner first
+  sends the outline (`rules_outline`): each section's name and a digest of its
+  entries, in one frame. The host compares it with its own
+  (`differing_section`) and asks for the first section that differs, or that
+  one side lacks; the joiner sends that one as `Rules` parts
+  (`section_parts`). Sending the whole list of a large mod would take most of
+  the 15 s the host waits, at the relay's byte rate. Equal digests skip the
   exchange. Entries are sorted by key across all parts, keys
   at most 96 bytes, values over 96 bytes replaced by `#<length>:<FNV-1a-64>`
   (`hashed_value`). Nothing is truncated, so a long value that differs late
   still differs and two long keys never collide. The host feeds the parts to a
   `RulesAssembler`, which refuses parts out of order, duplicated, over 96, or
-  with keys going backwards (then `Refuse(Protocol)`), renders its own list
-  the same way (`wire_entries`), and walks both (`first_difference`). It
+  with keys going backwards (then `Refuse(Protocol)`; so do a second outline
+  and parts nobody asked for), renders its own section the same way
+  (`wire_entries`), and walks both (`first_difference`). It
   refuses with the first differing key and both values, so both screens can
   say "rules differ: `RTS_CFG.h:cfgX` is 5 here, 7 there". If the digests
-  differ but every entry agrees, `RulesUnlisted` says that a peer's entry list
-  leaves out something its digest covers, which is a CON-35 bug. Only the
-  joiner's list crosses the network, at most once per join, at most 64
-  frames.
+  differ but every section agrees, `RulesUnlisted` says that a peer's entry list
+  leaves out something its digest covers, which is a CON-35 bug. At most one
+  section crosses the network per join, and the host holds at most its 96
+  parts of 256 entries per joiner it has not answered yet (about 6 MB with every key and value at
+  its bound).
 - **The seam for CON-35** is the `RulesIdentity` trait in `proto.rs`:
   `digest()` and `entries()` (every resolved key/value pair the digest
   covers, in a canonical rendering, sorted bytewise, keys unique and at most
@@ -285,9 +292,8 @@ joiner                         host
   `unit:<odf>` and `weapon:<odf>` for each definition (its tech tree entry
   included), `geometry:<odf>` for each unit's collision radius and
   `geometry_detail:<field>:<odf>` for its additional geometry fields,
-  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. A large
-  mod's list stays well inside the entry bound. This split is for the rule
-  report. The digest still hashes one canonical geometry entry per unit.
+  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. This split
+  is for the rule report. The digest still hashes one canonical geometry entry per unit.
 - **Definition keys (flagged on #401, answered by the D10 amendment).**
   Commands carry `ContentKey`s, which index the name-sorted content table
   (S1), so peers must agree on the set of definitions, not only their

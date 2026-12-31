@@ -11,10 +11,10 @@
 #   --gpu         also set STA64_GPU_TESTS=1 (the GPU opt-in tests; off unless asked)
 #   --group NAME  only this group (first-game, stock-second, mod-family, fo327, dominion-war, evolution); repeatable
 #   --dry-run     print the cargo command of each group and run nothing
-#   --client      also build and run the client's (`sta64*`) gated tests; heavy: the default is the light crates only
+#   --client      the client's (`sta64*`) gated tests instead of the light crates'; heavy. A full check is two runs
 #   --light       the default, accepted for clarity
 #
-# Each group runs `tools/agent-cargo test --workspace` once with only that group's variables set (through cargo's
+# Each group runs `tools/agent-cargo test` on the crates of the form once with only that group's variables set (through cargo's
 # `--config env.NAME=...` form), filtered to the tests whose name contains "install" (the naming convention of a gated
 # test) and those tools/gated_tests.py finds to ask for an install under another name, so the tests of the other groups skip with their one-line message. One build at a time: agent-cargo holds its
 # locks. The tests write only to temporary folders and never launch a game.
@@ -25,6 +25,8 @@
 # ("together": some compare games), and the last list names those that still did not run. Before each group every
 # exported STA64_TEST_* and STA64_GPU_* variable is
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
+# Without --client a group also sets the old general STA64_TEST_INSTALL (and, for mod-family, STA64_TEST_MOD) to its
+# install: many tests of the light crates still read those, and return without a word when they are unset.
 # STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo; it must know --light).
 # An #[ignore]d test is not run.
 set -u
@@ -169,6 +171,12 @@ for g in "${selected[@]}"; do
   for v in "${vars[@]}"; do
     [ -n "${val[$v]:-}" ] && config+=(--config "env.$v.value=\"${val[$v]}\"" --config "env.$v.force=true")
   done
+  # The light crates' tests that name no kind of install read the old general variables, which the client's refuse.
+  if [ $light -eq 1 ] && [ "$g" != together ]; then
+    config+=(--config "env.STA64_TEST_INSTALL.value=\"$path\"" --config 'env.STA64_TEST_INSTALL.force=true')
+    mod=""; [ "$g" = mod-family ] && mod="${val[STA64_TEST_ROOTS_MOD]:-}"
+    [ -n "$mod" ] && config+=(--config "env.STA64_TEST_MOD.value=\"$mod\"" --config 'env.STA64_TEST_MOD.force=true')
+  fi
   if [ $gpu -eq 1 ]; then
     config+=(--config 'env.STA64_GPU_TESTS.value="1"' --config 'env.STA64_GPU_TESTS.force=true')
   fi
@@ -179,7 +187,11 @@ for g in "${selected[@]}"; do
     # The wrapper takes any `--workspace` for a heavy build; without the client's crates it is a light one.
     kind=(--light)
     scope+=(--exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui)
-  elif [ $dry -eq 0 ]; then
+  else
+    # Not the light crates as well: they need the general variables, which the client's tests refuse.
+    scope=(-p sta64 -p sta64_render -p sta64_shared -p sta64_ui)
+  fi
+  if [ $light -eq 0 ] && [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi
   # The `--config` options stand before `test`: with any after it, cargo ignores every one before it, among them the
@@ -190,19 +202,27 @@ for g in "${selected[@]}"; do
     continue
   fi
   out="$(mktemp "${TMPDIR:-/tmp}/run-gated.XXXXXX")" || exit 2
-  ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1
-  status=$?
+  # 75: the wrapper found another build in its slot (LOCK-BUSY) and keeps this one's place in the queue.
+  while ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1; status=$?; [ $status -eq 75 ]; do
+    [ "${waiting:-}" = "$g" ] || echo "$g: another build holds the slot; waiting for it"
+    waiting="$g"
+    sleep 5
+  done
   # libtest groups captured output by test under "successes:" or "failures:". Count a
   # skip once per successful test, including when multiple tests give the same reason. The program is cargo's
   # "Running" line before the output, without the path and the build's hash.
   awk '
     /^ *Running / { program = $NF; gsub(/[()]/, "", program); sub(/.*\//, "", program); sub(/-[0-9a-f]+$/, "", program) }
     /^test .* \.\.\. ok$/ { ok[program " " $2] = 1 }
+    /^test .* \.\.\. FAILED$/ { failed[program " " $2] = 1 }
     /^successes:$/ { successes = 1; name = "" }
     /^failures:$/ || /^test result:/ { successes = 0; name = "" }
     /^---- .* stdout ----$/ { name = successes ? program " " $2 : "" }
     /^SKIP:/ && name != "" && !(name in why) { why[name] = substr($0, 7) }
-    END { for (t in ok) print (t in why ? "skipped\t" t "\t" why[t] : "ran\t" t "\t") }
+    END {
+      for (t in ok) print (t in why ? "skipped\t" t "\t" why[t] : "ran\t" t "\t")
+      for (t in failed) print "ran\t" t "\t"
+    }
   ' "$out" | sort > "$tests.group"
   read -r passed fails skips < <(awk '
     /^test result:/ { oks += $4; fails += $6 }

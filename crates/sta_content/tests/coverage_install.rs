@@ -1,17 +1,17 @@
 //! Install-gated checks of the coverage report (CON-34, D7). With
-//! `STA64_TEST_INSTALL` set to an install root (Data/Mods/...), every
+//! `STA64_TEST_ROOTS_INSTALL` set to an install root (Data/Mods/...), every
 //! installed mod is reported, and the typed rule keys (CON-35) that
 //! STA2 Classic Enhanced changes are listed as changed, compared between
 //! peers but still reported as ignored until a system applies them.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sta_content::{coverage, layered, CfgRules, TYPED_CFG_KEYS};
 use sta_vfs::Vfs;
 
-fn root() -> Option<String> {
-    std::env::var("STA64_TEST_INSTALL").ok()
+fn root() -> Option<PathBuf> {
+    sta_testkit::install(sta_testkit::Kind::ModFamily)
 }
 
 #[test]

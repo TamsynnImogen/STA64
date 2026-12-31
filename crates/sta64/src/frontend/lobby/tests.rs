@@ -457,8 +457,8 @@ fn another_content_is_refused_with_the_differing_key_named() {
     pump(&mut [&mut host, &mut joiner], "the host names a key", |s| s[1].ended().is_some());
     // What the protocol says the first differing key is.
     let Ended::Refused(Refusal::RulesDiffer(diff)) = joiner.ended().unwrap().clone() else { panic!("{:?}", joiner.ended()) };
-    let want = sta_net::proto::rules_refusal(host.cfg.content.digest(), db2.digest().digest(), &RulesIdentity::entries(db2.digest())).unwrap();
-    assert_eq!(want, Some(Refusal::RulesDiffer(diff.clone())));
+    let want = sta_net::lockstep::compare_rules(host.cfg.content.digest(), db2.digest()).unwrap();
+    assert_eq!(want, Refusal::RulesDiffer(diff.clone()));
     assert!(!diff.key.is_empty());
     let text = joiner.ended().unwrap().text();
     assert!(text.contains(&diff.key), "the message names the key: {text}");
@@ -1282,7 +1282,7 @@ fn a_content_mismatch_shows_the_key_the_kick_and_the_host_leaving_on_the_joiners
     let mut odd = app_with(d.clone(), None, 1.0);
     join_through_screens(&mut odd, &r, "Worf", &code, "");
     pump_apps(&mut [&mut h, &mut odd], "refused with a key", |a| has_text(a[1], "Your game rules differ from the host's."));
-    let Some(Refusal::RulesDiffer(diff)) = sta_net::proto::rules_refusal(h.world().resource::<ScreenData>().content.digest(), d.content.digest().digest(), &RulesIdentity::entries(d.content.digest())).unwrap() else { panic!() };
+    let Refusal::RulesDiffer(diff) = sta_net::lockstep::compare_rules(h.world().resource::<ScreenData>().content.digest(), d.content.digest()).unwrap() else { panic!() };
     assert!(has_text(&mut odd, &diff.key), "the key {} is on the screen: {:?}", diff.key, texts(&mut odd));
     assert_eq!(screen_of(&odd), Screen::JoinGame);
 

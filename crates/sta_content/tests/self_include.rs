@@ -85,7 +85,7 @@ fn cfg_self_include_shows_in_why_and_not_as_a_change() {
 /// covered by the synthetic tests above.) Also records the profile each mod mounts as.
 #[test]
 fn installed_mods_resolve_without_cycles() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::ModFamily) else { return };
     let data = fs::read_dir(&root).unwrap().flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("data")).unwrap().path();
     let (mods, _) = sta_vfs::mods::list_mods(&data).unwrap();
     for m in &mods {

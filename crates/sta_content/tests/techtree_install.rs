@@ -25,6 +25,8 @@ fn check(label: &str, vfs: &Vfs) -> usize {
         .filter(|p| p.starts_with("techtree/") || p.ends_with(".tt"))
         .collect();
     let (mut tt, mut xml, mut entries, mut caps, mut max_prereqs) = (0, 0, 0, 0, 0);
+    let evolution = sta_content::Profile::detect(vfs) == sta_content::Profile::FleetOps4;
+    let mut malformed = 0;
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     for path in &files {
         let (dir, name) = match path.rsplit_once('/') {
@@ -40,6 +42,12 @@ fn check(label: &str, vfs: &Vfs) -> usize {
             Some(String::from_utf8_lossy(&bytes).into_owned())
         };
         let (tree, warnings) = TechTree::load(&name, &mut load);
+        // Known fault of Evolution's own data: a leftover copy of a tree is not well-formed XML. STA64 has to say so.
+        if evolution && warnings.iter().any(|w| w.message.starts_with("malformed xml")) {
+            eprintln!("{path}: not well-formed");
+            malformed += 1;
+            continue;
+        }
         for w in &warnings {
             assert!(
                 !(w.message.starts_with("malformed xml") || w.message == "not found" || w.message.starts_with("include loop")),
@@ -69,6 +77,7 @@ fn check(label: &str, vfs: &Vfs) -> usize {
     for (k, (n, example)) in &kinds {
         eprintln!("  {n:>5}  {k}  (e.g. {example})");
     }
+    assert!(malformed * 2 < files.len().max(1), "{label}: {malformed} of {} trees are not well-formed", files.len());
     files.len()
 }
 

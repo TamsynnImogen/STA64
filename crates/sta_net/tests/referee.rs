@@ -870,7 +870,7 @@ fn only_the_referee_sends_reference_and_it_sends_no_turns_or_lobby() {
     for m in [Message::CatchUpDone, Message::SnapshotRefused(SnapshotRefusal::Busy)] {
         assert!(m.check_sender_kind(SenderKind::Referee).is_ok(), "{m:?}");
     }
-    assert!(Message::RulesRequest.check_sender_kind(SenderKind::Referee).is_err());
+    assert!(Message::RulesRequest(None).check_sender_kind(SenderKind::Referee).is_err());
     assert!(Message::ResyncRequest(ResyncRequest { tick: 0, digest: 0, position: 0 })
         .check_sender_kind(SenderKind::Referee)
         .is_err());

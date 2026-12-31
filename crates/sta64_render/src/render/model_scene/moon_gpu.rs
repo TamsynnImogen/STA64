@@ -25,6 +25,7 @@ fn installed_moon_has_no_highlight_and_a_lit_core() {
     let model_key = std::env::var("STA64_TEST_MODEL").unwrap_or_else(|_| "mdmoon".into());
     eprintln!("GPU fixture: {model_key}");
     let Some((path, fmt)) = sta_assets::find_model(&vfs, &model_key) else {
+        assert!(sta_testkit::var("STA64_TEST_MODEL").is_none(), "the install has no model {model_key} (STA64_TEST_MODEL)");
         sta_testkit::skip(&format!("no {model_key} model in this install"));
         return;
     };
