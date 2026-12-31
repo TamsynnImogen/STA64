@@ -101,7 +101,9 @@
 //!
 //! The rows are bookkeeping that follows from the orders and positions, so
 //! they are in snapshots (a restored sim must time out on the same tick) but
-//! not in the digest: a divergence shows in positions long before.
+//! not in the digest: a divergence shows in positions long before. The enemies
+//! given up and the own picks are in it: they outlast what they were made from
+//! and decide later orders.
 //!
 //! Cost per tick: one row update per watched craft (a table lookup and a few
 //! compares); the way left of a planned craft is read from the cost field the
@@ -263,12 +265,11 @@ pub(crate) struct Watchdog {
     /// The attacks without a target, or on an own pick, and the repair ships that are closing in.
     closing: Table<Closing>,
     /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
-    /// Saved, not in the digest, as the rows (module head): each entry was made from digested orders and
-    /// positions on a tick that every peer ran, and what it decides (which enemy an idle craft takes next) is in
-    /// the digest on that tick as the craft's order.
+    /// Saved, and in the digest once any exists ([`Watchdog::hash_picks`]), unlike the rows: a list decides which
+    /// enemy an idle craft takes next, long after the orders and positions it was made from.
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks. Saved, not in the digest, for the same reason: the pick
-    /// is the craft's order, which is digested; this only says whose pick it was.
+    /// The enemy an idle craft picked itself and attacks. Saved and in the digest with the lists above: it decides
+    /// whether the attack is watched and so ended ([`Sim::attack_is_watched`]), and whether its end is news.
     own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
@@ -331,6 +332,37 @@ impl Watchdog {
     /// Whether `id` leaves `enemy` out of its own picks: it could not get at it.
     pub(crate) fn given_up(&self, id: EntityId, enemy: EntityId) -> bool {
         self.given_up.get(id).is_some_and(|list| list.iter().any(|g| g.enemy == enemy))
+    }
+
+    /// The given-up enemies and the own picks, for the digest; nothing while there are none, so other worlds hash
+    /// as before.
+    pub(crate) fn hash_picks(&self, h: &mut crate::world::Fnv) {
+        if !self.minds_orders() {
+            return;
+        }
+        h.str("watch-picks-v1");
+        h.u64(self.given_up.iter().count() as u64);
+        for (id, list) in self.given_up.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(list.len() as u64);
+            for g in list {
+                h.u64(u64::from(g.enemy.0));
+                for part in [g.at.x, g.at.y, g.at.z] {
+                    h.fixed(part);
+                }
+            }
+        }
+        h.u64(self.own_picks.iter().count() as u64);
+        for (id, enemy) in self.own_picks.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(u64::from(enemy.0));
+        }
+    }
+
+    /// For tests: `id` has given `enemy` up where it stood `at`.
+    #[cfg(test)]
+    pub(crate) fn give_up_for_test(&mut self, id: EntityId, enemy: EntityId, at: Vec3) {
+        self.given_up.insert(id, vec![GivenUp { enemy, at }]);
     }
 
     /// Whether [`Self::ordered`] has anything to forget.

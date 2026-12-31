@@ -93,9 +93,9 @@ pub struct Repairs {
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
-    /// ([`Sim::end_repair_trip`]). Saved, not in the digest, as the watch that fills it (`watchdog`, module head):
-    /// a row follows from digested positions and queues, and the yard it rules out shows in the digest as the
-    /// queue the ship joins next.
+    /// ([`Sim::end_repair_trip`]). Saved, and in the digest beside the lines once any exists
+    /// ([`Repairs::hash_unreached`]): a row decides for two minutes which yard the ship goes to and whether it
+    /// retreats at all, long after the positions it was made from.
     unreached: Vec<Unreached>,
 }
 
@@ -295,6 +295,23 @@ impl Repairs {
         }
         self.unreached = rows;
         true
+    }
+
+    /// The yards given up, for the digest; nothing while there are none, so other worlds hash as before.
+    pub(crate) fn hash_unreached(&self, h: &mut Fnv) {
+        if self.unreached.is_empty() {
+            return;
+        }
+        h.str("unreached-yards-v1");
+        h.u64(self.unreached.len() as u64);
+        for &(ship, yard, at, since) in &self.unreached {
+            h.u64(u64::from(ship.0));
+            h.u64(u64::from(yard.0));
+            for part in [at.x, at.y, at.z] {
+                h.fixed(part);
+            }
+            h.u64(since);
+        }
     }
 
     fn push(&mut self, yard: EntityId, ship: EntityId) {
