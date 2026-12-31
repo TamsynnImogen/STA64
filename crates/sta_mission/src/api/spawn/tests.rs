@@ -833,7 +833,7 @@ fn the_finder_sees_a_spawn_at_once_and_no_longer_sees_a_removed_unit() {
 }
 
 #[test]
-fn entity_remove_takes_a_unit_out_silently_and_a_hull_edit_to_zero_destroys_it() {
+fn entity_remove_takes_a_unit_out_silently_and_explode_destroys_it() {
     let (mut sim, db) = setup();
     let mut first = runtime(&sim, db.clone(), "Entity.add('fx_cruiser', 0, Vector(1000, 0, 0)) Entity.add('fx_frigate', 0, Vector(2000, 0, 0))");
     let out = sim.step(&first.take_commands());
@@ -850,7 +850,7 @@ fn entity_remove_takes_a_unit_out_silently_and_a_hull_edit_to_zero_destroys_it()
             local c = EntityFinder():findOne({ odf = 'fx_cruiser' })
             local f = EntityFinder():findOne({ odf = 'fx_frigate' })
             Entity.remove(c)
-            f.hull = 0
+            f:explode()
         end)
         "#,
         17,
