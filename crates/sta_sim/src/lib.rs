@@ -950,7 +950,7 @@ impl Sim {
                     let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
                     // A script's order is a commanded special: it is not asked for research.
                     let cast = if c.player.is_player() {
-                        self.order_a2_special(&db, c.player, id, *slot, *target)
+                        self.pressed_a2_special(&db, c.player, id, *slot, *target)
                             .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     } else {
                         self.commanded_a2_special(&db, c.player, id, *slot, *target)

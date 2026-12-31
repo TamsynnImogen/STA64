@@ -3916,6 +3916,12 @@ fn a_hook_weapon_the_team_cannot_pay_names_its_lack() {
             assert_eq!(named, lack, "{profile:?} {stock:?}");
             assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), lack.is_none(), "{profile:?} {stock:?}");
         }
+        // A craft that tries of its own accord does not say so.
+        let mut sim = setup(db.clone());
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.economy.set_stock(PlayerId(0), [0, 0, 0, 0].map(fixed));
+        assert_eq!(sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::None), Some(false), "{profile:?}");
+        assert!(!sim.events.iter().any(|e| matches!(e, SimEvent::StartRefused { .. })), "{profile:?}");
     }
 }
 

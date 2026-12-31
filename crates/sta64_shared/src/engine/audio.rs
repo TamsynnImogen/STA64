@@ -93,7 +93,7 @@ pub struct PlayScriptSound {
     pub id: u32,
     pub name: String,
     /// A music track, which follows the music slider; a message follows the voice slider (Armada II family; read from
-    /// the executable, static; applied to Armada I as well).
+    /// the executable, static; applied to Armada I as well, where it was not read).
     pub music: bool,
 }
 

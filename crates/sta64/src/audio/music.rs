@@ -339,6 +339,8 @@ struct MusicState {
     /// The menu track that played last. Its decoded copy goes when the next one starts: a menu list
     /// can hold every race's music, too much to keep decoded at once.
     menu_track: Option<String>,
+    /// The menu music may still be fading out ([`menu_fade`]).
+    fading: bool,
 }
 
 /// Registers the music systems. [`MusicConfig`] and [`Context`] are resources the
@@ -350,7 +352,7 @@ impl Plugin for MusicPlugin {
         app.add_message::<SimMsg>()
             .init_resource::<Context>()
             .init_resource::<MusicConfig>()
-            .insert_resource(MusicState { director: Director::new(MusicConfig::default()), owners: HashMap::new(), menu_track: None })
+            .insert_resource(MusicState { director: Director::new(MusicConfig::default()), owners: HashMap::new(), menu_track: None, fading: false })
             .add_systems(OnEnter(AppState::Loading), forget_owners)
             .add_systems(OnExit(AppState::InGame), forget_owners)
             .add_systems(Update, (context_from_state, sync_director, run_music).chain().in_set(GameSet::Audio).in_set(crate::app::AudioStep::Music));
@@ -411,6 +413,7 @@ fn sync_director(
     st.director.set_hold(cutscene || movie);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_music(
     time: Option<Res<Time<Real>>>,
     link: Option<Res<SimLink>>,
@@ -449,12 +452,18 @@ fn run_music(
     for o in st.director.advance(dt, &mut load) {
         match o {
             Out::Stop => {
-                match resolver.0.profile().and_then(menu_fade).filter(|_| loading && st.menu_track.is_some()) {
+                let fade = resolver.0.profile().and_then(menu_fade).filter(|_| loading && st.menu_track.is_some());
+                st.fading = fade.is_some();
+                match fade {
                     Some(secs) => mixer.backend.fade_bus(Bus::Music, secs),
                     None => mixer.backend.stop_bus(Bus::Music),
                 }
             }
             Out::Play { name, mode } => {
+                // A load that is over sooner than the fade, or fails: the next track does not start over its rest.
+                if !loading && std::mem::take(&mut st.fading) {
+                    mixer.backend.stop_bus(Bus::Music);
+                }
                 let now = (mode == Mode::Menu).then(|| name.clone());
                 if let Some(old) = std::mem::replace(&mut st.menu_track, now) {
                     resolver.0.forget(&old, &name);
@@ -853,7 +862,8 @@ mod tests {
     }
 
     /// Evolution and Roots fade the menu music out over five seconds as a match loads, under the loading screen's own
-    /// track where there is one; the other games play it until the match begins and cut it.
+    /// track where there is one, and cut what is left of it when the next track starts; the other games play it until the
+    /// match begins and cut it.
     #[test]
     fn the_menu_music_fades_out_in_evolution_and_roots_and_is_cut_elsewhere() {
         struct Of(sta_content::Profile);
@@ -890,11 +900,13 @@ mod tests {
                     (Some(own), false) => vec![cut.clone(), start(own)],
                 };
                 assert_eq!(heard(&mut app, AppState::Loading), loading, "{profile:?} {own:?}");
-                let mut begins = vec![start("audio-test:200")];
-                if own.is_some() || !fades {
-                    begins.insert(0, cut.clone());
+                assert_eq!(heard(&mut app, AppState::InGame), [cut.clone(), start("audio-test:200")], "{profile:?} {own:?}");
+                if own.is_none() && fades {
+                    // A load that fails while the music still fades.
+                    heard(&mut app, AppState::FrontEnd);
+                    assert_eq!(heard(&mut app, AppState::Loading), std::slice::from_ref(&fade), "{profile:?}");
+                    assert_eq!(heard(&mut app, AppState::FrontEnd), [cut.clone(), start("audio-test:100")], "{profile:?}");
                 }
-                assert_eq!(heard(&mut app, AppState::InGame), begins, "{profile:?} {own:?}");
             }
         }
     }

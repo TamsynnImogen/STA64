@@ -23,8 +23,8 @@ stock Armada II, "FO" the Fleet Operations builds (3.x, 4 and Roots).
 | shockwave ring's sound | all | ran on real time | waits with the game | the ring is an object of the game |
 | `ambientSound` | all | ships and stations only | also nebulae, asteroid fields and scenery (in A2 and FO only while in sight) | every object carries its own |
 | replacement weapon's `fireSound` | FO | silent | plays at the vessel that lives on | same |
-| menu music as a match loads | FO 4, Roots | cut | fades out over five seconds (the unit is inferred) | same |
+| menu music as a match loads | FO 4, Roots | cut | fades out over five seconds (the unit is inferred); what is left is cut when the next track starts, which is STA64's choice | same |
 | `Media:playMusic` looped, `Media:stopMusic` | all | ignored | the track plays in place of the race's list until it is stopped | the calls' names, not measured |
-| volume sliders | all | mission messages and mission music followed the master volume alone | messages follow the voice slider, mission music the music slider | STA64's choice |
+| volume sliders | all | mission messages and mission music followed the master volume alone | messages follow the voice slider, mission music the music slider | the script calls ask for these two volumes (A2; not read in A1, where STA64 does the same) |
 | `MuteSounds` in a mission | A2, FO | button clicks kept their volume | they are scaled too | only a script's own streams are exempt |
 | `CINE_SOUND_DAMPENING` absent | Roots | no damping | the engine's own default | same |

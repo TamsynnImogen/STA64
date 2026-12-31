@@ -500,7 +500,7 @@ impl Production {
             Some(q) => q.push(item),
             None => { self.queues.insert(builder.id, vec![item]); }
         }
-        true
+        Ok(())
     }
 
     /// Sets the match's build-time modifier, at the start or from a snapshot: `percent` as it

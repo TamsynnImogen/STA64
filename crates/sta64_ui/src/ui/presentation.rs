@@ -1918,7 +1918,7 @@ mod tests {
         let mut app = app();
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
         send(&mut app, Presentation::Sound { id: 1, name: "Voice.mp3".into(), at: None });
-        let mut heard = |app: &mut App| -> Vec<(String, Bus)> { app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| (m.name.clone(), m.bus())).collect() };
+        let heard = |app: &mut App| -> Vec<(String, Bus)> { app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| (m.name.clone(), m.bus())).collect() };
         assert_eq!(heard(&mut app), [("Voice.mp3".to_owned(), Bus::ScriptVoice)], "at the voice volume");
         send(&mut app, a2_music(7, "Track.mp3"));
         assert_eq!(heard(&mut app), [("Track.mp3".to_owned(), Bus::ScriptMusic)], "at the music volume");

@@ -888,7 +888,7 @@ fn run_voices(
 ) {
     let cutscene = crate::shared::run::cutscene_running(cine);
     // A line of ours still playing when the cutscene starts is cut. Only `Bus::Voice`'s static
-    // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::Ui` and a movie's
+    // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::ScriptVoice` and a movie's
     // sound is a stream the mixer does not list, so neither is touched.
     if cutscene && !*was_cutscene {
         stop.write(StopSounds { bus: Bus::Voice });
