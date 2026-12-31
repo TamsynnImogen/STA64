@@ -390,7 +390,7 @@ fn a_pre_credit_content_hash_restores_cargo_for_zero_duration_roots_beams() {
             &[duration],
         )
     };
-    let old_hash = content(None).hash();
+    let old_hash = sta_content::ContentDigest::from_entries(content(None).older_entries().collect()).hash64();
     let direct = content(Some(0.0));
     assert_ne!(direct.hash(), old_hash);
     let legacy = direct.with_legacy_feature_rules(old_hash).unwrap();

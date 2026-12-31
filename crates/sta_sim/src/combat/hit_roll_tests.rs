@@ -188,10 +188,10 @@ fn the_keys_are_digested_only_under_their_switch() {
 fn the_mask_switch_off_changes_nothing() {
     let plain = fight(masks(false, |_| {}, |_| {}), "fx_frigate", TICKS);
     let keyed = fight(masks(false, |w| w.base.targets.enemy_craft = Some(false), |u| u.stats.can_only_attack_planets = Some(true)), "fx_frigate", TICKS);
-    assert_eq!(plain, keyed);
-    // On, with no key set: the defaults allow enemy craft and stations, as before.
-    // (The digest differs: the switch is part of the content's feature set.)
+    // (The digests differ: the switch and a weapon's masks are part of the content.)
     let events = |r: (usize, usize, Option<Fixed>, u64)| (r.0, r.1, r.2);
+    assert_eq!(events(plain), events(keyed));
+    // On, with no key set: the defaults allow enemy craft and stations, as before.
     assert_eq!(events(fight(masks(true, |_| {}, |_| {}), "fx_frigate", TICKS)), events(plain));
     assert_eq!(events(fight(masks(true, |_| {}, |_| {}), "fx_station", TICKS)), events(fight(masks(false, |_| {}, |_| {}), "fx_station", TICKS)));
 }
@@ -226,10 +226,11 @@ fn a_shooter_that_only_attacks_planets_fires_at_nothing_else() {
 }
 
 #[test]
-fn the_mask_keys_are_digested_only_under_their_switch() {
+fn the_units_mask_keys_are_digested_under_their_switch_and_a_weapons_always() {
     let weapon = |w: &mut WeaponDef| w.base.targets.enemy_buildings = Some(false);
     let unit = |u: &mut sta_content::UnitDef| u.stats.can_attack_planets = Some(true);
-    assert_eq!(masks(false, weapon, unit).hash(), sta_content::fake::db().hash());
+    assert_eq!(masks(false, |_| {}, unit).hash(), sta_content::fake::db().hash());
+    assert_ne!(masks(false, weapon, |_| {}).hash(), sta_content::fake::db().hash(), "the specials ask a weapon's masks without it");
     assert_ne!(masks(true, weapon, |_| {}).hash(), masks(true, |_| {}, |_| {}).hash());
     assert_ne!(masks(true, |_| {}, unit).hash(), masks(true, |_| {}, |_| {}).hash());
 }
@@ -285,13 +286,13 @@ fn a_variance_row_for_the_target_replaces_the_plain_spread() {
 }
 
 #[test]
-fn variance_rows_and_cloak_enable_are_digested_only_under_their_switch() {
+fn variance_rows_are_digested_only_under_their_switch_and_cloak_enable_always() {
     let rows = |w: &mut WeaponDef| w.base.damage_variance = Some(table(1.0, &[("fx_frigate", 3.0)]));
     let cloak = |w: &mut WeaponDef| w.base.cloak_enable = Some(true);
     assert_eq!(db(false, false, rows).hash(), sta_content::fake::db().hash());
     assert_ne!(db(false, true, rows).hash(), db(false, true, |_| {}).hash());
     let cloak_db = |on: bool, patch: &dyn Fn(&mut WeaponDef)| db_with(|f| f.weapon_cloak_fire = on, patch, |_| {});
-    assert_eq!(cloak_db(false, &cloak).hash(), sta_content::fake::db().hash());
+    assert_ne!(cloak_db(false, &cloak).hash(), sta_content::fake::db().hash(), "the specials ask for it without the switch");
     assert_ne!(cloak_db(true, &cloak).hash(), cloak_db(true, &|_| {}).hash());
 }
 

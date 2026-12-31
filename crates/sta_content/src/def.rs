@@ -1605,6 +1605,11 @@ impl UnitDef {
         }
     }
 
+    /// [`Self::station_vertical_margins`] of a class that sets none of the keys.
+    pub(crate) fn default_vertical_margins(profile: crate::Profile) -> (Fixed, Fixed) {
+        UnitDef::new("", "").station_vertical_margins(profile)
+    }
+
     /// Roots: the factor on the radii of this craft's shield ellipsoid where ordnance meets it, its
     /// `shieldScale` (the Roots engine reads the key into the class slot stock used for `upBuffer`
     /// and scales its ordnance collision test by it when non-zero; read from the executable,
