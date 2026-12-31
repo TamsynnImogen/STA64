@@ -859,6 +859,55 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
     }
 }
 
+/// The cost of a station whose rig is on its way is kept from the yards, where a build is paid at its start. Invented
+/// content.
+#[test]
+fn a_yard_leaves_the_cost_of_a_station_whose_rig_is_on_its_way() {
+    let mut station = sta_content::UnitDef::new("fx_depot", "shipyard");
+    station.build.cost = vec![Fixed::from_int(100)];
+    let mut ship = sta_content::UnitDef::new("fx_ship", "craft");
+    ship.build.cost = vec![Fixed::from_int(100)];
+    ship.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.movement = ship.movement.clone();
+    rig.build.list = vec![DefRef::new("fx_depot")];
+    let mut yard = sta_content::UnitDef::new("fx_yard", "shipyard");
+    yard.build.list = vec![DefRef::new("fx_ship")];
+    for pay_on_queue in [false, true] {
+        let mut features = sta_content::Profile::Sta2Classic.features();
+        features.pay_on_queue = pay_on_queue;
+        let db = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(features)
+            .unit(station.clone()).unit(ship.clone()).unit(rig.clone()).unit(yard.clone()).build().unwrap();
+        let mut setup = setup(7, db);
+        let place = |odf: &str, x| sta_content::MapObject {
+            odf: odf.into(), owner: Some(0), pos: Vec3::from_f32([x, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+        };
+        let map = Arc::make_mut(&mut setup.map);
+        map.regions.clear();
+        map.objects = vec![place("fx_yard", -600.0), place("fx_rig", 0.0)];
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.params.build_list = vec![BuildItem { unit: "fx_ship".into(), count: Fixed::from_int(5), base: None, max: None, tech_level: None }];
+        let view = Sim::from_setup(&setup).view();
+        let me = PlayerView {
+            crew: None, id: P0, team: TeamId(0), resources: vec![Fixed::from_int(150); 4], officers: [Fixed::ZERO; 2],
+            eliminated: false, relations: Vec::new(),
+        };
+        let key = |odf| setup.content.key(odf).unwrap();
+        let rig = view.units.iter().find(|u| u.def == key("fx_rig")).unwrap().id;
+        let ships = |on_its_way: bool| {
+            let mut ai = SkirmishController::new(cfg.clone());
+            if on_its_way {
+                ai.rig_jobs.insert(rig, (key("fx_depot"), view.tick, Vec3::ZERO));
+            }
+            let mut out = Vec::new();
+            ai.plan(&view, &me, &mut out, true);
+            out.iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Build { what, .. }) if what == key("fx_ship"))).count()
+        };
+        assert_eq!(ships(false), 1, "{pay_on_queue}");
+        assert_eq!(ships(true), usize::from(pay_on_queue), "{pay_on_queue}: 150 do not pay for both");
+    }
+}
+
 #[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();
