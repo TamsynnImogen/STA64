@@ -601,11 +601,6 @@ impl Sim {
         }
     }
 
-    /// Whether a unit is a derelict: it takes no Colonize order and does not go on colonizing.
-    fn is_derelict(&self, id: EntityId) -> bool {
-        self.subsystems.get(id).is_some_and(|row| row.derelict)
-    }
-
     pub(crate) fn beam_colony_orders<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = EntityId> + 'a {
         self.colonies.ships.keys().copied().filter(move |&id| {
             self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| can_cleanse(db, def))
@@ -643,7 +638,7 @@ impl Sim {
             .iter()
             .copied()
             .filter(|&id| {
-                !self.production.is_welding(id) && !self.colonies.flights.is_landing(id) && !self.is_derelict(id)
+                !self.production.is_welding(id) && !self.colonies.flights.is_landing(id) && self.is_derelict(id) != Some(true)
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         u.orderable()
                             && (!player.is_player() || u.owner == player)
@@ -761,7 +756,7 @@ impl Sim {
         let ids: Vec<EntityId> = self.colonies.ships.keys().copied().collect();
         for id in ids {
             let Some(proc) = self.colonies.ships.get(&id).copied() else { continue };
-            if self.is_derelict(id) {
+            if self.is_derelict(id) == Some(true) {
                 self.colonies.end_process(id, false);
                 self.set_target(id, None);
                 continue;
