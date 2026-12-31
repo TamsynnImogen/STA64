@@ -13,7 +13,7 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 - [x] `replacementRegisterAsNew`, `replacementCreationType`: the Admiral's Log follows replacements, with the origin the key names. (done in replacement-log)
 - [x] `replacementMaintainOrders`: decommission, colonize, tactical attacks, priority repair, the chosen moon and the legs after a wormhole gate are lost. (done: `sta_sim` `replacement/orders.rs`; the original picks a new moon and ends at the gate too)
 - [x] `clearsFog = 0`: the owner's own team does not see the object unless another scanner does. (done: `sta_sim` `sensors.rs`, `Seer::shown_to_owner`; static, not measured)
-- [ ] `spriteDuration`, `switchToAttack` in Roots: not settled by the audit (which duration a shared sprite takes; what a craft does after a ramming hit).
+- [ ] `switchToAttack` in Roots: what a craft does after a ramming hit is not settled.
 - [ ] `overrideSubSystem` left out: under the hooks a running weapon without the key also goes off once and stays off when the weapons go down. STA64's point defence without the key only pauses and works again when they return, and its button can be pressed meanwhile; in stock Armada II the switch-off is the same (read from the hooks and the executable, static).
 - [x] `registerTargetHit = 0`: not read whether the computer player's point-defence switching and the battle music follow the key. (done: point defence follows it, read from the executable and the hooks, static, combat/registered-hits; the battle music is STA64's own and counts such hits all the same)
 - [x] `planetCrewAccumulationModifier = 0` in Roots: the cargo label shows the resource's other name.

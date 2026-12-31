@@ -2,7 +2,6 @@
 
 ## Needs your check
 
-- [?] Uni boarding (#2948): bench a Uni torpedo with `boardingPercent = 1`, a short `boardingTime` and a `boardingRate` on an enemy ship in Fleet Operations 4.0: one party should act once when the time runs out, not a stream. STA64's "once at expiry" is inferred from the engine's timer class.
 - [x] Roots `requiredCrew` (#1772): what the player sees when the source's production queue is busy (does the replacement wait, and for how long?). (settled statically in odf-roots-replace-rules: the weapon does nothing while the owner has anything queued; an instant replacement waits until the queue is empty; read from the hook, static)
 
 ## Follow-ups

@@ -1,7 +1,6 @@
 # Later: Follow-ups from the sprite, perf and cutscene waves (2026-11-25 to 2026-11-26)
 
 - [ ] Read whether Armada I also hides the map grid, overlays, fog and shroud in a cutscene, then drop the INTERIM marks (#1142, #1143).
-- [ ] Read whether the permanent hull and shield bars and order lines are drawn in a cutscene; drop the INTERIM marks (`overlays.rs`, `systems.rs`).
 - [x] Cutscene shroud (#1143): no test drives `update_fog` end to end (Bevy app); the grid-level behaviour and the shown copy are tested. (accepted: Test gap)
 - [ ] What cancels an armed Rally in the original (STA64: right-click; Escape opens the menu since fix/escape-opens-menu), and Armada I's rally rule.
 - [ ] Rally (#1178): the bench's scripted right-click on a stationary builder still takes the sim's context vote (`crates/sta_bench/src/run/bench.rs`) and issues a rally, unlike the client (`input/context.rs`); a paired scenario against the original would differ. Filter it in the bench only (no sim change). No test row for stationary builders hovering an enemy unit (same code path as the friendly case).

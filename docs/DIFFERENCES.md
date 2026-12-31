@@ -73,6 +73,7 @@ What this page is not:
 | Formations are spaced by a value of the class that was not identified, and a group seems never to be dissolved (inferred). | Roots | Formations are spaced and dissolved as in stock Armada II. | The rule of the original is not known. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A follower does not steer for a place in the formation that lies behind it (read from the executable in part, static). | Armada II family | It steers for it, slowed by how far ahead it is. | The rest of the original's rule was not read, and with this one the group stays together. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Steers a ship to a point that runs ahead along its route in fixed steps, and plans the route again when the ship makes no progress for a while (read from the executable, static). | Armada II family | Steers along the route of its own planner, which has no such steps and no such timer. A ship that gets stuck is handled by STA64's own watch. | The two values belong to the original's search, which STA64 does not use. | ADR 0011 G11 |
+| No gate looks for a free place at its far end, transwarp gates included (read from the executable, static). | Armada II family | STA64 looks for a free place round the exit. At a transwarp gate a ship waits in front until there is one. | Ships not getting stuck comes first. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 |
 
 ## Combat, specials and sight
 
@@ -150,6 +151,7 @@ What this page is not:
 | A ship lower than the top of a planet disappears behind the planet. | Armada I | It is drawn over the planet. | The planet and the fog over it follow the original; this case is left. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | The gas of a nebula out of sight stands still. | All | It keeps moving while another nebula of the same kind is in sight. | Nebulae of one kind share one drawing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Shades a loading screen's sky softly from one side, and lets the loading bar grow in steps (measured). | Fleet Operations, Roots | The sky is evenly lit, and the bar grows evenly. | The skies that ship are black; it shows only with a mod's bright one. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| When several weapons share one animated sprite with a different `spriteDuration`, all of them take the value of the weapon that was loaded last, which depends on the match (read from the executable, static). | Armada II family | The last one in the order of the content counts, in every match. | The look of a shot should not depend on what was loaded before. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 |
 
 ## Sound
 

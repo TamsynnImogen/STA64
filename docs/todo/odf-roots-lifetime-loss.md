@@ -1,8 +1,5 @@
 # Roots keys: lifetimes, loss costs and immortality (#2183)
 
-## Needs your check
-
-- [?] FO profiles: does an assimilation or conversion by a special weapon charge the `destroyed*Cost`? STA64 charges nothing. (#2948)
 
 ## Follow-ups
 

@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Idle craft holding fire, every Armada II profile: STA64 keeps an idle craft where it is while its best-scoring target sits in its scan radius but out of weapon reach. Bench check: does the original's idle craft turn toward or close on that target (its idle manoeuvring within the hold leash), or stay put? Bench checklist #2946.
+- [ ] Stock Armada II: an idle craft that is not on hold fire takes the best target within the larger of its scan and weapon reach. Inside the leash of its hold point it turns to a target beyond weapon reach and stays, or manoeuvres when an attack pattern is set; a computer's craft attacks (read from the executable, static). STA64 leaves the craft as it is. Roots changed this routine: build stock first, then look at Roots on the bench (#2946).
 
 ## Follow-ups
 

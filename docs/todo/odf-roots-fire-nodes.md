@@ -2,4 +2,4 @@
 
 ## Follow-ups
 
-- [ ] Beam break by a planet: an active beam is cancelled when a planet lies across the line from the shooter's centre to the target; whether the original tests from the firing node there is not read.
+- [ ] Armada II family: a running beam looks for a planet on its way from its firing node (from the reflector's point for a reflected beam) to the hit node on the target; it also ends beyond twice its range, measured in space, and without an owner (read from the executable, static). STA64 looks from the shooter's centre.

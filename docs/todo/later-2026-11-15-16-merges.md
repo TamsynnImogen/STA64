@@ -8,7 +8,6 @@
 - [ ] Transport crew onto planets, and assault ships capturing faster; mission scripts cannot give a transport order.
 - [ ] Add an Armada I save test in mid-transfer. Bench: what an Armada I capture does to build queue, officers and unit counts.
 - [ ] #1551: With several ships selected, which one decides what the transport button does, and are only the ships in range sent? STA64: Armada I sends those in range (`hud/commands/transport.rs`).
-- [ ] #1700: Read whether the Armada II script call RemoveBillboardEffect empties the object's glow slot as in Armada I (`ui/presentation.rs`).
 - [x] Tooltips (#819): the first frame of a tooltip uses the previous frame's box size, so changed text may sit for the old size for one frame. (accepted: Tooltip one-frame size lag nit)
 - [ ] Script sounds play on the UI bus, so the music and voice sliders do not affect them (`audio/mod.rs`). Bench: two messages one tick apart, an event voice during a script message, ambient music across a cutscene, `MuteSounds` level on movies.
 - [ ] a2_kling01 (#820): a shot aimed at a dead handle is dropped and its `CineractiveStart` wait returns at once, so late steps can start together; a staged ship dies before its shot: why the object is already gone is a sim divergence.
@@ -18,7 +17,6 @@
 - [ ] A freighter with its weapons switched off keeps mining (no `WEAPONS_OFF` test for freighters in economy/): read what the original does. The beam yield is not in step with the drawn pulse.
 - [x] Orbital mining: earlier income tests built a weapon shape the real loader never produces; income tests must go through the loader (fix in an open PR). (accepted: Test through loader; fix in open PR; test-only)
 - [ ] Armada I campaign win (#825): The screen order after a won campaign mission. (settled: Not read: which screens Armada I shows after a won campaign mission (score or debrief, then the next briefing); -)
-- [ ] Roots supply (#826): whether the engine applies a map's supply slot on mission maps is read for the Armada II family only by inference (`start_stock.rs`); confirm it statically for stock Armada II.
 - [ ] Armada I: does ordinary construction charge crew (STA64: only officer quarters, `production/officer_upgrades.rs`), and what is the team start multiplier? See also `done-recently.md`.
 - [ ] Armada II titles: fade-in flag, fade-out, font; lines of a wrapped centred title are not re-centred; does a new shot clear a held fade; is a title drawn over black?
 - [ ] Missions: mission winnability is proven end to end (scripted player run) for one Armada I mission only; no Armada II, Fleet Operations or Roots mission has a proven natural win, and the no-input readiness runs do not show winnability. Add scripted-player playthrough tests per profile.

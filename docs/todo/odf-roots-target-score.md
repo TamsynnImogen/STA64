@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Bench, stock Armada II: a craft at green alert (holding fire) ordered to use a special that is not beneficial on an enemy out of reach: do its regular weapons fire at that enemy while it closes in? STA64 holds them.
+- [ ] Roots: a craft that closes in to use an ordered special fires its regular weapons at the best target it can reach on the way (read from the executable, static). STA64 holds them, which is right for stock Armada II and Fleet Operations.
 
 ## Follow-ups
 

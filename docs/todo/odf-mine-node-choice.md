@@ -9,7 +9,6 @@
 ## Follow-ups
 
 - [x] Computer player's resource priority: the preferred set (nodes holding the resource the team needs most) needs a lockstep source. Done in odf/ai-resource-priority: the computer player sends its build plan and AIP tendencies as a command, the sim ranks the team's resources from them and its stock at each pick, as the engines do (read from the executables, static). (#2028, #1731)
-- [ ] Planets on the threat map: the engine adds a planet bonus from the computer player's build plan (AIP); not modelled, and whether planets also count their hull there was not read.
 - [ ] Seen record: whether the engine's seen bit counts a confirmed ally's sight; STA64 records what a seat sees with its allies' sight.
 - [x] Node order: the engine walks nodes in the order they registered; a node registers when it is created and leaves the list in place when it goes (read from the executables, static). STA64 walks ascending entity id, handed out in creation order and never reused, so the orders are one; checked in odf/giveorder-last-differences with a test (a node created after another was removed).
 - [x] A freighter whose node runs out of its cargo's resource while it still carries some: the engine picks a node at once, keeps the carried type where the new node has it and otherwise switches it and empties the hold (read from the executable, static). STA64's mining step does the same since odf/roots-dry-no-node; checked in odf/mine-order-differences.

@@ -60,7 +60,6 @@
 - [x] Graphics section in the options screen for `RenderQuality` (shadows, MSAA, nebula steps), persisted in the UI-29 store. (done: OptionsPage::Graphics and nebula steps in crates/sta64_ui/src/ui/graphics.rs)
 - [x] Nebula march at half resolution with depth-aware upsample (RND-31 follow-up); measure with `sta-bench perf ... --variants base,no-nebula`. (accepted: Optional nebula performance optimisation)
 - [x] Sprite animation cost (#1236, #1249): `animate` skips nodes whose inputs did not change; nodes under a hidden ancestor, colour-cycling nodes and nodes with a changing fade still run every frame (see the #1236 lines in the follow-ups). (accepted: Sprite animation cost optimisation note)
-- [ ] Shroud art: original games draw unexplored space black; `Gshroud.tga` is drawn as-is (fog owner).
 - [x] A mission that renames a unit with `Entity.name` shows it in the HUD (the view carries `attrs.names`; the HUD does not read it yet). (done: attrs.names read in crates/sta64_ui/src/ui/hud/model.rs)
 - [x] Playthrough plan and reference for A2 a2_fed01 once SetRelation and Colonize land (accepted: Playthrough plan blocked on features; test-only)
 - [x] Smooth the quarter-size gas (a small blur or temporal accumulation as Refit has) and a graphics-menu choice of nebula resolution. (accepted: Visual polish of quarter-size gas; optional)

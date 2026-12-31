@@ -2,11 +2,10 @@
 
 ## Needs your check
 
-- [?] The Armada II family weighs a system under a timed switch-off that still has hit points; STA64 also gives no weight to a system a script switched off (or a derelict's switched-off systems). Whether the engine's weight rebuild drops those too is not traced.
 - [?] With the facing blend, STA64 starts from the authored percentages (an absent `hullHitPercent` a full share); whether the blend reads the authored or the rebuilt weights is not traced.
-- [?] A script switching off the shield generator zeroes the shields in every profile (`edit_subsystem_switch`); in the Armada II family a switched-off generator otherwise leaves them absorbing. Whether the script disable zeroes them is not traced.
+- [ ] Armada II family: a script that switches the shield generator off only takes the system offline; the shields keep their points (read from the executable, static). STA64 empties them (`edit_subsystem_switch`).
 
-- [?] Armada II family passive repair: a system destroyed by a hit and also switched off by a script mends and comes back on in STA64 (the latch wins); whether the script disable holds it in the original is not traced.
+- [ ] Armada II family: while a script's permanent disable is set, a system neither mends, by itself or in a yard, nor comes back. A plain script switch-off does not stop the mending, and the system comes on again when it is whole (read from the executable, static). STA64 mends under the permanent disable too.
 - [?] Armada I with `<system>RepairTime` absent: STA64 keeps yards and repair ships instant and passive repair at one second a point. Bench a damaged and a destroyed system without the key at a yard, under a repair beam and left alone.
 
 ## Follow-ups

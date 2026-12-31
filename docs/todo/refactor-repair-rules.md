@@ -2,4 +2,4 @@
 
 ## Needs your check
 
-- [?] Stock Armada II, team game: does the original offer a team mate's repair yard (pointer, right-click) to a damaged ship, and does the ship then repair there? STA64 offers it and then refuses the order.
+- [ ] Stock Armada II: a team mate's yard is offered by no pointer action, and a repair order takes the fastest yard of the ship's own side (read from the executable, static). STA64 offers it and then refuses the order: set `offered_access` to own yards only.

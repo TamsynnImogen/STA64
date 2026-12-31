@@ -1,8 +1,5 @@
 # Computer players: build-time and cost handicaps (PR #2481)
 
-## Needs your check
-
-- [?] STA64's plain skirmish computer counts as the medium level and the easy and hard presets as their levels, as the mission API's seat kinds already do. Which level a new computer seat starts at in each profile's set-up is a separate question (#2421).
 
 ## Follow-ups
 

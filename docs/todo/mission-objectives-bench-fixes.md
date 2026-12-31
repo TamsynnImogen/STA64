@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] Admiral's Log entries of `RemoveFromAdLog` / `AddToAdLog`: how the log shows a ship taken out or put back is not established (the original's log pane did not draw on the bench); the calls stay retained requests with no effect. Bench item for #2946.
-- [?] `MessageDisplay_Set_Text_From_File` (Armada II): the message panel's look and its pause are not established; the call stays a retained request with no effect. Bench item for #2946.
+- [ ] Armada II family: `MessageDisplay_Set_Text_From_File(name)` loads the text file; its first line is the title, the rest the body. A text that is not empty shows a panel with the objectives panel's art, areas, fonts and `objectivesOkay` button. A single-player game is paused until the button hides it (read from the executable, static). In STA64 the call has no effect.
 - [?] Compare the font, placement and fade of Roots `UI:addMessage` text with the original. (#2946)
 - [?] Armada I `SucceedMission` / `FailMission` end timing is read from the executable only (the Armada I bench has no scene harness yet): confirm a later time delays the end screen on the original.
 
