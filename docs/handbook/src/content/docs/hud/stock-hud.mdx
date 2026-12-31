@@ -855,8 +855,9 @@ animation strips per page: one for each glyph's top-left corner `x y`, one for
 its width. Pages continue one another, so the byte to glyph table is the strips
 themselves and differs per mod. Text is Windows-1252 and the pen advances by
 the strip width, plus one texel for the older single-reference form. Both forms
-are detected by content. Where the mod has no font, STA64's own baked font is
-the fallback.
+are detected by content. A font file may consist of one `@include <file>` line:
+it then has the glyphs of that file, so one drawing can serve several sizes.
+Where the mod has no font, STA64's own baked font is the fallback.
 
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II
