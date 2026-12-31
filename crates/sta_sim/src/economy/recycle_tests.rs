@@ -413,11 +413,8 @@ fn explicit_recycle_amount_is_independent_of_disabled_cost() {
 fn restoring_an_earlier_fractional_refund_keeps_its_original_cost_basis() {
     let d = recycling_db(true, false);
     let entries = d
-        .digest()
-        .entries()
-        .iter()
+        .older_entries()
         .filter(|e| e.key != "content:scaled-recycle-cost")
-        .cloned()
         .collect();
     let hash = sta_content::ContentDigest::from_entries(entries).hash64();
     assert_ne!(hash, d.hash());

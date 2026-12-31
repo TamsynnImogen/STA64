@@ -1,5 +1,6 @@
 //! The content database (S5): every definition under one name-sorted table.
 
+mod sim_fields;
 mod variants;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1000,34 +1001,39 @@ impl ContentDb {
         self.digest.hash64()
     }
 
+    /// The digest's entries as older files have them, without the part for the fields they left out.
+    pub fn older_entries(&self) -> impl Iterator<Item = DigestEntry> + '_ {
+        sim_fields::older(self.digest.entries())
+    }
+
     /// For legacy saves and replays whose match options predate dogfighting.
     /// Match against exactly the same rules with the newly used A1 fields removed.
     pub fn matches_pre_directors_cut_hash(&self, hash: u64) -> bool {
         self.profile == Profile::Sta1Classic
-            && ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
+            && ContentDigest::from_entries(self.older_entries().filter(|entry| {
                 !entry.key.starts_with("a1-dogfight:") && !entry.key.starts_with(A1_AREA_CANNON)
                     && !entry.key.starts_with(A1_SPECIAL_AREA_CANNON)
                     && !command_policy_entry(&entry.key)
                     && !matches!(entry.key.as_str(), "RTS_CFG.h:ANCHOR_RADIUS" | "RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE")
-            }).cloned().collect()).hash64() == hash
+            }).collect()).hash64() == hash
     }
 
     /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
     pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
-        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+        self.profile.is_armada2() && ContentDigest::from_entries(self.older_entries()
+            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).collect()).hash64() == hash
     }
 
     /// Earlier yard queues did not use ship bounds or the station's default repair node.
     pub fn matches_pre_repair_dock_hash(&self, hash: u64) -> bool {
-        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+        self.profile.is_armada2() && ContentDigest::from_entries(self.older_entries()
+            .filter(|entry| !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).collect()).hash64() == hash
     }
 
     /// Older snapshots did not include the command policy content entries.
     pub fn matches_pre_command_policy_hash(&self, hash: u64) -> bool {
-        ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+        ContentDigest::from_entries(self.older_entries()
+            .filter(|entry| !command_policy_entry(&entry.key)).collect()).hash64() == hash
     }
 
     /// Alpha snapshots first digested Cloverleaf geometry, colony beams and
@@ -1116,21 +1122,21 @@ impl ContentDb {
     }
 
     fn pre_a1_area_cannon_digest(&self, retain_regular: bool) -> Option<ContentDigest> {
-        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.older_entries()
             .filter(|entry| !is_a1_asteroid_rule(&entry.key) && !is_a1_attitude_rule(&entry.key)
                 && !entry.key.starts_with(A1_CLOAKED_SPECIAL) && !entry.key.starts_with(A1_SPECIAL_AREA_CANNON)
-                && (retain_regular || !entry.key.starts_with(A1_AREA_CANNON))).cloned().collect()))
+                && (retain_regular || !entry.key.starts_with(A1_AREA_CANNON))).collect()))
     }
 
     fn pre_a1_movement_digest(&self) -> Option<ContentDigest> {
-        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.older_entries()
             .filter(|entry| !is_a1_asteroid_rule(&entry.key) && !is_a1_attitude_rule(&entry.key)
-                && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+                && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).collect()))
     }
 
     fn pre_a1_attitude_digest(&self) -> Option<ContentDigest> {
-        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| !is_a1_attitude_rule(&entry.key) && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.older_entries()
+            .filter(|entry| !is_a1_attitude_rule(&entry.key) && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).collect()))
     }
 
     fn remove_a1_attitude(&mut self) {
@@ -1159,8 +1165,8 @@ impl ContentDb {
     }
 
     fn pre_a1_cloaked_specials_digest(&self) -> Option<ContentDigest> {
-        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.older_entries()
+            .filter(|entry| !entry.key.starts_with(A1_CLOAKED_SPECIAL)).collect()))
     }
 
     pub fn matches_pre_a1_cloaked_specials_hash(&self, hash: u64) -> bool {
@@ -1188,12 +1194,13 @@ impl ContentDb {
         ];
         let station_margins = "station-placement-margins:";
         let removed = |mask: u16, index: usize| mask & (1 << index) != 0;
-        let available = rules.map(|prefix| self.digest.entries().iter().any(|entry| entry.key.starts_with(prefix)));
+        let entries: Vec<_> = self.older_entries().collect();
+        let available = rules.map(|prefix| entries.iter().any(|entry| entry.key.starts_with(prefix)));
         for mask in 1..(1 << rules.len()) {
             if available.iter().enumerate().any(|(i, has)| removed(mask, i) && !has) {
                 continue;
             }
-            let digest = ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
+            let digest = ContentDigest::from_entries(entries.iter().filter(|entry| {
                 !(rules.iter().enumerate().any(|(i, rule)| removed(mask, i) && entry.key.starts_with(rule))
                     || removed(mask, 2) && entry.key.starts_with(station_margins))
             }).cloned().collect());
@@ -1689,6 +1696,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
+    // What a sim rule began to read later is in `sim_fields`; a guard test finds a field that is in neither.
     let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, has_submenus: _, queue_limit: _, availability: _, seconds_bits: _, setup_scale: _ } = &u.build;
     let name = |r: &crate::DefRef| quoted(&r.odf.to_ascii_lowercase());
     let m = &u.movement;
@@ -3079,6 +3087,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     if era == ContentEra::Current && db.reads_threat_peak() {
         out.push(DigestEntry::new(BASE_PLAN_PERIOD, db.base_plan_period().to_string()));
     }
+    if era == ContentEra::Current { out.extend(sim_fields::entries(db)); }
     out.extend(db.formations.digest_entries());
     out.extend(db.strategic_map.digest_entries());
     out.extend(db.team_palette.digest_entries());
@@ -3139,6 +3148,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         match def {
             Def::Unit(u) => {
                 let value = format!("{};tech={}", unit_text(db, u, era), tech(name));
+                let value = if era == ContentEra::Current { sim_fields::append(value, &sim_fields::unit(db, u)) } else { value };
                 out.push(DigestEntry::new(digest::key("unit:", name), value));
                 out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(db, u, era)));
                 if db.profile == Profile::Sta1Classic && let Some(p) = &u.a1_combat_dynamics {
@@ -3353,6 +3363,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     }
                 }
                 let value = format!("{value};tech={}", tech(name));
+                let value = if era == ContentEra::Current { sim_fields::append(value, &sim_fields::weapon(db, w)) } else { value };
                 out.push(DigestEntry::new(digest::key("weapon:", name), value));
                 if era == ContentEra::Current && db.profile == Profile::Sta1Classic && let Some(area) = w.a1_area_cannon {
                     use crate::def::A1AreaRelation;

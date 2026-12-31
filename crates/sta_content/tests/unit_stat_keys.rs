@@ -53,10 +53,8 @@ fn formation_digest_uses_the_effective_first_letter() {
 fn stat_keys_are_hashed_when_the_stock_sim_reads_them() {
     let plain = load(&[("u_a.odf", PLAIN)]).hash();
     let with = |key: &str| load(&[("u_a.odf", &format!("{PLAIN}{key}\n"))]).hash();
-    for key in ["hullTargetHardpoints = \"hp01\"", "avoidanceClass = 2"] {
-        assert_eq!(plain, with(key), "typed-only key {key}");
-    }
-    for key in ["intrinsicValue = 0.5", "isHero = 1", "alwaysUseSpecialWeapons = 1"] {
+    assert_eq!(plain, with("hullTargetHardpoints = \"hp01\""), "a typed-only key");
+    for key in ["avoidanceClass = 2", "intrinsicValue = 0.5", "isHero = 1", "alwaysUseSpecialWeapons = 1"] {
         assert_ne!(plain, with(key), "stock gameplay key {key}");
     }
     assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);

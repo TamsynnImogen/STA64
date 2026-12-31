@@ -2243,6 +2243,15 @@ impl Rules {
         }
     }
 
+    /// The races with repair rules whose name is not the stem those are kept under: `(name, stem)`. The first row
+    /// of a name counts, as in [`Self::race_repair_of`].
+    pub(crate) fn renamed_race_repairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.race_repair_stems.iter().enumerate()
+            .filter(|(i, (name, stem))| name != stem && self.race_repair(stem).is_some()
+                && !self.race_repair_stems[..*i].iter().any(|(earlier, _)| earlier == name))
+            .map(|(_, (name, stem))| (name.as_str(), stem.as_str()))
+    }
+
     /// Set which race name has which repair stem (tests and content built in code).
     pub fn with_race_repair_stems(mut self, rows: Vec<(String, String)>) -> Self {
         self.race_repair_stems = rows.into_iter().map(|(n, s)| (n.trim().to_ascii_lowercase(), crate::odf::stem(&s))).collect();

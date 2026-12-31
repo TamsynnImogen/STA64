@@ -194,8 +194,11 @@ fn kinds_and_durations(profile: Profile) {
         let mut old = profile.features();
         old.dying_phase = false;
         old.ordnance_flight = false;
+        // The files of that time did not mark heroes without a dying phase.
+        let mut ordinary = db.unit(db.key("hero").unwrap()).unwrap().clone();
+        ordinary.stats.is_hero = None;
         let legacy = ContentDb::builder().profile(profile).features(old)
-            .unit(regular).unit(db.unit(db.key("hero").unwrap()).unwrap().clone()).build().unwrap();
+            .unit(regular).unit(ordinary).build().unwrap();
         assert!(db.matches_pre_stock_death_hash(legacy.hash()));
     }
     let mut g = game(db);

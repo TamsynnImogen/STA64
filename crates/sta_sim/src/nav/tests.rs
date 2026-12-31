@@ -832,7 +832,7 @@ fn the_route_digest_is_pinned() {
 /// `damageVariance` entering the content hash moved it again (#1785). ADR 0011 G15 moved it again:
 /// the test nebula now hurts the hull (its `damageValue` enters the content hash) and is planned
 /// round at the danger cost.
-const ROUTE_DIGEST: u64 = 0x6baf_519f_0f55_9b80;
+const ROUTE_DIGEST: u64 = 0x3980_6b32_33df_f2e9;
 
 #[test]
 fn a_group_crossing_a_nebula_keeps_out_of_it() {

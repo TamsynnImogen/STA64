@@ -319,7 +319,8 @@ fn facing_changes_placement_and_survives_pending_and_completed_saves() {
         .unit(rig).unit(yard).build().unwrap();
     let db = Arc::new(legacy.clone().with_rules(legacy.rules().clone().with_a2fo_station_rotation(true)));
     assert_ne!(db.hash(), legacy.hash());
-    assert!(!db.with_legacy_feature_rules(legacy.hash()).unwrap().rules().a2fo_station_rotation());
+    let legacy_hash = sta_content::ContentDigest::from_entries(legacy.older_entries().collect()).hash64();
+    assert!(!db.with_legacy_feature_rules(legacy_hash).unwrap().rules().a2fo_station_rotation());
 
     let mut sim = game_with_content(db.clone());
     let builder = spawn(&mut sim, "rotation_rig", v(300, 300));
