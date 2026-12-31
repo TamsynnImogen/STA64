@@ -905,7 +905,12 @@ and a second hit does nothing while one is running. In the Armada II family
   back to their places.
 
 Panels bounce off the window edges and off each other, and their buttons keep
-working. Under `sta1classic` the command buttons trade places instead; the
+working. The panels that move are the cinematic view, the minimap, the ship
+display, the command palette, the button panel, the resource panel and the
+replay panel (`cinematicPanelArea`, `minimapPanelArea`, `infoPanelArea`,
+`buttonPanelArea`, `resourcePanelArea`, `replayPanelArea`). The communication,
+objectives, message and pause windows, and any other panel a GUI cfg adds,
+stay where they are. Under `sta1classic` the command buttons trade places instead; the
 four keys are read there but do nothing yet.
 
 ```ini
