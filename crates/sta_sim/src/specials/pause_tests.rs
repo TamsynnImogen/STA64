@@ -424,7 +424,7 @@ fn a_pause_puts_a_replacement_off_by_its_length() {
         }).expect("is replaced");
         steps(&mut sim, 1);
         let free = gone(&mut sim.clone());
-        sim.replacements.seed_wait(ship, 0, sim.clock + 50);
+        sim.replacements.set_ready(ship, 0, sim.clock + 50);
         let ready = sim.replacements.ready_at(ship, 0).unwrap();
         sim.specials.a1.pause(ship, sim.clock + PAUSE);
         steps(&mut sim, PAUSE / 2);
