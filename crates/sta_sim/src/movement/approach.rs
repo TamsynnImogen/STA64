@@ -107,6 +107,16 @@ fn pattern_aim(
     }
 }
 
+/// The radius of a cloverleaf's lobes and the target's own, which the lobes keep clear of. A lobe reaches out to twice
+/// its radius beyond the target's.
+fn cloverleaf_radii(target_radius: Fixed, weapon_range: Fixed, scan_range: Fixed, modifier: Fixed) -> (Fixed, Fixed) {
+    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
+    let radius = (diagonal_radius * modifier).min(weapon_range)
+        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
+        .max(Fixed::from_int(50));
+    (radius, diagonal_radius)
+}
+
 // Armada II uses the target's bounding sphere for lobe size, the attacker's scan
 // range to limit it, and an orbit around the target if the lobes would run off-map.
 // Read from the executable, static. Steering uses STA64's regular movement controller.
@@ -119,10 +129,7 @@ pub(super) fn cloverleaf_aim(
     modifier: Fixed,
     bounds: Option<(Vec3, Vec3)>,
 ) -> Vec3 {
-    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
-    let radius = (diagonal_radius * modifier).min(weapon_range)
-        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
-        .max(Fixed::from_int(50));
+    let (radius, diagonal_radius) = cloverleaf_radii(target_radius, weapon_range, scan_range, modifier);
     let offset = (radius + diagonal_radius) / Fixed::from_f64(1.42);
     let extent = radius * Fixed::from_int(2) + offset;
     let (dx, dz) = (ship.pos.x - target.x, ship.pos.z - target.z);
@@ -1153,8 +1160,8 @@ impl Sim {
     }
 
     /// The Fleet Operations fighters that circle their carrier ([`Sim::circled_carrier`]) fly the cloverleaf round it
-    /// that an attack flies round its target (read from the hooks, static), at combat speed within the reach of
-    /// their guns. From farther off they fly to it as on a move, round what lies between.
+    /// that an attack flies round its target (read from the hooks, static), at combat speed. From farther off
+    /// than the pattern reaches they fly to the carrier as on a move, round what lies between.
     pub(crate) fn fighter_plans(&mut self) -> Vec<(EntityId, Plan)> {
         let circling: Vec<(EntityId, EntityId)> = self.fleet_ops4.carriers().into_iter().filter(|&(id, carrier)| self.circled_carrier(id) == Some(carrier)).collect();
         let Some(db) = self.content.clone().filter(|_| !circling.is_empty()) else { return Vec::new() };
@@ -1165,17 +1172,23 @@ impl Sim {
             let Some(def) = db.unit(u.def).filter(|_| u.mobile()) else { continue };
             let reach = attack_range(&db, def).unwrap_or(def.sensor);
             let (at, radius) = (object_centre(&db, c), self.class_radius(c.def));
-            let body = self.body_radius(u.def);
-            let limits = self.confinement.active_volume(u).map(|v| v.comparison_limits()).or(self.bounds);
-            let aim = open_point(u, |from| {
-                cloverleaf_aim(from, at, radius, reach, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
-            }, |p| keep_on_map(crate::avoid::out_of_solids(solids.iter().filter(|o| o.bars_goals_of(id, None)), p, body), limits));
-            let combat = u.stats.combat_speed;
-            if crate::combat::weapons::flat(u.pos, c.pos).1 <= reach + radius {
+            let modifier = db.rules().cloverleaf_radius_modifier();
+            let (lobe, own) = cloverleaf_radii(radius, reach, def.sensor, modifier);
+            // Half as much again: a craft swings wide.
+            let extent = (lobe * Fixed::from_int(2) + own) * Fixed::from_int(3) / Fixed::from_int(2);
+            let aim = if crate::combat::weapons::flat(u.pos, at).1 <= extent {
+                let body = self.body_radius(u.def);
+                let limits = self.confinement.active_volume(u).map(|v| v.comparison_limits()).or(self.bounds);
+                let combat = u.stats.combat_speed;
                 plans.push((id, Plan { cap: (combat > Fixed::ZERO).then_some(combat), curve: true, ..Plan::default() }));
                 // It never arrives, so it is not stuck.
                 self.watchdog.excuse(id, self.clock);
-            }
+                open_point(u, |from| cloverleaf_aim(from, at, radius, reach, def.sensor, modifier, self.bounds),
+                    |p| keep_on_map(crate::avoid::out_of_solids(solids.iter().filter(|o| o.bars_goals_of(id, None)), p, body), limits))
+            } else {
+                // One and the same point while the carrier stands, so that the stuck-order watch sees it get nearer.
+                Vec3 { y: u.pos.y, ..at }
+            };
             self.units.get_mut(id).expect("a fighter").target = Some(aim);
         }
         plans
