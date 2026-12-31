@@ -446,6 +446,27 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_mount(profile, mod_overrides, stems, loader, None)
 }
 
+/// The damage keys of an ODF, with their rows per target class. A key that is absent or negative is zero.
+pub(crate) fn class_damage(reader: &mut Reader<'_>) -> crate::def::ClassDamage {
+    // Each key's plain value, and its rows per target class when it has any.
+    let mut keyed = |key: &str| match crate::weapon::lookup(reader, key).filter(|table| table.iter().next().is_some()) {
+        Some(table) => (table.base, table),
+        None => (reader.fixed(key), crate::Lookup::default()),
+    };
+    let (damage, damage_rows) = keyed("damageBase");
+    let (variance, variance_rows) = keyed("damageVariance");
+    let (threshold, threshold_rows) = keyed("damageThreshold");
+    let (shield, shield_crew) = keyed("shieldCrewModifier");
+    let (hull, hull_crew) = keyed("hullCrewModifier");
+    let rows = crate::def::BlastRows { damage: damage_rows, variance: variance_rows, threshold: threshold_rows, shield_crew, hull_crew };
+    crate::def::ClassDamage {
+        damage,
+        variance: variance.max(Fixed::ZERO),
+        crew_loss: crate::OrdnanceCrewLoss { threshold, shield, hull },
+        rows: (rows != crate::def::BlastRows::default()).then(|| std::sync::Arc::new(rows)),
+    }
+}
+
 pub(crate) fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
     let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
@@ -476,21 +497,8 @@ pub(crate) fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bo
     // An absent `radiusFactor` or `rate` takes the engine's value (read from the executable, static).
     let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
     let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
-    // Each key's plain value, and its rows per target class when it has any.
-    let mut keyed = |key: &str| match crate::weapon::lookup(&mut reader, key).filter(|table| table.iter().next().is_some()) {
-        Some(table) => (table.base, table),
-        None => (reader.fixed(key), crate::Lookup::default()),
-    };
-    let (damage, damage_rows) = keyed("damageBase");
-    let (variance, variance_rows) = keyed("damageVariance");
-    let (threshold, threshold_rows) = keyed("damageThreshold");
-    let (shield, shield_crew) = keyed("shieldCrewModifier");
-    let (hull, hull_crew) = keyed("hullCrewModifier");
-    let variance = variance.max(Fixed::ZERO);
-    let crew_loss = crate::OrdnanceCrewLoss { threshold, shield, hull };
-    let hurts = damage > Fixed::ZERO || damage_rows.iter().any(|(_, v)| v > Fixed::ZERO);
-    let rows = crate::def::BlastRows { damage: damage_rows, variance: variance_rows, threshold: threshold_rows, shield_crew, hull_crew };
-    let rows = (rows != crate::def::BlastRows::default()).then(|| std::sync::Arc::new(rows));
+    let crate::def::ClassDamage { damage, variance, crew_loss, rows } = class_damage(&mut reader);
+    let hurts = damage > Fixed::ZERO || rows.as_deref().is_some_and(|r| r.damage.iter().any(|(_, v)| v > Fixed::ZERO));
     let blast = crate::SelfDestructBlast { damage, radius_factor, rate, variance, crew_loss, rows };
     (hurts && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }

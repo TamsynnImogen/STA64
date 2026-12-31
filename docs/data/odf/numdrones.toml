@@ -7,6 +7,6 @@ purpose = "Number of drones launched"
 
 [support]
 status = "yes"
-note = "Drones class, whole number with a nonzero default when absent. STA64 reads absent as one (dormant). No such key in Armada I (string check)."
+note = "Drones class, whole number with a nonzero default when absent. It is only how many drones are drawn (STA64 draws at most 255; the engine has no limit of its own); the damage does not depend on it (read from the executable, static). No such key in Armada I (string check)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

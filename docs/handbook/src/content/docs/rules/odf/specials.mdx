@@ -20,6 +20,7 @@ sources:
   - crates/sta64_ui/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
+  - crates/sta64_render/src/render/fx/drones.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
   - crates/sta_sim/src/specials/automatic/rules.rs
@@ -970,6 +971,39 @@ shotSpeed = 0
 lifeSpan = 2
 rangeScan = 900
 detectCloak = 0
+```
+
+## Drones
+
+A weapon of class `drones_weapon` (Armada II family; Armada I has no such class)
+sends drones that hurt one target for a time. It has no ordnance: every key goes
+into the weapon's own ODF.
+
+- `damageBase`, `damageVariance`: `damageBase` plus a fixed share of `damageVariance`,
+  times a fixed factor per second, spread evenly and without a random draw. Both may
+  have rows per target class, as in an ordnance's ODF. The damage goes through shields as any hit does, and
+  `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` count.
+- `duration`: whole seconds; a built-in non-zero time without the key. A nebula with `nebulaType = 3` ends
+  the damage sooner.
+- `numDrones`: how many drones are drawn, a built-in number without the key (STA64 draws
+  at most 255). The damage does not depend on it.
+- `workerBeeName`, `weldingBeamSprite`, `weldingBeamWidth`: the drones' model and
+  beams, with the same defaults as a
+  [construction rig's](../../../graphics/effects/#construction-rig-models).
+
+Every shot sends new drones, which hurt beside those already there. A kill by drones is
+credited to nobody. The drones vanish when their ship is lost, but the damage goes on.
+
+```ini title="mymod_swarm.odf"
+classLabel = "drones_weapon"
+special = 1
+needTarget = 1
+specialEnergyCost = 100
+numDrones = 4
+duration = 12
+damageBase = 6
+"mymod_barge.odf" 2
+workerBeeName = "mymod_wasp"
 ```
 
 ## A freighter that mines ships

@@ -68,11 +68,11 @@ pub(crate) struct State {
     blasts: Vec<Blast>,
     channels: Vec<channel::Channel>,
     pub(crate) federation: federation::Federation,
-    /// This tick's blast hits: the event index of each, its shockwave's crew law and who a kill
-    /// is credited to, for the damage step ([`crate::combat::damage::ImpactRule::Blast`]). Empty
-    /// between ticks.
+    /// This tick's hits of blasts and drones: the event index of each, its own crew law, who a kill
+    /// is credited to and the location if it is not rolled, for the damage step
+    /// ([`crate::combat::damage::ImpactRule::Blast`]). Empty between ticks.
     #[serde(skip)]
-    pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss, Option<EntityId>)>,
+    pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss, Option<EntityId>, Option<sta_content::target_hardpoints::AimLocation>)>,
     /// Roots: the flight of each artillery round in `shots`, in their order, for its ordnance defence
     /// ([`State::artillery`]). A snapshot record of its own; empty in every other game.
     #[serde(skip)]
@@ -620,8 +620,9 @@ impl State {
 
     fn record_effect(&mut self, effect: Effect) {
         // Every chant on a craft runs its own time, one of the same weapon too: the oldest gives the factors, and each
-        // one's end puts out the craft's glow (read from the executables, static).
-        if effect.status == Status::Chant {
+        // one's end puts out the craft's glow (read from the executables, static). So does every flight of drones,
+        // and all of them hurt at once.
+        if matches!(effect.status, Status::Chant | Status::Stock(stock::Status::Drones)) {
             self.effects.push(effect);
         } else if let Some(e) = self.effects.iter_mut().rfind(|e| {
             e.target == effect.target && e.status == effect.status && e.weapon == effect.weapon
@@ -695,8 +696,12 @@ impl State {
             .filter(|e| e.status == Status::Chant && e.until > tick)
             .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Chant { weapon: e.weapon, ends: e.until }, until: Some(e.until) }));
         self.held_rows(db, tick, &mut view.statuses);
+        view.statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Stock(stock::Status::Drones) && e.until > tick)
+            .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Drones { source: e.source, weapon: e.weapon }, until: Some(e.until) }));
         view.statuses.sort_by_key(|s| (s.unit, s.kind));
-        view.statuses.dedup();
+        // Two flights of drones sent in the same tick are two.
+        view.statuses.dedup_by(|a, b| a == b && !matches!(a.kind, a1::StatusKind::Drones { .. }));
         view.active.sort_unstable();
     }
 }

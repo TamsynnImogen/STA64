@@ -1289,7 +1289,7 @@ impl Sim {
             }
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
-                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
+                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit, at)| (index, combat::damage::ImpactRule::Blast(law, credit, at))));
                 impact_rules.sort_by_key(|row| row.0);
             }
             self.reflect_special_hits(&db, from, &impact_rules);
