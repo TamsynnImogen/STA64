@@ -28,12 +28,13 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, Fixed, Removal, SimEvent, TICK_HZ};
 
 use crate::clock::AnimClock;
+use crate::engine::presentation::drawn_units;
 use crate::render::build_visuals::{BuildVisual, pose};
 use crate::render::construction::ConstructionPreview;
 use crate::render::fx::stock_chunks::Shatter;
 use crate::render::overlays::Overlay;
 use crate::render::overlays::bubble::Bubble;
-use crate::render::units::{MarkColour, NeedsModel, TeamColour, cinematic_reveal, drawn_units, to_bevy};
+use crate::render::units::{MarkColour, NeedsModel, TeamColour, cinematic_reveal, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::shared::team_colours::{MapTeamColours, TeamColours};
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
