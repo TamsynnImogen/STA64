@@ -521,8 +521,11 @@ metalRecyclingFraction = 0.5
     officers are not scaled. In the Fleet Operations profiles the same factor,
     not rounded, scales the resource parts of the destroyed-unit cost below
     and the `recycle<Resource>` amounts. A recycle refund by fractions is a
-    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, and what
-    it holds back for queued items, from the handicapped costs too.
+    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, what
+    it holds back for queued items, and what its build plan asks of each resource, from the handicapped costs too.
+  - In the Fleet Operations profiles the resources a promotion pays (`rankupDilithium`, `rankupLatinum`, `rankupMetal`,
+    `rankupBiomatter`) and those the use of a weapon or a replacement costs take the cost handicap and the unit cost
+    option too, without rounding. Crew does not.
 
   An entry the header leaves out takes the engine's own value. The easy and
   hard computer choices in the setup are those levels; every other computer
