@@ -1531,8 +1531,10 @@ fn only_armada_one_offers_instant_action_on_the_multiplayer_screen_and_it_opens_
             // Under the other two big buttons, clear of Previous Menu.
             let (join, instant, back) = (region(MSlot::JoinBtn), region(MSlot::InstantBtn), region(MSlot::Back));
             assert!(instant.y >= join.y + join.h && instant.y + instant.h <= back.y, "{instant:?}");
+            app.world_mut().resource_mut::<MpFields>().name = "Sisko".into();
             click(app.world_mut(), button);
             settle(&mut app);
+            assert_eq!(app.world().resource::<crate::shared::settings::Settings>().player_name, "Sisko", "the typed name is kept");
             assert!(in_screen(&app, Screen::Setup), "{profile:?}: straight to the game set-up, no network step");
         }
     }

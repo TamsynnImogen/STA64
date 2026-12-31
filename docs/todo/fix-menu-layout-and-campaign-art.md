@@ -17,3 +17,4 @@
 - [ ] Stock Armada I Multiplayer screen: only the Instant Action entry was added; the screen's own layout and button pictures are not the original's.
 - [ ] Fleet Operations 3.x Single Player and mission list: the install carries no picture for them, so STA64 clears to the theme's panel colour. Establish from the hook what the original shows there (it carries a plain black picture in that folder). In headless frames the bench scene shows through instead, which the real client does not do.
 - [ ] Fleet Operations 4 (Evolution) Single Player and mission list were not compared with the original in this change.
+- [ ] The idle movies of the stock shell are stopped and started again whenever the screen is rebuilt (each step of a window resize), and the mission list loads the first frame of every campaign's pointer movie though only the chosen one is drawn. Keep a movie across a rebuild; load only the drawn frame.

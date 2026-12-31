@@ -256,7 +256,22 @@ type OverlayParts<'a> = (Entity, &'a A2SingleOverlay, Option<&'a mut ImageNode>,
 /// instead of stretching it over the node: the originals copy shell movies unscaled, so one that
 /// is shorter than its card leaves the rest of the card to the backdrop.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub(crate) struct NativeArtSize(pub Vec2);
+pub(crate) struct NativeArtSize {
+    /// Canvas px per art px.
+    pub scale: Vec2,
+    /// The card the picture belongs to, px: a picture that is larger is fitted into it.
+    pub within: Vec2,
+}
+
+impl NativeArtSize {
+    /// The size a picture of `art` px is drawn at: its own, or the largest of its shape that
+    /// the card holds when it is larger than the card.
+    pub(crate) fn drawn(&self, art: Vec2) -> Vec2 {
+        let own = art * self.scale;
+        let fit = (self.within / own.max(Vec2::splat(f32::EPSILON))).min_element().min(1.0);
+        own * fit
+    }
+}
 
 /// The idle movies that play, by the node that shows them.
 #[derive(Resource, Default)]
@@ -851,8 +866,8 @@ pub(crate) fn sync_a2_single_overlays(
 ) {
     for (entity, A2SingleOverlay(stem), current, native, node) in &mut overlays {
         let Some(handle) = art.extras.get(stem).and_then(Option::as_ref) else { continue };
-        if let (Some(NativeArtSize(scale)), Some(mut node), Some(image)) = (native, node, images.as_deref().and_then(|i| i.get(handle))) {
-            let size = image.size_f32() * *scale;
+        if let (Some(native), Some(mut node), Some(image)) = (native, node, images.as_deref().and_then(|i| i.get(handle))) {
+            let size = native.drawn(image.size_f32());
             let (width, height) = (Val::Px(size.x), Val::Px(size.y));
             if node.width != width || node.height != height {
                 node.width = width;
@@ -1064,8 +1079,9 @@ pub(crate) fn play_a2_main_flare(
     mut state: ResMut<A2MainFlareState>,
     mut strips: Query<(Entity, &mut Visibility, Has<ImageNode>), With<A2MainFlare>>,
     mut read: Local<bevy::ecs::message::MessageCursor<crate::shared::movies::MovieFinished>>,
-    (finished, mut images, mut ids, mut play): (
+    (finished, mut stop, mut images, mut ids, mut play): (
         Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
+        Option<ResMut<Messages<crate::media::StopMovie>>>,
         Option<ResMut<Assets<Image>>>,
         Option<ResMut<crate::media::MovieIds>>,
         Option<ResMut<Messages<crate::media::PlayMovie>>>,
@@ -1077,9 +1093,13 @@ pub(crate) fn play_a2_main_flare(
         state.missing = true;
     }
     let Ok((strip, mut visible, has_image)) = strips.single_mut() else {
-        // Not on the main menu: the next visit starts over.
-        if state.playing.is_some() || state.wait != A2_FLARE_FIRST_SECS {
-            *state = A2MainFlareState { missing: state.missing, ..default() };
+        // The main menu was left: a running play ends with it, and the next visit starts over
+        // (also with another mod's movie).
+        if let (Some(id), Some(stop)) = (state.playing, stop.as_deref_mut()) {
+            stop.write(crate::media::StopMovie(Some(id)));
+        }
+        if state.playing.is_some() || state.missing || state.wait != A2_FLARE_FIRST_SECS {
+            *state = A2MainFlareState::default();
         }
         return;
     };
@@ -1090,11 +1110,10 @@ pub(crate) fn play_a2_main_flare(
             commands.entity(strip).remove::<ImageNode>();
         }
     }
-    if state.playing.is_some() || state.missing || !art.enabled {
-        return;
-    }
+    // The interval runs from start to start, as the original's timer does; a play that is still
+    // running when the next is due is not started over.
     state.wait -= time.delta_secs();
-    if state.wait > 0.0 {
+    if state.wait > 0.0 || state.playing.is_some() || state.missing || !art.enabled {
         return;
     }
     let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut()) else { return };
@@ -1474,6 +1493,7 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .init_resource::<MovieIds>()
             .add_message::<PlayMovie>()
+            .add_message::<crate::media::StopMovie>()
             .add_message::<MovieFinished>()
             .add_systems(Update, play_a2_main_flare);
         let strip = app.world_mut().spawn((A2MainFlare, Visibility::Hidden)).id();
@@ -1489,13 +1509,28 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!((first[0].name.as_str(), first[0].plays), (super::A2_MAIN_FLARE_BIK, 1), "once, not looping");
         assert_eq!(*app.world().get::<Visibility>(strip).unwrap(), Visibility::Inherited);
-        advance(&mut app, 20.0);
-        assert!(plays(&mut app).is_empty(), "never a second play over a running one");
+        advance(&mut app, 5.0);
+        assert!(plays(&mut app).is_empty(), "not before the interval");
         app.world_mut().write_message(MovieFinished { id: first[0].id, name: first[0].name.clone(), outcome: MovieOutcome::Completed });
         advance(&mut app, 0.01);
         assert_eq!(*app.world().get::<Visibility>(strip).unwrap(), Visibility::Hidden, "the picture under it shows again");
         assert!(app.world().get::<ImageNode>(strip).is_none());
-        advance(&mut app, 9.0);
-        assert_eq!(plays(&mut app).len(), 1, "again after the interval");
+        advance(&mut app, 4.0);
+        assert_eq!(plays(&mut app).len(), 1, "again an interval after the first start, not after its end");
+        // Leaving the main menu ends the running play.
+        app.world_mut().entity_mut(strip).despawn();
+        advance(&mut app, 0.01);
+        assert_eq!(app.world_mut().resource_mut::<Messages<crate::media::StopMovie>>().drain().count(), 1);
+    }
+
+    #[test]
+    fn a_card_picture_keeps_its_own_size_unless_it_is_larger_than_the_card() {
+        use bevy::math::Vec2;
+        let card = super::NativeArtSize { scale: Vec2::splat(2.0), within: Vec2::new(640.0, 440.0) };
+        assert_eq!(card.drawn(Vec2::new(320.0, 200.0)), Vec2::new(640.0, 400.0), "shorter than the card: its own size");
+        assert_eq!(card.drawn(Vec2::new(1.0, 1.0)), Vec2::splat(2.0), "a placeholder stays a dot");
+        assert_eq!(card.drawn(Vec2::new(480.0, 330.0)), Vec2::new(640.0, 440.0), "larger: fitted into the card");
+        let wide = card.drawn(Vec2::new(640.0, 220.0));
+        assert_eq!(wide, Vec2::new(640.0, 220.0), "fitted by its longer side, shape kept");
     }
 }

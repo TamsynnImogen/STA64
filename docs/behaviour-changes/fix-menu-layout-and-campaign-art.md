@@ -12,3 +12,4 @@ Evidence grade: read from the executable, static (both games); the pictures' siz
 | Place and size of the mission list window | Sta2Classic | Centred, drawn larger than its picture | The picture's own size at the original's fixed place (left of centre, nearer the top) | The original moves the window to a fixed place and does not scale it |
 | Place of the mission list window | Sta1Classic | Vertically centred | Slightly lower, at the original's fixed place | As above |
 | Main menu flare | Sta2Classic | Never drawn | The flare movie plays once across the logo shortly after the menu opens and again at the original's interval | The original runs it on a timer |
+| Previous Menu of the game set-up | Sta1Classic | Led to the main menu | Leads to the Multiplayer screen, where Instant Action is entered | The set-up returns to the screen it was opened from |

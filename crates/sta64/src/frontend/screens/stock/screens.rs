@@ -274,6 +274,14 @@ fn map_preview(p: &mut Box_, ctx: &Ctx, b: Vec2, placed: bool) {
     });
 }
 
+/// Where Previous Menu of the game set-up leads: the screen Instant Action was entered from.
+pub(crate) fn setup_back(profile: sta_content::Profile) -> Screen {
+    match super::InstantActionEntry::of(profile) {
+        super::InstantActionEntry::MainMenu => Screen::Main,
+        super::InstantActionEntry::MultiplayerScreen => Screen::Multiplayer,
+    }
+}
+
 fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // The cards stand where the stock panels do, in the stock order of the label keys. With the
     // installed campaigns (UI-25) each is the shell's slot: it opens its mission list, or stays off
@@ -317,7 +325,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             },
         ));
     }
-    let card_game = if a1_picture { Some(CardGame::Armada1) } else if a2_picture { Some(CardGame::Armada2) } else { None };
+    let card_game = CardGame::of(ctx.data.content.profile(), ctx.stock_look());
     let opens = |i: usize| crate::frontend::campaign::card(ctx.campaigns, i).is_some_and(|(_, open)| open);
     if let Some(game) = card_game {
         super::campaign_art::spawn(p, game, pic, opens, None, true);
@@ -592,7 +600,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
         ));
     }
-    act_button(p, ctx, b, Slot::SetupBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
+    act_button(p, ctx, b, Slot::SetupBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(setup_back(ctx.data.content.profile())));
     if draft.to_setup(ctx.data).is_some() {
         act_button(p, ctx, b, Slot::Launch, &cap(ctx, "launch", "Launch"), Act::Launch);
     } else {

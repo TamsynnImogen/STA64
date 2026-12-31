@@ -39,6 +39,20 @@ pub(crate) enum CardPicture {
 }
 
 impl CardGame {
+    /// The game whose campaign cards the Single Player screen and the mission list over it
+    /// draw, by the game the content is of; `stock_look`: the stock look is on.
+    pub(crate) fn of(profile: sta_content::Profile, stock_look: bool) -> Option<Self> {
+        use sta_content::Profile;
+        match profile {
+            // Armada I's shell is drawn under every look.
+            Profile::Sta1Classic => Some(CardGame::Armada1),
+            Profile::Sta2Classic => stock_look.then_some(CardGame::Armada2),
+            // Their Single Player pictures carry the cards, or the game has none: a mod of
+            // theirs that chooses the Armada II look keeps its own screen.
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => None,
+        }
+    }
+
     /// The shell canvas the rectangles below are on, px. Executable, static.
     pub(crate) fn canvas(self) -> Vec2 {
         match self {
@@ -65,12 +79,10 @@ impl CardGame {
                 3 => (360.0, 250.0, 280.0, 190.0),
                 _ => (280.0, 130.0, 80.0, 220.0),
             },
-            CardGame::Armada2 => match i {
-                0 => (28.0, 20.0, 320.0, 220.0),
-                1 => (431.0, 20.0, 320.0, 220.0),
-                2 => (28.0, 350.0, 320.0, 220.0),
-                _ => (431.0, 350.0, 320.0, 220.0),
-            },
+            CardGame::Armada2 => {
+                let r = super::layout::A2_CARDS[i.min(3)];
+                (r.x, r.y, r.w, r.h)
+            }
         };
         Rect::new(x, y, x + w, y + h)
     }
@@ -137,14 +149,15 @@ pub(crate) fn spawn(p: &mut Box_<'_>, game: CardGame, pic: Rect, open: impl Fn(u
             CardPicture::Movie(_) if chosen == Some(i) => CardPicture::Still(game.hover(i)),
             other => other,
         };
-        // A picture is drawn at its own size from the card's corner, as the originals copy it.
+        // A picture is drawn at its own size from the card's corner, as the originals copy it; one
+        // that is larger than the card (a mod's) is fitted into the card.
         match picture {
             CardPicture::None => {}
             CardPicture::Still(stem) => {
-                p.spawn((CampaignCardArt(i), A2SingleOverlay(stem), NativeArtSize(scale), Pickable::IGNORE, node(r)));
+                p.spawn((CampaignCardArt(i), A2SingleOverlay(stem), NativeArtSize { scale, within: r.size() }, Pickable::IGNORE, node(r)));
             }
             CardPicture::Movie(path) => {
-                let mut still = p.spawn((CampaignCardArt(i), A2SingleOverlay(path), NativeArtSize(scale), Pickable::IGNORE, node(r)));
+                let mut still = p.spawn((CampaignCardArt(i), A2SingleOverlay(path), NativeArtSize { scale, within: r.size() }, Pickable::IGNORE, node(r)));
                 if alive {
                     still.with_child((
                         ShellIdleBik(path),
@@ -192,6 +205,18 @@ mod tests {
         }
         assert_eq!(g.picture(4, false), CardPicture::None);
         assert!(matches!(g.picture(4, true), CardPicture::Movie(_)));
+    }
+
+    #[test]
+    fn only_the_two_stock_games_draw_cards_and_armada_two_only_under_the_stock_look() {
+        use sta_content::Profile::*;
+        assert_eq!(CardGame::of(Sta1Classic, true), Some(CardGame::Armada1));
+        assert_eq!(CardGame::of(Sta1Classic, false), Some(CardGame::Armada1));
+        assert_eq!(CardGame::of(Sta2Classic, true), Some(CardGame::Armada2));
+        assert_eq!(CardGame::of(Sta2Classic, false), None);
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            assert_eq!(CardGame::of(profile, true), None, "{profile:?}: also when its mod chooses the Armada II look");
+        }
     }
 
     #[test]

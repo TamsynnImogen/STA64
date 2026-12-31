@@ -1652,6 +1652,9 @@ fn instant_action_is_entered_where_each_game_has_it() {
         assert_eq!(super::InstantActionEntry::of(profile), super::InstantActionEntry::MainMenu, "{profile:?}");
     }
     assert_eq!(super::InstantActionEntry::of(Sta1Classic), super::InstantActionEntry::MultiplayerScreen);
+    // Previous Menu of the set-up leads back to where it was entered.
+    assert_eq!(super::screens::setup_back(Sta1Classic), Screen::Multiplayer);
+    assert_eq!(super::screens::setup_back(Sta2Classic), Screen::Main);
 }
 
 #[test]

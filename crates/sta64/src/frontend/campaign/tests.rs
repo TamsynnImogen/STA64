@@ -1211,7 +1211,7 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
         };
         let want_box = if modal { crate::frontend::screens::stock::layout::art_box(b) } else { b };
         // Stock Armada II's list window has its own place and size; the mod family keeps its own.
-        let armada2 = app.world().get_resource::<crate::shared::ui_profile::UiProfile>() == Some(&crate::shared::ui_profile::UiProfile::Armada2);
+        let armada2 = crate::frontend::screens::stock::campaign_art::CardGame::of(app.world().resource::<ScreenData>().content.profile(), modal).is_some();
         let want_reg = match (modal, armada2) {
             (true, true) => layout::a2_modal_region(CSlot::ListConvert).unwrap(),
             (true, false) => layout::fo_modal_region(CSlot::ListConvert).unwrap(),
@@ -1393,7 +1393,25 @@ fn the_stock_armada_ii_mission_list_keeps_every_campaign_card_behind_it_and_stan
     let dir = authored_mount("cards-behind-list", true);
     let mut cs = fixture(true, None);
     cs.campaign = Some("federation".into());
+    let mut other = fixture(true, None);
+    other.campaign = Some("federation".into());
+    let mut app = art_app(&dir, false, other, (1600, 1200));
+    // Another game's content under the Armada II look (a mod's choice) keeps its own list:
+    // no cards, the window where it was.
+    let of = |profile| {
+        let mut d = ScreenData::fake();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        d
+    };
+    app.insert_resource(of(sta_content::Profile::Fo4));
+    go(&mut app, Screen::Missions);
+    assert_eq!(app.world_mut().query::<&CampaignCardArt>().iter(app.world()).count(), 0, "a Fleet Operations game draws no stock cards");
+    let fo = layout::FO_MISSION_PANEL.px(crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0))));
+    let node = app.world_mut().query_filtered::<&Node, With<MissionSelectBackdrop>>().single(app.world()).unwrap().clone();
+    assert_eq!((node.left, node.top), (Val::Px(fo.min.x), Val::Px(fo.min.y)));
+    // Stock Armada II itself.
     let mut app = art_app(&dir, false, cs, (1600, 1200));
+    app.insert_resource(of(sta_content::Profile::Sta2Classic));
     go(&mut app, Screen::Missions);
     let mut cards: Vec<(usize, &'static str)> = app.world_mut().query::<(&CampaignCardArt, &A2SingleOverlay)>().iter(app.world()).map(|(c, o)| (c.0, o.0)).collect();
     cards.sort_unstable();
