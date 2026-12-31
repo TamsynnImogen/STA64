@@ -410,7 +410,7 @@ pub fn a1_special_target_ok(
         return false;
     };
     match (data.kind, target) {
-        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u) || in_range(u.pos, at, w.range),
+        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u, w.range) || in_range(u.pos, at, w.range),
         (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
             view.unit(id).is_some_and(|t| {
                 let relation = if u.owner == t.owner {
@@ -428,7 +428,7 @@ pub fn a1_special_target_ok(
                             && !d.invalid_as_target
                             && target_allowed(w, data.kind, kind == EntityKind::Craft, relation)
                     })
-                    && (super::a2::closes_in(db, u) || super::a2::view_in_reach(db, u, t, w.range))
+                    && (super::a2::closes_in(db, u, w.range) || super::a2::view_in_reach(db, u, t, w.range))
                     && (data.kind != Kind::Gemini
                         || view.a1_specials.copies.binary_search(&id).is_err())
             })

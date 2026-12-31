@@ -149,9 +149,10 @@ pub(crate) fn special_in_reach(db: &ContentDb, caster: &Entity, t: &Entity, rang
     }
 }
 
-/// `special_order_approach`: whether the craft closes in on a special's target out of reach, as far as the view shows it.
-pub(in crate::specials) fn closes_in(db: &ContentDb, u: &UnitView) -> bool {
-    db.features().special_order_approach
+/// `special_order_approach`: whether the craft closes in on a target out of reach of its special of `range`, as far as the
+/// view shows it. A weapon without a range is never held for it ([`Sim::a2_special_hold_valid`]).
+pub(in crate::specials) fn closes_in(db: &ContentDb, u: &UnitView, range: Fixed) -> bool {
+    db.features().special_order_approach && range > Fixed::ZERO
         && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft && def.movement.max_speed > Fixed::ZERO)
         && !u.flags.contains(UnitFlags::ENGINES_OFF)
 }
@@ -191,7 +192,7 @@ pub fn a2_special_target_ok(
     } else {
         target
     };
-    let closes_in = closes_in(db, u);
+    let closes_in = closes_in(db, u, w.range);
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
         (A2Target::Point, Target::Point(at)) => closes_in || a1::in_range(u.pos, at, w.range),
