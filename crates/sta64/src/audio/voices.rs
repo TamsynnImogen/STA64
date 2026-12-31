@@ -50,6 +50,8 @@
 //! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
 //!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family. The head of a build
 //!   queue that waits for its price says the same line for as long as it waits ([`waiting_shortfalls`]).
+//! - A [`SimEvent::BuildDropped`] says the computer's line for an order nobody can carry out ([`INVALID_ACTION`]; read
+//!   from the Fleet Operations 4 and Roots hooks, static).
 //! - A [`SimEvent::Hit`] on a player's unit plays [`VoiceNames::planet_attack`] for a planet,
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`] for a ship, and in the Armada II
 //!   family the last of them for the shooter too ([`attack_alerts`]), as often as their `TriggerInterval` allows.
@@ -104,7 +106,7 @@ const COMPUTER_GREEN_ALERT: &str = "ComputerGreenAlert";
 const CANNOT_REPAIR: &str = "CannotRepair";
 const SHIP_DECOMMISSION: &str = "ShipDecommission";
 const STATION_DECOMMISSION: &str = "StationDecommission";
-// The computer's line for an order nobody can carry out (a lookup name into the install's events table; read from the
+// The computer's line for an order nobody can carry out, and for a queued build the tech tree refuses (a lookup name into the install's events table; read from the
 // executable, static).
 const INVALID_ACTION: &str = "InvalidAction";
 const STATION_RECREWING: &str = "StationRecrewing";
@@ -988,6 +990,7 @@ fn run_voices(
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
             SimEvent::StartRefused { by, shortage } => refusals.push((*by, *shortage)),
+            SimEvent::BuildDropped { builder, .. } => computer_lines.push((*builder, INVALID_ACTION)),
             SimEvent::PauseLanded { owner, weapon, at } => pauses.push((*owner, *weapon, *at)),
             SimEvent::ReplacementSaid { speaker, weapon } => {
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
@@ -2727,6 +2730,7 @@ mod tests {
                 (format!("{{ at: 20, event: {{ BuildStarted: {{ builder: 9, what: {cruiser} }} }} }}"), SHIP_CONSTRUCTION_BEGIN),
                 (format!("{{ at: 20, event: {{ BuildCancelled: {{ builder: 9, what: {cruiser} }} }} }}"), CONSTRUCTION_CANCELLED),
                 ("{ at: 20, event: { StartRefused: { by: 9, shortage: \"Crew\" } } }".to_owned(), INSUFFICIENT_CREW),
+                (format!("{{ at: 20, event: {{ BuildDropped: {{ builder: 9, what: {cruiser} }} }} }}"), INVALID_ACTION),
                 (hit(20, 9, 77, db(profile).key("phaser").unwrap().0), "EnemyEngaged"),
             ] {
                 assert_eq!(said(WORLD, &event, profile, true), [line], "{profile:?}");

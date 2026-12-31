@@ -147,6 +147,70 @@ pub(crate) fn taken(have: Fixed, cost: Fixed) -> Fixed {
     cost.min(have.max(Fixed::ZERO))
 }
 
+// Orders and jobs.
+
+/// When the tech tree is asked about a build a mission script orders. A player's order is always tested as it is
+/// given, and so is the computer planner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptBuildTech {
+    AsOrdered,
+    /// Only where the job would start in a producer's queue ([`crate::tech::head_allowed`]).
+    AsTheJobStarts,
+    Never,
+}
+
+impl ScriptBuildTech {
+    pub fn of(profile: Profile) -> ScriptBuildTech {
+        match profile {
+            Profile::Sta1Classic => ScriptBuildTech::AsOrdered, // ?
+            Profile::Sta2Classic | Profile::Fo3 => ScriptBuildTech::Never, // S
+            Profile::FleetOps4 | Profile::Fo4 => ScriptBuildTech::AsTheJobStarts, // S
+            Profile::Native => ScriptBuildTech::AsOrdered, // ours
+        }
+    }
+}
+
+/// What a producer's paid jobs give back when it is destroyed or boarded. A stop or a transfer has rules of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostJobs {
+    /// Everything that was paid.
+    Refunded,
+    /// Nothing, but every job of a producer that is paid as the job is queued (`queueInstantDeduct`), the running one
+    /// included.
+    RefundedIfPaidOnQueueing,
+    Forfeited,
+}
+
+impl LostJobs {
+    pub fn of_destroyed(profile: Profile) -> LostJobs {
+        match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+                LostJobs::RefundedIfPaidOnQueueing // S
+            }
+            Profile::Native => LostJobs::Refunded, // ours
+        }
+    }
+
+    pub fn of_boarded(profile: Profile) -> LostJobs {
+        match profile {
+            // S; M in Armada II for a producer that is paid as the job starts.
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+                LostJobs::RefundedIfPaidOnQueueing
+            }
+            Profile::Native => LostJobs::Forfeited, // ours
+        }
+    }
+
+    /// Whether a producer of this kind gives its paid jobs back. `paid_on_queueing`: its `Features::pay_on_queue`.
+    pub fn gives_back(self, paid_on_queueing: bool) -> bool {
+        match self {
+            LostJobs::Refunded => true,
+            LostJobs::RefundedIfPaidOnQueueing => paid_on_queueing,
+            LostJobs::Forfeited => false,
+        }
+    }
+}
+
 // A ship leaving the yard that built it.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

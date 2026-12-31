@@ -230,6 +230,10 @@ pub enum SimEvent {
     /// Boarders of `race` (empty when they had none) took `id` for the seat `by`, for the after-match log. Not hashed.
     /// Appended to preserve every existing postcard event tag.
     Boarded { id: EntityId, by: PlayerId, race: String },
+    /// Fleet Operations 4 and Roots hooks: the next job of `builder` was to build `what`, which the tech tree does not
+    /// offer now, and left the queue unpaid. The client's advisor line follows it. Not hashed. Appended to preserve
+    /// event tags.
+    BuildDropped { builder: EntityId, what: ContentKey },
 }
 
 /// How a unit went that nobody destroyed ([`SimEvent::Departed`]).

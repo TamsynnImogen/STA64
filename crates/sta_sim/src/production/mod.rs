@@ -394,6 +394,16 @@ pub(crate) fn says_unpaid_order(profile: sta_content::Profile) -> bool {
     }
 }
 
+/// A player's stop of a rig that builds: what the unfinished station `what` cost its owner comes back in full, as for any
+/// other running build that is cancelled. A rig that is destroyed or captured gives nothing back.
+pub(crate) fn refund_stopped_site(eco: &mut Economy, db: &ContentDb, units: &Entities, owner: PlayerId, what: ContentKey) {
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => refund(eco, db, units, owner, what), // read from the executable, static
+        Profile::Sta1Classic => {} // not read
+        Profile::Native => {} // ours
+    }
+}
+
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
@@ -740,8 +750,8 @@ impl Production {
         ids
     }
 
-    /// Explicit Stop preserves the existing non-refundable active-weld rule.
-    /// The caller removes these unfinished actors through ordinary despawn.
+    /// Take the unfinished stations of the rigs in `ids`, or in `ids` themselves, off the building list, without a
+    /// refund ([`refund_stopped_site`]). The caller removes these unfinished actors through ordinary despawn.
     /// Returns `(site, builder)` per cancelled weld.
     pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<(EntityId, EntityId)> {
         let sites: Vec<_> = self.welds.iter()
@@ -1172,7 +1182,8 @@ impl Production {
                     && !h.started && !h.paid
                     && !crate::tech::head_allowed(db, units, self, tech, yard, h.def)
                 {
-                    self.queues.get_mut(yard).expect("listed").remove(0);
+                    let dropped = self.queues.get_mut(yard).expect("listed").remove(0);
+                    events.push(SimEvent::BuildDropped { builder: yard, what: dropped.def });
                 }
             }
             // SIM-26: a waiting head starts only once its officers fit.

@@ -264,9 +264,12 @@ impl Production {
         children
     }
 
-    /// The pods of `station` go to `to` with it; returns them.
+    /// The pods of `station` go to `to` with it; returns them. One whose class outlives its station
+    /// (`destroyMeWithResearchStation = 0`, read under the Fleet Operations hooks only) stays with its old owner, no
+    /// longer the station's (read from the hooks, static).
     pub(crate) fn transfer_research_pods(
         &mut self,
+        db: Option<&ContentDb>,
         units: &mut Entities,
         station: EntityId,
         to: PlayerId,
@@ -278,12 +281,18 @@ impl Production {
         {
             self.research.remove(station);
         }
-        let pods: Vec<EntityId> = self
+        let stays = |id: EntityId| units.get(id).is_some_and(|pod| {
+            pod.owner != to && db.and_then(|db| db.unit(pod.def)).is_some_and(|def| def.fleet_policy.keep_research)
+        });
+        let (staying, pods): (Vec<EntityId>, Vec<EntityId>) = self
             .research
             .iter()
             .filter(|(_, link)| link.station == station)
             .map(|(id, _)| id)
-            .collect();
+            .partition(|&id| stays(id));
+        for id in staying {
+            self.research.remove(id);
+        }
         for &id in &pods {
             if let Some(pod) = units.get_mut(id) {
                 pod.owner = to;

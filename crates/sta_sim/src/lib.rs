@@ -796,8 +796,11 @@ impl Sim {
                         running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                     }
                     for (site, builder) in self.production.cancel_welds(&eligible) {
-                        if let Some(what) = self.units.get(site).map(|u| u.def) {
+                        if let Some((owner, what)) = self.units.get(site).map(|u| (u.owner, u.def)) {
                             running.push((builder, what));
+                            if let Some(db) = &self.content {
+                                production::refund_stopped_site(&mut self.economy, db, &self.units, owner, what);
+                            }
                         }
                         self.despawn_removed(site);
                     }

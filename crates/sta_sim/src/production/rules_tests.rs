@@ -24,6 +24,19 @@ fn each_game_gets_its_build_crew() {
 }
 
 #[test]
+fn each_game_gets_its_rules_for_script_builds_and_lost_jobs() {
+    let tech = |when| games(|p| ScriptBuildTech::of(p) == when);
+    assert_eq!(tech(ScriptBuildTech::Never), [Fo3, Sta2Classic]);
+    assert_eq!(tech(ScriptBuildTech::AsTheJobStarts), [Fo4, FleetOps4]);
+    assert_eq!(tech(ScriptBuildTech::AsOrdered), [Native, Sta1Classic]);
+    let gives_back = |rule: fn(Profile) -> LostJobs, paid_on_queueing| games(|p| rule(p).gives_back(paid_on_queueing));
+    assert_eq!(gives_back(LostJobs::of_destroyed, false), [Native]);
+    assert_eq!(gives_back(LostJobs::of_destroyed, true), Profile::ALL);
+    assert_eq!(gives_back(LostJobs::of_boarded, false), []);
+    assert_eq!(gives_back(LostJobs::of_boarded, true), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+}
+
+#[test]
 fn each_game_gets_its_launch() {
     let launch = |test: fn(&LaunchRules) -> bool| games(|p| test(LaunchRules::of(p)));
     assert_eq!(launch(|r| r.way_out == WayOut::OnYardLevel), [Native]);
