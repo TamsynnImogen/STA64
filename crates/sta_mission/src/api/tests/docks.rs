@@ -25,6 +25,7 @@ fn scene() -> Scene {
     let mut mine = unit("d_mine", "mining", 50);
     mine.free_unit = Some("d_hauler".into());
     mine.freight_transfer = Some([5, 0, 7, 0].map(Fixed::from_int));
+    mine.personnel_transfer = [Fixed::from_int(3), Fixed::from_int(2)];
     mine.dock = Some(LaunchPoint {
         offset: (Fixed::ZERO, Fixed::from_int(10)),
         height: Fixed::ZERO,
@@ -32,12 +33,17 @@ fn scene() -> Scene {
         clear: Fixed::ZERO,
         node: Some("dock".into()),
     });
+    // Its dock node looks up: a rise of 0.6 leaves 0.8 of the axis level.
+    let mut market = unit("d_market", "trading_station", 50);
+    market.dock = Some(LaunchPoint { offset: (Fixed::ZERO, Fixed::from_int(-10)), ..mine.dock.clone().unwrap() });
+    market.dock_rise = Fixed::from_f64(0.6);
     let db = Arc::new(
         ContentDb::builder()
             .profile(Profile::Fo4)
             .unit(mine)
-            .unit(unit("d_market", "trading_station", 50))
+            .unit(market)
             .unit(unit("d_yard", "shipyard", 100))
+            .unit(unit("d_base", "starbase", 100))
             .unit(unit("d_rship", "repairship", 10))
             .unit(unit("d_hauler", "freighter", 5))
             .unit(unit("d_boat", "craft", 10))
@@ -51,6 +57,8 @@ fn scene() -> Scene {
         let at = Vec3::from_f32([db.key(odf).unwrap().0 as f32 * 500.0, 0.0, 0.0]);
         sim.spawn_def(db.key(odf).unwrap(), PlayerId(0), at, (Fixed::ONE, Fixed::ZERO)).unwrap()
     });
+    // A starbase has no repair berth unless its class says so.
+    sim.spawn_def(db.key("d_base").unwrap(), PlayerId(0), Vec3::from_f32([9000.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
     let [mine, market, yard, rship, hauler, boat] = ids;
     let mut view = (*sim.view()).clone();
     view.producer_rows = vec![
@@ -79,12 +87,12 @@ fn counted(rt: &MissionRuntime, name: &str) -> bool {
 fn a_mining_station_reads_its_berth_and_its_class_rates() {
     let s = scene();
     let [.., hauler, _] = s.ids;
-    let read: (u32, bool, bool, f64, f64, f64, f64) = s.rt.eval(
+    let read: (u32, bool, bool, f64, f64, f64, f64, f64) = s.rt.eval(
         "local m, k = U('d_mine'), U('d_market')
          local r = m.transferRates
-         return m.dockedShip.id, m.isShipDocked, k.isShipDocked, r.dilithium, r.metal, r.collectiveConnections, r.crew",
+         return m.dockedShip.id, m.isShipDocked, k.isShipDocked, r.dilithium, r.metal, r.collectiveConnections, r.crew, r.officers",
     ).unwrap();
-    assert_eq!(read, (hauler.0, true, true, 5.0, 7.0, 7.0, 0.0));
+    assert_eq!(read, (hauler.0, true, true, 5.0, 7.0, 7.0, 3.0, 2.0));
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
     s.rt.eval::<()>("local _ = U('d_yard').dockedShip").unwrap();
     assert!(counted(&s.rt, "dockedShip"), "a shipyard has no transfer berth in the loader");
@@ -103,6 +111,28 @@ fn a_mining_queue_lists_the_line_and_its_vectors_in_the_station_frame() {
     // The berth 10 ahead, moved back 25 at a time until it clears the radius of 50; the line is
     // the diameters 10 and 20 long.
     assert_eq!(read, (2, hauler.0, boat.0, 1.0, -65.0, -95.0));
+}
+
+/// The line follows the dock node's own axis, up or down included.
+#[test]
+fn a_berth_queues_vectors_follow_the_dock_node_in_three_dimensions() {
+    let s = scene();
+    let read: (f64, f64, f64, f64, f64, f64) = s.rt.eval(
+        "local q = U('d_market').miningQueue
+         return q.direction.y, q.direction.z, q.offset.y, q.offset.z, q.endOffset.y, q.endOffset.z",
+    ).unwrap();
+    // 10 behind the origin, moved back 25 twice to clear the radius of 50; one craft 20 across.
+    let want = [0.6, 0.8, -30.0, -50.0, -42.0, -66.0];
+    let read = [read.0, read.1, read.2, read.3, read.4, read.5];
+    assert!(read.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{read:?}");
+}
+
+#[test]
+fn a_station_without_a_repair_berth_has_no_repair_queue() {
+    let s = scene();
+    let read: (bool, bool) = s.rt.eval("return U('d_yard').repairQueue ~= nil, U('d_base').repairQueue == nil").unwrap();
+    assert_eq!(read, (true, true));
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 
 #[test]
