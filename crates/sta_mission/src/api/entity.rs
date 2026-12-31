@@ -652,9 +652,8 @@ impl UserData for Entity {
             };
             let name = name.to_str()?.to_owned();
             let mut c = e.ctx.borrow_mut();
-            let hook = c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook());
             let weapon = c.content.as_ref().and_then(|db| db.key(odf_stem(&name)).filter(|&k| db.weapon(k).is_some()));
-            match weapon.filter(|_| hook) {
+            match weapon.filter(|_| c.has_loader_hook()) {
                 Some(weapon) => {
                     spawn::queue_action(&mut c, e.key.clone(), EntityAction::AddWeapon(weapon));
                 }

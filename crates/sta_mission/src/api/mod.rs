@@ -659,6 +659,11 @@ impl Ctx {
         self.view.unit(id)
     }
 
+    /// Whether the game runs the Fleet Operations hook, whose loader has calls and rules of its own.
+    pub(crate) fn has_loader_hook(&self) -> bool {
+        self.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
+    }
+
     /// Whether the map's nebula `index` is still there for a script: not removed in the view and no
     /// removal of it queued this tick (#1485).
     pub fn region_present(&self, index: u32) -> bool {

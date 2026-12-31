@@ -114,7 +114,7 @@ impl Grid {
 /// Scans the view's sight when a second has gone by since the last scan. Only for the profiles whose
 /// loader has the call.
 pub(crate) fn note_view(c: &mut Ctx) {
-    if !c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook()) {
+    if !c.has_loader_hook() {
         return;
     }
     let tick = c.view.tick;

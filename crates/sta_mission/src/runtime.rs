@@ -766,7 +766,7 @@ impl MissionRuntime {
     /// The background and star calls of the script that still count, in call order: a client that begins a
     /// loaded match presents them again.
     pub fn starfield(&self) -> Vec<sta_sim::present::Presentation> {
-        self.ctx.borrow().starfield.clone()
+        self.inner.ctx.borrow().starfield.clone()
     }
 
     /// The spin weights the script set on nebulae, by the nebula's handle id (a script-made unit or a map

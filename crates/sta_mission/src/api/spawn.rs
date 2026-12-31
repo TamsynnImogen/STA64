@@ -164,7 +164,7 @@ pub(super) fn queue_replacement(c: &mut Ctx, odf: ContentKey, old: EntityId) -> 
 
 /// Whether `ReplaceObject` is the Fleet Operations hook's ([`queue_replacement`]).
 pub(super) fn hook_replaces(c: &Ctx) -> bool {
-    c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
+    c.has_loader_hook()
 }
 
 fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed), replace: Option<EntityId>) -> Result<EntityRef, &'static str> {
