@@ -231,6 +231,26 @@ fn a_weapons_shot_follows_its_ordnance_and_its_keys() {
     assert!(pose(&w).forward().as_vec3().dot((middle - eye).normalize()) > 0.999, "{eye:?}");
 }
 
+/// A torpedo from a shooter the viewer never saw: the side the camera stands on tells nothing of where it came from.
+#[test]
+fn a_torpedo_from_out_of_sight_does_not_set_the_line_of_action() {
+    let line = |shooter_seen: bool| {
+        let db = ContentBuilder::default().profile(Profile::Sta2Classic).weapon(WeaponDef::new("w_torpedo", "photontorpedo", WeaponKind::Beam)).build().unwrap();
+        let torpedo = db.key("w_torpedo").unwrap();
+        let mut w = in_match();
+        w.insert_resource(ContentRes(Arc::new(db)));
+        if shooter_seen {
+            see(&mut w, A, seen(0.0, 0.0, 0, true));
+        }
+        see(&mut w, B, seen(400.0, 0.0, 1, true));
+        made(&mut w, vec![fire(torpedo, Target::Entity(B))]);
+        later(&mut w, 0);
+        w.resource::<A2State>().shown.as_ref().unwrap().line
+    };
+    assert_eq!(line(true), Vec3::NEG_X, "from the shooter in sight to the target");
+    assert_eq!(line(false), director::DEFAULT_LINE);
+}
+
 #[test]
 fn a_construction_ship_gives_a_shot_as_it_starts_finishes_and_cancels() {
     let site = EntityId(9);

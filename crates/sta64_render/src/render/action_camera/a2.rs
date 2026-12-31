@@ -10,6 +10,8 @@
 //!
 //! - **What qualifies.** Whatever the viewer's team currently sees, whoever owns it (not only the local player's units),
 //!   excluding classes with `hidden` (the viewer is the local player, INTERIM: a spectating or allied view is not read).
+//!   The camera's place and aim come only from where the viewer saw a unit; a shot's other party out of sight gives
+//!   the shot its length, nothing else.
 //! - **What makes a shot.** From the sim's events ([`shots`]): a weapon firing, a craft that starts to die, its
 //!   explosion, a construction ship that starts, finishes or cancels, a ship finished at a yard, a wormhole that opens or
 //!   closes (a craft sent into a closed gate opens it). From the view: a producer's build as it goes on, and ships that
@@ -291,7 +293,9 @@ fn fired(state: &mut A2State, view: &WorldView, db: Option<&ContentDb>, drawn: &
     // The original's camera flies with a missile toward its target.
     if let Some(t) = entity.filter(|t| ordnance == Ordnance::Missile && state.sees(*t)) {
         let at = state.seen[&t].pos;
-        let line = director::line_of_action(from, at);
+        // The line of action only from where the viewer saw the shooter: its true place would tell where a shot from
+        // out of sight came from.
+        let line = state.seen.get(&shooter).and_then(|s| director::line_of_action(s.pos, at));
         return state.director.add(Shot { effect: true, ..Shot::new(kind, now, vec![t], at) }, line);
     }
     state.add(now, kind, [shooter].into_iter().chain(entity).collect());
