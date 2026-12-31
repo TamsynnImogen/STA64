@@ -7,7 +7,7 @@
 - [ ] `BridgeScene::from_call` still runs twice per call (`ui/presentation.rs`); tidy when touching the file.
 - [ ] Transport crew onto planets, and assault ships capturing faster; mission scripts cannot give a transport order.
 - [ ] Add an Armada I save test in mid-transfer. Bench: what an Armada I capture does to build queue, officers and unit counts.
-- [ ] #1551, Armada II family: a transport order goes to every selected ship and each tests range, shields and crew itself, as in STA64. A ship that is already transporting stops and starts anew (read from the executable, static): check that STA64's does.
+- [x] #1551, Armada II family: a transport order goes to every selected ship and each tests range, shields and crew itself, as in STA64. A ship that is already transporting stops and starts anew (read from the executable, static): check that STA64's does. (done: it did, but sent a party at once with every order; the wait for the next party now goes on, as in the original: `a_transport_ordered_again_keeps_the_wait_for_its_next_party`)
 - [x] Tooltips (#819): the first frame of a tooltip uses the previous frame's box size, so changed text may sit for the old size for one frame. (accepted: Tooltip one-frame size lag nit)
 - [?] Script sounds, on a run of the original: two messages one tick apart, an event voice during a script message, ambient music across a cutscene, the `MuteSounds` level on movies.
 - [ ] a2_kling01 (#820): a shot aimed at a dead handle is dropped and its `CineractiveStart` wait returns at once, so late steps can start together; a staged ship dies before its shot: why the object is already gone is a sim divergence.
