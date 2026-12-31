@@ -710,8 +710,8 @@ pub(super) fn update_shots(
                 // The converter and shield inversion end on the target's shield shape every tick, whatever its shields'
                 // level and `ignoreShield` (read from the executable, static, Roots too); their start stays on the
                 // firing hardpoint.
-                if s.shield_beam.is_some() {
-                    beam_end(start, &Body { shields_up: true, ..body }, false)
+                if s.shield_beam.is_some() && !body.planet {
+                    shield_beam_end(start, &body)
                 } else {
                     beam_end(start, &body, s.ignore_shield)
                 }

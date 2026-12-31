@@ -9,7 +9,7 @@
 //!   whatever `shieldDuration` says, turn with the beam every tick, and take the colour of their craft's shield
 //!   fraction as it is.
 //! - The effect at the target faces where the beam meets its shield shape; the owner's faces where the line back from
-//!   that point to the firing hardpoint enters the owner's own shield shape.
+//!   the target's centre to the firing hardpoint enters the owner's own shield shape.
 //!
 //! INTERIM: a beam that stops crossing a shield shape turns its effect to a fixed direction in the engine; here it
 //! keeps its last one.
@@ -90,14 +90,20 @@ pub fn shield_entry(from: Vec3, to: Vec3, body: &Body) -> Option<Vec3> {
     (0.0..=a.distance(b)).contains(&t).then(|| centre + rot * ((a + dir * t) * axes))
 }
 
+/// Where a shield beam from `start` ends on `body`: where the line to its centre enters its shield shape, the centre
+/// itself when it does not, as from a hardpoint inside the shape (read from the executable, static).
+pub fn shield_beam_end(start: Vec3, body: &Body) -> Vec3 {
+    shield_entry(start, body.centre, body).unwrap_or(body.centre)
+}
+
 impl StockShot {
     /// The pole, in the unit-sphere space of `body`'s shields, of the standing effect at the beam's `end`; `body` is the
     /// craft there. `None` while the beam does not cross the shield shape.
     pub(in crate::render::fx) fn standing_dir(&self, end: BeamEnd, body: &Body) -> Option<Vec3> {
         let (centre, rot, axes) = body.shield_frame();
         let at = match end {
-            BeamEnd::Target => shield_entry(self.origin, centre, body),
-            BeamEnd::Owner => shield_entry(self.last_end, self.origin, body),
+            BeamEnd::Target => shield_entry(self.origin, body.centre, body),
+            BeamEnd::Owner => shield_entry(self.last_body.as_ref()?.centre, self.origin, body),
         }?;
         Some(stock_shield_hits::dir_toward(rot, axes, at - centre))
     }

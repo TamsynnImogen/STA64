@@ -2870,7 +2870,21 @@ fn roots_ordnance_keys_change_the_standing_effects() {
     assert!(end(converter_db(), false).distance(on_shape) < 1e-3, "nor do shields that are down");
 }
 
-/// The target's effect faces the firing hardpoint; the owner's the point the beam ends on, where the line back enters
+/// Read from the executable, static: fired from inside the target's shield shape, both shield beams run on to the
+/// target's centre.
+#[test]
+fn a_shield_beam_from_inside_the_shield_shape_ends_at_the_targets_centre() {
+    for class in ["esconverter", "shieldinv"] {
+        let db = shield_beam_db(sta_content::Profile::Fo4, class, |_| ());
+        let setup = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields: true, target_z: 5, ..Setup::new(ShotCfg::default()) };
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        (0..12).for_each(|_| app.update());
+        let end = shots(&mut app)[0].last_end;
+        assert!(end.distance(Vec3::new(0.0, 0.0, -5.0)) < 1e-2, "{class}: {end}");
+    }
+}
+
+/// The target's effect faces the firing hardpoint; the owner's the target's centre, where the line back enters
 /// the owner's shield shape.
 #[test]
 fn the_standing_effects_face_each_other_along_the_beam() {
@@ -2878,13 +2892,24 @@ fn the_standing_effects_face_each_other_along_the_beam() {
     let (owner, target) = (at(Vec3::ZERO), at(Vec3::new(0.0, 0.0, -100.0)));
     let mut beam = authored_shot(ShotPath::Ribbon, Geom::None, 1.0, "beamspr");
     beam.origin = Vec3::ZERO;
-    beam.last_end = shield_entry(beam.origin, target.centre, &target).unwrap();
-    let world = |end, body: &Body| {
+    beam.last_body = Some(target.clone());
+    let world = |beam: &StockShot, end, body: &Body| {
         let (_, rot, axes) = body.shield_frame();
         (rot * (beam.standing_dir(end, body).unwrap() * axes)).normalize()
     };
-    assert!((world(BeamEnd::Target, &target) - Vec3::Z).length() < 1e-4);
-    assert!((world(BeamEnd::Owner, &owner) - Vec3::NEG_Z).length() < 1e-4);
+    assert!((world(&beam, BeamEnd::Target, &target) - Vec3::Z).length() < 1e-4);
+    assert!((world(&beam, BeamEnd::Owner, &owner) - Vec3::NEG_Z).length() < 1e-4);
+    // Two shapes that overlap: the beam's end lies inside the owner's shape, the target's centre does not, and the
+    // owner still has its effect.
+    let (owner_reach, target_reach) = (
+        shield_entry(Vec3::new(0.0, 0.0, -100.0), Vec3::ZERO, &owner).unwrap().length(),
+        shield_entry(Vec3::ZERO, target.centre, &target).unwrap().distance(target.centre),
+    );
+    let near = at(Vec3::new(0.0, 0.0, -(owner_reach + 0.5 * target_reach)));
+    beam.last_body = Some(near.clone());
+    beam.last_end = shield_beam_end(Vec3::new(0.0, 0.0, -0.1 * owner_reach), &near);
+    assert!(beam.last_end.length() < owner_reach, "the end is inside the owner's shape");
+    assert!(beam.standing_dir(BeamEnd::Owner, &owner).is_some());
     // From inside the shape, or past it, there is no crossing.
     assert_eq!(shield_entry(target.centre, Vec3::ZERO, &target), None);
     assert_eq!(shield_entry(Vec3::new(500.0, 0.0, 0.0), Vec3::new(500.0, 0.0, -200.0), &target), None);
