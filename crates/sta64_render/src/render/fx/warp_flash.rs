@@ -1,4 +1,4 @@
-//! Armada II's additive warp sprite and cruise hull stretch. The entry flash's timing and projection follow the
+//! The Armada II family's additive warp sprite and cruise hull stretch. The entry flash's timing and projection follow the
 //! original's rule (read from the executable, static): a point ahead of the craft on its velocity line, at the ramp's
 //! length times the warp speed, drawn smaller the nearer the craft comes and removed once it has passed.
 //!
@@ -7,8 +7,10 @@
 //! looks); **no exit pulse** (the original draws no flash on leaving, nor a trail or glow); the hull's stretch follows
 //! the stored ramp the view's warp row carries: from 1 to the stretch factor over the entry ramp, held while at warp,
 //! and back to 1 over the exit ramp, in ticks of the sim clock, not the craft's speed (under `warp_shape` the speed holds
-//! and snaps, so it no longer says where the stretch is). INTERIM: the original sweeps a deformation plane through the
-//! mesh, so the shape between the ends differs from a uniform stretch; both ends are the original's. INTERIM: on a
+//! and snaps, so it no longer says where the stretch is). INTERIM: the original sweeps a plane across the direction of
+//! flight from the front of the craft's bounding sphere to its back; the mesh ahead of the plane is stretched forward,
+//! the mesh behind it moves back, and the exit mirrors this (read from the executable, static). The hull's whole length
+//! is the uniform stretch's at every moment; only how the parts lie along it during the two ramps differs. INTERIM: on a
 //! capped exit the original's factor is lower (inferred, not seen); the sim's factor for the craft's own speeds is used. Without the switch the row's ramp is a hint
 //! derived from the old smooth ramp and is used the same way. Not built: the selection bubble and the shield caps
 //! stretching with the hull, and the sounds at entry and exit (established, not yet drawn or played). The Remaster look
@@ -106,11 +108,17 @@ fn row_stretch(row: &WarpRow) -> f32 {
     row.stretch.to_f32().max(1.0)
 }
 
-/// Whether the craft of a content profile carry the hull's stretch: the stock Armada II profile's (the mod family: not
-/// read for this profile, and its hull is not stretched, so neither are its bubble and cap). The one gate of the hull,
-/// the selection bubble and the shield cap.
+/// Whether the craft of a content profile carry the hull's stretch. The one gate of the hull, the selection bubble and
+/// the shield cap.
 pub(crate) fn carries_hull_stretch(profile: sta_content::Profile) -> bool {
-    profile == sta_content::Profile::Sta2Classic
+    use sta_content::Profile;
+    match profile {
+        // One warp effect in the whole family, which no hook changes (read from the executables, static). The length of
+        // the ramp in Fleet Operations 3.x was not compared.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I has no warp effect (its executable has none of the names; static). Ours for Native: none.
+        Profile::Sta1Classic | Profile::Native => false,
+    }
 }
 
 /// What the hull's stretch needs, in one parameter: the one source of a craft's stretch now, for the hull, the
