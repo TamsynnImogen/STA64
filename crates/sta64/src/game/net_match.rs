@@ -22,9 +22,21 @@
 //!   drop), resync events (a seat that keeps abusing the host's patience is kicked), the
 //!   desync report (written once when the match halts), stalls and endings. What the
 //!   player sees is in [`super::net_overlay`].
-//! - **Not built**: a seat that is connected but frozen is waited for without end (NET.md
-//!   section 8's vote: wait, eliminate, AI takeover), and a deliberate quit is held for the
-//!   same grace as a lost connection (no `Leave` is sent or read).
+//! - **A seat that is waited for** (#2590): once the match has waited [`NetOptions::drop_after`]
+//!   for a seat, the host may stop waiting ([`NetGame::drop_waited_for`], the button of the
+//!   waiting box). A seat that is still connected (a frozen game) is first closed by the relay,
+//!   so its departure marker fixes its last record as for any drop (NET.md section 8, "Drop,
+//!   without a race"); a seat whose connection is already gone loses the rest of its rejoin
+//!   grace. There is no vote (decided 2026-12-24): only the host decides, the others see the
+//!   box without the button. A frozen host cannot be dropped: the host leaving ends the match,
+//!   so the others can only leave.
+//! - **A desync nobody repairs** ends the match with the reason after
+//!   `ResyncLimits::repair_wait`: on a peer that waits for the authority's word
+//!   (`ResyncEvent::RepairOverdue`), and on a host that is the authority when no repair is
+//!   under way ([`NetShared::end_unrepaired`]), which ends it for the others as any host
+//!   leaving does.
+//! - **Not built**: a deliberate quit is held for the same grace as a lost connection (no
+//!   `Leave` is sent or read).
 //! - **What a drop does to the dropped player's units is an open design question**
 //!   (docs/NET.md section 8, open question 9): this layer keeps NET-02's behaviour. The seat
 //!   is closed in the router (`Action::Drop`, recorded as `DropChoice::Eliminate`, the only
@@ -80,11 +92,15 @@ pub struct NetOptions {
     /// Host: how long a seat whose connection ended is kept for a rejoin before it is
     /// dropped. **A named default**: the design leaves the wait open.
     pub drop_grace: Duration,
+    /// Host: the waiting box offers to drop a seat once the match has waited for it this long.
+    /// **A named default** of STA64's own: in the originals the wait is the transport's and
+    /// depends on the session's connection setting (not measured).
+    pub drop_after: Duration,
 }
 
 impl Default for NetOptions {
     fn default() -> NetOptions {
-        NetOptions { limits: None, report_dir: None, stall_after: Duration::from_secs(3), drop_grace: Duration::from_secs(30) }
+        NetOptions { limits: None, report_dir: None, stall_after: Duration::from_secs(3), drop_grace: Duration::from_secs(30), drop_after: Duration::from_secs(10) }
     }
 }
 
@@ -112,6 +128,10 @@ pub enum Ending {
     HostProtocol(String),
     /// This player left on purpose.
     Left,
+    /// The match went out of step and was not repaired in the time the host has for it
+    /// (`ResyncLimits::repair_wait`): nothing more would happen, so it is over. With the
+    /// desync report, if one was written.
+    NotRepaired(Option<PathBuf>),
 }
 
 impl Ending {
@@ -123,6 +143,8 @@ impl Ending {
             Ending::ConnectionLost(why) => format!("The connection to the relay was lost: {why}."),
             Ending::HostProtocol(why) => format!("The host sent something the game cannot accept ({why}); the game is over."),
             Ending::Left => "You left the game.".into(),
+            Ending::NotRepaired(Some(report)) => format!("The game went out of step and was not repaired in time, so the game is over. The report is {}.", report.display()),
+            Ending::NotRepaired(None) => "The game went out of step and was not repaired in time, so the game is over.".into(),
         }
     }
 }
@@ -152,6 +174,22 @@ pub struct DesyncInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropped {
     pub last_turn: u32,
+}
+
+/// A seat the match has been waiting for, as the waiting box shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitedFor {
+    pub seat: PlayerId,
+    /// The host's game may stop waiting for it now ([`NetGame::drop_waited_for`]). Never set on
+    /// another peer, and never for the host's own seat.
+    pub may_drop: bool,
+}
+
+/// The waiting box: how long the next turn has been waited for, and for whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub waited: Duration,
+    pub seats: Vec<WaitedFor>,
 }
 
 /// The chat's destinations as the lockstep peer knows them.
@@ -234,6 +272,8 @@ pub struct NetShared {
     pub desync: Option<DesyncInfo>,
     /// When this peer was first seen stopped while it ran on to the differing tick.
     running_on_since: Option<Instant>,
+    /// Host: since when a desync has held the match with no repair under way.
+    unrepaired_since: Option<Instant>,
     pub ending: Option<Ending>,
     /// Every line said to the player, oldest first (the overlay shows the newest).
     pub said: VecDeque<String>,
@@ -268,6 +308,57 @@ impl NetShared {
 
     pub fn opts_drop_grace(&self) -> Duration {
         self.opts.drop_grace
+    }
+
+    pub fn opts_drop_after(&self) -> Duration {
+        self.opts.drop_after
+    }
+
+    /// The waiting box at `now`: `None` while the match runs, has ended or is stopped by a
+    /// desync, and while the wait is shorter than [`NetOptions::stall_after`].
+    pub fn waiting(&self, now: Instant) -> Option<Waiting> {
+        let (since, seats) = self.stall.as_ref()?;
+        let waited = now.saturating_duration_since(*since);
+        if self.ending.is_some() || self.desync.is_some() || waited < self.opts.stall_after {
+            return None;
+        }
+        let seats = seats.iter().map(|&seat| WaitedFor { seat, may_drop: self.may_drop(seat, now) }).collect();
+        Some(Waiting { waited, seats })
+    }
+
+    /// Whether this is the host and it may stop waiting for `seat` at `now`: the next turn has
+    /// waited for the seat for [`NetOptions::drop_after`], and the seat is neither the host's
+    /// own, dropped, on its way out, nor rejoining. Never while a desync holds the match: the
+    /// drop would not be scheduled ([`NetShared::drop_departed`]).
+    pub fn may_drop(&self, seat: PlayerId, now: Instant) -> bool {
+        self.is_host()
+            && seat != self.me
+            && self.ending.is_none()
+            && !self.peer.router().halted()
+            && !self.dropped.contains_key(&seat)
+            && !self.drop_now.contains(&seat)
+            && !self.rejoining.contains(&seat)
+            && !self.peer.rejoin_in_progress(seat)
+            && self.stall.as_ref().is_some_and(|(since, waiting)| waiting.contains(&seat) && now.saturating_duration_since(*since) >= self.opts.drop_after)
+    }
+
+    /// Host: stops waiting for `seat` ([`NetShared::may_drop`]). A seat whose connection is
+    /// still open is closed by the relay first, and dropped when its departure marker is read;
+    /// one that is already gone is dropped by the next [`NetShared::drop_departed`]. Whether
+    /// anything was done.
+    fn drop_waited_for(&mut self, seat: PlayerId, now: Instant) -> bool {
+        if !self.may_drop(seat, now) {
+            return false;
+        }
+        let why = "the host stopped waiting for them";
+        if self.departed.contains_key(&seat) {
+            self.drop_now.insert(seat);
+            let name = self.name(seat);
+            self.say_of(seat, Severity::Bad, format!("{name} was removed from the game: {why}."));
+        } else {
+            self.kick(seat, why);
+        }
+        self.drop_now.contains(&seat)
     }
 
     fn say(&mut self, sev: Severity, text: String) {
@@ -337,9 +428,22 @@ impl NetGame {
         }
     }
 
+    /// Host: stops waiting for `seat`, once the match has waited [`NetOptions::drop_after`] for it
+    /// (the waiting box's button). Whether anything was done: nothing on another peer, for the
+    /// host's own seat, before the wait is over or while the seat rejoins.
+    pub fn drop_waited_for(&self, seat: PlayerId) -> bool {
+        self.lock().drop_waited_for(seat, Instant::now())
+    }
+
     /// Reaches the peer itself (tests inject faults and read digests through it).
     pub fn with_peer<R>(&self, f: impl FnOnce(&mut Peer) -> R) -> R {
         f(&mut self.lock().peer)
+    }
+
+    /// Tests: hands the duties a resync event as the peer would.
+    #[cfg(test)]
+    pub(super) fn on_resync_event(&self, e: ResyncEvent) {
+        self.lock().on_resync_event(e);
     }
 
     /// The connection's handle (tests cut or kick through it).
@@ -538,6 +642,7 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         stall: None,
         desync: None,
         running_on_since: None,
+        unrepaired_since: None,
         ending: None,
         said: VecDeque::new(),
         fresh: Vec::new(),
@@ -777,6 +882,10 @@ impl NetShared {
                 if let Some(d) = self.desync.as_mut() {
                     d.stage = DesyncStage::Stopped("the host did not repair the game in time".into());
                 }
+                // Nothing more would happen here: the match ends with the reason instead of
+                // standing still until the player leaves.
+                let report = self.desync.as_ref().and_then(|d| d.report.clone());
+                self.end(Ending::NotRepaired(report));
             }
             _ => {}
         }
@@ -809,6 +918,24 @@ impl NetShared {
         };
         self.say(Severity::Bad, line);
         self.desync = Some(DesyncInfo { tick, report, error, stage: DesyncStage::Repairing });
+    }
+
+    /// Host: a match that a desync holds and that nobody is repairing ends after
+    /// `ResyncLimits::repair_wait`, as it does on a peer that waits for the host
+    /// (`ResyncEvent::RepairOverdue`). No seat asked for the host's state, or the host will not
+    /// send it again: nothing else would end the stop.
+    fn end_unrepaired(&mut self, now: Instant) {
+        // With a referee as the authority the host waits like any peer (`RepairOverdue`).
+        let held = self.is_host() && self.peer.router().host_is_authority() && self.ending.is_none() && self.desync.is_some() && self.peer.router().halted() && !self.peer.repair_in_progress();
+        if !held {
+            self.unrepaired_since = None;
+            return;
+        }
+        let wait = self.opts.limits.as_ref().map_or_else(|| ResyncLimits::default().repair_wait, |l| l.repair_wait);
+        if now.saturating_duration_since(*self.unrepaired_since.get_or_insert(now)) > wait {
+            let report = self.desync.as_ref().and_then(|d| d.report.clone());
+            self.end(Ending::NotRepaired(report));
+        }
     }
 
     /// Host: a seat whose connection ended is dropped once its rejoin grace has passed (never
@@ -892,6 +1019,7 @@ impl NetShared {
         {
             d.stage = DesyncStage::Repaired;
         }
+        self.end_unrepaired(now);
         self.drop_departed(now);
     }
 }

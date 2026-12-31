@@ -391,6 +391,15 @@ joiner                         host
   *Decided 2026-12-24 (#2563, open question 5):* no
   vote when a player leaves for good; the computer player takes over. The vote
   above is not built.
+  *As built (#2590):* every peer's waiting box names the seats and the time
+  waited. Once the wait has lasted 10 seconds (`NetOptions::drop_after`,
+  STA64's own default) the host's box has one button per seat waited for,
+  which drops it; to keep waiting is to leave the button alone. A seat that is
+  still connected (a frozen game) is closed by the relay first, as "Drop,
+  without a race" below says, and a seat held for a rejoin loses the rest of
+  its wait. The other peers see the box without buttons. A host that does not
+  answer cannot be dropped, because the host leaving ends the game: the others
+  are told that they can only leave.
 - **Drop, without a race.** A peer may already have run turns the host has
   not, because the stalled seat's record reached it first. So before dropping
   a seat the host has the relay close that seat's connection (if still open).
@@ -586,6 +595,12 @@ joiner                         host
   failed load or a refusal leaves the match stopped for that peer, as
   section 7 says (N4.4). The host, even when its state is the odd one out,
   wins (N3): the others request.
+  *In the client (#2590)* a match that stays stopped ends by itself with the
+  reason and the report's path: for a peer that is not diverged, once the
+  authority has not said `Resynced` for `repair_wait` (60 s); for a host that
+  is the authority, once no repair has been under way for the same time
+  (nobody asked, the limit was reached or an ack did not match), which ends
+  the match for the others as any host leaving does.
   A peer stopped by another's `Desync` notice for a tick it has not reached
   yet (a host up to the turn delay behind the guests) still runs the turns up
   to that tick, sending no record, and stops there: it then has its own digest

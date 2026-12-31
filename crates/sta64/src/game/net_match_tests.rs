@@ -22,7 +22,7 @@ use sta_content::{RaceDef, Races};
 use sta_core::{PlayerId, Vec3};
 use sta_net::lockstep::{Destination, Fault};
 use sta_net::proto::{Message, TurnCommands};
-use sta_net::resync::ResyncLimits;
+use sta_net::resync::{ResyncEvent, ResyncLimits};
 use sta_net::transport::{Relay, RelayConfig};
 use sta_sim::command::{Command, CommandKind, Edit, Order};
 use sta_sim::replay::StartRec;
@@ -31,7 +31,7 @@ use sta_sim::{EntityId, Sim};
 
 use super::flow::*;
 use super::net_match::*;
-use super::net_overlay::NetStatus;
+use super::net_overlay::{DropSeatButton, NetStatus, droppable};
 use crate::app::{AppState, configure_sets};
 use crate::clock::{AnimClock, ClockMode};
 use crate::frontend::lobby::tests::*;
@@ -129,7 +129,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn opts(dir: &Path) -> NetOptions {
-    NetOptions { report_dir: Some(dir.to_path_buf()), stall_after: Duration::from_millis(60), drop_grace: Duration::from_millis(400), limits: None }
+    NetOptions { report_dir: Some(dir.to_path_buf()), stall_after: Duration::from_millis(60), drop_grace: Duration::from_millis(400), drop_after: Duration::from_millis(300), limits: None }
 }
 
 /// The map view's build, as a stand-in: what `map::rebuild` does for a lobby match, with the
@@ -556,6 +556,120 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     gone.world();
 }
 
+/// The seats `a`'s waiting box offers to drop right now.
+fn offers(a: &App) -> Vec<(PlayerId, String)> {
+    game(a).read(|s| droppable(s, Instant::now()))
+}
+
+fn drop_buttons(a: &mut App) -> Vec<(Entity, PlayerId)> {
+    a.world_mut().query::<(Entity, &DropSeatButton)>().iter(a.world()).map(|(e, b)| (e, b.0)).collect()
+}
+
+fn status_has(a: &App, words: &str) -> bool {
+    a.world().resource::<NetStatus>().0.iter().any(|l| l.contains(words))
+}
+
+#[test]
+fn the_host_drops_a_frozen_client_and_only_the_host_can() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("frozen"));
+    let mut apps = launch(&r, 2, 1, &[], &opts(&dir));
+    run_to(&mut apps, 300);
+    // Seat 2's game freezes: its window stops updating while its connection stays up.
+    let frozen = apps.pop().unwrap();
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(2)), "nobody is waited for yet");
+    // Both read the wait. Once it has lasted long enough the host is offered the drop, and the
+    // guest reads who decides.
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())] && status_has(&a[1], "The host can stop waiting"));
+    assert!(status_has(&apps[0], "Waiting for Data") && status_has(&apps[1], "Waiting for Data"));
+    assert!(offers(&apps[1]).is_empty() && drop_buttons(&mut apps[1]).is_empty(), "a guest has no button");
+    assert!(!game(&apps[1]).drop_waited_for(PlayerId(2)), "only the host decides");
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(0)), "never the host's own seat");
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(1)), "nor a seat nobody waits for");
+    // To keep waiting is to leave the button alone: the match stands and nobody is dropped.
+    let at = game(&apps[0]).tick();
+    sleep_ms(150);
+    for a in apps.iter_mut() {
+        a.update();
+    }
+    assert!(game(&apps[0]).tick() <= at + 3);
+    assert!(apps.iter().all(|a| game(a).read(|s| s.dropped.is_empty())));
+    // The host presses it.
+    let buttons = drop_buttons(&mut apps[0]);
+    assert_eq!(buttons.iter().map(|b| b.1).collect::<Vec<_>>(), [PlayerId(2)]);
+    crate::ui::theme::click(apps[0].world_mut(), buttons[0].0);
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    let said = |a: &App, words: &str| game(a).read(|s| s.said.iter().any(|l| l.contains(words)));
+    assert!(said(&apps[0], "the host stopped waiting"));
+    assert!(!said(&apps[0], "lost the connection"), "a seat the host dropped is not held for a rejoin");
+    assert!(apps.iter().all(|a| said(a, "dropped out of the game")));
+    // A late answer: the frozen game wakes up and learns that it was removed.
+    let mut late = vec![frozen];
+    until(&mut late, "the frozen client is back at the front end", |a| state(&a[0]) == AppState::FrontEnd);
+    let notice = late[0].world().resource::<Multiplayer>().notice.clone().unwrap();
+    assert!(notice.contains("removed"), "{notice}");
+    // The others play on in step, and the box is gone.
+    run_to(&mut apps, at + 600);
+    assert!(assert_same_digests(&apps) > 100);
+    for a in &mut apps {
+        assert!(drop_buttons(a).is_empty() && !status_has(a, "Waiting for"));
+    }
+}
+
+#[test]
+fn the_host_can_end_the_rejoin_wait_of_a_seat_that_lost_its_connection() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("grace"));
+    // A rejoin grace no test would sit through.
+    let o = NetOptions { drop_grace: Duration::from_secs(3600), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[2]).control().abort();
+    let gone = apps.pop().unwrap();
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())]);
+    assert!(game(&apps[0]).read(|s| s.departed.contains_key(&PlayerId(2)) && s.dropped.is_empty()), "held for a rejoin until the host decides");
+    let at = game(&apps[0]).tick();
+    assert!(game(&apps[0]).drop_waited_for(PlayerId(2)));
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(2)), "once");
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    run_to(&mut apps, at + 450);
+    assert!(assert_same_digests(&apps) > 100);
+    gone.world();
+}
+
+#[test]
+fn a_match_the_host_does_not_repair_in_time_ends_with_the_reason() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("overdue"));
+    let mut apps = launch(&r, 1, 0, &[], &opts(&dir));
+    run_to(&mut apps, 300);
+    // What the guest's peer reports when it is stopped, not diverged itself, and the host has
+    // not said in `ResyncLimits::repair_wait` that the others were repaired.
+    game(&apps[1]).on_resync_event(ResyncEvent::RepairOverdue);
+    until(&mut apps[1..], "the guest is back at the front end", |a| state(&a[0]) == AppState::FrontEnd);
+    assert_eq!(screen_of(&apps[1]), Screen::Multiplayer);
+    let notice = apps[1].world().resource::<Multiplayer>().notice.clone().unwrap();
+    assert!(notice.contains("was not repaired in time"), "{notice}");
+}
+
+#[test]
+fn a_host_that_will_not_repair_ends_the_match_for_everyone_with_the_reason() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("unrepaired"));
+    // The host repairs nobody and gives a repair a moment only.
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_millis(300), ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the match is over on both", |a| a.iter().all(|x| state(x) == AppState::FrontEnd));
+    let notice = |a: &App| a.world().resource::<Multiplayer>().notice.clone().unwrap();
+    // The host names the reason and its report; the guest is told as for any host that left.
+    let (host, guest) = (notice(&apps[0]), notice(&apps[1]));
+    assert!(host.contains("was not repaired in time") && host.contains(".star"), "{host}");
+    assert!(guest.contains("host left"), "{guest}");
+    assert!(!reports(&dir).is_empty());
+}
+
 #[test]
 fn the_host_leaving_ends_the_match_for_the_others_with_a_message() {
     let _one = one_at_a_time();
@@ -651,8 +765,9 @@ fn side_of(path: &Path, data: &ScreenData) -> sta_net::diagnose::Side {
 fn an_injected_desync_halts_every_peer_and_writes_reports_the_diagnosis_localises() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("desync"));
-    // The host will not repair anyone (a seat with no resyncs left): the match stays stopped.
-    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3), ..ResyncLimits::default() }), ..opts(&dir) };
+    // The host will not repair anyone (a seat with no resyncs left): the match stays stopped
+    // for as long as the host gives a repair (here: longer than the test looks at it).
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3600), ..ResyncLimits::default() }), ..opts(&dir) };
     let mut apps = launch(&r, 2, 1, &[], &o);
     run_to(&mut apps, 300);
     // Damage on seat 1's sim only, applied on its next step.
