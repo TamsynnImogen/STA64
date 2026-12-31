@@ -24,6 +24,8 @@ pub(crate) use pbr::TextureUse;
 #[derive(Resource, Default)]
 pub struct TextureCache {
     pub map: HashMap<String, Option<Handle<Image>>>,
+    /// Per texture name in lower case: its file has an alpha channel ([`Loader::file_alpha`]).
+    pub alpha: HashMap<String, bool>,
     /// The mount's bump, specular and emissive map declarations and which `ART_CFG.h` copies they came from (RND-38).
     pub map_config: Option<(String, crate::render::mapped::MapSuffixes)>,
     /// The faction suffixes the mount's races declare, with the layer names they were read for.
@@ -91,13 +93,31 @@ impl Loader<'_> {
             return h.clone();
         }
         let img = sta_assets::find_texture_variant(self.vfs, name, borg).and_then(|(path, fmt)| {
-            self.decode_colour(&path, fmt)
+            self.decode_colour_file(&path, fmt)
                 .map_err(|e| warn!("{path}: {e}"))
                 .ok()
         });
-        let handle = img.map(|i| self.images.add(i));
+        if !borg {
+            self.cache.alpha.insert(name.to_ascii_lowercase(), img.as_ref().is_some_and(|(_, alpha)| *alpha));
+        }
+        let handle = img.map(|(i, _)| self.images.add(i));
         self.cache.map.insert(key, handle.clone());
         handle
+    }
+
+    /// Whether the file of the texture `name` has an alpha channel (`sta_assets::file_has_alpha`): a fact of its
+    /// header, not of the picture decoded from it. Always asked of the texture itself, never of its Borg variant: the
+    /// engine decides a `default` group's cut-out when it reads the model, before any variant is put on.
+    pub fn file_alpha(&mut self, name: &str) -> bool {
+        let key = name.to_ascii_lowercase();
+        if let Some(alpha) = self.cache.alpha.get(&key) {
+            return *alpha;
+        }
+        let alpha = sta_assets::find_texture(self.vfs, name)
+            .and_then(|(path, fmt)| sta_assets::read(self.vfs, &path).ok().map(|data| sta_assets::file_has_alpha(&data, fmt)))
+            .unwrap_or(false);
+        self.cache.alpha.insert(key, alpha);
+        alpha
     }
 
     /// The picture of a sprite drawn with `blend`. Where the blend's alpha is fixed ([`SpriteBlend::fixed_alpha`]) the
@@ -233,23 +253,33 @@ impl Loader<'_> {
     }
 
     fn decode_colour(&self, path: &str, fmt: Fmt) -> Result<Image, String> {
+        self.decode_colour_file(path, fmt).map(|(image, _)| image)
+    }
+
+    /// The texture, and whether its file has an alpha channel (`sta_assets::file_has_alpha`).
+    fn decode_colour_file(&self, path: &str, fmt: Fmt) -> Result<(Image, bool), String> {
         let data = sta_assets::read(self.vfs, path).map_err(|e| e.to_string())?;
+        let alpha = sta_assets::file_has_alpha(&data, fmt);
+        self.decode_colour_data(path, fmt, &data).map(|image| (image, alpha))
+    }
+
+    fn decode_colour_data(&self, path: &str, fmt: Fmt, data: &[u8]) -> Result<Image, String> {
         let gpu = |ext: &str| {
-            Image::from_buffer(&data, ImageType::Extension(ext), self.formats, true, repeat_sampler(), RenderAssetUsages::RENDER_WORLD)
+            Image::from_buffer(data, ImageType::Extension(ext), self.formats, true, repeat_sampler(), RenderAssetUsages::RENDER_WORLD)
                 .map_err(|e| e.to_string())
         };
         match fmt {
             Fmt::Tga => {
-                let base = sta_assets::decode_tga(path, &data).map_err(|e| e.to_string())?;
+                let base = sta_assets::decode_tga(path, data).map_err(|e| e.to_string())?;
                 Ok(upload(&sta_assets::tga_mip_chain(self.vfs, path, base), true))
             }
             Fmt::Dds => {
-                let kind = sta_assets::dds::kind(&data).map_err(|e| e.to_string())?;
+                let kind = sta_assets::dds::kind(data).map_err(|e| e.to_string())?;
                 let bc = matches!(kind, DdsKind::Bc1 | DdsKind::Bc2 | DdsKind::Bc3);
                 if bc && self.formats.contains(CompressedImageFormats::BC) {
                     gpu("dds")
                 } else {
-                    let base = sta_assets::dds::decode(&data).map_err(|e| e.to_string())?;
+                    let base = sta_assets::dds::decode(data).map_err(|e| e.to_string())?;
                     Ok(upload(&sta_assets::pixels::generate_mips(&base), true))
                 }
             }
@@ -489,6 +519,35 @@ mod sprite_picture_tests {
         assert_eq!(loader.images.get(&shared).unwrap().data.as_ref().unwrap()[3], 64, "the shared picture is as it was");
         assert_eq!(loader.sprite("plain", SpriteBlend::Add), loader.colour("plain", false));
         assert_eq!(loader.sprite("absent", SpriteBlend::Add), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The file says whether a texture has an alpha channel, whatever its texels hold and whether or not the
+    /// texture was loaded first; the Borg variant is never the one asked.
+    #[test]
+    fn the_file_and_not_the_picture_says_whether_a_texture_has_alpha() {
+        let root = std::env::temp_dir().join(format!("sta64-file-alpha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Data/textures/rgb");
+        std::fs::create_dir_all(&dir).unwrap();
+        // `full` has an alpha channel that is opaque everywhere; `hull` has none, its Borg variant has one.
+        for (name, bits, texel) in [("full", 32u8, &[120u8, 90, 60, 255][..]), ("hull", 24, &[120, 90, 60][..]), ("hull_b", 32, &[1, 2, 3, 0][..])] {
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 1, 1, bits, if bits == 32 { 8 } else { 0 });
+            tga.extend(texel);
+            std::fs::write(dir.join(format!("{name}.tga")), tga).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        for load_first in [false, true] {
+            let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+            if load_first {
+                assert!(loader.colour("FULL", false).is_some() && loader.colour("hull", true).is_some() && loader.colour("hull", false).is_some());
+            }
+            assert!(loader.file_alpha("Full"), "an alpha channel that is opaque everywhere still counts");
+            assert!(!loader.file_alpha("hull"), "the Borg variant's channel is not the texture's");
+            assert!(!loader.file_alpha("absent"));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

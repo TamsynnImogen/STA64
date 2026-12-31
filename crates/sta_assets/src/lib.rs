@@ -238,6 +238,22 @@ pub fn decode_tga(path: &str, data: &[u8]) -> Result<Rgba, AssetError> {
     })
 }
 
+/// Whether a texture file is one "with alpha" for the engine, which decides it when it reads the file's header and
+/// never looks at the picture: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an uncompressed DDS with an
+/// alpha mask. A block-compressed DDS is none, whatever its blocks hold (measured on Armada II and Roots; the TGA rule
+/// read from the executables of every game, static). Of STA64's own formats a PNG with an alpha channel is one, as the
+/// TGA it replaces would be, and a KTX2 is none, like the compressed DDS.
+pub fn file_has_alpha(data: &[u8], fmt: TextureFormat) -> bool {
+    match fmt {
+        TextureFormat::Tga => a2fmt::tga::Header::parse(data)
+            .is_ok_and(|h| h.bits_per_pixel == 32 || (h.bits_per_pixel == 16 && h.alpha_bits() > 0)),
+        TextureFormat::Dds => dds::uncompressed_alpha(data),
+        // The colour type byte of the header chunk: 4 grey with alpha, 6 colour with alpha.
+        TextureFormat::Png => data.starts_with(b"\x89PNG\r\n\x1a\n") && matches!(data.get(25), Some(4 | 6)),
+        TextureFormat::Ktx2 => false,
+    }
+}
+
 /// The engine's sprite tables: `sprites/sprites.spr` and everything it
 /// `@include`s, each resolved through the VFS (highest mod layer first).
 pub fn load_sprite_table(vfs: &Vfs) -> a2fmt::spr::SpriteTable {
@@ -305,6 +321,45 @@ mod tests {
         assert_eq!(stem(".hidden"), ".hidden");
         assert_eq!(stem("MbgDom1.3"), "MbgDom1.3");
         assert_eq!(stem("MbgDom1.3.TGA"), "MbgDom1.3");
+    }
+
+    /// The file's header says whether a texture is one "with alpha"; the picture is never asked.
+    #[test]
+    fn the_header_alone_says_whether_a_texture_has_alpha() {
+        let tga = |bits: u8, descriptor: u8| {
+            let mut file = vec![0u8; 18];
+            (file[2], file[12], file[14], file[16], file[17]) = (2, 1, 1, bits, descriptor);
+            file.extend(vec![255u8; usize::from(bits) / 8]);
+            file
+        };
+        for (bits, descriptor, alpha) in [(32, 8, true), (32, 0, true), (24, 0, false), (16, 1, true), (16, 0, false)] {
+            assert_eq!(file_has_alpha(&tga(bits, descriptor), TextureFormat::Tga), alpha, "{bits} bit, descriptor {descriptor}");
+        }
+        // A 1x1 DDS: uncompressed with and without an alpha mask, then compressed with alpha in its blocks.
+        let dds = |flags: u32, fourcc: &[u8; 4], bits: u32, alpha: u32| {
+            let mut words = vec![124, 0x100f, 1, 1, 4, 0, 0];
+            words.extend([0; 11]);
+            words.extend([32, flags, u32::from_le_bytes(*fourcc), bits, 0xff0000, 0xff00, 0xff, alpha, 0x1000, 0, 0, 0, 0]);
+            let mut file = b"DDS ".to_vec();
+            file.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+            file.extend([0u8; 16]);
+            file
+        };
+        assert!(file_has_alpha(&dds(0x41, &[0; 4], 32, 0xff00_0000), TextureFormat::Dds));
+        assert!(!file_has_alpha(&dds(0x40, &[0; 4], 32, 0), TextureFormat::Dds), "32 bits without an alpha mask");
+        assert!(!file_has_alpha(&dds(0x40, &[0; 4], 24, 0), TextureFormat::Dds));
+        for fourcc in [b"DXT1", b"DXT3", b"DXT5"] {
+            assert!(!file_has_alpha(&dds(0x4, fourcc, 0, 0), TextureFormat::Dds), "block-compressed files never count");
+        }
+        let png = |colour_type: u8| {
+            let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08".to_vec();
+            file.push(colour_type);
+            file
+        };
+        assert!(file_has_alpha(&png(6), TextureFormat::Png) && file_has_alpha(&png(4), TextureFormat::Png));
+        assert!(!file_has_alpha(&png(2), TextureFormat::Png));
+        assert!(!file_has_alpha(&png(6), TextureFormat::Ktx2));
+        assert!(!file_has_alpha(b"", TextureFormat::Tga) && !file_has_alpha(b"", TextureFormat::Dds));
     }
 
     #[test]

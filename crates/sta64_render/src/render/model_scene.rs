@@ -178,10 +178,6 @@ pub struct TeamPart;
 #[derive(Component)]
 pub struct MeshNode;
 
-/// Native static scene names do not opt into legacy damage-node conventions.
-#[derive(Component)]
-pub struct NativeNode;
-
 #[derive(Default)]
 pub struct SpawnStats {
     pub meshes: usize,
@@ -415,7 +411,6 @@ fn spawn_impl(
         let mut e = ctx.commands.spawn((Name::new(node.name.clone()), base, node_visibility, ChildOf(parent),
         ));
         e.insert(crate::render::appearance::ModelNode { root, index: i });
-        if !legacy { e.insert(NativeNode); }
         if let Some((mount, axis)) = turret_nodes.get(&node.name.to_ascii_lowercase()) {
             e.insert(super::turrets::Pivot::new(root, mount.clone(), *axis, base.rotation));
         }
@@ -689,8 +684,15 @@ fn spawn_mesh(
         let glow = maps.glow.as_deref().and_then(|n| ctx.textures.colour(n, false));
         let glow = want(&maps.glow, glow, stats);
         let mspec = crate::render::materials::lookup(drawn_blend(group, glow_mesh));
-        let (alpha_mode, additive) = (mspec.alpha_mode, mspec.unlit);
-        let two_sided = two_sided || mspec.double_sided;
+        // A SOD's `default` group is cut out where its picture's file has an alpha channel (`materials::default_cut`).
+        // The engine decides it for the mesh as the file names it, so a glowing mesh is left whole here and a part
+        // drawn with relief in `hulls::hull_material`. M3D and glTF groups keep their own rules.
+        let sod_group = native.is_none() && model.format == sta_assets::model::SourceFormat::Sod;
+        let cut = sod_group
+            && !model.mesh_glows(mesh)
+            && maps.diffuse.as_deref().is_some_and(|n| crate::render::materials::default_cut(&group.blend, model.version, ctx.textures.file_alpha(n)));
+        let alpha_mode = if cut { AlphaMode::Mask(0.5) } else { mspec.alpha_mode };
+        let additive = mspec.unlit;
 
         // De-index this group: one vertex per distinct (position, uv) corner.
         let mut remap: HashMap<(u32, u32), u32> = HashMap::new();
@@ -845,6 +847,7 @@ fn spawn_mesh(
             team,
             blend,
             effect: false,
+            tested: sod_group && drawn_blend(group, glow_mesh) == sta_assets::model::BLEND_TESTED,
         },
         );
         // An effect model's additive group (a model beam) is flat in the colour its base colour carries (`diffuse_tint`):
@@ -1101,6 +1104,7 @@ mod tests {
         assert!(matches!(blend(&g("atmosphere")), (AlphaMode::Blend, false)));
         assert!(matches!(blend(&g("default")), (AlphaMode::Opaque, false)));
         assert!(matches!(blend(&g("Additive")), (AlphaMode::Add, true)));
+        assert!(matches!(blend(&g("wormhole")), (AlphaMode::Blend, false)));
         // A glowing mesh draws every group opaque, whatever blend the file named.
         for named in ["alpha", "additive", "alphathreshold"] {
             assert!(matches!(crate::render::materials::lookup(drawn_blend(&g(named), true)).alpha_mode, AlphaMode::Opaque));
@@ -1194,12 +1198,10 @@ mod tests {
         assert_eq!(track.loop_at(0.625).scale, Vec3::splat(2.0));
     }
 
-    /// The texture's alpha cuts a hull part only under an alpha-tested texture material. A
-    /// `default` mesh whose lighting material is not self-illuminating draws whole, whatever
-    /// its texture's alpha holds (the engine's `default` material has no alpha test; read from
-    /// the executable, static). Mod textures often keep other data in that alpha.
+    /// A written SOD whose picture is not installed: only the `alphathreshold` mesh is cut, and a mesh under a
+    /// reflected node keeps one complete face and its node's transform.
     #[test]
-    fn only_alpha_tested_texture_materials_cut_hull_parts() {
+    fn without_a_picture_only_an_alpha_tested_material_cuts() {
         use bevy::ecs::world::CommandQueue;
         use bevy::image::CompressedImageFormats;
         let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default", "opaque", "alphathreshold"]))
@@ -1243,9 +1245,156 @@ mod tests {
             }
             cut.insert(model.nodes[part.node].name.clone(), params.cut.x);
         }
-        assert_eq!(cut.get("part0"), Some(&0.0), "a default mesh must not cut by texture alpha: {cut:?}");
+        assert_eq!(cut.get("part0"), Some(&0.0), "a default mesh without a picture is whole: {cut:?}");
         assert_eq!(cut.get("part1"), Some(&0.0), "an opaque mesh must not cut by texture alpha: {cut:?}");
         assert_eq!(cut.get("part2"), Some(&1.0), "an alphathreshold mesh cuts by texture alpha: {cut:?}");
+    }
+
+    /// A `default` group is cut out at half alpha when its picture's file has an alpha channel: a 32-bit TGA or an
+    /// uncompressed DDS with an alpha mask, never a block-compressed DDS, a glowing mesh, another name, a file before
+    /// version 1.7 or another model format. `alphathreshold` cuts whatever the file is. Rule: `materials::default_cut`.
+    #[test]
+    fn a_default_group_is_cut_by_the_alpha_channel_of_its_pictures_file() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use sta_assets::model::{Maps, Node, SourceFormat};
+        let root_dir = std::env::temp_dir().join(format!("sta64-default-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root_dir);
+        let dir = root_dir.join("Data/textures/rgb");
+        std::fs::create_dir_all(&dir).unwrap();
+        // The texels of every picture are opaque: only the file's header differs.
+        for (name, bits) in [("alpha32", 32u8), ("plain24", 24)] {
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 1, 1, bits, if bits == 32 { 8 } else { 0 });
+            tga.extend(vec![255u8; usize::from(bits) / 8]);
+            std::fs::write(dir.join(format!("{name}.tga")), tga).unwrap();
+        }
+        let dds = |side: u32, flags: u32, fourcc: &[u8; 4], bits: u32, alpha: u32, data: &[u8]| {
+            let mut words = vec![124, 0x100f, side, side, 4, 0, 0];
+            words.extend([0; 11]);
+            words.extend([32, flags, u32::from_le_bytes(*fourcc), bits, 0xff0000, 0xff00, 0xff, alpha, 0x1000, 0, 0, 0, 0]);
+            let mut file = b"DDS ".to_vec();
+            file.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+            file.extend(data);
+            file
+        };
+        std::fs::write(dir.join("packed.dds"), dds(4, 0x4, b"DXT5", 0, 0, &[255; 16])).unwrap();
+        std::fs::write(dir.join("masked.dds"), dds(1, 0x41, &[0; 4], 32, 0xff00_0000, &[255; 4])).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root_dir, None).unwrap();
+        let sprites = SpriteTable::default();
+        let mesh = |name: &str, blend: &str, picture: &str, flags: u32| Node {
+            name: name.into(),
+            parent: None,
+            children: vec![],
+            transform: Matrix34::IDENTITY,
+            kind: NodeKind::Mesh(ModelMesh {
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                uvs: vec![[0.5, 0.5]],
+                groups: vec![Group { material: "plain".into(), blend: blend.into(), maps: Maps { diffuse: Some(picture.into()), ..Maps::default() }, faces: vec![[(0, 0), (1, 0), (2, 0)]] }],
+                two_sided: false,
+                flags,
+            }),
+        };
+        let newest = vec![
+            (mesh("alpha32", "Default", "alpha32", 0), true),
+            (mesh("plain24", "default", "plain24", 0), false),
+            (mesh("packed", "default", "packed", 0), false),
+            (mesh("masked", "default", "masked", 0), true),
+            (mesh("missing", "default", "absent", 0), false),
+            (mesh("glowing", "default", "alpha32", ModelMesh::GLOWS), false),
+            (mesh("opaque", "opaque", "alpha32", 0), false),
+            (mesh("unknown", "nonesuch", "alpha32", 0), false),
+            (mesh("threshold", "alphathreshold", "plain24", 0), true),
+        ];
+        let older = vec![(mesh("before 1.7", "default", "alpha32", 0), false)];
+        let other = vec![(mesh("M3D", "default", "alpha32", 0), false)];
+        for (format, version, cases) in [(SourceFormat::Sod, 1.93, newest), (SourceFormat::Sod, 1.6, older), (SourceFormat::M3d, 1.93, other)] {
+            let (nodes, want): (Vec<Node>, Vec<bool>) = cases.into_iter().unzip();
+            let model = Model { format, version, materials: vec![], nodes, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: false, parts: None, model_key: "written".into(), unlit: false,
+                    scale: 1.0, diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+            }
+            queue.apply(&mut world);
+            let view = crate::render::hulls::HullView::default();
+            let mut seen = 0;
+            let mut q = world.query::<(&crate::render::appearance::ModelPart, &MeshMaterial3d<StandardMaterial>, &crate::render::hulls::HullPart)>();
+            for (part, material, hull) in q.iter(&world) {
+                let name = &model.nodes[part.node].name;
+                let material = materials.get(&material.0).expect("spawned material");
+                assert_eq!(matches!(material.alpha_mode, AlphaMode::Mask(_)), want[part.node], "{name}");
+                assert_eq!(crate::render::hulls::hull_material(material, hull, &view).params.cut.x > 0.5, want[part.node], "{name}");
+                if want[part.node] {
+                    // Drawn with relief the same part is whole.
+                    let bumped = StandardMaterial { normal_map_texture: Some(Handle::default()), ..material.clone() };
+                    let relief = crate::render::hulls::HullPart { mapped_bump: true, ..*hull };
+                    assert_eq!(crate::render::hulls::hull_material(&bumped, &relief, &view).params.cut.x, 0.0, "{name} with relief");
+                }
+                seen += 1;
+            }
+            assert_eq!(seen, want.len(), "every mesh became a part");
+        }
+        let _ = std::fs::remove_dir_all(&root_dir);
+    }
+
+    /// A blended table entry of a file before 1.7 reaches its hull part as a blend that also tests; a glowing mesh's
+    /// part and a group named `alpha` do not test.
+    #[test]
+    fn a_blended_table_entry_marks_its_hull_part_as_tested() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use sta_assets::model::{Maps, Node, SourceFormat, BLEND_TESTED};
+        let mesh = |name: &str, blend: &str, flags: u32| Node {
+            name: name.into(),
+            parent: None,
+            children: vec![],
+            transform: Matrix34::IDENTITY,
+            kind: NodeKind::Mesh(ModelMesh {
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                uvs: vec![[0.5, 0.5]],
+                groups: vec![Group { material: "plain".into(), blend: blend.into(), maps: Maps::default(), faces: vec![[(0, 0), (1, 0), (2, 0)]] }],
+                two_sided: false,
+                flags,
+            }),
+        };
+        let nodes = vec![mesh("table", BLEND_TESTED, 0), mesh("named", "alpha", 0), mesh("glowing", BLEND_TESTED, ModelMesh::GLOWS)];
+        let model = Model { format: SourceFormat::Sod, version: 1.6, materials: vec![], nodes, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        let vfs = sta_vfs::Vfs::default();
+        let sprites = SpriteTable::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                normal_maps: false, parts: None, model_key: "table".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let mut q = world.query::<(&crate::render::appearance::ModelPart, &crate::render::hulls::HullPart)>();
+        let mut tested: Vec<(usize, bool, crate::render::hulls::HullBlend)> = q.iter(&world).map(|(p, h)| (p.node, h.tested, h.blend)).collect();
+        tested.sort_by_key(|t| t.0);
+        use crate::render::hulls::HullBlend;
+        assert_eq!(tested, [(0, true, HullBlend::Alpha), (1, false, HullBlend::Alpha), (2, false, HullBlend::Solid)]);
     }
 
     /// A mesh with a team group and a plain group, authored `alpha` blended, spawned with the given mesh

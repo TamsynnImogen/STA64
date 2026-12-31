@@ -145,16 +145,20 @@ impl Node {
     }
 }
 
+/// The blend of a table entry that blends by the picture's alpha and also drops the texels under half alpha. No name
+/// of the original: its `+` keeps it apart from any name a file can carry for the engine's own table.
+pub const BLEND_TESTED: &str = "alpha+test";
+
 /// The blend name for a pre-1.7 texture-material entry. The first two mode bytes are the
 /// source and destination blend factors (1 zero, 2 one, 5 source alpha, 6 inverse source
-/// alpha); the engine also alpha-tests unless both are "one" (read from the executable,
+/// alpha); the engine also alpha-tests at one half unless both are "one" (read from the executables,
 /// static; additive layering measured on the original). Stock files use (one, one),
 /// (one, zero) and (source alpha, inverse source alpha); any other pair takes the nearest.
 fn table_blend(entry: &a2fmt::sod::TextureMaterialDef) -> &'static str {
     match (entry.modes[0], entry.modes[1]) {
         (_, 1) => "alphathreshold",
         (_, 2) => "additive",
-        _ => "alpha",
+        _ => BLEND_TESTED,
     }
 }
 
@@ -464,7 +468,7 @@ mod tests {
         let sod = Sod::parse(&old_sod(&[[2, 2, 2], [2, 1, 2], [5, 6, 2]])).unwrap();
         let model = Model::from_sod(&sod);
         let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
-        assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
+        assert_eq!(drawn, ["additive", "alphathreshold", BLEND_TESTED]);
     }
 
     /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and

@@ -49,6 +49,16 @@ fn kind_of(dds: &Dds) -> Result<DdsKind, DdsError> {
     }
 }
 
+/// The header names an alpha channel of an uncompressed picture: the alpha flag with a mask that is not empty.
+/// A block-compressed file answers no, whatever its blocks hold.
+pub fn uncompressed_alpha(data: &[u8]) -> bool {
+    let Ok(dds) = Dds::read(data) else { return false };
+    let pf = &dds.header.spf;
+    kind_of(&dds) == Ok(DdsKind::Uncompressed)
+        && pf.flags.intersects(ddsfile::PixelFormatFlags::ALPHA_PIXELS | ddsfile::PixelFormatFlags::ALPHA)
+        && pf.a_bit_mask.unwrap_or(0) != 0
+}
+
 /// Decode the top mip level.
 pub fn decode(data: &[u8]) -> Result<Rgba, DdsError> {
     let dds = Dds::read(data).map_err(|e| DdsError::Parse(e.to_string()))?;

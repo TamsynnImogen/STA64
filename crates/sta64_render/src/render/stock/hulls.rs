@@ -86,10 +86,10 @@ pub(crate) fn texture_bias(profile: sta_content::Profile) -> f32 {
 
 /// Writes the stock look into a hull material's parameters (a part with no lighting
 /// material, e.g. a glTF, takes the engine's default white one; an M3D's material carries
-/// no ambient colour). A bump strength left in `p.cut.y` is a part drawn with relief: `hull_material` clears it on every
+/// no ambient colour); that default is of lighting model 1, the plain lit one (read from the executables, static). A bump strength left in `p.cut.y` is a part drawn with relief: `hull_material` clears it on every
 /// other part and gives such a part its own material in place of the team's.
 pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::render::hulls::HullPart) {
-    let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2 });
+    let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 1 });
     let relief = p.cut.y > 0.0;
     p.nmod.z = f32::from(u8::from(relief));
     p.mamb = Vec3::from(l.ambient).extend(1.0);
@@ -156,6 +156,14 @@ mod tests {
         assert_eq!(stock.params.mdif, Vec4::new(0.9, 0.8, 0.7, 0.0));
         assert_eq!(stock.params.mspc, Vec4::new(0.0, 0.0, 0.0, 40.0), "no highlight in the Stock look");
         assert_eq!(stock.params.rim, Vec4::ZERO, "no rim light in the original");
+    }
+
+    /// A group that names no lighting material of its model takes the engine's default: no ambient colour, a white
+    /// diffuse colour and lighting model 1, which also says how a nebula's light reaches it.
+    #[test]
+    fn a_group_without_a_lighting_material_takes_the_plain_lit_default() {
+        let p = hull_material(&StandardMaterial::default(), &HullPart::default(), &view(false)).params;
+        assert_eq!((p.mamb.truncate(), p.mdif.truncate(), p.cut.w, p.nmod.x), (Vec3::ZERO, Vec3::ONE, 0.0, 1.0));
     }
 
     /// The Stock look draws no highlight on any install and for any lighting model.
