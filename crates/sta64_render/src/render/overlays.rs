@@ -24,6 +24,7 @@ mod geometry;
 pub mod bubble;
 pub mod marker;
 pub mod range;
+pub mod rank;
 pub mod extras;
 pub mod hover_readout;
 pub mod readout;
@@ -147,12 +148,14 @@ impl Plugin for OverlaysPlugin {
             .init_resource::<readout::BarArt>()
             .init_resource::<systems::SystemArt>()
             .init_resource::<systems::SystemIconStyle>()
+            .init_resource::<rank::RankArt>()
+            .init_resource::<extras::GroupArt>()
             .init_resource::<marker::MarkerArt>()
             .add_plugins(bubble::BubblePlugin)
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (hover_readout::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient.after(crate::shared::camera::OrbitCamera), update_bars, update_lines, billboard.after(crate::shared::camera::OrbitCamera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
+                (hover_readout::tick_readout, marker::load_art, readout::load_art, (systems::load_art, rank::load_art, extras::load_art), sync_overlays, marker::orient.after(crate::shared::camera::OrbitCamera), update_bars, update_lines, billboard.after(crate::shared::camera::OrbitCamera), (extras::sync_extras, extras::sync_backings).chain(), range::sync_range_discs, systems::sync_icons, rank::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
@@ -988,6 +991,49 @@ mod tests {
             sync(app);
             marks_text(app)
         });
+    }
+
+    /// The rank icon of the Fleet Operations games: every ranked unit of the local player and its allies, half as strong
+    /// when neither hovered nor selected; no other game, no enemy, no rank zero.
+    #[test]
+    fn which_units_show_a_rank_icon_in_each_game() {
+        for game in GAMES {
+            let ranked = |odf: &str, level| {
+                let mut def = sta_content::UnitDef::new(odf, "craft");
+                def.rank = Some(sta_content::def::RankDef { level, worth_xp: sta_sim::Fixed::ZERO, promotion: None });
+                def
+            };
+            let db = sta_content::ContentDb::builder().profile(game).unit(ranked("tx_two", 2)).unit(ranked("tx_none", 0)).build().unwrap();
+            let unit = |id: u32, def: &str, owner: u8| {
+                format!("{{ id: {id}, def: \"{def}\", owner: {owner}, hull: 100, rails: [{{ at: 0, pos: {{ x: {id}, y: 0, z: 0 }} }}] }},")
+            };
+            let units = [unit(1, "tx_two", 0), unit(2, "tx_two", 0), unit(3, "tx_two", 1), unit(4, "tx_none", 0)].concat();
+            let source = ScriptedSource::from_json5(&format!("{{ units: [{units}] }}"), &db).unwrap();
+            let mut app = rig(TWO);
+            app.insert_resource(ContentRes(std::sync::Arc::new(db)))
+                .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
+            app.update();
+            app.insert_resource(LocalPlayer(Some(PlayerId(0)))).insert_resource(UiProfile::from_game(game));
+            app.insert_resource(rank::RankArt::for_test(&[1, 2]));
+            add_camera(&mut app);
+            select(&mut app, &[1]);
+            point(&mut app, None, 0.0);
+            let icons = |app: &mut App| {
+                app.world_mut().run_system_once(rank::sync_icons).unwrap();
+                app.world_mut().flush();
+                let mut q = app.world_mut().query::<(&rank::RankIcon, &ImageNode)>();
+                q.iter(app.world()).map(|(i, image)| (i.unit.0, image.color.to_srgba().red)).collect::<BTreeMap<u32, f32>>()
+            };
+            let shown = icons(&mut app);
+            let want: &[(u32, f32)] = match game {
+                Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &[(1, 1.0), (2, 0.5)],
+                Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => &[],
+            };
+            assert_eq!(shown, want.iter().copied().collect(), "{game:?}");
+            // A rank the install has no picture for shows none.
+            app.insert_resource(rank::RankArt::for_test(&[1]));
+            assert!(icons(&mut app).is_empty(), "{game:?}");
+        }
     }
 
     #[test]

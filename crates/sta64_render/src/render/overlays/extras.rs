@@ -10,22 +10,19 @@
 //! - Position: its top left corner sits one quarter of the box width right of the box's right edge and
 //!   one quarter of its height above its top edge, in camera pixels [static].
 //! - Colour: the digit's colour is a constant of the engine [static]; see [`NUMBER_COLOUR`].
-//! - The number is the unit's control group, 1 to 9; a unit in no group shows none. A unit belongs to ONE group:
-//!   binding it to another removes it from the first (measured, frame, modded bench, one observation; the
-//!   binding in `input/select.rs` already does so), so the first-of-several rule below never applies. It is
-//!   drawn when the unit is selected, hovered or both, at the top right of its selection mark (measured, frame,
-//!   modded bench: the three cases at one window size, the placement at two); two selected units in different
-//!   groups each show their own digit (one observation). Not measured: two-digit numbers, group zero. How the
-//!   original's group indices map to the keys is not established.
+//! - The number is the digit of the unit's group ([`group_digit`]), so the group of the zero key shows 0 and none has two
+//!   digits [static]; a unit in no group shows none. A unit belongs to ONE group: binding it to another removes it
+//!   from the first (measured, frame, modded bench, one observation; `input/select.rs` binds so), so the
+//!   first-of-several rule below never applies. It is drawn when the unit is selected, hovered or both, at the top
+//!   right of its selection mark (measured, frame, modded bench: the three cases at one window size, the placement at
+//!   two). Two selected units in different groups each show their own digit (one observation).
 //! - Font: the default text role of the stock font rule ([`StockRole::Default`]), top left justified
 //!   [static]. Where the rule does not hold (an install without the stock role fonts) the digit keeps
 //!   the mod's sprite font at a fixed size: INTERIM, fallback only.
-//! - Backing: a solid box behind the digit, tight to it (measured, frame, modded bench: drawn in the three cases at one
-//!   window size, its height scaling with the window). INTERIM: its tint is not established, so it takes the nearest
-//!   existing stock tint ([`BACKING`], the info panel's backing); the sprite the static read names for it
-//!   (`group_background`) is not read.
-//! - Group index and number format: the digit is the control group's number as STA64 numbers its groups
-//!   and a plain integer; the original's group index mapping and format string were not read: INTERIM.
+//! - Backing: the install's own sprite ([`BACKING_SPRITE`]) under the digit, stretched to the size of its text and one
+//!   pixel wider to the left, in the fixed blue [`BACKING_TINT`], whatever the hover fade [static]. STA64 draws the
+//!   sprite over the frame, as the other icons here; the original's sprite adds to it. Without the sprite, or without the
+//!   mod's sprite font, a solid box ([`BACKING`]) stands in.
 //! - The damaged-system icons are in [`super::systems`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,15 +35,46 @@ use sta_sim::EntityId;
 
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry, readout};
 use super::hover_readout::HoverReadout;
-use crate::shared::selection::ControlGroups;
+use crate::shared::selection::{ControlGroups, group_digit};
+use crate::render::gui_sprites::{self, Face, GuiImageSampling, GuiSprites};
+use crate::shared::mounted::Mounted;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
 use crate::shared::ui_profile::UiProfile;
 use crate::render::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text};
 use crate::render::stock_font::StockRole;
 
-/// The backing behind the digit: the info panel's own backing, solid (INTERIM; the original's tint is not established).
+/// The digit's backing in the global GUI sprite table [static].
+const BACKING_SPRITE: &str = "group_background";
+
+/// The colour the backing sprite is drawn in: the engine's blue at a strength of 0.7 [static].
+const BACKING_TINT: Color = Color::srgb(0.0, 0.0, 0.7);
+
+/// The backing without the sprite: the info panel's own, solid.
 pub const BACKING: Color = Color::BLACK;
+
+/// The backing's picture, where the look has one and the install defines it.
+#[derive(Resource, Default)]
+pub struct GroupArt {
+    backing: Option<Handle<Image>>,
+    tried_for_mount: bool,
+}
+
+pub(super) fn load_art(mut art: ResMut<GroupArt>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>, images: Option<ResMut<Assets<Image>>>) {
+    let (Some(mounted), Some(mut images)) = (mounted.filter(|_| readout::bars_look(profile.as_deref())), images) else {
+        if art.tried_for_mount {
+            *art = GroupArt::default();
+        }
+        return;
+    };
+    if art.tried_for_mount && !mounted.is_changed() {
+        return;
+    }
+    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let face = table.sprite(BACKING_SPRITE).and_then(|s| Face::of(s, &mounted.0, &mut GuiSprites::default()));
+    let backing = face.map(|Face { pixels, w, h }| images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Nearest)));
+    *art = GroupArt { backing, tried_for_mount: true };
+}
 
 /// The text colour of the number [static].
 pub const NUMBER_COLOUR: Color = Color::srgb(0.8, 0.7, 0.2);
@@ -57,9 +85,15 @@ pub struct GroupNumber {
     pub unit: EntityId,
 }
 
-/// The control group (1 to 9) `id` is in, if any; the first when it is in several [interim].
+/// The backing of a unit's group number: a node of its own under the digit's, which the text sizes.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupBacking {
+    pub unit: EntityId,
+}
+
+/// The digit of the control group `id` is in, if any; the first when it is in several [interim].
 pub fn group_number(groups: &ControlGroups, id: EntityId) -> Option<u8> {
-    groups.groups.iter().position(|g| g.contains(&id)).map(|n| n as u8 + 1)
+    groups.groups.iter().position(|g| g.contains(&id)).map(|n| group_digit(n as u8))
 }
 
 /// Whether unit `id` shows its group number: hovered, or selected and not a starbase class [static].
@@ -137,6 +171,47 @@ pub fn reconcile(commands: &mut Commands, existing: &mut ExtraQuery, want: &BTre
             SpriteTextStyle { native: true, ..default() },
             StockRoleMark::new(StockRole::Default),
         ));
+    }
+}
+
+/// Lay the backing sprite under every digit the sprite font has sized, `pixel` being a camera pixel in UI pixels. The
+/// digit's own box is clear where the sprite stands in for it. A digit made this frame has its backing in the next.
+pub(super) fn sync_backings(
+    mut commands: Commands,
+    art: Res<GroupArt>,
+    ui_scale: Option<Res<UiScale>>,
+    mut digits: Query<(&GroupNumber, &Node, &mut BackgroundColor), Without<GroupBacking>>,
+    mut backings: Query<(Entity, &GroupBacking, &mut Node), Without<GroupNumber>>,
+) {
+    let pixel = 1.0 / ui_scale.map_or(1.0, |s| s.0).max(1e-3);
+    let mut want: BTreeMap<EntityId, Node> = BTreeMap::new();
+    for (digit, node, mut own) in &mut digits {
+        let sized = match (&art.backing, node.left, node.top, node.width, node.height) {
+            (Some(_), Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height)) => Some(Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left - pixel),
+                top: Val::Px(top),
+                width: Val::Px(width + pixel),
+                height: Val::Px(height),
+                ..default()
+            }),
+            _ => None,
+        };
+        own.set_if_neq(BackgroundColor(if sized.is_some() { Color::NONE } else { BACKING }));
+        want.extend(sized.map(|node| (digit.unit, node)));
+    }
+    for (e, backing, mut node) in &mut backings {
+        match want.remove(&backing.unit) {
+            Some(at) => {
+                node.set_if_neq(at);
+            }
+            None => commands.entity(e).try_despawn(),
+        }
+    }
+    let Some(picture) = &art.backing else { return };
+    for (unit, node) in want {
+        let image = ImageNode { image: picture.clone(), color: BACKING_TINT, image_mode: NodeImageMode::Stretch, ..default() };
+        commands.spawn((Name::new("group number backing"), GroupBacking { unit }, node, image, ZIndex(-1), bevy::picking::Pickable::IGNORE));
     }
 }
 
@@ -256,6 +331,38 @@ mod tests {
     }
 
     #[test]
+    fn the_group_of_the_zero_key_shows_zero() {
+        assert_eq!(group_number(&groups_with(8, &[7]), EntityId(7)), Some(9));
+        assert_eq!(group_number(&groups_with(9, &[7]), EntityId(7)), Some(0));
+    }
+
+    /// The backing sprite is as large as the digit's text and a pixel wider on the left, follows it, and goes with it;
+    /// the solid box shows only where there is no sprite or no sized text.
+    #[test]
+    fn the_backing_sprite_lies_under_the_sized_digit() {
+        let mut world = World::new();
+        world.insert_resource(UiScale(2.0));
+        world.insert_resource(GroupArt { backing: Some(Handle::default()), tried_for_mount: true });
+        let node = |width| Node { left: Val::Px(50.0), top: Val::Px(20.0), width, height: Val::Px(9.0), ..default() };
+        let sized = world.spawn((GroupNumber { unit: EntityId(1) }, node(Val::Px(7.0)), BackgroundColor(BACKING))).id();
+        let unsized_ = world.spawn((GroupNumber { unit: EntityId(2) }, node(Val::Auto), BackgroundColor(BACKING))).id();
+        let backings = |world: &mut World| {
+            world.run_system_once(sync_backings).unwrap();
+            let mut q = world.query::<(&GroupBacking, &Node, &ImageNode)>();
+            q.iter(world).map(|(b, n, i)| (b.unit.0, n.left, n.top, n.width, n.height, i.color)).collect::<Vec<_>>()
+        };
+        let px = Val::Px;
+        assert_eq!(backings(&mut world), [(1, px(49.5), px(20.0), px(7.5), px(9.0), BACKING_TINT)]);
+        assert_eq!(world.get::<BackgroundColor>(sized).unwrap().0, Color::NONE);
+        assert_eq!(world.get::<BackgroundColor>(unsized_).unwrap().0, BACKING);
+        world.get_mut::<Node>(sized).unwrap().left = px(80.0);
+        assert_eq!(backings(&mut world).iter().map(|b| b.1).collect::<Vec<_>>(), [px(79.5)], "one, moved along");
+        world.resource_mut::<GroupArt>().backing = None;
+        assert!(backings(&mut world).is_empty());
+        assert_eq!(world.get::<BackgroundColor>(sized).unwrap().0, BACKING, "no sprite: the solid box");
+    }
+
+    #[test]
     fn nodes_follow_what_is_wanted() {
         let mut app = App::new();
         let one = GroupNumber { unit: EntityId(1) };
@@ -277,7 +384,7 @@ mod tests {
         let mut q = app.world_mut().query::<(&Node, &SpriteText)>();
         let (n, t) = q.single(app.world()).unwrap();
         assert_eq!((t.text.as_str(), n.left), ("4", Val::Px(7.0)));
-        // Every digit sits on its solid backing box.
+        // Every digit sits on its solid backing box until the sprite is there.
         let mut backs = app.world_mut().query::<(&GroupNumber, &BackgroundColor)>();
         assert!(backs.iter(app.world()).all(|(_, b)| b.0 == BACKING && b.0.alpha() == 1.0));
         assert_eq!(backs.iter(app.world()).count(), 1);

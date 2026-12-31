@@ -9,7 +9,8 @@
 //!   classes them) whose centre is in the box. Roots also admits producers
 //!   with an authored build hardpoint, which its engine classes as ships
 //!   (`UnitDef::roots_yard_as_ship`). When a Roots box includes combat craft,
-//!   low-priority craft and producers are skipped. Shift keeps the old selection.
+//!   producers are skipped. In the Fleet Operations games a box that caught a unit with `preferredSelect` on keeps
+//!   only such units ([`SelectRules::box_prefers`]). Shift keeps the old selection.
 //! - Clicks never mix ships and stations (stock: `Select` refuses
 //!   anything but own ships once something is selected). A click picks one
 //!   station when nothing, or another station, is selected; Shift-click of a
@@ -26,7 +27,7 @@
 //! - The selection holds at most [`MaxSelection`] units (QOL-3: default 40,
 //!   17 to 120); box, double click, select type and recall stop at the cap.
 //!   A stored group has no limit of its own.
-//! - Control groups 1..9: `N` selects the group (dead units drop out); a
+//! - Control groups 1 to 9 and 0: `N` selects the group (dead units drop out); a
 //!   second `N` within 750 ms centres the camera on the group, on the member
 //!   nearest the group's mean ("the centre of the bulk"). `Alt+N` selects and
 //!   centres at once (stock's Shift+N). In Roots, `Alt+N` recalls only live
@@ -54,12 +55,13 @@ use sta_sim::world::EntityKind;
 use sta_sim::{ContentKey, EntityId};
 
 use super::orders::Aim;
+use super::rules::SelectRules;
 use crate::shared::keys::{Action, KeyBindings};
 use crate::render::strategic::Strategic;
 use crate::render::units::{DrawnScale, SelectRadius};
 use crate::sim_link::{ContentRes, Selection, SelectionChanged, SimEntity, SimLink, SimMsg};
 
-use crate::shared::selection::{ControlGroups, own_unseen, selectable, target_seen};
+use crate::shared::selection::{ControlGroups, GROUPS, own_unseen, selectable, target_seen};
 
 /// Seconds within which a second click counts as a double click.
 pub(crate) const DOUBLE: f64 = 0.4;
@@ -210,6 +212,11 @@ fn roots_box_producer(link: &SimLink, content: &ContentRes, id: EntityId) -> boo
         .filter(|u| u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING))
         .and_then(|u| content.0.unit(u.def))
         .is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station && d.roots_yard_as_ship(content.0.profile()))
+}
+
+/// The class key `preferredSelect`: inherited, and on unless a class sets it to zero.
+fn preferred(link: &SimLink, content: &ContentRes, id: EntityId) -> bool {
+    link.curr().unit(id).and_then(|u| content.0.unit(u.def)).is_none_or(|d| d.raw.i64("preferredSelect") != Some(0))
 }
 
 fn roots_preferred_combat(link: &SimLink, content: &ContentRes, id: EntityId) -> bool {
@@ -531,7 +538,7 @@ pub(crate) fn select_keys(
             cap(&mut selection.0, *max);
         }
     }
-    if let Some(n) = (0..9).find(|&n| bindings.just_pressed(Action::Group(n as u8), &keys)) {
+    if let Some(n) = (0..GROUPS).find(|&n| bindings.just_pressed(Action::Group(n as u8), &keys)) {
         let ctrl = bindings.pressed(Action::GroupModifier, &keys);
         let add = bindings.pressed(Action::AddModifier, &keys);
         let alt = bindings.pressed(Action::CentreModifier, &keys);
@@ -601,14 +608,19 @@ fn bulk_centre(link: &SimLink, ids: &[EntityId]) -> Option<Vec3> {
 
 /// A cutscene starting cancels input under way, it does not freeze it: a box drag in progress
 /// (its node hidden, so it is not left over the cinematic) and a double-click in the making end,
-/// and an armed build placement or target mode is disarmed (its ghost goes). Runs on the start
-/// edge only; the selection itself is kept, inert.
+/// an armed build placement or target mode is disarmed (its ghost goes) and the points laid with the
+/// waypoint key are dropped. The selection goes where the game clears it ([`SelectRules::cutscene_clears`]),
+/// without a [`SelectionChanged`], which would play a voice; elsewhere it is kept, inert. Runs on the start
+/// edge only.
 pub fn cancel_on_cutscene_start(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut was: Local<bool>,
     mut drag: ResMut<Drag>,
     mut boxes: Query<&mut Visibility, With<SelectBox>>,
     hud: Option<ResMut<crate::ui::hud::HudState>>,
+    path: Option<ResMut<crate::shared::selection::WaypointPath>>,
+    content: Option<Res<ContentRes>>,
+    selection: Option<ResMut<Selection>>,
 ) {
     let now = crate::shared::run::cutscene_running(cine);
     let started = now && !*was;
@@ -624,6 +636,14 @@ pub fn cancel_on_cutscene_start(
     if let Some(mut h) = hud {
         h.placing = None;
         h.targeting = None;
+    }
+    if let Some(mut path) = path {
+        path.points.clear();
+    }
+    if content.is_some_and(|c| SelectRules::of(c.0.profile()).cutscene_clears)
+        && let Some(mut selection) = selection
+    {
+        selection.0.clear();
     }
 }
 
@@ -735,14 +755,18 @@ pub fn select(
             }
         }
         let prefer_combat = roots.is_some_and(|c| candidates.iter().any(|&id| roots_preferred_combat(&link, c, id)));
+        let prefers = content.filter(|c| SelectRules::of(c.0.profile()).box_prefers);
         for id in candidates {
-            if prefer_combat && roots.is_some_and(|c| {
-                roots_box_producer(&link, c, id)
-                    || link.curr().unit(id)
-                        .and_then(|u| c.0.unit(u.def))
-                        .is_some_and(|d| d.raw.i64("preferredSelect") == Some(0))
-            }) {
+            if prefer_combat && roots.is_some_and(|c| roots_box_producer(&link, c, id)) {
                 continue;
+            }
+            // Once a preferred unit is in, no other joins; the first one to come in sends the others away.
+            if let (Some(c), Some(&first)) = (prefers, sel.first()) {
+                match (preferred(&link, c, first), preferred(&link, c, id)) {
+                    (true, false) => continue,
+                    (false, true) => sel.clear(),
+                    _ => {}
+                }
             }
             push_unique(&mut sel, id);
         }
@@ -1188,6 +1212,41 @@ mod tests {
         assert_eq!(queued_orders(&mut app), 1);
     }
 
+    /// A cutscene clears the selection in the Armada II family, without a select voice, and leaves the groups; Armada I
+    /// and STA64's own rules keep it. The points of a path being laid go in every game.
+    #[test]
+    fn a_cutscene_clears_the_selection_and_the_laid_path() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let mut app = build_with_profile(true, profile);
+            click(&mut app, 100.0, 100.0);
+            ctrl_digit(&mut app, KeyCode::Digit0);
+            assert_eq!(sel(&app), [A], "{profile:?}");
+            // The waypoint key stays down: let go, it would send the path.
+            let key = app.world().resource::<KeyBindings>().keys(Action::EnterWaypoint)[0];
+            press(&mut app, key);
+            step(&mut app);
+            let path = crate::shared::selection::WaypointPath { points: vec![(SimVec3::ZERO, false)], laid: true };
+            app.insert_resource(path);
+            queued_orders(&mut app);
+            app.world_mut().resource_mut::<Messages<SelectionChanged>>().clear();
+            cutscene(&mut app, true);
+            step(&mut app);
+            let kept = match profile {
+                Profile::Sta1Classic | Profile::Native => vec![A],
+                Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => vec![],
+            };
+            assert_eq!(sel(&app), kept, "{profile:?}");
+            assert_eq!(app.world_mut().resource_mut::<Messages<SelectionChanged>>().drain().count(), 0, "{profile:?}");
+            assert_eq!(group(&app, 9), [A], "{profile:?}");
+            release(&mut app, key);
+            step(&mut app);
+            cutscene(&mut app, false);
+            step(&mut app);
+            assert_eq!(queued_orders(&mut app), 0, "the old path goes nowhere, {profile:?}");
+        }
+    }
+
     /// A box begun before the cutscene is cancelled when it starts: released after it, it
     /// selects nothing and its node is not left on screen.
     #[test]
@@ -1367,6 +1426,10 @@ mod tests {
         drag(&mut roots, (50.0, 50.0), (650.0, 350.0));
         assert_eq!(sel(&roots), [B, C], "combat excludes producers and explicit low priority craft, not ordinary utility craft");
 
+        // The key alone decides among craft: no weapon is asked for, and a preferred one sends the others away.
+        drag(&mut roots, (450.0, 50.0), (750.0, 550.0));
+        assert_eq!(sel(&roots), [C, Y2, EntityId(10)], "the low priority craft is not kept beside them");
+
         let mut dying = producer_box_app(sta_content::Profile::Fo4);
         let mut view = (**dying.world().resource::<SimLink>().curr()).clone();
         view.units.iter_mut().find(|u| u.id == Y2).unwrap().flags = UnitFlags::DYING;
@@ -1379,6 +1442,33 @@ mod tests {
         assert!(sel(&other).is_empty(), "other profiles still exclude stations");
         drag(&mut other, (50.0, 50.0), (650.0, 350.0));
         assert_eq!(sel(&other), [A, B, C], "other profiles retain their craft-only box behavior");
+    }
+
+    /// `preferredSelect` in the box: every Fleet Operations game keeps only preferred craft once one is caught, whatever
+    /// order they come in; the Armada games do not read the key.
+    #[test]
+    fn a_box_keeps_only_preferred_craft_in_fleet_operations() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let prefers = match profile {
+                Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+                Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => false,
+            };
+            let mut app = producer_box_app(profile);
+            drag(&mut app, (50.0, 50.0), (550.0, 150.0));
+            assert_eq!(sel(&app), if prefers { vec![B, C] } else { vec![A, B, C] }, "{profile:?}");
+            // Shift: a preferred one selected keeps the others out, and a preferred one caught sends the others away.
+            press(&mut app, KeyCode::ShiftLeft);
+            drag(&mut app, (50.0, 50.0), (150.0, 150.0));
+            assert_eq!(sel(&app).contains(&A), !prefers, "{profile:?}");
+            release(&mut app, KeyCode::ShiftLeft);
+            step(&mut app);
+            drag(&mut app, (50.0, 50.0), (150.0, 150.0));
+            assert_eq!(sel(&app), [A], "alone it is taken, {profile:?}");
+            press(&mut app, KeyCode::ShiftLeft);
+            drag(&mut app, (250.0, 50.0), (350.0, 150.0));
+            assert_eq!(sel(&app), if prefers { vec![B] } else { vec![A, B] }, "{profile:?}");
+        }
     }
 
     #[test]
@@ -1970,6 +2060,19 @@ mod tests {
         click(&mut app, 400.0, 400.0);
         ctrl_digit(&mut app, KeyCode::Digit1);
         assert!(group(&app, 0).is_empty());
+    }
+
+    /// The tenth group is the zero key's.
+    #[test]
+    fn the_zero_key_has_a_group_of_its_own() {
+        let mut app = app();
+        click(&mut app, 100.0, 100.0);
+        ctrl_digit(&mut app, KeyCode::Digit0);
+        click(&mut app, 300.0, 100.0);
+        ctrl_digit(&mut app, KeyCode::Digit9);
+        assert_eq!((group(&app, 9), group(&app, 8)), (vec![A], vec![B]));
+        tap(&mut app, KeyCode::Digit0);
+        assert_eq!(sel(&app), [A]);
     }
 
     #[test]

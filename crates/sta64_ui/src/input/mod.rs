@@ -12,6 +12,7 @@ pub mod hover_pick;
 pub mod input_map;
 pub mod orders;
 pub mod right_drag;
+pub mod rules;
 pub mod select;
 pub mod where_point;
 

@@ -17,7 +17,8 @@
 //!   fixed colours at half strength, stock Armada II rising to it with the readout (static).
 //! - **Place.** Left edge, spacing and distance below the unit's box are fixed in units of the GUI sheet's canvas; the
 //!   sheet gives each icon's rectangle (`selectSystem_<n>`) (static; the spacing measured).
-//! - **Art.** The install's global GUI sprite table has one numbered entry per system ([`SPRITE`]), read at run time.
+//! - **Art.** The install's global GUI sprite table has one numbered entry per system, read at run time. The sheet names
+//!   the entries (`selectSystem`); without a name they are [`SPRITE`] (static).
 //! - The icons lie under the HUD's panels (our choice).
 //! - Interim: none while a cineractive runs (not established for the originals).
 
@@ -43,8 +44,8 @@ use crate::shared::mounted::Mounted;
 use crate::shared::ui_profile::UiProfile;
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
 
-/// The sprite key of the system icons in the global GUI sprite table: entry `<key>.<n>` is the icon of the engine's
-/// system `n`.
+/// The sprite key of the system icons in the global GUI sprite table where the sheet names none: entry `<key>.<n>` is
+/// the icon of the engine's system `n`.
 pub const SPRITE: &str = "select_system";
 /// The height of the GUI sheet's canvas, in whose units the row is laid out.
 const CANVAS_HEIGHT: f32 = 1200.0;
@@ -69,6 +70,8 @@ const STEPS: f32 = 64.0;
 /// What the GUI sheet says about the icons.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct SystemIconStyle {
+    /// `selectSystem`, the sprite key of the icons ([`SPRITE`]).
+    pub sprite: String,
     /// Each icon's rectangle within its place, in canvas units, by icon number.
     pub rects: [Rect; COUNT],
     /// `systemIconCriticalColor`, for what is still to be repaired. Read by Roots only.
@@ -83,16 +86,17 @@ const YELLOW: [f32; 3] = [1.0, 1.0, 0.0];
 
 impl Default for SystemIconStyle {
     fn default() -> Self {
-        Self { rects: [Rect::new(0.0, 0.0, 23.0, 23.0); COUNT], critical: RED, disabled: YELLOW }
+        Self { sprite: SPRITE.to_owned(), rects: [Rect::new(0.0, 0.0, 23.0, 23.0); COUNT], critical: RED, disabled: YELLOW }
     }
 }
 
 impl SystemIconStyle {
-    /// From the sheet's rectangles and colours, each `None` where the sheet does not state it.
-    pub fn from_cfg(rects: [Option<Rect>; COUNT], critical: Option<Color>, disabled: Option<Color>) -> Self {
+    /// From the sheet's sprite key, rectangles and colours, each `None` where the sheet does not state it.
+    pub fn from_cfg(sprite: Option<&str>, rects: [Option<Rect>; COUNT], critical: Option<Color>, disabled: Option<Color>) -> Self {
         let own = Self::default();
         let colour = |c: Option<Color>, own| c.map(|c| { let c = c.to_srgba(); [c.red, c.green, c.blue] }).filter(|c| *c != [0.0; 3]).unwrap_or(own);
         Self {
+            sprite: sprite.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&own.sprite).to_owned(),
             rects: std::array::from_fn(|i| rects[i].unwrap_or(own.rects[i])),
             critical: colour(critical, own.critical),
             disabled: colour(disabled, own.disabled),
@@ -190,9 +194,9 @@ fn row_rects(b: Rect, window_height: f32, style: &SystemIconStyle) -> [Rect; COU
     })
 }
 
-/// The table entry of icon `index`: the numbered entry, and for the first one a bare entry too.
-pub fn icon_entry(table: &sta_assets::a2fmt::spr::SpriteTable, index: usize) -> Option<&sta_assets::a2fmt::spr::Sprite> {
-    table.sprite(&format!("{SPRITE}.{index}")).or_else(|| (index == 0).then(|| table.sprite(SPRITE)).flatten())
+/// The table entry of icon `index` under the sprite key `key`: the numbered entry, and for the first one a bare entry too.
+pub fn icon_entry<'a>(table: &'a sta_assets::a2fmt::spr::SpriteTable, key: &str, index: usize) -> Option<&'a sta_assets::a2fmt::spr::Sprite> {
+    table.sprite(&format!("{key}.{index}")).or_else(|| (index == 0).then(|| table.sprite(key)).flatten())
 }
 
 /// The faces of the five icons, when the look has them and the install defines the entries, and the pictures painted
@@ -202,6 +206,8 @@ pub struct SystemArt {
     faces: [Option<Face>; COUNT],
     painted: HashMap<PaintKey, Handle<Image>>,
     tried_for_mount: bool,
+    /// The sprite key the faces were looked up by.
+    sprite: String,
 }
 
 impl SystemArt {
@@ -216,20 +222,20 @@ impl SystemArt {
     }
 }
 
-pub(super) fn load_art(mut art: ResMut<SystemArt>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>) {
+pub(super) fn load_art(mut art: ResMut<SystemArt>, style: Res<SystemIconStyle>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>) {
     let Some(mounted) = mounted.filter(|_| bars_look(profile.as_deref())) else {
         if art.tried_for_mount {
             *art = SystemArt::default();
         }
         return;
     };
-    if art.tried_for_mount && !mounted.is_changed() {
+    if art.tried_for_mount && !mounted.is_changed() && art.sprite == style.sprite {
         return;
     }
     let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
     let mut cache = GuiSprites::default();
-    let faces = std::array::from_fn(|i| Face::of(icon_entry(&table, i)?, &mounted.0, &mut cache));
-    *art = SystemArt { faces, painted: HashMap::new(), tried_for_mount: true };
+    let faces = std::array::from_fn(|i| Face::of(icon_entry(&table, &style.sprite, i)?, &mounted.0, &mut cache));
+    *art = SystemArt { faces, painted: HashMap::new(), tried_for_mount: true, sprite: style.sprite.clone() };
 }
 
 /// One icon's node: `place` 0 to 4 in the unit's row.
@@ -237,6 +243,13 @@ pub(super) fn load_art(mut art: ResMut<SystemArt>, profile: Option<Res<UiProfile
 pub struct SystemIcon {
     pub unit: EntityId,
     pub place: u8,
+}
+
+impl SystemIcon {
+    /// The system the icon is of: its place in [`sta_sim::appearance::AppearanceView::systems`].
+    pub fn system(&self) -> usize {
+        ROW[usize::from(self.place)].0
+    }
 }
 
 /// The nodes of the icons.
