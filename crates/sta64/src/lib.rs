@@ -18,6 +18,7 @@ mod platform;
 mod audio;
 mod capture;
 mod save;
+mod command_errors;
 mod crash_report;
 mod shutdown;
 #[cfg(any(windows, target_os = "linux"))]
@@ -245,6 +246,11 @@ pub fn run(mut cfg: LaunchConfig) {
     );
 
     let mut app = App::new();
+    // The game itself: a command that fails is logged and the match goes on. The headless mission
+    // render is a test run and keeps Bevy's rule, as the tests do.
+    if cfg.mission_render.is_none() {
+        app.set_error_handler(command_errors::carry_on_after_a_failed_command);
+    }
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
         .init_resource::<shared::diagnostics::Diagnostics>()
