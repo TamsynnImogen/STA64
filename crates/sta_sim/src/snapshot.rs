@@ -854,7 +854,7 @@ impl Sim {
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
             script_paused, held_orders, groups, dying, gone_objects, over_stations, death_rings, wormhole_links, region_states, wormhole_transit,
-            belts, mine_arrays, script_objects, craft_systems, script_draw,
+            belts, mine_arrays, script_objects, craft_systems, script_draw, last_races,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
             // Set and cleared around one command.
@@ -1092,6 +1092,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&death_rings.rec()).expect("snapshot serialises"));
         // Appended in the development format: what scripts read of builds and trade visits that are over.
         out.extend(postcard::to_allocvec(&(production.memory_rec(), economy.trade_exit_rows())).expect("snapshot serialises"));
+        // Appended in the development format: the race each planet last lived under.
+        out.extend(postcard::to_allocvec(&last_races.rows()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2017,6 +2019,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the race each planet last lived under (`colony::last_race`).
+        let (last_race_rows, rest): (crate::colony::last_race::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2520,6 +2528,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         };
@@ -2592,6 +2601,8 @@ impl Sim {
         let seats: Vec<PlayerId> = sim.players.iter().map(|p| p.0).collect();
         sim.script_draw = crate::script_draw::ScriptDraw::restore(script_draw_rows, &sim.units, &seats)
             .ok_or_else(|| corrupt("script-written draw rows"))?;
+        sim.last_races = crate::colony::last_race::LastRaces::restore(last_race_rows, &sim.units)
+            .ok_or_else(|| corrupt("planets' last races"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
