@@ -30,7 +30,7 @@
 //! The height bars of mode 1 are STA64's own
 //! strategic-view bars (drawn by `render::strategic` whenever that view is active), so mode 1 draws
 //! the grid as mode 0 does. The key binding is STA64's own, interim (Alt+G); STA64 does not read an input map
-//! for it. Armada I's mission call `GridVisible` sets whether the grid is drawn ([`script_grid`]); the Armada II
+//! for it. Armada I's mission call `GridVisible` sets whether the grid is drawn (`script_grid`); the Armada II
 //! family's does nothing (read from the executable, static).
 //!
 //! One mesh: a line list rebuilt only when the map bounds change, one entity, one draw.
