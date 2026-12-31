@@ -1174,6 +1174,18 @@ impl Difficulty {
         }
     }
 
+    /// The levels a player may choose in `profile`, in the order of [`Difficulty::ALL`].
+    pub fn offered(profile: crate::Profile) -> &'static [Difficulty] {
+        match profile {
+            // Read from the executable, static: the engine knows no fourth level.
+            crate::Profile::Sta1Classic => &[Difficulty::Easy, Difficulty::Normal, Difficulty::Hard],
+            // Read from the executable, static.
+            crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => &Self::ALL,
+            // Ours, not chosen.
+            crate::Profile::Native => &Self::ALL,
+        }
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|d| d.key().eq_ignore_ascii_case(key.trim()))
     }
@@ -3584,6 +3596,15 @@ mod cfg_tests {
         assert_eq!(r.cfg.special_weapon_fire_modifier(Easy), CfgRules::DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS[0]);
         assert_eq!(r.cfg.special_weapon_fire_modifier(Normal), Fixed::from_int(3));
         assert_eq!(r.cfg.special_weapon_fire_modifier(Hardcore), quarter + quarter);
+    }
+
+    #[test]
+    fn hardcore_is_offered_in_every_game_but_armada_one() {
+        use crate::Profile;
+        for profile in Profile::ALL {
+            let hardcore = Difficulty::offered(profile).contains(&Difficulty::Hardcore);
+            assert_eq!(hardcore, profile != Profile::Sta1Classic, "{profile:?}");
+        }
     }
 
     #[test]

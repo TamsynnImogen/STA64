@@ -5,7 +5,7 @@ use sta_core::{TeamId, Vec3};
 
 use super::*;
 use crate::command::{AutonomyKind, AutonomyLevel, Command, CommandKind, Edit, Order};
-use crate::setup::{GameOptions, PlayerSetup};
+use crate::setup::{Control, GameOptions, PlayerSetup};
 use crate::{SimEvent, TickOutput, WorldSource};
 
 fn scene(profile: Profile, control: Control, bypass: bool) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
