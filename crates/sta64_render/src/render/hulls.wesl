@@ -76,8 +76,8 @@ struct NebulaLights {
 // angular speed, and its direction (engine axes) times the wave number, then the cloak ripple's lane: the cloak's and
 // the construction's opacity, the ripple's phase and its rule (0 none, 1 the engine's, 2 Roots').
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
-const SLOT_VEC4S: u32 = 6u;
-const MAX_WAVES: i32 = 2;
+const SLOT_VEC4S: u32 = 12u;
+const MAX_WAVES: i32 = 5;
 
 // The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
 fn unit_slot() -> u32 {

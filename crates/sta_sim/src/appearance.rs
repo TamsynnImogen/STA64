@@ -40,6 +40,9 @@ pub struct AppearanceView {
     /// Black hole creators and flux waves at work, for their model: in launch order.
     #[serde(default)]
     pub scaled_shots: Vec<ScaledShotRow>,
+    /// Nebula creators whose cloud stands, for their light: in launch order; drawing only.
+    #[serde(default)]
+    pub nebula_creators: Vec<ScaledShotRow>,
     /// Pitch (nose up) and bank (right wing up) in radians, in entity order: Director’s Cut
     /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
@@ -96,8 +99,8 @@ pub struct OverrideRow {
     pub hit: Tick,
 }
 
-/// A black hole creator or flux wave at work: its weapon, where it is, and the ticks it opened and ends (its scale over
-/// that span is the weapon's, [`sta_content::stock_special::ModelScale`]).
+/// A black hole creator, flux wave or nebula creator at work: its weapon, where it is, and the ticks it opened and ends
+/// (a black hole's or flux wave's scale over that span is the weapon's, [`sta_content::stock_special::ModelScale`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaledShotRow {
     pub weapon: ContentKey,
@@ -203,6 +206,7 @@ impl Sim {
             model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
             scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
+            nebula_creators: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.nebula_creators(db, &self.units, self.clock)),
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
                 .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))
