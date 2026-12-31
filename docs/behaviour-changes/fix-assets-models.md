@@ -1,6 +1,6 @@
 # PR #2984: Assimilated look, resting model tracks and the originals' model reading rules
 
-Evidence grade: read from the executable, static (Armada I and Armada II; the Fleet Operations games and Roots run Armada II's routines here).
+Evidence grade: read from the executable, static (Armada I and Armada II; the Fleet Operations games and Roots run Armada II's routines here, Roots with a version of its own for the second picture, read as well). Measured in Armada II and Roots: the look follows the unit's own race and never the team alone. Measured in Armada I, Armada II and Roots: repeating tracks without the `animation` key stand still, with the key at 2 they move.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
