@@ -551,6 +551,8 @@ impl Transporter {
 /// ([`super::boarding`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TransportAttack {
+    /// Only a class with `ASSAULT` takes the order.
+    pub order_needs_assault: bool,
     /// A plain attack order of a human's craft with `ASSAULT` becomes one, unless its special weapon autonomy is low.
     pub humans_convert: bool,
     /// One of a computer's craft becomes one at low special weapon autonomy too, and not only above it.
@@ -565,11 +567,11 @@ impl TransportAttack {
     pub(crate) fn of(profile: Profile) -> Option<Self> {
         match profile {
             // S
-            Profile::Sta2Classic => Some(Self { humans_convert: true, computers_convert_at_low: true, compares_crews: false }),
+            Profile::Sta2Classic => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: false }),
             // S: the executable's conversion, the hooks' comparison.
-            Profile::Fo3 | Profile::FleetOps4 => Some(Self { humans_convert: true, computers_convert_at_low: true, compares_crews: true }),
+            Profile::Fo3 | Profile::FleetOps4 => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: true }),
             // S
-            Profile::Fo4 => Some(Self { humans_convert: false, computers_convert_at_low: false, compares_crews: true }),
+            Profile::Fo4 => Some(Self { order_needs_assault: false, humans_convert: false, computers_convert_at_low: false, compares_crews: true }),
             // S: it has no such command.
             Profile::Sta1Classic => None,
             // ours, not chosen

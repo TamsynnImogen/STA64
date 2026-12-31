@@ -791,7 +791,7 @@ fn an_armada_one_boarding_run_is_pinned() {
 
 const A1_RUN_DIGEST: u64 = 0x3df3_8d5e_be2f_037a;
 
-// The transport attack in Roots, by `weldingAnimSpeed` (`transport_attack_by_weld`); the rest is in
+// The transport attack in Roots, whose order needs no `ASSAULT`; the rest is in
 // `transport_attack_tests`.
 
 /// Fo4 content; the carrier `alpha` has `weldingAnimSpeed` as given and no `ASSAULT`.
@@ -808,10 +808,10 @@ impl World {
     }
 }
 
-/// Roots does not ask for `ASSAULT`: a class with `weldingAnimSpeed` 0 takes the order without it.
+/// Roots does not ask for `ASSAULT`: a class without it takes the order and carries it out.
 #[test]
-fn a_zero_weld_carrier_on_roots_transport_attacks_without_the_assault_key_once_the_shields_are_down() {
-    let mut w = world_with(roots_db(Some(0.0)), PlayerId(1), "beta", 300);
+fn a_roots_craft_without_the_assault_key_takes_a_transport_attack_and_captures() {
+    let mut w = world_with(roots_db(None), PlayerId(1), "beta", 300);
     assert!(!w.db.unit(w.db.key("alpha").unwrap()).unwrap().transport.assault);
     w.set_crew(w.target, 2.5, CREW);
     assert!(w.attack(0));
@@ -823,14 +823,14 @@ fn a_zero_weld_carrier_on_roots_transport_attacks_without_the_assault_key_once_t
 }
 
 #[test]
-fn transport_attack_is_refused_without_the_weld_key_the_switch_or_from_a_non_player() {
-    for weld in [None, Some(1.0)] {
-        let mut w = world_with(roots_db(weld), PlayerId(1), "beta", 300);
-        assert!(!w.attack(0), "weldingAnimSpeed {weld:?}");
+fn a_transport_attack_is_refused_without_the_assault_key_outside_roots_and_from_a_non_player() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let plain = db_for(profile, None, true, &|_, _| {}, |r| r);
+        assert_eq!(world_with(plain, PlayerId(1), "beta", 300).attack(0), profile == Profile::Fo4, "{profile:?}");
+        let mute = db_for(profile, None, true, &|_, u| u.combat_orders_refused = true, |r| r);
+        assert!(!world_with(mute, PlayerId(1), "beta", 300).attack(0), "{profile:?}: without the COMBAT type bit");
     }
-    let classic = db_with(None, true, &|k, u| if k == "alpha" { u.transport.welding_anim_speed = Some(Fixed::ZERO) }, |r| r);
-    assert!(!world_with(classic, PlayerId(1), "beta", 300).attack(0), "switch off in Sta2Classic");
-    let mut w = world_with(roots_db(Some(0.0)), PlayerId(1), "beta", 300);
+    let mut w = world_with(roots_db(None), PlayerId(1), "beta", 300);
     let c = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::Transport { units: vec![w.carrier], target: w.target, attack: true }) };
     w.sim.step(&[c]);
     assert!(!w.sim.transports().is_attack(w.carrier), "a script is not a player");

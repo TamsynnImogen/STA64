@@ -333,8 +333,8 @@ fn a_transport_ordered_again_keeps_the_wait_for_its_next_party() {
     }
 }
 
-/// Roots: a class with `weldingAnimSpeed` 0 needs no `ASSAULT`, and its plain transport order becomes a transport
-/// attack where it cannot start.
+/// Roots: the plain transport order of a class with `weldingAnimSpeed` 0 becomes a transport attack where it cannot
+/// start.
 #[test]
 fn a_plain_transport_that_cannot_start_becomes_a_transport_attack_in_roots() {
     let weld = |profile, speed: i32, gap| scene_of(db(profile, &|raider| {

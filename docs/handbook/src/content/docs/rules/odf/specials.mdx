@@ -831,7 +831,7 @@ shieldsReturned = 0.75
 
 A craft with `assault = 1` can attack to capture (Armada II family; Armada I has no such key). It closes in and
 fires like any attacker. Once the target's shields are down and it is in transporter range, the craft stops firing
-and beams boarding parties over, down to 9 crew of its own. It fires again when it can no longer board.
+and beams boarding parties over, as long as it has more than a fixed small crew left. It fires again when it can no longer board.
 
 ```ini title="my_boarder.odf"
 assault = 1
@@ -850,8 +850,9 @@ The capture command orders it. A plain attack becomes one as well:
 - Under Fleet Operations and Roots a computer's craft boards only a target with less crew than half its own maximum,
   and a human's craft that picked the target itself only one with less crew than its own maximum. A player's order
   is not weighed.
-- In Roots a craft with `weldingAnimSpeed = 0` takes the capture command without `assault`, and its plain transport
-  order becomes a transport attack when it cannot start, for example because the enemy's shields are up.
+- The palette offers the capture command for `assault = 1` only. In Roots any craft with `combat = 1` carries out
+  the order if it comes otherwise, and the plain transport order of a craft with `weldingAnimSpeed = 0` becomes a
+  transport attack when it cannot start, for example because the enemy's shields are up.
 
 ## Captures by boarding
 

@@ -12,7 +12,8 @@
 //! fires. While its target can be boarded (an enemy with its shields down, in transporter
 //! range, more own crew than the floor) it beams parties over instead, and neither fires nor
 //! manoeuvres ([`Sim::step_transport_attacks`]). It has no red status stop: it goes on to the crew floor.
-//! - A craft with `ASSAULT` takes the order; in Roots one with `weldingAnimSpeed` 0 too.
+//! - A craft with `ASSAULT` takes the order; in Roots any craft does that may attack at all. The palette offers
+//!   it for `ASSAULT` alone ([`attack_offered`]).
 //! - A plain attack of a craft with `ASSAULT` becomes one, by who commands it and its special
 //!   weapon autonomy ([`TransportAttack`]).
 //! - On a target it was not ordered at, a human's craft boards at high special weapon autonomy, at
@@ -308,10 +309,16 @@ pub struct TransportsRec {
     pub attacks: Vec<EntityId>,
 }
 
-/// Whether a craft of this class takes a player's transport attack order: `ASSAULT` in the Armada II family, in Roots
-/// `weldingAnimSpeed = 0` too; never without the COMBAT type bit.
-pub fn attack_capable(db: &ContentDb, d: &UnitDef) -> bool {
-    TransportAttack::of(db.profile()).is_some() && !d.combat_orders_refused && (d.transport.assault || attacks_by_weld(db, d))
+/// Whether a craft of this class takes a player's transport attack order: never without the COMBAT type bit, and in
+/// some games only with `ASSAULT`.
+fn attack_capable(db: &ContentDb, d: &UnitDef) -> bool {
+    TransportAttack::of(db.profile()).is_some_and(|rules| d.transport.assault || !rules.order_needs_assault) && !d.combat_orders_refused
+}
+
+/// Whether the palette offers a craft of this class the transport attack: with `ASSAULT` only, also in Roots, which
+/// takes the order without it (read from the executables, static).
+pub fn attack_offered(db: &ContentDb, d: &UnitDef) -> bool {
+    d.transport.assault && attack_capable(db, d)
 }
 
 /// Roots: the class whose plain transport order may become a transport attack.

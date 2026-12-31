@@ -7,6 +7,6 @@ purpose = "Commands-config relay: Shows the Assault Transport command"
 
 [support]
 status = "partial"
-note = "Armada II family flag: the craft takes the transport attack (capture) order, and its plain attack orders become one: a computer's always (Roots: unless its special weapon autonomy is low), a human's at medium or high special weapon autonomy (not in Roots). Roots does not ask for it on the order itself; STA64 takes the order there from craft with this flag or with `weldingAnimSpeed` 0. Limit: the original boards only once the target is within weapon range too, STA64 within transporter range alone. Armada I has no such key. Executables and hooks (static)."
+note = "Armada II family flag: the craft takes the transport attack (capture) order, and its plain attack orders become one: a computer's always (Roots: unless its special weapon autonomy is low), a human's at medium or high special weapon autonomy (not in Roots). The command palette offers the order with this flag only; Roots takes an order that comes otherwise from any craft with the COMBAT flag. Limit: the original boards only once the target is within weapon range too, STA64 within transporter range alone. Armada I has no such key. Executables and hooks (static)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

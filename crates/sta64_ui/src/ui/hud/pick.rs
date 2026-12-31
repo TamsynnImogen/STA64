@@ -1053,7 +1053,7 @@ mod target_tests {
     fn mine_available(f: &HudFeed) -> bool { target_mode_available(f, TargetMode::Mine) }
 
     #[test]
-    fn roots_transport_attack_uses_only_ready_zero_weld_carriers() {
+    fn roots_transport_attack_uses_only_ready_carriers_with_assault() {
         let fake = sta_content::fake::db();
         let mut builder = sta_content::ContentDb::builder()
             .profile(sta_content::Profile::Fo4)
@@ -1061,7 +1061,9 @@ mod target_tests {
         for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
         for unit in fake.units() {
             let mut unit = unit.clone();
-            if unit.odf == "fx_cruiser" { unit.transport.welding_anim_speed = Some(Fixed::ZERO); }
+            unit.transport.assault = unit.odf == "fx_cruiser";
+            // It makes no button: the sim turns a blocked transport order of such a craft into the attack.
+            unit.transport.welding_anim_speed = Some(Fixed::ZERO);
             builder = builder.unit(unit);
         }
         let mut f = feed(&[1, 2]);
