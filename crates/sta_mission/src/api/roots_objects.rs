@@ -11,7 +11,7 @@
 //!   instead (interim; docs/todo);
 //! - entity `class` is the class object: `label` (the class label), `odf` (the ODF file name) and
 //!   `name` (the ODF's `unitName`, as authored). `name = s` would rewrite the class for every unit of
-//!   it, which waits on a ruling: accepted and counted, no effect;
+//!   it, which is not in STA64 yet: accepted and counted, no effect;
 //! - on a repair ship's class object, `repairRate` is the class's `repairRate` (the engine's class
 //!   default when the ODF has none). The loader's `class` property builds the class object through
 //!   its class factory, which makes a repair ship's class a `RepairShipClass` and every terrain
@@ -19,9 +19,9 @@
 //!   and utritium ball class objects are built only by the object wrappers' own `getClass`, which
 //!   nothing in the loader calls (read from the Roots binary, static). Their properties therefore
 //!   read nil on every class object, as in Roots. Every class-object setter would change the class
-//!   for every unit of it, which waits on a ruling: accepted and counted, no effect;
+//!   for every unit of it, which is not in STA64 yet: accepted and counted, no effect;
 //! - `Map.min` and `Map.max` are the map's bounds. Their setters rewrite the bounds mid-game, which
-//!   waits on a ruling: accepted and counted, no effect;
+//!   is not in STA64 yet: accepted and counted, no effect;
 //! - `Resources.Type` is the loader's resource numbering;
 //! - `Map:loadStarfield(model, odf)` asks the client for that background, and `Map_.Visibility` holds the
 //!   loader's three visibility numbers while `Map.Visibility` is nil.
@@ -87,9 +87,9 @@ impl GameObjectClass {
         if self.repair_rate.is_some() { "RepairShipClass" } else { "GameObjectClass" }
     }
 
-    /// `<type>.<field> = v`: the class for every unit of it, which waits on a ruling.
+    /// `<type>.<field> = v`: the class for every unit of it, which is not in STA64 yet.
     fn count_setter(&self, field: &str) {
-        let what = format!("{}.{field} = v (class data at run time: waits on a ruling)", self.type_name());
+        let what = format!("{}.{field} = v (class data at run time, not in STA64 yet)", self.type_name());
         self.ctx.borrow_mut().unsupported(&what);
     }
 }
@@ -100,7 +100,7 @@ impl UserData for GameObjectClass {
         f.add_field_method_get("odf", |_, c| Ok(c.odf.clone()));
         f.add_field_method_get("name", |_, c| Ok(c.name.clone()));
         f.add_field_method_set("name", |_, c, _: Value| {
-            c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time: waits on a ruling)");
+            c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time, not in STA64 yet)");
             Ok(())
         });
         f.add_field_method_get("repairRate", |_, c| Ok(c.repair_rate.map(f64::from)));
@@ -206,7 +206,7 @@ impl UserData for Map {
                 vector(lua, p)
             });
             f.add_field_method_set(name, move |_, m, _: Value| {
-                m.0.borrow_mut().unsupported(&format!("Map.{name} = v (map bounds at run time: waits on a ruling)"));
+                m.0.borrow_mut().unsupported(&format!("Map.{name} = v (map bounds at run time, not in STA64 yet)"));
                 Ok(())
             });
         }

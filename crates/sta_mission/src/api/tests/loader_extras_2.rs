@@ -59,7 +59,7 @@ fn class_is_an_object_with_label_odf_and_name() {
     let db = sta_content::fake::db();
     let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
     assert_eq!(read, (def.class.0.clone(), "fx_cruiser.odf".into(), def.raw.str("unitName").unwrap_or_default().to_owned()));
-    assert!(g.rt.unsupported().iter().any(|(k, _)| k.contains("GameObjectClass.name")), "the setter waits on a ruling: counted");
+    assert!(g.rt.unsupported().iter().any(|(k, _)| k.contains("GameObjectClass.name")), "the setter is not in STA64 yet: counted");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn map_bounds_and_resource_types() {
     // y is the combat ceiling, the engine's default without a header (batch L2).
     assert_eq!(read, (-800.0, -600.0, 900.0, 80.0));
     rt.eval::<()>("Map.min = Vector(1, 2, 3)").unwrap();
-    assert_eq!(rt.eval::<f64>("return Map.min.x").unwrap(), -800.0, "the setter waits on a ruling");
+    assert_eq!(rt.eval::<f64>("return Map.min.x").unwrap(), -800.0, "the setter is not in STA64 yet");
     assert!(rt.unsupported().iter().any(|(k, _)| k.contains("Map.min =")), "{:?}", rt.unsupported());
     let types: Vec<i64> = rt.eval(
         "local T = Resources.Type; return { T.Crew, T.Officers, T.Dilithium, T.Latinum, T.Metal, T.Biomatter, T.Tritanium, T.Supply, T.CollectiveConnections }",
