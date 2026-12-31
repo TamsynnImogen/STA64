@@ -115,9 +115,10 @@ craft held while it is dying goes that much later.
   warns and uses half of `waveArc`.
 - **Repulsion field** (`rfield` ordnance, every game). A craft it hits is
   pushed away from the shooter by the ordnance's `repulsionForce`; stations are
-  not pushed. The push belongs to the ordnance, so any launcher class that fires
-  it pushes: a `cannon` hits at once, a `launcher` flies the ordnance to its
-  target first.
+  not pushed, and in the Armada II family take no damage from it either. The
+  push belongs to the ordnance, so any launcher class that fires it pushes: a
+  `cannon` hits at once, a `launcher` (and in Fleet Operations 4 and Roots a
+  `cannonimp`) flies the ordnance to its target first.
 - **Tractor beam** (every game). `targetRange` is read only by the holding,
   tech assimilation and tractor beam classes, and only the tractor beam uses
   it: each tick it pulls the target towards the owner, in three dimensions, by
