@@ -16,8 +16,8 @@ fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-/// A yard with a berth and a cruiser of `radius` whose shields never recharge and whose hull takes `rate` per point to
-/// mend.
+/// A yard with a berth, a cruiser of `radius` and a small frigate. Their shields never recharge and their hulls take
+/// `rate` per point to mend.
 fn content(profile: Profile, radius: i32, rate: f64) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let boarding = RaceBoarding { retreat_strength: Fixed::from_f64(0.3), ..RaceBoarding::default() };
@@ -33,8 +33,8 @@ fn content(profile: Profile, radius: i32, rate: f64) -> Arc<ContentDb> {
                 u.repair.repair_facility = Some(true);
                 u.radius = Fixed::from_int(120);
             }
-            "fx_cruiser" => {
-                u.radius = Fixed::from_int(radius);
+            "fx_cruiser" | "fx_frigate" => {
+                u.radius = Fixed::from_int(if u.odf == "fx_cruiser" { radius } else { 40 });
                 u.hull = Fixed::from_int(100);
                 u.shields.max = Fixed::from_int(200);
                 u.shields.recharge = Fixed::ZERO;
@@ -162,6 +162,14 @@ fn a_computers_ship_does_not_come_back_to_a_yard_it_did_not_get_to() {
         sim.step(&[]);
         sim.step(&[]);
         assert_eq!(sim.repairs().yard_of(ship), Some(yard), "{profile:?}: it tries from the other side");
+        // From the same place after a while, too: what closed the way may have gone.
+        until_out_of_line(&mut sim, ship, LIMIT);
+        assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: still in line on the other side");
+        let again = (0..130).find(|_| {
+            (0..TICK_HZ).for_each(|_| drop(sim.step(&[])));
+            sim.repairs().yard_of(ship).is_some()
+        });
+        assert!(again.is_some_and(|s| s > 100), "{profile:?}: back in line after {again:?} s");
         // Nothing is left behind by a yard or ship that is gone.
         until_out_of_line(&mut sim, ship, LIMIT);
         assert!(!sim.repairs().unreached_rows().is_empty(), "{profile:?}");
@@ -185,13 +193,70 @@ fn ships_waiting_behind_a_long_repair_keep_their_places() {
                 sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(40);
             }
             order(&mut sim, Order::Repair { units: ships.clone(), yard: Some(yard) });
-            for _ in 0..240 * TICK_HZ {
-                let events = sim.step(&[]).events;
-                for &ship in &ships {
-                    assert_eq!(ended(&events, ship), 0, "{case}: {ship:?} lost its place at {:?} after {} s, line {:?}", sim.unit(ship).unwrap().pos.to_f32(), sim.tick / u64::from(TICK_HZ), sim.repairs().queue(yard));
-                }
-            }
-            assert_eq!(sim.repairs().queue(yard), &ships[..], "{case}: the setting tests nothing");
+            all_keep_their_places(&mut sim, yard, &ships, &case);
         }
     }
+}
+
+/// Four minutes behind a long repair: no ship of the line loses its place.
+fn all_keep_their_places(sim: &mut Sim, yard: EntityId, ships: &[EntityId], case: &str) {
+    for _ in 0..240 * TICK_HZ {
+        let events = sim.step(&[]).events;
+        for &ship in ships {
+            assert_eq!(ended(&events, ship), 0, "{case}: {ship:?} lost its place at {:?} after {} s", sim.unit(ship).unwrap().pos.to_f32(), sim.tick / u64::from(TICK_HZ));
+        }
+    }
+    assert_eq!(sim.repairs().queue(yard), ships, "{case}: the setting tests nothing");
+}
+
+/// The second ship cannot get to its place at all: its trip does not end before its turn, but then it does.
+#[test]
+fn a_ship_whose_place_in_the_line_is_closed_waits_for_its_turn() {
+    for profile in Profile::ALL {
+        let mut sim = game(content(profile, 60, 0.002), Control::Human, ring(), None);
+        let yard = put(&mut sim, "fx_yard", v(-2600, 0));
+        // The first is at the yard, the second behind the ring of asteroid fields, inside.
+        let ships = [put(&mut sim, "fx_frigate", v(-2600, 700)), put(&mut sim, "fx_frigate", Vec3::ZERO)];
+        for ship in ships {
+            sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(10);
+        }
+        order(&mut sim, Order::Repair { units: ships.to_vec(), yard: Some(yard) });
+        assert!(!sim.waits_at_yard(ships[1]), "{profile:?}: it is on its way");
+        all_keep_their_places(&mut sim, yard, &ships, &format!("{profile:?}"));
+
+        // When the first is gone its turn has come, and nobody stands in line for good.
+        order(&mut sim, Order::Stop { units: vec![ships[0]] });
+        assert_eq!(sim.repairs().queue(yard), &ships[1..], "{profile:?}");
+        let events = until_out_of_line(&mut sim, ships[1], LIMIT);
+        assert_eq!((ended(&events, ships[1]), sim.repairs().yard_of(ships[1])), (1, None), "{profile:?}");
+    }
+}
+
+/// A very large ship behind two small ones, their places all on one point of the map's edge.
+#[test]
+fn a_very_large_ship_behind_small_ones_keeps_its_place() {
+    for profile in Profile::ALL {
+        let bounds = (Vec3 { y: Fixed::from_int(-600), ..v(-8000, -400) }, Vec3 { y: Fixed::from_int(600), ..v(8000, 8000) });
+        let mut sim = game(content(profile, 240, 0.002), Control::Human, Vec::new(), Some(bounds));
+        let yard = put(&mut sim, "fx_yard", Vec3::ZERO);
+        let ships = [put(&mut sim, "fx_frigate", v(500, -300)), put(&mut sim, "fx_frigate", v(700, -300)), put(&mut sim, "fx_cruiser", v(1300, 0))];
+        for ship in ships {
+            sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(10);
+        }
+        order(&mut sim, Order::Repair { units: ships.to_vec(), yard: Some(yard) });
+        all_keep_their_places(&mut sim, yard, &ships, &format!("{profile:?}"));
+    }
+}
+
+/// Nobody docks while a repaired ship is on its way out: the first in line waits then.
+#[test]
+fn the_first_in_line_waits_while_a_ship_leaves_the_yard() {
+    let mut sim = game(content(Profile::Sta2Classic, 60, 2.0), Control::Human, Vec::new(), None);
+    let yard = put(&mut sim, "fx_yard", Vec3::ZERO);
+    let [ship, repaired] = [v(2000, 0), v(0, 100)].map(|at| put(&mut sim, "fx_cruiser", at));
+    sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(40);
+    order(&mut sim, Order::Repair { units: vec![ship], yard: Some(yard) });
+    assert!(!sim.waits_at_yard(ship));
+    assert!(sim.repairs.restore_dock_motions(vec![(repaired, yard, super::dock::DockMotion::Leaving)], &sim.units));
+    assert!(sim.waits_at_yard(ship));
 }

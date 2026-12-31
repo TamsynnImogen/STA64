@@ -101,7 +101,9 @@ an obstacle counts as headway all the time.
   seconds then apply.
 - A ship on its way to a repair yard is on a move like any other. When that ends
   as blocked, the ship leaves the yard's line. A computer player's ship then
-  leaves that yard out until it is somewhere else; it may take another one.
+  leaves that yard out until it is somewhere else or two minutes have passed; it
+  may take another one. Only the first ship in the line gives up this way: one
+  behind it goes on trying until its turn comes.
 
 The time does not run while a ship waits for a reason. This covers a ship waiting for a moving
 asteroid field to pass, a formation

@@ -75,8 +75,9 @@
 //! Once the craft builds, or turns into its station, it has no way to go.
 //!
 //! **A repair trip** is watched on the way to the yard like any move, and when it ends the ship leaves
-//! the yard's line. Only a ship that has come to its place in the line, or is on the dock motion,
-//! waits ([`Sim::waits_at_yard`]).
+//! the yard's line. A ship at its place in the line, or on the dock motion, waits
+//! ([`Sim::waits_at_yard`]). One behind the first gets the help above, but its trip does not end before
+//! its turn: it may be the line that holds it up, and the first in line is always watched.
 //!
 //! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
@@ -203,6 +204,13 @@ pub(crate) struct Row {
     pub headway: bool,
     /// The craft's looks for a narrow way.
     pub look: Look,
+}
+
+impl Row {
+    /// Whether the craft may plan another way: once, and again after headway of its own, [`REPLANS`] in all.
+    fn may_replan(&self) -> bool {
+        self.replans == 0 || self.replans < REPLANS && self.headway
+    }
 }
 
 /// A replan's keep-out: the one planned round and the centre of the craft's own.
@@ -518,8 +526,7 @@ impl Watchdog {
             r.since = tick;
             r.headway = true;
         }
-        let may = r.replans == 0 || (r.replans < REPLANS && r.headway);
-        may && tick.saturating_sub(r.since) >= REPLAN
+        r.may_replan() && tick.saturating_sub(r.since) >= REPLAN
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<KeepOut>) {
@@ -705,6 +712,7 @@ impl Sim {
             if self.follows_idle_leader(id) {
                 self.watchdog.follow_slot(id, target);
             }
+            let behind = self.behind_in_line(id);
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 old => {
@@ -714,6 +722,9 @@ impl Sim {
                     continue;
                 }
             };
+            if behind && (!row.may_replan() || tick.saturating_sub(row.since) > REPLAN) {
+                row.since = tick;
+            }
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
