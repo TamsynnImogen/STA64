@@ -863,11 +863,13 @@ pub fn attach_models(
         };
         // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
         // now, a picture of one by its class's.
-        let borg = override_model.is_none()
-            && sim.and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
-                .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
+        let of_race = sim
+            .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
+            .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
+        let borg = override_model.is_none() && of_race;
         if sim.is_some() {
-            commands.entity(e).insert(assimilated::Assimilated(borg));
+            // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.
+            commands.entity(e).insert(assimilated::Assimilated(of_race));
         }
         parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {

@@ -20,7 +20,7 @@ use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink};
 /// engine compares it as written, so a race named with a capital has no such look.
 const BORG: &str = "borg";
 
-/// On a unit's root: whether its model was built with the assimilated look.
+/// On a unit's root: whether its race asked for the assimilated look when its model was built.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Assimilated(pub bool);
 
