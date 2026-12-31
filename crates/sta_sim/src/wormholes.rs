@@ -451,7 +451,7 @@ impl Sim {
     /// Move craft along stock gate splines; temporary transwarp ends keep their ring exit.
     pub(crate) fn step_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], pairs: &[(EntityId, EntityId)]) {
         if self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
-            self.join_wormholes(goers, false);
+            self.join_wormholes(goers, goers, false);
             self.step_transits(goers, pairs, false);
             self.step_gates();
             return;
@@ -465,7 +465,7 @@ impl Sim {
             .flat_map(|&(gate, partner)| [gate, partner]).collect();
         let normal = |gate: EntityId| !temporary.contains(&gate) || scripted.contains(&gate);
         let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
-        self.join_wormholes(&stock, true);
+        self.join_wormholes(&stock, goers, true);
         self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
         self.step_transits(goers, pairs, true);
         self.step_stuffed_craft(pairs);
@@ -544,8 +544,9 @@ impl Sim {
     }
 
     /// Goers within their arrival tolerance of the entry point join its queue.
-    /// A craft that stops flying toward its gate drops the carried order.
-    fn join_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], a2: bool) {
+    /// A craft that stops flying toward its gate drops the carried order. `all`: every goer of the tick, also those
+    /// of the temporary gates, which have no queue: a craft sent to one keeps what it carries until its ring exit.
+    fn join_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], all: &[(EntityId, EntityId, EntityId)], a2: bool) {
         for &(id, gate, _) in goers {
             let Some(g) = self.units.get(gate) else { continue };
             let Some(u) = self.units.get(id) else { continue };
@@ -571,7 +572,7 @@ impl Sim {
             }
         }
         if self.wormhole_transit.pending.is_empty() { return; }
-        let flying: Vec<(EntityId, EntityId)> = goers.iter().map(|&(id, gate, _)| (id, gate)).collect();
+        let flying: Vec<(EntityId, EntityId)> = all.iter().map(|&(id, gate, _)| (id, gate)).collect();
         let mut lost = Vec::new();
         self.wormhole_transit.pending.retain(|&id, p| {
             let flies = flying.contains(&(id, p.gate));
@@ -969,7 +970,17 @@ impl Sim {
 
     /// The gate `leader` is bound for: ordered into it, sent to it or in its entry queue. `goers`: the tick's
     /// ([`Self::wormhole_goers`]).
+    ///
+    /// In the Armada II family a leader whose engines are down is bound for no gate unless it is in the queue already:
+    /// the queue takes no such craft ([`Self::join_wormholes`]), so its escorts would go through and wait beyond the
+    /// gate for good. Armada I's queue takes it.
     fn gate_ahead_of(&self, leader: EntityId, goers: &[(EntityId, EntityId, EntityId)]) -> Option<EntityId> {
+        if let Some(queued) = self.wormhole_transit.transits.get(&leader).filter(|tr| tr.phase == Phase::Entering) {
+            return Some(queued.gate);
+        }
+        if self.a2_gate_transit() && self.units.get(leader).is_some_and(|u| !u.mobile()) {
+            return None;
+        }
         self.wormhole_transit.going_into(leader).or_else(|| goers.iter().find(|g| g.0 == leader).map(|g| g.1))
     }
 

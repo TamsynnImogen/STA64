@@ -634,7 +634,8 @@ impl Sim {
         self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
-            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
+            // A building site is no craft yet and counts for no seat: the computer players log no loss for it.
+            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && !removed.is_unfinished() {
                 self.events.push(SimEvent::Lost { id, owner: removed.owner, at: removed.pos, max_shields: removed.shields.max });
             }
         }

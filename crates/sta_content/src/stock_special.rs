@@ -518,12 +518,27 @@ pub fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
     })
 }
 
+/// How long a clairvoyance reveals its target. `key`: the ordnance's `specialValue`.
+fn clairvoyance_time(key: sta_core::Tick, profile: crate::Profile) -> sta_core::Tick {
+    use crate::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Fo4 => key,
+        // One second; the class does not ask for the key (read from the executable, static; the Fleet Operations
+        // hooks leave it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => sta_core::seconds_to_ticks(1.0),
+        // Armada I is not read; its special is not built here. Native is STA64's own.
+        Profile::Sta1Classic | Profile::Native => key,
+    }
+}
+
 pub(crate) fn parse(
     launcher: &mut Reader<'_>,
     ordnance: Option<&sta_odf::Odf>,
     class: &str,
     ord_class: Option<&str>,
     a1: bool,
+    profile: crate::Profile,
 ) -> Option<(StockSpecial, sta_core::Tick)> {
     if class == "speed_boost" && !a1 {
         // `speedModifier`, with the engine's default when absent (read from the executable, static). A negative factor is kept: Roots
@@ -643,7 +658,9 @@ pub(crate) fn parse(
         ("cannon", Some("romulanspy")) => {
             return Some((StockSpecial::RomulanSpy, ord.ticks("lifeSpan")));
         }
-        ("areacannon", Some("clairvoyance")) if !a1 => StockSpecial::Clairvoyance,
+        ("areacannon", Some("clairvoyance")) if !a1 => {
+            return Some((StockSpecial::Clairvoyance, clairvoyance_time(duration, profile)));
+        }
         ("cannon", Some("override")) => StockSpecial::ComputerOverride,
         // The push belongs to the repulsion field ordnance's hit, so any launcher class that fires it pushes:
         // Roots fires it from a plain launcher (read from the executables, static).

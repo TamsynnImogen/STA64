@@ -769,6 +769,12 @@ fn a_site_goes_with_its_rig() {
         let events = sim.step(&[]).events;
         assert!(events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::event::Removal::Removed, .. } if *id == station)),
             "{profile:?}: {events:?}");
+        // The rig is a loss for the computer players' maps, the site is not one more. Before: both were.
+        let lost: Vec<EntityId> = events.iter().filter_map(|e| match e {
+            SimEvent::Lost { id, .. } => Some(*id),
+            _ => None,
+        }).collect();
+        assert_eq!(lost, [rig], "{profile:?}");
         assert_eq!(dilithium(&sim), stock, "{profile:?}");
     }
 }

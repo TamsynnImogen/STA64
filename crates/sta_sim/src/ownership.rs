@@ -245,7 +245,7 @@ impl Sim {
     }
 
     /// Ends what ties a unit to others of the side it leaves: docks, trade routes, resupply, repairs,
-    /// recycling, crew transports, recrewing and colonizing. A saved match is refused where one of them joins
+    /// recycling, crew transports, recrewing, colonizing and what it carries through a gate. A saved match is refused where one of them joins
     /// two sides.
     fn leave_old_side(&mut self, id: EntityId) {
         self.weapons.ammunition.forget_markers(id);
@@ -257,6 +257,9 @@ impl Sim {
         self.repairs.remove_entity(id);
         self.recycles.remove_entity(id);
         self.colonies_craft_transferred(id);
+        // The order it carried to a gate was its old side's, and so is the ward it waits for beyond one.
+        self.wormhole_transit.drop_post(id);
+        self.wormhole_transit.ahead.remove(&id);
     }
 
     /// A2FOODFVariants only exchanges live vessel classes of the same

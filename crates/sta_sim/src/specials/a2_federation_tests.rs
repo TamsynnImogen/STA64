@@ -764,6 +764,34 @@ fn separated_halves_and_the_rejoined_ship_keep_the_name() {
     }
 }
 
+/// A guard sent to a temporary gate keeps what it carries there while it flies. Before: its order was given back and
+/// taken again every tick, so nothing that watches an order ever saw it last.
+#[test]
+fn a_guard_on_its_way_to_a_transwarp_gate_is_sent_once() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _) = open_gate(profile, None);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let (gate, entry) = (entry, sim.units.get(entry).unwrap().pos);
+        let guard = spawn(&mut sim, "target", 0, -600);
+        let ward = spawn(&mut sim, "target", 0, -900);
+        let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
+        sim.step(&[
+            order(1, Order::Guard { units: vec![guard], ward }),
+            order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
+        ]);
+        let mut on_its_way = 0;
+        for _ in 0..90 * TICK_HZ {
+            sim.step(&[]);
+            if sim.wormhole_transit.going_into(guard) == Some(gate) {
+                assert!(sim.scripted.job(guard).is_none(), "{profile:?}: the order is carried, not running");
+                on_its_way += 1;
+            }
+        }
+        assert!(on_its_way > 1, "{profile:?}: {on_its_way} ticks on its way");
+        assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
+    }
+}
+
 /// A temporary gate has no queues. A guard nearer to it than its ward still goes through once and waits on the far
 /// side. Before the note was taken there it flew back to the near end.
 #[test]

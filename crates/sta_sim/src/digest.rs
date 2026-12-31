@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, craft names (once any), perceived owners, eliminations, pending start-effect rows |
 //! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts; Armada II family mine arrays |
-//! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
+//! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage; yard lines and the yards a computer's ship gave up; the enemies the stuck-order watch gave up and the idle craft's own picks |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
 //!
@@ -319,6 +319,10 @@ impl Sim {
         if !self.repairs.is_empty() {
             self.repairs.hash_into(&mut h);
         }
+        // What decides later orders and is not seen in positions: the yards a computer's ship gave up, the enemies
+        // the stuck-order watch ended attacks on and the idle craft's own picks (nothing is hashed without any).
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
         self.recycles.hash_into(&mut h);
         self.nebula_shields.hash_into(&mut h);
         if !self.relations.is_empty() {
@@ -723,6 +727,23 @@ mod tests {
         after.autonomy.set_for_test(id, [2, 0]);
         assert_eq!(before.section_digests().differing(&after.section_digests()), ["combat"]);
         assert_ne!(before.digest(), after.digest());
+    }
+
+    /// What a retreat and the stuck-order watch remember for later orders is in the combat section; without any of it
+    /// a world hashes as before.
+    #[test]
+    fn given_up_yards_and_enemies_and_own_picks_are_in_the_combat_section() {
+        let ids: Vec<EntityId> = sim().units.iter().map(|u| u.id).collect();
+        let (a, b) = (ids[0], ids[1]);
+        let cases: [fn(&mut Sim, EntityId, EntityId); 3] = [
+            |s, a, b| assert!(s.repairs.restore_unreached(vec![(a, b, v(3, 4), 7)], &s.units)),
+            |s, a, b| s.watchdog.give_up_for_test(a, b, v(3, 4)),
+            |s, a, b| s.watchdog.picked(a, b),
+        ];
+        for (i, case) in cases.into_iter().enumerate() {
+            let (sections, _) = effect(|s| case(s, a, b));
+            assert_eq!(sections, ["combat"], "case {i}");
+        }
     }
 
     #[test]

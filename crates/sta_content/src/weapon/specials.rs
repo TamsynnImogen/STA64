@@ -98,9 +98,10 @@ pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn a2_special(
-    launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, armada2: bool, file: &str,
+    launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, profile: crate::Profile, file: &str,
     warnings: &mut Vec<Warning>,
 ) -> Option<A2SpecialDef> {
+    let armada2 = profile.is_armada2();
     let mut l = Reader { odf: launch, file, warnings };
     if l.flag("special") != Some(true) {
         return None;
@@ -156,7 +157,7 @@ pub(super) fn a2_special(
         (_, Some("psychonicblast")) => A2Effect::PsychonicBlast(Fixed::ZERO),
         (_, Some("micro")) => A2Effect::MicroDrain { system: 0, per_second: Fixed::ZERO },
         _ => {
-            let (stock, ticks) = crate::stock_special::parse(&mut l, ordnance, own, ord_class, a1)?;
+            let (stock, ticks) = crate::stock_special::parse(&mut l, ordnance, own, ord_class, a1, profile)?;
             duration = ticks;
             A2Effect::Stock(stock)
         }

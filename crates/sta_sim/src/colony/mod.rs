@@ -35,9 +35,9 @@
 //! differs (the shared guarded transfer, so crew capacity follows) and the ship
 //! descends before it leaves the world. Its crew joins the planet's garrison
 //! when the descent begins. See `beam` for stock Armada II's cleansing and
-//! colonizing beams. A pod without `ignoreShield` that reaches a planet whose
-//! shields are up ends on them: its colonists are lost (read from the executable,
-//! static). A landing ship takes no order at all.
+//! colonizing beams. Raised shields do not keep a pod out: one without
+//! `ignoreShield` lands where it meets them and its colonists arrive all the same
+//! (read from the executable, static; `pod`). A landing ship takes no order at all.
 //!
 //! **Interrupts.** Stop while colonizing: population becomes
 //! `max(population at order start, population - colonists launched)` and the
