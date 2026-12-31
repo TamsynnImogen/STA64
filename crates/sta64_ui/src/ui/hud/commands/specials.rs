@@ -243,12 +243,9 @@ fn point_defence_ready(feed: &HudFeed, db: &ContentDb, id: EntityId, slot: u8) -
 /// Whether a press may count on the craft's special of `kind` at `slot`, which enables its button. Armada II family: the
 /// weapon's technology is there and the craft is no copy that may not use it; recharge, special energy, switched-off
 /// weapons and a cloak are not asked (read from the executables, static), and what such an order does is the sim's rule.
-/// Elsewhere the weapon has to be ready, and so has an aimed special shared with Armada I in every game: the sim takes no
-/// order for one that is not (INTERIM: the original Armada II takes the order and closes in), so its pick would do nothing.
+/// Elsewhere the weapon has to be ready.
 pub(crate) fn special_usable(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
-    use sta_content::A1SpecialKind::{EngineeringTeam, Gemini, Stasis};
-    let waits_for_ready = matches!(kind, SpecialKind::A1(Gemini | EngineeringTeam | Stasis));
-    feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() && !waits_for_ready {
+    feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() {
         sta_sim::specials::special_takes_press(&feed.view, db, id, slot)
     } else {
         special_ready(feed, kind, id, slot)
@@ -1019,15 +1016,15 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         }
     }
 
-    /// The sim takes no order for an aimed special shared with Armada I that is not ready: no button, pick or hotkey offers
-    /// one that would do nothing.
+    /// Armada II family: an aimed special shared with Armada I is offered while it recharges or is short of energy, as every
+    /// other is, by button, pick and hotkey; the sim takes the order. Armada I and Native: only when ready.
     #[test]
-    fn an_aimed_special_shared_with_armada_one_is_offered_only_when_ready() {
+    fn an_aimed_special_shared_with_armada_one_is_offered_ready_or_not() {
         use sta_content::{A1SpecialDef, A1SpecialKind, Profile};
         use crate::ui::hud::model::{Look, TargetMode};
         let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[("mix_aimed", Some("mix_aimed_shot"), 2)]];
         for kind in [A1SpecialKind::Gemini, A1SpecialKind::EngineeringTeam, A1SpecialKind::Stasis] {
-            let adjust = |w: &mut WeaponDef| { w.a2_special = None; w.a1_special = Some(A1SpecialDef::new(kind)); };
+            let adjust = |w: &mut WeaponDef| { w.a2_special = None; w.a1_special = Some(A1SpecialDef::new(kind)); w.energy_cost = Fixed::from_int(5); };
             for profile in Profile::ALL {
                 let mut feed = mixed_feed_with(profile, &ships, &adjust, &|_| {});
                 let offered = |feed: &HudFeed| {
@@ -1038,10 +1035,15 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
                 };
                 assert_eq!(offered(&feed), (true, true, profile.is_armada2()), "{profile:?} {kind:?}: ready");
                 Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
-                assert_eq!(offered(&feed), (false, false, false), "{profile:?} {kind:?}: recharging");
-                // Where the button shows its recharge it keeps its look; the pick stays shut.
+                let family = profile.is_armada2();
+                assert_eq!(offered(&feed), (family, family, family), "{profile:?} {kind:?}: recharging");
                 feed.weapon_waits = vec![sta_sim::combat::weapons::WeaponWait { unit: EntityId(1), mount: 0, left: 5, whole: 10 }];
-                assert_eq!(offered(&feed), (profile.is_fleet_ops4_family(), false, false), "{profile:?} {kind:?}: filling");
+                let fill = crate::ui::hud::recharge_fill::special_fill(&feed, palette_specials(&feed)[0].key);
+                assert_eq!(fill, profile.is_fleet_ops4_family().then_some(0.5), "{profile:?} {kind:?}: the fill");
+                let view = Arc::make_mut(&mut feed.view);
+                view.a1_specials.cooling.clear();
+                view.units[0].energy = Some([Fixed::ONE, Fixed::from_int(10)]);
+                assert_eq!(offered(&feed), (family, family, family), "{profile:?} {kind:?}: short of energy");
             }
         }
     }

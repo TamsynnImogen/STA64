@@ -1,6 +1,7 @@
 //! Whom a special may be used on: relation, target masks, reach.
 
 use super::*;
+use crate::view::UnitView;
 
 pub(super) fn terrain_artillery(weapon: &WeaponDef, rule: A2SpecialDef) -> bool {
     weapon.fleet_policy.terrain_only && matches!(rule.effect, A2Effect::FleetOps(ability)
@@ -148,6 +149,23 @@ pub(crate) fn special_in_reach(db: &ContentDb, caster: &Entity, t: &Entity, rang
     }
 }
 
+/// `special_order_approach`: whether the craft closes in on a special's target out of reach, as far as the view shows it.
+pub(in crate::specials) fn closes_in(db: &ContentDb, u: &UnitView) -> bool {
+    db.features().special_order_approach
+        && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft && def.movement.max_speed > Fixed::ZERO)
+        && !u.flags.contains(UnitFlags::ENGINES_OFF)
+}
+
+/// [`special_in_reach`] as far as the view shows it.
+pub(in crate::specials) fn view_in_reach(db: &ContentDb, u: &UnitView, t: &UnitView, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        let centre = |v: &UnitView| (v.def, crate::avoid::centre_at(db, v.def, v.pos, v.heading));
+        crate::combat::weapons::in_radii_reach(db, centre(u), centre(t), range)
+    } else {
+        a1::in_range(u.pos, t.pos, range)
+    }
+}
+
 /// Check the local cursor pick against the same target masks and range as the sim.
 pub fn a2_special_target_ok(
     view: &WorldView,
@@ -173,10 +191,7 @@ pub fn a2_special_target_ok(
     } else {
         target
     };
-    // `special_order_approach`: a mobile craft closes in on a target out of reach.
-    let closes_in = db.features().special_order_approach
-        && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft && def.movement.max_speed > Fixed::ZERO)
-        && !u.flags.contains(UnitFlags::ENGINES_OFF);
+    let closes_in = closes_in(db, u);
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
         (A2Target::Point, Target::Point(at)) => closes_in || a1::in_range(u.pos, at, w.range),
@@ -203,12 +218,7 @@ pub fn a2_special_target_ok(
                 && db
                     .unit(t.def)
                     .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation, None))
-                && (rule.effect.is_ram() || closes_in || if db.features().fire_reach_radii {
-                    let centre = |v: &crate::view::UnitView| (v.def, crate::avoid::centre_at(db, v.def, v.pos, v.heading));
-                    crate::combat::weapons::in_radii_reach(db, centre(u), centre(t), w.range)
-                } else {
-                    a1::in_range(u.pos, t.pos, w.range)
-                })
+                && (rule.effect.is_ram() || closes_in || view_in_reach(db, u, t, w.range))
         }),
         _ => false,
     }
@@ -218,10 +228,10 @@ impl Sim {
     /// Whether `target` is within the reach of `id`'s special in `slot` (see [`special_in_reach`]).
     pub(crate) fn a2_special_in_reach(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
         let Some(caster) = self.units.get(id) else { return false };
-        let Some((_, w, rule)) = db.unit(caster.def).and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id))) else { return false };
+        let Some((_, w, rule)) = db.unit(caster.def).and_then(|def| ordered_at(db, def, slot, self.specials.assimilated(id))) else { return false };
         match target {
             // The artillery fires at the unit's place, as at any point.
-            Target::Entity(t) if terrain_artillery(w, rule) => self.units.get(t).is_some_and(|t| a1::in_range(caster.pos, t.pos, w.range)),
+            Target::Entity(t) if rule.own().is_some_and(|rule| terrain_artillery(w, rule)) => self.units.get(t).is_some_and(|t| a1::in_range(caster.pos, t.pos, w.range)),
             Target::Entity(t) => self.units.get(t).is_some_and(|t| special_in_reach(db, caster, t, w.range)),
             Target::Point(at) => a1::in_range(caster.pos, at, w.range),
             Target::None => true,
@@ -235,7 +245,7 @@ impl Sim {
     pub(crate) fn a2_special_refuses(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
         let Target::Entity(target) = target else { return false };
         let weapon = self.units.get(id).and_then(|u| db.unit(u.def))
-            .and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id)));
+            .and_then(|def| ordered_at(db, def, slot, self.specials.assimilated(id)));
         let Some(((_, w, _), t)) = weapon.zip(self.units.get(target)) else { return false };
         !crate::combat::hit_roll::valid_target(db, w, t)
     }

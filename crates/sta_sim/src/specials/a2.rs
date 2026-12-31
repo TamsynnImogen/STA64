@@ -2,7 +2,7 @@
 //! durations are deterministic sim state, separate from ordinary gun fire.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::{A1SpecialDef, A2Effect, A2SpecialDef, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
@@ -51,6 +51,7 @@ use step::{drive_follows_object, drive_jumps_to_origin, shot_life};
 use targets::{allowed, judged, terrain_artillery, valid_def};
 pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left, special_takes_press};
 pub use targets::{a2_special_can_snap_to_entity, a2_special_target_ok};
+pub(super) use targets::{closes_in, view_in_reach};
 pub(crate) use targets::{special_in_reach, target_in_reach};
 pub(super) use ready::trigger_allows_in_view;
 pub(super) use targets::target_ok;
@@ -245,6 +246,44 @@ fn weapon_at_with<'a>(
 ) -> Option<(usize, &'a WeaponDef, A2SpecialDef)> {
     let (mount, _, w) = super::with_assimilated(db, def, extra).nth(usize::from(slot))?;
     Some((mount, w, w.a2_special?))
+}
+
+/// A special the Armada II family's order path may hold until its target is in reach. That path asks no weapon class
+/// (read from the executable, static), so the aimed specials shared with Armada I go through it like the family's own.
+#[derive(Clone, Copy)]
+enum Ordered {
+    Own(A2SpecialDef),
+    Shared(A1SpecialDef, A2Target),
+}
+
+impl Ordered {
+    fn target(self) -> A2Target {
+        match self {
+            Ordered::Own(rule) => rule.target,
+            Ordered::Shared(_, target) => target,
+        }
+    }
+
+    fn own(self) -> Option<A2SpecialDef> {
+        match self {
+            Ordered::Own(rule) => Some(rule),
+            Ordered::Shared(..) => None,
+        }
+    }
+}
+
+/// [`weapon_at_with`] for an order: also an aimed special shared with Armada I.
+fn ordered_at<'a>(
+    db: &'a ContentDb, def: &'a UnitDef, slot: u8,
+    extra: impl Iterator<Item = ContentKey>,
+) -> Option<(usize, &'a WeaponDef, Ordered)> {
+    let (mount, _, w) = super::with_assimilated(db, def, extra).nth(usize::from(slot))?;
+    let ordered = match (w.a2_special, w.a1_special) {
+        (Some(rule), _) => Ordered::Own(rule),
+        (None, Some(data)) => Ordered::Shared(data, a1::aim(data.kind)?),
+        (None, None) => return None,
+    };
+    Some((mount, w, ordered))
 }
 
 impl State {
