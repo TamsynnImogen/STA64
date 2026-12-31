@@ -268,7 +268,6 @@ impl Plugin for HudPlugin {
             .add_observer(portrait::on_click)
             .add_message::<SelectionChanged>()
             .init_resource::<Selection>()
-            .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
             .init_resource::<PatrolPick>()
             .add_systems(Update, hand_patrol_pick.after(GameSet::Interpolate).before(crate::render::strategic::IconKey))
