@@ -84,8 +84,8 @@ pub(crate) const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 /// The yard queues: `(yard, ships in arrival order)`, ascending yard; and the repair ships'
 /// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`:
 /// the order came from the repair ship's own search, which gives it without the flag a player's
-/// order carries, so at medium movement autonomy the ship does not close in for it
-/// (`repair::ship`). False where the rules have no such hold.
+/// order carries, so where the rules say so the ship does not close in for it at medium movement
+/// autonomy (`repair::ship`). The player hears of the end of an ordered one only (`watchdog`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repairs {
     queues: Vec<(EntityId, Vec<EntityId>)>,
@@ -121,6 +121,12 @@ impl Repairs {
         self.beams.iter().find(|(s, _, _)| *s == ship).map(|(_, t, _)| *t)
     }
 
+    /// Whether `ship` repairs a target it picked itself, not one it was ordered to.
+    pub(crate) fn beams_by_itself(&self, ship: EntityId) -> bool {
+        self.beams.iter().any(|&(s, _, unflagged)| s == ship && unflagged)
+    }
+
+    /// `unflagged`: the ship picked the target itself, so the order lacks the flag a player's carries.
     pub(crate) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
         self.end(ship);
         match self.beams.binary_search_by_key(&ship, |(s, _, _)| *s) {

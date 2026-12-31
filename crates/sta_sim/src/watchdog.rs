@@ -263,7 +263,7 @@ pub(crate) struct Watchdog {
     closing: Table<Closing>,
     /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks, or the target a repair ship did.
+    /// The enemy an idle craft picked itself and attacks.
     own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
@@ -299,7 +299,7 @@ impl Watchdog {
         self.ordered(id);
     }
 
-    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family), or goes to repair it.
+    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
     pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
         self.own_picks.insert(id, enemy);
     }
@@ -664,6 +664,9 @@ impl Sim {
             return true;
         }
         if let Some(c) = self.watchdog.closing.get(id) {
+            if self.repairs.beam_of(id) == Some(c.enemy) {
+                return !self.repairs.beams_by_itself(id);
+            }
             return self.watchdog.own_picks.get(id) != Some(&c.enemy);
         }
         let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
@@ -725,7 +728,7 @@ impl Sim {
     /// no more, are in reach of the craft's guns, have moved farther than those reach or just hit it.
     fn review_picks(&mut self) {
         let dropped: Vec<EntityId> = self.watchdog.own_picks.iter()
-            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy) && self.repairs.beam_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
+            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
         for id in dropped {
             self.watchdog.own_picks.remove(id);
         }

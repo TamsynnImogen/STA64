@@ -320,7 +320,12 @@ fn a_repair_ship_that_cannot_get_to_its_patient_says_so_once_if_it_was_ordered()
         let mut events = sim.step(&commands).events;
         assert!(!rejected(&events), "{goes:?}");
         let mut went = false;
-        for _ in 0..4000 {
+        for tick in 0..4000 {
+            if tick == 300 {
+                // Another order may start the watch afresh and leave the repair as it is; a load changes nothing either.
+                sim.watchdog.remove(rship);
+                sim = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&d))).unwrap();
+            }
             events.extend(sim.step(&[]).events);
             went |= sim.repairs.beam_of(rship) == Some(ship);
         }
