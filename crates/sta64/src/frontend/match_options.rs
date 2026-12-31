@@ -9,7 +9,7 @@ use super::screens::{Act, ScreenData};
 use crate::shared::i18n::{Strings, tr};
 
 /// The mounted `label.map`'s text for `key`, else the translated `fallback`.
-fn label(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
+fn mounted_label(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|strings| strings.native_label(key)).filter(|text| !text.trim().is_empty())
         .map_or_else(|| tr(fallback), str::to_owned)
 }
@@ -20,7 +20,7 @@ pub(crate) fn resources_caption(options: &GameOptions, strings: Option<&Strings>
         StartingResources::Lots => ("sr_lots", "Resources: Lots"),
         StartingResources::Unlimited => ("sr_unlimited", "Resources: Unlimited"),
     };
-    label(strings, key, fallback)
+    mounted_label(strings, key, fallback)
 }
 
 /// `None` where the mounted rules hold no such choice.
@@ -34,28 +34,28 @@ pub(crate) fn officer_caption(data: &ScreenData, options: &GameOptions, strings:
         "" => "Officer limit",
         custom => custom,
     };
-    Some(format!("{} ({})", label(strings, &choice.key, fallback), choice.value))
+    Some(format!("{} ({})", mounted_label(strings, &choice.key, fallback), choice.value))
 }
 
 /// The original skirmish offers a default-on choice. The hook can hide it.
 pub(crate) fn warp_caption(data: &ScreenData, options: &GameOptions, strings: Option<&Strings>) -> Option<String> {
     data.warp_offered().then(|| match options.allow_warp {
-        true => label(strings, "warp_enabled", "Warp: On"),
-        false => label(strings, "warp_disabled", "Warp: Off"),
+        true => mounted_label(strings, "warp_enabled", "Warp: On"),
+        false => mounted_label(strings, "warp_disabled", "Warp: Off"),
     })
 }
 
 pub(crate) fn ferengi_caption(data: &ScreenData, options: &GameOptions, strings: Option<&Strings>) -> Option<String> {
     data.match_switches_offered().then(|| match options.ferengi {
-        true => label(strings, "ferengi_on", "Ferengi: On"),
-        false => label(strings, "ferengi_off", "Ferengi: Off"),
+        true => mounted_label(strings, "ferengi_on", "Ferengi: On"),
+        false => mounted_label(strings, "ferengi_off", "Ferengi: Off"),
     })
 }
 
 pub(crate) fn auto_specials_caption(data: &ScreenData, options: &GameOptions, strings: Option<&Strings>) -> Option<String> {
     data.match_switches_offered().then(|| match options.auto_special_weapons {
-        true => label(strings, "auto_special_weaps_yes", "Special weapons: Automatic"),
-        false => label(strings, "auto_special_weaps_no", "Special weapons: Manual"),
+        true => mounted_label(strings, "auto_special_weaps_yes", "Special weapons: Automatic"),
+        false => mounted_label(strings, "auto_special_weaps_no", "Special weapons: Manual"),
     })
 }
 
@@ -72,8 +72,8 @@ pub(crate) fn map_depth_caption(data: &ScreenData, options: &GameOptions) -> Opt
 /// Armada I label.map reverses the state key names: directors_on reads Off.
 pub(crate) fn directors_caption(data: &ScreenData, options: &GameOptions, strings: Option<&Strings>) -> Option<String> {
     (data.content.profile() == Profile::Sta1Classic).then(|| match options.directors_cut {
-        true => label(strings, "directors_off", "Director's Cut: On"),
-        false => label(strings, "directors_on", "Director's Cut: Off"),
+        true => mounted_label(strings, "directors_off", "Director's Cut: On"),
+        false => mounted_label(strings, "directors_on", "Director's Cut: Off"),
     })
 }
 

@@ -210,11 +210,11 @@ impl<A: Component> OptionsDialog<'_, A> {
         let line = r.height() / 32.0;
         let mut theme = at_height(self.theme, 16.0 * line);
         theme.track_h = 14.0 * line;
-        let text = |key: &str, fallback: &str| {
+        let caption_of = |key: &str, fallback: &str| {
             self.strings.and_then(|strings| strings.section_label(SETTINGS_SECTION, key))
                 .filter(|text| !text.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
         };
-        let captions = [text("shallow", "Skinny"), text("depth", "Map depth"), text("deep", "Deep")];
+        let captions = [caption_of("shallow", "Skinny"), caption_of("depth", "Map depth"), caption_of("deep", "Deep")];
         let at = DEPTHS.iter().position(|depth| *depth == self.options.map_depth).unwrap_or(1);
         let width = r.width() * 183.0 / 200.0;
         p.spawn((
