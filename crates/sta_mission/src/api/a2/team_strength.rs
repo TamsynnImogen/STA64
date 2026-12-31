@@ -13,7 +13,7 @@
 //!
 //! `moons_team_1..8` (Armada II family; read from the executable, static) is the number of resource
 //! objects the team owns, recounted on the same cycle. The engine recounts one of its steps after the
-//! strengths; STA64 does both at once. `tried_warp_team_N` is not fed (docs/todo/a2-missions.md).
+//! strengths; STA64 does both at once. `tried_warp_team_N` is not fed (docs/todo/fix-a2-missions.md).
 //!
 //! Armada I (read from the executable, static): the same variables and the same 200-step
 //! recompute, but the sum is of the maximum of the craft's single damage pool (which STA64 holds
