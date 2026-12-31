@@ -237,6 +237,39 @@ fn the_thing_under_the_pointer_picks_the_rings() {
     assert_eq!(world.run_system_once(circles).unwrap(), vec![(Vec3::new(130.0, 5.0, 0.0), 300.0, RED)]);
 }
 
+/// The pointer on the sensor or the weapon icon under an own unit draws the unit's rings, unless the HUD is under it.
+#[test]
+fn a_system_icon_under_a_unit_picks_its_rings() {
+    use crate::input::orders::Aim;
+    use crate::input::select::AimState;
+    use crate::render::overlays::systems::SystemIcon;
+    let mut world = World::new();
+    world.insert_resource(feed(Profile::Fo4, vec![weapon("near", "ray", true, None, 300)], &[&["near"]]));
+    world.insert_resource(TipHover::default());
+    world.insert_resource(HudPointer::default());
+    world.insert_resource(UiScale(2.0));
+    for place in 0..5u8 {
+        let node = Node { left: Val::Px(20.0 * f32::from(place)), top: Val::Px(40.0), width: Val::Px(10.0), height: Val::Px(10.0), ..default() };
+        world.spawn((SystemIcon { unit: EntityId(1), place }, node));
+    }
+    let here = Vec3::new(100.0, 0.0, 0.0);
+    // In window pixels, twice the nodes' own.
+    let at = |world: &mut World, x: f32, y: f32| {
+        let ray = Ray3d { origin: Vec3::ZERO, direction: Dir3::NEG_Y };
+        world.insert_resource(Aim(Some(AimState { cursor: Vec2::new(x, y), ray, clip_from_world: Mat4::IDENTITY, size: Vec2::splat(200.0) })));
+        world.run_system_once(circles).unwrap()
+    };
+    // From the left: shields, engines, life support, sensors, weapons.
+    for x in [10.0, 50.0, 90.0] {
+        assert!(at(&mut world, x, 90.0).is_empty(), "{x}");
+    }
+    assert_eq!(at(&mut world, 130.0, 90.0), vec![(here, 700.0, GREEN)]);
+    assert_eq!(at(&mut world, 170.0, 90.0), vec![(here, 300.0, CYAN), (here, 300.0, RED)]);
+    assert!(at(&mut world, 130.0, 120.0).is_empty(), "below the icon");
+    world.resource_mut::<HudPointer>().0 = true;
+    assert!(at(&mut world, 130.0, 90.0).is_empty(), "a panel is over it");
+}
+
 /// A craft with one special weapon that has a palette button in place 3.
 fn button_feed() -> HudFeed {
     let mut lance = special(weapon("lance", "ray", true, None, 300));

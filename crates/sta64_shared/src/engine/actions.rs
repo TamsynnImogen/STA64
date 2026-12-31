@@ -14,7 +14,7 @@ pub enum Action {
     CentreModifier,
     /// Select every own unit of the selected units' class.
     SelectType,
-    /// Control group 1..=9 (index 0..=8).
+    /// A control group by its place, 0 to 9: the groups of the keys 1 to 9 and 0 ([`group_digit`]).
     Group(u8),
     /// Stop the selected units.
     Stop,
@@ -74,8 +74,17 @@ pub enum Action {
     HeightModifier,
 }
 
+/// The control groups there are: one per digit key.
+pub const GROUPS: usize = 10;
+
+/// The number of the group at `place`: the digit of its key in the fresh bindings, so 1 to 9 and then 0 (read from the
+/// executables of the Armada II family, static).
+pub fn group_digit(place: u8) -> u8 {
+    (place + 1) % GROUPS as u8
+}
+
 impl Action {
-    pub const ALL: [Action; 46] = [
+    pub const ALL: [Action; 47] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -89,6 +98,7 @@ impl Action {
         Action::Group(6),
         Action::Group(7),
         Action::Group(8),
+        Action::Group(9),
         Action::Stop,
         Action::StandDown,
         Action::Formation(FORM_LINE),
@@ -130,7 +140,7 @@ impl Action {
             Action::GroupModifier => "group_modifier".into(),
             Action::CentreModifier => "centre_modifier".into(),
             Action::SelectType => "select_type".into(),
-            Action::Group(n) => format!("group{}", n + 1),
+            Action::Group(n) => format!("group{}", group_digit(n)),
             Action::Stop => "stop".into(),
             Action::StandDown => "stand_down".into(),
             Action::Move => "move".into(),
@@ -188,7 +198,7 @@ mod tests {
         for action in Action::ALL {
             assert_eq!(Action::from_name(&action.name()), Some(action));
         }
-        assert_eq!(Action::from_name("group0"), None);
+        assert_eq!(Action::from_name("group0"), Some(Action::Group(9)), "the group of the zero key");
         assert_eq!(Action::from_name("group10"), None);
     }
 }

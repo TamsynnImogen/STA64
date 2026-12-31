@@ -101,6 +101,36 @@ fn an_own_unit_alone_in_the_selection_leaves_it_when_the_player_no_longer_sees_i
     }
 }
 
+/// Another player's unit 1 is out of the player's sight, 3 is in sight.
+#[test]
+fn an_enemy_alone_in_the_selection_leaves_it_out_of_sight_in_the_armada_ii_family() {
+    use crate::shared::local_player::LocalPlayer;
+    let me = LocalPlayer(Some(PlayerId(0)));
+    for profile in sta_content::Profile::ALL {
+        let leaves = match profile {
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+            Profile::Sta1Classic | Profile::Native => false,
+        };
+        let db = Arc::new(ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("fx_ship", "craft")).build().unwrap());
+        // Selected, who looks, whether the view has fog, whether it goes.
+        for (selected, local, fog, goes) in [(&[1][..], me, true, leaves), (&[3], me, true, false), (&[1], LocalPlayer(None), true, false), (&[1], me, false, false)] {
+            let unit = |id| UnitView { def: db.key("fx_ship").unwrap(), owner: PlayerId(1), ..unit(id, UnitFlags::SELECTABLE) };
+            let mut app = app_with(selected, [&[], &[]]);
+            let view = Arc::new(WorldView {
+                units: vec![unit(1), unit(3)],
+                visibility: if fog { vec![(PlayerId(0), ids(&[3]))] } else { vec![] },
+                ..Default::default()
+            });
+            app.insert_resource(SimLink::new(Box::new(Frozen(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+            app.insert_resource(ContentRes(db.clone()));
+            app.insert_resource(local);
+            app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
+            assert_eq!(app.world().resource::<Selection>().0.is_empty(), goes, "{profile:?} {selected:?} {local:?} fog {fog}");
+            assert_eq!(changes(&mut app), 0);
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct Saw(Vec<(&'static str, Vec<EntityId>)>);
 

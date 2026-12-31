@@ -5,7 +5,7 @@
 //!
 //! Systems ask [`KeyBindings`] "is this action pressed" instead of naming a
 //! key, so rebinding changes which key triggers the action. Control groups
-//! (digits 1..9) and the Shift/Ctrl modifiers are bound the same way.
+//! (the ten digits) and the Shift/Ctrl modifiers are bound the same way.
 //!
 //! Persistence is plain text, one `action = Key` line each (see
 //! [`KeyBindings::to_text`] / [`KeyBindings::from_text`]). The lines are part of
@@ -41,7 +41,7 @@ pub fn plain_modifiers(keys: &ButtonInput<KeyCode>) -> bool {
         KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
 }
 
-const DIGITS: [KeyCode; 9] = [
+const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -51,6 +51,7 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit0,
 ];
 
 /// The games with key bindings of their own, in the order of the settings file.

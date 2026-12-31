@@ -24,7 +24,7 @@ use bevy::platform::cell::SyncCell;
 use bevy::ecs::message::MessageId;
 use bevy::prelude::*;
 use bevy::time::Real;
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_sim::command::{Command, CommandKind, CommandRouter, Order};
 use sta_sim::replay::{DEFAULT_DIGEST_EVERY, Replay};
 use sta_sim::setup::Controller;
@@ -36,7 +36,7 @@ use crate::shared::camera::CinematicCamera;
 use crate::shared::local_player::LocalPlayer;
 use crate::shared::mcp_seat::SeatControl;
 use crate::shared::run::play_mode;
-use crate::shared::selection::{ControlGroups, own_unseen, selectable};
+use crate::shared::selection::{ControlGroups, own_unseen, selectable, target_seen};
 
 #[cfg(test)]
 #[path = "sim_link_warp_tests.rs"]
@@ -897,6 +897,9 @@ fn step_sim(
 /// An own unit that is the whole selection leaves it too when the player no longer sees it, which only an object with
 /// `clearsFog = 0` can come to; one of several stays (Fleet Operations hooks and executable, static).
 ///
+/// In the Armada II family another player's object that is the whole selection leaves it as well when it goes out of
+/// the player's sight ([`lost_from_sight_leaves`]); without a local player, or with the fog lifted, everything is seen.
+///
 /// No `SelectionChanged` is sent: its reader plays the first selected unit's select voice, which a death must
 /// not trigger. The interface follows the `Selection` resource itself.
 ///
@@ -905,7 +908,13 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<ContentRes>>, mut selection: ResMut<Selection>, groups: Option<ResMut<ControlGroups>>) {
+fn drop_unselectable_from_selection(
+    link: Res<SimLink>,
+    content: Option<Res<ContentRes>>,
+    local: Option<Res<LocalPlayer>>,
+    mut selection: ResMut<Selection>,
+    groups: Option<ResMut<ControlGroups>>,
+) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
     let unavailable = |id| view.unit(id).is_some_and(|unit| !selectable(unit));
@@ -913,7 +922,10 @@ fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<Cont
         selection.0.retain(|id| !unavailable(*id));
     }
     if let [id] = selection.0[..]
-        && own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
+        && (own_unseen(view, content.as_deref().map(|c| &*c.0), link.player(), id)
+            || content.as_deref().is_some_and(|c| lost_from_sight_leaves(c.0.profile()))
+                && view.unit(id).is_some_and(|u| u.owner != link.player())
+                && !target_seen(view, local.and_then(|l| l.0), id))
     {
         selection.0.clear();
     }
@@ -923,6 +935,16 @@ fn drop_unselectable_from_selection(link: Res<SimLink>, content: Option<Res<Cont
         for group in &mut groups.groups {
             prune_dying(view, group);
         }
+    }
+}
+
+/// Whether another player's object, selected alone, is deselected when it goes out of the player's sight.
+fn lost_from_sight_leaves(profile: Profile) -> bool {
+    match profile {
+        // Read from the executable, static; the Fleet Operations games run the same code.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I is not read: kept as it was. Native is STA64's own choice.
+        Profile::Sta1Classic | Profile::Native => false,
     }
 }
 

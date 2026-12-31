@@ -467,6 +467,7 @@ pub(super) fn refresh(
             .map(|r| Rect::new(r.x as f32, r.y as f32, (r.x + r.w) as f32, (r.y + r.h) as f32));
         let icon_colour = |key| state.layout.as_ref()?.colour(key);
         commands.insert_resource(crate::render::overlays::SystemIconStyle::from_cfg(
+            state.layout.as_ref().and_then(|layout| layout.name("selectSystem")),
             std::array::from_fn(icon_rect),
             icon_colour("systemIconCriticalColor"),
             icon_colour("systemIconDisabledColor"),

@@ -399,17 +399,6 @@ pub fn sync_units(
     // its object draw skips a flagged object whole (read from the executable, static).
     want.retain(|id, _| !curr.script_reads.is_hidden(*id));
 
-    if let Some(mut copies) = copies {
-        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref());
-    }
-
-    // Gone: not in the view, or neither visible to the local player nor neutral scenery.
-    let gone: Vec<EntityId> = map.0.keys().filter(|id| !want.contains_key(id)).copied().collect();
-    for id in gone {
-        if let Some(e) = map.0.remove(&id) {
-            commands.entity(e).try_despawn();
-        }
-    }
     // Seat n takes palette entry n + 1 (entry 0 is the neutral one): `TeamColours::owner_colour`.
     // Unowned units (moons, props, derelicts) stay plain white, as they always were here.
     let colour = |owner: PlayerId| {
@@ -425,6 +414,18 @@ pub fn sync_units(
         }
         crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
     };
+
+    if let Some(mut copies) = copies {
+        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref(), (&colour, &mark));
+    }
+
+    // Gone: not in the view, or neither visible to the local player nor neutral scenery.
+    let gone: Vec<EntityId> = map.0.keys().filter(|id| !want.contains_key(id)).copied().collect();
+    for id in gone {
+        if let Some(e) = map.0.remove(&id) {
+            commands.entity(e).try_despawn();
+        }
+    }
     let mut stale: BTreeSet<EntityId> = BTreeSet::new();
     for (id, u) in want {
         let share = hull_share(u);
@@ -519,7 +520,9 @@ fn keep_station_copies(
     map: &mut SimEntities,
     copies: &mut crate::render::station_copies::StationCopies,
     clock: Option<&AnimClock>,
+    (colour, mark): (&dyn Fn(PlayerId) -> Color, &dyn Fn(PlayerId) -> Color),
 ) {
+    use crate::render::construction::ConstructionPreview;
     use crate::render::fog_objects::{OutOfSight, StillSince};
     use crate::render::station_copies::{Spot, StationCopy, StationMemory, copy_light, profile_keeps_copies};
     let keeps = local.is_some() && content.is_some_and(|c| profile_keeps_copies(c.0.profile()));
@@ -533,6 +536,31 @@ fn keep_station_copies(
     }
     let (Some(content), Some(player)) = (content.filter(|_| keeps), local) else { return };
     let shown = if reveal { Visibility::Hidden } else { Visibility::Inherited };
+    let since = clock.map_or(0.0, |c| c.wall() as f32);
+    // The copies of a loaded save are drawn afresh: the drawings they were went with the match that made them.
+    for c in copies.import.take().unwrap_or_default() {
+        if copies.entities.contains_key(&c.id) || !content.0.unit(c.spot.def).is_some_and(|d| d.class.is_station()) {
+            continue;
+        }
+        let mut e = commands.spawn((
+            Name::new(format!("station copy {}", c.id.0)),
+            (StationCopy(c.id), crate::shared::match_markers::MatchEntity, OutOfSight, copy_light(), StillSince(since)),
+            UnitOwner(c.spot.owner),
+            TeamColour(colour(c.spot.owner)),
+            MarkColour(mark(c.spot.owner)),
+            HullShare(c.hull),
+            SystemsOff(c.systems),
+            c.crew,
+            Transform::from_translation(c.translation).with_rotation(c.rotation),
+            Visibility::default(),
+            NeedsModel(c.spot.def),
+        ));
+        if let Some(progress) = c.spot.progress {
+            e.insert(ConstructionPreview(progress.to_f32().clamp(0.0, 1.0)));
+        }
+        copies.entities.insert(c.id, e.id());
+        copies.memory.keep(c.id, c.spot);
+    }
     for &e in copies.entities.values() {
         commands.entity(e).try_insert(shown);
     }
@@ -544,7 +572,7 @@ fn keep_station_copies(
         .filter(|u| content.0.unit(u.def).is_some_and(|d| d.class.is_station()))
         .map(|u| {
             let edge = fog.zip(content.0.unit(u.def)).map_or(sta_sim::Fixed::ZERO, |(f, def)| f.grid.edge_radius(&content.0, def));
-            (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner, edge })
+            (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner, edge, def: u.def, progress: u.progress.filter(|p| *p < sta_sim::Fixed::ONE) })
         })
         .collect();
     let real = link.real_curr();
@@ -561,13 +589,15 @@ fn keep_station_copies(
             commands.entity(e).try_despawn();
         }
     }
-    let since = clock.map_or(0.0, |c| c.wall() as f32);
     for id in step.made {
         let Some(e) = map.0.remove(&id) else { continue };
         commands
             .entity(e)
             .try_remove::<(SimEntity, FromView)>()
             .try_insert((StationCopy(id), crate::shared::match_markers::MatchEntity, OutOfSight, copy_light(), StillSince(since), Visibility::Inherited));
+        if let Some(progress) = copies.memory.copy(id).and_then(|spot| spot.progress) {
+            commands.entity(e).try_insert(ConstructionPreview(progress.to_f32().clamp(0.0, 1.0)));
+        }
         copies.entities.insert(id, e);
     }
 }
@@ -720,6 +750,7 @@ impl UnitModels {
 pub fn attach_models(
     mut commands: Commands,
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
+        Has<crate::render::station_copies::StationCopy>,
     )>,
     mut moons: ResMut<crate::render::moons::MoonVariants>,
     mut silhouettes: Option<ResMut<crate::render::strategic::Silhouettes>>,
@@ -736,7 +767,7 @@ pub fn attach_models(
     device: Option<Res<RenderDevice>>,
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
-    for (e, need, team, owner, sim, preview, build_visual, mark) in &pending {
+    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy) in &pending {
         commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
@@ -822,8 +853,9 @@ pub fn attach_models(
         }
         // A ship in a yard is a craft from the start; a placement ghost, a blueprint, a launch portal or
         // a projection (another class's model on a craft) is not.
-        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some()) {
-            damage_nodes_for(def, sim.is_some())
+        // A station's last-seen copy a load draws shows the damage it had.
+        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some() || station_copy) {
+            damage_nodes_for(def, sim.is_some() || station_copy)
         } else {
             model_scene::DamageNodes::LeftOut
         };
@@ -2241,6 +2273,48 @@ mod view_tests {
             assert!(app.world().get_entity(copy).is_err(), "{profile:?}: spot seen, copy gone");
             assert_eq!(app.world().resource::<StationCopies>().memory.copies().count(), 0);
         }
+    }
+
+    /// The copies of a loaded save are drawn again as they were, for a station the sim no longer has too, and are
+    /// what the next save writes, before and after the first update.
+    #[test]
+    fn the_copies_of_a_save_are_drawn_again_and_saved_again() {
+        use crate::render::construction::ConstructionPreview;
+        use crate::render::station_copies::{CopyRecord, SavedCopies, Spot, StationCopies, StationCopy};
+        use bevy::ecs::system::RunSystemOnce;
+        let db = sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Sta2Classic)
+            .unit(sta_content::UnitDef::new("t_base", "starbase"))
+            .unit(sta_content::UnitDef::new("t_ship", "wingman"))
+            .build()
+            .unwrap();
+        let own = unit(1, 1, 100, UnitFlags::default());
+        let views = (0..3).map(|t| view(t, vec![own.clone()], vec![(PlayerId(1), vec![EntityId(1)])])).collect();
+        let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));
+        let record = |id: u32, def: &str, progress: Option<Fixed>| CopyRecord {
+            id: EntityId(id),
+            spot: Spot { pos: (Fixed::from_int(1000), Fixed::ZERO), owner: PlayerId(2), edge: Fixed::from_int(40), def: db.key(def).unwrap(), progress },
+            translation: Vec3::new(1000.0, 30.0, 0.0),
+            rotation: Quat::from_rotation_y(0.5),
+            hull: 0.25,
+            systems: 0b101,
+            crew: CrewState { share: 0.5, yellow: 0.4, derelict: true },
+        };
+        let whole = record(7, "t_base", None);
+        let half = record(8, "t_base", Some(Fixed::from_f64(0.5)));
+        let ship = record(9, "t_ship", None);
+        app.insert_resource(ContentRes(Arc::new(db.clone())));
+        app.world_mut().resource_mut::<StationCopies>().import = Some(vec![whole, half, ship]);
+        let saved = |app: &mut App| app.world_mut().run_system_once(|c: SavedCopies| c.records()).unwrap();
+        assert_eq!(saved(&mut app), [whole, half, ship], "a save before the first update keeps what was loaded");
+        for _ in 0..3 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<(&StationCopy, &UnitOwner, &HullShare, Option<&ConstructionPreview>)>();
+        let mut drawn: Vec<_> = q.iter(app.world()).map(|(c, o, h, p)| (c.0.0, o.0, h.0, p.map(|p| p.0))).collect();
+        drawn.sort_by_key(|d| d.0);
+        assert_eq!(drawn, [(7, PlayerId(2), 0.25, None), (8, PlayerId(2), 0.25, Some(0.5))], "stations only");
+        assert_eq!(saved(&mut app), [whole, half]);
     }
 
     /// #2244 review: the station memory belongs to one game. A second match with the same local seat (a new link)
