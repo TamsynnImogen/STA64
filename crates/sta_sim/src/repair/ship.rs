@@ -213,6 +213,7 @@ impl Sim {
             if let Some((_, target)) = best {
                 // The flag is part of the match's state, so only where `step_beams` reads it.
                 self.repairs.set_beam(ship, target, searches_in_place);
+                self.watchdog.picked(ship, target);
             }
         }
     }

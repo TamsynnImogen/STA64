@@ -72,7 +72,8 @@
 //!
 //! **What the player hears** ([`SimEvent::OrderFellShort`], STA64's own): only that an order is over
 //! and the craft well short of its goal ([`Sim::end_is_news`]). A hold that keeps the order says nothing, nor does a
-//! system that aims the craft again by itself (an attack, mining, a repair ship), however often its way point times out.
+//! system that aims the craft again by itself (an attack, mining), however often its way point times out. A repair ship
+//! that gives its target up says so once, unless it had picked that target itself.
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
@@ -262,7 +263,7 @@ pub(crate) struct Watchdog {
     closing: Table<Closing>,
     /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks.
+    /// The enemy an idle craft picked itself and attacks, or the target a repair ship did.
     own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
@@ -298,7 +299,7 @@ impl Watchdog {
         self.ordered(id);
     }
 
-    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
+    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family), or goes to repair it.
     pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
         self.own_picks.insert(id, enemy);
     }
@@ -647,8 +648,8 @@ impl Sim {
     }
 
     /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
-    /// station that is not built, an attack without a target that could not get at its enemy (not one the craft began
-    /// itself), or a move or patrol that ends well short of its goal.
+    /// station that is not built, an attack without a target or an ordered repair that could not get at its target (not
+    /// one the craft began itself), or a move or patrol that ends well short of its goal.
     fn end_is_news(&self, id: EntityId) -> bool {
         if self.production.is_deploying(id) {
             return true;
@@ -715,7 +716,7 @@ impl Sim {
     /// no more, are in reach of the craft's guns, have moved farther than those reach or just hit it.
     fn review_picks(&mut self) {
         let dropped: Vec<EntityId> = self.watchdog.own_picks.iter()
-            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
+            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy) && self.repairs.beam_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
         for id in dropped {
             self.watchdog.own_picks.remove(id);
         }
