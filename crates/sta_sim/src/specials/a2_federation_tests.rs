@@ -792,6 +792,39 @@ fn a_guard_on_its_way_to_a_transwarp_gate_is_sent_once() {
     }
 }
 
+/// A guard that comes to a temporary gate after its ward still goes through: what it carries there is kept while it
+/// flies, also once the ward is on the far side. Before: the carried order was dropped every tick, and with the ward
+/// through nothing sent the guard into the gate again, so it flew the long way round.
+#[test]
+fn a_guard_behind_its_ward_follows_it_through_a_transwarp_gate() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _) = open_gate(profile, None);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let entry = sim.units.get(entry).unwrap().pos;
+        let ward = spawn(&mut sim, "target", 0, -600);
+        let guard = spawn(&mut sim, "target", 0, -1000);
+        let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
+        sim.step(&[
+            order(1, Order::Guard { units: vec![guard], ward }),
+            order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
+        ]);
+        // A gate takes a craft over in one tick; none flies that far in one.
+        let mut jumps = Vec::new();
+        for _ in 0..90 * TICK_HZ {
+            let before = [guard, ward].map(|id| sim.units.get(id).unwrap().pos);
+            sim.step(&[]);
+            for (id, was) in [guard, ward].into_iter().zip(before) {
+                let now = sim.units.get(id).unwrap().pos;
+                if (now.x - was.x).abs() + (now.z - was.z).abs() > fixed(50) {
+                    jumps.push(id);
+                }
+            }
+        }
+        assert_eq!(jumps, [ward, guard], "{profile:?}: the ward, then its guard, each once");
+        assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
+    }
+}
+
 /// A temporary gate has no queues. A guard nearer to it than its ward still goes through once and waits on the far
 /// side. Before the note was taken there it flew back to the near end.
 #[test]
