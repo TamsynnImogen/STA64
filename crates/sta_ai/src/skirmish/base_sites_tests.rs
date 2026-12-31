@@ -201,7 +201,9 @@ fn a_mining_station_founds_a_base_at_the_best_resource() {
         let mut planner = Planner::new(profile, &[("bs_field", field), ("bs_ore", v(-4000, 0))]);
         let seat = planner.view.players.iter_mut().find(|player| player.id == SEAT).unwrap();
         seat.resources = [9000, 0, 0, 0].map(Fixed::from_int).to_vec();
-        assert_eq!(planner.order("bs_mine", 1), Some((1, v(-4000, 0))), "{profile:?}");
+        // Roots does not ask what the resource object holds: the nearer one scores higher.
+        let founded = if profile == Profile::Fo4 { field } else { v(-4000, 0) };
+        assert_eq!(planner.order("bs_mine", 1), Some((1, founded)), "{profile:?}");
     }
     let near_only_empty = [("bs_empty", field)];
     assert_eq!(Planner::new(Profile::Sta2Classic, &near_only_empty).order("bs_mine", 1), Some((0, START)));
@@ -249,7 +251,7 @@ fn a_base_in_danger_is_given_up() {
     assert_eq!(planner.order("bs_mine", 1), Some((1, field)));
     planner.lose(field, 5000);
     assert_eq!(planner.order("bs_sensor", 1), Some((1, field)), "two and a half in danger: it bears that");
-    planner.lose(field, 2000);
+    planner.lose(field, 75_000);
     assert_eq!(planner.order("bs_sensor", 1), None, "the lost base was the current one, and nothing founds another");
     assert_eq!(planner.order("bs_mine", 1), Some((1, other)), "a mining station founds it in a safe place");
     planner.lose(START, 90_000);

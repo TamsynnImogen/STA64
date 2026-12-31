@@ -48,6 +48,9 @@ fn armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
     let mut out = Vec::new();
     view.clock = 10;
     ai.think(&view, &[hit(attacker)], &mut out);
+    // The empty plan does not check the technology, and the seat says so first.
+    assert_eq!(tech_switches(&out), [true]);
+    out.retain(|c| !matches!(c.kind, CommandKind::PlanSkipsTech(_)));
     assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near] && target == &attacker), "{out:?}");
     out.clear();
     // A mission's calls from the same block wait thirty seconds (skirmish: ten).
