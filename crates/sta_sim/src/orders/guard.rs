@@ -40,8 +40,9 @@
 //!   while the ward moves and the guard is held (no new steering) while the ward is idle.
 //! - Roots only: the order is dropped when the ward is not in its team's sight.
 //!
-//! Not modelled: an AI fleet's guard flying its formation slot, the ward's wormhole transit,
-//! the guard's own fleet orientation, special weapons. INTERIM (STA64's own): the ward's
+//! A guard whose ward goes into a wormhole takes the same gate (`crate::wormholes`, "Escorts").
+//!
+//! Not modelled: an AI fleet's guard flying its formation slot, the guard's own fleet orientation, special weapons. INTERIM (STA64's own): the ward's
 //! attacker is the nearest enemy aiming at or ordered to attack the ward (STA64 keeps no
 //! last-attacker record); the guard flies at its own speed (the original scales it from the
 //! ward's speed as formation followers do), and turns toward an enemy at its own turn rate.
@@ -169,7 +170,7 @@ impl Sim {
     }
 
     /// The ward an order names, or the one that goes on in its place when it is gone.
-    pub(super) fn current_ward(&self, ward: EntityId) -> EntityId {
+    pub(crate) fn current_ward(&self, ward: EntityId) -> EntityId {
         if self.live_ward(ward).is_some() { ward } else { self.ward_successor(ward).unwrap_or(ward) }
     }
 
@@ -239,6 +240,11 @@ impl Sim {
         let enemy = self.guard_enemy(&u, &w, db, dip, seen);
         if let Some(e) = enemy {
             self.scripted.guard_tick.fire.push((id, e));
+        }
+        if self.wormhole_transit.ahead.contains_key(&id) {
+            // Through a gate the ward has yet to pass: it waits on the far side (`crate::wormholes`).
+            self.set_target(id, None);
+            return;
         }
         let enemy_at = enemy.and_then(|e| self.units.get(e)).map(|e| object_centre(db, e));
         let reach = self.class_radius(u.def) + self.class_radius(w.def) + Fixed::from_int(FAR_MARGIN);

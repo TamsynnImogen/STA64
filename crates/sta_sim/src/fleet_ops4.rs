@@ -72,6 +72,16 @@ impl State {
         }
     }
 
+    /// The carrier of the fighter `id`.
+    pub(crate) fn carrier_of(&self, id: EntityId) -> Option<EntityId> {
+        self.fighters.get(&id).and_then(|link| link.carrier)
+    }
+
+    /// The fighters that have a carrier, ascending: `(fighter, carrier)`.
+    pub(crate) fn carriers(&self) -> Vec<(EntityId, EntityId)> {
+        self.fighters.iter().filter_map(|(&id, link)| Some((id, link.carrier?))).collect()
+    }
+
     pub(crate) fn replace_carrier(&mut self, old: EntityId, new: EntityId) {
         for link in self.fighters.values_mut().filter(|link| link.carrier == Some(old)) { link.carrier = Some(new); }
     }
@@ -183,6 +193,9 @@ impl Sim {
                 let distance = crate::combat::weapons::flat(unit.pos, pos).1;
                 let needs_recycle_cancel = self.recycles.job_of(id).is_some();
                 self.attack_modes.insert(id, AttackMode::Cloverleaf);
+                if self.wormhole_transit.escorts_through_a_gate(id) {
+                    continue;
+                }
                 if needs_recycle_cancel || distance > fighter.operation_range && fighter.operation_range > Fixed::ZERO {
                     self.recycles.remove_entity(id);
                     self.stop_order(id);

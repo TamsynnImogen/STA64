@@ -83,6 +83,7 @@ pub(crate) const LAST_BENEFICIAL: usize = 113;
 pub(crate) const RETREAT_SPOTS: usize = 135;
 pub(crate) const FILED: usize = 139;
 pub(crate) const OVER_STATIONS: usize = 140;
+pub(crate) const ESCORTS_AHEAD: usize = 141;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -235,6 +236,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(sta_core::EntityId, Vec<sta_core::Vec3>)>>(&mut rest, &mut out);
     cut::<Vec<EntityId>>(&mut rest, &mut out);
     cut::<crate::ai_handicap::Levels>(&mut rest, &mut out);
+    cut::<std::collections::BTreeMap<EntityId, EntityId>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());

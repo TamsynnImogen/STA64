@@ -469,7 +469,8 @@ its entry queue, dives into the gate along a curve, is moved to the partner's
 centre and climbs out of it along the heading it arrived with, ending ahead of
 the partner by twice its `ScaleEffectRange` plus the craft's size. The pair
 opens for the entering craft and closes after the last one has left, over
-`AnimationTime`, between `ClosedScale` and `OpenScale`; `SpeedEffectRange`,
+`AnimationTime`, between `ClosedScale` and `OpenScale` (built-in sizes when
+left out, the same in Armada I); `SpeedEffectRange`,
 `MaxSpeedFactor`, `ScaleEffectRange` and `MaxScaleFactor` speed the craft up
 and stretch it near the centre. A craft in a queue holds its fire and cannot
 be steered until it is out; an order given meanwhile replaces the one it
@@ -479,6 +480,20 @@ onto a gate each fly there on their own, not in formation; each stops at a free
 spot of its own on the far side. Ships whose goal lies beyond the gate do not
 form up again there; each flies on by itself. Temporary transwarp gates
 still set a craft down beside their far end.
+
+A craft that guards another goes into the gate the other one takes, whatever the
+mission's travel switch says, and guards on from the far side. If the gate does
+not let it in, its guard order ends. A guard that is through first waits there;
+one whose ward turns away turns back with it. In every Fleet Operations game a
+fighter follows its carrier in once the carrier dives into the gate. The same
+holds for temporary transwarp gates, except that a fighter sets off for one as
+soon as its carrier does. When the gate closes before a guard is in, it guards
+on from where it is.
+
+A gate may stand at the edge of the map or beyond it. A craft sent there flies
+to the edge, and goes in if the gate reaches it from there: the gate's reach
+grows with the class radii of gate and craft, so large craft get in where small
+ones may not.
 
 In Armada II and Fleet Operations a gate's sound is heard while the player sees
 the gate, wherever the camera looks, and fades with distance; it falls silent
@@ -491,7 +506,8 @@ switched the pair makes the sound, not both ends. In Armada II and Fleet
 Operations the gate a craft goes into sounds the opening (for a craft a script
 stuffed into a gate, that gate), and the end that did not hold the last craft
 sounds the closing: on an ordinary trip the entry gate again, for a stuffed
-craft the stuffed gate's partner. When both ends would qualify, or neither
+craft the stuffed gate's partner. A pair that is broken or linked anew starts
+afresh. When both ends would qualify, or neither
 does (the last craft was destroyed in the gate), STA64 picks the end for now
 and it can differ from the original.
 
@@ -501,7 +517,8 @@ Otherwise it shows the plain move, and a click is a move to that place.
 
 In Roots a craft class with `percentNebulaWarn = 0` (exactly zero; `-0` does
 not count) is never routed through a gate pair on its own: a move that would
-be shorter through the pair flies the long way, and the cursor over a gate
+be shorter through the pair flies the long way, a guard of that class does not
+follow its ward in (its order ends), and the cursor over a gate
 shows the plain move when only such craft are selected. Ordered onto the gate
 itself, the craft still goes through. A mod uses this to keep small craft such
 as drones out of gates unless a player sends them. Roots also sends a cargo

@@ -261,7 +261,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
-                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+                    && !self.bound_for_gate(&gates, u, goal)
             })
             .map(|u| u.id)
             .collect();
@@ -291,7 +291,7 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             // Pushed off its gate a craft would stop beside it.
-            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
+            if self.bound_for_gate(&gates, u, goal) {
                 continue;
             }
             let group = self.groups.of_entity(u.id);
