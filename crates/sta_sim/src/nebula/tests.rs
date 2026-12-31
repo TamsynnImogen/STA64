@@ -428,6 +428,29 @@ fn a_damaged_system_stays_off_after_the_nebula_until_it_is_whole() {
     }
 }
 
+/// The same for a system with nothing damaged that is short of a maximum a script wrote past its class's points: it
+/// stays off after the nebula until the crew has mended it up to that maximum. Before: it stayed off only on a craft
+/// that had some other damage.
+#[test]
+fn a_system_short_of_a_written_maximum_stays_off_after_the_nebula_until_it_is_whole() {
+    for (profile, _) in EVERY_GAME.into_iter().filter(|g| g.1) {
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], content_in(false, Some(profile)));
+        let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+        assert!(s.edit_craft_system(id, Subsystem::Weapons, crate::command::SystemField::MaxHitpoints(102)));
+        assert!(s.subsystems.get(id).is_none(), "{profile:?}: nothing damaged");
+        s.step(&[]);
+        s.units.get_mut(id).unwrap().pos = v(1000, 1300);
+        let back = (1..900).find(|_| {
+            s.step(&[]);
+            s.subsystem_state(id, Subsystem::Weapons).unwrap().0
+        });
+        let back = back.unwrap_or_else(|| panic!("{profile:?}: the weapons came back"));
+        let [now, max, _] = s.system_points(id, 1).unwrap();
+        assert_eq!((now, max), (Fixed::from_int(102), Fixed::from_int(102)), "{profile:?}: whole again");
+        assert!(back > TICK_HZ + 5, "{profile:?}: after {back} ticks");
+    }
+}
+
 /// `disableWeapons` spares freighters, and colony ships in every game that has them. Life support goes off in both.
 #[test]
 fn a_weapons_nebula_spares_freighters_and_colony_ships() {
