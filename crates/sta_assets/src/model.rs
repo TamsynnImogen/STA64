@@ -91,6 +91,8 @@ impl Mesh {
 #[derive(Debug, Clone, Default)]
 pub struct Maps {
     pub diffuse: Option<String>,
+    /// The picture an assimilated craft shows in place of `diffuse`, where the file names one (SOD 1.92 and later).
+    pub alternate: Option<String>,
     /// Height map (SOD bump path): converted to a normal map.
     pub height: Option<String>,
     /// M3D bump map: a normal map or a height map, decided from its pixels.
@@ -313,6 +315,7 @@ impl Model {
                         });
                         let maps = Maps {
                             diffuse,
+                            alternate: Some(m.texture2.clone()).filter(|name| !name.is_empty()),
                             height: m.height_map().map(str::to_owned),
                             ..Default::default()
                         };
@@ -383,7 +386,7 @@ impl Model {
             flipbooks: sod
                 .anim_refs
                 .iter()
-                .filter(|r| r.ref_type == 4)
+                // The type byte is read and never looked at (every game: read from the executables, static).
                 .map(|r| (r.node.clone(), r.animation.clone(), r.offset))
                 .collect(),
             warnings: Vec::new(),
@@ -465,6 +468,21 @@ mod tests {
         let model = Model::from_sod(&sod);
         let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
         assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
+    }
+
+    /// A reference puts its texture animation on its mesh whatever its type byte says.
+    #[test]
+    fn a_reference_of_any_type_is_kept() {
+        let mut d = old_sod(&[[2, 2, 2]]);
+        d.truncate(d.len() - 2);
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.push(7);
+        for name in ["part0", "fx_flow"] {
+            d.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            d.extend_from_slice(name.as_bytes());
+        }
+        let model = Model::from_sod(&Sod::parse(&d).unwrap());
+        assert_eq!(model.flipbooks, [("part0".to_owned(), "fx_flow".to_owned(), 0.0)]);
     }
 
     /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and

@@ -10,6 +10,7 @@
 //! refused at load, so a `StarTrekDB` 1.0 or 1.2 file never draws in the game. Which
 //! fields are present depends on the version, compared as an `f32` exactly as stored.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -25,8 +26,6 @@ pub enum Error {
     UnsupportedVersion(f32),
     /// A read ran past the end of the file, at this offset.
     Truncated(usize),
-    /// Bytes left over after the last section: the layout was misread.
-    TrailingBytes { offset: usize, count: usize },
     /// A face corner indexes past its mesh's positions or UVs.
     IndexOutOfRange { node: usize },
     /// A node's parent chain loops.
@@ -390,8 +389,8 @@ impl AnimChannel {
     }
 }
 
-/// Binds a mesh to an `@animation` of the sprite tables (version 1.6+). Type 4, the
-/// only one stock uses, is a texture flipbook on the mesh's UV offset.
+/// Binds a mesh to an `@animation` of the sprite tables (version 1.6+): a texture flipbook on the
+/// mesh's UV offset. The engine reads the type byte and never looks at it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimRef {
     pub ref_type: u8,
@@ -585,7 +584,7 @@ fn parse(data: &[u8]) -> Result<Sod, Error> {
         let node_type = r.u16()?;
         let name = r.string()?;
         let parent_name = r.string()?;
-        let transform = Matrix34 { m: r.f32s::<12>()? };
+        let transform = unit_axes(Matrix34 { m: r.f32s::<12>()? });
         let kind = match node_type {
             1 => NodeKind::Mesh(read_mesh(&mut r, v, nodes.len())?),
             2 => {
@@ -651,29 +650,22 @@ fn parse(data: &[u8]) -> Result<Sod, Error> {
         }
     }
 
-    if r.remaining() != 0 {
-        return Err(Error::TrailingBytes { offset: r.pos(), count: r.remaining() });
-    }
+    // What follows the last record is never looked at (every game: read from the executables, static).
 
-    // Link the tree by name. A parent that comes later in the file is allowed.
+    // Link the tree by name. Of several nodes with the parent's name the engine takes the last one read before the
+    // child (every game: read from the executables, static). It knows no parent that comes later in the file; STA64
+    // accepts one, again the last of the name.
     let lowered: Vec<String> = nodes.iter().map(|n| n.name.to_ascii_lowercase()).collect();
-    let mut sorted: Vec<(usize, &str)> =
-        lowered.iter().enumerate().map(|(i, s)| (i, s.as_str())).collect();
-    // Stable sort keeps the first node of each name first.
-    sorted.sort_by(|a, b| a.1.cmp(b.1));
+    let mut read: BTreeMap<&str, usize> = BTreeMap::new();
     for i in 0..nodes.len() {
-        if nodes[i].parent_name.is_empty() {
-            continue;
+        if !nodes[i].parent_name.is_empty() {
+            nodes[i].parent = read.get(nodes[i].parent_name.to_ascii_lowercase().as_str()).copied();
         }
-        let want = nodes[i].parent_name.to_ascii_lowercase();
-        if let Ok(mut at) = sorted.binary_search_by(|e| e.1.cmp(want.as_str())) {
-            while at > 0 && sorted[at - 1].1 == want.as_str() {
-                at -= 1;
-            }
-            let p = sorted[at].0;
-            if p != i {
-                nodes[i].parent = Some(p);
-            }
+        read.insert(lowered[i].as_str(), i);
+    }
+    for i in 0..nodes.len() {
+        if nodes[i].parent.is_none() && !nodes[i].parent_name.is_empty() {
+            nodes[i].parent = read.get(nodes[i].parent_name.to_ascii_lowercase().as_str()).copied().filter(|&p| p != i);
         }
     }
     for i in 0..nodes.len() {
@@ -703,6 +695,23 @@ fn parse(data: &[u8]) -> Result<Sod, Error> {
         channels,
         anim_refs,
     })
+}
+
+/// A node's transform as the engine keeps it: when any of the three axes is more than a hundredth off length one,
+/// each axis is set to length one, so a node cannot carry a size (every game: read from the executables, static). An
+/// axis of no length stays as it is; the engine divides by it.
+fn unit_axes(mut t: Matrix34) -> Matrix34 {
+    let length = |a: &[f32]| libm::sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    if !t.m[..9].chunks(3).any(|a| libm::fabsf(length(a) - 1.0) > 0.01) {
+        return t;
+    }
+    for a in t.m[..9].chunks_mut(3) {
+        let l = length(a);
+        if l > 0.0 && l.is_finite() {
+            a.iter_mut().for_each(|v| *v /= l);
+        }
+    }
+    t
 }
 
 fn read_mesh(r: &mut Reader, v: f32, node: usize) -> Result<Mesh, Error> {
@@ -889,9 +898,55 @@ mod tests {
         for len in 0..d.len() {
             assert!(Sod::parse(&d[..len]).is_err());
         }
-        let mut long = d.clone();
-        long.push(0);
-        assert!(matches!(Sod::parse(&long), Err(Error::TrailingBytes { .. })));
+    }
+
+    /// The original stops reading after the last record, so bytes behind it change nothing.
+    #[test]
+    fn bytes_after_the_last_record_are_not_looked_at() {
+        let mut long = tiny();
+        long.extend_from_slice(&[7, 0, 9]);
+        assert_eq!(Sod::parse(&long).unwrap(), Sod::parse(&tiny()).unwrap());
+    }
+
+    /// A file of null nodes, each `(name, parent name)`.
+    fn nodes_only(nodes: &[(&str, &str)]) -> Vec<u8> {
+        let mut d = b"Storm3D_SW".to_vec();
+        d.extend_from_slice(&1.93f32.to_le_bytes());
+        d.extend_from_slice(&0u16.to_le_bytes());
+        d.extend_from_slice(&(nodes.len() as u16).to_le_bytes());
+        for (name, parent) in nodes {
+            d.extend_from_slice(&0u16.to_le_bytes());
+            s(&mut d, name);
+            s(&mut d, parent);
+            for v in Matrix34::IDENTITY.m {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        d.extend_from_slice(&[0; 4]);
+        d
+    }
+
+    /// A node whose axes carry a size is read without it; one within a hundredth of length one is kept to the bit.
+    #[test]
+    fn node_axes_are_set_to_length_one() {
+        let sized = unit_axes(Matrix34 { m: [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0] });
+        assert_eq!(sized.m, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0]);
+        let near = Matrix34 { m: [1.005, 0.0, 0.0, 0.0, 0.995, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0] };
+        assert_eq!(unit_axes(near), near);
+        let flat = unit_axes(Matrix34 { m: [0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] });
+        assert_eq!(flat.m[..9], [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// Of two nodes with one name, a child hangs under the last one read before it.
+    #[test]
+    fn a_child_hangs_under_the_last_node_of_the_name_before_it() {
+        let sod = Sod::parse(&nodes_only(&[("root", ""), ("Arm", "root"), ("a", "arm"), ("arm", "root"), ("b", "ARM"), ("arm", "root"), ("c", "late"), ("late", "root"), ("late", "root")])).unwrap();
+        let parents: Vec<Option<usize>> = sod.nodes.iter().map(|n| n.parent).collect();
+        assert_eq!(parents, [None, Some(0), Some(1), Some(0), Some(3), Some(0), Some(8), Some(0), Some(0)]);
+        assert_eq!(sod.nodes[0].children, [1, 3, 5, 7, 8]);
+        // A node that names itself, or nothing known, is a root.
+        let sod = Sod::parse(&nodes_only(&[("own", "own"), ("lost", "nowhere")])).unwrap();
+        assert_eq!(sod.nodes.iter().map(|n| n.parent).collect::<Vec<_>>(), [None, None]);
     }
 
     #[test]

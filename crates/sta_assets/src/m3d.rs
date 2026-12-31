@@ -1079,6 +1079,7 @@ pub fn load(input: &[u8]) -> Result<crate::model::Model, String> {
                                 }
                                 Maps {
                                     diffuse: map(&g.diffuse),
+                                    alternate: None,
                                     height: None,
                                     bump: map(&g.bump),
                                     specular: map(&g.specular),
