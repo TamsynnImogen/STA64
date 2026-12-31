@@ -495,6 +495,8 @@ impl Sim {
             let idle = crate::controller::idle_routine(&db, def).assists()
                 && self.scripted.job(u.id).is_none()
                 && !self.scripted.a1_special_pending(u.id)
+                // The hook fighter's idle routine looks for no fight of its own (`fleet_ops4`).
+                && self.fighter_carrier(&db, u).is_none()
                 && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                 && u.target.is_none()
                 && self.weapons.attack_of(u.id).is_none()

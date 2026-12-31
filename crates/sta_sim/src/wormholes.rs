@@ -404,6 +404,10 @@ impl Sim {
             if self.movement.course(e.id).is_some_and(|c| !c.waypoints.is_empty()) || self.wormhole_transit.in_transit(e.id) {
                 continue;
             }
+            // Its circles may lead past a gate.
+            if self.circled_carrier(e.id).is_some() {
+                continue;
+            }
             let Some(goal) = e.target else { continue };
             for &(gate, partner) in pairs {
                 if self.units.get(gate).is_some_and(|g| self.flies_into(e, gate, g.pos, goal))
