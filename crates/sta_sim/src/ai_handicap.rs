@@ -24,16 +24,20 @@
 //!   ([`crate::economy::Economy::charge_destroyed`]). The hooks' `recycle<Resource>` amounts take
 //!   the same factor; a refund by fractions is a share of the build cost ([`crate::economy::recycle`]).
 //!
+//! Armada I has one factor for both ([`Handicaps::OneFactorInSkirmish`]): a computer team of the medium or hard level
+//! builds in `MEDIUM_` or `HARD_AI_COST_AND_SPEED_HANDICAP` times the item's time and pays that share of its cost,
+//! truncated; the easy level has none, and in a scripted mission nobody has (read from the executable, static). The
+//! factor on its crew and officer costs is not applied yet.
+//!
 //! The three game-setup factors are match options (`GameOptions::ai_build_time_percent`,
 //! `ai_resource_cost_percent`, `unit_cost_percent`; `sta_content::setup_sliders`), one by default
 //! as in the original. A computer seat's level follows the AI it names ([`difficulty`]); a seat
 //! whose map start location fixes a level (a scripted mission's own computer teams, fixed easy
-//! and hard seats; [`sta_content::MapDef::start_levels`]) takes that level whoever runs it. Armada I
-//! (which has its own difficulty factor on build time) and Native take no handicap and no unit
-//! cost modifier. The factors are resolved once at the start, saved with the match and hashed
+//! and hard seats; [`sta_content::MapDef::start_levels`]) takes that level whoever runs it. Native
+//! takes no handicap, and neither it nor Armada I a unit cost modifier. The factors are resolved once at the start, saved with the match and hashed
 //! once any differs from one.
 
-use sta_content::{AiDifficulty, ContentDb};
+use sta_content::{AiDifficulty, ContentDb, Profile};
 use sta_core::PlayerId;
 
 use sta_content::setup_sliders::Slider;
@@ -54,6 +58,35 @@ pub fn difficulty(name: &str) -> AiDifficulty {
         SKIRMISH_EASY => AiDifficulty::Easy,
         SKIRMISH_HARD => AiDifficulty::Hard,
         _ => AiDifficulty::Medium,
+    }
+}
+
+/// The level of `seat`, run by the AI `name` if any: the one its start location fixes in `levels`, else the AI's.
+pub(crate) fn level_of(levels: &[(u8, AiDifficulty)], seat: PlayerId, name: Option<&str>) -> Option<AiDifficulty> {
+    levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty))
+}
+
+/// How a computer player's level changes what it builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handicaps {
+    Nothing,
+    /// One factor on time and cost, and none in a scripted mission.
+    OneFactorInSkirmish,
+    /// A factor on time in every match and another on cost outside scripted missions, each times the game setup's
+    /// slider.
+    TimeAndCost,
+}
+
+impl Handicaps {
+    fn of(profile: Profile) -> Self {
+        match profile {
+            // Read from the executable, static.
+            Profile::Sta1Classic => Self::OneFactorInSkirmish,
+            // Read from the executables and the hooks, static.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::TimeAndCost,
+            // Ours, not chosen.
+            Profile::Native => Self::Nothing,
+        }
     }
 }
 
@@ -78,19 +111,26 @@ pub(crate) type Levels = Vec<(PlayerId, AiDifficulty)>;
 /// once (read from the executables and hooks, static). So the cost rows hold the single, the
 /// build-time rows the exact product ([`sta_content::build_time::extended_product`]).
 pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> (TimeRows, Rows) {
-    if !db.profile().is_armada2() {
+    let handicaps = Handicaps::of(db.profile());
+    if handicaps == Handicaps::Nothing || (handicaps == Handicaps::OneFactorInSkirmish && mission) {
         return (Vec::new(), Vec::new());
     }
     let cfg = &db.rules().cfg;
     let (time_slider, cost_slider) = (options.slider_factor(db, Slider::AiBuildTime), options.slider_factor(db, Slider::AiResourceCost));
     let (mut speed, mut cost) = (Vec::new(), Vec::new());
     for (seat, name) in seats {
-        let Some(level) = levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty)) else { continue };
-        let time = f64::from(time_slider) * f64::from(cfg.ai_speed_handicap(level));
+        let Some(level) = level_of(levels, seat, name) else { continue };
+        let (time_factor, cost_factor) = if handicaps == Handicaps::OneFactorInSkirmish {
+            let both = cfg.ai_cost_and_speed_handicap(level).unwrap_or(1.0);
+            (both, both)
+        } else {
+            (cfg.ai_speed_handicap(level), cfg.ai_cost_handicap(level))
+        };
+        let time = f64::from(time_slider) * f64::from(time_factor);
         if time != 1.0 {
             speed.push((seat, time.to_bits()));
         }
-        let pay = cost_slider * cfg.ai_cost_handicap(level);
+        let pay = cost_slider * cost_factor;
         if !mission && pay != 1.0 {
             cost.push((seat, pay.to_bits()));
         }
@@ -115,7 +155,7 @@ pub(crate) fn levels_of<'a>(db: &ContentDb, levels: &[(u8, AiDifficulty)], seats
         return Vec::new();
     }
     let mut out: Levels = seats.filter_map(|(seat, name)| {
-        let level = levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty))?;
+        let level = level_of(levels, seat, name)?;
         Some((seat, level))
     }).collect();
     out.sort_by_key(|r| r.0);
@@ -170,7 +210,7 @@ pub(crate) fn time_factor(rows: &TimeRows, seat: PlayerId) -> Option<f64> {
 }
 
 /// Whether `rows` can be a match's: ascending seats, each factor finite and not one, and only
-/// in the Armada II family.
+/// in a game with handicaps.
 pub(crate) fn valid(rows: &Rows, db: Option<&ContentDb>) -> bool {
     valid_with(rows, db, |f| f64::from(f32::from_bits(f)))
 }
@@ -183,7 +223,7 @@ pub(crate) fn valid_time(rows: &TimeRows, db: Option<&ContentDb>) -> bool {
 fn valid_with<Bits: Copy>(rows: &Rows<Bits>, db: Option<&ContentDb>, value: impl Fn(Bits) -> f64) -> bool {
     rows.windows(2).all(|w| w[0].0 < w[1].0)
         && rows.iter().all(|&(_, f)| value(f).is_finite() && value(f) != 1.0)
-        && (rows.is_empty() || db.is_some_and(|db| db.profile().is_armada2()))
+        && (rows.is_empty() || db.is_some_and(|db| Handicaps::of(db.profile()) != Handicaps::Nothing))
 }
 
 /// Hash `rows` under `tag`, only when any exists, so matches without them digest as before.
