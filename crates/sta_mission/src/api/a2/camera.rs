@@ -214,13 +214,16 @@ pub(super) fn active(lua: &Lua) -> mlua::Result<bool> {
     Ok(active)
 }
 
+/// The Roots engine's own level for a header without `CINE_SOUND_DAMPENING` (read from the executable, static).
+const ROOTS_SOUND_DAMPENING: f64 = 0.34;
+
 /// The Roots engine's sound multiplier while a cineractive runs: `MuteSounds` with the
-/// header's `CINE_SOUND_DAMPENING` at every start, `MuteSounds(1)` at the end (read from the
-/// executable, static). Only that engine has the rule; content without the key does nothing.
+/// header's `CINE_SOUND_DAMPENING` at every start, [`ROOTS_SOUND_DAMPENING`] without the key, `MuteSounds(1)` at the
+/// end (read from the executable, static). Only that engine has the rule.
 fn sound_dampening(ctx: &Shared) -> Option<Fixed> {
     let c = ctx.borrow();
     let db = c.content.as_deref()?;
-    (db.profile() == sta_content::Profile::Fo4).then(|| db.rules().cine_sound_dampening()).flatten()
+    (db.profile() == sta_content::Profile::Fo4).then(|| db.rules().cine_sound_dampening().unwrap_or_else(|| Fixed::from_f64(ROOTS_SOUND_DAMPENING)))
 }
 
 impl Cineractive {
@@ -854,11 +857,14 @@ mod tests {
             // The repeated end sends full volume again: the engine's end always does.
             Presentation::Cineractive { on: false, skippable: true }, mute(1.0), mute(1.0),
         ]);
-        // Another engine has no such rule, whatever its header says; Roots content without the
-        // key does nothing.
-        for (header, profile) in [(header, sta_content::Profile::Sta2Classic), ("", sta_content::Profile::Fo4)] {
+        // Without the key the engine's own level.
+        let mut bare = MissionRuntime::from_source_with("T.lua", script, 1, content("", sta_content::Profile::Fo4));
+        assert_eq!(presentations(&mut bare)[0], mute(ROOTS_SOUND_DAMPENING));
+        // Another engine has no such rule, whatever its header says.
+        use sta_content::Profile::*;
+        for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4] {
             let mut other = MissionRuntime::from_source_with("T.lua", script, 1, content(header, profile));
-            assert!(!presentations(&mut other).iter().any(|p| matches!(p, Presentation::Call { .. })));
+            assert!(!presentations(&mut other).iter().any(|p| matches!(p, Presentation::Call { .. })), "{profile:?}");
         }
     }
 

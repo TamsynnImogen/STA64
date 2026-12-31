@@ -1525,6 +1525,23 @@ fn rebuild(
         } else {
             None
         };
+        // The object's ambient sound; the simulation's units bring their own (`audio::ambient`).
+        let ambient = sim_key.and_then(|k| placed.peek(k, o)).is_none().then(|| crate::audio::AmbientSound::of(def)).flatten().map(|sound| {
+            let label = |class: &str| odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case(class));
+            let (kind, radius) = if label("nebula_obj") {
+                (Some(sta_content::RegionKind::Nebula), crate::ui::radar_layers::nebula_draw_radius(odf))
+            } else if label("asteroidfield") {
+                (Some(sta_content::RegionKind::AsteroidField), crate::ui::radar_layers::field_radius(odf, content.profile()))
+            } else {
+                (None, def.radius.to_f32())
+            };
+            let gate = sight_gate(&mut commands, root, &mut fog_regions, kind, o, radius, gates_start_hidden);
+            let entity = commands.spawn((sound, to_bevy(&Matrix34 { m: o.transform }), Visibility::default(), ChildOf(gate))).id();
+            if let Some(r) = region {
+                commands.entity(entity).insert(crate::render::stock::nebula::MapRegion(r));
+            }
+            entity
+        });
         // Gather each class's recipe once, independent of the current render profile.
         let gas_class = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj") || c.eq_ignore_ascii_case("latinum"));
         let has_gas = if gas_class {
@@ -1609,7 +1626,9 @@ fn rebuild(
                 ))
                 .id();
             if let Some(region) = belt {
-                commands.entity(field).insert(crate::render::belts::BeltField(region));
+                for entity in std::iter::once(field).chain(ambient) {
+                    commands.entity(entity).insert(crate::render::belts::BeltField(region));
+                }
             }
             // Each rock's reach from its model's origin: the bounding sphere's centre distance plus its radius.
             let picks: Vec<_> = (0..count)

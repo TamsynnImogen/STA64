@@ -11,7 +11,10 @@
 //! - The menus have a list of their own, which `game::flow` builds per game
 //!   (`MenuMusic`): one looped file, or in the Fleet Operations 4 engines the shell
 //!   track followed by the shuffled music of every race. It plays from its first
-//!   track each time the menus open and starts over after its last.
+//!   track each time the menus open and starts over after its last. As a match starts it is cut or fades out
+//!   ([`menu_fade`]).
+//! - A mission script may play a looped track of its own; it takes the place of the race's list until the script
+//!   stops it ([`Director::set_script`]).
 //!
 //! So the playlist comes from the data (`sta_content::RaceDef::playlist`) and the
 //! calm/battle split is STA64's own: [`MusicConfig::battle`] is an optional second
@@ -26,7 +29,7 @@ use bevy::prelude::*;
 use sta_sim::event::SimEvent;
 use sta_sim::{EntityId, PlayerId};
 
-use super::{Mixer, Resolver};
+use super::{Mixer, Resolver, Track};
 use crate::app::{AppState, GameSet};
 use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, SimLink, SimMsg};
@@ -49,6 +52,8 @@ pub enum Mode {
     Menu,
     Calm,
     Battle,
+    /// A mission script's own track, in place of the race's list.
+    Script,
 }
 
 /// Playlists and the battle thresholds. Defaults play nothing.
@@ -89,18 +94,15 @@ pub enum Out {
     Stop,
 }
 
-/// Round-robin over a list; deterministic, no shuffle.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Cursor {
-    next: usize,
-}
-
-impl Cursor {
-    fn pick<'a>(&mut self, list: &'a [String]) -> Option<&'a str> {
-        let s = list.get(self.next % list.len().max(1))?;
-        self.next = (self.next + 1) % list.len();
-        Some(s)
-    }
+/// What became of a track the director asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Load {
+    /// It can start and lasts this many seconds.
+    Ready(f32),
+    /// Still being decoded: asked for again at the next step.
+    Pending,
+    /// It cannot be loaded.
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,11 +125,16 @@ pub struct Director {
     last_engagement: f32,
     playing: Option<Playing>,
     retry_at: Option<f32>,
-    cursors: [Cursor; 3],
+    /// The place of the next track in each [`Mode`]'s list.
+    cursors: [usize; 4],
+    /// Tracks in a row that could not be loaded.
+    missed: usize,
+    /// The mission script's track, none or one.
+    script: Vec<String>,
     /// A cineractive is on: the ambient music is stopped and none starts (see [`Director::set_hold`]).
     hold: bool,
-    /// The current stream or failed lookup belongs to a previous menu or mount.
-    restart_menu: bool,
+    /// The current stream or failed lookup belongs to a previous menu, mount or script track.
+    restart: bool,
 }
 
 impl Director {
@@ -142,8 +149,10 @@ impl Director {
             playing: None,
             retry_at: None,
             cursors: Default::default(),
+            missed: 0,
+            script: Vec::new(),
             hold: false,
-            restart_menu: false,
+            restart: false,
         }
     }
 
@@ -170,8 +179,16 @@ impl Director {
     }
 
     fn invalidate_menu(&mut self) {
-        self.cursors[Mode::Menu as usize] = Cursor::default();
-        self.restart_menu = self.mode == Some(Mode::Menu);
+        self.cursors[Mode::Menu as usize] = 0;
+        self.restart |= self.mode == Some(Mode::Menu);
+    }
+
+    /// The track a mission script plays, over and over, in place of the race's list; `None` once it is stopped.
+    pub fn set_script(&mut self, track: Option<&str>) {
+        if self.script.first().map(String::as_str) != track {
+            self.script = track.map(str::to_owned).into_iter().collect();
+            self.restart |= self.mode == Some(Mode::Script);
+        }
     }
 
     pub fn set_config(&mut self, cfg: MusicConfig) {
@@ -180,10 +197,10 @@ impl Director {
         }
         // A new play list starts at its first track.
         if self.cfg.calm != cfg.calm {
-            self.cursors[Mode::Calm as usize] = Cursor::default();
+            self.cursors[Mode::Calm as usize] = 0;
         }
         if self.cfg.battle != cfg.battle {
-            self.cursors[Mode::Battle as usize] = Cursor::default();
+            self.cursors[Mode::Battle as usize] = 0;
         }
         self.cfg = cfg;
     }
@@ -214,10 +231,15 @@ impl Director {
             Mode::Menu => &self.cfg.menu,
             Mode::Calm => &self.cfg.calm,
             Mode::Battle => &self.cfg.battle,
+            Mode::Script => &self.script,
         }
     }
 
     fn wanted(&self) -> Option<Mode> {
+        // The hold is the race list's: a script's own music plays on.
+        if self.ctx == Context::Game && !self.script.is_empty() {
+            return Some(Mode::Script);
+        }
         if self.hold {
             return None;
         }
@@ -235,47 +257,53 @@ impl Director {
         }
     }
 
-    /// Move time on by `dt` seconds. `length` gives a track's length in seconds, or
-    /// `None` when it cannot be loaded (it is skipped). Returns what to do, in order.
-    pub fn advance(&mut self, dt: f32, length: &mut dyn FnMut(&str) -> Option<f32>) -> Vec<Out> {
+    /// Move time on by `dt` seconds. `load` asks for a track; one that cannot be loaded is
+    /// skipped. Returns what to do, in order.
+    pub fn advance(&mut self, dt: f32, load: &mut dyn FnMut(&str) -> Load) -> Vec<Out> {
         self.now += dt;
         self.threat = (self.threat - self.cfg.threat_decay * dt).max(0.0);
         let mut out = Vec::new();
         let want = self.wanted();
-        let changed = std::mem::take(&mut self.restart_menu) || want != self.mode;
+        let changed = std::mem::take(&mut self.restart) || want != self.mode;
         if changed {
             if self.playing.take().is_some() {
                 out.push(Out::Stop);
             }
             if self.hold && self.mode == Some(Mode::Menu) {
                 // The menu list starts over after a full-screen movie (inferred, not measured).
-                self.cursors[Mode::Menu as usize] = Cursor::default();
+                self.cursors[Mode::Menu as usize] = 0;
             }
             self.mode = want;
             self.retry_at = None;
+            self.missed = 0;
         }
         let Some(mode) = self.mode else {
             return out;
         };
-        let ended = self.playing.as_ref().is_some_and(|p| self.now >= p.ends_at);
-        let retry = self.retry_at.is_some_and(|t| self.now >= t);
-        if ended {
+        if self.playing.as_ref().is_some_and(|p| self.now >= p.ends_at) {
             self.playing = None;
         }
-        if self.playing.is_none() && (changed || ended || retry || self.retry_at.is_none()) {
+        if self.playing.is_none() && self.retry_at.is_none_or(|t| self.now >= t) {
             self.retry_at = None;
             let len = self.list(mode).len();
-            for _ in 0..len {
-                let mut cursor = std::mem::take(&mut self.cursors[mode as usize]);
-                let name = cursor.pick(self.list(mode)).map(str::to_string);
-                self.cursors[mode as usize] = cursor;
-                let Some(name) = name else { break };
-                if let Some(secs) = length(&name) {
+            while self.missed < len {
+                let at = self.cursors[mode as usize] % len;
+                let name = self.list(mode)[at].clone();
+                let secs = match load(&name) {
+                    Load::Pending => return out,
+                    Load::Ready(secs) => Some(secs),
+                    Load::Missing => None,
+                };
+                self.cursors[mode as usize] = (at + 1) % len;
+                if let Some(secs) = secs {
+                    self.missed = 0;
                     self.playing = Some(Playing { name: name.clone(), ends_at: self.now + secs.max(0.1) });
                     out.push(Out::Play { name, mode });
                     return out;
                 }
+                self.missed += 1;
             }
+            self.missed = 0;
             if len > 0 {
                 self.retry_at = Some(self.now + self.cfg.retry);
             }
@@ -334,9 +362,23 @@ fn forget_owners(mut st: ResMut<MusicState>) {
     st.owners.clear();
 }
 
-fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Context>) {
+/// The seconds over which the menu music fades out as the menus close for a match. Evolution and Roots: 5, from the
+/// moment the match starts to load (read from the executable, static; the unit is inferred). Stock Armada II cuts it
+/// (read from the executable, static), as STA64 does in the other games (not read there); there it plays on until the
+/// match begins.
+fn menu_fade(profile: sta_content::Profile) -> Option<f32> {
+    use sta_content::Profile;
+    match profile {
+        Profile::FleetOps4 | Profile::Fo4 => Some(5.0),
+        Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 => None,
+    }
+}
+
+fn context_from_state(state: Option<Res<State<AppState>>>, menu: Option<Res<crate::game::flow::MenuMusic>>, resolver: Res<Resolver>, mut ctx: ResMut<Context>) {
     let Some(state) = state else { return };
     let want = match state.get() {
+        // A track of the loading screen's own takes the place of the menu list (`game::flow`).
+        AppState::Loading if resolver.0.profile().and_then(menu_fade).is_some() && menu.is_none_or(|m| m.loading.is_none()) => Context::Silent,
         AppState::FrontEnd | AppState::Loading => Context::Menu,
         AppState::InGame => Context::Game,
         AppState::Boot | AppState::Viewer => Context::Silent,
@@ -362,7 +404,8 @@ fn sync_director(
     }
     st.director.set_context(*ctx);
     // Also held while the cutscene's own music fades out, so the two do not overlap (INTERIM, not measured).
-    let cutscene = crate::shared::run::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading());
+    let cutscene = crate::shared::run::cutscene_running(cine) || sounds.as_ref().is_some_and(|s| s.music_fading());
+    st.director.set_script(sounds.as_ref().and_then(|s| s.track()));
     // The menus open after the intro: their first track must not run out unheard under a movie.
     let movie = *ctx == Context::Menu && movies.is_some_and(|m| m.fullscreen_busy());
     st.director.set_hold(cutscene || movie);
@@ -372,6 +415,7 @@ fn run_music(
     time: Option<Res<Time<Real>>>,
     link: Option<Res<SimLink>>,
     local: Option<Res<LocalPlayer>>,
+    state: Option<Res<State<AppState>>>,
     mut msgs: MessageReader<SimMsg>,
     mut st: ResMut<MusicState>,
     mut resolver: ResMut<Resolver>,
@@ -390,20 +434,32 @@ fn run_music(
             st.director.engage(w);
         }
     }
-    let mut length = |name: &str| {
-        let s = super::builtin(name).or_else(|| resolver.0.resolve(name))?;
-        Some(s.frames.len() as f32 / s.sample_rate.max(1) as f32)
+    let mut ready = None;
+    let mut load = |name: &str| match super::builtin(name).map_or_else(|| resolver.0.track(name), Track::Ready) {
+        Track::Ready(s) => {
+            let secs = s.frames.len() as f32 / s.sample_rate.max(1) as f32;
+            ready = Some(s);
+            Load::Ready(secs)
+        }
+        Track::Pending => Load::Pending,
+        Track::Missing => Load::Missing,
     };
     let dt = time.map_or(0.0, |t| t.delta_secs());
-    for o in st.director.advance(dt, &mut length) {
+    let loading = state.is_some_and(|s| *s.get() == AppState::Loading);
+    for o in st.director.advance(dt, &mut load) {
         match o {
-            Out::Stop => mixer.backend.stop_bus(Bus::Music),
+            Out::Stop => {
+                match resolver.0.profile().and_then(menu_fade).filter(|_| loading && st.menu_track.is_some()) {
+                    Some(secs) => mixer.backend.fade_bus(Bus::Music, secs),
+                    None => mixer.backend.stop_bus(Bus::Music),
+                }
+            }
             Out::Play { name, mode } => {
                 let now = (mode == Mode::Menu).then(|| name.clone());
                 if let Some(old) = std::mem::replace(&mut st.menu_track, now) {
                     resolver.0.forget(&old, &name);
                 }
-                if let Some(s) = super::builtin(&name).or_else(|| resolver.0.resolve(&name)) {
+                if let Some(s) = ready.take() {
                     mixer.backend.play(&s, Bus::Music, None);
                 }
             }
@@ -444,7 +500,7 @@ mod tests {
     }
 
     fn step(d: &mut Director, dt: f32) -> Vec<Out> {
-        d.advance(dt, &mut secs)
+        d.advance(dt, &mut |name| secs(name).map_or(Load::Missing, Load::Ready))
     }
 
     fn play(name: &str, mode: Mode) -> Out {
@@ -598,10 +654,45 @@ mod tests {
         let mut found = 0;
         let mut again = |n: &str| {
             found += 1;
-            (n == "bad").then_some(5.0)
+            if n == "bad" { Load::Ready(5.0) } else { Load::Missing }
         };
         assert_eq!(d.advance(1.0, &mut again), vec![play("bad", Mode::Calm)]);
         assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn a_track_still_decoding_is_waited_for_and_not_skipped() {
+        let mut d = Director::new(cfg());
+        d.set_context(Context::Game);
+        let mut asked = Vec::new();
+        for _ in 0..3 {
+            assert!(d.advance(0.1, &mut |n| { asked.push(n.to_owned()); Load::Pending }).is_empty());
+        }
+        assert_eq!(asked, ["calm1"; 3]);
+        assert_eq!(step(&mut d, 0.1), vec![play("calm1", Mode::Calm)]);
+    }
+
+    #[test]
+    fn a_scripts_track_loops_in_place_of_the_race_list_until_it_is_stopped() {
+        let mut d = Director::new(cfg());
+        d.set_context(Context::Game);
+        step(&mut d, 0.1);
+        d.set_script(Some("theme"));
+        assert_eq!(step(&mut d, 0.1), vec![Out::Stop, play("theme", Mode::Script)]);
+        // A cineractive holds the race's list, not the script's track; neither does a battle end it.
+        d.set_hold(true);
+        d.engage(5.0);
+        assert!(step(&mut d, 1.0).is_empty());
+        assert_eq!(step(&mut d, 40.0), vec![play("theme", Mode::Script)], "over and over");
+        d.set_script(Some("theme"));
+        assert!(step(&mut d, 1.0).is_empty(), "the same track plays on");
+        d.set_script(Some("other"));
+        assert_eq!(step(&mut d, 0.1), vec![Out::Stop, play("other", Mode::Script)]);
+        d.set_script(None);
+        assert_eq!(step(&mut d, 0.1), vec![Out::Stop], "still held");
+        d.set_hold(false);
+        let out = step(&mut d, 30.0);
+        assert_eq!(out, vec![play("calm2", Mode::Calm)], "the race's list goes on");
     }
 
     #[test]
@@ -759,6 +850,53 @@ mod tests {
         assert_eq!(plays(&log), ["audio-test:300"]);
         app.update();
         assert_eq!(plays(&log), ["audio-test:200"]);
+    }
+
+    /// Evolution and Roots fade the menu music out over five seconds as a match loads, under the loading screen's own
+    /// track where there is one; the other games play it until the match begins and cut it.
+    #[test]
+    fn the_menu_music_fades_out_in_evolution_and_roots_and_is_cut_elsewhere() {
+        struct Of(sta_content::Profile);
+        impl super::super::SoundResolver for Of {
+            fn resolve(&mut self, _: &str) -> Option<super::super::Sound> {
+                None
+            }
+            fn profile(&self) -> Option<sta_content::Profile> {
+                Some(self.0)
+            }
+        }
+        let start = |name: &str| Call::Play { name: name.into(), bus: Bus::Music, at: None };
+        let (fade, cut) = (Call::FadeBus { bus: Bus::Music, secs: 5.0 }, Call::StopBus { bus: Bus::Music });
+        for profile in sta_content::Profile::ALL {
+            let fades = matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4);
+            for own in [None, Some("audio-test:110")] {
+                let (mut app, log) = app(MusicConfig { menu: list(&["audio-test:100"]), calm: list(&["audio-test:200"]), ..default() }, Context::Silent);
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+                app.insert_resource(Resolver(Box::new(Of(profile))));
+                app.insert_resource(crate::game::flow::MenuMusic { shell: None, pool: Vec::new(), loading: own.map(str::to_owned) });
+                let heard = |app: &mut App, state: AppState| {
+                    app.insert_resource(State::new(state));
+                    app.update();
+                    log.drain().into_iter().filter(|c| matches!(c, Call::StopBus { .. } | Call::FadeBus { .. } | Call::Play { .. })).collect::<Vec<_>>()
+                };
+                assert_eq!(heard(&mut app, AppState::FrontEnd), [start("audio-test:100")], "{profile:?}");
+                if let Some(own) = own {
+                    app.world_mut().resource_mut::<MusicConfig>().menu = list(&[own]);
+                }
+                let loading = match (own, fades) {
+                    (None, true) => vec![fade.clone()],
+                    (None, false) => vec![],
+                    (Some(own), true) => vec![fade.clone(), start(own)],
+                    (Some(own), false) => vec![cut.clone(), start(own)],
+                };
+                assert_eq!(heard(&mut app, AppState::Loading), loading, "{profile:?} {own:?}");
+                let mut begins = vec![start("audio-test:200")];
+                if own.is_some() || !fades {
+                    begins.insert(0, cut.clone());
+                }
+                assert_eq!(heard(&mut app, AppState::InGame), begins, "{profile:?} {own:?}");
+            }
+        }
     }
 
     #[test]

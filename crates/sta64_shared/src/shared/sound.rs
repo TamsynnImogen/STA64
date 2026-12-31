@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::sim_link::Bus;
 
-/// Mixer buses: the four `PlaySound` buses plus the master they all route to.
+/// Mixer buses: the [`Bus`]es plus the master they all route to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MixBus {
     Master,
@@ -12,10 +12,13 @@ pub enum MixBus {
     Sfx,
     Voice,
     Ui,
+    ScriptVoice,
+    ScriptMusic,
+    Movie,
 }
 
 impl MixBus {
-    pub const ALL: [MixBus; 5] = [MixBus::Master, MixBus::Music, MixBus::Sfx, MixBus::Voice, MixBus::Ui];
+    pub const ALL: [MixBus; 8] = [MixBus::Master, MixBus::Music, MixBus::Sfx, MixBus::Voice, MixBus::Ui, MixBus::ScriptVoice, MixBus::ScriptMusic, MixBus::Movie];
 }
 
 impl From<Bus> for MixBus {
@@ -25,6 +28,9 @@ impl From<Bus> for MixBus {
             Bus::Sfx => MixBus::Sfx,
             Bus::Voice => MixBus::Voice,
             Bus::Ui => MixBus::Ui,
+            Bus::ScriptVoice => MixBus::ScriptVoice,
+            Bus::ScriptMusic => MixBus::ScriptMusic,
+            Bus::Movie => MixBus::Movie,
         }
     }
 }
@@ -50,10 +56,10 @@ impl Volumes {
     pub fn get(&self, b: MixBus) -> f32 {
         match b {
             MixBus::Master => self.master,
-            MixBus::Music => self.music,
+            MixBus::Music | MixBus::ScriptMusic => self.music,
             MixBus::Sfx => self.sfx,
-            MixBus::Voice => self.voice,
-            MixBus::Ui => self.ui,
+            MixBus::Voice | MixBus::ScriptVoice => self.voice,
+            MixBus::Ui | MixBus::Movie => self.ui,
         }
     }
 }
@@ -78,15 +84,13 @@ pub struct SoundStarted {
 pub struct ReportsSoundLengths;
 
 /// A mission script's `MuteSounds(f)`: a linear multiplier on every sound the game makes (world
-/// and effect sounds, event voices, the ambient music) except the script's own streams
+/// and effect sounds, event voices, the ambient music, the interface's clicks) except the script's own streams
 /// (`AudioMessage`, `PlayMusic`), which stay at full level. Read from the Armada II executable,
 /// static: every sound's volume is its class volume times this unless it is a script stream; the
 /// engine's only writer is the script call, which the stock scripts pair with an un-mute. STA64
-/// resets it when the front end is entered. A movie's sound is on the UI bus too and so exempt
-/// (inferred, not measured: the mute exists to make room for the narration and the movie). STA64
-/// deviation: the HUD's click and error sounds are on the UI bus as well and are not scaled either.
-/// Applied to Armada I and the Fleet Operations family
-/// as well: not established there. Not measured on the running original.
+/// resets it when the front end is entered. A movie's sound is exempt too
+/// (inferred, not measured: the mute exists to make room for the narration and the movie).
+/// Fleet Operations and Roots run the same code; Armada I has no such call. Not measured on the running original.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct SoundMute(pub f32);
 
@@ -105,9 +109,11 @@ impl SoundMute {
         }
     }
 
-    /// The volumes the buses play at: the music, effect and voice buses carry the sounds the
-    /// multiplier applies to; the UI bus carries the script's streams (and menu clicks) and is exempt.
-    pub fn apply(self, v: &Volumes) -> Volumes {
-        Volumes { music: v.music * self.0, sfx: v.sfx * self.0, voice: v.voice * self.0, ..*v }
+    /// The volume `bus` plays at: the user's, times the multiplier for a bus whose sounds the game makes.
+    pub fn level(self, v: &Volumes, bus: MixBus) -> f32 {
+        match bus {
+            MixBus::Music | MixBus::Sfx | MixBus::Voice | MixBus::Ui => v.get(bus) * self.0,
+            MixBus::Master | MixBus::ScriptVoice | MixBus::ScriptMusic | MixBus::Movie => v.get(bus),
+        }
     }
 }

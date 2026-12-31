@@ -7,7 +7,7 @@ use sta_sim::command::{CommandKind, Order};
 use super::model::{Act, HudFeed, Page, TargetMode, UnitOrder};
 use super::panels::{GridCell, GroupTile};
 use super::pick::{clear_order_targets, target_mode_available};
-use super::super::theme::ButtonClicked;
+use super::super::theme::{ButtonClicked, ButtonKeyed};
 use super::{HudState, avatar, build_hotkeys, cancel, commands, model, special_hotkeys, stock, yard_routing};
 use crate::shared::i18n::{tr, trf};
 use crate::shared::notices::{Notice, Severity};
@@ -82,7 +82,7 @@ pub(super) fn press(
     ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
-    mut issued: MessageWriter<OrderIssued>,
+    (mut issued, clicked_by_key): (MessageWriter<OrderIssued>, Option<ResMut<Messages<ButtonKeyed>>>),
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
     mut notices: MessageWriter<Notice>,
@@ -116,6 +116,8 @@ pub(super) fn press(
     });
     // A build hotkey is pressed through the path a click on that button takes.
     let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, stock.as_deref(), &state, keys, bindings, build_keys.as_deref()));
+    // A key that gives a command clicks as its button does (read from the executable, static).
+    let mut keyed = key_act.is_some();
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
     for press in presses {
         let act = match &press {
@@ -390,6 +392,7 @@ pub(super) fn press(
                 }
             }
         }
+        keyed |= gave;
         if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
@@ -401,6 +404,7 @@ pub(super) fn press(
         && clicked_pd_slot != Some(slot)
     {
         for order in model::press_commands(&feed, &Act::Special(slot)) {
+            keyed = true;
             issue_command(order, &mut queue, &mut issued, &mut targets);
         }
     }
@@ -418,6 +422,7 @@ pub(super) fn press(
                 _ => continue,
             };
             if clicked_rail_position == Some(position) { continue; }
+            keyed = true;
             match button.act {
                 Act::Target(mode) => {
                     state.aim(&feed, mode, false);
@@ -427,6 +432,9 @@ pub(super) fn press(
                 },
             }
         }
+    }
+    if keyed && let Some(mut clicks) = clicked_by_key {
+        clicks.write(ButtonKeyed);
     }
 }
 

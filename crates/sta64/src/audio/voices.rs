@@ -706,7 +706,7 @@ pub fn waiting_shortfalls(
     me: PlayerId,
 ) -> Vec<Shortfall> {
     let mut lacks = Vec::new();
-    if !db.profile().is_armada2() {
+    if !super::rules::computer_names_refusals(db.profile()) {
         return lacks;
     }
     for p in production.iter().filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me)) {
@@ -766,7 +766,7 @@ pub fn hook_fire_line(profile: Profile, w: &sta_content::WeaponDef) -> Option<&s
         w.a2_special.as_ref().map(|s| &s.effect),
         Some(sta_content::A2Effect::FleetOps(ability)) if matches!(ability.kind, Kind::Sleeper { .. } | Kind::Sabotage { .. } | Kind::Repair)
     );
-    w.sounds.event_fire.as_deref().filter(|_| profile.has_fo_hook() && (special || w.launcher_in(&["cannonimp"])))
+    w.sounds.event_fire.as_deref().filter(|_| super::rules::hook_weapons_speak(profile) && (special || w.launcher_in(&["cannonimp"])))
 }
 
 /// Adds the select / order / alert voices and the race hook.
@@ -1104,7 +1104,7 @@ fn run_voices(
     }
     // The computer's answer to a transport the clicked object refuses, whoever is selected (read from the executable,
     // static).
-    if refused.read().any(|r| r.0 == OrderKind::Transport) && profile.is_armada2() && known(UNABLE_TO_TRANSPORT) {
+    if refused.read().any(|r| r.0 == OrderKind::Transport) && super::rules::computer_names_refusals(profile) && known(UNABLE_TO_TRANSPORT) {
         out.write(PlaySound { name: UNABLE_TO_TRANSPORT.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: None });
     }
     // A start the team could not pay, and each of the player's build heads that still cannot start ([`waiting_shortfalls`],
@@ -2493,7 +2493,7 @@ mod tests {
             during.extend(r.frame());
         }
         assert!(during.is_empty(), "no announcement or acknowledgement in a cineractive: {during:?}");
-        // A scripted line takes the presentation path (UI bus) and is not gated here.
+        // A scripted line takes the presentation path (the script's bus) and is not gated here.
         r.app.world_mut().write_message(PlaySound { name: "Narration".into(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
         r.app.update();
         assert!(r.log.drain().iter().any(|c| matches!(c, Call::Play { name, .. } if name == "Narration")));

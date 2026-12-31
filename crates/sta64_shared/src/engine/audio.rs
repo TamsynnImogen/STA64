@@ -11,6 +11,13 @@ pub enum Bus {
     Sfx,
     Voice,
     Ui,
+    /// A mission script's messages, at the voice volume; a script's mute passes them by
+    /// ([`crate::shared::sound::SoundMute`]), as it does the two below.
+    ScriptVoice,
+    /// A mission script's own music tracks, at the music volume.
+    ScriptMusic,
+    /// A movie's sound.
+    Movie,
 }
 
 /// A request to play a sound by bare name, positioned in map space or not.
@@ -74,15 +81,26 @@ pub struct SoundSource {
     pub id: sta_sim::EntityId,
     /// Whether the player hears it as it starts; one that is not heard plays on muted.
     pub heard: bool,
+    /// How many times `audio.odf`'s distances it carries.
+    pub range: u8,
 }
 
 /// A mission script's sound (`AudioMessage`, `PlayMusic`): its own stream, mixed with whatever else
-/// plays and stopped by its `id` alone ([`StopScriptSound`]), on the UI bus. The ids come from one
+/// plays and stopped by its `id` alone ([`StopScriptSound`]). The ids come from one
 /// counter for voice lines and music tracks.
 #[derive(Debug, Clone)]
 pub struct PlayScriptSound {
     pub id: u32,
     pub name: String,
+    /// A music track, which follows the music slider; a message follows the voice slider (Armada II family; read from
+    /// the executable, static; applied to Armada I as well).
+    pub music: bool,
+}
+
+impl PlayScriptSound {
+    pub fn bus(&self) -> Bus {
+        if self.music { Bus::ScriptMusic } else { Bus::ScriptVoice }
+    }
 }
 
 /// Stops the script stream `id` and nothing else (`StopAudioMessage`); a finished or unknown id is

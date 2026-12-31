@@ -113,8 +113,8 @@ pub enum SimEvent {
     WormholeClosing { gate: EntityId },
     /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
     WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
-    /// Fleet Operations 4 point defence plays its firing sound on a miss
-    /// without creating an interception effect. Appended to preserve event tags.
+    /// A weapon's firing sound with no shot to draw: Fleet Operations 4 point defence on a miss, a replacement
+    /// weapon under the Fleet Operations hooks. Appended to preserve event tags.
     WeaponFireSound { shooter: EntityId, weapon: ContentKey },
     /// A Fleet Operations vessel reached its next class through experience.
     RankPromoted { id: EntityId, owner: PlayerId },

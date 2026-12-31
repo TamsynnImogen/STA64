@@ -289,7 +289,7 @@ impl SoundLookup {
     }
 
     pub fn bank(self, vfs: &Vfs) -> SoundBank {
-        SoundBank { lookup: self, events: Events::load(vfs), params: AudioParams::load(vfs), ..Default::default() }
+        SoundBank { lookup: self, events: Events::load_with(vfs, &|file| self.find(vfs, file).is_some()), params: AudioParams::load(vfs), ..Default::default() }
     }
 }
 
@@ -449,18 +449,29 @@ fn quoted(s: &str) -> Option<&str> {
 
 impl Events {
     pub fn parse(text: &str) -> Events {
+        Events::parse_with(text, &|_| true)
+    }
+
+    /// Like [`Events::parse`], leaving out the `Sound` lines whose file `exists` does not know, as the engines do when
+    /// they load the table (read from the executables, static): a random pick never lands on one.
+    pub fn parse_with(text: &str, exists: &dyn Fn(&str) -> bool) -> Events {
         let mut ev = Events::default();
         let mut cur: Option<Event> = None;
         for raw in text.lines() {
-            let line = strip_comment(raw).trim();
+            let raw = strip_comment(raw);
+            let line = raw.trim();
             if line.is_empty() {
                 continue;
             }
             // `Name{` opens an event, `}` closes it; the brace may share a line.
             let mut rest = line;
             if cur.is_none() {
-                let Some((name, after)) = rest.split_once('{') else { continue };
-                cur = Some(Event { name: name.trim().to_owned(), ..Event::default() });
+                // A name keeps the spaces before it, and a block has its number from here on, also one that is
+                // never closed (read from the executable, static).
+                let Some((name, after)) = raw.split_once('{') else { continue };
+                let name = name.trim_end().to_owned();
+                ev.blocks.push(name.clone());
+                cur = Some(Event { name, ..Event::default() });
                 rest = after.trim();
                 if rest.is_empty() {
                     continue;
@@ -477,7 +488,7 @@ impl Events {
                             Some((r, f)) => (Some(r.trim().to_ascii_lowercase()), f),
                             None => (None, args),
                         };
-                        if let Some(file) = quoted(file) {
+                        if let Some(file) = quoted(file).filter(|file| exists(file)) {
                             if !e.table {
                                 e.sounds.clear();
                             }
@@ -498,7 +509,6 @@ impl Events {
                 }
             }
             if closes && let Some(e) = cur.take() {
-                ev.blocks.push(e.name.clone());
                 if !ev.index.contains_key(&e.name) {
                     ev.index.insert(e.name.clone(), ev.events.len());
                     ev.events.push(e);
@@ -511,10 +521,15 @@ impl Events {
     /// The active events file: `events.dat` (Armada II, Fleet Operations), else
     /// `events.odf` (Armada I).
     pub fn load(vfs: &Vfs) -> Events {
+        Events::load_with(vfs, &|_| true)
+    }
+
+    /// Like [`Events::load`], without the sounds whose file `exists` does not know ([`Events::parse_with`]).
+    pub fn load_with(vfs: &Vfs, exists: &dyn Fn(&str) -> bool) -> Events {
         ["events.dat", "events.odf"]
             .iter()
             .find_map(|p| vfs.read(p)?.ok())
-            .map(|b| Events::parse(&String::from_utf8_lossy(&b)))
+            .map(|b| Events::parse_with(&String::from_utf8_lossy(&b), exists))
             .unwrap_or_default()
     }
 
@@ -656,6 +671,15 @@ impl AudioParams {
     }
 }
 
+/// Reads and decodes the file `path`; safe to run on another thread than the bank's.
+pub fn read(vfs: &Vfs, path: &str) -> Result<Audio, String> {
+    match vfs.read(path) {
+        Some(Ok(bytes)) => decode(&bytes).map_err(|e| e.to_string()),
+        Some(Err(e)) => Err(e.to_string()),
+        None => Err("vanished from the VFS".into()),
+    }
+}
+
 // ---- the bank ----------------------------------------------------------------
 
 /// Where a sound name led.
@@ -715,19 +739,27 @@ impl SoundBank {
         if let Some(hit) = self.cache.get(&r.path) {
             return hit.clone();
         }
-        let decoded = match vfs.read(&r.path) {
-            Some(Ok(bytes)) => decode(&bytes).map_err(|e| e.to_string()),
-            Some(Err(e)) => Err(e.to_string()),
-            None => Err("vanished from the VFS".into()),
-        };
+        let decoded = read(vfs, &r.path);
+        self.keep(r.path, decoded)
+    }
+
+    /// The file `name` leads to as a file name (not an event), and whether it has been decoded, or tried.
+    pub fn file_of(&self, vfs: &Vfs, name: &str) -> Option<(String, bool)> {
+        let (path, _) = self.find_file(vfs, name)?;
+        let done = self.cache.contains_key(&path);
+        Some((path, done))
+    }
+
+    /// Caches what [`read`] made of the file `path`, or records why it failed.
+    pub fn keep(&mut self, path: String, decoded: Result<Audio, String>) -> Option<Arc<Audio>> {
         let audio = match decoded {
             Ok(a) => Some(Arc::new(a)),
             Err(e) => {
-                self.failures.push((r.path.clone(), e));
+                self.failures.push((path.clone(), e));
                 None
             }
         };
-        self.cache.insert(r.path, audio.clone());
+        self.cache.insert(path, audio.clone());
         audio
     }
 
@@ -895,6 +927,25 @@ CANNOTREPAIR{
         assert_eq!(ev.len(), 3);
         assert_eq!(ev.get("A").unwrap().sounds[0].file, "a.wav", "the first wins");
         assert_eq!(ev.block_names(), ["A", "B", "A", "C"]);
+        // So does a block that is never closed, and a name keeps the spaces before it.
+        let ev = Events::parse("A{\n}\n  B {\n}\nC{\nSound \"c.wav\"\n");
+        assert_eq!(ev.block_names(), ["A", "  B", "C"]);
+        assert!(ev.get("B").is_none() && ev.get("  B").is_some() && ev.get("C").is_none());
+    }
+
+    #[test]
+    fn a_line_whose_file_is_missing_is_left_out_of_the_table() {
+        let text = "Hail{\nTable\nSound \"gone.wav\"\nSound \"here.wav\"\n}\nOne{\nSound \"here.wav\"\nSound \"gone.wav\"\n}\n";
+        let ev = Events::parse_with(text, &|file| file == "here.wav");
+        assert!((0..4).all(|roll| ev.pick("Hail", None, roll).is_some_and(|s| s.file == "here.wav")));
+        assert_eq!(ev.pick("One", None, 0).unwrap().file, "here.wav");
+        // A missing line does not count towards the sounds a race may have.
+        let mut full = String::from("Many{\nTable\n");
+        for _ in 0..Event::MAX_PER_RACE {
+            full += "Sound \"gone.wav\"\n";
+        }
+        full += "Sound \"here.wav\"\n}\n";
+        assert_eq!(Events::parse_with(&full, &|file| file == "here.wav").pool("Many", None).len(), 1);
     }
 
     #[test]

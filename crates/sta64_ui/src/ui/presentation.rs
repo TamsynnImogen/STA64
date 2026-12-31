@@ -14,12 +14,13 @@
 //! | a message box ([`MessageBox`]) | the same panel with an OK button | the original's message display reuses the objectives keys |
 //! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
 //! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; [`super::bridge_scene`] draws the frame and layers with the cutscene or `PlayBridgeMovie` clip in its opening | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
-//! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
+//! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
 //! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) on the GUI canvas (`cfgSCREEN_WIDTH` x `cfgSCREEN_HEIGHT`, the titles' canvas), by-line justifications aligning each line | the Roots loader's source and the executable, static |
 //! | `NebulaSpin` | the tumble weights of a map nebula (by region) or of a script-made nebula unit (by unit) ([`crate::render::stock::nebula_light::ScriptNebulaSpins`]) | the loader's source and the executable, static |
 //! | `ChatPrompt` | the open chat box's prompt (`cheats::input`) | executable, static |
-//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
+//! | `Music` (looped), `StopMusic` | [`ScriptSounds::track`]: it takes the place of the race's play list until it is stopped (`audio::music`) | the loader's call names, not measured |
+//! | `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
@@ -225,6 +226,8 @@ pub struct ScriptSounds {
     music: Vec<u32>,
     /// Seconds left of the fade-out of the cutscene's music; the ambient music waits for it.
     fade_left: f32,
+    /// The looped track (`Media:playMusic`) that plays in place of the race's play list.
+    track: Option<String>,
 }
 
 /// The fade-out of a script's music track when the opening cutscene ends, in seconds. INTERIM:
@@ -254,6 +257,11 @@ impl ScriptSounds {
     /// Whether the cutscene's music is still fading out (the ambient music director is held meanwhile).
     pub fn music_fading(&self) -> bool {
         self.fade_left > 0.0
+    }
+
+    /// The looped track that takes the place of the race's play list, until the script stops it.
+    pub fn track(&self) -> Option<&str> {
+        self.track.as_deref()
     }
 
     /// Whether a script message or track is still playing: the event voices stay silent meanwhile
@@ -721,7 +729,7 @@ pub fn consume(
             // so the wait ends with the clip instead of never.
             Presentation::Call { name, args } if name == "A2.PlayMusic" => {
                 if let [Arg::Int(id), Arg::Text(file)] = args.as_slice() && let Ok(id) = u32::try_from(*id) {
-                    start_script_sound(id, file, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                    start_script_sound(id, file, true, &mut play, &mut sounds, reports.is_some(), &mut replies);
                     sounds.music.push(id);
                 } else {
                     unhandled.note(name);
@@ -748,7 +756,7 @@ pub fn consume(
             // A script's voice or message sound goes to the audio layer by name (the resolver
             // finds `Data/sounds/...` by stem, events by name); the host answers the script.
             Presentation::Sound { id, name, .. } => {
-                start_script_sound(*id, name, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                start_script_sound(*id, name, false, &mut play, &mut sounds, reports.is_some(), &mut replies);
             }
             // `StopAudioMessage(id)` stops that one stream, whatever else plays (read from the
             // executable, static: a stream per call, stopped by id). An id that is no longer
@@ -760,12 +768,11 @@ pub fn consume(
                     stop.write(StopScriptSound { id: *id });
                 }
             }
-            Presentation::Music { .. } => {
+            Presentation::Music { name, looped: true } => sounds.track = Some(name.clone()),
+            Presentation::Music { looped: false, .. } => {
                 unhandled.note("Music");
             }
-            Presentation::StopMusic => {
-                unhandled.note("StopMusic");
-            }
+            Presentation::StopMusic => sounds.track = None,
             // A script's transporter effect starts the ordinary transport glow on that object (#1700; the
             // glow's own rules are in `render/fx/stock_transport.rs`). Read from the converted scripts: A1
             // sends it as an effect request, A2 as a call with the object.
@@ -783,19 +790,20 @@ pub fn consume(
     }
 }
 
-/// Starts a script's sound (a voice line, or an A2 music track) on the UI bus; the script's wait on
+/// Starts a script's sound (a voice line, or an A2 `music` track) as a stream of its own; the script's wait on
 /// it ends when the clip does (`sound_replies`), at once when no audio layer says how long it is.
 fn start_script_sound(
     id: u32,
     name: &str,
+    music: bool,
     play: &mut MessageWriter<PlayScriptSound>,
     sounds: &mut ScriptSounds,
     audio_layer: bool,
     replies: &mut MessageWriter<ScriptReply>,
 ) {
-    // The script's own stream (the UI bus, not the voice bus, which drops a line while another
+    // The script's own stream (not on the voice bus, which drops a line while another
     // plays): it mixes with whatever plays and is stopped by its id alone.
-    play.write(PlayScriptSound { id, name: name.to_owned() });
+    play.write(PlayScriptSound { id, name: name.to_owned(), music });
     if audio_layer {
         sounds.pending.push((id, None));
     } else {
@@ -876,13 +884,14 @@ fn clear_sounds_on_restart(
         *view = default();
         // The new run's intro mutes (and un-mutes) for itself.
         *mute = default();
+        sounds.track = None;
         for (id, _) in std::mem::take(&mut sounds.pending) {
             stop.write(StopScriptSound { id });
         }
     }
 }
 
-/// A skip or a release of the cineractive ends what the script was playing: the UI bus is cut
+/// A skip or a release of the cineractive ends what the script was playing: its streams are cut
 /// and every pending message is over for the script, so nothing plays on into the game.
 fn end_messages_on_skip(
     mut replies: ParamSet<(MessageReader<ScriptReply>, MessageWriter<ScriptReply>)>,
@@ -1577,6 +1586,7 @@ fn reset_presentation(
     }
     sounds.last_tick = 0;
     sounds.music.clear();
+    sounds.track = None;
     sounds.fade_left = 0.0;
     titles.items.clear();
     // `Titles::default()` is not dirty, so the layer would keep what it drew.
@@ -1908,8 +1918,10 @@ mod tests {
         let mut app = app();
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
         send(&mut app, Presentation::Sound { id: 1, name: "Voice.mp3".into(), at: None });
-        let heard: Vec<String> = app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| m.name).collect();
-        assert_eq!(heard, ["Voice.mp3"]);
+        let mut heard = |app: &mut App| -> Vec<(String, Bus)> { app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| (m.name.clone(), m.bus())).collect() };
+        assert_eq!(heard(&mut app), [("Voice.mp3".to_owned(), Bus::ScriptVoice)], "at the voice volume");
+        send(&mut app, a2_music(7, "Track.mp3"));
+        assert_eq!(heard(&mut app), [("Track.mp3".to_owned(), Bus::ScriptMusic)], "at the music volume");
         send(&mut app, Presentation::StopSound { id: 1 });
         assert_eq!(app.world_mut().resource_mut::<Messages<StopScriptSound>>().drain().count(), 1);
         assert_eq!(app.world().resource::<Unhandled>().count("Sound"), 0);
@@ -1929,6 +1941,18 @@ mod tests {
         send(app, p);
         app.world_mut().write_message(SoundStarted { name: name.into(), bus: Bus::Ui, seconds: Some(length), script_id: Some(script_id) });
         app.update();
+    }
+
+    /// `Media:playMusic` holds its track until `stopMusic`, and neither is reported as not shown.
+    #[test]
+    fn a_scripts_looped_track_is_held_until_it_is_stopped() {
+        let mut app = app();
+        send(&mut app, Presentation::Music { name: "clip_m.mp3".into(), looped: true });
+        assert_eq!(app.world().resource::<ScriptSounds>().track(), Some("clip_m.mp3"));
+        assert!(!app.world().resource::<ScriptSounds>().any_playing(), "event voices play over it");
+        send(&mut app, Presentation::StopMusic);
+        assert_eq!(app.world().resource::<ScriptSounds>().track(), None);
+        assert!(app.world().resource::<Unhandled>().list().is_empty());
     }
 
     fn a2_music(id: i64, file: &str) -> Presentation {
@@ -2507,8 +2531,8 @@ mod tests {
         app.update();
         assert!(app.world().resource::<ObjectivesView>().visible);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-        send(&mut app, Presentation::Music { name: "m".into(), looped: true });
-        send(&mut app, Presentation::Music { name: "n".into(), looped: true });
+        send(&mut app, Presentation::Music { name: "m".into(), looped: false });
+        send(&mut app, Presentation::Music { name: "n".into(), looped: false });
         send(&mut app, Presentation::Call { name: "A1.StartCredits".into(), args: vec![] });
         assert_eq!(app.world().resource::<Unhandled>().list(), [("A1.StartCredits", 1), ("Music", 2)]);
     }

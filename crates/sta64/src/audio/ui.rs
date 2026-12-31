@@ -23,7 +23,7 @@
 //! which plays nothing).
 //!
 //! The LCARS theme (UI-03) names no sounds itself: [`UiSoundPlugin`] listens to its
-//! messages (`ButtonClicked`, `ToggleChanged`, `ListSelected`) and to pointer
+//! messages (`ButtonClicked`, `ButtonKeyed`, `ToggleChanged`, `ListSelected`) and to pointer
 //! entry on its widgets, and turns them into [`UiSound`] requests. Anything else
 //! (a dialog refusing input, chat) writes a [`UiSound`] message directly.
 //! Each request becomes a [`PlaySound`] on [`Bus::Ui`]; the mixer does the rest.
@@ -34,7 +34,7 @@ use bevy::prelude::*;
 use sta_assets::cfg_h::CfgH;
 
 use crate::sim_link::{Bus, PlaySound};
-use crate::ui::theme::{ButtonClicked, ListItem, ListSelected, Toggle, ToggleChanged};
+use crate::ui::theme::{ButtonClicked, ButtonKeyed, ListItem, ListSelected, Toggle, ToggleChanged};
 use crate::shared::widgets::{UiButton, WidgetState};
 
 /// A UI event that makes a sound.
@@ -198,6 +198,7 @@ impl Plugin for UiSoundPlugin {
         app.add_message::<UiSound>()
             .add_message::<PlaySound>()
             .add_message::<ButtonClicked>()
+            .add_message::<ButtonKeyed>()
             .add_message::<ToggleChanged>()
             .add_message::<ListSelected>()
             .init_resource::<UiSounds>()
@@ -260,11 +261,12 @@ fn hover_sound(
 
 fn theme_clicks(
     mut buttons: MessageReader<ButtonClicked>,
+    mut keys: MessageReader<ButtonKeyed>,
     mut toggles: MessageReader<ToggleChanged>,
     mut lists: MessageReader<ListSelected>,
     mut out: MessageWriter<UiSound>,
 ) {
-    let n = buttons.read().count() + toggles.read().count() + lists.read().count();
+    let n = buttons.read().count() + keys.read().count() + toggles.read().count() + lists.read().count();
     // One click sound per frame however many widgets answered.
     if n > 0 {
         out.write(UiSound::Click);
@@ -594,5 +596,10 @@ mod tests {
         click(app.world_mut(), off);
         app.update();
         assert!(plays(&log).is_empty(), "a disabled button is silent");
+        // A key that stands for a button clicks once, also with the button clicked in the same frame.
+        app.world_mut().write_message(ButtonKeyed);
+        click(app.world_mut(), button);
+        app.update();
+        assert_eq!(plays(&log), [(HUD_CLICK.to_owned(), Bus::Ui)]);
     }
 }

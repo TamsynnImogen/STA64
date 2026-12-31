@@ -1221,12 +1221,17 @@ impl Sim {
         // `replacementEvent` (read from the hooks, static): the hooks say it with the speaker's
         // captain voice on the newest vessel when the source goes (`replacementKeepOwner` 0), or
         // on the source when it stays; when that object is not a vessel the other one speaks,
-        // and when neither is, nobody does. An absent or unknown event is silent.
-        if db.profile().has_fo_hook() && options.event.is_some() {
+        // and when neither is, nobody does. An absent or unknown event is silent. After the line they play the
+        // weapon's `fireSound` (same evidence); the old and the new object stand at the same spot, so the one that
+        // lives on carries it.
+        if db.profile().has_fo_hook() {
             let vessel = |id: EntityId| self.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
             let (first, second) = if options.keep_owner { (id, last) } else { (last, id) };
-            if let Some(speaker) = [first, second].into_iter().find(|&who| vessel(who)) {
+            if let Some(speaker) = [first, second].into_iter().find(|&who| options.event.is_some() && vessel(who)) {
                 self.events.push(SimEvent::ReplacementSaid { speaker, weapon: weapon.key });
+            }
+            if weapon.fire_sound.is_some() {
+                self.events.push(SimEvent::WeaponFireSound { shooter: first, weapon: weapon.key });
             }
         }
         if options.keep_owner {
@@ -1428,6 +1433,19 @@ mod tests {
         profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef),
         extra: impl FnOnce(sta_content::ContentBuilder) -> sta_content::ContentBuilder,
     ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_armed(profile, class, odf, edit, |weapon| weapon, extra)
+    }
+
+    /// [`fixture_in`] with `arm` applied to the replacement weapon.
+    fn fixture_sounding(profile: Option<sta_content::Profile>, odf: &str, arm: impl FnOnce(WeaponDef) -> WeaponDef) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_armed(profile, "craft", odf, |_| {}, arm, |builder| builder)
+    }
+
+    /// [`fixture_built`] with `arm` applied to the replacement weapon.
+    fn fixture_armed(
+        profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef), arm: impl FnOnce(WeaponDef) -> WeaponDef,
+        extra: impl FnOnce(sta_content::ContentBuilder) -> sta_content::ContentBuilder,
+    ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", class);
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
@@ -1448,6 +1466,7 @@ mod tests {
         weapon.energy_cost = Fixed::from_int(20);
         weapon.refire = 60;
         weapon.base.need_target = raw.bool("needTarget");
+        let weapon = arm(weapon);
         let mut builder = ContentDb::builder();
         if let Some(profile) = profile {
             builder = builder.profile(profile).features(profile.features());
@@ -2562,6 +2581,34 @@ CrewCost = -30
         let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
         sim.step(&[]);
         assert!(said(&sim.step(&[use_weapon(source, Target::None)]).events).is_empty(), "no event, no line");
+    }
+
+    /// The weapon's `fireSound` plays with the replacement, a line or not (Fleet Operations hooks); elsewhere none does.
+    #[test]
+    fn a_replacement_plays_the_weapons_fire_sound_where_it_stands() {
+        for profile in sta_content::Profile::ALL {
+            for keep in [false, true] {
+                for sound in [None, Some("change.wav".to_owned())] {
+                    let odf = format!("replacementKeepOwner = {}\n", u8::from(keep));
+                    let with_sound = |mut weapon: WeaponDef| { weapon.fire_sound = sound.clone(); weapon };
+                    let (mut sim, db, old, new) = fixture_sounding(Some(profile), &odf, with_sound);
+                    let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                    sim.step(&[]);
+                    let out = sim.step(&[use_weapon(source, Target::None)]);
+                    let played: Vec<_> = out.events.iter().filter_map(|e| match e {
+                        SimEvent::WeaponFireSound { shooter, weapon } => Some((*shooter, *weapon)),
+                        _ => None,
+                    }).collect();
+                    let expected = if profile.has_fo_hook() && sound.is_some() {
+                        let made = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+                        vec![(if keep { source } else { made }, db.key("replace_test").unwrap())]
+                    } else {
+                        vec![]
+                    };
+                    assert_eq!(played, expected, "{profile:?}, keep owner {keep}, {sound:?}");
+                }
+            }
+        }
     }
 
     /// A Roots producer with something queued.

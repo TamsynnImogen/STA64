@@ -9,7 +9,7 @@
 //! over the nearest object's distance. The listener's motion shifts the loop's pitch, its object's own motion does not
 //! (measured in Roots). So one object fades as `m / d` and several add up in power (read from the
 //! executables, static; the Fleet Operations hooks keep these routines and only swap the sound system). Not measured
-//! on the running original.
+//! on the running original. Map objects the simulation holds no unit for count like the units ([`AmbientSound`]).
 
 use std::collections::HashMap;
 
@@ -31,6 +31,23 @@ pub struct AmbientSource<'a> {
     pub at: [f32; 3],
     /// `ambientMinimumFactor`, `ambientMaximumFactor`.
     pub factors: [f32; 2],
+}
+
+/// The ambient sound of a map object the simulation does not hold as a unit (a nebula, an asteroid field, scenery), on an
+/// entity where that object stands.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct AmbientSound {
+    pub name: String,
+    /// `ambientMinimumFactor`, `ambientMaximumFactor`.
+    pub factors: [f32; 2],
+}
+
+impl AmbientSound {
+    /// The ambient sound `def` names, if any.
+    pub fn of(def: &sta_content::UnitDef) -> Option<Self> {
+        let name = def.sounds.ambient.as_deref().map(str::trim).filter(|n| !n.is_empty())?.to_owned();
+        Some(Self { name, factors: def.sounds.ambient_factors.map(|f| f.map_or(1.0, |f| f.to_f32())) })
+    }
 }
 
 /// How one ambient loop sounds this frame.
@@ -134,6 +151,8 @@ fn run_ambient(
     mixer: Option<NonSendMut<Mixer>>,
     local: Option<Res<crate::shared::local_player::LocalPlayer>>,
     camera: super::CameraView,
+    places: Query<(&AmbientSound, &GlobalTransform, &InheritedVisibility, &ChildOf)>,
+    out_of_sight: Query<(), With<crate::render::fog_objects::OutOfSight>>,
     mut st: ResMut<AmbientState>,
 ) {
     let (Some(mut resolver), Some(mut mixer)) = (resolver, mixer) else { return };
@@ -156,18 +175,19 @@ fn run_ambient(
     let profile = db.profile();
     // The Armada II family counts only the objects the player sees (read from the executable and the hook, static).
     let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), db, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(camera.cine.as_deref())));
-    let sources: Vec<AmbientSource> = link
+    let units = link
         .curr()
         .units
         .iter()
         .filter(|u| sight.as_ref().is_none_or(|s| s.sees(u.id, u.owner)))
-        .filter_map(|u| {
-            let d = db.unit(u.def)?;
-            let name = d.sounds.ambient.as_deref().map(str::trim).filter(|n| !n.is_empty())?;
-            let factor = |f: Option<sta_sim::Fixed>| f.map_or(1.0, |f| f.to_f32());
-            Some(AmbientSource { name, at: u.pos.to_f32(), factors: [factor(d.sounds.ambient_factors[0]), factor(d.sounds.ambient_factors[1])] })
-        })
-        .collect();
+        .filter_map(|u| Some((AmbientSound::of(db.unit(u.def)?)?, u.pos.to_f32())));
+    // The gate above a map object is hidden until its place was seen and marked while it is out of sight.
+    let placed = places
+        .iter()
+        .filter(|(_, _, shown, gate)| sight.is_none() || shown.get() && !out_of_sight.contains(gate.parent()))
+        .map(|(sound, at, _, _)| (sound.clone(), { let p = at.translation(); [p.x, p.y, -p.z] }));
+    let sounding: Vec<(AmbientSound, [f32; 3])> = units.chain(placed).collect();
+    let sources: Vec<AmbientSource> = sounding.iter().map(|(s, at)| AmbientSource { name: &s.name, at: *at, factors: s.factors }).collect();
     let params = resolver.0.audio_params().unwrap_or_default();
     let ear = (Fade::for_profile(Some(profile)) == Fade::Square).then(|| listener_height(Some(profile), listener.0[1], camera.is_normal()));
     let mixes = ambient_mix(&sources, &params, listener, ear);
@@ -277,6 +297,59 @@ mod tests {
         }
         // The loop follows its object's place, with no velocity of its own to hand on.
         assert!(places.len() > 1 && places[places.len() - 1][2] > places[0][2], "{places:?}");
+    }
+
+    /// The places of the loops over a map with a humming object at x = 100, whose place the player saw once (`known`) and
+    /// sees now (`seen`).
+    fn map_object_loops(profile: sta_content::Profile, known: bool, seen: bool) -> Vec<[f32; 3]> {
+        use super::super::{Call, NullAudio, Sound, SoundResolver};
+        struct Any;
+        impl SoundResolver for Any {
+            fn resolve(&mut self, name: &str) -> Option<Sound> {
+                Some(Sound { name: name.to_owned(), sample_rate: 8000, frames: std::sync::Arc::from(vec![[0.0, 0.0]]) })
+            }
+        }
+        let db = sta_content::ContentDb::builder().profile(profile).build().unwrap();
+        let source = sta_sim::fake::ScriptedSource::from_json5("{ units: [], events: [] }", &db).unwrap();
+        let (null, log) = NullAudio::new();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .configure_sets(Update, (GameSet::SimLink, GameSet::Audio).chain())
+            .insert_non_send(Mixer::new(Box::new(null)))
+            .add_plugins((crate::sim_link::SimLinkPlugin, super::super::AudioPlugin::default()))
+            .insert_resource(Resolver(Box::new(Any)))
+            .insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(sta_sim::command::LocalRouter::new()), sta_core::PlayerId(0)));
+        if !app.is_plugin_added::<AmbientPlugin>() {
+            app.add_plugins(AmbientPlugin);
+        }
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 100.0, 0.0)));
+        let gate = app.world_mut().spawn_empty().id();
+        if !seen {
+            app.world_mut().entity_mut(gate).insert(crate::render::fog_objects::OutOfSight);
+        }
+        app.world_mut().spawn((
+            AmbientSound { name: "hum.wav".into(), factors: [1.0, 1.0] },
+            GlobalTransform::from_xyz(100.0, 0.0, -20.0),
+            if known { InheritedVisibility::VISIBLE } else { InheritedVisibility::HIDDEN },
+            ChildOf(gate),
+        ));
+        let mut at = Vec::new();
+        for _ in 0..3 {
+            app.update();
+            at.extend(log.drain().into_iter().filter_map(|c| if let Call::PlaceLoop { at, .. } = c { Some(at) } else { None }));
+        }
+        at
+    }
+
+    #[test]
+    fn a_map_object_that_is_no_unit_carries_its_loop_where_the_player_sees_it() {
+        for profile in sta_content::Profile::ALL {
+            assert_eq!(map_object_loops(profile, true, true).last(), Some(&[100.0, 0.0, 20.0]), "{profile:?}");
+            for (known, seen) in [(false, false), (true, false)] {
+                assert_eq!(map_object_loops(profile, known, seen).is_empty(), profile.is_armada2(), "{profile:?}: known {known}");
+            }
+        }
     }
 
     #[test]
