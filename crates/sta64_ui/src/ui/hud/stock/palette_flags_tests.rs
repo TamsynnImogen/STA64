@@ -189,13 +189,18 @@ fn the_orders_formations_and_ai_openers_follow_fixed_rules_not_the_menus_content
         legacy("pf_gun", "craft", "combat = 1\n"),
         legacy("pf_ship", "craft", "ship = 1\n"),
         legacy("pf_watch", "craft", "alert = 1\n"),
+        legacy("pf_mines", "minearray", "ship = 1\n"),
+        { let mut world = legacy("pf_world", "planet", "facility = 1\n"); world.planet_role = Some(sta_content::PlanetRole::Background); world },
     ];
-    let units = [(1, "pf_post", ME), (2, "pf_gun", ME), (3, "pf_ship", ME), (4, "pf_watch", ME)];
+    let units = [(1, "pf_post", ME), (2, "pf_gun", ME), (3, "pf_ship", ME), (4, "pf_watch", ME), (5, "pf_mines", ME), (6, "pf_world", ME)];
     let at = |selected: &[u32]| menus(&feed(Profile::Sta2Classic, defs(), &units, selected), &native);
     assert_eq!(at(&[1]), ["orders"], "a facility opens the orders menu, whatever it holds");
     assert!(at(&[2]).is_empty(), "neither ship nor facility: no orders menu");
     assert_eq!(at(&[3]), ["formations", "orders"]);
     assert_eq!(at(&[2, 3]), ["orders"], "formations: the first selected unit decides");
+    assert_eq!(at(&[5]), ["formations"], "a mine field opens no orders menu; the formations menu asks the flag alone");
+    assert!(at(&[6]).is_empty(), "nor does a planet");
+    assert_eq!(at(&[6, 1]), ["orders"], "one unit that does is enough");
     assert_eq!(at(&[4]), ["ai"]);
     assert_eq!(at(&[2, 4]), ["ai"], "the AI menu: any selected unit");
 }

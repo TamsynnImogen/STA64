@@ -49,8 +49,13 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let Some(db) = feed.content.as_deref() else { return (Vec::new(), 0) };
     let Some(def) = db.unit(builder.def) else { return (Vec::new(), 0) };
     let research = feed.production.iter().find(|row| row.builder == builder.id).and_then(|row| row.research.as_ref());
+    let flagged = db.tech_tree().filter(|_| super::super::commands::rules::any_flagged_requirement_hides(db.profile()))
+        .map(|tree| (tree, tech_state(feed, db, &def.race, feed.player)));
     let item = |odf: &str, key: ContentKey, avail: Option<&Availability>, slot: usize| -> Option<BuildItem> {
         let u = db.unit(key)?;
+        if flagged.as_ref().is_some_and(|(tree, state)| tree.hidden_by_unmet_requirement(odf, state)) {
+            return None;
+        }
         // What the player pays, as the sim charges it.
         let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
         let poor = sta_sim::production::afford::resource_short(&feed.view, feed.player, u).is_some();

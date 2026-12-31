@@ -174,6 +174,16 @@ fn site_rings(db: &ContentDb, what: ContentKey) -> Vec<(f32, Color)> {
     visible(def.sensor).map(|r| (r, SITE_GREEN)).into_iter().chain(guns.map(|r| (r, RED))).collect()
 }
 
+/// The special weapon of a palette button.
+pub(super) fn button_weapon<'a>(feed: &'a HudFeed, act: &Act) -> Option<&'a WeaponDef> {
+    match *act {
+        Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => selected_special_weapon(feed, slot),
+        // The speed rail of Armada I's interface, which a mod may choose on any game (`UiProfile`).
+        Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => super::a1::speed::special_weapon(feed, position),
+        _ => None,
+    }
+}
+
 /// What `target`, the thing with a tooltip under the pointer, stands for.
 fn pointed(
     feed: &HudFeed,
@@ -183,13 +193,7 @@ fn pointed(
     systems: &Query<&ReadoutTarget>,
 ) -> Option<Pointed> {
     if let Ok(cell) = buttons.get(target) {
-        let weapon = match cell.0 {
-            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => selected_special_weapon(feed, slot),
-            // The speed rail of Armada I's interface, which a mod may choose on any game (`UiProfile`).
-            Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => super::a1::speed::special_weapon(feed, position),
-            _ => None,
-        };
-        return weapon.map(|w| Pointed::Button(w.key));
+        return button_weapon(feed, &cell.0).map(|w| Pointed::Button(w.key));
     }
     if let Ok(icon) = pictures.get(target) {
         return Some(Pointed::Picture(icon.unit, icon.weapon));
