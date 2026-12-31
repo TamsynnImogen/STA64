@@ -29,7 +29,8 @@
 //! - The order ring ([`OrderRings`], [`draw_rings`]): a point order without a target that was taken leaves a white
 //!   square at its point, which turns and shrinks away within a moment (the `GRID_FX_*` entries, [`GridFx`]; read
 //!   from the Armada I and Armada II executables, static; the Fleet Operations hooks and Roots leave the routine
-//!   alone). STA64 draws the square and the ring as outlines.
+//!   alone). STA64 draws the square and the ring as outlines, and steps the ring by time where the originals step
+//!   it once per drawn frame ([`OrderRing::step_seconds`]).
 //!
 //! No sim, replay or wire format changes: an order already carries its point.
 
@@ -61,6 +62,10 @@ pub struct WhereRule {
 /// executables, static).
 const SQUARE_SHARE: f32 = 0.25;
 
+/// The frames the originals are taken to draw in a second, where they count a ring's life in drawn frames (STA64's
+/// figure, the same as for Armada I's chat lines; no frame rate of theirs was measured).
+const ORIGINAL_FRAMES_PER_SECOND: f64 = 30.0;
+
 /// The numbers of the order ring and of the order point's square: the `GRID_FX_*` entries of `RTS_CFG.h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridFx {
@@ -70,7 +75,8 @@ pub struct GridFx {
     pub min_size: f32,
     /// `GRID_FX_GROWTH_RATE`: the factor of one step.
     pub growth_rate: f32,
-    /// `GRID_FX_GROWTH_INTERVAL`: more than this many seconds of real time pass before the next step.
+    /// `GRID_FX_GROWTH_INTERVAL`: the seconds of real time between two steps, where it is longer than a frame of
+    /// the originals ([`OrderRing::step_seconds`]).
     pub growth_interval: f32,
     /// `GRID_FX_ROTATION_SPEED`: the ring's turn about the vertical in radians at its first size; the turn shrinks
     /// with the ring.
@@ -116,9 +122,17 @@ impl OrderRing {
         [(s, c), (c, -s), (-s, -c), (-c, s)].map(|(dx, dz)| at + Vec3::new(dx, 0.0, dz))
     }
 
+    /// The seconds between two steps: the header's interval, and never less than one frame of the originals. They
+    /// step a ring at most once per drawn frame, so with their short built-in interval its life is a number of
+    /// frames; STA64 takes [`ORIGINAL_FRAMES_PER_SECOND`] of them for a second, so that the ring lasts as long at
+    /// any frame rate (an accepted difference: `docs/DIFFERENCES.md`, "Menus and HUD").
+    pub fn step_seconds(fx: &GridFx) -> f64 {
+        f64::from(fx.growth_interval).max(1.0 / ORIGINAL_FRAMES_PER_SECOND)
+    }
+
     /// One drawn frame at the real time `now`: the corners to draw, and whether the ring is still there afterwards.
-    /// The ring is drawn first and stepped after, at most once per frame, as the originals do it: its life is counted
-    /// in drawn frames once a frame takes longer than the interval.
+    /// The ring is drawn first and stepped after, as the originals do it; it takes every step whose time has come
+    /// since the last frame ([`Self::step_seconds`]), so a slow frame costs it no life and a fast one gives it none.
     pub fn frame(&mut self, fx: &GridFx, now: f64) -> ([Vec3; 4], bool) {
         let size = match self.size {
             Some(size) => size,
@@ -129,13 +143,15 @@ impl OrderRing {
         };
         self.size = Some(size);
         let corners = Self::corners(self.at, size, fx);
-        if now - self.stepped > f64::from(fx.growth_interval) {
-            self.stepped = now;
-            let next = size * fx.growth_rate;
-            self.size = Some(next);
-            return (corners, next >= fx.min_size);
+        let every = Self::step_seconds(fx);
+        let mut next = size;
+        // A ring below the smallest size is gone: the loop ends there, however long the frame took.
+        while now - self.stepped >= every && next >= fx.min_size {
+            self.stepped += every;
+            next *= fx.growth_rate;
         }
-        (corners, true)
+        self.size = Some(next);
+        (corners, next >= fx.min_size)
     }
 }
 
@@ -614,10 +630,10 @@ mod tests {
         assert_eq!(of("float GRID_FX_GROWTH_RATE = 1.0;\n").growth_rate, GridFx::BUILT_IN.growth_rate);
     }
 
-    /// A ring starts at the largest size, is drawn before it is stepped, takes one step per frame once more than
-    /// the interval has passed, and is gone after the step that makes it smaller than the smallest size.
+    /// A ring starts at the largest size, is drawn before it is stepped, steps once per interval of real time and is
+    /// gone after the step that makes it smaller than the smallest size.
     #[test]
-    fn an_order_ring_shrinks_a_step_per_frame_and_goes_below_the_smallest_size() {
+    fn an_order_ring_shrinks_a_step_per_interval_and_goes_below_the_smallest_size() {
         let fx = GridFx { max_size: 8.0, min_size: 3.0, growth_rate: 0.5, growth_interval: 1.0, rotation_speed: 0.0 };
         let mut rings = OrderRings::default();
         rings.add(Vec3::new(100.0, 5.0, -20.0));
@@ -629,15 +645,43 @@ mod tests {
         assert!(corners.iter().all(|c| c.y == 5.0), "flat at the order's height");
         // Within the interval: no step.
         assert_eq!(ring.frame(&fx, 50.5).0, corners);
-        assert_eq!(far(ring.frame(&fx, 51.0).0), [8.0; 4], "exactly the interval is not more than it");
-        // Past it: drawn at the old size, then stepped once, however long the frame took.
-        let (corners, stays) = ring.frame(&fx, 59.0);
+        // The interval has passed: drawn at the old size, then stepped.
+        let (corners, stays) = ring.frame(&fx, 51.0);
         assert_eq!((far(corners), stays), ([8.0; 4], true));
-        let (corners, stays) = ring.frame(&fx, 59.5);
+        let (corners, stays) = ring.frame(&fx, 51.5);
         assert_eq!((far(corners), stays), ([4.0; 4], true), "the interval counts from the last step");
         // The step to 2 is below the smallest size: this frame is the last.
-        let (corners, stays) = ring.frame(&fx, 61.0);
+        let (corners, stays) = ring.frame(&fx, 52.0);
         assert_eq!((far(corners), stays), ([4.0; 4], false));
+    }
+
+    /// The ring lasts as long at any frame rate: the built-in ring takes its steps a thirtieth of a second apart,
+    /// one frame of the originals, whether a frame is shorter or longer than that.
+    #[test]
+    fn an_order_ring_lasts_as_long_at_any_frame_rate() {
+        let fx = GridFx::BUILT_IN;
+        assert_eq!(OrderRing::step_seconds(&fx), 1.0 / 30.0, "the built-in interval is shorter than a frame of the originals");
+        assert_eq!(OrderRing::step_seconds(&GridFx { growth_interval: 2.0, ..fx }), 2.0, "a longer interval of the header counts");
+        // 50 * 0.83^n is below 2 from n = 18 on: 18 steps, 0.6 seconds.
+        let life = |frames_per_second: f64| {
+            let mut rings = OrderRings::default();
+            rings.add(Vec3::ZERO);
+            let mut frame = 0u32;
+            while rings.0[0].frame(&fx, f64::from(frame) / frames_per_second).1 {
+                frame += 1;
+                assert!(frame < 10_000, "the ring never goes");
+            }
+            f64::from(frame) / frames_per_second
+        };
+        for frames_per_second in [20.0, 30.0, 60.0, 144.0, 1000.0] {
+            let seconds = life(frames_per_second);
+            assert!((0.6 - 1e-6..0.6 + 1.0 / frames_per_second + 1e-6).contains(&seconds), "{frames_per_second} frames a second: {seconds} s");
+        }
+        // One very long frame: the ring is drawn once more at its size and is gone, with no step left over.
+        let mut rings = OrderRings::default();
+        rings.add(Vec3::ZERO);
+        assert!(rings.0[0].frame(&fx, 10.0).1);
+        assert!(!rings.0[0].frame(&fx, 70.0).1);
     }
 
     /// The ring is a square whose turn is the rotation speed at full size and shrinks with it.

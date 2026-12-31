@@ -8,7 +8,6 @@
 
 ## Follow-ups
 
-- [ ] Order ring: its life is counted in drawn frames once a frame takes longer than `GRID_FX_GROWTH_INTERVAL`, as in the originals (one step per drawn frame at most; read from the executables, static), so it goes faster at a higher frame rate. Kept as the originals have it; say so if a fixed time is wanted.
 - [ ] Order ring: a building placed with the command's click, the points of a path sent when the waypoint key is let go, and a move given on the minimap leave no ring. Whether the originals add one there was not read.
 - [ ] Order ring and order point square: the picture the originals draw on the quad (STA64 draws outlines) is not read.
 - [ ] Armed Patrol with a laid path in the Armada II family: a path of one point becomes a plain move, as in Armada I (measured there). Whether the Armada II family loops between the craft's place and that one point was not read.

@@ -90,7 +90,7 @@ space and stay in the digest.
 | `GRID_FX_MAX_SIZE` | Size of the square: a quarter of the value on each side of the point. Also the order ring's first size, from its centre to a corner |
 | `GRID_FX_MIN_SIZE` | The order ring disappears once it is smaller than this |
 | `GRID_FX_GROWTH_RATE` | The ring's size is multiplied by this at each step. Only a value between 0 and 1 is taken, so the ring always shrinks |
-| `GRID_FX_GROWTH_INTERVAL` | Seconds of real time that must pass before the next step. There is at most one step per drawn frame, as in the original games, so with a very short interval the ring lives a fixed number of frames |
+| `GRID_FX_GROWTH_INTERVAL` | Seconds of real time between two steps. A value below a thirtieth of a second counts as a thirtieth: the original games take at most one step per drawn frame, and STA64 takes 30 steps a second for that at any frame rate |
 | `GRID_FX_ROTATION_SPEED` | The ring's turn in radians at its first size. The turn gets smaller as the ring shrinks |
 
 An entry the header leaves out takes the value built into the original
